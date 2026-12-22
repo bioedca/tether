@@ -26,6 +26,11 @@ It also holds the ``section_shell`` fixture of the offscreen GUI harness (#344):
 on a named section over a temporary ``.tether``, closed and checked for leaks when the test ends.
 The harness itself is ``tests/_gui_harness.py``.
 
+While a test runs, the garbage collector does not read the heap that earlier tests left, and
+a pass over the whole heap runs only between tests. A modal window that a test leaves open is
+hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below). Where the job asks,
+the pytest-xdist workers of a session work in shifts (``pytest_xdist_make_scheduler`` below).
+
 Every pytest run loads this file, the isolated sidecar and deep environments included, so it
 imports only the standard library and pytest, and it loads the runner module only when a
 ``workstation`` test or the runner needs it, and the GUI harness only when a test asks for
@@ -35,9 +40,11 @@ imports only the standard library and pytest, and it loads the runner module onl
 from __future__ import annotations
 
 import functools
+import gc
 import importlib.util
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -146,6 +153,201 @@ _SESSION = pytest.StashKey[pytest.Session]()
 
 def pytest_sessionstart(session: pytest.Session) -> None:
     session.config.stash[_SESSION] = session
+
+
+#: A pass of the garbage collector over the whole heap waits this many times as long as the
+#: last one took, so these passes take at most a sixth of a session.
+_FULL_PASS_WAIT = 5
+
+
+class _FullPass:
+    """The last pass over the whole heap: when it ended (``time.monotonic``) and its length."""
+
+    ended = 0.0
+    took = 0.0
+
+
+def _read_the_whole_heap() -> None:
+    """Run a pass of the cyclic collector over the whole heap, and time it."""
+    started = time.monotonic()
+    gc.collect()
+    _FullPass.ended = time.monotonic()
+    _FullPass.took = _FullPass.ended - started
+
+
+def _hide_modal_windows_left_open() -> None:
+    """Hide each modal window that is still active when a test ends (#2118).
+
+    A modal window that one test leaves open changes the next test in the process: while
+    ``QApplication.activeModalWidget()`` is set, the application-wide key filter of a shell
+    handles no key. ``tests/test_gui_help_links.py`` leaves the Preferences window so, and the
+    key tests of ``tests/test_shell.py`` fail when they are the next GUI tests of that worker.
+    Which worker gets which tests changes with the time the tests take, so that order must not
+    decide a result.
+
+    The window is hidden and not closed or deleted: ``hide`` sends no close event, and a window
+    deleted before the application is restyled makes Qt read a widget that is gone
+    (``tests/test_gui_theme.py``). The binding is read from ``sys.modules``, so a session with
+    no GUI test imports nothing here.
+    """
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    app = widgets.QApplication.instance() if widgets is not None else None
+    if app is None:
+        return
+    for _ in range(16):  # a window under a window; never an endless loop
+        window = app.activeModalWidget()
+        if window is None:
+            return
+        window.hide()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
+    """Let the garbage collector read the heap of earlier tests only between tests (#2118).
+
+    A session keeps much of what its tests made, because a closed shell is not freed (#2095).
+    Late in a Windows leg that three workers ran from start to end, each held 4 to 8 GiB,
+    more than the runner has, so a large part was in the pagefile. A full pass of the cyclic
+    collector reads all of it, and such passes took 12 s to 143 s for 5 to 8 s of computing. A
+    pass starts when the allocation count says so, which can be inside a ``qtbot`` wait or a
+    timed call, and that wait or bound then fails on time the test did not use.
+
+    While a test runs, with its setup and teardown, everything that was alive before it is in
+    the permanent generation (``gc.freeze``). A pass during the test, automatic or asked for,
+    reads only what the test made, so a test still frees its own garbage as before. After the
+    test the heap is unfrozen, and a pass over all of it runs here, on the main thread, where
+    no wait is open and no clock runs. That pass is not repeated before ``_FULL_PASS_WAIT``
+    times its own length has gone by.
+
+    Nothing is kept for good: what an earlier test left is freed by the next of these passes
+    after it becomes garbage, where the collector alone freed it at a moment of its choosing.
+
+    A modal window that the test left open is hidden first (``_hide_modal_windows_left_open``).
+
+    The first test of a process has such a pass before it. A pytest-xdist worker of a later
+    shift (``pytest_xdist_make_scheduler`` below) did nothing since it collected the tests, so
+    Windows moved its memory to the pagefile; the pass reads it back before the test starts.
+    """
+    if not _FullPass.ended:
+        _read_the_whole_heap()
+    gc.freeze()
+    yield
+    _hide_modal_windows_left_open()
+    gc.unfreeze()
+    if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
+        _read_the_whole_heap()
+
+
+#: Set to ``3`` by the Windows leg of the ``test`` job (#2118, ADR-0170): the pytest-xdist
+#: workers of a session work in that many shifts, one after the other.
+SHIFTS_ENV = "TETHER_TEST_SHIFTS"
+
+
+@pytest.hookimpl(optionalhook=True, tryfirst=True)  # a hook of pytest-xdist, where it is installed
+def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
+    """Run the pytest-xdist workers of a session in shifts where ``$TETHER_TEST_SHIFTS`` asks.
+
+    A worker keeps much of what its tests made, because a closed shell is not freed (#2095).
+    Three workers that ran the whole Windows leg held 4 to 8 GiB each by its end, more than
+    the 16 GiB of the runner, and whatever then read memory that was in the pagefile stood
+    still: a test that takes 5 s to 18 s in most runs failed a ``qtbot`` wait of 60 s (#2118).
+    A worker gives its memory back only when its process ends.
+
+    With ``-n 9`` and three shifts, three workers run the tests of every third module and then
+    end. When the last of them has ended, the next three, which waited with nothing but the
+    collection in memory, run the tests of the modules after those, and then the last three
+    run the rest, so no more than three workers run tests at a time.
+    Each shift is the ``load`` distribution of pytest-xdist, unchanged. It is one
+    session with one report, and which tests run does not change. Other distributions, and a
+    session without the variable, keep the scheduler of pytest-xdist.
+    """
+    asked = os.environ.get(SHIFTS_ENV, "")
+    if not asked or config.getoption("dist", "no") != "load":
+        return None
+    if not asked.isdecimal() or int(asked) < 1:
+        raise pytest.UsageError(f"{SHIFTS_ENV} must be a whole number of shifts: {asked!r}")
+    from xdist.scheduler import LoadScheduling
+
+    class LoadInShifts(LoadScheduling):
+        def __init__(self, config, log=None):
+            super().__init__(config, log)
+            self._waiting: set = set()  # workers whose shift has not begun
+            self._shifts: list = []  # (workers, tests) of each shift that has not begun
+
+        @property
+        def tests_finished(self):
+            return not self._shifts and super().tests_finished
+
+        @property
+        def has_pending(self):
+            return bool(self._shifts) or super().has_pending
+
+        def schedule(self):
+            first = self.collection is None
+            if first:
+                self._waiting = set(self.nodes)  # so the first hand-out below sends nothing
+            super().schedule()
+            if not first or not self.collection:
+                return
+            workers = sorted(self.nodes, key=lambda node: (len(node.gateway.id), node.gateway.id))
+            modules: dict = {}
+            for nodeid in self.collection:
+                modules.setdefault(nodeid.split("::")[0], len(modules))
+            count = min(int(asked), len(workers), len(modules))
+            for shift in range(count):
+                crew = {
+                    worker
+                    for place, worker in enumerate(workers)
+                    if place * count // len(workers) == shift
+                }
+                tests = [
+                    index
+                    for index in self.pending
+                    if modules[self.collection[index].split("::")[0]] % count == shift
+                ]
+                self._shifts.append((crew, tests))
+            del self.pending[:]
+            self._begin_the_next_shift()
+
+        def _begin_the_next_shift(self):
+            while self._shifts:
+                crew, tests = self._shifts.pop(0)
+                self.pending.extend(tests)
+                crew = [node for node in self.nodes if node in crew]  # those that are alive
+                self._waiting.difference_update(crew)
+                if crew:
+                    for node in crew:
+                        self.check_schedule(node)
+                    return
+                # No worker of that shift is left: its tests go to the shift after it.
+
+        def _end_the_shift_that_has_handed_out_its_tests(self):
+            if self.pending or not self._shifts:
+                return
+            at_work = [node for node in self.nodes if node not in self._waiting]
+            for node in at_work:
+                if not node.shutting_down:
+                    node.shutdown()  # run what you hold, then end
+            if not at_work:  # each of them has ended, and its memory is back
+                self._begin_the_next_shift()
+
+        def check_schedule(self, node, duration=0):
+            if node in self._waiting:
+                return
+            super().check_schedule(node, duration)
+            self._end_the_shift_that_has_handed_out_its_tests()
+
+        def remove_node(self, node):
+            crashitem = super().remove_node(node)
+            self._waiting.discard(node)
+            self._end_the_shift_that_has_handed_out_its_tests()
+            return crashitem
+
+        def _send_tests(self, node, num):
+            if node not in self._waiting:
+                super()._send_tests(node, num)
+
+    return LoadInShifts(config, log)
 
 
 @pytest.hookimpl(trylast=True)  # after every other plugin's unconfigure, pytest's GC pass included
