@@ -1326,6 +1326,12 @@ def _reasons(section) -> dict[str, str | None]:
     return {plot_id: section.plot_needs(plot_id) for plot_id in _entries(section)}
 
 
+def _open_list(section) -> None:
+    """Open the plot list, which writes each entry's reason and tooltip, and close it."""
+    section.plot_combo.showPopup()
+    section.plot_combo.hidePopup()
+
+
 def test_the_chooser_has_three_groups_and_no_prd_code(section) -> None:
     import re
 
@@ -1377,6 +1383,7 @@ def test_an_entry_says_what_it_needs_before_it_is_chosen(section, tmp_path, mode
     )
     section.set_project(project.path)
     chosen = section.plot_id
+    _open_list(section)
     rows = _entries(section)
     for spec in PLOTS:
         reason = section.plot_needs(spec.id)
@@ -1392,6 +1399,7 @@ def test_an_entry_says_what_it_needs_before_it_is_chosen(section, tmp_path, mode
 
     path, _keys = modelled
     section.set_project(path)
+    _open_list(section)
     assert set(_reasons(section).values()) == {None}
     assert "Needs" not in combo.itemData(rows["population_dwell_times"], tip)
 
@@ -1414,8 +1422,8 @@ def test_a_one_state_model_does_not_meet_a_plot_of_transitions(section, tmp_path
     )
 
 
-def test_the_reasons_never_load_a_whole_model(section, modelled, monkeypatch) -> None:
-    """Codex review on #2103: the list is checked on every draw, so it reads no array."""
+def test_a_draw_never_loads_the_model_for_the_reasons(section, modelled, monkeypatch) -> None:
+    """Codex review on #2103: a draw of a plot with no model reads none for the plot list."""
     from tether.project import idealize
 
     path, _keys = modelled
@@ -1430,8 +1438,10 @@ def test_the_reasons_never_load_a_whole_model(section, modelled, monkeypatch) ->
     section.set_project(path)
     section.refresh()
     assert section.plot_id == PLOTS[0].id and section.outcome.drawn
-    assert set(_reasons(section).values()) == {None}
     assert loaded == []
+    # The list reads the model as it opens, once for the three plots that need its states.
+    _open_list(section)
+    assert loaded == [MODEL]
 
 
 def test_the_open_list_draws_each_line_of_an_entry(section, qtbot, monkeypatch) -> None:
@@ -1440,6 +1450,7 @@ def test_the_open_list_draws_each_line_of_an_entry(section, qtbot, monkeypatch) 
 
     from tether.gui.analysis_section import PLOT_DESCRIPTIONS
 
+    _open_list(section)
     view = section.plot_combo.view()
     drawn: list[str] = []
 
@@ -1474,14 +1485,19 @@ def test_the_prd_code_is_in_the_tooltip_at_the_expert_level_only(qtbot) -> None:
         page = shell.analysis_section
         row = _entries(page)["population_transition_sync_histogram2d"]
         tip = QtCore.Qt.ItemDataRole.ToolTipRole
+        _open_list(page)
         assert "A2b" not in page.plot_combo.itemData(row, tip)
+        assert "A1" not in page.plot_combo.toolTip()
         shell.set_detail_level("expert")
+        assert "PRD code: A1." in page.plot_combo.toolTip()  # with the list still closed
+        _open_list(page)
         assert "PRD code: A2b." in page.plot_combo.itemData(row, tip)
         assert "A2b" not in page.plot_combo.itemText(row)
         # A plot with no code in the PRD names none.
         cloud = _entries(page)["population_raw_fret_cloud"]
         assert "PRD" not in page.plot_combo.itemData(cloud, tip)
         shell.set_detail_level("simple")
+        _open_list(page)
         assert "A2b" not in page.plot_combo.itemData(row, tip)
     finally:
         shell.close()

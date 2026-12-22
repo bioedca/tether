@@ -25,9 +25,11 @@ Each change of the plot, the model, a state or the layer list draws the plot aga
 population, kinetics and quality checks. Each entry shows the plot's name and one line on
 what it shows ([`PLOT_DESCRIPTIONS`][]). An entry whose needs are not met also shows the
 reason in the open list, for example *"Needs an idealization"*, and it can still be chosen:
-the preview then says what to do. The PRD's code of a plot, such as B2, shows only in the
-entry's tooltip at the Expert detail level ([`AnalysisSection.set_detail_level`][]). The
-data of each entry is the registry's ``id``, which a composition stores.
+the preview then says what to do. A draw asks for the reason of the current plot only, and
+the others are written as the list opens, because a reason can read the idealization model.
+The PRD's code of a plot, such as B2, shows only in the entry's tooltip at the Expert detail
+level ([`AnalysisSection.set_detail_level`][]). The data of each entry is the registry's
+``id``, which a composition stores.
 
 **The default layer and the population line** (#1973). A project with molecules opens with
 one layer, *All molecules*, so the first plot is drawn with no further action; choosing *All
@@ -127,6 +129,7 @@ from __future__ import annotations
 
 import html
 import re
+import weakref
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -357,27 +360,29 @@ STATE_CHOICE_TIP = (
 )
 
 
-def _state_count(project: Path, model_name: str) -> int | None:
-    """Return how many states the model has, or ``None`` when that cannot be read (#1974).
-
-    It reads the model's ``nstates`` attribute only. The plot list asks on every draw, so it
-    must not load the model's per-frame arrays, as reading the whole model does.
-    """
-    import h5py  # noqa: PLC0415
-
-    from tether.project.idealize import IDEALIZATION_GROUP  # noqa: PLC0415
-
-    try:
-        with h5py.File(project, "r") as store:
-            return int(store[IDEALIZATION_GROUP][model_name].attrs["nstates"])
-    except (OSError, KeyError):
-        return None
-
-
 def _name_and_code(title: str) -> tuple[str, str | None]:
     """Split a registry title into the plot's name and its PRD code, if it has one (#1974)."""
     match = _PRD_CODE.search(title)
     return (title, None) if match is None else (title[: match.start()], match.group(1))
+
+
+def _plot_list(before_open: Callable[[], None]) -> Any:
+    """Build the plot choice, which calls ``before_open`` each time its list opens (#1974).
+
+    ``before_open`` is a bound method, held weakly so that the widget keeps no closed page.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    opening = weakref.WeakMethod(before_open)
+
+    class _PlotList(QtWidgets.QComboBox):
+        def showPopup(self) -> None:  # noqa: N802 - Qt override
+            write = opening()
+            if write is not None:
+                write()
+            super().showPopup()
+
+    return _PlotList()
 
 
 def _plot_entry_delegate(view: Any, description_role: int, reason_role: int) -> Any:
@@ -779,7 +784,7 @@ class AnalysisSection:
         form.setContentsMargins(0, 0, 0, 0)
 
         form.addWidget(QtWidgets.QLabel("Plot"))
-        self._plot_combo = QtWidgets.QComboBox()
+        self._plot_combo = _plot_list(self._sync_plot_entries)
         self._plot_combo.setObjectName("analysis-plot")
         # The codes of the plots show at the Expert detail level only (#1974).
         self._expert = False
@@ -985,7 +990,7 @@ class AnalysisSection:
 
         The reason the open plot list shows under the entry: no open project, or, for a plot
         that reads an idealization, none in the project, none chosen, or one of a single
-        state for a plot of the changes between states.
+        state for a plot of the changes between states. The last one reads the model.
         """
         if self._project is None:
             return "Needs an open project"
@@ -993,10 +998,9 @@ class AnalysisSection:
             return None
         if self._model_combo.count() == 0:
             return "Needs an idealization"
-        model = self.model_name
-        if model is None:
+        if self.model_name is None:
             return "Needs an idealization model, and none is chosen"
-        if plot_id in _TWO_STATE_PLOTS and _state_count(self._project, model) == 1:
+        if plot_id in _TWO_STATE_PLOTS and len(self._state_levels()) == 1:
             return "Needs an idealization with two states or more"
         return None
 
@@ -1004,7 +1008,7 @@ class AnalysisSection:
         """Show the PRD code of each plot in its tooltip at the ``"expert"`` level (#1974)."""
         self._expert = level == "expert"
         if not self._closed:
-            self._sync_plot_entries()
+            self._sync_plot_tip()
 
     @property
     def model_combo(self) -> QtWidgets.QComboBox:
@@ -1568,7 +1572,7 @@ class AnalysisSection:
         if self._closed:
             return self._outcome
         self._reload_models(reset_states=False)
-        self._sync_plot_entries()
+        self._sync_plot_tip()
         spec = plot_spec(self.plot_id)
         states = {name: box.value() for name, box in self._state_boxes.items()}
         self._rule_words, self._rule_left_out = {}, {}
@@ -1742,26 +1746,42 @@ class AnalysisSection:
         self._sync_plot_controls()
         self.refresh()
 
-    def _sync_plot_entries(self) -> None:
-        """Write the reason and the tooltip of each entry of the plot list (#1974)."""
-        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+    def _sync_plot_entry(self, row: int) -> None:
+        """Write the reason and the tooltip of one entry of the plot list (#1974)."""
+        from pyqtgraph.Qt import QtCore  # noqa: PLC0415
 
         combo = self._plot_combo
-        tip_role = QtCore.Qt.ItemDataRole.ToolTipRole
+        plot_id = combo.itemData(row)
+        if plot_id is None:  # a group's heading
+            return
+        reason = self.plot_needs(plot_id)
+        lines = [f"{PLOT_DESCRIPTIONS[plot_id]}.", *([f"{reason}."] if reason else [])]
+        combo.setItemData(row, reason, self._reason_role)
+        combo.setItemData(row, " ".join(lines), QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
+        code = _name_and_code(plot_spec(plot_id).title)[1]
+        if self._expert and code is not None:
+            lines.append(f"PRD code: {code}.")
+        combo.setItemData(row, "\n".join(lines), QtCore.Qt.ItemDataRole.ToolTipRole)
+
+    def _sync_plot_tip(self) -> None:
+        """Give the closed plot list the tooltip of the current plot (#1974).
+
+        It runs on every draw, so it asks for the current plot only: the reasons of the
+        others can read the model, and are written when the list opens.
+        """
+        from pyqtgraph.Qt import QtCore  # noqa: PLC0415
+
+        combo = self._plot_combo
+        self._sync_plot_entry(combo.currentIndex())
+        combo.setToolTip(combo.currentData(QtCore.Qt.ItemDataRole.ToolTipRole))
+
+    def _sync_plot_entries(self) -> None:
+        """Write the reason and the tooltip of every entry, as the plot list opens (#1974)."""
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        combo = self._plot_combo
         for row in range(combo.count()):
-            plot_id = combo.itemData(row)
-            if plot_id is None:
-                continue
-            reason = self.plot_needs(plot_id)
-            lines = [f"{PLOT_DESCRIPTIONS[plot_id]}.", *([f"{reason}."] if reason else [])]
-            tip = " ".join(lines)
-            combo.setItemData(row, reason, self._reason_role)
-            combo.setItemData(row, tip, QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
-            code = _name_and_code(plot_spec(plot_id).title)[1]
-            if self._expert and code is not None:
-                lines.append(f"PRD code: {code}.")
-            combo.setItemData(row, "\n".join(lines), tip_role)
-        combo.setToolTip(combo.currentData(tip_role))
+            self._sync_plot_entry(row)
         # The open list is as wide as its longest line, not as the narrow control.
         view = combo.view()
         bar = view.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent)
