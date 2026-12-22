@@ -698,6 +698,30 @@ def test_the_ranker_text_shows_whole_beside_the_images_of_the_default_layout(
         assert label.height() >= label.heightForWidth(label.width()), label.text()
 
 
+def test_a_text_written_just_before_the_docks_are_fitted_counts(
+    launch, tmp_path, qapp, desktop_screen
+) -> None:
+    """The fit reads the sizes of the text a dock shows now, not of the text before it: on
+    macOS the first start and Reset layout gave the Ranker two widths (#1954)."""
+    shell = launch()
+    shell.load_project(_store(tmp_path))
+    _attach_wide_movie_dock(shell)
+    shell.show()
+    _settle(qapp)
+
+    def fitted() -> tuple[int, int]:
+        return shell._ranker_dock.width(), shell._ranker_dock.height()
+
+    shell._ranker_panel.set_model("A longer line about the model of the ranker. " * 12)
+    shell._fit_section_docks("curate")
+    qapp.processEvents()
+    at_once = fitted()
+    _settle(qapp)
+    shell._fit_section_docks("curate")
+    _settle(qapp)
+    assert at_once == fitted()
+
+
 def test_a_layout_stored_before_the_traces_got_half_is_restored_as_it_was(
     launch, tmp_path, qapp, desktop_screen, monkeypatch
 ) -> None:

@@ -6312,10 +6312,7 @@ class TetherShell:
             if dock not in images:
                 content = dock.widget()
                 layout = content.layout()
-                text = 0
-                if layout is not None:
-                    layout.activate()  # a text just written is not laid out yet
-                    text = layout.minimumHeightForWidth(width)
+                text = 0 if layout is None else layout.minimumHeightForWidth(width)
                 title = dock.sizeHint().height() - content.sizeHint().height()
                 needs[dock] = title + max(text, content.minimumSizeHint().height())
         rest = sum(dock.height() for dock in stack) - sum(needs.values())
@@ -6342,10 +6339,15 @@ class TetherShell:
         """The shown docks of each side area of ``section_id``, one for each tab group.
 
         The window is laid out first: the docks of a section that just showed still have
-        the sizes they had hidden.
+        the sizes they had hidden. So is each dock, from its content out: one whose text was
+        just written still asks for the size of its old text (#1954).
         """
         from pyqtgraph.Qt import QtCore
 
+        for dock in self._section_docks[section_id]:
+            for holder in (dock.widget(), dock):
+                if holder.layout() is not None:
+                    holder.layout().activate()
         self._window.layout().activate()
         sides = {
             getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
@@ -6401,9 +6403,7 @@ class TetherShell:
         if dock is self._browser_dock:
             table = self._molecule_list
             row = table.horizontalHeader().length() + 2 * table.frameWidth()
-            bar = table.style().pixelMetric(
-                QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent, None, table
-            )
+            bar = table.verticalScrollBar().sizeHint().width()
             # What the panel puts around the table: its margins.
             around = dock.widget().layout().contentsMargins()
             need = max(need, row + bar + around.left() + around.right())
