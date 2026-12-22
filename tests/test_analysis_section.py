@@ -1343,14 +1343,15 @@ def _unmodelled(tmp_path):
     return project.path, keys
 
 
-def _fit_only(path, n: int) -> None:
-    """Keep only the first ``n`` molecules in the stored model, as a fit of those writes it."""
+def _fit_only(path, *rows: int) -> None:
+    """Keep only the molecules at ``rows`` in the stored model, as a fit of those writes it."""
     import h5py
 
     with h5py.File(path, "r+") as f:
         model = f[f"idealization/{MODEL}"]
         for name in ("idealized", "input_hash", "molecule_id", "molecule_key", "state_path"):
-            kept, dtype, attrs = model[name][:n], model[name].dtype, dict(model[name].attrs)
+            kept, dtype = model[name][list(rows)], model[name].dtype
+            attrs = dict(model[name].attrs)
             del model[name]
             model.create_dataset(name, data=kept, dtype=dtype).attrs.update(attrs)
 
@@ -1405,7 +1406,7 @@ def test_a_layer_with_molecules_the_model_lacks_counts_them_and_offers_a_fit(
     page.set_model(MODEL)
     assert page.unfitted_text is None and page.idealize_button is None  # every one is fitted
 
-    _fit_only(path, 1)
+    _fit_only(path, 0)
     page.refresh()
     page.add_series(PlotSeries("Fitted", [keys[0]]))
     assert page.outcome.drawn
@@ -1431,7 +1432,7 @@ def test_a_layer_with_molecules_the_model_lacks_counts_them_and_offers_a_fit(
 
 def test_a_page_with_no_way_to_fit_offers_nothing(section, modelled) -> None:
     path, _keys = modelled
-    _fit_only(path, 1)
+    _fit_only(path, 0)
     section.set_project(path)
     section.set_plot("population_state_number")
     assert section.outcome.drawn
@@ -1468,30 +1469,141 @@ def test_idealize_now_opens_curates_dialog_and_the_plot_is_drawn_when_the_fit_en
     assert dialog.state == "done"
     qtbot.waitUntil(lambda: page.outcome.drawn, timeout=fits.APPLY_LIMIT_MS)
     assert page.model_name == MODEL
+    assert page.model_change_text is None  # the first model replaces none
 
 
-@pytest.mark.parametrize("from_plot", [True, False])
+def _drawn_keys(page, path) -> dict[str, list[str]]:
+    """The keys each layer of ``page`` draws: those it holds that the plot's model fitted."""
+    from tether.project.idealize import read_idealization
+
+    fitted = set(read_idealization(path, page.model_name).molecule_keys)
+    return {s.label: [k for k in s.selection.molecule_keys if k in fitted] for s in page.series}
+
+
+def _exported(page, folder) -> dict:
+    """The parameters in the provenance file of an export of the figure ``page`` shows."""
+    import json
+
+    from tether.analysis.plot_export import export_figure
+
+    out = export_figure(
+        page.figure,
+        folder,
+        tether_export="plot:state-number",
+        source="two conditions",
+        parameters=page.outcome.export_parameters(),
+    )
+    return json.loads(out.provenance_path.read_text(encoding="utf-8"))["parameters"]
+
+
+def _export_summary(parameters) -> tuple[str, dict[str, int]]:
+    counts = {s["label"]: s["parameters"]["n_molecules"] for s in parameters["series"]}
+    return parameters["model_name"], counts
+
+
+def test_two_conditions_keep_one_named_model_through_a_fit_an_export_and_a_reopen(
+    fit_window, qtbot, tmp_path, fit_sidecar
+) -> None:
+    """The model of a plot of two conditions is named when **Idealize now…** changes it.
+
+    The earlier model fitted an undecided molecule of the second condition and lacks an
+    accepted one. The new fit takes the accepted molecules, so the condition keeps its N
+    while its molecules change: only the model name tells the two figures apart.
+    """
+    import h5py
+
+    from tether.project.conditions import sync_conditions
+    from tether.project.labels import reject, unreject
+
+    shell = fit_window
+    project, keys = fits._stale_store(tmp_path, stale=[False] * 6)
+    path = project.path
+    reject(path, keys[5], labeler="test")
+    unreject(path, keys[5], labeler="test")  # undecided
+    _fit_only(path, 0, 1, 2, 3, 5)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules/table"][:]
+        table["condition_id"][:3] = "cond-a"
+        table["condition_id"][3:] = "cond-b"
+        f["molecules/table"][:] = table
+    sync_conditions(path)
+
+    assert shell.load_project(path) is not None, shell.status_message
+    shell.set_section("analyze")
+    page = shell.analysis_section
+    page.remove_series(0)
+    for item in _submenu(page, "By condition"):
+        _choose(page, "By condition", item)
+    first, second = page.series_labels
+    assert [list(s.selection.molecule_keys) for s in page.series] == [keys[:3], keys[3:]]
+    page.set_plot("population_state_number")
+    page.set_model(MODEL)
+    counts = {first: 3, second: 2}
+    before = {first: keys[:3], second: [keys[3], keys[5]]}
+    assert _drawn_keys(page, path) == before
+    assert _export_summary(_exported(page, tmp_path / "before")) == (MODEL, counts)
+    assert page.model_change_text is None
+
+    page.idealize_button.click()
+    shell.idealize_dialog.set_choice(fits._fit(method="ebhmm"))
+    shell.idealize_dialog.ok_button.click()
+    fits._wait_for_the_fit(shell, qtbot)
+    line = "Plot now uses model ebhmm (previously vbconhmm)."
+    qtbot.waitUntil(lambda: page.model_change_text == line, timeout=fits.APPLY_LIMIT_MS)
+
+    # The figure that shows with the line is of the new model: same N, other molecules.
+    after = {first: keys[:3], second: keys[3:5]}
+    assert page.model_name == "ebhmm" and _drawn_keys(page, path) == after
+    assert _export_summary(_exported(page, tmp_path / "after")) == ("ebhmm", counts)
+
+    saved = tmp_path / "two-conditions.json"
+    assert page.save_composition(saved) is not None, page.notice_text
+    assert shell.close_project() and page.model_change_text is None
+    assert shell.load_project(path) is not None, shell.status_message
+    page.set_model(MODEL)
+    assert page.open_composition(saved) is not None, page.notice_text
+    assert page.model_name == "ebhmm" and _drawn_keys(page, path) == after
+    assert _export_summary(_exported(page, tmp_path / "reopened")) == ("ebhmm", counts)
+    assert page.model_change_text is None  # the file named the model of this plot
+
+
+@pytest.mark.parametrize("opened_from", ["plot", "curate", "analyze"])
 def test_the_plot_reads_the_new_model_only_when_it_asked_for_the_fit(
-    fit_window, qtbot, tmp_path, fit_sidecar, from_plot
+    fit_window, qtbot, tmp_path, fit_sidecar, opened_from
 ) -> None:
     shell = fit_window
     project, _keys = fits._stale_store(tmp_path, stale=[False, False, False])
-    _fit_only(project.path, 1)
+    _fit_only(project.path, 0)
     assert shell.load_project(project.path) is not None, shell.status_message
     page = shell.analysis_section
     page.set_plot("population_state_number")
     page.set_model(MODEL)
     page.idealize_button.click()
-    if not from_plot:
+    if opened_from == "curate":
         shell.idealize_project_action.trigger()  # a new dialog, opened from the menu
+    elif opened_from == "analyze":
+        (menu,) = shell.section_menus("analyze")
+        menu.actions()[0].trigger()
     shell.idealize_dialog.set_choice(fits._fit(method="ebhmm"))
     shell.idealize_dialog.ok_button.click()
     fits._wait_for_the_fit(shell, qtbot)
     qtbot.waitUntil(lambda: page.model_combo.count() == 2, timeout=fits.APPLY_LIMIT_MS)
-    if from_plot:
-        assert page.model_name == "ebhmm"
-        qtbot.waitUntil(lambda: page.unfitted_text is None, timeout=fits.APPLY_LIMIT_MS)
-        assert page.outcome.drawn and page.outcome.staleness[0].model_name == "ebhmm"
-    else:
+    if opened_from != "plot":
         assert page.model_name == MODEL
-        assert page.unfitted_text is not None
+        assert page.unfitted_text is not None and page.model_change_text is None
+        return
+    assert page.model_name == "ebhmm"
+    line = "Plot now uses model ebhmm (previously vbconhmm)."
+    qtbot.waitUntil(lambda: page.model_change_text == line, timeout=fits.APPLY_LIMIT_MS)
+    assert page.unfitted_text is None
+    assert page.outcome.drawn and page.outcome.staleness[0].model_name == "ebhmm"
+    # It shows for a plot that reads a model, and until another model is chosen.
+    page.set_plot("population_apparent_e_histogram")
+    assert page.model_change_text is None
+    page.set_plot("population_dwell_times")
+    page.set_model("ebhmm")  # the same model, as the dialog's "Show in Analyze" chooses it
+    assert page.model_change_text == line
+    page.set_model(MODEL)
+    assert page.model_change_text is None
+    page.set_model("ebhmm")
+    assert page.model_change_text is None

@@ -111,6 +111,18 @@ No fit in the model 'vbconhmm' — All molecules: 25 molecule(s).
 **Idealize now…** ends, the plot reads the new model and draws again. A fit takes the accepted
 molecules, so the line can still count undecided ones after it.
 
+The new model applies to every series of the plot. If the plot read another model before, a line
+above the figure names both, for example:
+
+```text
+Plot now uses model ebhmm (previously vbconhmm).
+```
+
+A figure that you saved before the fit shows the earlier model. Its counts can be equal to those
+of the new figure, so look at the model before you compare two figures. The line stays until you
+choose another model in **Idealization model**. A fit from an **Idealize** menu does not change
+the model of the plot.
+
 ### The states of the dwell-time plot
 
 **Dwell-time survival (B2)** draws one state of the fit. **State** lists each state by its E

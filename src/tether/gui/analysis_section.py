@@ -114,7 +114,9 @@ user judges.
 fit, the page says so and offers **Idealize now…**, which opens *Idealize project…*, the
 dialog of Curate and correct. A project with no model shows the button under the message in
 place of the figure; otherwise a line above the figure counts, for each layer, the molecules
-with no fit in the chosen model. A page built without ``idealize_now`` offers nothing.
+with no fit in the chosen model. A page built without ``idealize_now`` offers nothing. The
+plot that asked for a fit reads the model it wrote; when another model was chosen before, a
+line above the figure names both, since the change applies to every layer of the plot.
 
 **Lazy imports.** Qt is imported in [`AnalysisSection.__init__`][] and Matplotlib's Qt
 canvas on the first draw, so importing this module costs neither. Constructing an
@@ -580,6 +582,8 @@ class AnalysisSection:
         # molecules of each layer have no fit in the chosen one, at the last draw (#1978).
         self._no_model = False
         self._unfitted: dict[str, int] = {}
+        # The model an **Idealize now…** fit changed the plot to, and the one before (#1978).
+        self._model_change: tuple[str, str] | None = None
         self._guide_url = about.docs_page_url(APPARENT_E_GUIDE)
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
@@ -734,6 +738,13 @@ class AnalysisSection:
         apparent_row.addWidget(self._go_to_button)
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
+        # The model the plot changed to when a fit it asked for ended (#1978).
+        self._model_change_label = QtWidgets.QLabel()
+        self._model_change_label.setObjectName("analysis-model-change")
+        self._model_change_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._model_change_label.setWordWrap(True)
+        self._model_change_label.setVisible(False)
+        figure_column.addWidget(self._model_change_label)
         self._stale_warning = QtWidgets.QLabel()
         self._stale_warning.setObjectName("analysis-stale-warning")
         self._stale_warning.setWordWrap(True)
@@ -1016,6 +1027,12 @@ class AnalysisSection:
         return None if self._unfitted_row.isHidden() else self._unfitted_label.text()
 
     @property
+    def model_change_text(self) -> str | None:
+        """The line that names the plot's new model and the one before, or ``None`` (#1978)."""
+        shown = not self._model_change_label.isHidden()
+        return self._model_change_label.text() if shown else None
+
+    @property
     def populations(self) -> tuple[SeriesPopulation, ...]:
         """What each layer holds and what the last draw drew of it, in layer order (#1973)."""
         return self._populations
@@ -1153,6 +1170,7 @@ class AnalysisSection:
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
+        self._model_change = None
         self._series.clear()
         self._layers.clear()
         self._default_layer = False
@@ -1177,13 +1195,28 @@ class AnalysisSection:
         plot_spec(plot_id)
         self._plot_combo.setCurrentIndex(self._plot_combo.findData(plot_id))
 
-    def set_model(self, model_name: str, *, draw: bool = True) -> None:
+    def set_model(self, model_name: str) -> None:
         """Choose the idealization model ``model_name``; raise `KeyError` if it is not one.
 
         The model choices are read from the project again first, so a model a fit wrote
-        since the last draw can be chosen (#1971). ``draw=False`` leaves the drawing to the
-        caller, who has a redraw queued (#1978).
+        since the last draw can be chosen (#1971).
         """
+        self._choose_model(model_name)
+
+    def read_new_fit(self, model_name: str) -> None:
+        """Choose ``model_name``, the model that a fit from **Idealize now…** wrote (#1978).
+
+        When it replaces another model, the next draw names both above the figure, until
+        another model is chosen. The caller queues that draw. Raises `KeyError` as
+        [`set_model`][] does.
+        """
+        previous = self.model_name
+        self._choose_model(model_name, draw=False)
+        if previous is not None and previous != model_name:
+            self._model_change = (model_name, previous)
+
+    def _choose_model(self, model_name: str, *, draw: bool = True) -> None:
+        """Choose ``model_name`` from the project's models, and draw unless told not to."""
         self._reload_models(reset_states=False)
         index = self._model_combo.findText(model_name)
         if index < 0:
@@ -1339,6 +1372,7 @@ class AnalysisSection:
             self._sync_plot_controls()
             self._reload_models(reset_states=True)
             self._pinned_model = None
+            self._model_change = None  # the file chose the model of this plot
             if spec.needs_model:
                 # A composition that names no model draws none: never the model left chosen.
                 name = composition.model_name
@@ -1478,6 +1512,7 @@ class AnalysisSection:
             previous.deleteLater()
         self._outcome = outcome
         self._apparent_warning.setVisible(self._shows_apparent_e())
+        self._sync_model_change()
         self._stale_warning.setText("\n".join(outcome.warnings))
         self._stale_warning.setVisible(bool(outcome.warnings))
         self._sync_populations(outcome)
@@ -1582,6 +1617,16 @@ class AnalysisSection:
         """Do what **Idealize now…** does: the action the page was given, if any."""
         if self._idealize_now is not None:
             self._idealize_now()
+
+    def _sync_model_change(self) -> None:
+        """Say which model the plot changed to, while it is the one the plot reads."""
+        if self._model_change is not None and self._model_change[0] != self.model_name:
+            self._model_change = None  # another model was chosen since
+        change = self._model_change if plot_spec(self.plot_id).needs_model else None
+        self._model_change_label.setText(
+            "" if change is None else f"Plot now uses model {change[0]} (previously {change[1]})."
+        )
+        self._model_change_label.setVisible(change is not None)
 
     def _sync_unfitted(self) -> None:
         """Count each layer's molecules with no fit in the model, and offer to fit them."""

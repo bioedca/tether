@@ -11059,7 +11059,8 @@ class TetherShell:
         """Do what Analyze's **Idealize now…** does (#1978); return the dialog.
 
         It opens the dialog of [`show_idealize_dialog`][]. When a fit started from it ends,
-        the plot reads the model the fit wrote and is drawn again.
+        the plot reads the model the fit wrote, says which model it read before, and is drawn
+        again. A fit started from an Idealize menu leaves the plot's model as it is.
         """
         dialog = self.show_idealize_dialog()
         if dialog is not None:
@@ -11205,7 +11206,7 @@ class TetherShell:
         if self._idealize_for_plot and stored is not None:
             # The plot asked for this fit, so it reads the model the fit wrote (#1978).
             with suppress(KeyError):
-                self._analysis_section.set_model(stored.model_name, draw=False)
+                self._analysis_section.read_new_fit(stored.model_name)
         self._queue_analysis_refresh()  # a model-derived plot may read the new fit
         self._status(outcome_message(fit, result))
         if dialog is not None:
