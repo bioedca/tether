@@ -37,8 +37,8 @@ never shifts under the cursor. Next, Previous, the advance after a decision, "Ne
 undecided" and "Go to recommended" walk the rows in the order the table shows, and
 [`MoleculeListView.order_text`][] says which order that is.
 
-**Go to molecule** takes a number or a name and selects that molecule
-([`MoleculeListView.find_row`][]).
+**Go to molecule** takes a number or a name ([`MoleculeListView.find_row`][]), or an id of
+the exported table, which the window finds, and selects that molecule.
 
 A header above the table counts the accepted, rejected and undecided molecules, for the
 movie of the selected molecule and for the project. A filter selects which molecules the
@@ -824,9 +824,10 @@ class MoleculeListView:
         row.setContentsMargins(0, 0, 0, 0)
         self._go_to = QtWidgets.QLineEdit()
         self._go_to.setAccessibleName("Go to molecule")
-        self._go_to.setPlaceholderText("Go to molecule: number or name")
+        self._go_to.setPlaceholderText("Go to molecule: number, name or id")
         self._go_to.setToolTip(
-            "Type a molecule's number (12 selects mol-12) or its name, then press Enter"
+            "Type a molecule's number (12 selects mol-12), its name, or its molecule_id or "
+            "molecule_key from an exported table, then press Enter"
         )
         self._go_to.setClearButtonEnabled(True)
         self._go_to.returnPressed.connect(self._on_go_to_entered)
