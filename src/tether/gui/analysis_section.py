@@ -51,6 +51,20 @@ named under the buttons and left out of the layer list; nothing is drawn from a 
 Each button's tooltip and status tip, and the save dialog's title, say what a composition is:
 the plot, its layer list and its settings, with no data and no image (#1980).
 
+**Plot settings and values** (#1975). Under the layer list, the settings of the current plot
+([`setting_defaults`][tether.services.plots.setting_defaults]): the bins, by number or by
+width, the frames a heatmap counts (or its full length; the figure says where it was cut), the
+limits of each axis, counts or density, and the smoothing of the transition-density plot. The
+Simple detail level shows the bins, the frames and the limits; the Expert level shows all, and
+a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). *Reset plot
+settings* gives each its default back. The selected layer's name can be edited, which the
+legend shows, and a color chosen for it, which each plot of
+[`COLOR_PLOTS`][tether.services.plots.COLOR_PLOTS] draws it in. Each change draws the plot
+again; a composition keeps them all (version 4), and an export records them. Under the figure,
+the **value line** gives what is under the pointer ([`hover_text`][]): the bin and its value on
+a histogram, the time and E of a heatmap's bin with its count, and the two E bins of a
+transition with their count.
+
 **Stale fits** (#375, ADR-0124). A plot that reads an idealization model leaves out each
 series' molecules whose fit is stale — whose inputs changed since the fit — by default. Each
 row of the layer list then carries a badge beside the series' name, *"2 stale excluded
@@ -137,6 +151,7 @@ canvas on the first draw, so importing this module costs neither. Constructing a
 from __future__ import annotations
 
 import html
+import json
 import re
 import weakref
 from dataclasses import dataclass, replace
@@ -158,17 +173,24 @@ from tether.services.notices import APPARENT_E_GUIDE, apparent_e_warning
 from tether.services.plots import (
     ALL_MOLECULES,
     APPARENT_E_PLOTS,
+    COLOR_PLOTS,
     EFFICIENCY_PLOTS,
+    FULL_LENGTH,
     PLOTS,
     PRESET_TITLES,
+    SETTING_LIMITS,
     PlotOutcome,
     PlotSeries,
     PopulationRow,
+    bin_span,
+    check_settings,
     compose_plot,
     idealization_models,
     plot_spec,
     population_rows,
     selection_presets,
+    series_color,
+    setting_defaults,
     state_levels,
     value_selections,
 )
@@ -186,6 +208,7 @@ __all__ = [
     "CATEGORY_TITLE",
     "DECISION_TITLE",
     "GO_TO_CORRECTIONS_TEXT",
+    "HOVER_IDLE",
     "IDEALIZE_NOW_TEXT",
     "NO_SERIES_TEXT",
     "OPEN_COMPOSITION_TIP",
@@ -196,6 +219,7 @@ __all__ = [
     "TAG_TITLE",
     "AnalysisSection",
     "SeriesPopulation",
+    "hover_text",
     "undecided_rule_series",
 ]
 
@@ -367,11 +391,49 @@ SAVE_COMPOSITION_TITLE = (
     "Save composition: the plot, its layers and its settings (no data, no image)"
 )
 
+#: The value line under the figure while the pointer is on no value (#1975).
+HOVER_IDLE = "Point to the figure to read a value."
+
+#: The display settings that show at the Expert detail level only, unless changed (#1975).
+_EXPERT_SETTINGS = frozenset({"bin_width", "density", "smooth"})
+
+#: The words of each row of the plot settings, in the order they show (#1975).
+_SETTING_LABELS = {
+    "bins": "Bins",
+    "bin_width": "Bin width",
+    "time_bins": "Frames shown",
+    "full_length": "",
+    "x_range": "X axis",
+    "y_range": "Y axis",
+    "density": "Density",
+    "smooth": "Smoothing (bins)",
+}
+
+#: What each row of the plot settings does: its tooltip (#1975).
+_SETTING_TIPS = {
+    "bins": "How many bins the plot counts its values in.",
+    "bin_width": "The width of one bin. It is set by changing the number of bins.",
+    "time_bins": "How many frames the heatmap counts. Automatic ends it at the frame that half "
+    "of the traces reach. Later frames are left out, and the figure says so.",
+    "full_length": "Count every frame, to the end of the longest trace.",
+    "x_range": "The lowest and the highest x the plot shows. The data stay the same.",
+    "y_range": "The lowest and the highest y the plot shows. The data stay the same.",
+    "density": "Draw a probability density. When it is off, the plot draws counts.",
+    "smooth": "The width of the Gaussian that smooths the plot as it is drawn. The counts and "
+    "an exported data table are not smoothed.",
+}
+
+#: What the notice says when a layer control is used with no layer selected (#1975).
+_NO_LAYER_STYLE = "Select a series in the layer list to change its name or its color."
+
 #: The words of each state option's spin box.
 _STATE_LABELS = {"state": "State", "init_state": "From state", "final_state": "To state"}
 
 #: The plot whose state is chosen by its E level (#1976): the dwell-time survival curve.
 _DWELL_PLOT = "population_dwell_times"
+
+#: The plot whose counts are of molecules by number of states, not of values in bins.
+_STATE_NUMBER_PLOT = "population_state_number"
 
 #: The tooltip of the dwell-time state chooser (#1976).
 STATE_CHOICE_TIP = (
@@ -496,6 +558,101 @@ def _n_molecules(result: Any) -> int | None:
         result = result[0]
     n = getattr(result, "n_molecules", None)
     return None if n is None else int(n)
+
+
+def _bin_at(edges: Any, value: float) -> int | None:
+    """Return the index of the bin of ``edges`` that holds ``value``, or ``None`` outside."""
+    import numpy as np  # noqa: PLC0415
+
+    if not edges[0] <= value <= edges[-1]:
+        return None
+    return min(int(np.searchsorted(edges, value, side="right")) - 1, len(edges) - 2)
+
+
+def _bin_value(value: float, *, density: bool) -> str:
+    return f"density {value:.4g}" if density else f"{value:g} count{'' if value == 1 else 's'}"
+
+
+def hover_text(outcome: PlotOutcome, axes: Any, x: float, y: float) -> str | None:
+    """Return what the figure of ``outcome`` shows at ``(x, y)`` of ``axes`` (#1975).
+
+    The values are those of the results the figure was drawn from: on a histogram the bin
+    under the pointer and each series' value in it, with its share of the values in range
+    for a density; on a heatmap the time, the E bin and its count; on the transition-density
+    plot the bins of the initial and the final E, the count, and the smoothed value that is
+    drawn. Any other plot gives the position in the words of its axes. ``None`` outside the
+    bins, or on axes with no data, such as a color bar.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    figure = outcome.figure
+    if figure is None or axes is None or axes.get_label() == "<colorbar>":
+        return None
+    results = list(outcome.results)
+    panels = [ax for ax in figure.axes if ax.get_label() != "<colorbar>"]
+    if len(panels) == len(results):  # one panel for each series
+        results = [results[panels.index(axes)]]
+    first = results[0][1]
+    if isinstance(first, tuple):  # the histogram under the model Gaussians
+        results = [(label, pair[0]) for label, pair in results]
+        first = results[0][1]
+    if hasattr(first, "ci_low"):
+        results = [(label, band.histogram) for label, band in results]
+        first = results[0][1]
+    if hasattr(first, "histograms"):
+        results = [(c.condition_id, c.histogram) for c in first.histograms]
+        if not results:
+            return None
+        first = results[0][1]
+    counts = getattr(first, "counts", None)
+    if counts is not None and np.ndim(counts) == 1 and outcome.plot_id != _STATE_NUMBER_PLOT:
+        edges = first.bin_edges if hasattr(first, "bin_edges") else first.edges
+        k = _bin_at(edges, x)
+        if k is None:
+            return None
+        what = "E" if hasattr(first, "bin_edges") else "Probability"
+        parts = []
+        for label, h in results:
+            text = f"{label}: {_bin_value(float(h.counts[k]), density=h.density)}"
+            total = float(np.sum(h.counts))
+            if h.density and total > 0:
+                text += f" ({h.counts[k] / total:.2%} of the values in range)"
+            parts.append(text)
+        return f"{what} {edges[k]:.3f} to {edges[k + 1]:.3f} · " + " · ".join(parts)
+    if outcome.plot_id == "population_transition_density":
+        i, j = _bin_at(first.signal_edges, x), _bin_at(first.signal_edges, y)
+        if i is None or j is None:
+            return None
+        e = first.signal_edges
+        count = float(first.counts[i, j])
+        words = (
+            f"density {count:.4g}"
+            if first.density
+            else f"{count:g} transition{'' if count == 1 else 's'}"
+        )
+        if outcome.settings.get("smooth"):
+            drawn = float(np.asarray(axes.collections[0].get_array())[j, i])
+            words += f" (drawn smoothed: {drawn:.3g})"
+        return f"From E {e[i]:.3f} to {e[i + 1]:.3f}, to E {e[j]:.3f} to {e[j + 1]:.3f} · {words}"
+    if counts is not None and hasattr(first, "time_edges"):
+        i, j = _bin_at(first.time_edges, x), _bin_at(first.signal_edges, y)
+        if i is None or j is None:
+            return None
+        seconds = bool(outcome.frame_times) and outcome.frame_times[0].dt is not None
+        # A column of the time-vs-signal heatmap starts at its frame; one of the
+        # transition-synchronized heatmap is centered on it.
+        synced = hasattr(first, "sync_preframe")
+        at = first.time_centers[i] if synced else first.time_edges[i]
+        e = first.signal_edges
+        return (
+            f"{'Time' if seconds else 'Frame'} {at:.4g}{' s' if seconds else ''}"
+            f"{' from the transition' if synced else ''} · E {e[j]:.3f} to {e[j + 1]:.3f} · "
+            f"{_bin_value(float(counts[i, j]), density=first.density)}"
+        )
+    names = [name.replace("$", "") for name in (axes.get_xlabel(), axes.get_ylabel())]
+    return " · ".join(
+        f"{name or axis} {value:.4g}" for name, axis, value in zip(names, "xy", (x, y), strict=True)
+    )
 
 
 def undecided_rule_series(
@@ -820,6 +977,10 @@ class AnalysisSection:
         # read at, so a refit under the same name is read again.
         self._levels_key: tuple[Any, ...] | None = None
         self._levels: list[tuple[int, float | None]] = []
+        # The display settings that were changed, by plot (#1975).
+        self._settings: dict[str, dict[str, Any]] = {}
+        # The Expert detail level shows the plots' codes (#1974) and every setting (#1975).
+        self._expert = False
 
         self._widget = QtWidgets.QWidget()
         self._widget.setObjectName("analysis-section")
@@ -834,8 +995,6 @@ class AnalysisSection:
         self._plot_combo = _plot_list(self._sync_plot_entries)
         self._plot_combo.setObjectName("analysis-plot")
         self._plot_combo.setAccessibleName("Plot")
-        # The codes of the plots show at the Expert detail level only (#1974).
-        self._expert = False
         # Each entry's data is its registry id; its line and its reason have their own roles.
         self._description_role = int(QtCore.Qt.ItemDataRole.UserRole) + 1
         self._reason_role = self._description_role + 1
@@ -922,6 +1081,8 @@ class AnalysisSection:
             "Including them is recorded in the export's provenance."
         )
         form.addWidget(self._stale_box)
+        form.addLayout(self._build_layer_style())
+        form.addWidget(self._build_settings(), 1)
 
         files = QtWidgets.QHBoxLayout()
         self._save_button = QtWidgets.QPushButton("Save composition…")
@@ -1023,6 +1184,12 @@ class AnalysisSection:
         self._canvas_layout.setContentsMargins(0, 0, 0, 0)
         self._preview.addWidget(self._canvas_host)
         figure_column.addWidget(self._preview, 1)
+        # The value under the pointer (#1975).
+        self._hover = QtWidgets.QLabel()
+        self._hover.setObjectName("analysis-hover")
+        self._hover.setWordWrap(True)
+        self._hover.setVisible(False)
+        figure_column.addWidget(self._hover)
         # The population line (#1973): what each layer holds and what the plot drew of it.
         self._population = QtWidgets.QLabel()
         self._population.setObjectName("analysis-population")
@@ -1049,6 +1216,95 @@ class AnalysisSection:
         self._rebuild_add_menu()
         self.refresh()
         theme.subscribe(self._on_theme_changed)
+
+    def _build_layer_style(self) -> Any:
+        """Build the row that names and colors the selected layer (#1975)."""
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        row = QtWidgets.QHBoxLayout()
+        self._label_edit = QtWidgets.QLineEdit()
+        self._label_edit.setObjectName("analysis-layer-label")
+        self._label_edit.setPlaceholderText("Name of the selected layer")
+        self._label_edit.setAccessibleName("Name of the selected layer")
+        self._label_edit.setToolTip("The name of the selected layer. The legend shows it.")
+        self._label_edit.editingFinished.connect(self._on_label_edited)
+        row.addWidget(self._label_edit, 1)
+        self._color_button = QtWidgets.QToolButton()
+        self._color_button.setObjectName("analysis-layer-color")
+        self._color_button.setText("Color")
+        self._color_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QtWidgets.QMenu(self._color_button)
+        menu.addAction("Choose color…").triggered.connect(lambda _c=False: self._ask_color())
+        menu.addAction("Automatic color").triggered.connect(
+            lambda _c=False: self._color_selected(None)
+        )
+        self._color_button.setMenu(menu)
+        row.addWidget(self._color_button)
+        return row
+
+    def _build_settings(self) -> Any:
+        """Build the settings of the plot: a row for each, and the button that resets them."""
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+        self._settings_area = QtWidgets.QScrollArea()
+        self._settings_area.setObjectName("analysis-settings")
+        self._settings_area.setAccessibleName("Plot settings")
+        self._settings_area.setWidgetResizable(True)
+        self._settings_area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self._settings_area.setHorizontalScrollBarPolicy(
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        inner = QtWidgets.QWidget()
+        self._settings_form = QtWidgets.QFormLayout(inner)
+        self._settings_form.setContentsMargins(0, 0, 0, 0)
+        self._setting_fields: dict[str, Any] = {}
+        self._setting_rows: dict[str, Any] = {}
+
+        def spin(name: str, kind: Any, low: float, high: float, words: str) -> Any:
+            box = kind()
+            box.setRange(low, high)
+            box.setKeyboardTracking(False)
+            if kind is QtWidgets.QDoubleSpinBox:
+                box.setDecimals(4)
+                box.setStepType(QtWidgets.QAbstractSpinBox.StepType.AdaptiveDecimalStepType)
+            box.setMinimumWidth(60)
+            box.setAccessibleName(words)
+            box.setToolTip(_SETTING_TIPS[name])
+            box.valueChanged.connect(lambda _v, n=name: self._on_setting_edited(n))
+            return box
+
+        whole, real = QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox
+        for name, words in _SETTING_LABELS.items():
+            if name.endswith("_range"):
+                field = QtWidgets.QWidget()
+                pair = QtWidgets.QHBoxLayout(field)
+                pair.setContentsMargins(0, 0, 0, 0)
+                boxes = [spin(name, real, -1e9, 1e9, f"{words}, {end}") for end in ("low", "high")]
+                pair.addWidget(boxes[0], 1)
+                pair.addWidget(QtWidgets.QLabel("to"))
+                pair.addWidget(boxes[1], 1)
+                self._setting_fields[name] = tuple(boxes)
+            elif name in ("density", "full_length"):
+                field = self._setting_fields[name] = QtWidgets.QCheckBox(
+                    "Draw a density" if name == "density" else "Full length"
+                )
+                field.setToolTip(_SETTING_TIPS[name])
+                field.toggled.connect(lambda _c, n=name: self._on_setting_edited(n))
+            else:
+                kind = real if name in ("bin_width", "smooth") else whole
+                low = {"bins": 1, "bin_width": 0.0001}.get(name, 0)
+                field = spin(name, kind, low, SETTING_LIMITS.get(name, 1e9), words)
+                self._setting_fields[name] = field
+            self._setting_rows[name] = field
+            self._settings_form.addRow(words, field)
+        self._setting_fields["smooth"].setSpecialValueText("Off")
+        self._reset_button = QtWidgets.QPushButton("Reset plot settings")
+        self._reset_button.setObjectName("analysis-reset-settings")
+        self._reset_button.setToolTip("Give each setting of this plot its default again.")
+        self._reset_button.clicked.connect(lambda _c=False: self.reset_settings())
+        self._settings_form.addRow(self._reset_button)
+        self._settings_area.setWidget(inner)
+        return self._settings_area
 
     def _make_idealize_button(self, name: str) -> QtWidgets.QPushButton:
         """Build an **Idealize now…** button (#1978)."""
@@ -1095,10 +1351,15 @@ class AnalysisSection:
         return None
 
     def set_detail_level(self, level: str) -> None:
-        """Show the PRD code of each plot in its tooltip at the ``"expert"`` level (#1974)."""
+        """Follow the detail level: ``"expert"`` shows more than the other levels.
+
+        It shows the PRD code of each plot in its tooltip (#1974), and every display setting
+        in place of the common ones (#1975).
+        """
         self._expert = level == "expert"
         if not self._closed:
             self._sync_plot_tip()
+            self._sync_settings()
 
     @property
     def model_combo(self) -> QtWidgets.QComboBox:
@@ -1306,6 +1567,195 @@ class AnalysisSection:
         """The population line under the figure, or ``None`` while it does not show (#1973)."""
         return self._population.text() or None
 
+    @property
+    def hover_text(self) -> str:
+        """The value line under the figure: what is under the pointer, or how to read it."""
+        return "" if self._hover.isHidden() else self._hover.text()
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        """The display settings of the current plot that were changed from their defaults."""
+        return dict(self._settings.get(self.plot_id, {}))
+
+    @property
+    def setting_fields(self) -> dict[str, Any]:
+        """The control of each display setting, by name; a range has a low and a high box."""
+        return dict(self._setting_fields)
+
+    @property
+    def shown_settings(self) -> list[str]:
+        """The names of the settings that show for the plot at this detail level."""
+        if self._settings_area.isHidden():
+            return []
+        return [n for n, f in self._setting_rows.items() if self._settings_form.isRowVisible(f)]
+
+    @property
+    def label_edit(self) -> QtWidgets.QLineEdit:
+        """The name of the selected layer, as the legend shows it."""
+        return self._label_edit
+
+    @property
+    def color_button(self) -> QtWidgets.QToolButton:
+        """The color menu of the selected layer: *Choose color…* and *Automatic color*."""
+        return self._color_button
+
+    # --- the display settings (#1975) ----------------------------------------
+
+    def set_setting(self, name: str, value: Any | None) -> PlotOutcome:
+        """Draw the current plot with the setting ``name`` at ``value``, and return the draw.
+
+        ``None`` gives the setting its default again. Raises `ValueError` for a setting the
+        plot does not take, or a value it cannot have
+        ([`check_settings`][tether.services.plots.check_settings]).
+        """
+        chosen = self.settings
+        chosen.pop(name, None)
+        if value is not None:
+            chosen.update(check_settings(self.plot_id, {name: value}))
+            if chosen[name] == setting_defaults(self.plot_id)[name]:
+                del chosen[name]
+        self._settings[self.plot_id] = chosen
+        return self.refresh()
+
+    def reset_settings(self) -> PlotOutcome:
+        """Give each display setting of the current plot its default, and draw it again."""
+        self._settings.pop(self.plot_id, None)
+        return self.refresh()
+
+    def _on_setting_edited(self, name: str) -> None:
+        """Set what a control was changed to; say in the notice why a value is refused."""
+        field = self._setting_fields[name]
+        value: Any
+        if name == "bin_width":
+            low, high = bin_span(self.plot_id) or (0.0, 1.0)
+            name = "bins"
+            value = min(max(1, round((high - low) / field.value())), int(SETTING_LIMITS["bins"]))
+        elif name.endswith("_range"):
+            # The side that was not edited keeps its exact limit: its box shows it rounded.
+            limits = self._drawn_limits(name)
+            value = tuple(
+                kept if box.value() == round(kept, box.decimals()) else box.value()
+                for box, kept in zip(field, limits, strict=True)
+            )
+        elif name == "density":
+            value = field.isChecked()
+        elif name == "full_length":
+            name, value = "time_bins", FULL_LENGTH if field.isChecked() else None
+        else:
+            value = field.value() or (0.0 if name == "smooth" else None)
+        try:
+            self.set_setting(name, value)
+        except ValueError:
+            self._notice.setText("The low limit of an axis must be less than its high limit.")
+            self._sync_settings()
+
+    def _drawn_limits(self, name: str) -> tuple[float, float]:
+        """Return the limits of the axis of ``name``: those chosen, else those drawn."""
+        chosen = self.settings.get(name)
+        if chosen is not None:
+            return chosen
+        if self.figure is None:
+            return (0.0, 1.0)
+        low, high = getattr(self.figure.axes[0], f"get_{name[0]}lim")()
+        return (float(low), float(high))
+
+    def _sync_settings(self) -> None:
+        """Show the settings the plot takes at this detail level, each with its value."""
+        ready = self._project is not None and bool(self._series)
+        self._settings_area.setVisible(ready)
+        if not ready:
+            return
+        chosen = self.settings
+        values = {**setting_defaults(self.plot_id), **self._outcome.settings, **chosen}
+        span = bin_span(self.plot_id)
+        if span is not None:
+            values["bin_width"] = (span[1] - span[0]) / values["bins"]
+        if "time_bins" in values:
+            values["full_length"] = chosen.get("time_bins") == FULL_LENGTH
+        for name, field in self._setting_fields.items():
+            changed = {"bin_width": "bins", "full_length": "time_bins"}.get(name, name)
+            self._settings_form.setRowVisible(
+                self._setting_rows[name],
+                name in values
+                and (self._expert or name not in _EXPERT_SETTINGS or changed in chosen),
+            )
+            if name not in values:
+                continue
+            boxes = field if isinstance(field, tuple) else (field,)
+            shown = self._drawn_limits(name) if len(boxes) == 2 else (values[name],)
+            for box, value in zip(boxes, shown, strict=True):
+                blocker = box.blockSignals(True)
+                if name in ("density", "full_length"):
+                    box.setChecked(value)
+                elif name == "time_bins":
+                    # Zero stands for a length the traces give; the text says which, and how long.
+                    word = "Full length" if value == FULL_LENGTH else "Automatic"
+                    drawn = self._outcome.settings.get(name)
+                    box.setSpecialValueText(f"{word} ({drawn})" if drawn else word)
+                    box.setValue(chosen[name] if type(chosen.get(name)) is int else 0)
+                else:
+                    box.setValue(value)
+                box.blockSignals(blocker)
+
+    def set_label(self, index: int, label: str) -> PlotSeries:
+        """Name the series at ``index`` ``label``, draw again, and return it (#1975).
+
+        The legend, the layer list and an export use the name. Raises `ValueError` for an
+        empty name; one that another series has gets `` (2)``, as a new series does.
+        """
+        others = {s.label for k, s in enumerate(self._series) if k != index}
+        named = replace(self._series[index], label=_unique(label.strip(), others))
+        return self._restyle(index, named)
+
+    def set_color(self, index: int, color: str | None) -> PlotSeries:
+        """Draw the series at ``index`` in the ``#rrggbb`` ``color``, and return it (#1975).
+
+        ``None`` gives it the automatic color again. A plot that is not one of
+        [`COLOR_PLOTS`][tether.services.plots.COLOR_PLOTS] keeps its own colors.
+        """
+        return self._restyle(index, replace(self._series[index], color=color))
+
+    def _restyle(self, index: int, series: PlotSeries) -> PlotSeries:
+        self._default_layer = False
+        self._series[index] = series
+        self.refresh()
+        return series
+
+    def _on_label_edited(self) -> None:
+        row = self._layers.currentRow()
+        text = self._label_edit.text().strip()
+        if not 0 <= row < len(self._series):
+            if text:
+                self._notice.setText(_NO_LAYER_STYLE)
+        elif text and text != self._series[row].label:
+            self.set_label(row, text)
+            return
+        self._sync_buttons()
+
+    def _color_selected(self, color: str | None) -> None:
+        row = self._layers.currentRow()
+        if 0 <= row < len(self._series):
+            self.set_color(row, color)
+        else:
+            self._notice.setText(_NO_LAYER_STYLE)
+
+    def _ask_color(self) -> None:
+        from pyqtgraph.Qt import QtGui, QtWidgets  # noqa: PLC0415
+
+        row = self._layers.currentRow()
+        if not 0 <= row < len(self._series):
+            self._notice.setText(_NO_LAYER_STYLE)
+            return
+        series = self._series[row]
+        drawn = series_color(self.plot_id, row, len(self._series))
+        chosen = QtWidgets.QColorDialog.getColor(
+            QtGui.QColor(series.color or drawn),
+            self._widget,
+            f"Color of {series.label}",
+        )
+        if chosen.isValid():
+            self.set_color(row, chosen.name())
+
     # --- the project, the plot and the layer list ----------------------------
 
     def gate_buttons(self, require: Callable[..., Any]) -> None:
@@ -1437,6 +1887,7 @@ class AnalysisSection:
         self._model_change = None
         self._series.clear()
         self._layers.clear()
+        self._settings.clear()
         self._default_layer = False
         if self._project is not None and self._has_molecules():
             self._series.append(PlotSeries(ALL_MOLECULES, None))
@@ -1565,6 +2016,7 @@ class AnalysisSection:
             states=tuple(f"{n}={self._state_boxes[n].value()}" for n in spec.states),
             overwrite=True,
             efficiency=self.efficiency,
+            settings=tuple(f"{k}={json.dumps(v)}" for k, v in self.settings.items()),
         )
         try:
             result: SaveCompositionResult = run(request)
@@ -1652,6 +2104,7 @@ class AnalysisSection:
         finally:
             for widget, was in zip(blocked, previous, strict=True):
                 widget.blockSignals(was)
+        self._settings[spec.id] = dict(composition.settings)
         self._series = list(result.found)
         self._default_layer = False
         self._layers.clear()
@@ -1720,6 +2173,7 @@ class AnalysisSection:
                 frame_times=self._read_frame_times() if spec.time_keyword else None,
                 efficiency=self.efficiency,
                 include_rejected=self._include_rejected,
+                settings=self.settings,
             )
             first_fit = self._needs_first_fit(spec.needs_model)
             if first_fit:
@@ -1763,6 +2217,8 @@ class AnalysisSection:
         if outcome.figure is not None:
             self._canvas = _preview_canvas()(outcome.figure)
             self._canvas.setObjectName("analysis-canvas")
+            for event in ("motion_notify_event", "axes_leave_event", "figure_leave_event"):
+                self._canvas.mpl_connect(event, self._on_hover)
             self._canvas_layout.addWidget(self._canvas)
             self._preview.setCurrentWidget(self._canvas_host)
             self._canvas.draw_idle()
@@ -1774,6 +2230,9 @@ class AnalysisSection:
             previous.setParent(None)
             previous.deleteLater()
         self._outcome = outcome
+        self._hover.setText(HOVER_IDLE)
+        self._hover.setVisible(outcome.drawn)
+        self._sync_settings()
         self._apparent_warning.setVisible(self._shows_apparent_e())
         self._sync_model_change()
         self._stale_warning.setText("\n".join(outcome.warnings))
@@ -1788,6 +2247,13 @@ class AnalysisSection:
         self._sync_buttons()
         if announce and self._status is not None and outcome.drawn:
             self._status(_drawn_message(outcome))
+
+    def _on_hover(self, event: Any) -> None:
+        """Write the value under the pointer in the value line; off the axes, how to read one."""
+        text = None
+        if event.name == "motion_notify_event" and event.inaxes is not None:
+            text = hover_text(self._outcome, event.inaxes, event.xdata, event.ydata)
+        self._hover.setText(text or HOVER_IDLE)
 
     def _on_theme_changed(self, _active: theme.Theme) -> None:
         """Draw the preview again in the new theme's colours; the plot is not made again."""
@@ -2070,6 +2536,13 @@ class AnalysisSection:
         blocker = self._stale_box.blockSignals(True)
         self._stale_box.setChecked(selected and self._series[row].include_stale)
         self._stale_box.blockSignals(blocker)
+        self._label_edit.setText(self._series[row].label if selected else "")
+        self._color_button.setToolTip(
+            "The color of the selected layer."
+            if self.plot_id in COLOR_PLOTS
+            else "The color of the selected layer. This plot has colors of its own; the plots "
+            "that draw each layer in one color use it."
+        )
 
     def _sync_layer_texts(self) -> None:
         """Write each layer row: the name, the rule of a finished curation, the stale badge.
@@ -2077,6 +2550,8 @@ class AnalysisSection:
         The row's tooltip is the layer's population line (#1973).
         """
         badges = {entry.label: entry.badge() for entry in self._outcome.staleness}
+        from pyqtgraph.Qt import QtGui  # noqa: PLC0415
+
         lines = {p.label: p.text() for p in self._populations}
         for row, series in enumerate(self._series):
             item = self._layers.item(row)
@@ -2086,6 +2561,12 @@ class AnalysisSection:
             extras = [self._rule_words.get(series.label), badges.get(series.label)]
             item.setText(" — ".join([series.label, *(e for e in extras if e is not None)]))
             item.setToolTip(lines.get(series.label, ""))
+            swatch = QtGui.QIcon()
+            if series.color is not None:
+                pixmap = QtGui.QPixmap(12, 12)
+                pixmap.fill(QtGui.QColor(series.color))
+                swatch = QtGui.QIcon(pixmap)
+            item.setIcon(swatch)
 
     def _on_stale_clicked(self, checked: bool) -> None:
         row = self._layers.currentRow()

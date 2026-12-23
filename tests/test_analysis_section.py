@@ -23,6 +23,10 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 * the dwell-time plot lists each state by its E level, lowest first, and choosing one draws
   the curve of that state's index; the line above the figure gives the dwells and molecules
   of the population function, and R² only where a fit is drawn, with no verdict (#1976);
+* the pointer reads the value under it on the histogram, the heatmap and the
+  transition-density plot; a display setting, a layer's color and its name draw the plot
+  again and come back with a composition; each default is the registered one; and no color,
+  name, limit or smoothing changes the numbers an export writes (#1975);
 * the preview is drawn in the colours of the window theme and follows a change of it, while
   the figure keeps the export's colours and an exported file is the same in every theme
   (#1936, ADR-0174);
@@ -36,12 +40,13 @@ from __future__ import annotations
 
 import importlib.util
 import threading
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 import test_shell_idealize_project as fits
-from tether.services.plots import ALL_MOLECULES, PLOTS, PlotSeries
+from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 pytestmark = [
@@ -224,6 +229,7 @@ def test_the_preview_follows_a_theme_change_without_making_the_plot_again(
     path, _keys = modelled
     window_theme("light")
     section.set_project(path)
+    section.widget.resize(900, 700)  # room for the margin that `_margin` reads
     section.widget.show()
     figure, canvas = section.figure, section.canvas
     canvas.draw()
@@ -1319,7 +1325,9 @@ def test_the_dwell_state_chooser_lists_e_levels_in_ascending_order(section, thre
     np.testing.assert_array_equal(drawn.tau, expected.tau)
     np.testing.assert_array_equal(drawn.survival, expected.survival)
     reference = render_dwell_survival([(label, expected)])
-    assert _all_texts(section.figure) == _all_texts(reference)
+    # The legend names the layer where the renderer says "survival" (#1975).
+    named = _all_texts(reference).replace("survival single exp", f"{label} single exp")
+    assert _all_texts(section.figure) == named
 
     # The index box set from elsewhere (an opened composition) moves the chooser too.
     section.state_boxes["state"].setValue(2)
@@ -1420,6 +1428,708 @@ def test_state_levels_reads_each_states_mean_by_index(three_levels) -> None:
     assert state_levels(path, MODEL) == pytest.approx([0.6, -0.12, 0.35])
     with pytest.raises(KeyError):
         state_levels(path, "no-such-model")
+
+
+# --- display settings, layer color and name, hover values (#1975) ----------------------
+
+HISTOGRAM = "population_apparent_e_histogram"
+HEATMAP = "population_time_signal_histogram2d"
+TDP = "population_transition_density"
+
+
+@pytest.fixture(scope="module")
+def dynamic_path(tmp_path_factory):
+    """A 30-molecule project like a Papylio one: four states and a few hundred transitions."""
+    from _analysis_store import build_store_with_model
+
+    rng = np.random.default_rng(1)
+    stay = np.full((4, 4), 0.02)
+    np.fill_diagonal(stay, 0.94)
+    states = np.zeros((30, 160), dtype=int)
+    for row in states:
+        row[0] = rng.integers(4)
+        for j in range(1, row.size):
+            row[j] = rng.choice(4, p=stay[row[j - 1]])
+    folder = tmp_path_factory.mktemp("dynamic")
+    levels = np.array([0.15, 0.35, 0.55, 0.8])
+    project, _keys = build_store_with_model(folder, states, levels, model_name=MODEL)
+    return project.path
+
+
+def _point(section, x: float, y: float, *, panel: int = 0) -> str:
+    """Move the pointer to the data position ``(x, y)`` of a panel; return the value line."""
+    from matplotlib.backend_bases import MouseEvent
+
+    section.canvas.draw()
+    at = section.figure.axes[panel].transData.transform((x, y))
+    name = "motion_notify_event"
+    section.canvas.callbacks.process(name, MouseEvent(name, section.canvas, *at))
+    return section.hover_text
+
+
+def _tables(section, folder) -> dict[str, str]:
+    """Export the figure with its data; return each table without its header lines."""
+    from tether.analysis.plot_export import export_figure
+
+    folder.mkdir()
+    result = export_figure(
+        section.figure,
+        folder / "plot",
+        tether_export="plot:test",
+        source="test",
+        parameters=section.outcome.export_parameters(),
+        formats=("svg",),
+        data_csv=True,
+    )
+    return {
+        name: "\n".join(
+            line for line in path.read_text(encoding="utf-8").splitlines() if line[:1] != "#"
+        )
+        for name, path in result.data_paths.items()
+    }
+
+
+def _provenance(section, folder) -> dict:
+    import json
+
+    _tables(section, folder)
+    return json.loads((folder / "plot.provenance.json").read_text(encoding="utf-8"))["parameters"]
+
+
+def test_the_pointer_reads_the_bin_of_the_histogram(section, dynamic_path) -> None:
+    from tether.gui.analysis_section import HOVER_IDLE
+
+    section.set_project(dynamic_path)
+    section.add_series(PlotSeries("Again", None))
+    assert section.hover_text == HOVER_IDLE
+    result = section.outcome.results[0][1]
+    k = int(np.argmax(result.counts))
+    middle = float(result.bin_edges[k : k + 2].mean())
+    share = result.counts[k] / result.counts.sum()
+    value = f"density {result.counts[k]:.4g} ({share:.2%} of the values in range)"
+    assert _point(section, middle, 0.5) == (
+        f"E {result.bin_edges[k]:.3f} to {result.bin_edges[k + 1]:.3f}"
+        f" · All molecules: {value} · Again: {value}"
+    )
+    section.set_setting("density", False)
+    counted = section.outcome.results[0][1].counts[k]
+    assert counted == int(counted) > 1
+    assert f"All molecules: {counted:g} counts" in _point(section, middle, 0.5)
+
+    # Off the axes the line says how to read a value again.
+    from matplotlib.backend_bases import MouseEvent
+
+    name = "motion_notify_event"
+    section.canvas.callbacks.process(name, MouseEvent(name, section.canvas, 1, 1))
+    assert section.hover_text == HOVER_IDLE
+
+
+@pytest.mark.parametrize("frame_time", [None, 0.1])
+def test_the_pointer_reads_time_e_and_count_of_the_heatmap(qtbot, dynamic_path, frame_time) -> None:
+    from tether.gui.analysis_section import AnalysisSection
+    from tether.imaging.extract import read_molecules
+
+    movies = {m.decode() for m in read_molecules(dynamic_path)["movie_id"]}
+    page = AnalysisSection(frame_times=lambda _p: dict.fromkeys(movies, frame_time))
+    qtbot.addWidget(page.widget)
+    page.set_project(dynamic_path)
+    page.set_plot(HEATMAP)
+    result = page.outcome.results[0][1]
+    j = int(np.argmax(result.counts[20]))
+    e = result.signal_edges
+    when = "Frame 20" if frame_time is None else "Time 2 s"
+    x = 20.5 * (frame_time or 1.0)
+    assert _point(page, x, float(e[j : j + 2].mean())) == (
+        f"{when} · E {e[j]:.3f} to {e[j + 1]:.3f} · {result.counts[20, j]:g} counts"
+    )
+    page.close()
+
+
+def test_the_pointer_reads_the_transitions_of_the_tdp_in_each_panel(section, dynamic_path) -> None:
+    section.set_project(dynamic_path)
+    section.set_plot(TDP)
+    section.add_series(PlotSeries("Again", None))
+    result = section.outcome.results[1][1]
+    i, j = np.unravel_index(int(np.argmax(result.counts)), result.counts.shape)
+    e = result.signal_edges
+    text = _point(section, float(e[i : i + 2].mean()), float(e[j : j + 2].mean()), panel=1)
+    assert text.startswith(
+        f"From E {e[i]:.3f} to {e[i + 1]:.3f}, to E {e[j]:.3f} to {e[j + 1]:.3f} · "
+        f"{result.counts[i, j]:g} transitions (drawn smoothed: "
+    )
+
+
+def test_a_plot_without_bins_reads_the_position_on_its_axes(section, dynamic_path) -> None:
+    section.set_project(dynamic_path)
+    section.set_plot("population_state_number")
+    assert _point(section, 3.0, 2.0) == "Number of occupied states 3 · Molecules 2"
+
+
+def test_the_defaults_are_the_registered_ones(section, dynamic_path) -> None:
+    from tether.analysis.histogram import DEFAULT_NBINS, DEFAULT_SIGNAL_BINS
+    from tether.analysis.tdp import DEFAULT_TDP_SIGNAL_BINS
+    from tether.services import plots
+
+    section.set_project(dynamic_path)
+    section.set_detail_level("expert")
+    fields = section.setting_fields
+    for plot_id, bins in (
+        (HISTOGRAM, DEFAULT_NBINS),
+        (HEATMAP, DEFAULT_SIGNAL_BINS),
+        (TDP, DEFAULT_TDP_SIGNAL_BINS),
+    ):
+        section.set_plot(plot_id)
+        assert fields["bins"].value() == section.outcome.settings["bins"] == bins
+    assert fields["smooth"].value() == plots.TDP_SMOOTH_BINS
+    assert section.settings == {}
+
+
+@pytest.fixture
+def uneven_path(dynamic_path, tmp_path):
+    """The project with traces of 40, 100 and 160 frames, and the keys of each length."""
+    import shutil
+
+    from tether.imaging.extract import read_molecules
+    from tether.project.core import Project
+
+    path = tmp_path / "uneven.tether"
+    shutil.copy(dynamic_path, path)
+    keys = [k.decode() for k in read_molecules(path)["molecule_key"]]
+    by_length = {40: keys[:12], 100: keys[12:20], 160: keys[20:]}
+    project = Project.open(path)
+    for length, group in by_length.items():
+        for key in group:
+            project.set_analysis_window(key, 0, length)
+    return path, by_length
+
+
+def _cuts(outcome) -> list[str]:
+    """What each panel of the heatmap says of the frames it leaves out, on one line."""
+    return [
+        "".join(t.get_text() for t in ax.texts if "Cut at" in t.get_text()).replace("\n", " ")
+        for ax in outcome.figure.axes
+        if ax.get_label() != "<colorbar>"
+    ]
+
+
+def test_the_heatmap_says_where_it_is_cut_and_can_show_the_full_length(
+    section, uneven_path, monkeypatch
+) -> None:
+    from tether.services import plots
+
+    path, _keys = uneven_path
+    section.set_project(path)
+    section.set_plot(HEATMAP)
+    frames, full = (section.setting_fields[n] for n in ("time_bins", "full_length"))
+    # 18 of the 30 traces reach frame 100. The later frames are not in the counts, and N stays.
+    cut = section.outcome.results[0][1]
+    assert cut.counts.shape[0] == section.outcome.settings["time_bins"] == 100
+    assert frames.text() == "Automatic (100)" and not full.isChecked()
+    assert _cuts(section.outcome) == [
+        "Cut at frame 100: 10 of 30 traces go on, the longest to frame 160"
+    ]
+
+    full.setChecked(True)
+    whole = section.outcome.results[0][1]
+    assert section.settings == {"time_bins": "full"}
+    assert whole.counts.shape[0] == section.outcome.settings["time_bins"] == 160
+    assert frames.text() == "Full length (160)"
+    assert _cuts(section.outcome) == [""]
+    assert whole.n_molecules == cut.n_molecules == 30
+    np.testing.assert_array_equal(whole.counts[:100], cut.counts)
+    assert whole.counts[100:].sum() == whole.counts.sum() - cut.counts.sum() > 0
+
+    # A number takes the place of the full length, and is a cut like any other.
+    frames.setValue(50)
+    assert not full.isChecked()
+    assert _cuts(section.outcome) == [
+        "Cut at frame 50: 18 of 30 traces go on, the longest to frame 160"
+    ]
+    frames.setValue(0)
+    assert frames.text() == "Automatic (100)"
+    monkeypatch.setattr(plots, "HEATMAP_COVERAGE", 0.8)
+    assert section.refresh().settings["time_bins"] == 40
+
+
+@pytest.mark.parametrize("silent", [160, 20])
+def test_a_trace_with_no_signal_has_no_part_in_where_the_heatmap_is_cut(tmp_path, silent) -> None:
+    from _analysis_store import build_store_with_model
+    from tether.idealize import NO_STATE
+    from tether.services.plots import compose_plot
+
+    # 13 traces end at frame 60 and 12 at frame 120; five more have no signal in their window.
+    ends = [60] * 13 + [120] * 12 + [silent] * 5
+    states = np.full((30, 160), NO_STATE)
+    for row, end in zip(states[:25], ends, strict=False):
+        row[:end] = 1
+    project, keys = build_store_with_model(
+        tmp_path, states, np.array([0.2, 0.7]), windows=[(0, end) for end in ends]
+    )
+    for settings, frames, note in (
+        ({}, 60, "Cut at frame 60: 12 of 25 traces go on, the longest to frame 120"),
+        ({"time_bins": "full"}, 120, ""),
+    ):
+        outcome, with_signal = (
+            compose_plot(project.path, HEATMAP, [PlotSeries("s", chosen)], settings=settings)
+            for chosen in (None, keys[:25])
+        )
+        result = outcome.results[0][1]
+        assert result.n_molecules == 25
+        assert outcome.settings["time_bins"] == frames
+        assert _cuts(outcome) == _cuts(with_signal) == [note]
+        np.testing.assert_array_equal(result.counts, with_signal.results[0][1].counts)
+
+
+@pytest.mark.parametrize("asked, frames", [(None, 100), ("full", 160), (70, 70)])
+def test_compared_conditions_have_the_same_time_range(uneven_path, asked, frames) -> None:
+    from tether.imaging.extract import read_molecules
+    from tether.services.plots import compose_plot
+
+    path, keys = uneven_path
+    # Half of the first condition ends at frame 40, half of the second at frame 100.
+    short = PlotSeries("short", keys[40][:8] + keys[160][:2])
+    long = PlotSeries("long", keys[40][8:] + keys[100])
+    movies = {m.decode() for m in read_molecules(path)["movie_id"]}
+    settings = {} if asked is None else {"time_bins": asked}
+    for series in ([short, long], [long, short]):
+        outcome = compose_plot(
+            path, HEATMAP, series, settings=settings, frame_times=dict.fromkeys(movies, 0.1)
+        )
+        first, second = (result for _, result in outcome.results)
+        np.testing.assert_array_equal(first.time_edges, second.time_edges)
+        assert first.counts.shape == second.counts.shape
+        assert first.counts.shape[0] == outcome.settings["time_bins"] == frames
+        panels = [ax for ax in outcome.figure.axes if ax.get_label() != "<colorbar>"]
+        assert all(ax.get_xlim() == pytest.approx((0.0, frames / 10)) for ax in panels)
+        # Each panel speaks of its own traces, in the unit of its axis.
+        said = dict(zip([s.label for s in series], _cuts(outcome), strict=True))
+        at = f"Cut at {frames / 10:g} s:"
+        short_goes_on = f"{at} 2 of 10 traces go on, the longest to 16 s"
+        long_goes_on = f"{at} 8 of 12 traces go on, the longest to 10 s"
+        assert said == {
+            "short": "" if asked == "full" else short_goes_on,
+            "long": long_goes_on if asked == 70 else "",
+        }
+
+
+def test_the_tdp_of_a_few_hundred_transitions_covers_a_connected_area(
+    section, dynamic_path
+) -> None:
+    from scipy.ndimage import label
+
+    section.set_project(dynamic_path)
+    section.set_plot(TDP)
+    result = section.outcome.results[0][1]
+    assert 200 <= result.n_transitions <= 900
+
+    def drawn():
+        mesh = section.figure.axes[0].collections[0]
+        return np.asarray(mesh.get_array()) > mesh.norm.vmin
+
+    parts, count = label(drawn())
+    sizes = np.bincount(parts.ravel())[1:]
+    # One area holds nearly every drawn pixel, and no part is a single pixel.
+    assert sizes.max() >= 0.9 * sizes.sum() and sizes.min() > 50
+    assert sizes.max() > 100 * np.count_nonzero(result.counts)
+    assert "Smoothed for display (σ = 2 bins)" in _all_texts(section.figure)
+
+    # With the smoothing off, the same counts are drawn as they are: single pixels.
+    section.set_detail_level("expert")
+    section.setting_fields["smooth"].setValue(0)
+    np.testing.assert_array_equal(section.outcome.results[0][1].counts, result.counts)
+    parts, count = label(drawn())
+    assert count == np.count_nonzero(result.counts)
+    assert "Smoothed" not in _all_texts(section.figure)
+
+
+def test_a_setting_draws_the_plot_again_and_comes_back_with_a_composition(
+    section, dynamic_path, tmp_path
+) -> None:
+    import json
+
+    section.set_project(dynamic_path)
+    fields = section.setting_fields
+    before = section.figure
+    fields["bin_width"].setValue(0.05)
+    assert section.figure is not before
+    assert section.outcome.results[0][1].counts.size == fields["bins"].value() == 30
+    low, high = fields["x_range"]
+    low.setValue(0.1)
+    high.setValue(0.9)
+    assert section.figure.axes[0].get_xlim() == (0.1, 0.9)
+    section.set_label(0, "Wild type")
+    section.set_color(0, "#AA00AA")
+    chosen = {"bins": 30, "x_range": (0.1, 0.9)}
+    assert section.settings == chosen
+    out = tmp_path / "c.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["version"] == 4
+    assert saved["parameters"]["settings"] == {"bins": 30, "x_range": [0.1, 0.9]}
+    assert saved["series"][0]["color"] == "#aa00aa"
+
+    assert section.reset_settings().settings["bins"] == 151
+    assert section.settings == {}
+    section.set_color(0, None)
+    section.set_label(0, "Other")
+    assert section.open_composition(out) is not None, section.notice_text
+    assert section.settings == chosen
+    assert (section.series[0].label, section.series[0].color) == ("Wild type", "#aa00aa")
+    assert section.figure.axes[0].get_xlim() == (0.1, 0.9)
+    assert fields["bins"].value() == 30
+
+
+def test_a_composition_keeps_the_full_length_of_the_heatmap(section, uneven_path, tmp_path) -> None:
+    path, _keys = uneven_path
+    section.set_project(path)
+    section.set_plot(HEATMAP)
+    section.setting_fields["full_length"].setChecked(True)
+    out = tmp_path / "c.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert section.reset_settings().settings["time_bins"] == 100
+    assert not section.setting_fields["full_length"].isChecked()
+    assert section.open_composition(out) is not None, section.notice_text
+    assert section.setting_fields["full_length"].isChecked()
+    assert section.outcome.settings["time_bins"] == 160
+
+
+def test_a_composition_with_no_setting_and_no_color_keeps_its_old_version(
+    section, dynamic_path, tmp_path
+) -> None:
+    import json
+
+    section.set_project(dynamic_path)
+    section.set_setting("bins", 40)
+    section.set_setting("bins", 151)  # the default again
+    out = tmp_path / "c.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 1
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"),
+    [
+        ({"bins": 0}, "is 1 to 1000"),
+        ({"bins": 10**9}, "is 1 to 1000"),
+        ({"bins": 12.5}, "is a number"),
+        ({"smooth": 2}, "takes no setting 'smooth'"),
+        ({"x_range": [1, 0]}, "a low and a higher limit"),
+        ({"x_range": [0, float("nan")]}, "a low and a higher limit"),
+        ({"density": 1}, "is true or false"),
+        ([], "'settings' must be an object"),
+    ],
+)
+def test_a_composition_with_a_bad_setting_is_refused(
+    section, dynamic_path, tmp_path, settings, reason
+) -> None:
+    import json
+
+    section.set_project(dynamic_path)
+    section.set_setting("bins", 40)
+    out = tmp_path / "c.json"
+    section.save_composition(out)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    data["parameters"]["settings"] = settings
+    out.write_text(json.dumps(data), encoding="utf-8")
+    assert section.open_composition(out) is None
+    assert reason in section.notice_text
+    assert section.settings == {"bins": 40}
+
+
+def test_a_refused_limit_says_why_and_keeps_the_plot(section, dynamic_path) -> None:
+    section.set_project(dynamic_path)
+    before = section.figure
+    low, _high = section.setting_fields["x_range"]
+    low.setValue(2.0)
+    assert section.figure is before and section.settings == {}
+    assert "low limit" in section.notice_text
+    assert low.value() == -0.25
+    # A logarithmic axis cannot start at 0: the page says so in place of the figure.
+    section.set_plot("population_dwell_times")
+    assert section.set_setting("y_range", (0.0, 1.0)).figure is None
+    assert "logarithmic" in section.empty_text
+    assert section.reset_settings().drawn
+
+
+@pytest.mark.parametrize("plot_id", [HISTOGRAM, TDP, "population_dwell_times"])
+def test_color_name_limits_and_smoothing_change_no_exported_number(
+    section, dynamic_path, tmp_path, plot_id
+) -> None:
+    section.set_project(dynamic_path)
+    section.set_plot(plot_id)
+    before = _tables(section, tmp_path / "before")
+    section.set_color(0, "#aa00aa")
+    assert _tables(section, tmp_path / "color") == before
+    section.set_setting("x_range", (0.1, 0.9))
+    if plot_id == TDP:
+        section.set_setting("smooth", 5.0)
+    assert _tables(section, tmp_path / "limits") == before
+    section.set_label(0, "Wild type")
+    named = _tables(section, tmp_path / "named")
+    assert {k: v.replace("Wild type", ALL_MOLECULES) for k, v in named.items()} == before
+
+
+def test_an_export_records_the_settings_the_color_and_the_name(
+    section, dynamic_path, tmp_path
+) -> None:
+    section.set_project(dynamic_path)
+    section.set_plot(TDP)
+    display = _provenance(section, tmp_path / "tdp")["display"]
+    assert display["settings"]["smooth"] == 2.0
+    assert display["smoothing"] == {"smooth": [2.0, 2.0], "interp_res": 0, "normalized": False}
+    section.set_plot(HISTOGRAM)
+    section.set_setting("x_range", (0.0, 1.0))
+    section.set_label(0, "Wild type")
+    section.set_color(0, "#aa00aa")
+    record = _provenance(section, tmp_path / "a1")
+    assert record["display"]["settings"] == {
+        "bins": 151,
+        "density": True,
+        "x_range": [0.0, 1.0],
+        "y_range": None,
+    }
+    (series,) = record["series"]
+    assert (series["label"], series["display"]["color"]) == ("Wild type", "#aa00aa")
+
+
+def test_the_legend_and_the_plot_use_the_layers_name_and_color(section, dynamic_path) -> None:
+    from matplotlib.colors import to_hex
+
+    section.set_project(dynamic_path)
+    legend = section.figure.axes[0].get_legend
+    assert [t.get_text() for t in legend().get_texts()] == [ALL_MOLECULES]
+    # The controls act on the selected layer.
+    section.label_edit.setText("Wild type")
+    section.label_edit.editingFinished.emit()
+    section.set_color(0, "#aa00aa")
+    axes = section.figure.axes[0]
+    assert [t.get_text() for t in axes.get_legend().get_texts()] == ["Wild type"]
+    assert to_hex(axes.patches[0].get_facecolor()) == "#aa00aa"
+    assert not section.layers.item(0).icon().isNull()
+    assert section.layers.item(0).text() == "Wild type"
+
+    # A second layer of the same name gets its own; each is drawn in its own color.
+    section.add_series(PlotSeries("Mutant", None))
+    assert section.set_label(1, "Wild type").label == "Wild type (2)"
+    axes = section.figure.axes[0]
+    drawn = [to_hex(a.get_edgecolor()) for a in axes.patches]
+    assert drawn == ["#aa00aa", "#d55e00"]
+    handles = axes.get_legend().legend_handles
+    assert [to_hex(h.get_color()) for h in handles] == drawn
+
+    # Automatic color: the renderer's own again.
+    section.layers.setCurrentRow(0)
+    section.color_button.menu().actions()[1].trigger()
+    assert section.series[0].color is None
+    assert to_hex(section.figure.axes[0].patches[0].get_edgecolor()) == "#0072b2"
+
+
+@pytest.mark.parametrize(
+    "plot_id", sorted(set(COLOR_PLOTS) - {"population_fret_cloud_alpha_shape"})
+)
+def test_a_color_that_comes_again_colors_only_its_own_layer(dynamic_path, plot_id) -> None:
+    from matplotlib.colors import to_rgba_array
+
+    from tether.services.plots import compose_plot
+
+    # The fifth and sixth layers have the colors of the first two, with another line style.
+    layers = [PlotSeries(name, None) for name in "abcdef"]
+
+    def drawn(series) -> list[list[tuple[str, str, str]]]:
+        """The colors of every data artist and of every legend handle, in drawing order."""
+        figure = compose_plot(dynamic_path, plot_id, series, model_name=MODEL).figure
+        groups = []
+        for ax in figure.axes:
+            data = {*ax.lines, *ax.patches, *ax.collections}
+            groups.append([a for a in ax.get_children() if a in data])
+            groups.append(ax.get_legend().legend_handles if ax.get_legend() else [])
+        gets = ("get_color", "get_facecolor", "get_edgecolor")
+        return [
+            [
+                tuple(
+                    str(np.round(to_rgba_array(getattr(a, get)()), 3))
+                    for get in gets
+                    if hasattr(a, get)
+                )
+                for a in group
+            ]
+            for group in groups
+        ]
+
+    before = drawn(layers)
+    changed = []
+    for k, layer in enumerate(layers):
+        after = drawn([*layers[:k], replace(layer, color="#123456"), *layers[k + 1 :]])
+        changed.append(
+            [
+                [i for i, pair in enumerate(zip(old, new, strict=True)) if pair[0] != pair[1]]
+                for old, new in zip(before, after, strict=True)
+            ]
+        )
+    # Each layer owns the same number of artists, drawn together and in the layers' order.
+    assert any(changed[0])
+    for group in range(len(before)):
+        owned = [layer[group] for layer in changed]
+        assert len({len(own) for own in owned}) == 1, owned
+        assert sum(owned, []) == sorted(set(sum(owned, []))), owned
+
+
+@pytest.mark.parametrize("empty", [(), (0, 2, 3), (1, 2, 3), (1, 2, 3, 4)])
+def test_a_color_reaches_the_boundary_of_its_own_alpha_shape(empty) -> None:
+    from matplotlib.colors import to_hex, to_rgba_array
+
+    from tether.analysis.cloud import alpha_shape
+    from tether.analysis.plot_export import render_alpha_shape
+    from tether.services import plots
+
+    grid = np.stack(np.meshgrid(np.linspace(0, 1, 5), np.linspace(0, 1, 5)), axis=-1).reshape(-1, 2)
+    # An empty shape draws no boundary, and the fifth layer has the first one's color.
+    results = [
+        (name, alpha_shape(grid, alpha=1e-6 if k in empty else 1.0))
+        for k, name in enumerate("abcdef")
+    ]
+    drawn = [k for k in range(6) if k not in empty]
+    assert [k for k, (_, shape) in enumerate(results) if not shape.is_empty] == drawn
+    for chosen in drawn:
+        figure = render_alpha_shape(results, time_dt=1.0)
+        layers = [
+            PlotSeries(name, None, color="#123456" if k == chosen else None)
+            for k, (name, _) in enumerate(results)
+        ]
+        plots._name_and_color(figure, "population_fret_cloud_alpha_shape", layers, results)
+        (axes,) = figure.axes
+        for artists in (axes.collections, axes.get_legend().legend_handles):
+            colors = [to_hex(to_rgba_array(artist.get_color())[0]) for artist in artists]
+            assert [k for k, c in zip(drawn, colors, strict=True) if c == "#123456"] == [chosen]
+
+
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_every_plot_draws_with_colors_a_name_and_limits(section, dynamic_path, plot_id) -> None:
+    from matplotlib.colors import to_hex
+    from matplotlib.text import Text
+
+    section.set_project(dynamic_path)
+    section.set_plot(plot_id)
+    section.set_color(0, "#aa00aa")
+    assert section.outcome.drawn, section.empty_text
+    texts = section.figure.findobj(Text)
+    assert not {"histogram", "survival", "RMSE"} & {t.get_text() for t in texts}
+    # The color is the layer's alone: no title, note or axis line takes it.
+    axes = section.figure.axes[0]
+    assert "#aa00aa" not in {to_hex(t.get_color()) for t in texts}
+    assert "#aa00aa" not in {to_hex(s.get_edgecolor()) for s in axes.spines.values()}
+    used = set()
+    for artist in [*axes.lines, *axes.patches, *axes.collections]:
+        for get in ("get_color", "get_facecolor", "get_edgecolor"):
+            colors = getattr(artist, get, lambda: "none")()
+            for color in (
+                np.atleast_2d(np.asarray(colors)) if not isinstance(colors, str) else [colors]
+            ):
+                if len(color):
+                    used.add(to_hex(color))
+    assert ("#aa00aa" in used) == (plot_id in COLOR_PLOTS)
+    low, high = axes.get_xlim()
+    section.set_setting("x_range", (low, (low + high) / 2))
+    assert section.figure.axes[0].get_xlim() == pytest.approx((low, (low + high) / 2))
+
+
+def test_the_y_limits_of_a_dwell_time_plot_leave_its_residuals_alone(section, dynamic_path) -> None:
+    section.set_project(dynamic_path)
+    section.set_plot("population_dwell_times")
+    data, residuals = section.figure.axes[:2]
+    assert residuals.get_ylabel() == "Resid."
+    before = residuals.get_ylim()
+    assert section.set_setting("y_range", (0.01, 0.5)).drawn
+    data, residuals = section.figure.axes[:2]
+    assert data.get_ylim() == (0.01, 0.5)
+    assert residuals.get_ylim() == before
+
+
+def test_a_setting_a_color_or_a_layer_that_cannot_be_drawn_is_refused_with_its_reason(
+    dynamic_path, tmp_path
+) -> None:
+    from tether.services import RequestRefused, SaveCompositionRequest, run
+    from tether.services.plots import compose_plot
+
+    class Unreadable:
+        def molecule_keys_in(self, _project):
+            raise ValueError("its rule cannot be read")
+
+    outcome = compose_plot(dynamic_path, HEATMAP, [PlotSeries("bad", Unreadable())])
+    assert outcome.missing.endswith("cannot be drawn for 'bad': its rule cannot be read")
+    with pytest.raises(ValueError, match="a series color is #rrggbb, not 'red'"):
+        PlotSeries("red", None, color="red")
+    target = tmp_path / "plot.json"
+    with pytest.raises(RequestRefused, match="'bins=many' is not NAME=JSON"):
+        run(
+            SaveCompositionRequest(
+                path=str(target),
+                project=str(dynamic_path),
+                plot=HISTOGRAM,
+                series=("all",),
+                settings=("bins=many",),
+            )
+        )
+    assert not target.exists()
+
+
+def test_the_detail_level_shows_the_common_settings_or_all(section, dynamic_path) -> None:
+    assert section.shown_settings == []  # no project: nothing to set
+    section.set_project(dynamic_path)
+    section.set_plot(TDP)
+    simple = ["bins", "x_range", "y_range"]
+    assert section.shown_settings == simple
+    section.set_detail_level("expert")
+    assert section.shown_settings == ["bins", "bin_width", *simple[1:], "density", "smooth"]
+    # One that was changed stays in view at Simple, so a changed plot is never unexplained.
+    section.setting_fields["density"].setChecked(True)
+    assert section.outcome.results[0][1].density
+    section.set_detail_level("simple")
+    assert section.shown_settings == [*simple, "density"]
+
+
+def test_the_shell_passes_its_detail_level_to_the_plot_settings(qtbot, dynamic_path) -> None:
+    from tether.gui.shell import TetherShell
+
+    shell = TetherShell()
+    qtbot.addWidget(shell.window)
+    try:
+        section = shell.analysis_section
+        section.set_project(dynamic_path)
+        shell.set_detail_level("expert")
+        assert "density" in section.shown_settings
+        shell.set_detail_level("simple")
+        assert "density" not in section.shown_settings
+    finally:
+        shell.close()
+
+
+def test_with_no_layer_selected_the_name_and_color_say_to_select_one(
+    section, dynamic_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    section.set_project(dynamic_path)
+    opened: list[str] = []
+
+    def get_color(initial, *_a, **_k):
+        opened.append(initial.name())
+        return QtGui.QColor("#123456")
+
+    monkeypatch.setattr(QtWidgets.QColorDialog, "getColor", get_color)
+    choose = section.color_button.menu().actions()[0]
+    choose.trigger()
+    assert section.series[0].color == "#123456"
+    choose.trigger()
+    # The dialog opens on the color the series is drawn in, then on the chosen one.
+    assert opened == ["#4c72b0", "#123456"]
+    section.layers.setCurrentRow(-1)
+    choose.trigger()
+    assert "Select a series" in section.notice_text
+    section.label_edit.setText("x")
+    section.label_edit.editingFinished.emit()
+    assert section.label_edit.text() == ""
+    assert section.series_labels == [ALL_MOLECULES]
 
 
 # --- the plot chooser's groups, lines and reasons (#1974) ---------------------------------

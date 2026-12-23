@@ -1262,7 +1262,8 @@ class TetherShell:
         )
         # The Curate movie viewer follows the level too (#1949).
         self._detail.changed.connect(self._level_movie_panel)
-        # The plot list of Analyze shows each plot's code at the Expert level (#1974).
+        # So do the plot list of Analyze, which shows each plot's code at the Expert level
+        # (#1974), and the settings of its plots (#1975).
         self._analysis_section.set_detail_level(self._detail.level)
         self._detail.changed.connect(self._analysis_section.set_detail_level)
         self._preferences_dialog: Any | None = None
