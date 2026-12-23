@@ -46,6 +46,7 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.messages import Place, RefusalMessage, show_refusal
 from tether.services import movie_import as mi
 from tether.services.base import RequestRefused, ServiceError
 
@@ -84,12 +85,12 @@ _NOT_MAPPABLE = "is not memory-mappable"
 # Each names only the files refused for how they store their frames ({names}), so a file
 # refused for another reason in the same batch is not given this remedy.
 _STORAGE_WHY = (
-    "Why: Tether reads a movie in place, one frame at a time, without loading the whole "
+    "Tether reads a movie in place, one frame at a time, without loading the whole "
     "file. That needs an uncompressed TIFF that keeps its frames one after another. The "
     "frames of {names} are compressed, or kept in separate pieces."
 )
 _STORAGE_TODO = (
-    "What to do: open {names} in Fiji and save a copy{each} with File > Save As > Tiff…, "
+    "open {names} in Fiji and save a copy{each} with File > Save As > Tiff…, "
     "under a new name. Then add the copy. The guide Import movies shows the steps."
 )
 
@@ -178,11 +179,12 @@ def _read_movies(paths: Sequence[Path]) -> tuple[list[tuple[Any, Any]], list[Ref
     return found, refused
 
 
-def refusal_text(added: int, refused: Sequence[Refusal]) -> str:
+def refusal_text(added: int, refused: Sequence[Refusal]) -> str | RefusalMessage:
     """Return the message of one **Add movies**: what was added, each file refused, what to do.
 
     Each refused file is one line. When a file was refused only for how it stores its
-    frames, the message says why and what to do, in that order.
+    frames, the message is a [`RefusalMessage`][tether.gui.messages.RefusalMessage], which
+    says why and what to do, with the reader's words as its details (#1924).
     """
     lines = [f"Added {added} movie(s)."] if added else []
     if refused:
@@ -192,7 +194,12 @@ def refusal_text(added: int, refused: Sequence[Refusal]) -> str:
     if storage:
         names = ", ".join(storage)
         each = " of each" if len(storage) > 1 else ""
-        lines += [_STORAGE_WHY.format(names=names), _STORAGE_TODO.format(names=names, each=each)]
+        return RefusalMessage(
+            "\n".join(lines),
+            _STORAGE_WHY.format(names=names),
+            _STORAGE_TODO.format(names=names, each=each),
+            tuple(r.detail for r in refused),
+        )
     return "\n".join(lines) or "No movie added."
 
 
@@ -1442,7 +1449,7 @@ class ImportPage:
 
     def _say(
         self,
-        text: str,
+        text: str | RefusalMessage,
         *,
         status: str | None = None,
         refused: Sequence[Refusal] = (),
@@ -1454,7 +1461,11 @@ class ImportPage:
         In the window's Messages panel, each refused file, and each of ``entries`` (one per
         affected movie), is an entry of its own under the status line (#1925).
         """
-        self._message.setText(text)
+        if isinstance(text, RefusalMessage):
+            show_refusal(text, Place.INLINE, self._message)
+            text = text.text
+        else:
+            self._message.setText(text)
         self._guide_link.setVisible(any(r.storage for r in refused))
         self._details.setPlainText("\n".join(r.detail for r in refused))
         self._details_button.setVisible(bool(refused))

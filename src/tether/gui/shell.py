@@ -32,7 +32,9 @@ The window hosts its **sections** (#341, ADR-0116): the central widget is a
 ``QStackedWidget`` with one page per section of the
 [`SectionRegistry`][tether.gui.sections.SectionRegistry] — Prepare, Curate and
 correct, Analyze (Deposit is registered but hidden until #956) — and each dock belongs to
-one section and shows only while that section is current.
+one section and shows only while that section is current. The update notice of
+``tether-gui`` puts its bar above that widget, in a central widget that holds both
+([`tether.gui.update_notice`][], #1930).
 [`TetherShell.set_section`][tether.gui.shell.TetherShell.set_section] switches; a
 switch never touches the session lock of ADR-0055.
 
@@ -138,7 +140,7 @@ if TYPE_CHECKING:
     from os import PathLike
     from typing import Protocol
 
-    from pyqtgraph.Qt import QtWidgets
+    from pyqtgraph.Qt import QtCore, QtWidgets
 
     from tether.analysis.overlap import OverlapInfo
     from tether.gui.category_editor import CategoryEdit, CategoryEditor, CategorySource
@@ -266,6 +268,14 @@ _DEFAULT_SECTION = CURATE_SECTION
 #: The version of the window layout the shell stores (#1933). A stored layout of another
 #: version is not restored, so raise it when a change makes an older layout wrong.
 _LAYOUT_VERSION = 1
+
+#: The size of a window with no stored layout (#1930): this share of the available screen
+#: in each direction, and at most this width and height in logical pixels.
+_FIRST_SCREEN_SHARE = 0.8
+_FIRST_SIZE_CAP = (1600, 1000)
+#: The height kept above the start page for the update question of a first start, whose bar
+#: is put there after the window has its size ([`tether.gui.update_notice`][]).
+_QUESTION_ROOM = 80
 
 #: The docks built on first use, after the stored layout was restored (#628). A stored
 #: layout that places a dock the window lacks and that is not one of these names a dock
@@ -564,6 +574,84 @@ def _new_movie_panel() -> Any:
     from tether.gui.movie_panel import NapariMoviePanel
 
     return NapariMoviePanel(title="Tether — movie", show=False)
+
+
+def _elided_label() -> Any:
+    """A one-line label that draws its text elided with ``…`` where it has too little room (#1935).
+
+    ``text()`` stays whole, for the tooltip and a screen reader; ``shown_text()`` is the text
+    as drawn. The section bar can shrink it, so it never pushes the item after it off the bar.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    class _ElidedLabel(QtWidgets.QLabel):
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - Qt override
+            width = self.fontMetrics().horizontalAdvance("Next step…")
+            return QtCore.QSize(width, super().minimumSizeHint().height())
+
+        def shown_text(self) -> str:
+            return self.fontMetrics().elidedText(
+                self.text(), QtCore.Qt.TextElideMode.ElideRight, self.contentsRect().width()
+            )
+
+        def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
+            painter = QtGui.QPainter(self)
+            self.style().drawItemText(
+                painter,
+                self.contentsRect(),
+                self.alignment(),
+                self.palette(),
+                self.isEnabled(),
+                self.shown_text(),
+                self.foregroundRole(),
+            )
+            painter.end()
+
+    label = _ElidedLabel()
+    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    return label
+
+
+def _step_control(readiness: Any, keymap: Keymap) -> str:
+    """The control that does the next step, to follow its text on the section bar (#1935).
+
+    Return ``""`` when the step has no control of its own: a job to wait for or to retry, or
+    accept and reject with no key. The window has no fit control in Analyze, so the text for
+    the fits names the menu of Curate and correct.
+    """
+    from tether.gui import corrected_review as review
+    from tether.gui.keymap_editor import chord_label
+
+    step = readiness.next_step
+    if step.stage is None:
+        return ""
+    stage = readiness.stage(step.stage)
+    if step.action != stage.action or stage.state.value == "running":
+        return ""
+    if step.stage in ("sources", "map", "traces"):
+        return "click Extract…"
+    if step.stage == "curation":
+        keys = []
+        for action, verb in ((CurationAction.ACCEPT, "accept"), (CurationAction.REJECT, "reject")):
+            chords = sorted(keymap.chords_for(Command(action)), key=lambda c: (c[1], c[0]))
+            if chords:
+                keys.append(f"{chord_label(*chords[0])} to {verb}")
+        return "press " + ", ".join(keys) if keys else ""
+    if step.stage == "corrections":
+        button = {
+            "CALIBRATION_APPROVED": review.APPLY_TEXT,
+            "CORRECTED_REVIEW": review.FINISH_TEXT,
+            "CALIBRATION_STALE": review.AGAIN_TEXT,
+        }.get(readiness.correction_state)
+        if button is not None:
+            return f"click {button} on {review.TITLE}"
+        return "choose Process → Review factors"
+    if step.stage == "fits":
+        # A stale fit that came from tMAVEN goes back there, not to a fit of the window.
+        if step.action.startswith("hand "):
+            return "choose Process → Hand to tMAVEN… in Curate and correct"
+        return "choose Process → Idealize project… in Curate and correct"
+    return ""
 
 
 def _local_paths(mime: Any) -> list[Path]:
@@ -1127,6 +1215,9 @@ class TetherShell:
         )
         # The Curate movie viewer follows the level too (#1949).
         self._detail.changed.connect(self._level_movie_panel)
+        # The plot list of Analyze shows each plot's code at the Expert level (#1974).
+        self._analysis_section.set_detail_level(self._detail.level)
+        self._detail.changed.connect(self._analysis_section.set_detail_level)
         self._preferences_dialog: Any | None = None
 
         self._window = QtWidgets.QMainWindow()
@@ -1527,14 +1618,14 @@ class TetherShell:
             self._window,
             self.open_help,
             shown=lambda: self._show_hint(self._section),
-            resized=self._place_hint,
+            page=self._section_stack,
+            page_moved=self._place_hint,
         )
         # The default layout, kept before a stored one is restored, for View -> Reset
-        # layout (#628). A window never shown reports Qt's placeholder size and takes its
-        # real one from its size hint on the first show; adjustSize applies that sizing now,
-        # so the size kept is the one a fresh launch shows.
+        # layout (#628). A window never shown reports Qt's placeholder size, and adjustSize
+        # gives it a real one, so the docks have sizes to keep. The size a fresh launch shows
+        # is set at the end, once the section bar and the status bar are filled (#1930).
         self._window.adjustSize()
-        self._default_size = self._window.size()
         self._default_state = self._window.saveState(_LAYOUT_VERSION)
         self._default_docks = set(self._dock_default_area)
 
@@ -1746,9 +1837,8 @@ class TetherShell:
         self._act_next_step.setObjectName("next-step")
         self._act_next_step.triggered.connect(self.go_to_next_step)
         self._section_bar.addSeparator()
-        self._next_step_label = QtWidgets.QLabel()
+        self._next_step_label = _elided_label()
         self._next_step_label.setObjectName("next-step-label")
-        self._next_step_label.setWordWrap(False)
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
         # The ? of each section (#1938): it shows while its section shows.
@@ -1881,6 +1971,11 @@ class TetherShell:
         self._window.statusBar().addPermanentWidget(self._jobs_indicator)
         self._messages.subscribe(lambda message: self._jobs.note_line(message.text))
 
+        # The size of a window with no stored layout (#1930). What the section bar and the
+        # start page need is read once, now, so View -> Reset layout gives the same size later
+        # on the same screen, whatever is open.
+        self._first_need = self._read_first_need()
+        self._window.resize(self._first_size())
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
 
@@ -1954,12 +2049,18 @@ class TetherShell:
 
     @property
     def next_step_action(self) -> Any:
-        """The **Go to** action of the guided mode: it opens the section of the next step."""
+        """The **Go to** action of the guided mode: it opens the section of the next step.
+
+        It is hidden while it would lead nowhere: in that section, or with none to open (#1935).
+        """
         return self._act_next_step
 
     @property
     def next_step_text(self) -> str:
-        """The next step the section bar shows now: the text of ``tether status``."""
+        """The next step on the section bar, whole: the text of ``tether status``.
+
+        In the section of the step, the control to use follows it (#1935).
+        """
         return self._next_step_label.text()
 
     def go_to_next_step(self) -> str | None:
@@ -2051,20 +2152,21 @@ class TetherShell:
         self._sync_review_page()
         for gate in self._requirement_gates:
             gate.update(self._readiness)
+        self._sync_next_step()
+
+    def _sync_next_step(self) -> None:
+        """Show the next step, and **Go to** only while another section shows (#1935)."""
         step = guided_step(self._readiness, self._sections)
-        if step is None:
-            self._next_step_label.setText("Next step: open or import a project")
-            self._act_next_step.setText("Go to the next step")
-            self._act_next_step.setEnabled(False)
-            return
-        self._next_step_label.setText(f"Next step: {step.action}")
-        self._next_step_label.setToolTip(step.action)
-        if step.section is None:
-            self._act_next_step.setText("Go to the next step")
-            self._act_next_step.setEnabled(False)
-        else:
-            self._act_next_step.setText(f"Go to {step.title}")
-            self._act_next_step.setEnabled(True)
+        text = "open or import a project" if step is None else step.action
+        goes = step is not None and step.section not in (None, self._section)
+        if step is not None and step.section == self._section:
+            control = _step_control(self._readiness, self._keymap)
+            text += f" — {control}" if control else ""
+        self._next_step_label.setText(f"Next step: {text}")
+        self._next_step_label.setToolTip(self._next_step_label.text())
+        self._act_next_step.setText(f"Go to {step.title}" if goes else "Go to the next step")
+        self._act_next_step.setVisible(goes)
+        self._act_next_step.setEnabled(goes)
 
     def set_section(self, section_id: str) -> None:
         """Show the section ``section_id``: its page, its docks, and no other section's docks.
@@ -2078,6 +2180,7 @@ class TetherShell:
             return
         self._show_section(section_id)
         self._section_actions[section_id].setChecked(True)
+        self._sync_next_step()
         # An open cheat-sheet follows the section, so it never lists keys that do not act.
         self._cheatsheet.refresh()
 
@@ -3403,19 +3506,30 @@ class TetherShell:
             CURATE_SECTION, "Ranker", self._ranker_panel.widget, DockArea.RIGHT
         )
 
-    def _set_ranker_model(self, text: str, level: Any = None) -> None:
-        """Show the state of the ranker in its dock and in the status area."""
-        from tether.gui.messages import Level
+    def _set_ranker_model(self, text: Any, level: Any = None) -> None:
+        """Show the state of the ranker in its dock and in the status area.
 
+        ``text`` is a line, or the [`RefusalMessage`][tether.gui.messages.RefusalMessage] of a
+        ranker with no model (#1924).
+        """
+        from tether.gui.messages import Level, Place, RefusalMessage, show_refusal
+
+        if isinstance(text, RefusalMessage):
+            if self._ranker_panel is not None:
+                self._ranker_panel.set_model(text.text)
+            show_refusal(
+                text, Place.BANNER, self._window, level=level or Level.INFO, source="Ranker"
+            )
+            return
         if self._ranker_panel is not None:
             self._ranker_panel.set_model(text)
         self._status(f"Ranker: {text}", level or Level.INFO)
 
-    def _feature_gap_text(self, path: Path, reason: str | None = None) -> str | None:
+    def _feature_gap_text(self, path: Path, needs_values: bool = False) -> str | None:
         """Why molecules lack feature values, in plain words, else ``None`` (#1967).
 
-        Some molecules have no row in the feature cache, or ``reason`` (a ranking reason)
-        asks for the values to be computed again. The text names no Python function.
+        Some molecules have no row in the feature cache, or ``needs_values``: the ranking
+        service found values that must be computed again. The text names no Python function.
         """
         from tether.services.feature_values import feature_coverage
 
@@ -3425,13 +3539,13 @@ class TetherShell:
             coverage = None
         if coverage is not None and not coverage.complete:
             return coverage.describe()
-        if reason is not None and "compute_features" in reason:
+        if needs_values:
             return "the feature values must be computed again"
         return None
 
-    def _show_feature_gap(self, path: Path, reason: str | None) -> None:
+    def _show_feature_gap(self, path: Path, needs_values: bool) -> None:
         """Show in the Ranker dock which molecules lack feature values, with Compute now."""
-        gap = self._feature_gap = self._feature_gap_text(path, reason)
+        gap = self._feature_gap = self._feature_gap_text(path, needs_values)
         if self._ranker_panel is not None:
             text = None
             if gap is not None:
@@ -3550,7 +3664,7 @@ class TetherShell:
             )
             return
         self._presort_read = read
-        self._show_feature_gap(path, read.reason)
+        self._show_feature_gap(path, read.needs_values)
         self._open_model_sessions(path, read)
         row = self._molecule_list.currentRow()
         self._open_movie = self._traces[row].movie_id if 0 <= row < len(self._traces) else None
@@ -3589,7 +3703,7 @@ class TetherShell:
         A condition whose model loaded (#640) is scored by that model; the other molecules
         by the fit of the project at open (#639), when there is one.
         """
-        from tether.gui.ranker_panel import plain_reason
+        from tether.gui.ranker_panel import values_refusal
         from tether.services.ranking import combined_fit, model_scores
 
         read = self._presort_read
@@ -3605,11 +3719,11 @@ class TetherShell:
                 continue
             used.append(cid)
         if fit is None and not scores:
+            text: Any = f"No model loaded: {reason}. The list is in file order."
             if self._feature_gap is not None:
-                reason = f"{self._feature_gap}; press Compute now to compute them"
-            elif reason is not None:
-                reason = plain_reason(reason)
-            self._set_ranker_model(f"No model loaded: {reason}. The list is in file order.", level)
+                what = "No model loaded: the list is in file order"
+                text = values_refusal(what, self._feature_gap, read.detail)
+            self._set_ranker_model(text, level)
             return
         self._presort_fit = combined_fit(read, fit, scores)
         self._file_order_gate.recheck()
@@ -4787,6 +4901,7 @@ class TetherShell:
         """Rank the molecules like ``store_row``'s in ``scope`` and show them in the dock."""
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        from tether.gui.messages import Level, Place, RefusalMessage, show_refusal
         from tether.services.ranking import similar_traces
 
         verb = "Find similar"
@@ -4801,7 +4916,9 @@ class TetherShell:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._similar = result
         reason = self._show_similar(name)
-        if reason is not None:
+        if isinstance(reason, RefusalMessage):
+            show_refusal(reason, Place.BANNER, self._window, level=Level.INFO, source=verb)
+        elif reason is not None:
             self._status(f"{verb}: no result: {reason}")
         else:
             where = "its movie" if scope == "movie" else "its condition"
@@ -4862,23 +4979,22 @@ class TetherShell:
             return name, "", ""
         return name, STATE_TEXT[state.curation], state.category
 
-    def _show_similar(self, name: str) -> str | None:
+    def _show_similar(self, name: str) -> Any:
         """Show ``self._similar`` in the Similar traces dock, and show the dock.
 
-        Returns why there is no result, as the header says it, else ``None``. A result with no
-        feature values says so in plain words and offers **Compute now** (#1967).
+        Returns why there is no result, else ``None``. For a project whose molecules lack
+        feature values that is a [`RefusalMessage`][tether.gui.messages.RefusalMessage], and
+        the dock offers **Compute now** (#1967, #1924).
         """
-        from tether.gui.ranker_panel import plain_reason
-        from tether.gui.similar_panel import distance_text, header_text
+        from tether.gui.ranker_panel import values_refusal
+        from tether.gui.similar_panel import distance_text, header_text, no_result_text
 
         result = self._similar
-        reason, offer = result.reason, False
-        if reason is not None and self._project_path is not None:
-            gap = self._feature_gap_text(self._project_path, reason)
+        refusal = None
+        if result.reason is not None and self._project_path is not None:
+            gap = self._feature_gap_text(self._project_path, result.needs_values)
             if gap is not None:
-                reason, offer = f"{gap}; press Compute now to compute them", True
-            else:
-                reason = plain_reason(reason)
+                refusal = values_refusal(no_result_text(name, result.scope), gap, result.detail)
         self._ensure_similar_dock()
         assert self._similar_panel is not None and self._similar_dock is not None
         rows = []
@@ -4892,18 +5008,19 @@ class TetherShell:
             features=result.features,
             constant_features=result.constant_features,
             n_unsearchable=result.n_unsearchable,
-            reason=reason,
+            reason=result.reason,
         )
         self._similar_panel.show_result(
-            header,
+            header if refusal is None else refusal.text,
             result.scope,
             rows,
             self._similar_categories(result.row),
-            offer_compute=offer,
+            empty=result.reason is not None,
+            offer_compute=refusal is not None,
         )
         self._similar_dock.setVisible(True)
         self._similar_dock.raise_()
-        return reason
+        return result.reason if refusal is None else refusal
 
     def _similar_categories(self, store_row: int) -> list[str]:
         """The category list of the condition of ``store_row``'s molecule, or ``[]``."""
@@ -6402,7 +6519,8 @@ class TetherShell:
         self._window.setWindowState(
             self._window.windowState() & ~(state.WindowMaximized | state.WindowFullScreen)
         )
-        self._window.resize(self._default_size)
+        # For the screen the window is on now, which need not be the one it started on.
+        self._window.resize(self._first_size())
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
         self._fitted_sections = {}
         self._enforce_sections(shown_by_section=every_dock)
@@ -6438,7 +6556,7 @@ class TetherShell:
             + separator * len(widths)
             + self._section_stack.minimumSizeHint().width()
         )
-        room = self._available_width() - (
+        room = self._available_size().width() - (
             self._window.frameGeometry().width() - self._window.width()
         )
         wanted = min(needed, room)
@@ -6499,10 +6617,48 @@ class TetherShell:
                 QtCore.Qt.Orientation.Horizontal,
             )
 
-    def _available_width(self) -> int:
-        """The width of the screen the window is on, less the taskbar and the like."""
+    def _available_size(self) -> QtCore.QSize:
+        """Return the size of the window's screen, less the taskbar and the like."""
+        from pyqtgraph.Qt import QtCore
+
         screen = self._window.screen()
-        return 0 if screen is None else screen.availableGeometry().width()
+        return QtCore.QSize(0, 0) if screen is None else screen.availableGeometry().size()
+
+    def _read_first_need(self) -> QtCore.QSize:
+        """Return the size that shows the section bar and the start page whole (#1930)."""
+        from pyqtgraph.Qt import QtCore
+
+        bars = (self._window.menuBar(), self._section_bar, self._window.statusBar())
+        return QtCore.QSize(
+            self._section_bar.sizeHint().width(),
+            _QUESTION_ROOM
+            + self._start_page.whole_height()
+            + sum(bar.sizeHint().height() for bar in bars),
+        )
+
+    def _first_size(self) -> QtCore.QSize:
+        """Return the size of the window on its screen when no layout is stored (#1930).
+
+        It is ``_FIRST_SCREEN_SHARE`` of the available screen, at most ``_FIRST_SIZE_CAP``.
+        Where that would cut the section bar or the start page, the window is as large as
+        they need, as far as the screen allows.
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        screen = self._available_size()
+        share = QtCore.QSize(
+            int(screen.width() * _FIRST_SCREEN_SHARE), int(screen.height() * _FIRST_SCREEN_SHARE)
+        )
+        title = self._window.style().pixelMetric(
+            QtWidgets.QStyle.PixelMetric.PM_TitleBarHeight, None, self._window
+        )
+        room = screen - QtCore.QSize(0, title)
+        return (
+            share.boundedTo(QtCore.QSize(*_FIRST_SIZE_CAP))
+            .expandedTo(self._first_need)
+            .boundedTo(room)
+            .expandedTo(self._window.minimumSizeHint())
+        )
 
     def _dock_width_need(self, dock: Any) -> int:
         """The width ``dock`` shows its controls in unclipped, and its tab group's names whole."""
@@ -7877,7 +8033,7 @@ class TetherShell:
         if self._hint_card is not None:
             from tether.gui.help_links import place_hint_card
 
-            place_hint_card(self._hint_card, self._window)
+            place_hint_card(self._hint_card, self._window, self._section_stack)
 
     @property
     def first_use_hints(self) -> bool:
@@ -7960,6 +8116,7 @@ class TetherShell:
         self._keymap.bindings = dict(keymap.bindings)
         self._cheatsheet.refresh()
         self._sync_menu_keys()
+        self._sync_next_step()  # it names the accept and reject keys (#1935)
         if self._keymap_file is None:
             self._status("Keyboard shortcuts changed for this session (no keymap file to save to)")
             return False

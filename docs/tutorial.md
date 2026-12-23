@@ -233,7 +233,7 @@ black in the light theme and white in the dark theme
 
 1. Choose **View → Section → Analyze**. You can also click **Analyze** on the section bar, or
    press Ctrl+3 (Cmd+3 on macOS).
-2. Keep the plot **FRET-efficiency histogram (A1)**, the first one in the **Plot** list.
+2. Keep the plot **FRET-efficiency histogram**, the first one in the **Plot** list.
 3. Click **Add selection**, then **All molecules**.
 
 The series **All molecules** shows in the **Layers** list, the histogram shows beside it, and the

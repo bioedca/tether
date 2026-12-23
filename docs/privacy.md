@@ -147,7 +147,8 @@ network requests for two purposes only:
   [What the application remembers](how-to/curate-traces.md#what-the-application-remembers-on-this-computer)
   lists the folder on each system.
 - **The message log.** The desktop application writes the messages of its status bar to a
-  log file, `tether.log`, in your own application data folder. You can then read them again
+  log file, `tether.log`, in your own application data folder. It also writes there each
+  refusal that a page or a dialog shows, with its technical cause. You can then read them again
   or copy them into a bug report. Each line holds the time, the level and the text of one
   message. The log holds no trace data and no file contents. A message that shows a file
   path, such as the project you opened, keeps that path. The log keeps at most about 4 MB in

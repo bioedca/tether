@@ -151,16 +151,135 @@ def test_the_guided_mode_shows_the_next_step_of_tether_status(
     expected = _status_next_step(path, capsys)
     assert expected["section"] == section
     assert shell.load_project(path) is not None
+    other = next(s for s in _VISIBLE if s != section)
+    shell.set_section(other)
     assert shell.next_step_text == f"Next step: {expected['action']}"
     action = shell.next_step_action
     assert action.isEnabled()
     assert action.text() == f"Go to {shell.sections.get(section).title}"
-    other = next(s for s in _VISIBLE if s != section)
-    shell.set_section(other)
     action.trigger()
     assert shell.section == section
     assert shell.section_stack.currentWidget() is shell.section_page(section)
     assert shell.section_actions[section].isChecked()
+
+
+def _strip_button(shell):
+    return shell.section_bar.widgetForAction(shell.next_step_action)
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize(
+    ("make", "section", "control"),
+    [
+        (_new_project, "prepare", "click Extract…"),
+        (_stale_fit, "analyze", "Process → Idealize project… in Curate and correct"),
+        (_imported, "curate", " to accept, "),
+    ],
+    ids=["prepare", "analyze", "curate"],
+)
+def test_the_strip_offers_go_to_only_from_another_section(
+    shell, tmp_path, qtbot, make, section, control
+) -> None:
+    # #1935: in the section of the step, the strip names the control and has no button.
+    assert shell.load_project(make(tmp_path)) is not None
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    step = shell.readiness.next_step
+    assert step.section == section
+    for shown in (*_VISIBLE, *reversed(_VISIBLE)):
+        shell.set_section(shown)
+        here = shown == section
+        assert shell.next_step_action.isVisible() is not here, shown
+        # The toolbar shows or hides the button when it next lays itself out.
+        qtbot.waitUntil(lambda here=here: _strip_button(shell).isVisible() is not here)
+        assert shell.next_step_text.startswith(f"Next step: {step.action}")
+        assert (control in shell.next_step_text) is here, shown
+
+
+@pytest.mark.gui
+@needs_qt
+def test_with_no_project_the_strip_has_no_go_to_button(shell, qtbot) -> None:
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    for shown in _VISIBLE:
+        shell.set_section(shown)
+        assert not shell.next_step_action.isVisible()
+        qtbot.waitUntil(lambda: not _strip_button(shell).isVisible())
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_strip_names_the_keys_in_force(shell, tmp_path) -> None:
+    from tether.gui.curation import Command, CurationAction, Keymap
+    from tether.gui.keymap_editor import chord_label
+
+    assert shell.load_project(_imported(tmp_path)) is not None
+    keymap = Keymap(dict(shell.keymap.bindings))
+    (accept, *_), (reject, *_) = (
+        sorted(keymap.chords_for(Command(action)), key=lambda c: (c[1], c[0]))
+        for action in (CurationAction.ACCEPT, CurationAction.REJECT)
+    )
+    accepts = f"press {chord_label(*accept)} to accept"  # macOS shows its own key names
+    assert shell.next_step_text.endswith(f"{accepts}, {chord_label(*reject)} to reject")
+    for chord in keymap.chords_for(Command(CurationAction.REJECT)):
+        del keymap.bindings[chord]
+    shell.apply_keymap(keymap)
+    assert shell.next_step_text.endswith(accepts)
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize(
+    ("state", "control"),
+    [
+        ("APPARENT_REVIEW", "Process → Review factors"),
+        ("GAMMA_REVIEW", "Process → Review factors"),
+        ("CALIBRATION_APPROVED", "click Apply version on Corrected review"),
+        ("CORRECTED_REVIEW", "click Finish review on Corrected review"),
+        ("CALIBRATION_STALE", "click Calculate again on Corrected review"),
+    ],
+)
+def test_the_correction_step_names_the_control_of_its_state(state, control) -> None:
+    from tether.gui.curation import Keymap
+    from tether.gui.shell import _step_control
+
+    stage = SimpleNamespace(action="do it", state=SimpleNamespace(value="in_progress"))
+    readiness = SimpleNamespace(
+        next_step=SimpleNamespace(stage="corrections", action="do it"),
+        correction_state=state,
+        stage=lambda _key: stage,
+    )
+    assert control in _step_control(readiness, Keymap.default())
+    # A job to wait for or to retry has no control of the stage to use.
+    stage.state.value = "running"
+    assert _step_control(readiness, Keymap.default()) == ""
+    stage.state.value = "in_progress"
+    readiness.next_step.action = "retry the failed idealize job"
+    assert _step_control(readiness, Keymap.default()) == ""
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_long_step_is_elided_at_900_px_and_the_button_stays(shell, qtbot, monkeypatch) -> None:
+    # #1935: a long step text must not push the button off a narrow window.
+    action = "hand the molecules of a, b to tMAVEN again and import the result " * 3
+    monkeypatch.setattr(shell, "_readiness", _readiness("analyze", action))
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    shell.window.resize(900, 700)
+    shell.set_section("prepare")
+    label, button = shell._next_step_label, _strip_button(shell)
+    qtbot.waitUntil(lambda: button.isVisible() and label.shown_text().endswith("…"))
+    assert shell.window.width() == 900
+    assert label.geometry().right() < button.geometry().left()
+    assert button.geometry().right() < shell.section_bar.width()
+    # What it draws fits its room; the tooltip and the text a screen reader gets stay whole.
+    assert label.fontMetrics().horizontalAdvance(label.shown_text()) <= label.contentsRect().width()
+    assert label.toolTip() == label.text() == shell.next_step_text == f"Next step: {action}"
+    narrow = label.shown_text()
+    shell.window.resize(1300, 700)
+    qtbot.waitUntil(lambda: len(label.shown_text()) > len(narrow))
 
 
 @pytest.mark.gui
@@ -275,6 +394,7 @@ def test_the_next_step_follows_a_curation_decision(shell, tmp_path, qtbot) -> No
     assert shell.load_project(path) is not None
     before = rd.read_project_readiness(path).next_step
     assert before.stage == "curation"
+    shell.set_section("prepare")  # outside its section, the strip is the step alone (#1935)
     assert shell.next_step_text == f"Next step: {before.action}"
     for row in range(shell.molecule_list.count()):
         shell.molecule_list.setCurrentRow(row)
@@ -310,6 +430,7 @@ def test_curated_traces_with_no_approved_correction_lead_to_the_corrections(
     assert after.correction_state in {"APPARENT_REVIEW", "GAMMA_REVIEW"}
     assert (after.next_step.stage, after.next_step.section) == ("corrections", "curate")
     assert after.next_step.action == after.stage("corrections").action != ""
+    shell.set_section("prepare")  # outside its section, the strip offers Go to (#1935)
     qtbot.waitUntil(
         lambda: shell.next_step_text == f"Next step: {after.next_step.action}", timeout=3000
     )

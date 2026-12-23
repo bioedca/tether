@@ -578,6 +578,10 @@ The section bar also shows the next step that `tether status` gives for the open
 Click **Go to** on the bar to open the section of that step. A project made from imported
 traces opens in **Curate and correct**.
 
+In the section of the next step, the bar has no **Go to** button. It names the control to use
+instead, such as the keys that accept and reject. In a narrow window, a long step ends in "…".
+Point at it to read all of it.
+
 A control that needs an earlier step is disabled. Its tooltip names the missing step and
 says what to do, and a screen reader reads the same text. To open the section of that step,
 click **Go to this step**. For a menu command it is the next item in the same menu. For a
