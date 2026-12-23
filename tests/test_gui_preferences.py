@@ -577,11 +577,20 @@ _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not instal
 @pytest.fixture
 def session_theme():
     """Each window test starts and ends on the default theme and trace colors (module state)."""
+    from pyqtgraph.Qt import QtCore
+
     from tether.gui import theme
 
+    def delete_closed_windows() -> None:
+        # A theme change styles every live widget again, also those of a closed window that
+        # still waits for its deferred deletion: 5,400 of them, 40 s on macOS (#1936).
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+    delete_closed_windows()
     theme.set_mode("system")
     theme.set_trace_palette(theme.DEFAULT_TRACE_PALETTE)
     yield theme
+    delete_closed_windows()
     theme.set_mode("system")
     theme.set_trace_palette(theme.DEFAULT_TRACE_PALETTE)
 
