@@ -331,6 +331,21 @@
                   "type": "string"
                 }
               },
+              "series": {
+                "description": "One record for each drawn series, in figure order. A record holds what the figure drew and what the caller added.",
+                "items": {
+                  "properties": {
+                    "molecule_identity": {
+                      "$ref": "#/$defs/molecule_identity",
+                      "description": "The molecules that the series was drawn from. Absent in a file made before Tether recorded them, and in a figure whose caller did not give them."
+                    },
+                    "uncorrected_identity": {
+                      "$ref": "#/$defs/molecule_identity",
+                      "description": "The molecules that a histogram of corrected E left out, because they carry no valid correction. Present only for such a histogram."
+                    }
+                  }
+                }
+              },
               "data_tables": {
                 "description": "Written only with data_csv=True: each data table's name and the basename of its CSV file (tether.analysis.plot_data).",
                 "type": "object",
@@ -349,5 +364,54 @@
         }
       }
     }
-  ]
+  ],
+  "$defs": {
+    "molecule_identity": {
+      "type": "object",
+      "description": "Which molecules a series was drawn from. Two series have the same sha256 only when they were drawn from the same molecules. molecule_ids is present for at most 1000 molecules; that limit is a constant of this file format.",
+      "required": [
+        "count",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of molecules."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The SHA-256 of the sorted molecule_id values, written as a JSON list with no spaces."
+        },
+        "molecule_ids": {
+          "type": "array",
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "The sorted molecule_id values of /molecules."
+        }
+      },
+      "if": {
+        "properties": {
+          "count": {
+            "maximum": 1000
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "molecule_ids"
+        ]
+      },
+      "else": {
+        "properties": {
+          "molecule_ids": false
+        }
+      }
+    }
+  }
 }

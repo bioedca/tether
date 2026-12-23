@@ -71,6 +71,10 @@ model does not have — is not drawn: [`compose_plot`][] returns a [`PlotOutcome
 ``missing`` names what is missing, and the section shows that text in place of a figure. It
 never draws a placeholder result (PRD §7.7).
 
+**Molecule identities** (#2121). Each drawn series also records which molecules its population
+function read ([`SeriesMolecules`][]), so an export's provenance file tells two selections of
+the same size apart.
+
 Like a status read ([`tether.services.status`][]), drawing a plot writes nothing, so it is a
 plain function here and not a registered service command. It imports no Qt module, and it
 imports the core and Matplotlib only when it runs.
@@ -114,6 +118,7 @@ __all__ = [
     "PlotSpec",
     "PopulationRow",
     "SeriesFrameTime",
+    "SeriesMolecules",
     "SeriesStaleness",
     "bin_span",
     "check_settings",
@@ -302,6 +307,31 @@ class SeriesFrameTime:
 
 
 @dataclass(frozen=True)
+class SeriesMolecules:
+    """The molecules that one series of a plot was drawn from (#2121, ADR-0132).
+
+    ``molecule_ids`` are the ``molecule_id`` values of the molecules that the population
+    function read: those the series selects, less the ones that curation, a stale fit or the
+    model leaves out. A molecule that was read but has nothing to show in this plot, such as
+    one with no transition in a transition-density plot, is one of them, so the count can be
+    above the ``N`` on the figure. ``uncorrected_ids`` are the molecules that a histogram of
+    corrected E left out for want of a valid correction, and ``None`` for any other plot.
+    """
+
+    label: str
+    molecule_ids: tuple[str, ...]
+    uncorrected_ids: tuple[str, ...] | None = None
+
+    def record(self) -> dict[str, Any]:
+        """Return the provenance record: the identity of each of the two sets."""
+        identity = _plot_export().molecule_identity
+        out: dict[str, Any] = {"molecule_identity": identity(self.molecule_ids)}
+        if self.uncorrected_ids is not None:
+            out["uncorrected_identity"] = identity(self.uncorrected_ids)
+        return out
+
+
+@dataclass(frozen=True)
 class PlotOutcome:
     """What [`compose_plot`][] made: a figure, or the reason there is none.
 
@@ -314,8 +344,9 @@ class PlotOutcome:
     model-Gaussian overlay drawn over a cohort with stale members, and a time plot drawn in
     frames for want of a verified frame time. ``frame_times`` holds one [`SeriesFrameTime`][]
     per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
-    otherwise. ``settings`` holds the display settings the figure was drawn with, the
-    defaults included ([`setting_defaults`][], #1975).
+    otherwise. ``molecules`` holds one [`SeriesMolecules`][] per series, in the same order,
+    when a figure was drawn. ``settings`` holds the display settings the figure was drawn
+    with, the defaults included ([`setting_defaults`][], #1975).
     """
 
     plot_id: str
@@ -325,6 +356,7 @@ class PlotOutcome:
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
     frame_times: tuple[SeriesFrameTime, ...] = ()
+    molecules: tuple[SeriesMolecules, ...] = ()
     include_rejected: bool = False
     settings: Mapping[str, Any] = field(default_factory=dict)
 
@@ -336,30 +368,34 @@ class PlotOutcome:
     def export_parameters(self) -> dict[str, Any]:
         """Return the ``parameters`` an export of this figure records (PRD §7.9, ADR-0124).
 
-        For a plot that reads a model: the ``model_name`` and, under ``series``, one record
-        per drawn series in figure order with its ``include_stale`` choice and how many
+        Under ``series`` there is one record per drawn series, in figure order. It says which
+        molecules the series was drawn from ([`SeriesMolecules.record`][], #2121). For a plot
+        that reads a model, the record also has its ``include_stale`` choice and how many
         stale molecules it left out and drew ([`SeriesStaleness.record`][]), so a figure
-        drawn over stale fits says so in its provenance file. For a plot with a time axis
-        or a rate ([`TIME_PLOTS`][]), each series record also carries ``frame_time``: the
-        ``dt`` it was drawn with, its unit and its source ([`SeriesFrameTime.record`][],
-        #376). A plot drawn with rejected molecules records ``include_rejected: true``
-        (#643); the default, rejected left out, records nothing. Empty for any other plot.
-        Pass it as the ``parameters`` of
+        drawn over stale fits says so in its provenance file, and ``model_name`` is beside
+        ``series``. For a plot with a time axis or a rate ([`TIME_PLOTS`][]), each series
+        record also carries ``frame_time``: the ``dt`` it was drawn with, its unit and its
+        source ([`SeriesFrameTime.record`][], #376). A plot drawn with rejected molecules
+        records ``include_rejected: true`` (#643); the default, rejected left out, records
+        nothing. Pass it as the ``parameters`` of
         [`export_figure`][tether.analysis.plot_export.export_figure].
         """
-        rejected: dict[str, Any] = {"include_rejected": True} if self.include_rejected else {}
-        if not self.staleness and not self.frame_times:
-            return rejected
-        count = max(len(self.staleness), len(self.frame_times))
+        parameters: dict[str, Any] = {}
+        if self.staleness:
+            parameters["model_name"] = self.staleness[0].model_name
+        count = max(len(self.molecules), len(self.staleness), len(self.frame_times))
         series: list[dict[str, Any]] = [{} for _ in range(count)]
+        for record, molecules in zip(series, self.molecules, strict=False):
+            record.update(molecules.record())
         for record, entry in zip(series, self.staleness, strict=False):
             record.update(entry.record())
         for record, frame_time in zip(series, self.frame_times, strict=False):
             record["frame_time"] = frame_time.record()
-        parameters: dict[str, Any] = {"series": series}
-        if self.staleness:
-            parameters = {"model_name": self.staleness[0].model_name, **parameters}
-        return {**parameters, **rejected}
+        if series:
+            parameters["series"] = series
+        if self.include_rejected:
+            parameters["include_rejected"] = True
+        return parameters
 
 
 def _analysis() -> Any:
@@ -740,6 +776,8 @@ _DENSITY_PLOTS = frozenset(_BIN_KEYWORDS) - {
 _HEATMAP = "population_time_signal_histogram2d"
 _TDP = "population_transition_density"
 _OVERLAY = "population_model_gaussian_overlay"
+_PER_CONDITION = "per_condition_apparent_e_histograms"
+_SYNC = "population_transition_sync_histogram2d"
 
 # The color that the figure of one series draws it in, for each plot that draws a series in
 # one color. Several series take the colors of ``plot_export.series_style``.
@@ -1164,6 +1202,91 @@ def _series_movies(
             )
         )
     return out
+
+
+def _idealized_ids(project: Any, plot_id: str, model_name: str) -> set[str]:
+    """Return the ``molecule_id`` values whose state path a model-derived plot reads.
+
+    A molecule with no idealized frame is not read, as in ``windowed_states``. The
+    transition-synchronized heatmap also reads the traces, and skips a state path that ends
+    after them (``windowed_state_and_channels``).
+    """
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    from tether.idealize import NO_STATE  # noqa: PLC0415
+    from tether.project.idealize import read_idealization  # noqa: PLC0415
+
+    stored = read_idealization(project, model_name)
+    states = np.asarray(stored.state_paths)
+    if states.ndim != 2 or states.shape[0] == 0:
+        return set()
+    read = (states != NO_STATE).any(axis=1)
+    if plot_id == _SYNC:
+        with h5py.File(project.path, "r") as f:
+            frames = int(f["traces"]["donor_corrected"].shape[1])
+        read &= ~(states[:, frames:] != NO_STATE).any(axis=1)
+    return {_text(m) for m, own in zip(stored.molecule_ids, read, strict=True) if own}
+
+
+def _series_molecules(
+    project: str | PathLike[str],
+    plot_id: str,
+    series: Sequence[PlotSeries],
+    model_name: str | None,
+    *,
+    efficiency: str,
+    include_rejected: bool,
+) -> tuple[SeriesMolecules, ...]:
+    """Return the molecules that the population function of ``plot_id`` read for each series.
+
+    A molecule counts when the series selects it and curation does not reject it, or with
+    ``include_rejected``. With a ``model_name``, a molecule whose fit is stale counts only
+    when the series includes it (ADR-0109), and a molecule that the model holds no state path
+    for does not count, except in the model-Gaussian overlay, whose histogram reads the traces
+    of molecules that were not fitted too. The per-condition overlay reads no molecule without
+    a condition.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    from tether.analysis.selection import resolve_selection  # noqa: PLC0415
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.core import Project  # noqa: PLC0415
+    from tether.project.correct import applied_factors  # noqa: PLC0415
+    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
+
+    proj = Project.open(project)
+    table = read_molecules(proj.path)
+    table = table[curation_filter_mask(table, include_rejected=include_rejected)]
+    ids = np.array([_text(m) for m in table["molecule_id"]], dtype=object)
+    keys = [_text(k) for k in table["molecule_key"]]
+    keep = np.ones(len(ids), dtype=bool)
+    if plot_id == _PER_CONDITION:
+        keep &= np.array([bool(_text(c)) for c in table["condition_id"]], dtype=bool)
+    if model_name is not None and plot_id != _OVERLAY:
+        idealized = _idealized_ids(proj, plot_id, model_name)
+        keep &= np.array([m in idealized for m in ids], dtype=bool)
+    stale: set[str] = set()
+    if model_name is not None and not all(entry.include_stale for entry in series):
+        stale = set(proj.stale_idealization_keys(model_name))
+    fresh = np.array([k not in stale for k in keys], dtype=bool)
+    corrected = np.ones(len(ids), dtype=bool)
+    if efficiency == "corrected":
+        factors = zip(table["alpha"], table["gamma"], table["correction_method"], strict=True)
+        corrected = np.array(
+            [applied_factors(float(a), float(g), _text(m)) is not None for a, g, m in factors],
+            dtype=bool,
+        )
+    out: list[SeriesMolecules] = []
+    for entry in series:
+        read = keep if entry.include_stale else keep & fresh
+        chosen = resolve_selection(entry.selection, proj)
+        if chosen is not None:
+            wanted = set(chosen)
+            read = read & np.array([k in wanted for k in keys], dtype=bool)
+        left_out = tuple(ids[read & ~corrected]) if efficiency == "corrected" else None
+        out.append(SeriesMolecules(entry.label, tuple(ids[read & corrected]), left_out))
+    return tuple(out)
 
 
 def _trace_lengths(
@@ -1619,6 +1742,14 @@ def compose_plot(
         )
     if dt == 1.0:
         _label_seconds(figure)
+    molecules = _series_molecules(
+        project,
+        plot_id,
+        series,
+        model_name if spec.needs_model else None,
+        efficiency=efficiency,
+        include_rejected=include_rejected,
+    )
     _plot_export()._set_display(
         figure,
         settings={k: list(v) if isinstance(v, tuple) else v for k, v in drawn_with.items()},
@@ -1630,6 +1761,7 @@ def compose_plot(
         staleness=staleness,
         warnings=warnings,
         frame_times=resolved,
+        molecules=molecules,
         include_rejected=include_rejected,
         settings=drawn_with,
     )
