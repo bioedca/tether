@@ -200,14 +200,18 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
     )
 
 
-def _refuse_report_over(report: Path, inputs: Iterable[str | os.PathLike[str]]) -> None:
+def _refuse_report_over(
+    report: Path, inputs: Iterable[str | os.PathLike[str]], *, download: bool
+) -> None:
     """Refuse a report path that is a file other than an earlier report of the check (#958).
 
     The report goes to a new file or over an earlier report. A file of ``inputs`` under any
     of its names (a link or a hard link included) is never replaced, even when its text
-    looks like a report, and neither is any other file.
+    looks like a report, and neither is any other file. A cloud placeholder is refused and not
+    read, unless ``download`` permits the read (#1899).
     """
     from tether.project.package_check import REPORT_FORMAT  # noqa: PLC0415
+    from tether.services.movie_locations import is_placeholder  # noqa: PLC0415
 
     if not report.exists():
         return
@@ -221,6 +225,11 @@ def _refuse_report_over(report: Path, inputs: Iterable[str | os.PathLike[str]]) 
                 f"{report} is a file that the check reads; the report is never written over "
                 "an input of the check"
             )
+    if not download and is_placeholder(report):
+        raise RequestRefused(
+            f"{report} exists and a cloud provider keeps its data, so Tether did not read it to "
+            "see whether it is an earlier report; give another path, or permit the download"
+        )
     try:
         earlier = (
             report.is_file()
@@ -242,7 +251,8 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
     from tether.project.package_check import check_package  # noqa: PLC0415
 
     if request.report is not None:
-        _refuse_report_over(Path(request.report), (*request.projects, *request.map_files))
+        given = (*request.projects, *request.map_files)
+        _refuse_report_over(Path(request.report), given, download=request.download)
     try:
         check = check_package(
             request.projects, map_files=request.map_files, download=request.download
@@ -254,7 +264,7 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
         report = Path(request.report)
         # Again, with each file that the check found: a source or a frame file is an input
         # too, and the check can take a long time.
-        _refuse_report_over(report, check.inputs)
+        _refuse_report_over(report, check.inputs, download=request.download)
         try:
             check.write_report(report)
         except OSError as exc:

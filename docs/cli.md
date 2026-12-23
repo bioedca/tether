@@ -3593,7 +3593,8 @@ advice ([#952](https://github.com/bioedca/tether/issues/952)).
 **Cloud placeholders.** A provider such as OneDrive can keep a file in the cloud, with only a
 placeholder on this computer. To read the file is to download it. So the check does not read a
 placeholder: it names each one with the bytes that the read downloads, and it exits `3`. To
-download and check these files, give `--download`
+download and check these files, give `--download`. An earlier report that is a placeholder is
+not read either: without `--download`, the check refuses that path for `--report`
 ([#1899](https://github.com/bioedca/tether/issues/1899)).
 
 **The limits are an estimate.** Tether compares the package with the limits that Zenodo

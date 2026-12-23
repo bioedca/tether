@@ -117,6 +117,38 @@ def test_the_report_never_replaces_a_file_that_is_not_an_earlier_report(tmp_path
     assert "gone.tether" in data["missing"][0] and data["format"] == json.loads(first)["format"]
 
 
+@pytest.mark.parametrize("target", ["report", "source"])
+def test_a_report_path_that_is_a_placeholder_is_not_read_without_the_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """An earlier report, or a source, that a provider keeps in the cloud (#1899, PR 2165)."""
+    from tether.services import movie_locations  # noqa: PLC0415
+
+    project = _project(tmp_path / "work")
+    report = tmp_path / "report.json"
+    request = PackageCheckRequest(projects=(str(project.path),), report=str(report))
+    service.run_check(request)
+    path = report if target == "report" else tmp_path / "work" / "movie.tif"
+    read: list[Path] = []
+    real = Path.read_bytes
+
+    def spy(self: Path) -> bytes:
+        read.append(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", spy)
+    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p) == path)
+    refused = PackageCheckRequest(projects=(str(project.path),), report=str(path))
+    with pytest.raises(RequestRefused, match="a cloud provider keeps its data"):
+        service.run_check(refused)
+    assert path not in read
+    if target == "report":
+        permitted = PackageCheckRequest(
+            projects=(str(project.path),), report=str(path), download=True
+        )
+        assert service.run_check(permitted).problem() == "" and path in read
+
+
 @pytest.mark.parametrize("recorded", ["*", ""], ids=["checksum", "no-checksum"])
 def test_the_report_never_replaces_an_input_that_looks_like_a_report(
     tmp_path: Path, recorded: str
