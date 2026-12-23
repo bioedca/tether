@@ -251,7 +251,8 @@ wheel over an image, a hint near it tells you this.
    `tether extract --condition NAME --frame-time SECONDS` does the same from the
    [command line](../cli.md#tether-extract).
 4. Click **Preview**. **Preview** and **Extract…** stay at the foot of the page, however far
-   you scroll. Before a preview, every stage of the stage table is `not run yet`. The preview
+   you scroll. Before a preview, a line above the stage table says that no preview has run, and every
+   stage is `not run yet`. The preview
    gives the outcome of each stage: `ok`, `over-gate`, `skipped` or `failed`. A failed stage
    gives its reason, and the stages after it are `not run`. Nothing is written. While the
    preview runs, a busy mark and **Cancel** show beside the buttons. **Preview** and

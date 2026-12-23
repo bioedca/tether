@@ -4,14 +4,17 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import re
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tether.gui import messages
-from tether.gui.messages import Level, classify
+from tether.gui.messages import EmptyState, Level, Place, RefusalMessage, classify, show_refusal
 
 pytest.importorskip("h5py")
 
@@ -90,6 +93,34 @@ def test_every_status_message_is_in_the_panel_with_time_and_level(shell) -> None
     stamp = table.topLevelItem(table.topLevelItemCount() - 1).text(0)
     assert len(stamp) == 8 and stamp[2] == stamp[5] == ":"  # HH:MM:SS
     assert rows[0] == ("Information", startup)
+
+
+def test_an_info_line_offers_its_action_while_it_is_the_latest(shell) -> None:
+    """A result line can offer an action (#1979); a held warning keeps its own behind it."""
+    center, button, ran = shell.messages, shell.messages.action_button, []
+
+    center.post("Exported a.csv", Level.INFO, action=("Open folder", lambda: ran.append("a")))
+    assert not button.isHidden() and button.text() == "Open folder"
+    assert button.accessibleName() == "Open folder"
+    assert center.held == [] and center.dismiss_button.isHidden()  # a result is not held
+    shell._status("Molecule mol-1 (2/3)")
+    assert button.isHidden()  # the line is gone, and its offer with it
+
+    center.post(
+        "Set category unavailable: no categories",
+        action=("Add categories…", lambda: ran.append("held")),
+    )
+    center.post("Exported b.csv", Level.INFO, action=("Open folder", lambda: ran.append("b")))
+    assert button.text() == "Open folder"
+    button.click()
+    assert ran == ["b"]
+    assert not button.isHidden() and button.text() == "Add categories…"
+    assert button.accessibleName() == "Add categories"
+    assert button.toolTip() == "Add categories: Set category unavailable: no categories"
+    assert len(center.held) == 1  # the offer of the result line did not dismiss the warning
+    button.click()
+    assert ran == ["b", "held"]
+    assert button.isHidden() and center.held == []
 
 
 def test_the_messages_dock_is_hidden_by_default_and_in_the_view_menu(shell) -> None:
@@ -536,3 +567,232 @@ def test_add_movies_lists_each_refused_file_in_the_panel(qapp, qtbot, tmp_path) 
     finally:
         page.close()
         center.close()
+
+
+# --- refusals and empty states (#1924) -----------------------------------------------------
+
+_REFUSAL = RefusalMessage(
+    "No traces like mol-1 in its movie",
+    "the project has no feature values",
+    "press Compute now to compute them",
+    details=("no /features/table in a.tether (run compute_features first)",),
+)
+
+
+def _log_text(shell) -> str:
+    return shell.messages.log_file.read_text(encoding="utf-8")
+
+
+def test_a_refusal_says_what_why_and_what_to_do() -> None:
+    assert _REFUSAL.text.splitlines() == [
+        "No traces like mol-1 in its movie.",
+        "Why: the project has no feature values.",
+        "What to do: press Compute now to compute them.",
+    ]
+    assert _REFUSAL.line == (
+        "No traces like mol-1 in its movie. The project has no feature values. "
+        "Press Compute now to compute them."
+    )
+    assert "compute_features" not in _REFUSAL.text + _REFUSAL.line
+    for parts in (("", "b", "c"), ("a", " ", "c"), ("a", "b", "")):
+        with pytest.raises(ValueError, match="what to do next"):
+            RefusalMessage(*parts)
+
+
+def test_an_inline_refusal_shows_on_the_page_and_is_logged_whole_once(shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    # A label of a dialog: the log is that of the window the dialog belongs to.
+    dialog = QtWidgets.QDialog(shell.window)
+    label = QtWidgets.QLabel(dialog)
+    before = len(shell.messages.history)
+    for _again in range(2):
+        assert show_refusal(_REFUSAL, Place.INLINE, label) is None
+    assert label.text() == _REFUSAL.text and label.wordWrap()
+    assert len(shell.messages.history) == before  # the status bar and the panel keep theirs
+    log = _log_text(shell)
+    assert log.count(_REFUSAL.line) == 1 and log.count(_REFUSAL.details[0]) == 1
+    # With no window there is no log, and the page still shows it.
+    alone = QtWidgets.QLabel()
+    show_refusal(_REFUSAL, Place.INLINE, alone)
+    assert alone.text() == _REFUSAL.text
+
+
+def test_a_banner_refusal_is_held_in_the_status_bar_with_its_details(shell) -> None:
+    show_refusal(_REFUSAL, Place.BANNER, shell.window, source="Find similar")
+    message = shell.messages.sticky
+    assert message is shell.messages.latest and message.level is Level.WARNING
+    assert message.text == f"Find similar: {_REFUSAL.line}"
+    assert message.details == _REFUSAL.details
+    assert _REFUSAL.details[0] in _log_text(shell)
+    shell.messages.acknowledge()
+    show_refusal(_REFUSAL, Place.BANNER, shell.window, level=Level.INFO)
+    assert shell.messages.latest.text == _REFUSAL.line and shell.messages.sticky is None
+
+
+def test_a_dialog_refusal_shows_the_cause_under_its_details(shell, qtbot) -> None:
+    box = show_refusal(_REFUSAL, Place.DIALOG, shell.window)
+    try:
+        assert box.isVisible()  # open, and the call did not wait for it
+        assert box.text() == "No traces like mol-1 in its movie."
+        assert box.informativeText() == _REFUSAL.reason
+        assert box.detailedText() == _REFUSAL.details[0]
+        assert "compute_features" not in box.text() + box.informativeText()
+        assert _REFUSAL.line in _log_text(shell)
+    finally:
+        box.close()
+
+
+def test_an_empty_state_is_a_line_and_at_most_one_action(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    pressed: list[int] = []
+    empty = EmptyState("Traces", ("Compute now", lambda: pressed.append(1)), takes_focus=False)
+    qtbot.addWidget(empty.widget)
+    assert empty.text is None and empty.widget.isHidden()
+    empty.show("No traces yet.")
+    assert empty.text == "No traces yet."
+    assert [b.text() for b in empty.widget.findChildren(QtWidgets.QPushButton)] == ["Compute now"]
+    assert empty.button.accessibleName() == "Compute now"
+    assert empty.button.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+    empty.button.click()
+    assert pressed == [1]
+    empty.show("Nothing to compute.", offer=False)
+    assert empty.button.isHidden()
+    empty.hide()
+    assert empty.text is None
+    plain = EmptyState("Stages")
+    qtbot.addWidget(plain.widget)
+    plain.show("No preview has run.")
+    assert plain.button is None and plain.text == "No preview has run."
+
+
+# --- the four messages the issue names ------------------------------------------------------
+
+
+def test_the_extraction_page_says_that_no_preview_has_run(qtbot) -> None:
+    from tether.gui.extraction import NO_PREVIEW_TEXT, ExtractionSection
+
+    section = ExtractionSection(status=lambda _text: None, open_project=lambda path: path)
+    qtbot.addWidget(section.widget)
+    try:
+        empty = section._no_preview
+        assert empty.text == NO_PREVIEW_TEXT and empty.button is None
+        # A preview that ran takes its place, whatever its stages gave.
+        section._show_stages(SimpleNamespace(stage=lambda _name: None))
+        assert empty.text is None
+        section._show_stages(None)
+        assert empty.text == NO_PREVIEW_TEXT
+    finally:
+        section.close()
+
+
+def test_the_import_refusal_has_the_readers_words_in_its_details_only() -> None:
+    from tether.gui.import_page import Refusal, refusal_text
+
+    cause = "/data/a.tif is not memory-mappable; (the reference movie format, PRD Appendix A)."
+    message = refusal_text(0, [Refusal("a.tif", "a.tif: Tether cannot read it.", cause, True)])
+    assert isinstance(message, RefusalMessage) and message.details == (cause,)
+    what, why, todo = message.text.split("\nWhy: ")[0], message.why, message.todo
+    assert what == "1 file(s) not added:\n• a.tif: Tether cannot read it."
+    assert "memory-mappable" not in message.text and "PRD" not in message.text
+    assert why.startswith("Tether reads a movie in place") and todo.startswith("open a.tif in Fiji")
+
+
+def test_the_sidecar_refusal_names_no_variable_and_logs_the_cause(shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.idealize_project import IdealizeProjectDialog
+    from tether.services.idealize import FitFacts
+
+    cause = "no sidecar interpreter: pass sidecar_python= or set TETHER_SIDECAR_PYTHON"
+    facts = FitFacts(
+        conditions=("A",), accepted={None: 1, "A": 1}, models={}, sidecar_problem=cause
+    )
+    dialog = IdealizeProjectDialog(facts, parent=shell.window)
+    label = dialog.dialog.findChild(QtWidgets.QLabel, "idealize-project-reason")
+    what, why, todo = label.text().splitlines()
+    assert what.startswith("Tether cannot find the sidecar")
+    assert why.startswith("Why: ") and todo.startswith("What to do: choose its Python with Locate…")
+    assert "TETHER_" not in label.text() and "sidecar_python" not in label.text()
+    assert cause in _log_text(shell)
+    dialog.dialog.close()
+
+
+# --- no developer word in a message of the window --------------------------------------------
+
+_GUI = Path(messages.__file__).parent
+
+#: Names that no string of the window may hold, whatever the string is for.
+_NAMES = re.compile(r"compute_features|sidecar_python=|PRD Appendix")
+#: A name in capitals with an underscore, such as an environment variable or a state name.
+_CAPITALS = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
+
+#: The messages that still name one. The issue that owns the page converts each (#1924 leaves
+#: them out of its scope). Remove an entry when its message is converted; add none.
+_STILL_NAMED = {
+    ("corrections.py", "CALIBRATION_BLOCKED"),
+    ("corrections.py", "BLEEDTHROUGH_REQUIRED"),
+    ("factor_review.py", "CALIBRATION_APPROVED"),
+    ("shell.py", "ANALYSIS_READY"),
+    ("shell.py", "CORRECTED_REVIEW"),
+}
+#: Strings with a space that are not messages: an error for a caller, and a script.
+_NOT_SHOWN = {("curation.py", "ASSIGN_CATEGORY"), ("curation.py", "CLEAR_CATEGORY")}
+_NOT_SHOWN |= {("update_handoff.py", "TETHER_LNK")}
+
+
+def _strings(source: str) -> list[str]:
+    """Every string of a module but its docstrings; an f-string is one, a value in it ``{}``."""
+    tree = ast.parse(source)
+    skipped: set[int] = set()
+    found = []
+    for node in ast.walk(tree):  # a parent comes before its children
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            skipped.add(id(node.value))
+        elif isinstance(node, ast.JoinedStr):
+            parts = [v for v in node.values if isinstance(v, ast.Constant)]
+            skipped.update(id(v) for v in parts)
+            found.append(
+                "".join(str(v.value) if isinstance(v, ast.Constant) else "{}" for v in node.values)
+            )
+        elif isinstance(getattr(node, "value", None), str) and id(node) not in skipped:
+            found.append(node.value)
+    return found
+
+
+def _developer_words(source: str) -> set[str]:
+    """The developer words in the strings of a module that a user can read.
+
+    A name in capitals counts only in a string with a space: a string that is a name alone is
+    a key, a state or an environment variable that the code compares, not a message.
+    """
+    words: set[str] = set()
+    for text in _strings(source):
+        words.update(_NAMES.findall(text))
+        if re.search(r"\s", text.strip()):
+            words.update(_CAPITALS.findall(text))
+    return words
+
+
+def test_the_check_finds_a_developer_word_in_a_message() -> None:
+    for bad, word in (
+        ('x = "no values (run compute_features on it)"', "compute_features"),
+        ('x = f"{y}: pass sidecar_python= or set TETHER_{z}"', "sidecar_python="),
+        ('x = f"{y}: set TETHER_SIDECAR_PYTHON"', "TETHER_SIDECAR_PYTHON"),
+        ('x = "the movie format, " "PRD Appendix A"', "PRD Appendix"),
+    ):
+        assert word in _developer_words(bad), bad
+    good = '"""Run compute_features (PRD Appendix A)."""\n__all__ = ["LOG_DIR_ENV"]\nx = "Press OK"'
+    assert _developer_words(good) == set()
+
+
+def test_no_message_of_the_window_names_a_developer_word() -> None:
+    found = {
+        (path.relative_to(_GUI).as_posix(), word)
+        for path in sorted(_GUI.rglob("*.py"))
+        for word in _developer_words(path.read_text(encoding="utf-8"))
+    }
+    allowed = _STILL_NAMED | _NOT_SHOWN
+    assert found - allowed == set(), "say it in the user's words (rule 11 of the writing guide)"
+    assert allowed - found == set(), "converted: remove the entry"

@@ -157,6 +157,112 @@ def test_the_table_equals_the_functions_file(qtbot, shell, tmp_path, include_rej
     assert shell.read_only_reason is None
 
 
+@pytest.mark.parametrize("include_rejected", [True, False])
+def test_the_table_names_each_molecule_as_the_list_does(qtbot, shell, tmp_path, include_rejected):
+    """``display_name`` is the list name of the row's molecule, for every row (#1979)."""
+    import csv
+
+    from tether.imaging.extract import read_molecules
+    from tether.services.exports import ExportKind
+
+    project = _project(tmp_path)  # molecule 0 is rejected, so the rows shift without it
+    ids = [value.decode() for value in read_molecules(project)["molecule_id"]]
+    assert shell.load_project(project) is not None
+    shell._apply_list_order([2, 0, 1])  # the name stays with its molecule in any list order
+    out = tmp_path / "molecules.csv"
+    _export(qtbot, shell, ExportKind.TABLE, out, include_rejected=include_rejected)
+
+    with out.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    listed = {
+        ids[store_row]: shell.molecule_list.item(list_row).text().split(" · ")[0]
+        for list_row, store_row in enumerate(shell.list_store_rows)
+    }
+    assert set(listed.values()) == {"mol-0", "mol-1", "mol-2"}
+    expected = ids if include_rejected else ids[1:]
+    assert [row["molecule_id"] for row in rows] == expected
+    assert [row["display_name"] for row in rows] == [listed[each] for each in expected]
+    # The name typed in Go to molecule selects the molecule of the table row.
+    for row in rows:
+        list_row = shell.go_to_molecule(row["display_name"])
+        assert ids[shell.list_store_rows[list_row]] == row["molecule_id"]
+
+
+@pytest.mark.parametrize("kind", ["table", "traces", "subset"])
+def test_a_finished_export_offers_open_folder(qtbot, shell, tmp_path, monkeypatch, kind):
+    """**Open folder** gives the written file's folder to the system's opener (#1979)."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui import about
+    from tether.services.exports import ExportKind
+
+    opened: list[str] = []
+    monkeypatch.setattr(about, "open_external", lambda url: opened.append(url) or True)
+    assert shell.load_project(_project(tmp_path)) is not None
+    folder = tmp_path / "my results #1 50%"  # characters that an address must encode
+    folder.mkdir()
+    suffix = {"table": ".csv", "traces": ".txt", "subset": ".tether"}[kind]
+    button = shell.messages.action_button
+    assert button.isHidden()
+    _export(qtbot, shell, ExportKind(kind), folder / f"out{suffix}")
+
+    assert _latest(shell).startswith("Exported ")
+    assert not button.isHidden() and button.text() == "Open folder"
+    assert opened == []  # nothing opens before the user asks
+    button.click()
+    assert [Path(QtCore.QUrl(url).toLocalFile()) for url in opened] == [folder]
+    assert QtCore.QUrl(opened[0]).isLocalFile()
+    assert _latest(shell) == f"Opened {folder}"
+    assert button.isHidden()
+
+
+@pytest.mark.parametrize(
+    ("written", "address"),
+    [
+        ("/home/ana/run 1/out.csv", "file:///home/ana/run%201"),
+        ("C:/data/run 1/out.csv", "file:///C:/data/run%201"),
+        ("//server/share/run/out.csv", "file://server/share/run"),
+    ],
+)
+def test_open_folder_builds_the_address_of_each_system(monkeypatch, written, address):
+    """The address is right for a Linux or macOS path, a Windows drive and a network share."""
+    from pathlib import PurePosixPath
+
+    import tether.gui.exports as exports
+    from tether.gui import about
+
+    class _Absolute(PurePosixPath):
+        """A path that is absolute already, whatever system runs this test."""
+
+        def absolute(self):
+            return self
+
+    opened: list[str] = []
+    monkeypatch.setattr(about, "open_external", lambda url: opened.append(url) or False)
+    monkeypatch.setattr(exports, "Path", _Absolute)
+    ok, folder = exports.open_export_folder(written)
+    assert opened == [address]
+    assert not ok and str(folder) == written.rpartition("/")[0]
+
+
+def test_open_folder_says_when_the_system_cannot_open_it(shell, tmp_path, monkeypatch):
+    from tether.gui import about
+
+    monkeypatch.setattr(about, "open_external", lambda _url: False)
+    assert shell.open_export_folder(tmp_path / "molecules.csv") is False
+    assert _latest(shell) == f"Could not open {tmp_path}"
+
+
+def test_a_failed_or_cancelled_export_offers_no_folder(qtbot, shell, tmp_path):
+    from tether.services.exports import ExportKind
+
+    project = _project(tmp_path, rejected=[True, True, True])
+    assert shell.load_project(project) is not None
+    _export(qtbot, shell, ExportKind.TRACES, tmp_path / "out.txt")
+    assert "failed" in _latest(shell)
+    assert shell.messages.action_button.isHidden()
+
+
 def test_the_table_dialog_defaults_to_the_functions_default(shell, tmp_path):
     from tether.services.exports import ExportKind
 

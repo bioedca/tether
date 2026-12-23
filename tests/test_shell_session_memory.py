@@ -185,7 +185,10 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
         # The default window may already fill that screen, its docks widened (#1933).
         width = max(first.window.minimumSizeHint().width(), default_size.width() - 40)
     height = min(default_size.height() + 80, room.height())
-    assert width != default_size.width() and height > default_size.height()
+    if height <= default_size.height():
+        # The default window is as high as the start page needs on that screen (#1930).
+        height = max(first.window.minimumSizeHint().height(), default_size.height() - 40)
+    assert width != default_size.width() and height != default_size.height()
     first.window.resize(width, height)
     wanted = first.window.size()
     first.close()
@@ -202,6 +205,94 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
     assert second.window.size() == default_size
     assert second.browser_dock.isHidden()
     assert preferences.stored_layout(prefs) is None
+
+
+@pytest.fixture
+def screen_size(monkeypatch):
+    """Give the shell a screen of a stated size: the offscreen one is 800 px square."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    def _set(width: int, height: int) -> None:
+        size = QtCore.QSize(width, height)
+        monkeypatch.setattr(TetherShell, "_available_size", lambda _self: size)
+
+    return _set
+
+
+@pytest.mark.parametrize(
+    ("screen", "width"), [((1280, 720), 1024), ((1920, 1040), 1536), ((3840, 2120), 1600)]
+)
+def test_the_first_window_is_sized_from_the_screen(
+    launch, qapp, screen_size, screen, width
+) -> None:
+    from tether.gui.shell import _FIRST_SIZE_CAP
+
+    assert _FIRST_SIZE_CAP == (1600, 1000)
+    screen_size(*screen)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    # 80 % of the screen, at most the cap; the section bar (as far as the screen allows) and
+    # the docks can ask for more on a wide font.
+    bar_width = min(shell.section_bar.sizeHint().width(), screen[0])
+    assert shell.window.width() == max(width, bar_width, shell.window.minimumSizeHint().width())
+    assert shell.window.height() >= int(min(0.8 * screen[1], _FIRST_SIZE_CAP[1]))
+    assert shell.window.height() <= max(screen[1], shell.window.minimumSizeHint().height())
+    # Every section button shows whole, none in the overflow menu of the bar.
+    bar = shell.section_bar
+    for spec in shell.sections.visible_sections():
+        button = bar.widgetForAction(shell.section_actions[spec.id])
+        assert button.isVisible(), spec.id
+        assert button.width() >= button.sizeHint().width(), spec.id
+        assert bar.rect().contains(button.geometry()), spec.id
+
+
+def test_reset_layout_sizes_the_window_for_the_screen_it_is_on_now(
+    launch, qapp, screen_size
+) -> None:
+    screen_size(3840, 2120)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    assert shell.window.width() == 1600
+    # The window goes to a smaller screen, then back to the first one.
+    screen_size(1280, 720)
+    shell.reset_layout_action.trigger()
+    assert shell.window.width() == max(1024, shell.window.minimumSizeHint().width())
+    screen_size(3840, 2120)
+    shell.reset_layout_action.trigger()
+    assert shell.window.width() == 1600
+
+
+def test_the_first_window_shows_the_start_page_whole_on_a_desktop_screen(
+    launch, qapp, screen_size
+) -> None:
+    screen_size(1920, 1200)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    assert shell.start_page_visible
+    assert shell.start_page.widget.height() >= shell.start_page.whole_height()
+
+
+def test_a_stored_size_wins_over_the_size_from_the_screen(launch, qapp, screen_size) -> None:
+    first = launch()
+    first.show()
+    _settle(qapp)
+    # Smaller than the screen: restoreGeometry shrinks a window that fills it.
+    first.window.resize(first.window.width(), first.window.minimumSizeHint().height())
+    stored = first.window.size()
+    first.close()
+
+    screen_size(1920, 1040)
+    second = launch()
+    second.show()
+    _settle(qapp)
+    assert second.window.size() == stored
+    second.reset_layout_action.trigger()
+    assert second.window.width() == 1536
 
 
 def test_reset_layout_returns_a_dock_built_later_to_its_default_place(launch) -> None:
@@ -628,9 +719,11 @@ def test_a_stored_layout_that_restores_cleanly_writes_no_layout_line(launch, qap
 def desktop_screen(monkeypatch) -> None:
     """A 1920 px wide screen: the offscreen one of the tests is 800 px, too narrow to widen
     any dock of a window that already needs more than that."""
+    from pyqtgraph.Qt import QtCore
+
     from tether.gui.shell import TetherShell
 
-    monkeypatch.setattr(TetherShell, "_available_width", lambda _self: 1920)
+    monkeypatch.setattr(TetherShell, "_available_size", lambda _self: QtCore.QSize(1920, 1040))
 
 
 def test_reset_layout_gives_the_first_start_layout_in_each_section(

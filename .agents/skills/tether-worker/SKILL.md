@@ -106,11 +106,13 @@ gap — that is what invalidated reviews across three PRs at once under the old 
 **Open the PR as a draft** and get the checks green there. Then follow `AGENTS.md` §Review: an
 external provider reads the final head, and you fix what is serious and defer or drop the rest.
 The changed files decide the metered gate: a docs-only or test-only PR closes on a clean Codex
-review alone, and a code PR takes one Greptile review, or CodeRabbit when Greptile has no credit.
-If that one-review cap is spent and no finding is left outstanding, a fresh **posted** Codex review
+review alone, and a code PR takes its Greptile gate review at the tier `greptile_usage.py --tier`
+prints (ADR-0175), or CodeRabbit when Greptile refuses even a `lite` review. A `lite` review is
+free, so ask it as often as it helps; no agent asks `apex` or TREX. If the gate review left
+findings and none is outstanding, a fresh **posted** Codex review
 of the final head closes the gate in its place — §Review carries the conditions, and no maintainer
 is waited on for it. Posted, because the closer has to name the head it read; a local CLI run
-satisfies no leg. §Review says how to read the kind of a PR and the Greptile budget, and this page
+satisfies no leg. §Review says how to read the kind of a PR and its Greptile tier, and this page
 states none of those conditions.
 
 A CodeRabbit turn comes from the queue, which lives in refs on GitHub (`review-queue/pr-N` for each
