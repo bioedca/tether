@@ -71,7 +71,8 @@ example in `metadata.json`:
 - Give each author as "Family name, Given names". The affiliation and the ORCID iD are
   optional.
 - Select a licence. Tether applies no licence by default, and it refuses an open record with
-  no licence.
+  no licence. Give the id that Zenodo uses, in lower case, such as `cc-by-4.0`. Tether refuses an
+  id that is not in its copy of the licence list of Zenodo.
 - Write the details of the [README template](#4-describe-the-data) in the description.
 - Set `access` to `open`, `embargoed` or `restricted`. An embargo or restricted access closes
   only the files. The title, the authors and the description stay public.
