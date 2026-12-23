@@ -212,11 +212,13 @@ def test_finish_review_before_the_review_is_refused(shell, tmp_path) -> None:
     assert "GAMMA_REVIEW" in shell.review_page.status_label.text()
 
 
-def test_the_corrected_review_dock_does_not_widen_the_smallest_window(shell) -> None:
+def test_the_corrected_review_dock_does_not_widen_the_smallest_window(shell, tmp_path) -> None:
     """It sits below the Browser: a dock of its own beside the traces widened the window
     past what a small screen holds, and a restored layout was cut to the screen (#931)."""
     from pyqtgraph.Qt import QtCore, QtWidgets
 
+    # The dock shows only while a project is open (#1931).
+    assert shell.load_project(_corrected_review(tmp_path)) is not None
     shell.window.show()
     page = shell.review_page
     assert page is not None

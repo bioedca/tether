@@ -62,7 +62,7 @@ def _lightness(qicon) -> float:
 # --- the icon loader ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", theme.THEME_NAMES)
+@pytest.mark.parametrize("name", theme.THEME_BASES)
 def test_the_icon_names_are_the_files_of_the_kit(name: str) -> None:
     on_disk = sorted(p.stem for p in (_ICONS / name).glob("*.svg"))
     assert on_disk == sorted(theme.ICON_NAMES)
@@ -77,6 +77,9 @@ def test_an_icon_is_ink_on_light_and_chalk_on_dark(qapp) -> None:
     for name in theme.ICON_NAMES:
         assert _lightness(theme.icon(name, theme.theme("light"))) < 0.3, name
         assert _lightness(theme.icon(name, theme.theme("dark"))) > 0.7, name
+        # A palette theme shows the icons of its base (#1936).
+        assert _lightness(theme.icon(name, theme.theme("rose-pine-dawn"))) < 0.3, name
+        assert _lightness(theme.icon(name, theme.theme("tokyo-night"))) > 0.7, name
 
 
 def test_an_unknown_icon_name_is_refused(qapp) -> None:

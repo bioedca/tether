@@ -1,0 +1,36 @@
+{
+  "title": "Catppuccin Latte",
+  "palette": {
+    "name": "Catppuccin Latte",
+    "project": "https://github.com/catppuccin/vscode",
+    "source": "tm-themes 1.12.13 (npm), themes/catppuccin-latte.json",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2021 Catppuccin",
+    "adjusted": {
+      "text-muted": "#6c6f85",
+      "plot-background": "#eff1f5",
+      "accept": "#40a02b",
+      "reject": "#d20f39",
+      "caution": "#df8e1d",
+      "info": "#1e66f5"
+    }
+  },
+  "colors": {
+    "window": "#e6e9ef",
+    "surface": "#eff1f5",
+    "text": "#4c4f69",
+    "text-muted": "#63667a",
+    "border": "#bcc0cc",
+    "selection": "#8839ef",
+    "selection-text": "#eff1f5",
+    "plot-background": "#fafbfc",
+    "plot-axis": "#6c6f85",
+    "plot-grid": "#ccd0da"
+  },
+  "state": {
+    "accept": "#2f7620",
+    "reject": "#ce0f38",
+    "caution": "#905b13",
+    "info": "#0b59f4"
+  }
+}

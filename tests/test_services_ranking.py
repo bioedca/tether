@@ -240,8 +240,8 @@ def test_a_feature_row_that_matches_no_molecule_gives_no_model(tmp_path, monkeyp
     monkeypatch.setattr(gbranking, "read_scoring_inputs", mismatch)
     read = read_presort(project.path)
     assert read.features_by_row == {} and read.inputs is None
-    assert read.reason == (
-        "the feature values do not match: feature row 'x' does not match an active molecule"
-    )
+    assert read.reason == "the feature values do not match the molecules of the project"
+    assert read.detail == "feature row 'x' does not match an active molecule"
+    assert read.needs_values
     assert len(read.row_of_id) == len(keys)
     assert fit_presort(read).reason == read.reason

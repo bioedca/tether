@@ -1,0 +1,36 @@
+{
+  "title": "Rosé Pine Dawn",
+  "palette": {
+    "name": "Rosé Pine Dawn",
+    "project": "https://github.com/rose-pine/vscode",
+    "source": "tm-themes 1.12.13 (npm), themes/rose-pine-dawn.json",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2021 Rosé Pine",
+    "adjusted": {
+      "text-muted": "#797593",
+      "plot-background": "#fffaf3",
+      "plot-axis": "#797593",
+      "reject": "#b4637a",
+      "caution": "#ea9d34",
+      "info": "#56949f"
+    }
+  },
+  "colors": {
+    "window": "#faf4ed",
+    "surface": "#fffaf3",
+    "text": "#575279",
+    "text-muted": "#6f6b89",
+    "border": "#f2e9e1",
+    "selection": "#286983",
+    "selection-text": "#fffaf3",
+    "plot-background": "#fffbf5",
+    "plot-axis": "#746f8e",
+    "plot-grid": "#f2e9e1"
+  },
+  "state": {
+    "accept": "#286983",
+    "reject": "#ab526b",
+    "caution": "#9c6110",
+    "info": "#45767f"
+  }
+}

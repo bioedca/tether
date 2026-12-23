@@ -5,9 +5,13 @@
 **Edit → Undo** (``Ctrl+Z``) takes back the last curation action of this session and
 **Edit → Redo** (``Ctrl+Shift+Z``, also ``Ctrl+Y`` on Windows) does it again. The actions
 are accept, reject, un-reject, category assign and clear, the analysis-window start and
-end, the window reset, the photobleach edit, the threshold reject of several molecules
-(#643) and the photobleach mark of a whole movie (#1959); one undo takes back each of the last
-two whole.
+end, the window reset, the photobleach mark, a tag added or removed, a change to the category
+list of a condition (#1939), the threshold reject of several molecules (#643) and the
+photobleach mark of a whole movie (#1959); one undo takes back each of the last two whole.
+
+An entry is named as *edit* of *molecule*, with the name the molecule list shows:
+``analysis window of mol-4`` (#1939). A category-list entry names the category instead, since
+the list belongs to a condition and not to a molecule.
 
 Each [`UndoEntry`][] holds the molecule an action changed and its stored state before and
 after the action. An undo writes the *before* state back and a redo the *after* state,
@@ -23,14 +27,20 @@ is never stored in the project file. Like [`tether.gui.curation`][], it needs no
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 __all__ = [
     "CATEGORY",
+    "CATEGORY_LIST",
     "CURATION",
     "CURATION_BULK",
+    "TAGS",
     "WINDOW",
     "WINDOW_BULK",
+    "CategoryListState",
     "UndoEntry",
     "UndoStack",
     "WindowState",
@@ -42,6 +52,13 @@ CURATION = "curation"
 #: A category assign or clear: the state is each row's ``(molecule_id, category)``
 #: (``""`` for none), since rows that share a molecule can differ.
 CATEGORY = "category"
+#: A change to the category list of a condition: an add, a rename, a move, a removal or a
+#: started list (#1939). The state is a [`CategoryListState`][].
+CATEGORY_LIST = "category-list"
+#: A free tag added to a molecule or removed from it (#1939): the state is each row's
+#: ``(molecule_id, tags)``, the tags in stored order, since rows that share a molecule can
+#: differ.
+TAGS = "tags"
 #: An analysis-window edit: the state is a [`WindowState`][].
 WINDOW = "window"
 #: One action that changed the curation of several molecules, a threshold reject (#643): the
@@ -53,7 +70,9 @@ CURATION_BULK = "curation-bulk"
 #: written. One undo writes every window back.
 WINDOW_BULK = "window-bulk"
 
-EntryKind = Literal["curation", "category", "window", "curation-bulk", "window-bulk"]
+EntryKind = Literal[
+    "curation", "category", "category-list", "tags", "window", "curation-bulk", "window-bulk"
+]
 
 
 @dataclass(frozen=True)
@@ -80,16 +99,37 @@ class WindowState:
 
 
 @dataclass(frozen=True)
+class CategoryListState:
+    """The category list of a condition, as an undo writes it back (#1939).
+
+    Attributes
+    ----------
+    names
+        The ordered category names of the condition.
+    rows
+        For a rename, the stored category of each molecule that had the old name, as
+        ``(molecule_key, ((molecule_id, category), ...))``: a molecule stores its category
+        by name, so a rename writes both the list and the molecules. Only the rows of the
+        condition itself are listed, so a molecule moved to another condition since then
+        makes the state differ. Empty for the other changes, which write no molecule.
+    """
+
+    names: tuple[str, ...]
+    rows: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
+
+
+@dataclass(frozen=True)
 class UndoEntry:
     """One curation action the stack can take back and do again.
 
     Attributes
     ----------
     kind
-        [`CURATION`][], [`CATEGORY`][], [`WINDOW`][], [`CURATION_BULK`][] or
-        [`WINDOW_BULK`][]: which field the action wrote.
+        [`CURATION`][], [`CATEGORY`][], [`CATEGORY_LIST`][], [`TAGS`][],
+        [`WINDOW`][], [`CURATION_BULK`][] or [`WINDOW_BULK`][]: which field the action wrote.
     molecule_key
-        The molecule the action changed; for a bulk kind, the first of them.
+        The molecule the action changed; for a bulk kind, the first of them. ``""`` for a
+        [`CATEGORY_LIST`][] action, which is not made on a molecule.
     row
         The ``/molecules`` row the action was made on. An undo selects its list row
         again; the list can show the rows in the ranker's order (#639).
@@ -99,8 +139,11 @@ class UndoEntry:
     before, after
         The stored state before and after the action, in the form ``kind`` names.
     keys
-        Every molecule a [`CURATION_BULK`][] or [`WINDOW_BULK`][] action changed; empty for
-        the other kinds.
+        Every molecule a [`CURATION_BULK`][] or [`WINDOW_BULK`][] action changed, or a
+        category rename wrote; empty for the other kinds.
+    condition_id
+        The condition whose list a [`CATEGORY_LIST`][] action changed; ``""`` for the other
+        kinds.
     """
 
     kind: EntryKind
@@ -110,11 +153,12 @@ class UndoEntry:
     before: Any
     after: Any
     keys: tuple[str, ...] = ()
+    condition_id: str = ""
 
     @property
     def molecule_keys(self) -> tuple[str, ...]:
-        """Every molecule the action changed: ``keys``, else ``(molecule_key,)``."""
-        return self.keys or (self.molecule_key,)
+        """Every molecule the action changed: ``keys``, else ``(molecule_key,)`` if it has one."""
+        return self.keys or ((self.molecule_key,) if self.molecule_key else ())
 
 
 class UndoStack:
@@ -184,11 +228,23 @@ class UndoStack:
         part way, a state could not be read, or an edit the lists do not hold changed
         it), so replaying one would take back a change unseen. Entries of other
         molecules stay: an action writes the rows of one molecule only, except a bulk action
-        ([`CURATION_BULK`][], [`WINDOW_BULK`][]), which leaves when any molecule it changed
-        leaves.
+        ([`CURATION_BULK`][], [`WINDOW_BULK`][]) and a category rename, which leave when any
+        molecule they changed leaves.
         """
-        undo = [e for e in self._undo if molecule_key not in e.molecule_keys]
-        redo = [e for e in self._redo if molecule_key not in e.molecule_keys]
+        return self._drop(lambda entry: molecule_key in entry.molecule_keys)
+
+    def forget_condition(self, condition_id: str) -> int:
+        """Drop every category-list entry of ``condition_id``; return how many (#1939).
+
+        As [`forget`][], for a list whose stored names no longer follow from its entries.
+        """
+        return self._drop(
+            lambda entry: entry.kind == CATEGORY_LIST and entry.condition_id == condition_id
+        )
+
+    def _drop(self, gone: Callable[[UndoEntry], bool]) -> int:
+        undo = [e for e in self._undo if not gone(e)]
+        redo = [e for e in self._redo if not gone(e)]
         dropped = len(self._undo) + len(self._redo) - len(undo) - len(redo)
         self._undo[:], self._redo[:] = undo, redo
         return dropped

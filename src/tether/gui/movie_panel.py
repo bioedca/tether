@@ -338,10 +338,11 @@ class NapariMoviePanel:
         """Give the viewer the ``light`` or ``dark`` napari theme and re-colour the spots.
 
         napari 0.5.6 has the two built-in themes ``"light"`` and ``"dark"``
-        (``napari.utils.theme.available_themes``), the same names as Tether's.
+        (``napari.utils.theme.available_themes``), the two bases of Tether's themes. The
+        surround of the image takes the theme's own window colour.
         """
         self._theme = active
-        self._viewer.theme = active.name
+        self._viewer.theme = active.base
         # The surround of the image in the window colour, not napari's white or black (#1949).
         self._qt_viewer.canvas.bgcolor = active.color("window")
         for layer, token, filled in (

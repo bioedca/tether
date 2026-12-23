@@ -806,6 +806,251 @@ def test_dock_draws_the_window_and_follows_an_edit(qtbot) -> None:
         assert not any(line.isVisible() for line in dock.window_lines)
 
 
+# --- the analysis window by mouse (#1956) ----------------------------------------------
+
+
+@pytest.fixture
+def every_move():
+    """Deliver every mouse move: pyqtgraph drops the ones closer than its rate limit."""
+    import pyqtgraph as pg
+
+    before = pg.getConfigOption("mouseRateLimit")
+    pg.setConfigOption("mouseRateLimit", 0)
+    yield
+    pg.setConfigOption("mouseRateLimit", before)
+
+
+def mouse(view, kind: str, point) -> None:
+    """Send one left-button event at ``point`` of ``view``: hover, press, move or release."""
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    left, none = QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.MouseButton.NoButton
+    move = QtCore.QEvent.Type.MouseMove
+    event_type, button, buttons = {
+        "hover": (move, none, none),
+        "press": (QtCore.QEvent.Type.MouseButtonPress, left, left),
+        "move": (move, none, left),
+        "release": (QtCore.QEvent.Type.MouseButtonRelease, left, none),
+    }[kind]
+    viewport = view.viewport()
+    event = QtGui.QMouseEvent(
+        event_type,
+        point,
+        QtCore.QPointF(viewport.mapToGlobal(point)),
+        button,
+        buttons,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+    )
+    QtWidgets.QApplication.sendEvent(viewport, event)
+
+
+def at_frame(dock, plot, frame: float, *, dx: float = 0.0):
+    """The point of the plot area over axis frame ``frame``, ``dx`` pixels to its right."""
+    from pyqtgraph.Qt import QtCore
+
+    box = plot.getViewBox()
+    scene = box.mapViewToScene(QtCore.QPointF(frame * dock._axis_step(), 0.0))
+    # A quarter of the way down, clear of the curves' centre and of the axes.
+    y = box.sceneBoundingRect().top() + box.sceneBoundingRect().height() / 4
+    point = dock.graphics.mapFromScene(QtCore.QPointF(scene.x(), y))
+    return QtCore.QPointF(point.x() + dx, point.y())
+
+
+def press_and_move(dock, start, end) -> None:
+    """Point at ``start``, press there and move to ``end`` with the button still down."""
+    mouse(dock.graphics, "hover", start)
+    mouse(dock.graphics, "press", start)
+    for i in range(1, 6):
+        mouse(dock.graphics, "move", start + (end - start) * (i / 5))
+
+
+def drag_edge(dock, plot, start: float, end: float) -> None:
+    """Drag from axis frame ``start`` to ``end`` on ``plot`` and let go."""
+    press_and_move(dock, at_frame(dock, plot, start), at_frame(dock, plot, end))
+    mouse(dock.graphics, "release", at_frame(dock, plot, end))
+
+
+def _pointer(dock):
+    return dock.graphics.viewport().cursor().shape()
+
+
+@pytest.fixture
+def edge_dock(qtbot, every_move):
+    """A shown 100-frame dock on a seconds axis with the window ``[20, 80)``, and what it told."""
+    from tether.gui.trace_dock import TraceDock
+
+    rng = np.random.default_rng(5)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(1000, 700)
+        dock.widget.show()
+        qtbot.waitExposed(dock.widget)
+        dock.set_trace(
+            TraceView(
+                donor=rng.uniform(100, 200, 100),
+                acceptor=rng.uniform(100, 200, 100),
+                frame_time=0.1,
+                analysis_window=(20, 80),
+            )
+        )
+        qtbot.wait(10)
+        told: list[tuple[int, int]] = []
+        dock.connect_window_edge(lambda bound, frame: told.append((bound, frame)))
+        yield dock, told
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("panel", ["fret_plot", "intensity_plot"])
+def test_dragging_a_window_edge_tells_the_frame_once_and_pans_nothing(edge_dock, panel) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    dock, told = edge_dock
+    plot = getattr(dock, panel)
+    view = plot.getViewBox().viewRange()
+    lines = dock.window_lines if panel == "fret_plot" else dock.window_grips
+
+    # The pointer changes over an edge, and only there.
+    mouse(dock.graphics, "hover", at_frame(dock, plot, 50))
+    assert _pointer(dock) != QtCore.Qt.CursorShape.SizeHorCursor
+    mouse(dock.graphics, "hover", at_frame(dock, plot, 19.5))
+    assert _pointer(dock) == QtCore.Qt.CursorShape.SizeHorCursor
+
+    press_and_move(dock, at_frame(dock, plot, 19.5), at_frame(dock, plot, 34.6))
+    # The picture follows on both panels; the stored window and the callbacks wait.
+    assert dock.window_drag == (35, 80)
+    assert dock.outside_window == ((0, 35), (80, 100))
+    assert [line.value() for line in lines] == pytest.approx([3.45, 7.95])
+    assert np.flatnonzero(np.isfinite(dock.fret_window_curve.getData()[1]))[0] == 35
+    assert dock.analysis_window == (20, 80)
+    assert told == []
+    assert _pointer(dock) == QtCore.Qt.CursorShape.SizeHorCursor
+
+    mouse(dock.graphics, "release", at_frame(dock, plot, 34.6))
+    assert told == [(0, 35)]
+    assert dock.window_drag is None
+    assert dock.analysis_window == (20, 80)  # until the shell gives the stored window
+    dock.set_analysis_window((35, 80))
+
+    drag_edge(dock, plot, 79.5, 59.5)
+    assert told == [(0, 35), (1, 60)]
+    assert plot.getViewBox().viewRange() == view
+    assert dock.frame_cursor == 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_dragged_edge_stops_at_the_trace_and_keeps_a_frame(edge_dock) -> None:
+    dock, told = edge_dock
+    plot = dock.fret_plot
+    drag_edge(dock, plot, 19.5, 95)  # past the other edge
+    drag_edge(dock, plot, 19.5, -30)  # past the first frame, out of the plot
+    drag_edge(dock, plot, 79.5, 5)
+    drag_edge(dock, plot, 79.5, 140)
+    assert told == [(0, 79), (0, 0), (1, 21), (1, 100)]
+    # A drag that comes back to its start is no edit.
+    start = at_frame(dock, plot, 19.5)
+    press_and_move(dock, start, at_frame(dock, plot, 40))
+    mouse(dock.graphics, "move", start)
+    mouse(dock.graphics, "release", start)
+    assert len(told) == 4
+    assert dock.window_drag is None
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_escape_during_a_drag_restores_the_earlier_window(edge_dock, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    dock, told = edge_dock
+    plot = dock.fret_plot
+    view = plot.getViewBox().viewRange()
+    end = at_frame(dock, plot, 50)
+    press_and_move(dock, at_frame(dock, plot, 19.5), end)
+    assert dock.window_drag is not None and dock.window_drag != (20, 80)
+
+    qtbot.keyClick(dock.widget, QtCore.Qt.Key.Key_Escape)
+    assert dock.window_drag is None
+    assert [line.value() for line in dock.window_lines] == pytest.approx([1.95, 7.95])
+    assert dock.outside_window == ((0, 20), (80, 100))
+    # The rest of the movement and the release do nothing, and do not pan the plot.
+    mouse(dock.graphics, "move", at_frame(dock, plot, 60))
+    mouse(dock.graphics, "release", at_frame(dock, plot, 60))
+    assert told == []
+    assert plot.getViewBox().viewRange() == view
+
+    # The next drag works, and another molecule ends one: its release is not that molecule's.
+    press_and_move(dock, at_frame(dock, plot, 19.5), end)
+    dock.set_trace(TraceView(donor=np.ones(100), acceptor=np.ones(100), analysis_window=(5, 9)))
+    assert dock.window_drag is None
+    mouse(dock.graphics, "release", end)
+    assert told == []
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_nearer_of_an_edge_and_the_frame_cursor_takes_the_drag(edge_dock, qtbot) -> None:
+    dock, told = edge_dock
+    plot = dock.fret_plot
+    n = 1500  # about half a pixel per frame: the edge and the cursor are under one pixel apart
+    dock.set_trace(TraceView(donor=np.ones(n), acceptor=np.ones(n), analysis_window=(0, n)))
+    qtbot.wait(10)
+    assert dock.frame_cursor == 0
+
+    end = at_frame(dock, plot, 700)
+    press_and_move(dock, at_frame(dock, plot, 0, dx=2), end)
+    mouse(dock.graphics, "release", end)
+    assert dock.frame_cursor > 600 and told == []
+
+    dock.set_frame_cursor(0)
+    press_and_move(dock, at_frame(dock, plot, 0, dx=-2), end)
+    mouse(dock.graphics, "release", end)
+    assert dock.frame_cursor == 0
+    assert len(told) == 1 and told[0][0] == 0 and told[0][1] > 600
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("panel", ["fret_plot", "intensity_plot"])
+def test_the_plot_menu_starts_and_ends_the_window_at_the_pointer(edge_dock, qtbot, panel) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    dock, told = edge_dock
+    plot = getattr(dock, panel)
+    menu = plot.getViewBox().menu
+    start_here, end_here = dock.window_actions
+    assert [start_here.text(), end_here.text()] == ["Start window here", "End window here"]
+    assert menu.actions()[:2] == [start_here, end_here]
+    for frame, action in ((33, start_here), (61, end_here)):
+        point = at_frame(dock, plot, frame).toPoint()
+        qtbot.mouseMove(dock.graphics.viewport(), point)
+        qtbot.mouseClick(dock.graphics.viewport(), QtCore.Qt.MouseButton.RightButton, pos=point)
+        qtbot.waitUntil(menu.isVisible)
+        assert action.isEnabled()
+        action.trigger()
+        menu.close()
+    # The frame under the pointer is the first, or the last, frame inside the window.
+    assert told == [(0, 33), (1, 62)]
+    dock.clear()
+    assert not start_here.isEnabled() and not end_here.isEnabled()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_window_edges_do_not_move_while_nobody_listens(qtbot) -> None:
+    from tether.gui.trace_dock import WINDOW_EDGE_TEXT, TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(TraceView(donor=np.ones(9), acceptor=np.ones(9), analysis_window=(2, 7)))
+        lines = (*dock.window_lines, *dock.window_grips)
+        assert not any(line.movable for line in lines)
+        assert not any(action.isEnabled() for action in dock.window_actions)
+        dock.connect_window_edge(lambda *_: None)
+        assert all(line.movable and line.toolTip() == WINDOW_EDGE_TEXT for line in lines)
+        assert all(action.isEnabled() for action in dock.window_actions)
+
+
 # --- the frame cursor of synchronized scrubbing (#366) --------------------------------
 
 

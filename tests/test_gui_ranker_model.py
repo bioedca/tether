@@ -177,8 +177,11 @@ def test_a_retrain_never_resorts_the_open_movie(qtbot, shell, tmp_path) -> None:
     _select(shell, own[0])
     before_rows = shell.list_store_rows
     before_scores = dict(zip(before_rows, shell.molecule_view.scores, strict=True))
-    # More labels in the open movie, then the retrain.
-    _label_in_app(qtbot, shell, own[4:8], _goods())
+    # More labels in the open movie, then the retrain. `own` is in list order, and the list
+    # order of tied scores follows the molecule ids, which each run draws anew. The store
+    # labels the first four rows of the movie, so the next four in file order have no label,
+    # and each label that the app writes is a new one for the retrain to fit on (#2010).
+    _label_in_app(qtbot, shell, sorted(own)[4:8], _goods())
     _select(shell, own[0])
     panel = shell.ranker_panel
     qtbot.mouseClick(panel.button("finish"), QtCore.Qt.MouseButton.LeftButton)

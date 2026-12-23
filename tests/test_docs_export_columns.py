@@ -54,6 +54,7 @@ _TABLE_HEADER = ("Column", "CSV type", "Unit / domain", "Blank when")
 # These columns are not direct scalar field copies. Enumerating every exception makes a
 # new transform/derived export fail until its CSV representation is reviewed explicitly.
 _CSV_TYPE_EXCEPTIONS = {
+    "display_name": ("string", "derived from the store row: the molecule list's name"),
     "curation_label": ("string", "stored integer transformed to vocabulary text"),
     "donor_bleach_frame": ("integer", "first component of bleach_frames"),
     "acceptor_bleach_frame": ("integer", "second component of bleach_frames"),

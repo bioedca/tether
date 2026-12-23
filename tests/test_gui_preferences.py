@@ -577,11 +577,20 @@ _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not instal
 @pytest.fixture
 def session_theme():
     """Each window test starts and ends on the default theme and trace colors (module state)."""
+    from pyqtgraph.Qt import QtCore
+
     from tether.gui import theme
 
+    def delete_closed_windows() -> None:
+        # A theme change styles every live widget again, also those of a closed window that
+        # still waits for its deferred deletion: 5,400 of them, 40 s on macOS (#1936).
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+    delete_closed_windows()
     theme.set_mode("system")
     theme.set_trace_palette(theme.DEFAULT_TRACE_PALETTE)
     yield theme
+    delete_closed_windows()
     theme.set_mode("system")
     theme.set_trace_palette(theme.DEFAULT_TRACE_PALETTE)
 
@@ -697,6 +706,86 @@ def test_each_change_is_stored_shown_in_its_menu_and_survives_a_restart(
         assert preferences.curator_name(prefs_file) is None
     finally:
         shell.close()
+
+
+@pytest.mark.parametrize("mode", preferences.THEME_MODES)
+def test_every_theme_is_stored_and_read_back(mode: str, prefs: Path) -> None:
+    preferences.set_theme_mode(mode, prefs)
+    assert preferences.theme_mode(prefs) == mode
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_palette_theme_is_stored_and_applied_at_the_next_start(
+    qapp, qtbot, session_theme, tmp_path: Path
+) -> None:
+    # #1936: chosen in Preferences, in effect at once, and again after a restart.
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui.app import create_shell
+
+    def window_colour() -> str:
+        return qapp.palette().color(QtGui.QPalette.ColorRole.Window).name()
+
+    expected = session_theme.theme("tokyo-night").color("window")
+    _app, shell = create_shell([], splash=False)
+    qtbot.addWidget(shell.window)
+    try:
+        dialog = _open(shell, qtbot)
+        dialog.theme.setCurrentIndex(dialog.theme.findText("Tokyo Night"))
+        assert window_colour() == expected
+        assert shell.theme_actions["tokyo-night"].isChecked()
+        assert preferences.theme_mode(preferences.preferences_path()) == "tokyo-night"
+        dialog.close()
+    finally:
+        shell.close()
+
+    session_theme.set_mode("system")
+    assert window_colour() != expected
+    _app, shell = create_shell([], splash=False)
+    qtbot.addWidget(shell.window)
+    try:
+        assert session_theme.mode() == "tokyo-night"
+        assert window_colour() == expected
+    finally:
+        shell.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_theme_chooser_previews_the_entry_the_list_points_at(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    # #1936: the picture follows the open list; the window follows only a choice.
+    from tether.gui.shell import TetherShell
+
+    def shown(dialog) -> tuple[str, str]:
+        corner = dialog.theme_preview.pixmap().toImage().pixelColor(1, 1).name()
+        return corner, dialog.theme_preview.accessibleDescription()
+
+    def sample(name: str, label: str) -> tuple[str, str]:
+        colour = session_theme.theme(name).color("window")
+        return colour, f"A sample of the {label} theme"
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        shell.set_theme_mode("light")
+        dialog = _open(shell, qtbot)
+        assert dialog.theme_preview.accessibleName() == "Theme preview"
+        assert shown(dialog) == sample("light", "Light")
+        dialog.theme.showPopup()
+        dialog.theme.highlighted.emit(dialog.theme.findData("gruvbox-dark"))
+        assert shown(dialog) == sample("gruvbox-dark", "Gruvbox Dark")
+        assert session_theme.mode() == "light"  # not chosen yet
+        dialog.theme.hidePopup()  # closed with no choice
+        assert shown(dialog) == sample("light", "Light")
+        dialog.theme.setCurrentIndex(dialog.theme.findData("rose-pine-dawn"))
+        assert shown(dialog) == sample("rose-pine-dawn", "Rosé Pine Dawn")
+        assert session_theme.mode() == "rose-pine-dawn"
+        # The picture shows the trace colors in use.
+        before = dialog.theme_preview.pixmap().toImage()
+        dialog.trace_colors.setCurrentIndex(dialog.trace_colors.findData("classic"))
+        assert dialog.theme_preview.pixmap().toImage() != before
 
 
 @pytest.mark.gui

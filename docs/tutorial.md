@@ -115,6 +115,8 @@ your acceptor trace is red. Wherever this tutorial says magenta, read red. In th
 selected set has a check mark.
 [Select the trace colors](reference/gui-theme.md#select-the-trace-colors) tells how to change it.
 
+To give the whole window another light or dark theme, use **Edit → Preferences…**.
+
 On some systems, Tether cannot show the movie panel, for example where OpenGL is not
 available. Then the status-bar line above ends with `; movie panel unavailable:` and the
 reason. Then skip the movie part of step 5.
@@ -233,7 +235,7 @@ black in the light theme and white in the dark theme
 
 1. Choose **View → Section → Analyze**. You can also click **Analyze** on the section bar, or
    press Ctrl+3 (Cmd+3 on macOS).
-2. Keep the plot **FRET-efficiency histogram (A1)**, the first one in the **Plot** list.
+2. Keep the plot **FRET-efficiency histogram**, the first one in the **Plot** list.
 3. Click **Add selection**, then **All molecules**.
 
 The series **All molecules** shows in the **Layers** list, the histogram shows beside it, and the
