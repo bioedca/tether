@@ -97,6 +97,7 @@ from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.messages import EmptyState
 from tether.gui.preferences import DialogFolders
 from tether.services import preview as preview_service
 
@@ -120,6 +121,7 @@ __all__ = [
     "INCONCLUSIVE_VERDICTS",
     "NEXT_CHECK_TEXT",
     "NOT_RUN_YET",
+    "NO_PREVIEW_TEXT",
     "OPTION_GROUPS",
     "OPTION_TEXTS",
     "OTHERS_AT_DEFAULTS",
@@ -175,6 +177,12 @@ _FRAME_TIME_NOT_GIVEN = (
 _CONDITION_PLACEHOLDER = "Required: the name of the movie's condition"
 #: The outcome of every stage before a preview ran, or after its inputs were refused (#1947).
 NOT_RUN_YET = "not run yet"
+
+#: The empty state above the stage table until a preview runs (#1924).
+NO_PREVIEW_TEXT = (
+    "No preview has run. Press Preview to run each stage and see its outcome here. Nothing "
+    "is written."
+)
 #: The names of the overlay views of the movie viewer, by the key of ``spot_views``.
 VIEW_NAMES = {
     preview_service.SPOTS: "Detected spots",
@@ -947,6 +955,10 @@ class ExtractionSection:
             self._stage_table.setHorizontalScrollBarPolicy,
         ):
             set_policy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # The empty state of the table, until a preview runs (#1924). Preview itself stays at
+        # the foot of the page, so it offers no second one.
+        self._no_preview = EmptyState("No preview yet")
+        right_layout.addWidget(self._no_preview.widget)
         right_layout.addWidget(self._stage_table)
         # What the preview found, each count with one line on what it means (#1948).
         self._result_box = QtWidgets.QGroupBox("Preview result")
@@ -1813,6 +1825,9 @@ class ExtractionSection:
         if preview is None:
             # Nothing ran: no stage waits on an earlier one, so none says so (#1947).
             rows = [(name, NOT_RUN_YET, "") for name, _outcome, _detail in rows]
+            self._no_preview.show(NO_PREVIEW_TEXT)
+        else:
+            self._no_preview.hide()
         table = self._stage_table
         table.setRowCount(len(rows))
         for row, values in enumerate(rows):

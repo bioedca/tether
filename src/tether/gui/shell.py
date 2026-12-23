@@ -3377,19 +3377,30 @@ class TetherShell:
             CURATE_SECTION, "Ranker", self._ranker_panel.widget, DockArea.RIGHT
         )
 
-    def _set_ranker_model(self, text: str, level: Any = None) -> None:
-        """Show the state of the ranker in its dock and in the status area."""
-        from tether.gui.messages import Level
+    def _set_ranker_model(self, text: Any, level: Any = None) -> None:
+        """Show the state of the ranker in its dock and in the status area.
 
+        ``text`` is a line, or the [`RefusalMessage`][tether.gui.messages.RefusalMessage] of a
+        ranker with no model (#1924).
+        """
+        from tether.gui.messages import Level, Place, RefusalMessage, show_refusal
+
+        if isinstance(text, RefusalMessage):
+            if self._ranker_panel is not None:
+                self._ranker_panel.set_model(text.text)
+            show_refusal(
+                text, Place.BANNER, self._window, level=level or Level.INFO, source="Ranker"
+            )
+            return
         if self._ranker_panel is not None:
             self._ranker_panel.set_model(text)
         self._status(f"Ranker: {text}", level or Level.INFO)
 
-    def _feature_gap_text(self, path: Path, reason: str | None = None) -> str | None:
+    def _feature_gap_text(self, path: Path, needs_values: bool = False) -> str | None:
         """Why molecules lack feature values, in plain words, else ``None`` (#1967).
 
-        Some molecules have no row in the feature cache, or ``reason`` (a ranking reason)
-        asks for the values to be computed again. The text names no Python function.
+        Some molecules have no row in the feature cache, or ``needs_values``: the ranking
+        service found values that must be computed again. The text names no Python function.
         """
         from tether.services.feature_values import feature_coverage
 
@@ -3399,13 +3410,13 @@ class TetherShell:
             coverage = None
         if coverage is not None and not coverage.complete:
             return coverage.describe()
-        if reason is not None and "compute_features" in reason:
+        if needs_values:
             return "the feature values must be computed again"
         return None
 
-    def _show_feature_gap(self, path: Path, reason: str | None) -> None:
+    def _show_feature_gap(self, path: Path, needs_values: bool) -> None:
         """Show in the Ranker dock which molecules lack feature values, with Compute now."""
-        gap = self._feature_gap = self._feature_gap_text(path, reason)
+        gap = self._feature_gap = self._feature_gap_text(path, needs_values)
         if self._ranker_panel is not None:
             text = None
             if gap is not None:
@@ -3524,7 +3535,7 @@ class TetherShell:
             )
             return
         self._presort_read = read
-        self._show_feature_gap(path, read.reason)
+        self._show_feature_gap(path, read.needs_values)
         self._open_model_sessions(path, read)
         row = self._molecule_list.currentRow()
         self._open_movie = self._traces[row].movie_id if 0 <= row < len(self._traces) else None
@@ -3563,7 +3574,7 @@ class TetherShell:
         A condition whose model loaded (#640) is scored by that model; the other molecules
         by the fit of the project at open (#639), when there is one.
         """
-        from tether.gui.ranker_panel import plain_reason
+        from tether.gui.ranker_panel import values_refusal
         from tether.services.ranking import combined_fit, model_scores
 
         read = self._presort_read
@@ -3579,11 +3590,11 @@ class TetherShell:
                 continue
             used.append(cid)
         if fit is None and not scores:
+            text: Any = f"No model loaded: {reason}. The list is in file order."
             if self._feature_gap is not None:
-                reason = f"{self._feature_gap}; press Compute now to compute them"
-            elif reason is not None:
-                reason = plain_reason(reason)
-            self._set_ranker_model(f"No model loaded: {reason}. The list is in file order.", level)
+                what = "No model loaded: the list is in file order"
+                text = values_refusal(what, self._feature_gap, read.detail)
+            self._set_ranker_model(text, level)
             return
         self._presort_fit = combined_fit(read, fit, scores)
         self._file_order_gate.recheck()
@@ -4761,6 +4772,7 @@ class TetherShell:
         """Rank the molecules like ``store_row``'s in ``scope`` and show them in the dock."""
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        from tether.gui.messages import Level, Place, RefusalMessage, show_refusal
         from tether.services.ranking import similar_traces
 
         verb = "Find similar"
@@ -4775,7 +4787,9 @@ class TetherShell:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._similar = result
         reason = self._show_similar(name)
-        if reason is not None:
+        if isinstance(reason, RefusalMessage):
+            show_refusal(reason, Place.BANNER, self._window, level=Level.INFO, source=verb)
+        elif reason is not None:
             self._status(f"{verb}: no result: {reason}")
         else:
             where = "its movie" if scope == "movie" else "its condition"
@@ -4836,23 +4850,22 @@ class TetherShell:
             return name, "", ""
         return name, STATE_TEXT[state.curation], state.category
 
-    def _show_similar(self, name: str) -> str | None:
+    def _show_similar(self, name: str) -> Any:
         """Show ``self._similar`` in the Similar traces dock, and show the dock.
 
-        Returns why there is no result, as the header says it, else ``None``. A result with no
-        feature values says so in plain words and offers **Compute now** (#1967).
+        Returns why there is no result, else ``None``. For a project whose molecules lack
+        feature values that is a [`RefusalMessage`][tether.gui.messages.RefusalMessage], and
+        the dock offers **Compute now** (#1967, #1924).
         """
-        from tether.gui.ranker_panel import plain_reason
-        from tether.gui.similar_panel import distance_text, header_text
+        from tether.gui.ranker_panel import values_refusal
+        from tether.gui.similar_panel import distance_text, header_text, no_result_text
 
         result = self._similar
-        reason, offer = result.reason, False
-        if reason is not None and self._project_path is not None:
-            gap = self._feature_gap_text(self._project_path, reason)
+        refusal = None
+        if result.reason is not None and self._project_path is not None:
+            gap = self._feature_gap_text(self._project_path, result.needs_values)
             if gap is not None:
-                reason, offer = f"{gap}; press Compute now to compute them", True
-            else:
-                reason = plain_reason(reason)
+                refusal = values_refusal(no_result_text(name, result.scope), gap, result.detail)
         self._ensure_similar_dock()
         assert self._similar_panel is not None and self._similar_dock is not None
         rows = []
@@ -4866,18 +4879,19 @@ class TetherShell:
             features=result.features,
             constant_features=result.constant_features,
             n_unsearchable=result.n_unsearchable,
-            reason=reason,
+            reason=result.reason,
         )
         self._similar_panel.show_result(
-            header,
+            header if refusal is None else refusal.text,
             result.scope,
             rows,
             self._similar_categories(result.row),
-            offer_compute=offer,
+            empty=result.reason is not None,
+            offer_compute=refusal is not None,
         )
         self._similar_dock.setVisible(True)
         self._similar_dock.raise_()
-        return reason
+        return result.reason if refusal is None else refusal
 
     def _similar_categories(self, store_row: int) -> list[str]:
         """The category list of the condition of ``store_row``'s molecule, or ``[]``."""
