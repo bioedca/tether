@@ -56,6 +56,7 @@ from pathlib import Path, PureWindowsPath
 import numpy as np
 
 from tether.fret.efficiency import apparent_fret
+from tether.idealize.driver import path_by_frame
 from tether.imaging.extract import read_molecules, read_traces
 from tether.io.deeplasi import write_deeplasi_txt
 from tether.project.core import Project
@@ -587,7 +588,8 @@ def _copy_idealization(
     the row-aligned per-molecule datasets (`_IDEALIZATION_PER_MOLECULE`) are
     subset to the exported molecules **by ``molecule_id``** (the unique per-row identity
     the staleness join uses — see `_selected_ids`), never by the non-unique
-    ``molecule_key``.
+    ``molecule_key``. A path that an ebFRET model stored with an extra last axis of
+    length 1 is written as ``(molecules, frames)`` (#2133).
 
     A model is **skipped** (and recorded) when either it covers no exported molecule (it
     would be an empty, meaningless model) or the ``/traces`` layers its
@@ -620,7 +622,10 @@ def _copy_idealization(
             item = group[member]
             if member in _IDEALIZATION_PER_MOLECULE:
                 subset = item[keep]  # keep is strictly increasing (direct-row read)
-                create_kw = {"compression": "gzip"} if member in ("idealized", "state_path") else {}
+                create_kw = {}
+                if member in ("idealized", "state_path"):
+                    subset = path_by_frame(subset, member, f"model {name!r}")
+                    create_kw = {"compression": "gzip"}
                 dst_group.create_dataset(member, data=subset, dtype=item.dtype, **create_kw)
             else:
                 # A global model array (or the priors group) — copy verbatim, attrs
