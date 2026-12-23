@@ -6554,6 +6554,14 @@ class TetherShell:
                 )
         self._fitted_sections[section_id] = widths
 
+    @staticmethod
+    def _dock_content(dock: Any) -> Any:
+        """Return the widget with the controls of ``dock``, inside its scroll area if it has one."""
+        from pyqtgraph.Qt import QtWidgets
+
+        widget = dock.widget()
+        return widget.widget() if isinstance(widget, QtWidgets.QScrollArea) else widget
+
     def _stack_heights(self, stack: list[Any], width: int) -> list[int]:
         """Return the height to ask for each dock of ``stack``, an area ``width`` px wide.
 
@@ -6567,10 +6575,12 @@ class TetherShell:
         needs = {}
         for dock in stack:
             if dock not in images:
-                content = dock.widget()
+                content = self._dock_content(dock)
                 layout = content.layout()
-                text = 0 if layout is None else layout.minimumHeightForWidth(width)
-                title = dock.sizeHint().height() - content.sizeHint().height()
+                # The width a scroll area keeps free for its bar is not the text's.
+                bar = dock.widget().minimumSizeHint().width() - content.minimumSizeHint().width()
+                text = 0 if layout is None else layout.minimumHeightForWidth(width - bar)
+                title = dock.sizeHint().height() - dock.widget().sizeHint().height()
                 needs[dock] = title + max(text, content.minimumSizeHint().height())
         rest = sum(dock.height() for dock in stack) - sum(needs.values())
         return [needs.get(dock, max(1, rest // n_images)) for dock in stack]
@@ -6602,9 +6612,11 @@ class TetherShell:
         from pyqtgraph.Qt import QtCore
 
         for dock in self._section_docks[section_id]:
-            for holder in (dock.widget(), dock):
-                if holder.layout() is not None:
-                    holder.layout().activate()
+            content = self._dock_content(dock)
+            if content.layout() is not None:
+                content.layout().activate()
+            dock.widget().updateGeometry()
+            dock.layout().activate()
         self._window.layout().activate()
         sides = {
             getattr(QtCore.Qt.DockWidgetArea, side.qt_name)

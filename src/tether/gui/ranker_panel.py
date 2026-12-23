@@ -118,15 +118,53 @@ def table_rows(values: Sequence[FeatureValue]) -> list[tuple[str, str, str]]:
     return [(v.label, format_value(v.value, v.unit), v.unit) for v in values]
 
 
+def _scrolled(content: Any) -> Any:
+    """Return a scroll area around ``content``, for a dock lower than its wrapped text (#1954).
+
+    The area is never smaller than ``content`` asks for before its text wraps, and it keeps the
+    width of the scroll bar free, so nothing scrolls sideways.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class Area(QtWidgets.QScrollArea):
+        def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return self._beside_bar(self.widget().sizeHint())
+
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return self._beside_bar(self.widget().minimumSizeHint())
+
+        def _beside_bar(self, size: QtCore.QSize) -> QtCore.QSize:
+            return size + QtCore.QSize(self.verticalScrollBar().sizeHint().width(), 0)
+
+    area = Area()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    # The keyboard reaches the area to scroll it; a click on its text leaves the focus alone.
+    area.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+    area.setWidget(content)
+    return area
+
+
 class RankerPanel:
     """The widget of the Ranker dock. [`widget`][] is what the shell docks."""
 
     def __init__(self) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
-        self._widget = QtWidgets.QWidget()
-        self._widget.setAccessibleName("Ranker")
-        layout = QtWidgets.QVBoxLayout(self._widget)
+        class Content(QtWidgets.QWidget):
+            def heightForWidth(self, width: int) -> int:  # noqa: N802 - the Qt name
+                # The table shrinks before the panel scrolls, and the text never does.
+                return self.layout().minimumHeightForWidth(width)
+
+            def event(self, event: QtCore.QEvent) -> bool:
+                if event.type() == QtCore.QEvent.Type.LayoutRequest and self.parentWidget():
+                    # Qt does not tell the dock that what is inside a scroll area grew.
+                    self.parentWidget().parentWidget().updateGeometry()
+                return super().event(event)
+
+        content = Content()
+        layout = QtWidgets.QVBoxLayout(content)
         self._model = QtWidgets.QLabel("No project is open.")
         self._model.setAccessibleName("Ranker model")
         self._score = QtWidgets.QLabel("")
@@ -177,10 +215,12 @@ class RankerPanel:
         self._table.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self._table, stretch=1)
+        self._widget = _scrolled(content)
+        self._widget.setAccessibleName("Ranker")
 
     @property
     def widget(self) -> Any:
-        """The ``QWidget`` the shell puts in the Ranker dock."""
+        """The ``QWidget`` the shell puts in the Ranker dock: a scroll area around its content."""
         return self._widget
 
     @property

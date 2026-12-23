@@ -837,19 +837,24 @@ def _assert_traces_get_the_most_room(shell) -> None:
     assert page.width() > max(widths.values()), seen
 
 
-def _assert_the_list_row_and_the_ranker_text_show_whole(shell) -> None:
+def _assert_ranker_text_is_not_cut(panel) -> None:
     from pyqtgraph.Qt import QtWidgets
 
-    table = shell.molecule_list
-    assert table.viewport().width() >= table.horizontalHeader().length()
     labels = [
         label
-        for label in shell._ranker_panel.widget.findChildren(QtWidgets.QLabel)
+        for label in panel.widget.findChildren(QtWidgets.QLabel)
         if label.isVisible() and label.text()
     ]
     assert labels
     for label in labels:
         assert label.height() >= label.heightForWidth(label.width()), label.text()
+
+
+def _assert_the_list_row_and_the_ranker_text_show_whole(shell) -> None:
+    table = shell.molecule_list
+    assert table.viewport().width() >= table.horizontalHeader().length()
+    _assert_ranker_text_is_not_cut(shell._ranker_panel)
+    assert shell._ranker_panel.widget.verticalScrollBar().maximum() == 0
 
 
 @pytest.mark.parametrize("shown_first", [False, True], ids=["project-first", "window-first"])
@@ -902,6 +907,26 @@ def test_a_windows_path_in_the_ranker_does_not_widen_its_dock(qapp) -> None:
         write(text)
         assert panel.widget.minimumSizeHint().width() == least
     assert (panel.model_text, panel.condition_model_text, panel.offer_text) == (text,) * 3
+
+
+def test_the_ranker_scrolls_when_its_text_needs_more_height(qtbot, qapp) -> None:
+    """A retrain writes more lines than a narrow dock has the height for: they scroll and are
+    not cut, the last one included, and nothing scrolls sideways (#1954)."""
+    from tether.gui.ranker_panel import RankerPanel
+
+    panel = RankerPanel()
+    qtbot.addWidget(panel.widget)
+    panel.widget.resize(panel.widget.minimumSizeHint())
+    panel.widget.show()
+    _settle(qapp)
+    path = "C:\\Users\\someone\\smFRET\\projects\\a condition of the summer\\models\\ranker.json"
+    panel.set_condition_model(f"Model loaded from {path}.\nLast trained on 12 human labels.")
+    panel.set_offer(f"Model retrained and saved to {path}. The next movies are sorted by it.")
+    _settle(qapp)
+    _assert_ranker_text_is_not_cut(panel)
+    area = panel.widget
+    assert area.verticalScrollBar().maximum() > 0
+    assert area.widget().width() <= area.viewport().width()
 
 
 def test_a_text_written_just_before_the_docks_are_fitted_counts(
