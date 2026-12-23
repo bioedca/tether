@@ -3,7 +3,7 @@
 """``tether hand-off`` and ``tether return-leg``: the standalone-tMAVEN round trip (#1704).
 
 The command-line routes of the two registered service commands of
-[`tether.services.handoff`][], which run the functions the application's **Hand-off** menu
+[`tether.services.handoff`][], which run the functions the application's **Process** menu
 runs (the parity rule, PRD §7.11):
 
 * ``tether hand-off PROJECT -o SMD`` writes the molecules of a project to an SMD file that
@@ -64,7 +64,7 @@ def add_hand_off_parser(subparsers: argparse._SubParsersAction, summary: str) ->
         description=(
             "Write the molecules of a project to an SMD file that the standalone tMAVEN "
             "window opens: the intensity traces, and the analysis window and class of each "
-            "molecule. The project is read and not changed. The Hand-off menu of the "
+            "molecule. The project is read and not changed. The Process menu of the "
             "application runs the same function. Exit codes: 0 written, 1 the write failed, "
             "2 refused (nothing written)."
         ),

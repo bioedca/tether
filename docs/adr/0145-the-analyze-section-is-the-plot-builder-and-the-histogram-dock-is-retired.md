@@ -9,7 +9,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
   [ADR-0124](0124-the-plot-builder-s-composition-unit-renderer-and-staleness-and-frame-time-policies.md)
   (the histogram dock no longer keeps pyqtgraph) and the Analyze part of
   [ADR-0116](0116-the-shell-hosts-its-sections-in-one-stack.md) (Analyze has no dock and no
-  menu); their other decisions govern unchanged
+  menu); their other decisions govern unchanged. The white background of its preview is superseded
+  by [ADR-0174](0174-the-analyze-preview-is-drawn-in-the-colors-of-the-window-theme-and-an-export-is-not.md)
 - **Date:** 2026-11-24
 - **Deciders:** bioedca (the acceptance criteria of #374, approved 2026-11-13 and again with the
   plan change of 2026-11-14)

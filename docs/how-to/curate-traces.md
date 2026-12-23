@@ -48,6 +48,9 @@ The start page also has these entries:
   ([Import movies](import-movies.md)).
 - **Import existing analysis** opens the Deep-LASI wizard of **Import → Deep-LASI bundle…**.
 
+The **File** menu has the same two entries at any time: **New project from a movie…** and
+**Import existing analysis…**.
+
 Each entry has one line under it that says what it does. Press Tab to move to an entry.
 Press Enter or Space to select it.
 
@@ -559,7 +562,10 @@ To turn the link off, clear **Curation → Link trace and movie frames**. The se
 Curate and correct in this window only. It stays as you set it while the window is open, also
 when you open another project. When you start Tether again, the link is on.
 
-**Curation → Keyboard shortcuts…** (also in the **Help** menu) shows every key at any time.
+**Help → Keyboard shortcuts…** shows every key at any time. The **Curation** menu also has an
+entry for each curation key, and it shows the key beside the entry. On macOS the key is in
+brackets. The entry does what the key does. **Idealize project…** is in the **Process** menu.
+
 The keys on this page are the ones Tether starts with. To move one, see
 [Change a key](#change-a-key).
 
@@ -603,7 +609,7 @@ step is:
 The same table is `REQUIREMENTS` in
 [`tether.gui.requirements`](../api/gui.md#tether.gui.requirements).
 
-Some controls work only at some steps of the corrections. They are **Corrections → Run
+Some controls work only at some steps of the corrections. They are **Process → Run
 correction pass…** and the buttons of the **Corrected review** panel. When one of them is
 disabled, its tooltip and the status bar say what it needs. They also say where the
 corrections are and what to do next. That table is `STATE_REQUIREMENTS` in the same module.
@@ -663,7 +669,7 @@ not move the selection:
   shows. Moving on never changes the order of the list.
 
 This behavior is the preference **Advance after accept or reject**, which is on by default.
-**Curation → Keyboard shortcuts…** shows whether it is on. To turn it off, choose
+**Help → Keyboard shortcuts…** shows whether it is on. To turn it off, choose
 **Edit → Preferences…** and clear **Show the next trace after accept or reject**. Then Space and
 Backspace store the decision and keep the same molecule selected. The application keeps the
 setting for the next start. A script that opens the window can also set it with
@@ -735,8 +741,8 @@ bar then reads `unavailable` and gives the reason.
 The status bar reads, for example, `Category 2 (bound) set for mol-4`. The row of the list
 then shows `category bound`.
 
-- **Curation → Keyboard shortcuts…** shows the name each number key gives, for example
-  `Assign category 2 (bound)`.
+- **Curation → Assign category** and **Help → Keyboard shortcuts…** show the name each number
+  key gives, for example `Assign category 2 (bound)`.
 - For a category after the ninth, choose **Curation → Assign category (overflow)…** and pick
   it from the list.
 - A number past the end of the list changes nothing. The status bar then says how many
@@ -860,7 +866,7 @@ The digits and letters type into the name field of this window. There they never
 ### Name the conditions
 
 Tether reads the condition of each movie from its file name. To see the conditions of the
-project, choose **Conditions → Conditions…**. The table shows each condition, its number of
+project, choose **Process → Conditions…**. The table shows each condition, its number of
 molecules, its status and its tags. The status is one of these:
 
 - **named**: the project keeps the details of the condition.
@@ -915,7 +921,7 @@ remove them.
 
 To show only the molecules with a tag, choose **Tag:** and the tag in the box above the list.
 
-To tag a condition, choose **Conditions → Conditions…** and select the condition in the
+To tag a condition, choose **Process → Conditions…** and select the condition in the
 table. Then use the **Tags of the selected condition:** row in the same way. The **Tags**
 column of the table shows the tags of each condition. A condition must be named first
 ([Name the conditions](#name-the-conditions)).
@@ -929,8 +935,9 @@ The letters and digits that you type in a tag field never curate.
 
 - To accept a molecule you rejected, select it and press **Space**. Tether then shows the
   next molecule, as after any accept.
-- To return a rejected molecule to *uncurated*, select it. Then click **Un-reject selected**
-  in the panel on the left. You can also move the focus to that button with **Tab** and press
+- To return a rejected molecule to *uncurated*, select it. Then choose **Curation → Clear
+  decision (un-reject)**, or click **Un-reject selected** in the panel on the left. You can also
+  move the focus to that button with **Tab** and press
   **Space** or **Enter**. The status bar reads `Un-rejected` and the ID. On a molecule that is
   not rejected it reads `Un-reject unavailable: selected molecule is not rejected` and changes
   nothing.
@@ -1013,14 +1020,14 @@ when you are done. The command line has the same two actions, `tether finish-cur
 ## Change a key
 
 You can move every curation key, for example to a key that is easier to reach. Choose
-**Curation → Edit keyboard shortcuts…**. The window lists each action with its key.
+**Help → Edit keyboard shortcuts…**. The window lists each action with its key.
 
 1. Click the action, for example **Accept trace**.
 2. Click the **New key** field and press the key you want. You can hold Shift, Ctrl or Alt
    with it.
 3. If the key is free, click **Assign**. The table shows the new key.
-4. Click **Save**. The new key works at once. **Curation → Keyboard shortcuts…** shows it.
-   Tether uses it again the next time it starts.
+4. Click **Save**. The new key works at once. **Help → Keyboard shortcuts…** and the
+   **Curation** menu show it. Tether uses it again the next time it starts.
 
 **Cancel** closes the window and keeps the keys you had.
 
@@ -1189,6 +1196,10 @@ computer:
 update check. On macOS the item is in the application menu, **Tether**. A change
 takes effect at once. The menu items of each setting still work, for example **View → Theme**.
 They show the same value as the window.
+
+**Theme** offers eight themes for the window, four light and four dark, and **System**. The
+picture under it shows a theme when you point at its name in the list. The window changes when you
+select the name. The plots and the movie viewer change with it.
 
 **Default work folder** is where a save dialog starts when no project is open. **Extract…**
 and **Make channel map…** use it, and so do the other save dialogs. A dialog uses this folder

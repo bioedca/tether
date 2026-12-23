@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The correction pass and a total correction failure, as the window shows them (PRD §7.2).
 
-**Corrections → Run correction pass…** in the Curate and correct section runs
+**Process → Run correction pass…** in the Curate and correct section runs
 [`compute_corrected_fret`][tether.project.correct.compute_corrected_fret] over the open
 project through [`tether.services.corrections`][], on the window's background-task service
 (#343). This module holds what the window shows after the pass:
