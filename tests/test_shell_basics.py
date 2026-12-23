@@ -912,6 +912,16 @@ def test_a_molecule_with_no_stored_path_says_why(shell, tmp_path) -> None:
     assert _drawn(shell) == pytest.approx(0.3)
 
 
+def test_an_open_on_a_molecule_with_no_stored_path_says_why(shell, tmp_path) -> None:
+    path = _stored_fit(tmp_path, [0.3, 0.6], fitted=[1])
+    assert shell.load_project(path) is not None
+    assert shell.molecule_list.currentRow() == 0 and _drawn(shell) is None
+    assert shell.status_message == (
+        "Opened basics.tether — 2 molecule(s); the selected molecule has no idealized path: "
+        "model vbconhmm did not fit the molecule"
+    )
+
+
 def test_the_latest_model_of_a_molecule_gives_its_path_and_its_label(shell, tmp_path) -> None:
     from tether.project import Project
 
@@ -946,4 +956,7 @@ def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path) -> None:
     assert shell.load_project(path) is not None
     shell.molecule_list.setCurrentRow(1)
     assert _drawn(shell) is None
-    assert "no idealized path: the path of model vbconhmm cannot be drawn" in shell.status_message
+    assert shell.status_message == (
+        "Molecule mol-1 (2/2); no idealized path: the path that model vbconhmm stores does "
+        "not match the frames of the trace"
+    )
