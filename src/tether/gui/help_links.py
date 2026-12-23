@@ -273,7 +273,7 @@ SECTION_HINTS: Final[dict[str, SectionHint]] = {
         (
             "Move from trace to trace in the Browser dock.",
             "Press Space to accept a trace and Backspace to reject it.",
-            "Use the Corrections menu to correct for leakage and gamma.",
+            "Use the Process menu to correct for leakage and gamma.",
         ),
     ),
     "analyze": SectionHint(

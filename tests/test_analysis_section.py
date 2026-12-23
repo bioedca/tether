@@ -32,16 +32,20 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   (#1936, ADR-0174);
 * the plot list has three groups, no PRD code in an entry, a line on what each plot shows and
   the reason an entry's needs are not met; the code is in the Expert tooltip only (#1974).
+* a plot whose molecules lack a fit says so and offers **Idealize now…**, which opens the
+  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import threading
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
+import test_shell_idealize_project as fits
 from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -2336,3 +2340,299 @@ def test_the_analysis_guide_lists_each_plot_as_the_chooser_does(section) -> None
             needed = " It needs a fit." if needs[plot_id] else ""
             lines.append(f"- **{name}**: {PLOT_DESCRIPTIONS[plot_id]}.{needed}")
         assert f"{group}: {' '.join(lines)}" in text
+
+
+# --- Idealize now… (#1978) -----------------------------------------------------------------
+
+#: The window and the fake sidecar of the "Idealize project…" tests.
+fit_window = fits.shell
+fit_sidecar = fits.sidecar
+
+
+@pytest.fixture
+def offers(qtbot):
+    """A page that offers a fit, and the list each **Idealize now…** adds to."""
+    from tether.gui.analysis_section import AnalysisSection
+
+    asked: list[str] = []
+    page = AnalysisSection(idealize_now=lambda: asked.append("asked"))
+    qtbot.addWidget(page.widget)
+    yield page, asked
+    page.close()
+
+
+def _unmodelled(tmp_path):
+    """The path and the keys of a three-molecule project with no idealization model."""
+    from _analysis_store import build_store_with_channels
+
+    rng = np.random.default_rng(1)
+    project, keys = build_store_with_channels(
+        tmp_path, rng.uniform(1, 2, (3, 24)), rng.uniform(1, 2, (3, 24))
+    )
+    return project.path, keys
+
+
+def _fit_only(path, *rows: int) -> None:
+    """Keep only the molecules at ``rows`` in the stored model, as a fit of those writes it."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        model = f[f"idealization/{MODEL}"]
+        for name in ("idealized", "input_hash", "molecule_id", "molecule_key", "state_path"):
+            kept, dtype = model[name][list(rows)], model[name].dtype
+            attrs = dict(model[name].attrs)
+            del model[name]
+            model.create_dataset(name, data=kept, dtype=dtype).attrs.update(attrs)
+
+
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_a_plot_that_needs_a_first_fit_offers_it(offers, tmp_path, plot_id) -> None:
+    from tether.services.plots import plot_spec
+
+    page, asked = offers
+    page.set_plot(plot_id)
+    assert page.idealize_button is None  # no project
+    path, _keys = _unmodelled(tmp_path)
+    page.set_project(path)
+    if not plot_spec(plot_id).needs_model:
+        assert page.idealize_button is None
+        return
+    title = plot_spec(plot_id).title
+    assert page.empty_text == (
+        f"{title} needs an idealization model, and this project has none. "
+        "Choose Idealize now… to fit the molecules."
+    )
+    assert page.idealize_button.text() == "Idealize now…"
+    page.idealize_button.click()
+    assert asked == ["asked"]
+    page.remove_series(0)
+    assert page.idealize_button is None  # the plot lacks a series first
+
+
+def test_a_failure_to_draw_is_not_replaced_by_the_offer(offers, tmp_path, monkeypatch) -> None:
+    from tether.gui import analysis_section
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("the disk is gone")
+
+    page, _asked = offers
+    page.set_project(_unmodelled(tmp_path)[0])
+    monkeypatch.setattr(analysis_section, "compose_plot", fail)
+    page.set_plot("population_dwell_times")
+    assert "the disk is gone" in page.empty_text
+    assert page.idealize_button is None
+
+
+def test_a_layer_with_molecules_the_model_lacks_counts_them_and_offers_a_fit(
+    offers, modelled
+) -> None:
+    from tether.project import Project
+
+    page, asked = offers
+    path, keys = modelled
+    page.set_project(path)
+    page.set_plot("population_state_number")
+    page.set_model(MODEL)
+    assert page.unfitted_text is None and page.idealize_button is None  # every one is fitted
+
+    _fit_only(path, 0)
+    page.refresh()
+    page.add_series(PlotSeries("Fitted", [keys[0]]))
+    assert page.outcome.drawn
+    assert page.unfitted_text == "No fit in the model 'vbconhmm' — All molecules: 3 molecule(s)."
+    page.add_series(PlotSeries("Last two", keys[2:]))
+    line = "No fit in the model 'vbconhmm' — All molecules: 3 molecule(s); Last two: 2 molecule(s)."
+    assert page.unfitted_text == line
+    page.idealize_button.click()
+    assert asked == ["asked"]
+
+    # A plot that refuses a series with no fitted molecule still says which lack a fit.
+    page.set_plot("population_model_gaussian_overlay")
+    assert not page.outcome.drawn and page.unfitted_text == line
+    # A plot that reads no model needs no fit.
+    page.set_plot("population_apparent_e_histogram")
+    assert page.unfitted_text is None and page.idealize_button is None
+
+    # A rejected molecule is not in the plot, so it is not counted.
+    Project.open(path).reject(keys[3])
+    page.set_plot("population_state_number")
+    assert "All molecules: 2 molecule(s); Last two: 1 molecule(s)." in page.unfitted_text
+
+
+def test_a_page_with_no_way_to_fit_offers_nothing(section, modelled) -> None:
+    path, _keys = modelled
+    _fit_only(path, 0)
+    section.set_project(path)
+    section.set_plot("population_state_number")
+    assert section.outcome.drawn
+    assert section.unfitted_text is None and section.idealize_button is None
+
+
+def test_idealize_now_opens_curates_dialog_and_the_plot_is_drawn_when_the_fit_ends(
+    fit_window, qtbot, tmp_path, fit_sidecar
+) -> None:
+    shell = fit_window
+    project, _keys = fits._store(tmp_path)
+    assert shell.load_project(project.path) is not None, shell.status_message
+    page = shell.analysis_section
+    shell.set_section("analyze")
+    page.set_plot("population_dwell_times")
+    assert not page.outcome.drawn
+    page.idealize_button.click()
+    dialog = shell.idealize_dialog
+    assert dialog is not None and dialog.dialog.isVisible()
+    # The menu's action, in Curate and correct as here, shows this very dialog while it fits.
+    (menu,) = shell.section_menus("analyze")
+    here = menu.actions()[0]
+    fit_sidecar.gate = threading.Event()
+    try:
+        dialog.ok_button.click()
+        assert dialog.running
+        for action in (shell.idealize_project_action, here):
+            dialog.dialog.close()
+            action.trigger()
+            assert shell.idealize_dialog is dialog and dialog.dialog.isVisible()
+    finally:
+        fit_sidecar.gate.set()
+    fits._wait_for_the_fit(shell, qtbot)
+    assert dialog.state == "done"
+    qtbot.waitUntil(lambda: page.outcome.drawn, timeout=fits.APPLY_LIMIT_MS)
+    assert page.model_name == MODEL
+    assert page.model_change_text is None  # the first model replaces none
+
+
+def _drawn_keys(page, path) -> dict[str, list[str]]:
+    """The keys each layer of ``page`` draws: those it holds that the plot's model fitted."""
+    from tether.project.idealize import read_idealization
+
+    fitted = set(read_idealization(path, page.model_name).molecule_keys)
+    return {s.label: [k for k in s.selection.molecule_keys if k in fitted] for s in page.series}
+
+
+def _exported(page, folder) -> dict:
+    """The parameters in the provenance file of an export of the figure ``page`` shows."""
+    import json
+
+    from tether.analysis.plot_export import export_figure
+
+    out = export_figure(
+        page.figure,
+        folder,
+        tether_export="plot:state-number",
+        source="two conditions",
+        parameters=page.outcome.export_parameters(),
+    )
+    return json.loads(out.provenance_path.read_text(encoding="utf-8"))["parameters"]
+
+
+def _export_summary(parameters) -> tuple[str, dict[str, int]]:
+    counts = {s["label"]: s["parameters"]["n_molecules"] for s in parameters["series"]}
+    return parameters["model_name"], counts
+
+
+def test_two_conditions_keep_one_named_model_through_a_fit_an_export_and_a_reopen(
+    fit_window, qtbot, tmp_path, fit_sidecar
+) -> None:
+    """The model of a plot of two conditions is named when **Idealize now…** changes it.
+
+    The earlier model fitted an undecided molecule of the second condition and lacks an
+    accepted one. The new fit takes the accepted molecules, so the condition keeps its N
+    while its molecules change: only the model name tells the two figures apart.
+    """
+    import h5py
+
+    from tether.project.conditions import sync_conditions
+    from tether.project.labels import reject, unreject
+
+    shell = fit_window
+    project, keys = fits._stale_store(tmp_path, stale=[False] * 6)
+    path = project.path
+    reject(path, keys[5], labeler="test")
+    unreject(path, keys[5], labeler="test")  # undecided
+    _fit_only(path, 0, 1, 2, 3, 5)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules/table"][:]
+        table["condition_id"][:3] = "cond-a"
+        table["condition_id"][3:] = "cond-b"
+        f["molecules/table"][:] = table
+    sync_conditions(path)
+
+    assert shell.load_project(path) is not None, shell.status_message
+    shell.set_section("analyze")
+    page = shell.analysis_section
+    page.remove_series(0)
+    for item in _submenu(page, "By condition"):
+        _choose(page, "By condition", item)
+    first, second = page.series_labels
+    assert [list(s.selection.molecule_keys) for s in page.series] == [keys[:3], keys[3:]]
+    page.set_plot("population_state_number")
+    page.set_model(MODEL)
+    counts = {first: 3, second: 2}
+    before = {first: keys[:3], second: [keys[3], keys[5]]}
+    assert _drawn_keys(page, path) == before
+    assert _export_summary(_exported(page, tmp_path / "before")) == (MODEL, counts)
+    assert page.model_change_text is None
+
+    page.idealize_button.click()
+    shell.idealize_dialog.set_choice(fits._fit(method="ebhmm"))
+    shell.idealize_dialog.ok_button.click()
+    fits._wait_for_the_fit(shell, qtbot)
+    line = "Plot now uses model ebhmm (previously vbconhmm)."
+    qtbot.waitUntil(lambda: page.model_change_text == line, timeout=fits.APPLY_LIMIT_MS)
+
+    # The figure that shows with the line is of the new model: same N, other molecules.
+    after = {first: keys[:3], second: keys[3:5]}
+    assert page.model_name == "ebhmm" and _drawn_keys(page, path) == after
+    assert _export_summary(_exported(page, tmp_path / "after")) == ("ebhmm", counts)
+
+    saved = tmp_path / "two-conditions.json"
+    assert page.save_composition(saved) is not None, page.notice_text
+    assert shell.close_project() and page.model_change_text is None
+    assert shell.load_project(path) is not None, shell.status_message
+    page.set_model(MODEL)
+    assert page.open_composition(saved) is not None, page.notice_text
+    assert page.model_name == "ebhmm" and _drawn_keys(page, path) == after
+    assert _export_summary(_exported(page, tmp_path / "reopened")) == ("ebhmm", counts)
+    assert page.model_change_text is None  # the file named the model of this plot
+
+
+@pytest.mark.parametrize("opened_from", ["plot", "curate", "analyze"])
+def test_the_plot_reads_the_new_model_only_when_it_asked_for_the_fit(
+    fit_window, qtbot, tmp_path, fit_sidecar, opened_from
+) -> None:
+    shell = fit_window
+    project, _keys = fits._stale_store(tmp_path, stale=[False, False, False])
+    _fit_only(project.path, 0)
+    assert shell.load_project(project.path) is not None, shell.status_message
+    page = shell.analysis_section
+    page.set_plot("population_state_number")
+    page.set_model(MODEL)
+    page.idealize_button.click()
+    if opened_from == "curate":
+        shell.idealize_project_action.trigger()  # a new dialog, opened from the menu
+    elif opened_from == "analyze":
+        (menu,) = shell.section_menus("analyze")
+        menu.actions()[0].trigger()
+    shell.idealize_dialog.set_choice(fits._fit(method="ebhmm"))
+    shell.idealize_dialog.ok_button.click()
+    fits._wait_for_the_fit(shell, qtbot)
+    qtbot.waitUntil(lambda: page.model_combo.count() == 2, timeout=fits.APPLY_LIMIT_MS)
+    if opened_from != "plot":
+        assert page.model_name == MODEL
+        assert page.unfitted_text is not None and page.model_change_text is None
+        return
+    assert page.model_name == "ebhmm"
+    line = "Plot now uses model ebhmm (previously vbconhmm)."
+    qtbot.waitUntil(lambda: page.model_change_text == line, timeout=fits.APPLY_LIMIT_MS)
+    assert page.unfitted_text is None
+    assert page.outcome.drawn and page.outcome.staleness[0].model_name == "ebhmm"
+    # It shows for a plot that reads a model, and until another model is chosen.
+    page.set_plot("population_apparent_e_histogram")
+    assert page.model_change_text is None
+    page.set_plot("population_dwell_times")
+    page.set_model("ebhmm")  # the same model, as the dialog's "Show in Analyze" chooses it
+    assert page.model_change_text == line
+    page.set_model(MODEL)
+    assert page.model_change_text is None
+    page.set_model("ebhmm")
+    assert page.model_change_text is None

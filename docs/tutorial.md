@@ -198,7 +198,7 @@ Accepted mol-2; end of the list reached
 `Molecule mol-0 has the key …`. Quote that ID if you ask for help about one molecule.
 
 Each decision is saved into `tutorial.tether` as you make it. There is no separate save step.
-To see every key that Tether uses, choose **Curation → Keyboard shortcuts…** at any time.
+To see every key that Tether uses, choose **Help → Keyboard shortcuts…** at any time.
 
 ## 7. Idealize the project
 
@@ -207,7 +207,7 @@ Tether from a source checkout instead of an installer, set that environment up f
 [Standalone-tMAVEN hand-off](idealize/standalone-tmaven-handoff.md#guided-sidecar-setup) tells
 you how.
 
-1. With `mol-2` still selected, press **I**. You can also choose **Idealize → Idealize
+1. With `mol-2` still selected, press **I**. You can also choose **Process → Idealize
    project…**. The **Idealize project** dialog opens.
 2. Keep its choices: the method **consensus VB-HMM (vbconhmm)**, the state count
    **Automatic**, and the molecules **Accepted molecules (2)**.

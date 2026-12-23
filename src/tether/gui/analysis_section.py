@@ -135,6 +135,14 @@ series, the number of dwells and of molecules behind the curve — the counts of
 where a fit is drawn. No line says whether a fit is good: the numbers are shown, and the
 user judges.
 
+**Idealize now…** (#1978). When a plot that reads a model has layers whose molecules lack a
+fit, the page says so and offers **Idealize now…**, which opens *Idealize project…*, the
+dialog of Curate and correct. A project with no model shows the button under the message in
+place of the figure; otherwise a line above the figure counts, for each layer, the molecules
+with no fit in the chosen model. A page built without ``idealize_now`` offers nothing. The
+plot that asked for a fit reads the model it wrote; when another model was chosen before, a
+line above the figure names both, since the change applies to every layer of the plot.
+
 **Lazy imports.** Qt is imported in [`AnalysisSection.__init__`][] and Matplotlib's Qt
 canvas on the first draw, so importing this module costs neither. Constructing an
 [`AnalysisSection`][] needs a live ``QApplication``.
@@ -201,6 +209,7 @@ __all__ = [
     "DECISION_TITLE",
     "GO_TO_CORRECTIONS_TEXT",
     "HOVER_IDLE",
+    "IDEALIZE_NOW_TEXT",
     "NO_SERIES_TEXT",
     "OPEN_COMPOSITION_TIP",
     "PLOT_DESCRIPTIONS",
@@ -350,6 +359,14 @@ _UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correctio
 
 #: The action of the apparent-E warning (#933): it opens Curate and correct.
 GO_TO_CORRECTIONS_TEXT = "Go to corrections"
+
+#: The action of a plot whose molecules lack a fit (#1978): it opens "Idealize project…".
+IDEALIZE_NOW_TEXT = "Idealize now…"
+
+#: The tooltip of **Idealize now…** (#1978): which molecules a fit takes.
+_IDEALIZE_NOW_TIP = (
+    "Open Idealize project…, which fits the accepted molecules. The dialog says what the fit takes."
+)
 
 #: The words of the apparent-E warning's link to the guide (``APPARENT_E_GUIDE``).
 _GUIDE_LINK_TEXT = "the corrections guide"
@@ -903,6 +920,8 @@ class AnalysisSection:
     where there is none); the default is the shell's ``_movie_frame_times`` (#376).
     ``go_to_corrections`` is what **Go to corrections** on the apparent-E warning does (the
     shell opens Curate and correct, #933); without it the warning shows no such button.
+    ``idealize_now`` is what **Idealize now…** does (the shell opens "Idealize project…",
+    #1978); without it the page offers no fit.
     Use as a context manager or call [`close`][].
     """
 
@@ -912,6 +931,7 @@ class AnalysisSection:
         status: Callable[[str], None] | None = None,
         frame_times: Callable[[Path], Mapping[str, float | None]] | None = None,
         go_to_corrections: Callable[[], object] | None = None,
+        idealize_now: Callable[[], object] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
@@ -920,6 +940,13 @@ class AnalysisSection:
         self._status = status
         self._frame_times = frame_times
         self._go_to_corrections = go_to_corrections
+        self._idealize_now = idealize_now
+        # Whether the project was read and holds no idealization model, and how many
+        # molecules of each layer have no fit in the chosen one, at the last draw (#1978).
+        self._no_model = False
+        self._unfitted: dict[str, int] = {}
+        # The model an **Idealize now…** fit changed the plot to, and the one before (#1978).
+        self._model_change: tuple[str, str] | None = None
         self._guide_url = about.docs_page_url(APPARENT_E_GUIDE)
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
@@ -1104,6 +1131,13 @@ class AnalysisSection:
         apparent_row.addWidget(self._go_to_button)
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
+        # The model the plot changed to when a fit it asked for ended (#1978).
+        self._model_change_label = QtWidgets.QLabel()
+        self._model_change_label.setObjectName("analysis-model-change")
+        self._model_change_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._model_change_label.setWordWrap(True)
+        self._model_change_label.setVisible(False)
+        figure_column.addWidget(self._model_change_label)
         self._stale_warning = QtWidgets.QLabel()
         self._stale_warning.setObjectName("analysis-stale-warning")
         self._stale_warning.setWordWrap(True)
@@ -1115,12 +1149,36 @@ class AnalysisSection:
         self._dwell_counts.setWordWrap(True)
         self._dwell_counts.setVisible(False)
         figure_column.addWidget(self._dwell_counts)
+        # The layers' molecules with no fit in the chosen model, and the way to fit them (#1978).
+        self._unfitted_row = QtWidgets.QWidget()
+        self._unfitted_row.setObjectName("analysis-unfitted")
+        unfitted_row = QtWidgets.QHBoxLayout(self._unfitted_row)
+        unfitted_row.setContentsMargins(0, 0, 0, 0)
+        self._unfitted_label = QtWidgets.QLabel()
+        self._unfitted_label.setObjectName("analysis-unfitted-text")
+        self._unfitted_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._unfitted_label.setWordWrap(True)
+        unfitted_row.addWidget(self._unfitted_label, 1)
+        self._refit_button = self._make_idealize_button("analysis-idealize-unfitted")
+        unfitted_row.addWidget(self._refit_button)
+        self._unfitted_row.setVisible(False)
+        figure_column.addWidget(self._unfitted_row)
         self._preview = QtWidgets.QStackedWidget()
         self._empty = QtWidgets.QLabel()
         self._empty.setObjectName("analysis-empty")
         self._empty.setWordWrap(True)
         self._empty.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self._preview.addWidget(self._empty)
+        # The message in place of a figure, with **Idealize now…** under it when the project
+        # has no model for the plot to read (#1978).
+        self._empty_page = QtWidgets.QWidget()
+        empty_column = QtWidgets.QVBoxLayout(self._empty_page)
+        empty_column.addStretch(1)
+        empty_column.addWidget(self._empty)
+        self._first_fit_button = self._make_idealize_button("analysis-idealize-now")
+        self._first_fit_button.setVisible(False)
+        empty_column.addWidget(self._first_fit_button, 0, QtCore.Qt.AlignmentFlag.AlignHCenter)
+        empty_column.addStretch(1)
+        self._preview.addWidget(self._empty_page)
         self._canvas_host = QtWidgets.QWidget()
         self._canvas_layout = QtWidgets.QVBoxLayout(self._canvas_host)
         self._canvas_layout.setContentsMargins(0, 0, 0, 0)
@@ -1247,6 +1305,16 @@ class AnalysisSection:
         self._settings_form.addRow(self._reset_button)
         self._settings_area.setWidget(inner)
         return self._settings_area
+
+    def _make_idealize_button(self, name: str) -> QtWidgets.QPushButton:
+        """Build an **Idealize now…** button (#1978)."""
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        button = QtWidgets.QPushButton(IDEALIZE_NOW_TEXT)
+        button.setObjectName(name)
+        button.setToolTip(_IDEALIZE_NOW_TIP)
+        button.clicked.connect(lambda _c=False: self.idealize_now())
+        return button
 
     # --- accessors -----------------------------------------------------------
 
@@ -1470,6 +1538,24 @@ class AnalysisSection:
     def empty_text(self) -> str | None:
         """The text that shows in place of a figure, or ``None`` while a figure shows."""
         return None if self._outcome.drawn else self._empty.text()
+
+    @property
+    def idealize_button(self) -> QtWidgets.QPushButton | None:
+        """The **Idealize now…** button that shows, or ``None`` while none does (#1978)."""
+        if not self._first_fit_button.isHidden():
+            return self._first_fit_button
+        return None if self._unfitted_row.isHidden() else self._refit_button
+
+    @property
+    def unfitted_text(self) -> str | None:
+        """The line that counts each layer's molecules with no fit, or ``None`` (#1978)."""
+        return None if self._unfitted_row.isHidden() else self._unfitted_label.text()
+
+    @property
+    def model_change_text(self) -> str | None:
+        """The line that names the plot's new model and the one before, or ``None`` (#1978)."""
+        shown = not self._model_change_label.isHidden()
+        return self._model_change_label.text() if shown else None
 
     @property
     def populations(self) -> tuple[SeriesPopulation, ...]:
@@ -1798,6 +1884,7 @@ class AnalysisSection:
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
+        self._model_change = None
         self._series.clear()
         self._layers.clear()
         self._settings.clear()
@@ -1829,12 +1916,30 @@ class AnalysisSection:
         The model choices are read from the project again first, so a model a fit wrote
         since the last draw can be chosen (#1971).
         """
+        self._choose_model(model_name)
+
+    def read_new_fit(self, model_name: str) -> None:
+        """Choose ``model_name``, the model that a fit from **Idealize now…** wrote (#1978).
+
+        When it replaces another model, the next draw names both above the figure, until
+        another model is chosen. The caller queues that draw. Raises `KeyError` as
+        [`set_model`][] does.
+        """
+        previous = self.model_name
+        self._choose_model(model_name, draw=False)
+        if previous is not None and previous != model_name:
+            self._model_change = (model_name, previous)
+
+    def _choose_model(self, model_name: str, *, draw: bool = True) -> None:
+        """Choose ``model_name`` from the project's models, and draw unless told not to."""
         self._reload_models(reset_states=False)
         index = self._model_combo.findText(model_name)
         if index < 0:
             raise KeyError(f"the project has no idealization model {model_name!r}")
         self._pinned_model = None
+        blocker = self._model_combo.blockSignals(not draw)
         self._model_combo.setCurrentIndex(index)
+        self._model_combo.blockSignals(blocker)
 
     def add_series(self, series: PlotSeries) -> PlotSeries:
         """Add ``series`` at the end of the layer list, draw again, and return it.
@@ -1983,6 +2088,7 @@ class AnalysisSection:
             self._sync_plot_controls()
             self._reload_models(reset_states=True)
             self._pinned_model = None
+            self._model_change = None  # the file chose the model of this plot
             if spec.needs_model:
                 # A composition that names no model draws none: never the model left chosen.
                 name = composition.model_name
@@ -2069,10 +2175,30 @@ class AnalysisSection:
                 include_rejected=self._include_rejected,
                 settings=self.settings,
             )
+            first_fit = self._needs_first_fit(spec.needs_model)
+            if first_fit:
+                # The button is here, so the message sends no one to another section (#1978).
+                missing = (
+                    f"{spec.title} needs an idealization model, and this project has none. "
+                    f"Choose {IDEALIZE_NOW_TEXT} to fit the molecules."
+                )
+                outcome = replace(outcome, missing=missing)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
+            first_fit = False
             outcome = PlotOutcome(spec.id, missing=f"{spec.title} cannot be drawn: {exc}")
+        self._first_fit_button.setVisible(first_fit)
         self._show(outcome, announce=announce)
         return outcome
+
+    def _needs_first_fit(self, needs_model: bool) -> bool:
+        """Whether the plot waits for the project's first fit, which the page can offer (#1978)."""
+        return (
+            needs_model
+            and self._idealize_now is not None
+            and self._project is not None
+            and bool(self._series)
+            and self._no_model
+        )
 
     def _read_frame_times(self) -> Mapping[str, float | None] | None:
         """Read the open project's verified frame time for each movie (#376)."""
@@ -2098,7 +2224,7 @@ class AnalysisSection:
             self._canvas.draw_idle()
         else:
             self._empty.setText(outcome.missing or "")
-            self._preview.setCurrentWidget(self._empty)
+            self._preview.setCurrentWidget(self._empty_page)
         if previous is not None:
             self._canvas_layout.removeWidget(previous)
             previous.setParent(None)
@@ -2108,9 +2234,11 @@ class AnalysisSection:
         self._hover.setVisible(outcome.drawn)
         self._sync_settings()
         self._apparent_warning.setVisible(self._shows_apparent_e())
+        self._sync_model_change()
         self._stale_warning.setText("\n".join(outcome.warnings))
         self._stale_warning.setVisible(bool(outcome.warnings))
         self._sync_populations(outcome)
+        self._sync_unfitted()
         counts = _dwell_counts(outcome)
         self._dwell_counts.setText(counts or "")
         self._dwell_counts.setVisible(counts is not None)
@@ -2137,6 +2265,7 @@ class AnalysisSection:
     def _sync_populations(self, outcome: PlotOutcome) -> None:
         """Count what each layer holds and what ``outcome`` drew of it, and say it."""
         self._populations = ()
+        self._unfitted = {}
         text = ""
         if self._project is not None and self._series:
             try:
@@ -2152,7 +2281,7 @@ class AnalysisSection:
         assert self._project is not None
         spec = plot_spec(outcome.plot_id)
         fitted = outcome.drawn and spec.id in _FITTED_ONLY and self.model_name is not None
-        rows = population_rows(self._project, self.model_name if fitted else None)
+        rows = self._layer_rows(self.model_name if spec.needs_model else None, strict=fitted)
         drawn_n = dict(outcome.results)
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
@@ -2162,6 +2291,13 @@ class AnalysisSection:
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())
             rejected = 0 if self._include_rejected else sum(r.decision == _REJECTED for r in chosen)
+            kept = [
+                r
+                for r in chosen
+                if (self._include_rejected or r.decision != _REJECTED)
+                and r.molecule_key not in finished
+            ]
+            self._unfitted[series.label] = sum(r.fitted is False for r in kept)
             population = SeriesPopulation(
                 series.label,
                 len(chosen),
@@ -2179,15 +2315,9 @@ class AnalysisSection:
                 else:
                     known: list[tuple[int, str]] = []
                     if fitted:
-                        kept = [
-                            r
-                            for r in chosen
-                            if (self._include_rejected or r.decision != _REJECTED)
-                            and r.molecule_key not in finished
-                        ]
                         known.append(
                             (
-                                sum(not r.fitted for r in kept),
+                                self._unfitted[series.label],
                                 f"have no fit in the model {self.model_name!r}",
                             )
                         )
@@ -2200,6 +2330,46 @@ class AnalysisSection:
                     )
             out.append(population)
         return tuple(out)
+
+    def _layer_rows(self, model: str | None, *, strict: bool) -> tuple[PopulationRow, ...]:
+        """Read the project's rows, each with whether ``model`` fitted it.
+
+        A model that cannot be read raises when ``strict``, the counts of a drawn plot
+        needing it; otherwise the rows come without it, so the layers are still counted.
+        """
+        assert self._project is not None
+        try:
+            return population_rows(self._project, model)
+        except Exception:  # noqa: BLE001 - read again below, which raises its own failure
+            if strict or model is None:
+                raise
+            return population_rows(self._project)
+
+    # --- the offer of a fit (#1978) -------------------------------------------
+
+    def idealize_now(self) -> None:
+        """Do what **Idealize now…** does: the action the page was given, if any."""
+        if self._idealize_now is not None:
+            self._idealize_now()
+
+    def _sync_model_change(self) -> None:
+        """Say which model the plot changed to, while it is the one the plot reads."""
+        if self._model_change is not None and self._model_change[0] != self.model_name:
+            self._model_change = None  # another model was chosen since
+        change = self._model_change if plot_spec(self.plot_id).needs_model else None
+        self._model_change_label.setText(
+            "" if change is None else f"Plot now uses model {change[0]} (previously {change[1]})."
+        )
+        self._model_change_label.setVisible(change is not None)
+
+    def _sync_unfitted(self) -> None:
+        """Count each layer's molecules with no fit in the model, and offer to fit them."""
+        lacking = [f"{label}: {n} molecule(s)" for label, n in self._unfitted.items() if n]
+        shown = bool(lacking) and self._idealize_now is not None
+        self._unfitted_label.setText(
+            f"No fit in the model {self.model_name!r} — {'; '.join(lacking)}." if shown else ""
+        )
+        self._unfitted_row.setVisible(shown)
 
     # --- the apparent-E warning (#933) ----------------------------------------
 
@@ -2414,9 +2584,11 @@ class AnalysisSection:
 
     def _reload_models(self, *, reset_states: bool) -> None:
         models: list[str] = []
+        self._no_model = False
         if self._project is not None:
             try:
                 models = idealization_models(self._project)
+                self._no_model = not models
             except Exception:  # noqa: BLE001 - an unreadable project lists no model
                 models = []
         current = self._model_combo.currentText()

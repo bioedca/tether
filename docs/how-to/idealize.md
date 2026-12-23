@@ -42,15 +42,16 @@ transition-density and dwell-time analyses read that fit.
 - **For per-molecule state selection under a shared prior:** fit the whole project with
   **ebFRET** instead. It learns a shared prior across the molecules while it chooses states
   molecule by molecule. It varies more from run to run than the consensus model.
-- **To fit by hand in tMAVEN's own application window:** use **Hand-off → Hand to tMAVEN…**.
-  Fit and edit there. Then bring the result back with **Hand-off → Import return leg…**.
+- **To fit by hand in tMAVEN's own application window:** use **Process → Hand to tMAVEN…**.
+  Fit and edit there. Then bring the result back with **Process → Import return leg…**.
   [Standalone-tMAVEN hand-off](../idealize/standalone-tmaven-handoff.md) covers it.
 
 ## Fit the whole project in the application
 
 1. Open the project with `tether-gui movie.tether`.
-2. In the **Curate and correct** section, press **I**, or choose **Idealize → Idealize
-   project…**. The **Idealize project** dialog opens.
+2. In the **Curate and correct** section, press **I**, or choose **Process → Idealize
+   project…**. The **Idealize project** dialog opens. The **Analyze** section has an
+   **Idealize** menu for it too.
 3. Choose the **Method**: **consensus VB-HMM (vbconhmm)** or **ebFRET (ebhmm)**.
 4. Choose the **State count**: **Automatic** tries one to four states and keeps the count with
    the largest ELBO. **Fixed** uses the count you type.

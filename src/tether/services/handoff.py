@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The standalone-tMAVEN hand-off, as the application runs it (#1504, PRD §7.4).
 
-The application's **Hand-off** menu sends molecules to the standalone tMAVEN window as an
+The application's **Process** menu sends molecules to the standalone tMAVEN window as an
 SMD file, and reads back the file tMAVEN saves (the *return leg*). The three steps are
 those of [`tether.project.handoff`][], and the application reaches them only here
 (ADR-0100):
@@ -187,7 +187,7 @@ class HandOffRequest(Request):
     """Hand the molecules ``molecules`` of ``project`` to tMAVEN as the SMD file ``output``.
 
     ``molecules`` holds ``molecule_key`` values, in the order of the SMD rows; empty hands
-    off every molecule, as the application's **Hand-off** menu does. An ``output`` that
+    off every molecule, as the application's **Process** menu does. An ``output`` that
     exists is refused unless ``overwrite`` is set, the answer to the application's replace
     prompt; [`hand_off`][] then replaces the SMD's ``dataset`` group. An ``output`` that is
     a ``.tether`` project is refused even with ``overwrite``, since the hand-off would

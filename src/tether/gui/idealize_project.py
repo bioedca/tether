@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The "Idealize project…" dialog and the whole-project fit it starts (#625, PRD §7.4).
 
-**Idealize → Idealize project…** in the Curate and correct section, and the **I** key, open
+**Process → Idealize project…** in the Curate and correct section, and the **I** key, open
 [`IdealizeProjectDialog`][]. The fit it starts is the ``idealize`` service command
 ([`tether.services.idealize.run_held`][]), the same command as ``tether idealize``, so the
 same choices store the same model as

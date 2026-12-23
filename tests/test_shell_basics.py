@@ -346,6 +346,7 @@ def test_help_menu_lists_its_actions(shell) -> None:
         "Help for this &page",
         "&Documentation",
         "Keyboard &shortcuts…",
+        "&Edit keyboard shortcuts…",
         "Open &log folder",
         "&About Tether",
     ]
@@ -638,6 +639,21 @@ def test_import_existing_analysis_opens_the_import_menus_deeplasi_wizard(shell) 
     assert made == ["wizard", "wizard"]  # one wizard, from the page and from the menu
 
 
+def test_the_file_menu_starts_a_project_from_a_movie_and_opens_the_import_wizard(
+    shell, monkeypatch
+) -> None:
+    # The two ways in that the start page offers too (#1932).
+    monkeypatch.setattr(shell, "_ask_new_project_movies", lambda: [])
+    _action(shell.file_menu, "Ne&w project from a movie…").trigger()
+    assert shell.section == "prepare"
+    assert shell.messages.latest.text == "New project from a movie: no movie chosen"
+
+    calls: list[str] = []
+    monkeypatch.setattr(shell, "import_deeplasi_bundle", lambda: calls.append("wizard"))
+    _action(shell.file_menu, "&Import existing analysis…").trigger()
+    assert calls == ["wizard"]
+
+
 def test_a_recent_project_on_the_start_page_opens_that_project(qapp, qtbot, tmp_path) -> None:
     from tether.gui import preferences
     from tether.gui.shell import TetherShell
@@ -679,6 +695,8 @@ def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp
     from pyqtgraph.Qt import QtCore
 
     from tether.gui.curation import Command, CurationAction
+    from tether.gui.keymap_editor import chord_label
+    from tether.gui.shell import _menu_key_text
 
     project = _store(tmp_path)
     assert shell.load_project(project.path) is not None
@@ -688,7 +706,8 @@ def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp
         (int(QtCore.Qt.Key.Key_Home.value), 0)
     ]
     action = shell._act_reset_view
-    assert action.text() == "Reset trace &view" and action.isEnabled()
+    key = chord_label(int(QtCore.Qt.Key.Key_Home.value))  # "Home", or a glyph on macOS
+    assert action.text() == _menu_key_text("Reset trace &view", key) and action.isEnabled()
     dock = shell.trace_dock
     x = dock.trace.time_axis(dock.time_mode)
 
@@ -715,6 +734,7 @@ def test_the_s_key_and_menu_item_hide_and_show_the_idealized_path(shell, qtbot, 
     from pyqtgraph.Qt import QtCore
 
     from tether.gui.curation import Command, CurationAction
+    from tether.gui.shell import _menu_key_text
 
     project = _store(tmp_path)
     assert shell.load_project(project.path) is not None
@@ -724,7 +744,7 @@ def test_the_s_key_and_menu_item_hide_and_show_the_idealized_path(shell, qtbot, 
         (int(QtCore.Qt.Key.Key_S.value), 0)
     ]
     action = shell._act_show_idealized
-    assert action.text() == "Show &idealized path"
+    assert action.text() == _menu_key_text("Show &idealized path", "S")
     assert action.isCheckable() and action.isChecked() and action.isEnabled()
     dock = shell.trace_dock
     n = dock.trace.n_frames
