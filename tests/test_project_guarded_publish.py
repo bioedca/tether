@@ -1322,3 +1322,166 @@ def test_a_publish_still_refuses_a_file_that_is_not_an_abandoned_reservation(
 def _lock_bytes(path: Path) -> bytes | None:
     lp = lock.lock_path(path)
     return lp.read_bytes() if lp.exists() else None
+
+
+# --- #1881: a recovery of an abandoned reservation that does not finish --------------
+
+#: A publish that is killed while it clears an abandoned reservation, between the removal of
+#: the empty file and the release of the lock that it recovered.
+_KILLED_RECOVERY_SCRIPT = """
+import os
+import sys
+from pathlib import Path
+from tether.project._guarded_publish import publish_staged_project
+
+stage, destination = Path(sys.argv[1]), Path(sys.argv[2])
+real_unlink = os.unlink
+
+def killed_unlink(path, *args, **kwargs):
+    real_unlink(path, *args, **kwargs)
+    if Path(path) == destination:
+        os._exit(9)
+
+os.unlink = killed_unlink
+publish_staged_project(stage, destination, publish_guard=None)
+"""
+
+
+def _abandoned_reservation(tmp_path: Path) -> Path:
+    """An empty file whose lock names a process of this user here that no longer runs."""
+    out = tmp_path / "new.tether"
+    out.write_bytes(b"")
+    me = lock.local_identity()
+    lock.acquire(out, identity=lock.LockIdentity(host=me.host, user=me.user, pid=_dead_pid()))
+    return out
+
+
+@pytest.mark.parametrize("route", ["links", "no links"])
+def test_a_publish_clears_the_lock_that_a_killed_recovery_left(
+    route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A kill between the unlink and the release leaves a dead lock and no file (#1881)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = _abandoned_reservation(tmp_path)
+    first = lock.read_lock(out)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+    staged = stage.read_bytes()
+    result = subprocess.run(  # noqa: S603 - the test's own interpreter and script
+        [sys.executable, "-c", _KILLED_RECOVERY_SCRIPT, str(stage), str(out)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 9, result.stderr
+    assert not out.exists()
+    left = lock.read_lock(out)
+    assert left is not None
+    assert first is not None
+    assert left.nonce != first.nonce
+    assert left.pid != os.getpid()
+
+    if route == "no links":
+        monkeypatch.setattr(os, "link", _no_links)
+    publish_staged_project(stage, out, publish_guard=None)
+
+    assert out.read_bytes() == staged
+    assert not stage.exists()
+    assert lock.read_lock(out) is None
+
+
+@pytest.mark.parametrize("step", ["remove the file", "record the identity"])
+def test_a_recovery_that_fails_keeps_the_reservation_recognisable(
+    step: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed recovery puts the dead holder's record back, and a retry publishes (#1881)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = _abandoned_reservation(tmp_path)
+    before = _lock_bytes(out)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+    staged = stage.read_bytes()
+    real_unlink = os.unlink
+
+    def refused_unlink(path, *args, **kwargs):
+        if Path(path) == out:
+            raise PermissionError("the file is in use")
+        real_unlink(path, *args, **kwargs)
+
+    def refused_record(*_args, **_kwargs):
+        raise PermissionError("the lock directory is not writable")
+
+    with monkeypatch.context() as fault:
+        if step == "remove the file":
+            fault.setattr(os, "unlink", refused_unlink)
+        else:
+            fault.setattr(lock, "_write_identity_record", refused_record)
+        with pytest.raises(PermissionError):
+            publish_staged_project(stage, out, publish_guard=None)
+
+    assert out.read_bytes() == b""
+    assert _lock_bytes(out) == before
+    assert stage.exists()
+
+    publish_staged_project(stage, out, publish_guard=None)
+    assert out.read_bytes() == staged
+    assert lock.read_lock(out) is None
+
+
+def test_a_failed_recovery_leaves_the_lock_of_a_successor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lock that another writer took meanwhile is not overwritten or released (#1881)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = _abandoned_reservation(tmp_path)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+    real_unlink = os.unlink
+    successor: list[bytes] = []
+
+    def taken_then_refused(path, *args, **kwargs):
+        if Path(path) != out:
+            real_unlink(path, *args, **kwargs)
+            return
+        other = lock.LockIdentity(host="elsewhere", user="someone", pid=1)
+        lock._atomic_write(lock.lock_path(out), lock._new_info(other))
+        successor.append(lock.lock_path(out).read_bytes())
+        raise PermissionError("the file is in use")
+
+    monkeypatch.setattr(os, "unlink", taken_then_refused)
+    with pytest.raises(PermissionError):
+        publish_staged_project(stage, out, publish_guard=None)
+
+    assert successor == [_lock_bytes(out)]
+    assert out.read_bytes() == b""
+
+
+@pytest.mark.parametrize("case", ["another computer", "corrupt"])
+def test_a_publish_leaves_another_lock_of_an_absent_name(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the lock of a process that is gone from here is cleared (#1881)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = tmp_path / "new.tether"
+    if case == "corrupt":
+        lock.lock_path(out).write_text("{not json", encoding="utf-8")
+    else:
+        me = lock.local_identity()
+        holder = lock.LockIdentity(host=f"{me.host}-elsewhere", user=me.user, pid=_dead_pid())
+        lock.acquire(out, identity=holder)
+    before = _lock_bytes(out)
+    monkeypatch.setattr(os, "link", _no_links)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+
+    with pytest.raises(lock.LockedError):
+        publish_staged_project(stage, out, publish_guard=None)
+
+    assert not out.exists()
+    assert _lock_bytes(out) == before
+    assert stage.exists()

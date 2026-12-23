@@ -16,8 +16,12 @@ from tempfile import mkstemp
 from tether.project.lock import (
     CorruptLockError,
     LockError,
+    LockInfo,
     PublishGuardRequiredError,
     RecoveryAction,
+    _atomic_write,  # noqa: PLC2701
+    _lifecycle_guard,  # noqa: PLC2701
+    _read_tolerant,  # noqa: PLC2701
     file_identity,
     holding,
     lock_path,
@@ -101,6 +105,15 @@ def publish_staged_project(
     destination. Every other entry is refused as before: a file that is not empty, and
     an empty file with no lock, a corrupt lock, or a lock whose holder still runs, runs
     on another computer or is another user.
+
+    That recovery can itself stop before its end, and a later publish still gets past
+    what it leaves (#1881). When a step fails, for example because the empty file is in
+    use, the error is raised with the dead holder's record back in ``<destination>.lock``,
+    so the reservation is still an abandoned one. When the process is killed after it
+    removed the file and before it released the lock, no destination is left, and the
+    lock names the killed process. A later publish without a ``publish_guard`` recovers
+    and releases that lock first, and ``tether lock recover <destination>`` clears it
+    without a publish.
 
     Raises
     ------
@@ -204,34 +217,84 @@ def _publish_over_reserved_name(stage: str | Path, destination: str | Path) -> N
 
 
 def _clear_abandoned_reservation(destination: str | Path) -> None:
-    """Remove the empty file a killed `_publish_over_reserved_name` left (#1762).
+    """Remove what a killed `_publish_over_reserved_name` left of ``destination`` (#1762).
 
     Two facts together tell that reservation from a file another writer made: the entry
     is an empty regular file, and its own ``<destination>.lock`` names a process of this
     user on this computer that no longer runs. The lock is then recovered, the same file
     is checked again and removed under it, and the lock is released. Anything else is
     left for the caller to refuse, and so is a recovery that another writer wins.
+
+    An absent destination with such a lock is what this step leaves when it is killed
+    after the removal, so that lock is recovered and released too (#1881). A step that
+    fails puts the dead holder's record back before it raises, because the empty file is
+    recognised by that record alone.
     """
+    seen: os.stat_result | None
     try:
         seen = os.lstat(destination)
+    except FileNotFoundError:
+        seen = None
     except OSError:
         return
-    if not _is_empty_regular(seen) or not os.path.lexists(lock_path(destination)):
+    if seen is not None and not _is_empty_regular(seen):
+        return
+    if not os.path.lexists(lock_path(destination)):
         return
     verdict = lock_recovery(destination)
-    if verdict is None or verdict.action is not RecoveryAction.RECOVER:
+    if verdict is None or verdict.owner is None or verdict.action is not RecoveryAction.RECOVER:
         return
     try:
         recovered, _ousted = recover_lock(destination, verdict)
     except LockError:
         return
+    except BaseException:
+        # A recovery that fails after it wrote its record has released that record.
+        _restore_dead_holder(destination, seen, verdict.owner, held=None)
+        raise
     try:
-        with suppress(LockError, FileNotFoundError), holding(destination, recovered):
-            now = os.lstat(destination)
-            if _is_empty_regular(now) and os.path.samestat(seen, now):
-                os.unlink(destination)
-    finally:
+        if seen is not None:
+            with suppress(LockError, FileNotFoundError), holding(destination, recovered):
+                if _is_same_reservation(destination, seen):
+                    os.unlink(destination)
+    except BaseException:
+        # If this fails too, the recovered lock stays: once this process has ended, it
+        # names a dead process, so the reservation is an abandoned one again.
+        _restore_dead_holder(destination, seen, verdict.owner, held=recovered)
         release(destination, recovered)
+        raise
+    release(destination, recovered)
+
+
+def _restore_dead_holder(
+    destination: str | Path,
+    seen: os.stat_result | None,
+    owner: LockInfo,
+    *,
+    held: LockInfo | None,
+) -> None:
+    """Put ``owner`` back into ``<destination>.lock`` after a recovery that failed (#1881).
+
+    Only while the reservation ``seen`` is still there, and only over the record this
+    recovery wrote (``held``) or, with ``held`` ``None``, where no lock is. The check and
+    the write share the lock's lifecycle guard, so another writer's record is never replaced.
+    """
+    lp = lock_path(destination)
+    with _lifecycle_guard(lp):
+        current, corrupt = _read_tolerant(lp)
+        ours = not corrupt and (
+            current is None if held is None else current is not None and current.nonce == held.nonce
+        )
+        if ours and seen is not None and _is_same_reservation(destination, seen):
+            _atomic_write(lp, owner)
+
+
+def _is_same_reservation(destination: str | Path, seen: os.stat_result) -> bool:
+    try:
+        now = os.lstat(destination)
+    except FileNotFoundError:
+        return False
+    return _is_empty_regular(now) and os.path.samestat(seen, now)
 
 
 def _is_empty_regular(entry: os.stat_result) -> bool:
