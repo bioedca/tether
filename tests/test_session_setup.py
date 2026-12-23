@@ -432,8 +432,13 @@ def _thread_counts(tmp_path: Path, source: str, workers: int, **already_set: str
     if workers:
         cmd += ["-n", str(workers), "--dist", "load", "--max-worker-restart", "0"]
     cmd.append(str(tmp_path))
-    # The session that runs this test can be a worker that has the variables already.
-    env = {name: value for name, value in os.environ.items() if name not in _THREAD_COUNTS}
+    # The session that runs this test can be a worker. The inner session is not that worker,
+    # so it gets neither the thread counts nor the worker's name from it.
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in _THREAD_COUNTS and not name.startswith("PYTEST_XDIST_")
+    }
     env |= {"TETHER_TEST_SHIFTS": "", **already_set}
     proc = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
