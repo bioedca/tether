@@ -30,7 +30,7 @@ The maintainer directs the work. The maintainer decides what is built and what i
 |---|---|---|
 | Claude | Anthropic | Drafts changes |
 | Codex | OpenAI | Drafts changes and reviews changes |
-| CodeRabbit | CodeRabbit | Reviews code changes when Greptile has no credits |
+| CodeRabbit | CodeRabbit | Reviews code changes when Greptile cannot review |
 | Greptile | Greptile | Reviews code changes |
 | GitHub Copilot | GitHub | Is permitted to draft changes. Its review comments are advice only. |
 

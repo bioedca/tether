@@ -5,7 +5,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # 0135 — A merge queue of our own tests each pull request on top of the ones ahead of it
 
-- **Status:** accepted
+- **Status:** accepted; amended by [ADR-0177](0177-the-merge-queue-screens-for-a-code-scanning-result-and-tests-a-failed-front-once-more.md) on the removal of a failed front candidate
 - **Date:** 2026-11-19
 - **Deciders:** bioedca
 - **PRD anchor:** §12.3 (branch protection and how a merge is bound), §12.6 (CI)

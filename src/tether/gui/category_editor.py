@@ -31,6 +31,8 @@ the names of another condition of the project in their order, so each name has t
 number key there and here. Each is one write of the whole list, through the same shell
 callable, and neither changes a molecule's category. Both are refused, with the reason,
 once the condition has a category: they start a list and never merge into one.
+
+Each change is one step of **Edit → Undo** (#1939), once the dialog is closed.
 """
 
 from __future__ import annotations
@@ -179,7 +181,8 @@ class CategoryEditor:
         help_text = QtWidgets.QLabel(
             "Keys 1 to 9 give the first nine categories to the selected molecule. "
             "Curation → Assign category (overflow)… gives the others. A molecule keeps "
-            "its category when you rename it or move it in the list."
+            "its category when you rename it or move it in the list. After you close this "
+            "window, Edit → Undo takes back each change."
         )
         help_text.setWordWrap(True)
         layout.addWidget(help_text)

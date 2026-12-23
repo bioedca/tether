@@ -185,7 +185,10 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
         # The default window may already fill that screen, its docks widened (#1933).
         width = max(first.window.minimumSizeHint().width(), default_size.width() - 40)
     height = min(default_size.height() + 80, room.height())
-    assert width != default_size.width() and height > default_size.height()
+    if height <= default_size.height():
+        # The default window is as high as the start page needs on that screen (#1930).
+        height = max(first.window.minimumSizeHint().height(), default_size.height() - 40)
+    assert width != default_size.width() and height != default_size.height()
     first.window.resize(width, height)
     wanted = first.window.size()
     first.close()
@@ -194,13 +197,102 @@ def test_the_layout_is_restored_and_reset_layout_returns_the_default(
     second.show()
     assert second.window.dockWidgetArea(second.browser_dock) == right
     assert second.window.size() == wanted
-    assert not second.browser_dock.isHidden()
+    # No project is open, so the Browser is hidden in its place (#1931).
+    assert second.browser_dock.isHidden()
 
     second.reset_layout_action.trigger()
     assert second.window.dockWidgetArea(second.browser_dock) == left
     assert second.window.size() == default_size
-    assert not second.browser_dock.isHidden()
+    assert second.browser_dock.isHidden()
     assert preferences.stored_layout(prefs) is None
+
+
+@pytest.fixture
+def screen_size(monkeypatch):
+    """Give the shell a screen of a stated size: the offscreen one is 800 px square."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    def _set(width: int, height: int) -> None:
+        size = QtCore.QSize(width, height)
+        monkeypatch.setattr(TetherShell, "_available_size", lambda _self: size)
+
+    return _set
+
+
+@pytest.mark.parametrize(
+    ("screen", "width"), [((1280, 720), 1024), ((1920, 1040), 1536), ((3840, 2120), 1600)]
+)
+def test_the_first_window_is_sized_from_the_screen(
+    launch, qapp, screen_size, screen, width
+) -> None:
+    from tether.gui.shell import _FIRST_SIZE_CAP
+
+    assert _FIRST_SIZE_CAP == (1600, 1000)
+    screen_size(*screen)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    # 80 % of the screen, at most the cap; the section bar (as far as the screen allows) and
+    # the docks can ask for more on a wide font.
+    bar_width = min(shell.section_bar.sizeHint().width(), screen[0])
+    assert shell.window.width() == max(width, bar_width, shell.window.minimumSizeHint().width())
+    assert shell.window.height() >= int(min(0.8 * screen[1], _FIRST_SIZE_CAP[1]))
+    assert shell.window.height() <= max(screen[1], shell.window.minimumSizeHint().height())
+    # Every section button shows whole, none in the overflow menu of the bar.
+    bar = shell.section_bar
+    for spec in shell.sections.visible_sections():
+        button = bar.widgetForAction(shell.section_actions[spec.id])
+        assert button.isVisible(), spec.id
+        assert button.width() >= button.sizeHint().width(), spec.id
+        assert bar.rect().contains(button.geometry()), spec.id
+
+
+def test_reset_layout_sizes_the_window_for_the_screen_it_is_on_now(
+    launch, qapp, screen_size
+) -> None:
+    screen_size(3840, 2120)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    assert shell.window.width() == 1600
+    # The window goes to a smaller screen, then back to the first one.
+    screen_size(1280, 720)
+    shell.reset_layout_action.trigger()
+    assert shell.window.width() == max(1024, shell.window.minimumSizeHint().width())
+    screen_size(3840, 2120)
+    shell.reset_layout_action.trigger()
+    assert shell.window.width() == 1600
+
+
+def test_the_first_window_shows_the_start_page_whole_on_a_desktop_screen(
+    launch, qapp, screen_size
+) -> None:
+    screen_size(1920, 1200)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    assert shell.start_page_visible
+    assert shell.start_page.widget.height() >= shell.start_page.whole_height()
+
+
+def test_a_stored_size_wins_over_the_size_from_the_screen(launch, qapp, screen_size) -> None:
+    first = launch()
+    first.show()
+    _settle(qapp)
+    # Smaller than the screen: restoreGeometry shrinks a window that fills it.
+    first.window.resize(first.window.width(), first.window.minimumSizeHint().height())
+    stored = first.window.size()
+    first.close()
+
+    screen_size(1920, 1040)
+    second = launch()
+    second.show()
+    _settle(qapp)
+    assert second.window.size() == stored
+    second.reset_layout_action.trigger()
+    assert second.window.width() == 1536
 
 
 def test_reset_layout_returns_a_dock_built_later_to_its_default_place(launch) -> None:
@@ -300,28 +392,137 @@ def test_a_launch_that_never_builds_a_dock_keeps_its_section_answer(launch) -> N
     assert not third._overlap_dock_widget.isHidden()
 
 
-def test_a_dock_hidden_only_by_its_section_shows_on_the_next_launch(launch) -> None:
+def test_a_dock_hidden_only_by_its_section_shows_on_the_next_launch(launch, tmp_path) -> None:
     from tether.gui.shell import ANALYZE_SECTION, CURATE_SECTION
 
+    project = _store(tmp_path)
     first = launch()
+    first.load_project(project)
     first.set_section(ANALYZE_SECTION)
     assert first.browser_dock.isHidden()
     first.close()
 
     second = launch()
+    second.load_project(project)
     assert second.section == CURATE_SECTION
     assert not second.browser_dock.isHidden()
 
 
-def test_a_dock_the_user_closed_stays_closed_on_the_next_launch(launch) -> None:
-    from tether.gui.shell import ANALYZE_SECTION, CURATE_SECTION
+def test_a_window_made_low_with_no_project_open_keeps_its_size(launch, qapp) -> None:
+    """The project docks are hidden before the stored size is restored (#1931): shown, they
+    need a higher window, and Qt would enlarge it."""
+    first = launch()
+    first.show()
+    _settle(qapp)
+    first.window.resize(first.window.minimumSizeHint())
+    _settle(qapp)
+    stored = first.window.size()
+    first.close()
+
+    second = launch()
+    second.show()
+    _settle(qapp)
+    assert second.window.size() == stored
+
+
+@pytest.mark.parametrize("project_at_close", [True, False], ids=["open", "closed"])
+def test_hiding_the_project_docks_does_not_change_the_stored_layout(
+    launch, tmp_path, qapp, project_at_close
+) -> None:
+    """The arrangement of a project survives launches that open none (#1931): the Browser on
+    the right at the user's width, and the Corrected review dock closed."""
+    from pyqtgraph.Qt import QtCore
+
+    right = QtCore.Qt.DockWidgetArea.RightDockWidgetArea
+    horizontal = QtCore.Qt.Orientation.Horizontal
+    project = _store(tmp_path)
+
+    def corrected_review(shell):
+        return next(
+            d for d in shell.section_docks("curate") if d.objectName() == "curate-corrected-review"
+        )
 
     first = launch()
+    first.show()
+    _settle(qapp)
+    assert first.load_project(project) is not None
+    _settle(qapp)
+    first.window.addDockWidget(right, first.browser_dock)
+    corrected_review(first).close()
+    first.window.resizeDocks([first.browser_dock], [first.browser_dock.width() + 40], horizontal)
+    _settle(qapp)
+    width = first.browser_dock.width()
+    if not project_at_close:
+        assert first.close_project()
+        _settle(qapp)
+    first.close()
+
+    # A launch with no project hides them all and stores the layout again.
+    second = launch()
+    second.show()
+    _settle(qapp)
+    assert _shown_docks(second) == []
+    second.close()
+
+    third = launch()
+    third.show()
+    _settle(qapp)
+    assert third.load_project(project) is not None
+    _settle(qapp)
+    assert third.window.dockWidgetArea(third.browser_dock) == right
+    assert not third.browser_dock.isHidden()
+    assert third.browser_dock.width() == width
+    assert corrected_review(third).isHidden()
+
+
+@pytest.mark.parametrize("closed_from", ["curate", "analyze"])
+def test_the_users_dock_widths_survive_close_project_in_the_default_layout(
+    launch, tmp_path, qapp, desktop_screen, closed_from
+) -> None:
+    """With no stored layout the docks are fitted once: a project opened again gets the
+    widths the user left, not a new fit (#1931)."""
+    from pyqtgraph.Qt import QtCore
+
+    project = _store(tmp_path)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    # Leaving and showing the empty section first must not count as its fit.
+    shell.set_section("prepare")
+    shell.set_section("curate")
+    assert shell.load_project(project) is not None
+    _settle(qapp)
+    fitted = shell.browser_dock.width()
+    assert fitted >= _needed_width(shell, shell.browser_dock)
+    shell.window.resizeDocks([shell.browser_dock], [fitted + 40], QtCore.Qt.Orientation.Horizontal)
+    _settle(qapp)
+    wanted = (shell.browser_dock.width(), shell._overlap_dock_widget.width())
+    assert wanted[0] > fitted
+
+    shell.set_section(closed_from)
+    _settle(qapp)
+    assert shell.close_project()
+    _settle(qapp)
+    shell.set_section("prepare")  # and the empty section again
+    shell.set_section("curate")
+    assert shell.load_project(project) is not None
+    _settle(qapp)
+    assert (shell.browser_dock.width(), shell._overlap_dock_widget.width()) == wanted
+
+
+def test_a_dock_the_user_closed_stays_closed_on_the_next_launch(launch, tmp_path) -> None:
+    from tether.gui.shell import ANALYZE_SECTION, CURATE_SECTION
+
+    project = _store(tmp_path)
+    first = launch()
+    first.load_project(project)
     first.browser_dock.close()
     first.close()
 
     second = launch()
+    second.load_project(project)
     assert second.browser_dock.isHidden()
+    assert not second.factor_review_dock.isHidden()
     # And the section rule still applies on top of the restored state.
     second.set_section(ANALYZE_SECTION)
     second.set_section(CURATE_SECTION)
@@ -519,9 +720,11 @@ def test_a_stored_layout_that_restores_cleanly_writes_no_layout_line(launch, qap
 def desktop_screen(monkeypatch) -> None:
     """A 1920 px wide screen: the offscreen one of the tests is 800 px, too narrow to widen
     any dock of a window that already needs more than that."""
+    from pyqtgraph.Qt import QtCore
+
     from tether.gui.shell import TetherShell
 
-    monkeypatch.setattr(TetherShell, "_available_width", lambda _self: 1920)
+    monkeypatch.setattr(TetherShell, "_available_size", lambda _self: QtCore.QSize(1920, 1040))
 
 
 def test_reset_layout_gives_the_first_start_layout_in_each_section(
@@ -654,9 +857,11 @@ def _assert_the_list_row_and_the_ranker_text_show_whole(shell) -> None:
 def test_the_default_curate_layout_gives_the_traces_half_of_the_window(
     launch, tmp_path, qapp, monkeypatch, width, height, shown_first
 ) -> None:
+    from pyqtgraph.Qt import QtCore
+
     from tether.gui.shell import CURATE_SECTION, TetherShell
 
-    monkeypatch.setattr(TetherShell, "_available_width", lambda _self: width)
+    monkeypatch.setattr(TetherShell, "_available_size", lambda _self: QtCore.QSize(width, height))
     shell = launch()
     shell.set_section(CURATE_SECTION)
     if shown_first:

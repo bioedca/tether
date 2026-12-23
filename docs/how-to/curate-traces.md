@@ -51,6 +51,9 @@ The start page also has these entries:
 Each entry has one line under it that says what it does. Press Tab to move to an entry.
 Press Enter or Space to select it.
 
+While no project is open, the start page fills the section and its panels do not show. They come
+back, as you arranged them, when a project opens. **File → Close project** hides them again.
+
 When the project opens, the status bar at the bottom of the application window names it and its molecule
 count:
 
@@ -230,6 +233,10 @@ Type a number or a name in **Go to molecule**, above the list, and press Enter. 
 selects the molecule with that number: `12` selects `mol-12`. When the box above the list
 hides that molecule, the list shows all molecules first. When no molecule has that name, the
 status bar says so.
+
+To find a row of an [exported molecule table](export-results.md#export-the-molecule-table) in
+the list, copy its `display_name` into **Go to molecule**. Its whole `molecule_id` or
+`molecule_key` works too.
 
 ### Count and filter the molecules
 
@@ -564,9 +571,16 @@ You can open a section at any time. Click its name on the section bar under the 
 or choose it in **View → Section**. Or press Ctrl+1 for Prepare, Ctrl+2 for Curate and correct
 and Ctrl+3 for Analyze. On macOS, use Cmd.
 
+**Tab** and **Shift+Tab** also stop on the buttons of the section bar. Press **Space** or
+**Enter** to push the button that has the focus.
+
 The section bar also shows the next step that `tether status` gives for the open project.
 Click **Go to** on the bar to open the section of that step. A project made from imported
 traces opens in **Curate and correct**.
+
+In the section of the next step, the bar has no **Go to** button. It names the control to use
+instead, such as the keys that accept and reject. In a narrow window, a long step ends in "…".
+Point at it to read all of it.
 
 A control that needs an earlier step is disabled. Its tooltip names the missing step and
 says what to do, and a screen reader reads the same text. To open the section of that step,
@@ -739,16 +753,28 @@ drawn only inside it.
 
 1. Select the molecule.
 2. Press **-** or **=** to move the start of the window one frame earlier or later.
-3. Press **[** or **]** to move its end one frame earlier or later.
+3. Press **[** or **]** to move its end one frame earlier or later. Hold Shift with one of
+   these four keys to move the edge 10 frames.
 4. To give the window back the whole trace, press **R**.
 
-After each key the status bar gives the window that is now saved, for example
-`Analysis window [12, 340) for mol-4`. The first number is the first frame inside the window.
+You can also set the window with the mouse, on the intensity plot or the FRET plot:
+
+- Drag an edge of the window. The pointer changes to a two-way arrow when it is over an edge.
+  Press Esc before you release the button to keep the earlier window.
+- Right-click a frame and choose **Start window here** or **End window here**. That frame
+  becomes the first or the last frame inside the window.
+
+When an edge is close to the frame cursor, the drag moves the nearer of the two. To move the
+edge, point at its other side.
+
+After each key, drag or menu choice, the status bar gives the window that is now saved. An
+example is `Analysis window [12, 340) for mol-4`. The first number is the first frame inside the window.
 The second is the first frame after it. After **R** the line starts with
 `Analysis window reset to`.
 
-A key that would move a bound off the trace or empty the window changes nothing. The status
-bar then starts with `Analysis window unchanged at` and says why.
+An edge stops at the end of the trace, and the window always keeps at least one frame. A
+change that is not possible changes nothing. The status bar then starts with
+`Analysis window unchanged at` and says why.
 
 A window you set by hand is kept when photobleach detection runs again over the whole project.
 After **R**, that detection may set the window of the molecule automatically again.
@@ -878,7 +904,8 @@ To tag the selected molecule, use the **Tags:** row under the plots of the trace
 
 - **Add**: type the tag in the field and press **Enter**. The field completes from the tags
   that the project already uses. The tag shows as a button: its name and a **×**.
-- **Remove**: click the button of the tag.
+- **Remove**: click the button of the tag. To take back a click by mistake, choose
+  **Edit → Undo**.
 
 A tag cannot contain a comma. The project keeps the tags of a molecule in one field, joined
 with commas. A tag with a comma is refused, and the status bar says why. Tether also writes
@@ -917,13 +944,19 @@ on macOS). To do it again, choose **Edit → Redo** or press **Ctrl+Shift+Z**. O
 - Accept, reject and un-reject.
 - A category key (**1**–**9**, the overflow list) and **0**.
 - The analysis-window keys **-**, **=**, **[**, **]** and **R**, and the photobleach key **P**.
+- A drag of a window edge, **Start window here** and **End window here**. One drag is one step.
 - A reason you set in the **Reject reason** row.
+- A tag that you add to a molecule or remove from it.
+- A change in the **Categories** window: add, rename, move or remove a category, or start a
+  list. The undo of a rename gives each molecule its earlier category name back.
 - A threshold reject. One undo takes back all of its molecules.
 - **Mark photobleach for all molecules**. One undo gives back all of its windows.
 
-The menu names the action, for example **Undo reject mol-0412**. You can undo several
-actions, one at a time, newest first. After an undo, the list selects the molecule again, so
-you see what changed. The status bar starts with `Undo` or `Redo` and names the action. A new
+The menu names the action and the molecule, for example **Undo reject mol-0412** or
+**Undo analysis window of mol-4**. For a change to the category list, it names the category.
+
+You can undo several actions, one at a time, newest first. After an undo, the list selects the
+molecule again, so you see what changed. A change to the category list selects no molecule. The status bar starts with `Undo` or `Redo` and names the action. A new
 action clears the redo list.
 
 An undo gives the molecule back what it had before the action. That includes the reason of a
@@ -934,7 +967,8 @@ when the project becomes read-only. Tether does not save it in the project file.
 read-only project, the status bar reads `Undo unavailable: project is read-only` and the
 reason.
 
-Undo does not take back a correction pass, an idealization or an import.
+Undo does not take back a correction pass, an idealization, an import or a change in the
+**Conditions** window.
 
 Sometimes Tether cannot read a molecule's state around an action, or a write fails part way.
 Then Tether keeps what was stored and removes that molecule's actions from both lists.
@@ -949,7 +983,8 @@ earlier state. It removes no row, so the history survives a reversal.
 Each accept, reject, un-reject and reason change goes to the project's
 [curation log](../reference/tether-format.md#labels-the-append-only-curation-log). So does its
 undo or redo. A category or window edit, and its undo or redo, goes to the molecule edit log
-`/settings/molecule_audit`.
+`/settings/molecule_audit`. A tag edit goes to the tag edit log `/settings/tag_audit`. A change
+to the category list itself is not logged. A rename logs one row for each molecule it changes.
 
 ## 6. Finish the curation of a movie
 

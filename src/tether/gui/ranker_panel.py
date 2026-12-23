@@ -32,9 +32,9 @@ no Qt.
 from __future__ import annotations
 
 import math
-import re
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.messages import EmptyState, RefusalMessage
 from tether.services.ranking import (
     BLEACH_DETECTOR_TEXT,
     SECOND_MOLECULE_FEATURE,
@@ -45,7 +45,7 @@ from tether.services.ranking import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["COMPUTE_NOW", "RankerPanel", "flag_text", "plain_reason", "score_text", "table_rows"]
+__all__ = ["COMPUTE_NOW", "RankerPanel", "flag_text", "score_text", "table_rows", "values_refusal"]
 
 #: The text of the button that computes the feature values (#1967).
 COMPUTE_NOW = "Compute now"
@@ -55,9 +55,6 @@ COMPUTE_TIP = (
     "Compute the feature values of every molecule of this project. The ranker and Find "
     "similar traces read them."
 )
-
-#: The developer hint some ranking reasons end with, which names a Python function.
-_DEVELOPER_HINT = re.compile(r"\s*\(?\b[Rr]un compute_features\b[^)]*\)?\.?")
 
 #: The tooltip of each action while it can run.
 _ACTION_TIPS = {
@@ -74,15 +71,14 @@ _ACTION_TIPS = {
 }
 
 
-def plain_reason(reason: str) -> str:
-    """Return ``reason`` with its developer hint replaced by the dock's action (#1967).
+def values_refusal(what: str, why: str, detail: str | None = None) -> RefusalMessage:
+    """Return the refusal of an action that needs feature values some molecules lack (#1924).
 
-    A ranking reason can end with "(run compute_features on it)"; the application names no
-    Python function, so the hint becomes "(press Compute now)".
+    What to do is the action the Ranker and the Similar traces docks offer, **Compute now**.
+    ``detail`` is the technical cause, for the log.
     """
-    if _DEVELOPER_HINT.search(reason) is None:
-        return reason
-    return _DEVELOPER_HINT.sub("", reason).rstrip(" .") + f" (press {COMPUTE_NOW})"
+    todo = f"press {COMPUTE_NOW} to compute them"
+    return RefusalMessage(what, why, todo, () if detail is None else (detail,))
 
 
 def score_text(score: float | None) -> str:
@@ -152,21 +148,14 @@ class RankerPanel:
         layout.insertWidget(4, seed)
         # The feature values (#1967): a line that says which molecules lack them, and the
         # button that computes them. Hidden while every molecule has its values.
-        self._missing = QtWidgets.QWidget()
-        missing_layout = QtWidgets.QHBoxLayout(self._missing)
-        missing_layout.setContentsMargins(0, 0, 0, 0)
-        self._missing_label = QtWidgets.QLabel("")
-        self._missing_label.setAccessibleName("Ranker feature values")
-        self._missing_label.setWordWrap(True)
-        self._missing_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        missing_layout.addWidget(self._missing_label, stretch=1)
-        compute = QtWidgets.QPushButton(COMPUTE_NOW)
-        compute.setAccessibleName("Compute feature values now")
-        compute.setToolTip(COMPUTE_TIP)
-        missing_layout.addWidget(compute)
-        self._buttons["compute"] = compute
-        self._missing.setVisible(False)
-        layout.insertWidget(1, self._missing)
+        self._missing = EmptyState(
+            "Ranker feature values",
+            (COMPUTE_NOW, None),
+            action_name="Compute feature values now",
+            action_tip=COMPUTE_TIP,
+        )
+        self._buttons["compute"] = self._missing.button
+        layout.insertWidget(1, self._missing.widget)
         self._table = QtWidgets.QTableWidget(0, 3)
         self._table.setAccessibleName("Feature values")
         self._table.setHorizontalHeaderLabels(["Feature", "Value", "Unit"])
@@ -209,12 +198,14 @@ class RankerPanel:
     @property
     def missing_text(self) -> str | None:
         """The line on the molecules that lack feature values, or ``None`` when it is hidden."""
-        return None if self._missing.isHidden() else self._missing_label.text()
+        return self._missing.text
 
     def set_missing(self, text: str | None) -> None:
         """Show ``text`` and **Compute now**, or hide both (``None``), #1967."""
-        self._missing_label.setText(text or "")
-        self._missing.setVisible(text is not None)
+        if text is None:
+            self._missing.hide()
+        else:
+            self._missing.show(text)
 
     def button(self, key: str) -> Any:
         """Return the ``QPushButton`` of an action.

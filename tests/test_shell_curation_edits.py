@@ -14,6 +14,14 @@ import pytest
 
 pytest.importorskip("h5py")
 
+from test_trace_dock import (  # noqa: E402, PLC2701
+    at_frame,
+    drag_edge,
+    every_move,  # noqa: F401 (a fixture)
+    mouse,
+    press_and_move,
+)
+
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
 
@@ -241,6 +249,156 @@ def test_window_nudge_stops_at_the_trace_and_keeps_a_frame(shell, qtbot, tmp_pat
     _press(qtbot, shell, "Key_Equal")  # would empty a one-frame window
     assert _window(project, keys[1]) == (5, 6)
     assert "at least one frame" in shell.status_message
+
+
+@pytest.mark.parametrize(
+    ("key_name", "expected"),
+    [
+        ("Key_Equal", (22, 50)),
+        ("Key_Plus", (22, 50)),  # what Qt reports for Shift+= on a US keyboard
+        ("Key_Minus", (2, 50)),
+        ("Key_Underscore", (2, 50)),
+        ("Key_BracketRight", (12, 60)),
+        ("Key_BraceRight", (12, 60)),
+        ("Key_BracketLeft", (12, 40)),
+        ("Key_BraceLeft", (12, 40)),
+    ],
+)
+def test_shift_with_a_window_key_moves_the_edge_ten_frames(
+    shell, qtbot, tmp_path, key_name, expected
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    project, keys = _loaded(shell, tmp_path, windows=[(12, 50)] * 3)
+    key, shift = getattr(QtCore.Qt.Key, key_name), QtCore.Qt.KeyboardModifier.ShiftModifier
+
+    qtbot.keyClick(shell.molecule_list, key, shift)
+
+    assert _window(project, keys[0]) == expected
+    assert shell.undo_stack.undo_count == 1
+
+    # The next step stops at the end of the trace, and one more changes nothing.
+    toward_the_end = expected in ((2, 50), (12, 60))
+    qtbot.keyClick(shell.molecule_list, key, shift)
+    if toward_the_end:
+        stopped = _window(project, keys[0])
+        assert stopped == ((0, 50) if expected[0] == 2 else (12, N_FRAMES))
+        qtbot.keyClick(shell.molecule_list, key, shift)
+        assert _window(project, keys[0]) == stopped
+        assert "is at the trace" in shell.status_message
+
+
+def test_a_large_step_that_would_empty_the_window_changes_nothing(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    project, keys = _loaded(shell, tmp_path, windows=[(10, 18)] * 3)
+    qtbot.keyClick(
+        shell.molecule_list, QtCore.Qt.Key.Key_BraceLeft, QtCore.Qt.KeyboardModifier.ShiftModifier
+    )
+    assert _window(project, keys[0]) == (10, 18)
+    assert "at least one frame" in shell.status_message
+
+
+@pytest.fixture
+def mouse_shell(shell, qtbot, tmp_path, every_move):  # noqa: F811
+    """A shown shell in Curate with the window ``[10, 50)`` on each molecule."""
+    project, keys = _loaded(shell, tmp_path, windows=[(10, 50)] * 3)
+    shell.window.resize(1400, 900)
+    shell.window.show()
+    qtbot.waitExposed(shell.window)
+    qtbot.wait(20)
+    return shell, project, keys
+
+
+def test_dragging_an_edge_stores_what_the_keys_store_in_one_undo_step(mouse_shell, qtbot) -> None:
+    shell, project, keys = mouse_shell
+    dock = shell.trace_dock
+
+    drag_edge(dock, dock.fret_plot, 9.5, 16.5)  # the start, seven frames later
+    dragged = _window(project, keys[0])
+    assert dragged == (17, 50)
+    assert dock.analysis_window == dragged
+    assert shell.status_message.startswith("Analysis window [17, 50) for ")
+    assert shell.undo_stack.undo_count == 1
+    assert [e.decode() for e in project.read_molecule_audit()["event"]] == ["set_analysis_window"]
+
+    shell.molecule_list.setCurrentRow(1)
+    for _ in range(7):
+        _press(qtbot, shell, "Key_Equal")
+    assert _window(project, keys[1]) == dragged  # the same window as the keys give
+
+    shell.molecule_list.setCurrentRow(0)
+    drag_edge(dock, dock.intensity_plot, 49.5, 29.5)
+    assert _window(project, keys[0]) == (17, 30)
+    assert shell.undo()
+    assert _window(project, keys[0]) == (17, 50)
+    assert dock.analysis_window == (17, 50)
+
+
+def test_escape_during_a_drag_stores_nothing(mouse_shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    shell, project, keys = mouse_shell
+    dock = shell.trace_dock
+    end = at_frame(dock, dock.fret_plot, 30)
+    press_and_move(dock, at_frame(dock, dock.fret_plot, 9.5), end)
+    assert dock.window_drag is not None
+
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Escape)
+    mouse(dock.graphics, "release", end)
+
+    assert _window(project, keys[0]) == (10, 50)
+    assert dock.analysis_window == (10, 50)
+    assert [line.isVisible() for line in dock.window_lines] == [True, True]
+    assert shell.undo_stack.undo_count == 0
+    assert project.read_molecule_audit().shape[0] == 0
+
+
+def test_the_plot_menu_items_store_the_window(mouse_shell) -> None:
+    shell, project, keys = mouse_shell
+    dock = shell.trace_dock
+    start_here, end_here = dock.window_actions
+    dock._set_menu_position(20 * dock._axis_step())
+    start_here.trigger()
+    assert _window(project, keys[0]) == (20, 50)
+    dock._set_menu_position(35 * dock._axis_step())
+    end_here.trigger()
+    assert _window(project, keys[0]) == (20, 36)  # frame 35 is the last one inside
+    assert shell.undo_stack.undo_count == 2
+
+    end_here.trigger()  # the same frame again
+    assert "unchanged at [20, 36): the window end is at the frame chosen" in shell.status_message
+    dock._set_menu_position(40 * dock._axis_step())
+    start_here.trigger()  # after the end
+    assert "at least one frame" in shell.status_message
+    assert _window(project, keys[0]) == (20, 36)
+    assert shell.undo_stack.undo_count == 2
+
+
+def test_a_drag_on_a_read_only_project_goes_back(qapp, qtbot, tmp_path, every_move) -> None:  # noqa: F811
+    from tether.gui.shell import TetherShell
+
+    project, keys = _store(tmp_path, windows=[(10, 50)] * 3)
+    writer, reader = TetherShell(), TetherShell()
+    qtbot.addWidget(writer.window)
+    qtbot.addWidget(reader.window)
+    try:
+        assert writer.load_project(project.path) is not None
+        assert reader.load_project(project.path) is not None
+        reader.molecule_list.setCurrentRow(0)
+        reader.window.resize(1400, 900)
+        reader.window.show()
+        qtbot.waitExposed(reader.window)
+        qtbot.wait(20)
+        drag_edge(reader.trace_dock, reader.trace_dock.fret_plot, 9.5, 20.5)
+        assert "unavailable: project is read-only" in reader.status_message
+        step = reader.trace_dock._axis_step()
+        lines = reader.trace_dock.window_lines
+        assert [line.value() / step for line in lines] == pytest.approx([9.5, 49.5])
+    finally:
+        reader.close()
+        writer.close()
+    assert _window(project, keys[0]) == (10, 50)
 
 
 def test_r_restores_the_frame_range(shell, qtbot, tmp_path) -> None:
@@ -1021,10 +1179,10 @@ def test_messages_and_the_edit_menu_name_a_molecule_as_the_list_does(
 
     _press(qtbot, shell, "Key_1")
     assert shell.status_message == f"Category 1 ({CATEGORIES[0]}) set for mol-0"
-    assert shell.undo_action.text() == f"&Undo category 1 ({CATEGORIES[0]}) for mol-0"
+    assert shell.undo_action.text() == f"&Undo category 1 ({CATEGORIES[0]}) of mol-0"
     _press(qtbot, shell, "Key_Equal")
     assert shell.status_message.endswith(" for mol-0")
-    assert shell.undo_action.text().endswith(" for mol-0")
+    assert shell.undo_action.text() == "&Undo analysis window of mol-0"
 
     # The message log keeps the key, in one line that ties it to the name, so a
     # support request can still quote it; no other message carries it.
@@ -1070,3 +1228,267 @@ def test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it(
     _press(qtbot, shell, "Key_Space")
     texts = [m.text for m in shell.messages.history]
     assert texts[-2:] == [line, "Accepted mol-0"]
+
+
+# --- one undo step per edit, named as the list names the molecule (#1939) ---------
+
+
+def _names(project, condition_id) -> tuple[str, ...]:
+    from tether.project.conditions import read_category_list
+
+    return read_category_list(project.path, condition_id).categories
+
+
+def _undo_facts(project, keys):
+    """What the edits below write, read from the store: windows, categories, reasons, tags, list."""
+    from tether.services.curation import curation_snapshot, molecule_tags
+
+    (condition_id,) = project.molecules_by_condition()
+    return (
+        tuple(_window(project, key) for key in keys),
+        tuple(_category(project, key) for key in keys),
+        tuple(curation_snapshot(project.path, key) for key in keys),
+        tuple(molecule_tags(project.path, key) for key in keys),
+        _names(project, condition_id),
+    )
+
+
+#: Each edit as the keys or calls that set molecule 0 up, the edit, and the name of its undo step.
+UNDO_STEPS = {
+    "category": (("Key_1",), "Key_2", "category 2 (class 2) of mol-0"),
+    "category clearing": (("Key_1",), "Key_0", "category clearing of mol-0"),
+    "window start": ((), "Key_Equal", "analysis window of mol-0"),
+    "window end": ((), "Key_BracketLeft", "analysis window of mol-0"),
+    "window reset": (("Key_Equal",), "Key_R", "analysis window reset of mol-0"),
+    "photobleach": ((), "Key_P", "photobleach mark of mol-0"),
+    "reject reason": (
+        ("Key_Backspace",),
+        lambda shell: shell.set_reject_reason("artifact"),
+        "reject reason of mol-0",
+    ),
+    "tag added": ((), lambda shell: shell.add_tag("revisit"), "tag “revisit” of mol-0"),
+    "tag removed": (
+        (lambda shell: shell.add_tag("odd"), lambda shell: shell.add_tag("revisit")),
+        lambda shell: shell.remove_tag("odd"),
+        "removal of tag “odd” of mol-0",
+    ),
+    "category add": (
+        (),
+        lambda shell: shell.add_category("a & b"),
+        "add of category “a & b”",
+    ),
+    "category rename": (
+        ("Key_1",),
+        lambda shell: shell.rename_category("class 1", "static"),
+        "rename of category “class 1” to “static”",
+    ),
+    "category move": (
+        ("Key_1",),
+        lambda shell: shell.move_category("class 1", 1),
+        "move of category “class 1”",
+    ),
+    "category removal": (
+        ("Key_1",),
+        lambda shell: shell.remove_category("class 1"),
+        "removal of category “class 1”",
+    ),
+}
+
+
+def _act(qtbot, shell, edit) -> None:
+    """Press the key ``edit``, or call it with the shell."""
+    if callable(edit):
+        assert edit(shell), shell.status_message
+    else:
+        _press(qtbot, shell, edit)
+
+
+@pytest.mark.parametrize("name", list(UNDO_STEPS))
+def test_each_edit_is_one_named_undo_step(shell, qtbot, tmp_path, name) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    setup, edit, step = UNDO_STEPS[name]
+    for each in setup:
+        _act(qtbot, shell, each)
+    steps = shell.undo_stack.undo_count
+    before = _undo_facts(project, keys)
+
+    _act(qtbot, shell, edit)
+    after = _undo_facts(project, keys)
+    assert after != before, shell.status_message
+    assert shell.undo_stack.undo_count == steps + 1
+    # A menu shows "&&" as one "&"; a lone one would underline the next letter.
+    assert shell.undo_action.text() == "&Undo " + step.replace("&", "&&")
+
+    shell.undo_action.trigger()
+    assert _undo_facts(project, keys) == before
+    assert shell.status_message == f"Undo {step}"
+    assert shell.redo_action.text() == "&Redo " + step.replace("&", "&&")
+
+    shell.redo_action.trigger()
+    assert _undo_facts(project, keys) == after
+    assert shell.status_message == f"Redo {step}"
+
+
+def test_a_started_category_list_is_one_undo_step(shell, tmp_path) -> None:
+    project, _keys = _loaded(shell, tmp_path)
+    (condition_id,) = project.molecules_by_condition()
+    project.set_category_list(condition_id, [])
+
+    assert shell.start_category_list(["static", "dynamic"], "Use a starter set").ok
+    assert shell.undo_action.text() == "&Undo start of the category list"
+    assert shell.undo(), shell.status_message
+    assert _names(project, condition_id) == ()
+    assert shell.redo(), shell.status_message
+    assert _names(project, condition_id) == ("static", "dynamic")
+
+
+def test_undo_of_a_category_rename_gives_every_molecule_its_name_back(
+    shell, qtbot, tmp_path
+) -> None:
+    from tether.project.molecule_edits import read_molecule_audit
+
+    project, keys = _loaded(shell, tmp_path)
+    (condition_id,) = project.molecules_by_condition()
+    for row, key_name in ((0, "Key_1"), (1, "Key_2"), (2, "Key_1")):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, key_name)
+    assert shell.rename_category("class 1", "static").ok
+    assert [_category(project, key) for key in keys] == ["static", "class 2", "static"]
+    logged = read_molecule_audit(project.path).shape[0]
+
+    assert shell.undo(), shell.status_message
+
+    assert _names(project, condition_id) == tuple(CATEGORIES)
+    assert [_category(project, key) for key in keys] == ["class 1", "class 2", "class 1"]
+    # The list and the number keys show the earlier name again.
+    assert [state.category for state in shell.molecule_view.states] == [
+        "class 1",
+        "class 2",
+        "class 1",
+    ]
+    assert dict(shell.cheatsheet.rows)["1"] == "Assign category 1 (class 1)"
+    # Only the two renamed molecules gained a row, and none was removed.
+    audit = read_molecule_audit(project.path)[logged:]
+    assert [row["reason"].decode() for row in audit] == ["undo", "undo"]
+
+    # The steps before the rename still undo: the assignment of molecule 2.
+    assert shell.undo(), shell.status_message
+    assert [_category(project, key) for key in keys] == ["class 1", "class 2", ""]
+
+
+def test_a_rename_that_stops_part_way_leaves_no_step_that_would_hide_it(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project.core import Project
+
+    project, keys = _loaded(shell, tmp_path)
+    for row in (0, 1):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_1")
+    assert shell.add_category("late").ok
+    shell.molecule_list.setCurrentRow(2)
+    _press(qtbot, shell, "Key_Space")
+    write = Project.set_category
+
+    def refuse_the_second(self, key, *args, **kwargs):
+        if key == keys[1]:
+            raise OSError("the disk is full")
+        return write(self, key, *args, **kwargs)
+
+    monkeypatch.setattr(Project, "set_category", refuse_the_second)
+    assert not shell.rename_category("class 1", "static").ok
+    assert [_category(project, key) for key in keys] == ["static", "class 1", ""]
+
+    # The list and both molecules changed by a step no entry holds; the accept of the
+    # third molecule is the one step left.
+    assert shell.undo_stack.undo_count == 1
+    assert shell.undo_action.text() == "&Undo accept mol-2"
+
+
+def test_an_undo_over_a_list_changed_since_is_refused(shell, tmp_path) -> None:
+    project, _keys = _loaded(shell, tmp_path)
+    (condition_id,) = project.molecules_by_condition()
+    assert shell.add_category("static").ok
+    project.add_category(condition_id, "from elsewhere")
+
+    assert not shell.undo()
+
+    assert shell.status_message.startswith("Undo unavailable: add of category “static” was changed")
+    assert _names(project, condition_id)[-2:] == ("static", "from elsewhere")
+    assert not shell.undo_action.isEnabled()
+
+
+def test_an_undone_rename_checks_the_lock_before_each_molecule(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    for row in (0, 1):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_1")
+    assert shell.rename_category("class 1", "static").ok
+    checks = []
+
+    def lose_the_lock_at_the_second_molecule(_project, _nonce):
+        checks.append(1)
+        if len(checks) == 3:  # the step's own check, then one for each molecule
+            raise RuntimeError("the lock changed hands")
+
+    monkeypatch.setattr(shell, "_guard_session_write", lose_the_lock_at_the_second_molecule)
+    assert not shell.undo()
+
+    assert [_category(project, key) for key in keys] == ["class 1", "static", ""]
+    assert "the lock changed hands" in shell.status_message
+    # Written part way, so no step of these molecules or of the list is left.
+    assert shell.undo_stack.undo_count == 0 and shell.undo_stack.redo_count == 0
+
+
+def test_undo_of_a_tag_puts_it_back_in_its_place_and_shows_it(shell, tmp_path) -> None:
+    from tether.project.molecule_edits import read_tag_audit
+
+    project, _keys = _loaded(shell, tmp_path)
+    for tag in ("odd", "revisit", "figure 2"):
+        assert shell.add_tag(tag)
+    panel = shell.trace_dock.tags
+    panel.remove("odd")
+    assert panel.tags == ("revisit", "figure 2")
+    logged = read_tag_audit(project.path).shape[0]
+    shell.molecule_list.setCurrentRow(1)
+
+    assert shell.undo(), shell.status_message
+
+    # The molecule is selected again, and its row and the dock show the stored tags.
+    assert shell.molecule_list.currentRow() == 0
+    assert panel.tags == ("odd", "revisit", "figure 2")
+    assert shell.molecule_view.state(0).tags == ("odd", "revisit", "figure 2")
+    assert "odd" in panel.completions()
+    audit = read_tag_audit(project.path)[logged:]
+    assert [(row["event"].decode(), row["reason"].decode()) for row in audit] == [
+        ("add_tag", "undo")
+    ]
+
+    # The three adds go back one at a time, newest first.
+    assert shell.undo() and shell.undo() and shell.undo(), shell.status_message
+    assert panel.tags == ()
+    assert not shell.undo_action.isEnabled()
+
+
+def test_undo_of_a_tag_leaves_a_row_that_had_it_before(shell, tmp_path) -> None:
+    """Two rows can share a molecule and differ in tags; each gets its own back."""
+    import h5py
+
+    from tether.services.curation import stored_rows
+
+    project, keys = _store(tmp_path)
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules/table"]
+        row = table[1]
+        row["molecule_key"] = keys[0]
+        row["tags"] = "revisit"
+        table[1] = row
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+
+    assert shell.add_tag("revisit")
+    assert [m.tags for m in stored_rows(project.path, keys[:1])] == [("revisit",), ("revisit",)]
+    assert shell.undo(), shell.status_message
+    assert [m.tags for m in stored_rows(project.path, keys[:1])] == [(), ("revisit",)]

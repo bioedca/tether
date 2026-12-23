@@ -107,7 +107,14 @@ def test_the_sections_docks_attach_and_detach(section_shell, section_id) -> None
     for dock in lazy:
         assert window.dockWidgetArea(dock) == QtCore.Qt.DockWidgetArea.NoDockWidgetArea
     shell.set_section(section_id)
-    _assert_showing(shell, section_id)
+    if section_id != "curate":
+        _assert_showing(shell, section_id)
+        return
+    # The declared docks of Curate and correct need a project, so they are hidden (#1931).
+    assert shell.section == section_id
+    for dock in remaining:
+        assert dock.isHidden(), dock.objectName()
+        assert not dock.toggleViewAction().isVisible(), dock.objectName()
 
 
 @pytest.mark.parametrize("section_id", section_params())

@@ -101,6 +101,7 @@ def test_the_start_page_shows_the_art_and_the_tagline(shell, name: str) -> None:
     )
     assert art.toImage() == expected.toImage()
     # The art reaches the screen: the painted page carries its pixels in the art rect.
+    page.widget.grab()  # Qt lays a new page out on its first paint, which resizes it
     page.widget.resize(800, 700)
     rect = page.art_rect()
     assert rect.width() == ART_WIDTH

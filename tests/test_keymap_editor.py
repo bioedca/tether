@@ -118,6 +118,37 @@ def test_save_leaves_no_temporary_file(tmp_path) -> None:
 # --- the shell and the editor (Qt) -------------------------------------------
 
 
+@pytest.mark.gui
+@_needs_qt
+def test_a_keymap_saved_before_the_large_window_steps_gains_them(tmp_path) -> None:
+    """A file without the Shift steps (#1956) gets them; a chord it already uses is kept."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.keymap_editor import chord_label
+
+    key = QtCore.Qt.Key
+    large = {
+        A.WINDOW_START_DEC_LARGE,
+        A.WINDOW_START_INC_LARGE,
+        A.WINDOW_END_DEC_LARGE,
+        A.WINDOW_END_INC_LARGE,
+    }
+    defaults = Keymap.default()
+    older = Keymap({c: cmd for c, cmd in defaults.bindings.items() if cmd.action not in large})
+    plus = (int(key.Key_Plus), _SHIFT)
+    older.bindings[plus] = Command(A.GRID)
+    older.save(tmp_path / "keymap.json")
+
+    loaded = Keymap.load(tmp_path / "keymap.json", defaults=defaults)
+
+    assert loaded.bindings == {**defaults.bindings, plus: Command(A.GRID)}
+    rows = dict(loaded.cheatsheet())
+    # The rows hold the native text of a chord: "Shift+-", or "⇧-" on macOS.
+    for minus in (key.Key_Minus, key.Key_Underscore):
+        assert rows[chord_label(int(minus), _SHIFT)] == "Analysis-window start −10"
+    assert rows[chord_label(int(key.Key_Equal), _SHIFT)] == "Analysis-window start +10"
+
+
 @pytest.fixture
 def launch(qapp, qtbot):
     from tether.gui.shell import TetherShell
@@ -152,6 +183,22 @@ def _cheatsheet(shell) -> dict[str, str]:
     return dict(shell.cheatsheet.rows)
 
 
+def _give_the_keyboard_to(shell, widget, qtbot) -> None:
+    """Make the shell's window the active one, with the focus on ``widget``, as a click does.
+
+    A curation key acts by where the focus is, so a key test says where that is and does not
+    take it from what ran before.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    with qtbot.waitExposed(shell.window):
+        shell.show()
+    shell.window.activateWindow()
+    widget.setFocus()
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is widget)
+    assert QtWidgets.QApplication.activeWindow() is shell.window
+
+
 def _menu_action(shell, menu_title, action_text):
     from pyqtgraph.Qt import QtWidgets
 
@@ -184,7 +231,10 @@ def test_a_binding_changed_in_the_editor_acts_at_once_and_after_a_restart(
     assert path.exists()
     assert shell.status_message == f"Keyboard shortcuts saved to {path}"
 
-    # In effect at once: A accepts, Space no longer does, and the cheat-sheet says so.
+    # In effect at once: A accepts, Space no longer does, and the cheat-sheet says so. The
+    # editor is closed, so the user is back in the main window, with the focus on the list.
+    assert not editor.dialog.isVisible()
+    _give_the_keyboard_to(shell, shell.molecule_list, qtbot)
     qtbot.keyClick(shell.molecule_list, key.Key_A)
     assert shell.controller.history == [Command(A.ACCEPT)]
     qtbot.keyClick(shell.molecule_list, key.Key_Space)
@@ -197,10 +247,10 @@ def test_a_binding_changed_in_the_editor_acts_at_once_and_after_a_restart(
     # And after a restart.
     restarted = launch(path)
     assert restarted.keymap_error is None
-    assert restarted.status_message == (
-        f"Ready — A accept · {_label(key.Key_Backspace)} reject · {_label(key.Key_Return)} jump"
-    )
+    # No project is open yet, so the ready line names no curation key (#1931).
+    assert restarted.status_message == "Ready — no project is open"
     assert _cheatsheet(restarted).get("A") == "Accept trace"
+    _give_the_keyboard_to(restarted, restarted.molecule_list, qtbot)
     qtbot.keyClick(restarted.molecule_list, key.Key_A)
     assert restarted.controller.history == [Command(A.ACCEPT)]
 
@@ -435,13 +485,7 @@ def test_an_inaccessible_keymap_path_starts_with_the_defaults(
 def test_no_keymap_file_starts_with_the_defaults_silently(launch, tmp_path) -> None:
     shell = launch(tmp_path / "absent.json")
     assert shell.keymap_error is None
-    key, _ = _qt()
-    backspace = _label(key.Key_Backspace)  # the native text: "⌫" on macOS
-    # Enter jumps since #357, so the ready line names its key again.
-    assert shell.status_message == (
-        f"Ready — {_label(key.Key_Space)} accept · {backspace} reject · "
-        f"{_label(key.Key_Return)} jump"
-    )
+    assert shell.status_message == "Ready — no project is open"
     assert not (tmp_path / "absent.json").exists()
 
 
@@ -458,3 +502,97 @@ def test_a_failed_save_keeps_the_keys_for_the_session(launch, tmp_path) -> None:
     editor.save()
     assert shell.keymap.command_for(key.Key_A) == Command(A.ACCEPT)
     assert "not saved" in shell.status_message
+
+
+# --- the size the two shortcut dialogs open at (#1970) ------------------------
+
+
+def _shortcut_dialog(shell, name):
+    """Open one of the two dialogs; return its ``QDialog`` and its table."""
+    from pyqtgraph.Qt import QtWidgets
+
+    opened = shell.show_cheatsheet() if name == "sheet" else shell.show_keymap_editor()
+    return opened.dialog, opened.dialog.findChild(QtWidgets.QTableWidget)
+
+
+def _set_screen(monkeypatch, width, height) -> None:
+    """Give every screen this free area: the offscreen one is 800 by 800."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    monkeypatch.setattr(QtGui.QScreen, "availableSize", lambda self: QtCore.QSize(width, height))
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("name", ["sheet", "editor"])
+def test_a_shortcut_dialog_opens_with_every_row_in_view(launch, qapp, monkeypatch, name) -> None:
+    _set_screen(monkeypatch, 1920, 1080)
+    dialog, table = _shortcut_dialog(launch(), name)
+    qapp.processEvents()
+    assert table.rowCount() >= 28  # the default keymap
+    # Neither table scrolls, so no row and no column is cut.
+    assert table.verticalScrollBar().maximum() == 0
+    assert table.horizontalScrollBar().maximum() == 0
+    assert dialog.size().expandedTo(dialog.sizeHint()) == dialog.size()
+    # Resizable both ways: nothing pins the size it opened at.
+    opened = dialog.size()
+    for change in (60, -60):
+        dialog.resize(opened.width() + 60, opened.height() + change)
+        assert dialog.height() == opened.height() + change
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("name", ["sheet", "editor"])
+def test_a_shortcut_dialog_stays_on_a_small_screen(launch, qapp, monkeypatch, name) -> None:
+    _set_screen(monkeypatch, 700, 400)
+    dialog, table = _shortcut_dialog(launch(), name)
+    qapp.processEvents()
+    assert dialog.height() < 400
+    assert table.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_sheet_moved_to_a_small_screen_stays_on_it(launch, qapp, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from pyqtgraph.Qt import QtCore
+
+    _set_screen(monkeypatch, 1920, 1080)
+    shell = launch()
+    shell.set_section("analyze")
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    # The user moves the sheet to a second, smaller screen; the window stays on the first.
+    small = SimpleNamespace(availableSize=lambda: QtCore.QSize(700, 400))
+    monkeypatch.setattr(dialog, "screen", lambda: small, raising=False)
+    dialog.close()
+    shell.set_section("curate")
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    qapp.processEvents()
+    assert dialog.height() < 400
+    assert table.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_sheet_keeps_only_a_size_the_user_gave_it(launch, qapp, monkeypatch) -> None:
+    _set_screen(monkeypatch, 1920, 1080)
+    shell = launch()
+    shell.set_section("analyze")  # no key acts there, so the sheet opens without rows
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    empty = dialog.size()
+    dialog.close()
+    shell.set_section("curate")
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    qapp.processEvents()
+    fitted = dialog.size()
+    assert fitted.height() > empty.height()
+    assert table.verticalScrollBar().maximum() == 0
+
+    dialog.resize(fitted.width() + 40, 300)
+    chosen = dialog.size()
+    dialog.close()
+    assert _shortcut_dialog(shell, "sheet")[0].size() == chosen
+    # Another session starts from the content again.
+    assert _shortcut_dialog(launch(), "sheet")[0].size() == fitted

@@ -182,11 +182,15 @@ class PresortRead:
     inputs:
         What the fit reads, or ``None`` when no model can be fitted.
     reason:
-        Why no model can be fitted, or ``None`` when ``inputs`` is set.
+        Why no model can be fitted, in plain words, or ``None`` when ``inputs`` is set.
     row_of_id:
         The ``/molecules`` row of each ``molecule_id``.
     condition_of_row:
         The ``condition_id`` of each ``/molecules`` row (#640).
+    detail:
+        The technical cause of ``reason``, for a log, or ``None``.
+    needs_values:
+        Whether computing the feature values (again) answers ``reason``.
     """
 
     feature_names: tuple[str, ...] = ()
@@ -195,6 +199,8 @@ class PresortRead:
     reason: str | None = None
     row_of_id: dict[str, int] = field(default_factory=dict)
     condition_of_row: dict[int, str] = field(default_factory=dict)
+    detail: str | None = None
+    needs_values: bool = False
 
 
 @dataclass(frozen=True)
@@ -218,6 +224,16 @@ class PresortFit:
     n_train: int = 0
     n_good: int = 0
     reason: str | None = None
+
+
+#: Why there is no ranking, in the words of the docks: no Python name and no path (#1924).
+_NO_VALUES = "the project has no feature values"
+_VALUES_DO_NOT_MATCH = "the feature values do not match the molecules of the project"
+
+
+def _detail(exc: Exception) -> str:
+    """Return the technical cause, for the log, without the quotation marks of a ``KeyError``."""
+    return str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
 
 
 def _text(value: object) -> str:
@@ -261,25 +277,27 @@ def read_presort(project_path: str | Path) -> PresortRead:
     path = Path(project_path)
     row_of_id, condition_of_row = _molecule_rows(path)
     inputs = None
-    reason = None
+    reason = detail = None
     try:
         inputs = read_scoring_inputs(path)
         dataset = inputs.dataset
-    except KeyError:
+    except KeyError as exc:
         return PresortRead(
-            reason="the project has no feature values (run compute_features on it)",
+            reason=_NO_VALUES,
+            detail=_detail(exc),
+            needs_values=True,
             row_of_id=row_of_id,
             condition_of_row=condition_of_row,
         )
     except FeatureCacheIncompleteError as exc:
-        reason = (
-            f"{len(exc.molecule_ids)} labeled molecule(s) have no feature values "
-            "(run compute_features on the project again)"
-        )
+        reason = f"{len(exc.molecule_ids)} labeled molecule(s) have no feature values"
+        detail = _detail(exc)
         dataset = ranking_dataset(path)
     except ValueError as exc:
         return PresortRead(
-            reason=f"the feature values do not match: {exc}",
+            reason=_VALUES_DO_NOT_MATCH,
+            detail=_detail(exc),
+            needs_values=True,
             row_of_id=row_of_id,
             condition_of_row=condition_of_row,
         )
@@ -293,6 +311,8 @@ def read_presort(project_path: str | Path) -> PresortRead:
         features_by_row=features,
         inputs=inputs,
         reason=reason,
+        detail=detail,
+        needs_values=reason is not None,
         row_of_id=row_of_id,
         condition_of_row=condition_of_row,
     )
@@ -976,7 +996,11 @@ class SimilarTraces:
         How many molecules of the scope have an undefined feature value, so no distance.
         They are not in ``results`` and stay in the project.
     reason:
-        Why there is no result, else ``None``.
+        Why there is no result, in plain words, else ``None``.
+    detail:
+        The technical cause of ``reason``, for a log, or ``None``.
+    needs_values:
+        Whether computing the feature values (again) answers ``reason``.
     """
 
     row: int
@@ -987,6 +1011,8 @@ class SimilarTraces:
     constant_features: tuple[str, ...] = ()
     n_unsearchable: int = 0
     reason: str | None = None
+    detail: str | None = None
+    needs_values: bool = False
 
 
 def _scope_columns(path: Path) -> tuple[list[str], list[str], list[str], list[str]]:
@@ -1042,25 +1068,35 @@ def similar_traces(project_path: str | Path, row: int, *, scope: str = "movie") 
     try:
         stored = feature_matrix(path)
         index = build_similarity_index(stored)
-    except KeyError:
+    except KeyError as exc:
         return SimilarTraces(
             row=row,
             scope=scope,
             scope_id=scope_id,
-            reason="the project has no feature values (run compute_features on it)",
+            reason=_NO_VALUES,
+            detail=_detail(exc),
+            needs_values=True,
         )
     except ValueError as exc:
         return SimilarTraces(
             row=row,
             scope=scope,
             scope_id=scope_id,
-            reason=f"the feature values do not match: {exc}",
+            reason=_VALUES_DO_NOT_MATCH,
+            detail=_detail(exc),
+            needs_values=True,
         )
     try:
         neighbors = index.query(ids[row])
-    except KeyError:
-        reason = "the molecule has no feature values (run compute_features on the project again)"
-        return SimilarTraces(row=row, scope=scope, scope_id=scope_id, reason=reason)
+    except KeyError as exc:
+        return SimilarTraces(
+            row=row,
+            scope=scope,
+            scope_id=scope_id,
+            reason="the molecule has no feature values",
+            detail=_detail(exc),
+            needs_values=True,
+        )
     except ValueError:
         reason = "the molecule has an undefined feature value, so it has no distance"
         return SimilarTraces(row=row, scope=scope, scope_id=scope_id, reason=reason)

@@ -464,16 +464,13 @@ def hint_card(
     return card
 
 
-def place_hint_card(card: Any, window: Any) -> None:
-    """Put ``card`` at the top right of the central widget of ``window``, and raise it."""
-    central = window.centralWidget()
-    if central is None:
-        return
+def place_hint_card(card: Any, window: Any, page: Any) -> None:
+    """Put ``card`` at the top right of ``page``, a widget inside ``window``, and raise it."""
     margin = 12
-    width = max(200, min(380, central.width() - 2 * margin))
+    width = max(200, min(380, page.width() - 2 * margin))
     card.setFixedWidth(width)
     card.adjustSize()
-    origin = central.mapTo(window, central.rect().topRight())
+    origin = page.mapTo(window, page.rect().topRight())
     card.move(origin.x() - width - margin, origin.y() + margin)
     card.raise_()
 
@@ -494,15 +491,17 @@ def HelpWatcher(  # noqa: N802 - a lazy class constructor
     open_topic: Callable[[HelpTopic], object],
     *,
     shown: Callable[[], object] = lambda: None,
-    resized: Callable[[], object] = lambda: None,
+    page: Any | None = None,
+    page_moved: Callable[[], object] = lambda: None,
 ) -> Any:
     """Make the event filter that gives each dialog of ``window`` its help (module text).
 
     It watches ``window`` and each dialog it handled, so a dialog opened from another dialog
     gets its help too. ``shown`` is called once, the first time ``window`` shows, and
-    ``resized`` each time it changes size. ``remove()`` takes the filter off again.
+    ``page_moved`` each time ``page``, a widget inside it, changes its place or size.
+    ``remove()`` takes the filter off again.
     """
-    return _watcher_class()(window, open_topic, shown, resized)
+    return _watcher_class()(window, open_topic, shown, page, page_moved)
 
 
 @cache
@@ -518,16 +517,21 @@ def _watcher_class() -> type:
             window: Any,
             open_topic: Callable[[HelpTopic], object],
             shown: Callable[[], object],
-            resized: Callable[[], object],
+            page: Any | None,
+            page_moved: Callable[[], object],
         ) -> None:
             super().__init__(window)
             self._open_topic = open_topic
             self._shown = shown
-            self._resized = resized
+            self._page = page
+            self._page_moved = page_moved
             self._window = window
             self._first_show = True
             self._watched: list[Any] = [window]
             window.installEventFilter(self)
+            if page is not None:
+                self._watched.append(page)
+                page.installEventFilter(self)
 
         def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt API
             kind = event.type()
@@ -538,8 +542,8 @@ def _watcher_class() -> type:
             elif watched is self._window and kind == event_type.Show and self._first_show:
                 self._first_show = False
                 self._shown()
-            elif watched is self._window and kind == event_type.Resize:
-                self._resized()
+            elif watched is self._page and kind in (event_type.Resize, event_type.Move):
+                self._page_moved()
             elif kind == event_type.Show and isinstance(watched, QtWidgets.QDialog):
                 self._attach(watched)
             return False
