@@ -81,7 +81,7 @@ STAGES: tuple[tuple[str, str, str, int | None], ...] = (
     ("traces", "trace generation", "prepare", None),
     ("curation", "curation", "curate", None),
     ("corrections", "corrections", "curate", None),
-    ("analysis_sets", "analysis sets", "analyze", 934),
+    ("analysis_sets", "analysis sets", "analyze", 935),
     ("fits", "fits", "analyze", None),
     ("results", "results", "analyze", 943),
     ("deposit", "deposit", "deposit", 956),
@@ -105,6 +105,9 @@ _NODE_STAGE = {
     "package_manifest": "deposit",
     "deposit_record": "deposit",
 }
+
+#: The node whose instances are ``<set id>/v<number>`` (``tether.project.analysis_sets``).
+_SET_VERSION = "analysis_set_version"
 
 #: The stage that the job of each service command (ADR-0100) works on.
 _COMMAND_STAGE = {"extract": "traces", "batch": "traces", "idealize": "fits", "map": "map"}
@@ -530,6 +533,9 @@ def _outstanding(marks: list[Any], recorded: list[Any]) -> list[Any]:
     remaking the first after a map edit leaves the second stale, and a correction version
     made from generations A and B is not replaced by one made from A alone (it is by one
     made from A and B made again).
+
+    An analysis-set version is replaced by any later, unmarked version of its set (#934):
+    each version of a set is a new instance, and its members are what a new version changes.
     """
     first: dict[tuple[str, str], Any] = {}
     for m in marks:
@@ -540,7 +546,24 @@ def _outstanding(marks: list[Any], recorded: list[Any]) -> list[Any]:
             (r.upstream_node, r.upstream_instance)
         )
 
+    versions: dict[str, tuple[str, int]] = {}
+    for r in recorded:
+        for node, instance in ((r.node, r.instance), (r.upstream_node, r.upstream_instance)):
+            set_id, _, number = instance.rpartition("/v")
+            if node == _SET_VERSION and number.isdecimal():
+                versions[instance] = (set_id, int(number))
+
+    def later_versions(instance: str) -> set[str]:
+        set_id, number = versions.get(instance, ("", 0))
+        return {
+            v
+            for v, (other, n) in versions.items()
+            if other == set_id and n > number and (_SET_VERSION, v) not in first
+        }
+
     def replacements(node: str, instance: str, seen: frozenset = frozenset()) -> set[str]:
+        if node == _SET_VERSION:
+            return later_versions(instance)
         mark = first.get((node, instance))
         if mark is None or (node, instance) in seen:
             return set()
@@ -548,6 +571,8 @@ def _outstanding(marks: list[Any], recorded: list[Any]) -> list[Any]:
         direct = up == (mark.edited_node, mark.edited_instance)
         deeper = seen | {(node, instance)}
         in_place = {up[1]} if direct else replacements(*up, deeper)
+        if up[0] == _SET_VERSION:
+            in_place |= later_versions(up[1])
         # A marked input must itself be replaced before a dependent record is current.
         others = [
             (n, replacements(n, i, deeper) if (n, i) in first else {i})

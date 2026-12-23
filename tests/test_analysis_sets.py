@@ -1,0 +1,504 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Named analysis sets with frozen versions (#934, ADR-0178).
+
+Locks the acceptance criteria of #934: a removed member keeps its data; a set has a name,
+members of one or more projects, condition groups, a filter, a scope and a mode; a freeze
+stores the trace ids, windows, correction versions and replicates, and no later action
+changes it; the refusals; the stale marks of a new version; the population functions take a
+version; a moved project is linked again by its checksum. The stores come from the shared
+test-only builders; nothing here is a scientific oracle.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import os
+import shutil
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("h5py")
+
+import h5py  # noqa: E402
+
+from _analysis_store import MEANS, build_store_with_model  # noqa: E402
+from test_review_snapshots import corrected_review_project  # noqa: E402, PLC2701
+from tether.analysis import population_apparent_e_histogram as histogram  # noqa: E402
+from tether.analysis import population_dwell_times  # noqa: E402
+from tether.analysis.selection import MoleculeSelection  # noqa: E402
+from tether.io.schema import SCHEMA_VERSION, TABLE  # noqa: E402
+from tether.project import Project, jobs, lock  # noqa: E402
+from tether.project import analysis_sets as sets  # noqa: E402
+from tether.project import curation_finishes as cf  # noqa: E402
+from tether.project import readiness as rd  # noqa: E402
+from tether.project.correction_states import Actor, AnalysisMode  # noqa: E402
+from tether.project.export import export_subset_tether  # noqa: E402
+from tether.project.labels import accept, reject  # noqa: E402
+from tether.project.movie_metadata import set_frame_time  # noqa: E402
+
+SOURCE = Path(__file__).resolve().parents[1] / "src" / "tether" / "project" / "analysis_sets.py"
+_QT = ("PySide6", "PySide2", "PyQt6", "PyQt5", "shiboken6", "qtpy", "pyqtgraph", "napari")
+ME = Actor.person("A. Curator")
+_STATES = np.tile(np.array([0, 0, 0, 1, 1, 1, 0, 0]), (4, 1))
+OWNER = sets.OWNER
+MODEL = "m"
+
+
+def _edit(path: Path, group: str, **columns: list) -> None:
+    with h5py.File(path, "r+") as f:
+        table = f[group][TABLE][()]
+        for name, values in columns.items():
+            for i, value in enumerate(values):
+                table[name][i] = value
+        f[group][TABLE][()] = table
+
+
+def _store(folder: Path, name: str, *, distinct: bool = True) -> tuple[Project, list[str]]:
+    """Four undecided molecules of one movie. ``distinct`` gives them ids of their own."""
+    folder.mkdir(parents=True, exist_ok=True)
+    project, keys = build_store_with_model(
+        folder, _STATES, MEANS[:2], name=f"{name}.tether", model_name=MODEL
+    )
+    if distinct:
+        movie, sha = f"mov-{name}", hashlib.sha256(name.encode()).hexdigest()
+        keys = [f"{name}-{k}" for k in keys]
+        _edit(project.path, "movies", movie_id=[movie], sha256=[sha])
+        _edit(project.path, "molecules", movie_id=[movie] * 4, molecule_key=keys)
+        with h5py.File(project.path, "r+") as f:
+            f["idealization"][MODEL]["molecule_key"][...] = keys
+    return project, keys
+
+
+@pytest.fixture
+def owner(tmp_path: Path):
+    project, keys = _store(tmp_path / "day1", "one")
+    project.acquire_lock()
+    yield project, keys
+    project.release_lock()
+
+
+def _definition(keys: list[str], **changes: object) -> sets.AnalysisSetDefinition:
+    base = sets.AnalysisSetDefinition("WT", AnalysisMode.APPARENT, {OWNER: tuple(keys)})
+    return replace(base, **changes)
+
+
+def _frozen(project: Project, definition: sets.AnalysisSetDefinition) -> sets.AnalysisSetVersion:
+    saved = sets.save_analysis_set(project, definition, ME)
+    return sets.freeze_analysis_set(project, saved.set_id, ME)
+
+
+def _tables(path: Path) -> dict[str, bytes]:
+    """Every dataset of the project outside ``/settings``."""
+    out: dict[str, bytes] = {}
+
+    def visit(name: str, item: object) -> None:
+        if isinstance(item, h5py.Dataset) and not name.startswith("settings"):
+            out[name] = repr(item[()].tolist()).encode()
+
+    with h5py.File(path, "r") as f:
+        f.visititems(visit)
+    return out
+
+
+# --- the definition and its revisions -----------------------------------------------------------
+
+
+def test_a_set_stores_its_name_members_groups_filter_scope_and_mode(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    with h5py.File(project.path, "r") as f:
+        condition = f["molecules"][TABLE]["condition_id"][0].decode()
+    definition = sets.AnalysisSetDefinition(
+        "WT 35 pM",
+        AnalysisMode.APPARENT,
+        {OWNER: tuple(keys), ref: tuple(theirs)},
+        molecule_filter=sets.MoleculeFilter.ACCEPTED,
+        scope=sets.SetScope.PER_MOVIE,
+        kinetic=False,
+        groups={"WT": ((OWNER, condition), (ref, condition))},
+        biological_replicates={ref: {"mov-two": "prep 2"}},
+    )
+    saved = sets.save_analysis_set(project, definition, ME)
+
+    assert saved.revision == 1
+    assert saved.saved_by == ME
+    assert sets.read_analysis_sets(project.path) == {saved.set_id: saved}
+    assert sets.read_analysis_set(project.path, saved.set_id).definition == definition
+    with h5py.File(project.path, "r") as f:
+        assert int(f.attrs["schema_version"]) == SCHEMA_VERSION
+    with h5py.File(other.path, "r") as f:
+        assert not [name for name in f["settings"] if name.startswith("analysis_set")]
+
+
+def test_removing_a_member_deletes_no_project_data(owner) -> None:
+    project, keys = owner
+    saved = sets.save_analysis_set(project, _definition(keys), ME)
+    first = sets.freeze_analysis_set(project, saved.set_id, ME)
+    before = _tables(project.path)
+
+    fewer = sets.save_analysis_set(project, _definition(keys[1:]), ME, set_id=saved.set_id)
+    second = sets.freeze_analysis_set(project, saved.set_id, ME)
+
+    assert fewer.revision == 2
+    assert [m.molecule_key for m in second.molecules] == keys[1:]
+    assert _tables(project.path) == before
+    assert sets.read_analysis_set_version(project.path, saved.set_id, 1) == first
+
+
+def test_a_definition_that_says_two_things_is_refused(owner) -> None:
+    project, keys = owner
+    with pytest.raises(ValueError, match="needs a name"):
+        _definition(keys, name=" ")
+    with pytest.raises(ValueError, match="'c' of 'owner' is in 2 groups"):
+        _definition(keys, groups={"A": ((OWNER, "c"),), "B": ((OWNER, "c"),)})
+    with pytest.raises(ValueError, match="biological replicate needs a label"):
+        _definition(keys, biological_replicates={OWNER: {"mov-one": ""}})
+    with pytest.raises(TypeError, match="list of molecule keys"):
+        _definition(keys, members={OWNER: keys[0]})
+    with pytest.raises(KeyError, match="no linked project prj-x"):
+        sets.save_analysis_set(project, _definition(keys, members={"prj-x": ("k",)}), ME)
+    sets.save_analysis_set(project, _definition(keys), ME)
+    with pytest.raises(ValueError, match="with the name 'WT'"):
+        sets.save_analysis_set(project, _definition(keys[1:]), ME)
+
+
+def test_a_write_needs_the_lock_of_the_owner(tmp_path) -> None:
+    project, keys = _store(tmp_path, "one")
+    with pytest.raises(lock.LockedError):
+        sets.save_analysis_set(project, _definition(keys), ME)
+    assert sets.read_analysis_sets(project.path) == {}
+
+
+# --- the freeze ---------------------------------------------------------------------------------
+
+
+def test_a_version_holds_the_traces_windows_and_replicates_and_never_changes(owner) -> None:
+    project, keys = owner
+    set_frame_time(project.path, "mov-one", 0.1)
+    _edit(project.path, "molecules", analysis_window=[(1, 7), (0, 0)])
+    version = _frozen(project, _definition(keys))
+
+    with h5py.File(project.path, "r") as f:
+        ids = [i.decode() for i in f["molecules"][TABLE]["molecule_id"]]
+    assert [m.molecule_id for m in version.molecules] == ids
+    assert [m.window for m in version.molecules] == [(1, 7), (0, 8), (0, 8), (0, 8)]
+    (movie,) = version.movies
+    assert movie.frame_time == 0.1
+    assert movie.technical_replicate == hashlib.sha256(b"one").hexdigest()
+    assert movie.biological_replicate is None
+    assert version.projects[OWNER]["correction_version"] is None
+
+    _edit(project.path, "molecules", analysis_window=[(2, 6)])
+    reject(project.path, keys[3])
+    assert sets.read_analysis_set_version(project.path, version.set_id, 1) == version
+    assert version.changes() == (
+        "this project: 1 molecule(s) left the set",
+        "this project: the window of 1 molecule(s) changed",
+    )
+
+
+def test_an_unchanged_set_is_not_frozen_again(owner) -> None:
+    project, keys = owner
+    version = _frozen(project, _definition(keys))
+    sets.save_analysis_set(project, _definition(keys, name="new name"), ME, set_id=version.set_id)
+    assert sets.freeze_analysis_set(project, version.set_id, ME) == version
+
+
+def test_a_version_that_was_changed_by_hand_is_refused(owner) -> None:
+    project, keys = owner
+    version = _frozen(project, _definition(keys))
+    with h5py.File(project.path, "r+") as f:
+        ds = f["settings"]["analysis_set_versions"]
+        row = ds[0]
+        row["document"] = row["document"].replace(b'"pooled"', b'"per_movie"')
+        ds[0] = row
+    with pytest.raises(ValueError, match="does not match its SHA-256"):
+        sets.read_analysis_set_versions(project.path, version.set_id)
+
+
+def test_the_filters_read_the_labels_and_the_finished_curation_at_the_freeze(owner) -> None:
+    project, keys = owner
+    accept(project.path, keys[0])
+    reject(project.path, keys[1])
+    default = _frozen(project, _definition(keys))
+    assert [m.molecule_key for m in default.molecules] == [keys[0], *keys[2:]]
+    assert default.projects[OWNER]["n_rejected"] == 1
+
+    cf.finish_curation(project, "mov-one", cf.Undecided.LEAVE_OUT, ME)
+    finished = sets.freeze_analysis_set(project, default.set_id, ME)
+    assert finished.version == 2
+    assert [m.molecule_key for m in finished.molecules] == keys[:1]
+    assert finished.projects[OWNER]["n_undecided"] == 2
+
+    cf.reopen_curation(project, "mov-one", ME)
+    accepted = _definition(keys, name="A", molecule_filter=sets.MoleculeFilter.ACCEPTED)
+    assert [m.molecule_key for m in _frozen(project, accepted).molecules] == keys[:1]
+
+
+def test_a_corrected_set_needs_analysis_ready_and_names_the_members(tmp_path) -> None:
+    from tether.project.review_snapshots import finish_review
+
+    project = corrected_review_project(tmp_path)
+    try:
+        with h5py.File(project.path, "r") as f:
+            keys = [k.decode() for k in f["molecules"][TABLE]["molecule_key"]]
+        other, theirs = _store(tmp_path / "day2", "two")
+        ref = sets.link_project(project, other.path)
+        corrected = _definition(keys, mode=AnalysisMode.CORRECTED)
+        saved = sets.save_analysis_set(project, corrected, ME)
+        with pytest.raises(sets.AnalysisSetRefused, match="this project is in CORRECTED_REVIEW"):
+            sets.freeze_analysis_set(project, saved.set_id, ME)
+        apparent = replace(corrected, mode=AnalysisMode.APPARENT)
+        assert sets.check_analysis_set(project.path, apparent).problems == ()
+
+        snapshot = finish_review(project, ME)
+        version = sets.freeze_analysis_set(project, saved.set_id, ME)
+        record = version.projects[OWNER]
+        assert record["correction_version"] == 1
+        assert record["review_snapshot_sha256"] == snapshot.snapshot_sha256
+        assert version.molecule_keys_in(project) == tuple(keys)
+
+        both = replace(corrected, members={OWNER: tuple(keys), ref: tuple(theirs)})
+        (problem,) = sets.check_analysis_set(project.path, both).problems
+        assert problem == (
+            "two.tether is in APPARENT_REVIEW, and a corrected set needs ANALYSIS_READY"
+        )
+    finally:
+        project.release_lock()
+
+
+def test_apparent_and_corrected_data_in_one_set_are_refused(tmp_path, monkeypatch) -> None:
+    from tether.project import correction_versions
+    from tether.project.review_snapshots import finish_review
+
+    project = corrected_review_project(tmp_path)
+    try:
+        finish_review(project, ME)
+        with h5py.File(project.path, "r") as f:
+            table = f["molecules"][TABLE][()]
+        # As a molecule added after the approval reads: it has no factors of its own.
+        _edit(project.path, "molecules", correction_method=["apparent-E (corrections unavailable)"])
+        monkeypatch.setattr(correction_versions, "applied_correction_version", lambda _path: 1)
+        keys = [k.decode() for k in table["molecule_key"]]
+        corrected = _definition(keys, mode=AnalysisMode.CORRECTED)
+        (problem,) = sets.check_analysis_set(project.path, corrected).problems
+        assert problem.startswith("1 molecule(s) of this project have only apparent E, and one set")
+        assert table["molecule_id"][0].decode() in problem
+        fewer = replace(corrected, members={OWNER: tuple(keys[1:])})
+        assert sets.check_analysis_set(project.path, fewer).problems == ()
+    finally:
+        project.release_lock()
+
+
+def test_a_kinetic_set_needs_one_frame_time(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    set_frame_time(project.path, "mov-one", 0.1)
+    ref = sets.link_project(project, other.path)
+    mixed = _definition(keys, members={OWNER: tuple(keys), ref: tuple(theirs)})
+    saved = sets.save_analysis_set(project, mixed, ME)
+    with pytest.raises(sets.AnalysisSetRefused, match=r"0\.1 s: this project mov-one; unknown: tw"):
+        sets.freeze_analysis_set(project, saved.set_id, ME)
+    assert sets.read_analysis_set_versions(project.path, saved.set_id) == []
+    assert sets.check_analysis_set(project.path, replace(mixed, kinetic=False)).problems == ()
+
+
+def test_a_molecule_that_is_in_the_set_two_times_is_reported(tmp_path) -> None:
+    project, keys = _store(tmp_path / "day1", "one", distinct=False)
+    other, same = _store(tmp_path / "copy", "two", distinct=False)
+    assert same == keys  # the same movie, extracted into two projects
+    project.acquire_lock()
+    ref = sets.link_project(project, other.path)
+    definition = _definition(keys, members={OWNER: tuple(keys), ref: (keys[2],)})
+    check = sets.check_analysis_set(project.path, definition)
+    version = _frozen(project, definition)
+    project.release_lock()
+    assert check.problems == ()
+    assert list(check.duplicates) == [keys[2]] == list(version.duplicates)
+    assert [place[0] for place in version.duplicates[keys[2]]] == [OWNER, ref]
+    # One movie is one technical replicate, whichever project it is in.
+    assert len({m.technical_replicate for m in version.movies}) == 1
+
+
+def test_a_member_that_is_gone_and_an_empty_set_are_refused(owner) -> None:
+    project, keys = owner
+    check = sets.check_analysis_set(project.path, _definition([*keys, "gone"]))
+    assert check.problems == ("this project does not hold 1 member(s) of the set",)
+    accepted = _definition(keys, molecule_filter=sets.MoleculeFilter.ACCEPTED)
+    check = sets.check_analysis_set(project.path, accepted)
+    assert check.problems == ("no molecule passes the molecule filter",)
+
+
+# --- a new version and the stale marks ----------------------------------------------------------
+
+
+def _record_made_from(project: Project, node: str, name: str, version) -> None:
+    inputs = {("analysis_set_version", version.instance): version.identity}
+    jobs.record_inputs(project, node, name, inputs)
+
+
+def test_a_new_version_marks_the_records_of_the_old_one(owner) -> None:
+    project, keys = owner
+    first = _frozen(project, _definition(keys))
+    for node in ("fit", "result_snapshot"):
+        _record_made_from(project, node, f"{node}-1", first)
+    sets.save_analysis_set(project, _definition(keys[:3]), ME, set_id=first.set_id)
+    assert jobs.read_stale_marks(project.path) == []
+
+    second = sets.freeze_analysis_set(project, first.set_id, ME)
+
+    marks = jobs.read_stale_marks(project.path)
+    assert {(m.node, m.instance, m.edge) for m in marks} == {
+        ("fit", "fit-1", 23),
+        ("result_snapshot", "result_snapshot-1", 24),
+    }
+    assert len(sets.read_analysis_set_versions(project.path, first.set_id)[0].molecules) == 4
+    assert {s.stage for s in rd.read_project_readiness(project.path).stale} == {"fits", "results"}
+
+    for node in ("fit", "result_snapshot"):
+        _record_made_from(project, node, f"{node}-2", second)
+    assert rd.read_project_readiness(project.path).stale == ()
+
+
+def test_a_new_trace_generation_marks_the_version_until_the_next_one(owner) -> None:
+    project, keys = owner
+    first = _frozen(project, _definition(keys))
+    marks = jobs.set_stale_marks(project, "trace_generation", "mov-one", "gen-new")
+    assert [(m.node, m.instance, m.edge) for m in marks] == [
+        ("analysis_set_version", first.instance, 9)
+    ]
+    assert [s.stage for s in rd.read_project_readiness(project.path).stale] == ["analysis_sets"]
+    sets.save_analysis_set(project, _definition(keys[1:]), ME, set_id=first.set_id)
+    sets.freeze_analysis_set(project, first.set_id, ME)
+    assert rd.read_project_readiness(project.path).stale == ()
+
+
+# --- a version as the selection of the population functions -------------------------------------
+
+
+def test_the_population_functions_take_a_version(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    outside, _ = _store(tmp_path / "day3", "three")
+    ref = sets.link_project(project, other.path)
+    version = _frozen(
+        project, _definition(keys, members={OWNER: tuple(keys[:3]), ref: tuple(theirs[:2])})
+    )
+    assert isinstance(version, MoleculeSelection)
+    for where, chosen in ((project, keys[:3]), (other, theirs[:2])):
+        by_version = histogram(where, molecule_keys=version)
+        by_keys = histogram(where, molecule_keys=chosen)
+        assert by_version.n_molecules == len(chosen)
+        np.testing.assert_array_equal(by_version.counts, by_keys.counts)
+    assert version.molecule_keys_in(outside) == ()
+    dwells = population_dwell_times(project, MODEL, molecule_keys=version)
+    assert dwells[1].n_molecules == 3
+
+
+def test_a_version_is_refused_as_a_selection_once_the_data_changed(owner) -> None:
+    project, keys = owner
+    version = _frozen(project, _definition(keys))
+    _edit(project.path, "molecules", analysis_window=[(2, 6)])
+    with pytest.raises(sets.AnalysisSetOutdated, match="the window of 1 molecule"):
+        histogram(project, molecule_keys=version)
+    assert sets.freeze_analysis_set(project, version.set_id, ME).molecule_keys_in(project)
+
+
+def test_the_series_never_pool_projects_the_user_did_not_group(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    apart = _definition(keys, members={OWNER: tuple(keys), ref: tuple(theirs)})
+    version = _frozen(project, apart)
+    assert [len(s.molecules) for s in version.series()] == [4, 4]
+
+    condition = version.molecules[0].condition_id
+    grouped = replace(apart, name="G", groups={"WT": ((OWNER, condition), (ref, condition))})
+    (series,) = _frozen(project, grouped).series()
+    assert (series.label, len(series.molecules)) == ("WT", 8)
+    assert series.molecule_keys_in(other) == tuple(theirs)
+
+    per_movie = replace(grouped, name="M", scope=sets.SetScope.PER_MOVIE)
+    labels = [s.label for s in _frozen(project, per_movie).series()]
+    assert labels == [f"WT / {OWNER} / mov-one", f"WT / {ref} / mov-two"]
+
+
+# --- links --------------------------------------------------------------------------------------
+
+
+def test_a_moved_project_is_linked_again_by_its_checksum(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    assert sets.link_project(project, other.path) == ref
+    assert sets.link_project(project, project.path) == OWNER
+    version = _frozen(project, _definition(keys, members={ref: tuple(theirs)}))
+    accept(other.path, theirs[0])  # a label is not the identity of the project
+
+    moved = tmp_path / "archive" / "renamed.tether"
+    moved.parent.mkdir()
+    shutil.move(other.path, moved)
+    assert version.changes() == ("two.tether is not at its stored path; link the project again",)
+    with pytest.raises(sets.ProjectMismatch, match="link the project again"):
+        version.molecule_keys_in(Project.open(moved))
+    stranger, _ = _store(tmp_path / "day3", "three")
+    with pytest.raises(sets.ProjectMismatch, match="another checksum"):
+        sets.relink_project(project, ref, stranger.path)
+
+    (tmp_path / "notes.tether").write_text("text")
+    with pytest.raises(ValueError, match="cannot be read as a Tether project"):
+        sets.link_project(project, tmp_path / "notes.tether")
+    with pytest.raises(ValueError, match="is not at its stored path"):
+        sets.link_project(project, tmp_path / "nowhere.tether")
+
+    link = sets.relink_project(project, ref, moved)
+    assert os.path.samefile(link.path, moved)
+    assert version.changes() == ()
+    assert version.molecule_keys_in(Project.open(moved)) == tuple(theirs)
+    assert sets.read_analysis_set_version(project.path, version.set_id, 1) == version
+
+    shutil.copy(stranger.path, moved)  # another project now has the path
+    (problem,) = version.changes()
+    assert "is not the project that was linked" in problem
+
+
+def test_a_copy_for_sharing_keeps_no_folder_of_a_linked_project(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "private name", "two")
+    ref = sets.link_project(project, other.path)
+    _frozen(project, _definition(keys, members={OWNER: tuple(keys), ref: tuple(theirs)}))
+    out = tmp_path / "share.tether"
+    export_subset_tether(project, out, molecule_keys=keys, curator_alias="curator")
+    data = out.read_bytes()
+    assert b"private name" not in data
+    assert ME.name.encode() not in data
+
+
+def test_the_stored_documents_are_json_with_their_checksum(owner) -> None:
+    project, keys = owner
+    version = _frozen(project, _definition(keys))
+    with h5py.File(project.path, "r") as f:
+        row = f["settings"]["analysis_set_versions"][0]
+    assert hashlib.sha256(row["document"]).hexdigest() == version.sha256
+    assert set(json.loads(row["document"])) == {"definition", "projects", "movies", "molecules"}
+
+
+def test_the_module_imports_no_qt() -> None:
+    names = {
+        name.split(".")[0]
+        for node in ast.walk(ast.parse(SOURCE.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for name in (
+            [node.module or ""]
+            if isinstance(node, ast.ImportFrom)
+            else [a.name for a in node.names]
+        )
+    }
+    assert not names & set(_QT)
