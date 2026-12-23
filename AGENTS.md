@@ -195,12 +195,13 @@ validity turns on it being the right test — must satisfy both.
   **docs/test-only** (every file Markdown, under `docs/` or under `tests/`) takes **no metered
   provider**, and a fresh posted Codex review of the final head reporting nothing actionable is the
   gate; **code** (any other file, or `AGENTS.md` anywhere, `CLAUDE.md` or `docs/PRD.md`) goes
-  ready-for-review and takes **one standard Greptile review** while `greptile_usage.py
-  --fail-over-share` exits 0 (a cloud session adds `--repo bioedca/tether`). Greptile has no queue; a clean one's summary comment, whose `Last
-  reviewed commit` is the 40-hex head it read, is the gate. Any other exit (limit used, count
-  unread) sends a code PR to **CodeRabbit** through the `cr_next_free.py` queue until credits are
-  added. Codex may read again behind either, and is not optional: skipping it is the same spend as
-  opening ready. Record each leg in the PR, including the closing read.
+  ready-for-review and takes **its Greptile gate review at the tier `greptile_usage.py --tier
+  <PR>` prints** — `lite`, `base` or `plus` (ADR-0175) — asked with the comment it prints; exit 2 is
+  unread, so run it again. A clean one's summary comment, whose `Last reviewed commit` is the 40-hex
+  head it read, is the gate. Only a Greptile that refuses `lite` too sends a code PR to
+  **CodeRabbit** through the `cr_next_free.py` queue. Codex may read again behind either, and is
+  not optional: skipping it is the same spend as opening ready. Record each leg in the PR,
+  including the closing read.
 - **Review evidence survives a non-material push, so answering findings does not restart the
   gate.** **The non-material list is a set of exceptions and it wins**, so a change touching a
   material path is still non-material when the change itself is one of them: merging `main` in
@@ -213,10 +214,10 @@ validity turns on it being the right test — must satisfy both.
   `.github/pull_request_template.md`, `.greptile/**`, and `AGENTS.override.md` and `.codex/` anywhere — are material, and a material push re-arms
   the review. The rule-stating files are on that list for a specific reason: a push that changes
   what the gate requires must not keep evidence gathered under the old requirement.
-- **Metered credits are the maintainer's money.** Greptile is one seat of 50 credits a cycle from the
-  17th, shared with `Yeliztli` and `tbox-finder`; Tether has priority on all of it (ADR-0163), and
-  a lower count on Greptile's usage page governs. A standard review costs one credit, TREX three,
-  so never ask TREX. **A quota refusal from any provider means the provider did not review, and never
+- **Metered credits are the maintainer's money.** A Greptile `lite` review is free and uncapped:
+  ask it freely, on a draft too. `base` and `plus` draw on the budget he sets (ADR-0175), and a
+  lower count on Greptile's usage page governs. **No agent asks `apex` or TREX; only he does.**
+  **A quota refusal from any provider means the provider did not review, and never
   counts as a pass.** Copilot is advisory and satisfies nothing.
 - **CodeRabbit, the fallback, is asked once**, on its queue's `ASK`, with the **full-review**
   command (the bare incremental one applies only where automatic reviews are *paused*; they are
@@ -298,8 +299,8 @@ validity turns on it being the right test — must satisfy both.
   They accept bug fixes and safety fixes only; a capability change needs a maintainer-opened issue
   and may not originate in a review finding.
 - **One completed review per METERED provider, then stop** (ADR-0069). The cap bounds how many times a
-  provider whose reads cost money or quota is made to *read the diff*, so **Codex is
-  uncapped** — it is unmetered, and throttling it bought nothing but slower convergence. It has
+  provider whose reads cost money or quota is made to *read the diff*, so **Codex and Greptile's
+  `lite` are uncapped**, being unmetered; a paid Greptile tier is asked once (ADR-0175). Codex has
   refused for quota before and may again; that is a wait, not a cap.
   Otherwise **a request that produced no review is not that one** — a
   throttle, a quota refusal or a failed run reviewed nothing, which is the same rule — a refusal

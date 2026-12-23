@@ -1906,14 +1906,16 @@ has not — until it surfaces
 nothing blocking; it is the free provider, and throttling it bought nothing but slower convergence. Then the metered
 gate, by the changed files (ADR-0142): a **docs-only or test-only** pull request takes no metered provider, and a fresh
 posted Codex review of the final head that reports nothing actionable is its gate; a **code** pull request — and any
-that changes `AGENTS.md`, `CLAUDE.md` or this document — goes ready-for-review and takes **one standard Greptile review
-with no actionable comments, which is the metered gate before merge — and when that one-review cap is spent, a fresh
+that changes `AGENTS.md`, `CLAUDE.md` or this document — goes ready-for-review and takes **one Greptile gate review, at the tier its changed files call for and the
+maintainer's budget covers (ADR-0175),
+with no actionable comments, which is the gate before merge — and when that review left findings, a fresh
 posted Codex review of the final head closes the gate in its place, so a reviewed PR finishes on an unmetered read
-rather than on a maintainer (ADR-0065, as ADR-0069 and ADR-0142 amend it)**. Greptile has no queue. Tether has priority on the
-whole seat of 50 credits a cycle, plus what is left of a one-time grant of 50 (ADR-0163, replacing ADR-0142's share
-of 45); when it is used, or cannot be read, a code
-pull request takes one CodeRabbit full review through the CodeRabbit queue instead, paced at one review an hour, until
-credits are added. Nothing stands in for a refused CodeRabbit, and Codex **shall not** stand in (ADR-0069). **`AGENTS.md` §Review is the operative statement of the conditions
+rather than on a maintainer (ADR-0065, as ADR-0069 and ADR-0142 amend it)**. Greptile has no queue. Its `lite` tier is free on the seat's plan, so a
+pull request **may** take `lite` reviews before its gate review, and `greptile_usage.py --tier` prints `base` or `plus`
+for the gate review only where the changed files call for it and the budget the maintainer sets covers it; with no
+budget left the gate review is `lite` (ADR-0175, replacing the seat of 50 credits a cycle and the grant of ADR-0142
+and ADR-0163). Only when Greptile refuses a `lite` review too does a code
+pull request take one CodeRabbit full review through the CodeRabbit queue instead, paced at one review an hour. Nothing stands in for a refused CodeRabbit, and Codex **shall not** stand in (ADR-0069). **`AGENTS.md` §Review is the operative statement of the conditions
 that close is subject to, and this document deliberately restates none of them** — `CONTRIBUTING.md`
 points to §Review rather than restating it (#615, recorded in ADR-0064), and the pull-request
 template carries a working copy as evidence fields that defers to §Review where they differ. Four drafts of this
@@ -1927,12 +1929,12 @@ uncapped**, being unmetered. The cap bounds how many times a provider whose read
 diff**, so a request that produced
 nothing — a throttle, a quota refusal, a failed run — is not that one; counting those would make the gate
 unsatisfiable exactly when the provider is rate-limiting. It licenses neither a second review nor hammering: the retry
-interval a refusal names **shall** be honoured. A Greptile review is not always one credit — a standard review costs one and a TREX review three, so a TREX review is not asked (ADR-0142). Measured on the reaper change, two providers' findings barely intersected, so on load-bearing work
+interval a refusal names **shall** be honoured. A Greptile review is billed by its tier — `lite` is free, `base` costs one credit, `plus` three and `apex` ten, and a TREX run three more — so an agent **shall not** ask for `apex` or a TREX run, which only the maintainer does (ADR-0175). Measured on the reaper change, two providers' findings barely intersected, so on load-bearing work
 no single one was sufficient — the lane keeps that property while spending the metered ones deliberately.
-**Metered providers share one seat.** Greptile is 50 credits per seat per month across every repository this account
-works in, billed per **completed review** — one credit for a standard review, **three for a TREX** one; Copilot is budgeted the same way and is **advisory only** — it never satisfies a
+**Metered credits are prepaid.** Greptile's paid tiers draw on credits the maintainer buys for every repository this account
+works in, inside the budget he sets for this one (ADR-0175); Copilot is budgeted by the seat and is **advisory only** — it never satisfies a
 leg, and a quota refusal from it means the provider **did not review**, never a pass. Exhaustion and incapacity differ: Greptile out of
-credits sends a code PR to the CodeRabbit fallback, CodeRabbit unavailable on that fallback **freezes the PR** — though a fair-use refusal that names a retry time
+credits takes its gate review at `lite`, a Greptile that refuses `lite` too sends a code PR to the CodeRabbit fallback, and CodeRabbit unavailable on that fallback **freezes the PR** — though a fair-use refusal that names a retry time
 is a **wait**, not unavailability — the interval it names being a floor rather than a guarantee — and the retry is a fresh provider request that consumes no completed-review slot, since a request that produced no review is not a completed one.
 Author-side review and a green or status-only
 result do not satisfy the gate; *author-side* names whose judgement it is rather than which machine ran it, and what
@@ -1943,8 +1945,8 @@ open-for-review, draft-ready, or an `@codex review` comment — so a provider th
 bot posts an artifact naming the head it read, which every leg requires — §Review gives the two shapes; the CLI runs locally, posts nothing and therefore
 satisfies no leg — it is an author-side tool, useful before a provider is asked and recorded as none. The
 one exception is a branch cut **before** that config landed: it is read from the PR's source branch, so such a branch
-still auto-fires Greptile on open. The credit is spent regardless, so the review is answered and recorded as the PR's
-one Greptile review, never discarded as unsolicited.
+still auto-fires Greptile on open. That review ran regardless, so it is answered and recorded as a `lite` review of the
+PR, never discarded as unsolicited.
 
 Review evidence **survives a non-material push**, so responding to findings does not restart the gate: merging or
 rebasing `main` in without conflict resolution, formatting, comment/docstring edits and ADR renumbering are
@@ -1982,7 +1984,7 @@ non-blocking findings in the same PR is a scope breach, and a deferral must neve
 exist. When a **selected** provider reports that a change has nothing to review for that PR at the head it read —
 including Codex's 👍 reaction, its documented form of "no suggestions" — that statement satisfies its leg, quoted and
 never substituted by the author or any other commenter. **Exhaustion is not incapacity**: a provider with no budget
-left has not reviewed. Greptile out of credits sends a code PR to the CodeRabbit fallback; **CodeRabbit unavailable there
+left has not reviewed. Greptile out of credits reviews at `lite`, and one that refuses `lite` too sends a code PR to the CodeRabbit fallback; **CodeRabbit unavailable there
 freezes the PR**, because it is then the metered gate and an unavailable provider is not a spent cap — it reviewed
 nothing, so nothing opens the unmetered close. **Throttled is not unavailable**: CodeRabbit's fair-use
 limit is adaptive, and a refusal that names when the next included review is due is a wait — wait it and ask again,
