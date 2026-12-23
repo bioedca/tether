@@ -436,16 +436,18 @@ def test_tab_goes_along_the_section_bar(section_shell, qtbot) -> None:
 def test_a_focused_section_button_opens_its_section_and_does_not_curate(
     section_shell, qtbot, key
 ) -> None:
-    from pyqtgraph.Qt import QtCore
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
 
     shell = section_shell(movie=False)
     shell.set_section("curate")
-    shell.show()
-    qtbot.waitExposed(shell.window)
+    _activate(shell, qtbot)
     shell.molecule_list.setCurrentRow(0)
     history = len(shell.controller.history)
     button = shell.section_bar.widgetForAction(shell.section_actions["analyze"])
     button.setFocus()
+    assert QtWidgets.QApplication.focusWidget() is button
     qtbot.keyClick(button, getattr(QtCore.Qt.Key, key))
     assert shell.section == "analyze"
     assert len(shell.controller.history) == history
@@ -646,7 +648,7 @@ def test_every_dialog_of_the_gui_is_walked() -> None:
 
 @pytest.mark.gui
 @needs_qt
-def test_the_ratchet_of_the_dialogs(section_shell, qtbot) -> None:
+def test_the_ratchet_of_the_dialogs(section_shell) -> None:
     from pyqtgraph.Qt import QtWidgets
 
     from tether.gui.tasks import TaskRunner
@@ -661,7 +663,6 @@ def test_the_ratchet_of_the_dialogs(section_shell, qtbot) -> None:
         dialog = made if isinstance(made, QtWidgets.QDialog) else made.dialog
         # Shown, the dialog gets its ? button too (#1938).
         dialog.show()
-        qtbot.waitExposed(dialog)
         place = f"dialog {name}"
         found += _walk(dialog, lambda _widget, place=place: place)
         dialog.close()
