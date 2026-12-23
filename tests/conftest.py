@@ -204,6 +204,24 @@ def _hide_modal_windows_left_open() -> None:
         window.hide()
 
 
+def _take_the_focus_from_a_hidden_window() -> None:
+    """Leave the keyboard focus on no widget of a hidden window when a test ends.
+
+    A test can ask Qt to activate a window and close it before Qt has handled the request. The
+    ``offscreen`` platform then activates the hidden window and gives the focus to one of its
+    fields, which a desktop does not do. The next test starts in that state: with the focus in
+    a text field, the key filter of a shell takes each key for text. So a key test failed where
+    the test before it in the same process had closed the Preferences window.
+
+    A window that is still shown keeps the focus: a fixture that outlives the test may hold it.
+    """
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    app = widgets.QApplication.instance() if widgets is not None else None
+    focus = app.focusWidget() if app is not None else None
+    if focus is not None and not focus.window().isVisible():
+        focus.clearFocus()
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     """Let the garbage collector read the heap of earlier tests only between tests (#2118).
@@ -225,7 +243,8 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     Nothing is kept for good: what an earlier test left is freed by the next of these passes
     after it becomes garbage, where the collector alone freed it at a moment of its choosing.
 
-    A modal window that the test left open is hidden first (``_hide_modal_windows_left_open``).
+    A modal window that the test left open is hidden first (``_hide_modal_windows_left_open``),
+    and a hidden window does not keep the focus (``_take_the_focus_from_a_hidden_window``).
 
     The first test of a process has such a pass before it. A pytest-xdist worker of a later
     shift (``pytest_xdist_make_scheduler`` below) did nothing since it collected the tests, so
@@ -236,6 +255,7 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     gc.freeze()
     yield
     _hide_modal_windows_left_open()
+    _take_the_focus_from_a_hidden_window()
     gc.unfreeze()
     if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
         _read_the_whole_heap()
