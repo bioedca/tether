@@ -243,8 +243,9 @@ def frozen_refusal(
     if stored_confirmation(evidence, condition_id, alpha, source, reference) is not None:
         return None
     return (
-        "the bleedthrough factors are frozen in CALIBRATION_APPROVED; apply the correction "
-        "version first, and a change then makes the calibration stale"
+        "the bleedthrough factors are frozen in CALIBRATION_APPROVED; apply the approved version "
+        "first (Apply version, or tether correct apply), and a change then makes the "
+        "calibration stale"
     )
 
 

@@ -338,6 +338,7 @@ def test_a_frozen_factor_refuses_a_change_and_not_its_own_values(
     ):
         refusal = ce.frozen_refusal(evidence, *change)
         assert refusal is not None and "frozen in CALIBRATION_APPROVED" in refusal
+        assert "Apply version, or tether correct apply" in refusal  # the button and the form
     assert ce.stored_confirmation(evidence, B, "0.1", factor.source, factor.reference) is None
 
 
