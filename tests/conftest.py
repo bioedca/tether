@@ -49,6 +49,13 @@ from pathlib import Path
 
 import pytest
 
+# The plugin that runs one command as several pytest processes where a job asks (ADR-0176). It
+# is `tests/_pytest_processes.py`, which imports only the standard library and pytest. A test
+# that runs pytest on a copy of this file alone has no such module beside the copy, and that
+# copy loads no plugin. `tests/test_pytest_processes.py` holds this repository to loading it.
+_PROCESSES_PLUGIN = Path(__file__).with_name("_pytest_processes.py")
+pytest_plugins = ("_pytest_processes",) if _PROCESSES_PLUGIN.is_file() else ()
+
 _RUNNER = Path(__file__).resolve().parents[1] / "scripts" / "workstation" / "run_private_checks.py"
 _OTHER_TIERS = ("large", "sidecar", "deep", "bioformats")
 
@@ -289,7 +296,7 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
             modules: dict = {}
             for nodeid in self.collection:
                 modules.setdefault(nodeid.split("::")[0], len(modules))
-            count = min(int(asked), len(workers), len(modules))
+            count = min(int(asked), len(workers))
             for shift in range(count):
                 crew = {
                     worker
@@ -301,7 +308,13 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
                     for index in self.pending
                     if modules[self.collection[index].split("::")[0]] % count == shift
                 ]
-                self._shifts.append((crew, tests))
+                if tests:
+                    self._shifts.append((crew, tests))
+                    continue
+                # Fewer modules than shifts (#2122): this crew has no tests, so it ends now and
+                # the crews that have tests are no larger than those of a full session.
+                for worker in crew:
+                    worker.shutdown()
             del self.pending[:]
             self._begin_the_next_shift()
 
