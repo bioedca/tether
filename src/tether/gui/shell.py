@@ -32,7 +32,9 @@ The window hosts its **sections** (#341, ADR-0116): the central widget is a
 ``QStackedWidget`` with one page per section of the
 [`SectionRegistry`][tether.gui.sections.SectionRegistry] — Prepare, Curate and
 correct, Analyze (Deposit is registered but hidden until #956) — and each dock belongs to
-one section and shows only while that section is current.
+one section and shows only while that section is current. The update notice of
+``tether-gui`` puts its bar above that widget, in a central widget that holds both
+([`tether.gui.update_notice`][], #1930).
 [`TetherShell.set_section`][tether.gui.shell.TetherShell.set_section] switches; a
 switch never touches the session lock of ADR-0055.
 
@@ -137,7 +139,7 @@ if TYPE_CHECKING:
     from os import PathLike
     from typing import Protocol
 
-    from pyqtgraph.Qt import QtWidgets
+    from pyqtgraph.Qt import QtCore, QtWidgets
 
     from tether.analysis.overlap import OverlapInfo
     from tether.gui.category_editor import CategoryEdit, CategoryEditor, CategorySource
@@ -265,6 +267,14 @@ _DEFAULT_SECTION = CURATE_SECTION
 #: The version of the window layout the shell stores (#1933). A stored layout of another
 #: version is not restored, so raise it when a change makes an older layout wrong.
 _LAYOUT_VERSION = 1
+
+#: The size of a window with no stored layout (#1930): this share of the available screen
+#: in each direction, and at most this width and height in logical pixels.
+_FIRST_SCREEN_SHARE = 0.8
+_FIRST_SIZE_CAP = (1600, 1000)
+#: The height kept above the start page for the update question of a first start, whose bar
+#: is put there after the window has its size ([`tether.gui.update_notice`][]).
+_QUESTION_ROOM = 80
 
 #: The docks built on first use, after the stored layout was restored (#628). A stored
 #: layout that places a dock the window lacks and that is not one of these names a dock
@@ -1507,14 +1517,14 @@ class TetherShell:
             self._window,
             self.open_help,
             shown=lambda: self._show_hint(self._section),
-            resized=self._place_hint,
+            page=self._section_stack,
+            page_moved=self._place_hint,
         )
         # The default layout, kept before a stored one is restored, for View -> Reset
-        # layout (#628). A window never shown reports Qt's placeholder size and takes its
-        # real one from its size hint on the first show; adjustSize applies that sizing now,
-        # so the size kept is the one a fresh launch shows.
+        # layout (#628). A window never shown reports Qt's placeholder size, and adjustSize
+        # gives it a real one, so the docks have sizes to keep. The size a fresh launch shows
+        # is set at the end, once the section bar and the status bar are filled (#1930).
         self._window.adjustSize()
-        self._default_size = self._window.size()
         self._default_state = self._window.saveState(_LAYOUT_VERSION)
         self._default_docks = set(self._dock_default_area)
 
@@ -1848,6 +1858,11 @@ class TetherShell:
         self._window.statusBar().addPermanentWidget(self._jobs_indicator)
         self._messages.subscribe(lambda message: self._jobs.note_line(message.text))
 
+        # The size of a window with no stored layout (#1930). What the section bar and the
+        # start page need is read once, now, so View -> Reset layout gives the same size later
+        # on the same screen, whatever is open.
+        self._first_need = self._read_first_need()
+        self._window.resize(self._first_size())
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
 
@@ -6276,7 +6291,8 @@ class TetherShell:
         self._window.setWindowState(
             self._window.windowState() & ~(state.WindowMaximized | state.WindowFullScreen)
         )
-        self._window.resize(self._default_size)
+        # For the screen the window is on now, which need not be the one it started on.
+        self._window.resize(self._first_size())
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
         self._fitted_sections = {}
         self._enforce_sections(shown_by_section=every_dock)
@@ -6312,7 +6328,7 @@ class TetherShell:
             + separator * len(widths)
             + self._section_stack.minimumSizeHint().width()
         )
-        room = self._available_width() - (
+        room = self._available_size().width() - (
             self._window.frameGeometry().width() - self._window.width()
         )
         wanted = min(needed, room)
@@ -6373,10 +6389,48 @@ class TetherShell:
                 QtCore.Qt.Orientation.Horizontal,
             )
 
-    def _available_width(self) -> int:
-        """The width of the screen the window is on, less the taskbar and the like."""
+    def _available_size(self) -> QtCore.QSize:
+        """Return the size of the window's screen, less the taskbar and the like."""
+        from pyqtgraph.Qt import QtCore
+
         screen = self._window.screen()
-        return 0 if screen is None else screen.availableGeometry().width()
+        return QtCore.QSize(0, 0) if screen is None else screen.availableGeometry().size()
+
+    def _read_first_need(self) -> QtCore.QSize:
+        """Return the size that shows the section bar and the start page whole (#1930)."""
+        from pyqtgraph.Qt import QtCore
+
+        bars = (self._window.menuBar(), self._section_bar, self._window.statusBar())
+        return QtCore.QSize(
+            self._section_bar.sizeHint().width(),
+            _QUESTION_ROOM
+            + self._start_page.whole_height()
+            + sum(bar.sizeHint().height() for bar in bars),
+        )
+
+    def _first_size(self) -> QtCore.QSize:
+        """Return the size of the window on its screen when no layout is stored (#1930).
+
+        It is ``_FIRST_SCREEN_SHARE`` of the available screen, at most ``_FIRST_SIZE_CAP``.
+        Where that would cut the section bar or the start page, the window is as large as
+        they need, as far as the screen allows.
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        screen = self._available_size()
+        share = QtCore.QSize(
+            int(screen.width() * _FIRST_SCREEN_SHARE), int(screen.height() * _FIRST_SCREEN_SHARE)
+        )
+        title = self._window.style().pixelMetric(
+            QtWidgets.QStyle.PixelMetric.PM_TitleBarHeight, None, self._window
+        )
+        room = screen - QtCore.QSize(0, title)
+        return (
+            share.boundedTo(QtCore.QSize(*_FIRST_SIZE_CAP))
+            .expandedTo(self._first_need)
+            .boundedTo(room)
+            .expandedTo(self._window.minimumSizeHint())
+        )
 
     def _dock_width_need(self, dock: Any) -> int:
         """The width ``dock`` shows its controls in unclipped, and its tab group's names whole."""
@@ -7750,7 +7804,7 @@ class TetherShell:
         if self._hint_card is not None:
             from tether.gui.help_links import place_hint_card
 
-            place_hint_card(self._hint_card, self._window)
+            place_hint_card(self._hint_card, self._window, self._section_stack)
 
     @property
     def first_use_hints(self) -> bool:

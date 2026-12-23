@@ -116,6 +116,7 @@ class StartPage:
         body = QtWidgets.QWidget()
         body.setAutoFillBackground(False)
         scroll.setWidget(body)
+        self._body = body
         column = QtWidgets.QVBoxLayout(body)
         column.setSpacing(12)
 
@@ -302,6 +303,13 @@ class StartPage:
     def widget(self) -> QtWidgets.QWidget:
         """The wrapped page widget."""
         return self._widget
+
+    def whole_height(self) -> int:
+        """Return the height, in logical pixels, that shows every entry unscrolled (#1930)."""
+        outer = self._widget.layout()
+        margins = outer.contentsMargins()
+        around = margins.top() + margins.bottom() + outer.spacing()
+        return outer.itemAt(0).sizeHint().height() + around + self._body.sizeHint().height()
 
     @property
     def tagline(self) -> QtWidgets.QLabel:

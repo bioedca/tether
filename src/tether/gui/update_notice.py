@@ -9,13 +9,19 @@
 ============================  ===============================================================
 State                         What the shell does
 ============================  ===============================================================
-no answer yet (*pending*)     Shows the question in a bar above the window's content, with
+no answer yet (*pending*)     Shows the question in a bar above the section area, with
                               **Check for new releases** and **Don't check**. No request.
 allowed                       Starts one check on a background thread. A newer release shows
                               one dismissible bar with a link to the Releases page.
 declined                      Nothing. No request and no question.
 disabled by administrator     Nothing, and the Help menu item is greyed out. No request.
 ============================  ===============================================================
+
+**The bar is a banner, not a toolbar** (#1930). A toolbar cuts a wrapped text to one row and
+folds the buttons that do not fit into its ``»`` menu, and **View → Reset layout** moved it
+over the menu bar, since the saved positions of the window's toolbars do not hold it. So the
+bar sits in the window's central area, above what was there (the section stack of the
+shell), with its text over its buttons: both show whole at any window width.
 
 The answer can be changed at any time with **Help → Check for new releases at startup**.
 Ticking it there, or pressing **Check for new releases** on the question, stores *allowed* and
@@ -192,6 +198,27 @@ def report_text(status: str, version: str, detail: str) -> str:
     return template.format(version=version, detail=detail or "no reason was recorded")
 
 
+def _put_above_page(window: Any, bar: Any) -> None:
+    """Put ``bar`` above the central widget of ``window``, over its whole width.
+
+    The two share a new central widget, so the docks and the toolbars keep their places and
+    the stored layout of the window does not hold the bar.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    page = window.takeCentralWidget()
+    area = QtWidgets.QWidget()
+    column = QtWidgets.QVBoxLayout(area)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(0)
+    column.addWidget(bar)
+    if page is None:
+        column.addStretch(1)
+    else:
+        column.addWidget(page, 1)
+    window.setCentralWidget(area)
+
+
 _notice_class: type | None = None
 
 
@@ -273,55 +300,50 @@ def _make_notice_class() -> type:
             if app is not None:
                 app.aboutToQuit.connect(self.shutdown)
 
-            self._bar = QtWidgets.QToolBar("Update", window)
+            self._bar = QtWidgets.QFrame()
             self._bar.setObjectName(BAR_OBJECT_NAME)
-            self._bar.setMovable(False)
-            self._bar.setFloatable(False)
-            # Not listed in the window's toolbar context menu: the bar shows only for a
-            # question or a notice, and hides by its own buttons.
-            self._bar.toggleViewAction().setVisible(False)
+            self._bar.setAccessibleName("Update notice")
+            self._bar.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+            # The text on its own rows and the buttons under it, so neither takes the
+            # room of the other however narrow the window is (#1930).
+            column = QtWidgets.QVBoxLayout(self._bar)
             self._label = QtWidgets.QLabel()
             self._label.setWordWrap(True)
             self._label.setTextFormat(QtCore.Qt.TextFormat.RichText)
             self._label.setOpenExternalLinks(False)
             self._label.linkActivated.connect(lambda _href: self.open_releases_page())
-            self._label.setSizePolicy(
-                QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred
-            )
-            self._bar.addWidget(self._label)
+            column.addWidget(self._label)
+            row = QtWidgets.QHBoxLayout()
+            column.addLayout(row)
             self._progress_bar = QtWidgets.QProgressBar()
             self._progress_bar.setObjectName("tetherUpdateProgress")
             self._progress_bar.setAccessibleName("Update progress")
             self._progress_bar.setMinimumWidth(160)
-            self._progress_action = self._bar.addWidget(self._progress_bar)
+            row.addWidget(self._progress_bar)
 
-            def button(text: str, name: str, slot: Callable[[], None]) -> tuple[Any, Any]:
+            def button(text: str, name: str, slot: Callable[[], None]) -> Any:
                 widget = QtWidgets.QPushButton(text)
                 widget.setObjectName(name)
                 widget.clicked.connect(lambda: slot())
-                return widget, self._bar.addWidget(widget)
+                row.addWidget(widget)
+                return widget
 
-            self._allow_button, self._allow_action = button(
+            self._allow_button = button(
                 "Check for new releases", "tetherUpdateAllow", lambda: self.answer(True)
             )
-            self._decline_button, self._decline_action = button(
+            self._decline_button = button(
                 "Don't check", "tetherUpdateDecline", lambda: self.answer(False)
             )
-            self._install_button, self._install_action = button(
-                "Install update", "tetherUpdateInstall", self.install
-            )
-            self._confirm_button, self._confirm_action = button(
+            self._install_button = button("Install update", "tetherUpdateInstall", self.install)
+            self._confirm_button = button(
                 "Install and restart", "tetherUpdateConfirm", self.confirm
             )
-            self._cancel_button, self._cancel_action = button(
-                "Cancel", "tetherUpdateCancel", self.cancel
-            )
-            self._dismiss_button, self._dismiss_action = button(
-                "Dismiss", "tetherUpdateDismiss", self.dismiss
-            )
+            self._cancel_button = button("Cancel", "tetherUpdateCancel", self.cancel)
+            self._dismiss_button = button("Dismiss", "tetherUpdateDismiss", self.dismiss)
             self._dismiss_button.setAccessibleName("Dismiss the newer-release notice")
-            window.addToolBar(QtCore.Qt.ToolBarArea.TopToolBarArea, self._bar)
+            row.addStretch(1)
             self._bar.hide()
+            _put_above_page(window, self._bar)
 
             self._action = QtGui.QAction(_ACTION_TEXT, self)
             self._action.setObjectName(ACTION_OBJECT_NAME)
@@ -394,7 +416,7 @@ def _make_notice_class() -> type:
         @property
         def install_offered(self) -> bool:
             """Whether the notice shows **Install update**."""
-            return self.notice_shown and self._install_action.isVisible()
+            return self.notice_shown and not self._install_button.isHidden()
 
         @property
         def shown_version(self) -> Version | None:
@@ -522,7 +544,7 @@ def _make_notice_class() -> type:
             if hand_off is None:
                 from tether.gui.update_handoff import hand_off
             self._show_progress("starting", "Starting the update…")
-            self._cancel_action.setVisible(False)
+            self._cancel_button.hide()
             QtWidgets.QApplication.processEvents()
             try:
                 result = hand_off(
@@ -633,23 +655,23 @@ def _make_notice_class() -> type:
                 show()
 
         def _buttons(self, *visible: Any) -> None:
-            for action in (
-                self._allow_action,
-                self._decline_action,
-                self._install_action,
-                self._confirm_action,
-                self._cancel_action,
-                self._dismiss_action,
-                self._progress_action,
+            for widget in (
+                self._allow_button,
+                self._decline_button,
+                self._install_button,
+                self._confirm_button,
+                self._cancel_button,
+                self._dismiss_button,
+                self._progress_bar,
             ):
-                action.setVisible(action in visible)
+                widget.setVisible(widget in visible)
 
         def _show_question(self) -> None:
             if not self.state().prompt_pending:
                 return  # answered (Help menu) while the report of the last update was shown
             self._mode = "question"
             self._label.setText(QUESTION_TEXT)
-            self._buttons(self._allow_action, self._decline_action)
+            self._buttons(self._allow_button, self._decline_button)
             self._bar.show()
 
         def _show_report(self) -> None:
@@ -682,7 +704,7 @@ def _make_notice_class() -> type:
             if link:
                 body += f' <a href="{RELEASES_PAGE}">Open the Releases page</a>.'
             self._label.setText(body)
-            self._buttons(*([self._dismiss_action] if dismiss else []))
+            self._buttons(*([self._dismiss_button] if dismiss else []))
             self._bar.show()
 
         def _show_progress(self, mode: str, text: str) -> None:
@@ -690,7 +712,7 @@ def _make_notice_class() -> type:
             self._label.setText(html.escape(text))
             # A busy indicator until the first byte count arrives.
             self._progress_bar.setRange(0, 0)
-            self._buttons(self._progress_action, self._cancel_action)
+            self._buttons(self._progress_bar, self._cancel_button)
             self._bar.show()
 
         def _show_notice(self) -> None:
@@ -705,13 +727,13 @@ def _make_notice_class() -> type:
                     f"Tether {version} is available (you have {__version__}). Install it "
                     f'now, or <a href="{RELEASES_PAGE}">open the Releases page</a>.'
                 )
-                self._buttons(self._install_action, self._dismiss_action)
+                self._buttons(self._install_button, self._dismiss_button)
             else:
                 self._label.setText(
                     f"Tether {version} is available (you have {__version__}). "
                     f'<a href="{RELEASES_PAGE}">Open the Releases page</a> to download it.'
                 )
-                self._buttons(self._dismiss_action)
+                self._buttons(self._dismiss_button)
             self._bar.show()
 
         def _start_check(self) -> None:
@@ -840,7 +862,7 @@ def _make_notice_class() -> type:
                         "work first."
                     )
                 )
-                self._buttons(self._confirm_action, self._cancel_action)
+                self._buttons(self._confirm_button, self._cancel_button)
                 self._bar.show()
                 return
             self._discard_download()

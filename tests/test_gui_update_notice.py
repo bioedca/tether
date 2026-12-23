@@ -186,6 +186,92 @@ def test_the_real_shell_makes_no_request_until_asked(qtbot, no_network) -> None:
         shell.close()
 
 
+# --- where the question shows (#1930) ------------------------------------------------
+
+
+@pytest.fixture
+def asking_shell(qtbot, no_network):
+    """The real shell of a first start, shown, with the question in its window."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.app import create_shell
+    from tether.gui.update_notice import NOTICE_OBJECT_NAME
+
+    _app, shell = create_shell([], splash=False)
+    qtbot.addWidget(shell.window)
+    try:
+        shell.window.show()
+        notice = shell.window.findChild(QtCore.QObject, NOTICE_OBJECT_NAME)
+        qtbot.waitUntil(lambda: notice.asking, timeout=2000)
+        yield shell, notice
+    finally:
+        shell.close()
+
+
+def _in_window(shell, widget):
+    """The rectangle of ``widget`` in the coordinates of the shell's window."""
+    from pyqtgraph.Qt import QtCore
+
+    return QtCore.QRect(widget.mapTo(shell.window, QtCore.QPoint(0, 0)), widget.size())
+
+
+def test_the_question_shows_whole_in_a_900_px_window(qtbot, asking_shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    shell, notice = asking_shell
+    shell.window.resize(900, shell.window.minimumSizeHint().height())
+    qtbot.waitUntil(lambda: shell.window.width() == 900, timeout=2000)
+    qtbot.wait(20)
+
+    # A banner over the section area, in no toolbar.
+    assert not any(
+        bar.isAncestorOf(notice.bar) for bar in shell.window.findChildren(QtWidgets.QToolBar)
+    )
+    bar, page = _in_window(shell, notice.bar), _in_window(shell, shell.section_stack)
+    assert bar.bottom() < page.top()
+    assert (bar.left(), bar.width()) == (page.left(), page.width())
+    # The whole text, and both buttons at the size they ask for.
+    label = notice.bar.findChild(QtWidgets.QLabel)
+    assert label.isVisible()
+    assert label.height() >= label.heightForWidth(label.width())
+    assert bar.contains(_in_window(shell, label))
+    for name in ("tetherUpdateAllow", "tetherUpdateDecline"):
+        button = shell.window.findChild(QtWidgets.QPushButton, name)
+        assert button.isVisible()
+        assert button.width() >= button.sizeHint().width()
+        assert bar.contains(_in_window(shell, button))
+        assert shell.window.rect().contains(_in_window(shell, button))
+
+
+def test_the_first_use_hint_does_not_cover_the_question(qtbot, asking_shell) -> None:
+    """The hint of the first section shows at the same first start, on the page (#1938)."""
+    shell, notice = asking_shell
+    card = shell.hint_card
+    assert card is not None
+    qtbot.waitUntil(
+        lambda: not card.geometry().intersects(_in_window(shell, notice.bar)), timeout=2000
+    )
+    below = card.y()
+    notice.answer(False)
+    # With the question gone the page moves up, and the hint with it.
+    qtbot.waitUntil(lambda: card.y() < below, timeout=2000)
+
+
+def test_reset_layout_in_a_maximized_window_leaves_the_question_in_place(
+    qtbot, asking_shell
+) -> None:
+    shell, notice = asking_shell
+    shell.window.showMaximized()
+    qtbot.waitUntil(shell.window.isMaximized, timeout=2000)
+    shell.reset_layout_action.trigger()
+    qtbot.wait(20)
+    bar = _in_window(shell, notice.bar)
+    assert notice.asking
+    assert not bar.intersects(_in_window(shell, shell.window.menuBar()))
+    assert not bar.intersects(_in_window(shell, shell.section_bar))
+    assert bar.bottom() < _in_window(shell, shell.section_stack).top()
+
+
 def test_a_window_deleted_before_the_loop_runs_drops_the_queued_start(
     qtbot, store, no_network
 ) -> None:
@@ -238,7 +324,7 @@ def test_a_newer_release_gives_exactly_one_dismissible_notice(qtbot, window, sto
     assert "Tether 99.0.0 is available" in notice.label_text
     assert f'href="{RELEASES_PAGE}"' in notice.label_text
     assert notice.action.isChecked()
-    bars = window[0].findChildren(QtWidgets.QToolBar, "tetherUpdateBar")
+    bars = window[0].findChildren(QtWidgets.QWidget, "tetherUpdateBar")
     assert len(bars) == 1
 
     # A late duplicate result does not stack a second notice.
