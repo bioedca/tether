@@ -653,8 +653,8 @@ def _step_control(readiness: Any, keymap: Keymap) -> str:
     """The control that does the next step, to follow its text on the section bar (#1935).
 
     Return ``""`` when the step has no control of its own: a job to wait for or to retry, or
-    accept and reject with no key. The window has no fit control in Analyze, so the text for
-    the fits names the menu of Curate and correct.
+    accept and reject with no key. The text for the fits names the menu of Curate and
+    correct, whose section the step opens.
     """
     from tether.gui import corrected_review as review
     from tether.gui.keymap_editor import chord_label
@@ -1150,6 +1150,8 @@ class TetherShell:
         self._jobs = JobLog(project=lambda: self._project_path)
         # The open "Idealize project…" dialog, retained while it shows, or None.
         self._idealize_dialog: Any | None = None
+        # Whether Analyze's **Idealize now…** opened it: its plot then reads the new model.
+        self._idealize_for_plot = False
         # The open "Threshold-reject…" dialog (#643), retained while it shows, or None.
         self._threshold_dialog: Any | None = None
         # The standalone-tMAVEN hand-off seam (export + return-leg import). None (no
@@ -1166,6 +1168,8 @@ class TetherShell:
             # The apparent-E warning's action (#933). The lambda defers: the sections
             # are built after this page.
             go_to_corrections=lambda: self.go_to_corrections(),
+            # The offer of a plot whose molecules lack a fit (#1978).
+            idealize_now=lambda: self.idealize_for_plot(),
         )
         # The static overlap-view seam: molecule_key -> patch + NN distance. None (no
         # project) leaves the dock unbuilt; make_store_overlap(project) wires the real
@@ -1258,7 +1262,8 @@ class TetherShell:
         )
         # The Curate movie viewer follows the level too (#1949).
         self._detail.changed.connect(self._level_movie_panel)
-        # The plot list of Analyze shows each plot's code at the Expert level (#1974).
+        # So do the plot list of Analyze, which shows each plot's code at the Expert level
+        # (#1974), and the settings of its plots (#1975).
         self._analysis_section.set_detail_level(self._detail.level)
         self._detail.changed.connect(self._analysis_section.set_detail_level)
         self._preferences_dialog: Any | None = None
@@ -2422,10 +2427,10 @@ class TetherShell:
         stamped into it), so each declares ``writes_project=True``, as Curate and correct does.
 
         Each section also declares its menus (#342): Import and Calibration (#353) in
-        Prepare; Curation and Process (#1932) in Curate and correct. Analyze has no
-        menu: its page is the plot builder (#374), which replaced the one-action Analysis
-        menu. Only Curate and correct declares the curation keymap scope, so the curation
-        keys act only there.
+        Prepare; Curation and Process (#1932) in Curate and correct; Idealize in Analyze
+        (#1978), for the plots that read a fit. Its plots are chosen on its page, the plot
+        builder (#374). Only Curate and correct declares the curation keymap scope, so the
+        curation keys act only there.
         """
         browser_panel = self._browser_panel
         return SectionRegistry(
@@ -2505,6 +2510,13 @@ class TetherShell:
                     order=3,
                     central=lambda _host: self._analysis_section.widget,
                     writes_project=True,
+                    menus=(
+                        MenuSpec(
+                            id="idealize",
+                            title="I&dealize",
+                            populate=lambda _host, menu: self._populate_analyze_idealize_menu(menu),
+                        ),
+                    ),
                 ),
                 SectionSpec(
                     id=DEPOSIT_SECTION,
@@ -3193,6 +3205,16 @@ class TetherShell:
         self.require(self._act_idealize_project, "traces")
         self._key_actions.append((self._act_idealize_project, Command(CurationAction.IDEALIZE)))
         self._sync_menu_keys()
+
+    def _populate_analyze_idealize_menu(self, menu: Any) -> None:
+        """Analyze's Idealize menu (#1978): Curate and correct's whole-project fit, from here.
+
+        An action of its own that opens the same dialog: the ``I`` key acts in Curate and
+        correct only, so nothing that entry shows about its key can show here.
+        """
+        self._act_analyze_idealize = menu.addAction("Idealize &project…")
+        self._act_analyze_idealize.triggered.connect(self.show_idealize_dialog)
+        self.require(self._act_analyze_idealize, "traces")
 
     @property
     def idealize_project_action(self) -> Any:
@@ -11735,6 +11757,7 @@ class TetherShell:
             parent=self._window,
         )
         self._idealize_dialog = dialog
+        self._idealize_for_plot = False
 
         def closed() -> None:
             # Closed while its fit runs, it is kept: the fit ends in it, and I shows it again.
@@ -11746,6 +11769,18 @@ class TetherShell:
         # runs, which must leave the window usable (#1971).
         dialog.dialog.setModal(False)
         dialog.dialog.show()
+        return dialog
+
+    def idealize_for_plot(self) -> Any | None:
+        """Do what Analyze's **Idealize now…** does (#1978); return the dialog.
+
+        It opens the dialog of [`show_idealize_dialog`][]. When a fit started from it ends,
+        the plot reads the model the fit wrote, says which model it read before, and is drawn
+        again. A fit started from a menu leaves the plot's model as it is.
+        """
+        dialog = self.show_idealize_dialog()
+        if dialog is not None:
+            self._idealize_for_plot = True
         return dialog
 
     def _idealize_from_dialog(self, project: Any, fit: Any) -> bool:
@@ -11883,6 +11918,11 @@ class TetherShell:
         result = outcome.value
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # the rows now have a fit
+        stored = stored_model(result)
+        if self._idealize_for_plot and stored is not None:
+            # The plot asked for this fit, so it reads the model the fit wrote (#1978).
+            with suppress(KeyError):
+                self._analysis_section.read_new_fit(stored.model_name)
         self._queue_analysis_refresh()  # a model-derived plot may read the new fit
         self._status(outcome_message(fit, result))
         if dialog is not None:
@@ -11892,7 +11932,6 @@ class TetherShell:
             except Exception:  # noqa: BLE001 - the summary must not hide the result
                 skipped = {}
             dialog.show_finished(fit, result, skipped)
-        stored = stored_model(result)
         if stored is not None:
             self._show_state_counts(stored)
         row = self._molecule_list.currentRow()

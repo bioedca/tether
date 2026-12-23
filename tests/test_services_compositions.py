@@ -179,7 +179,7 @@ def test_a_missing_project_is_named_for_every_series(modelled, tmp_path) -> None
     assert opened.found == ()
 
 
-@pytest.mark.parametrize("version", [0, 4, "1", "2", "3", None, True])
+@pytest.mark.parametrize("version", [0, 5, "1", "2", "3", "4", None, True])
 def test_an_unknown_format_version_is_refused(modelled, tmp_path, version) -> None:
     project, keys = modelled
     out = tmp_path / "c.json"
@@ -1520,7 +1520,7 @@ def test_a_corrected_histogram_saves_as_version_3_and_opens_in_corrected_e(tmp_p
     saved = _save(out, project.path, ["all"], plot=HISTOGRAM, efficiency="corrected")
     assert saved.composition.efficiency == "corrected"
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == COMPOSITION_VERSION == 3
+    assert data["version"] == 3 < COMPOSITION_VERSION
     assert data["parameters"]["efficiency"] == "corrected"
     opened = run(OpenCompositionRequest(path=str(out)))
     assert opened.composition == saved.composition

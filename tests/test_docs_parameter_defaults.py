@@ -897,6 +897,8 @@ def _registry() -> list[_Entry]:
             ("DEFAULT_TDP_NORMALIZE",),
             module_constant("tether.analysis.tdp", "DEFAULT_TDP_NORMALIZE"),
         ),
+        (("TDP_SMOOTH_BINS",), module_constant("tether.services.plots", "TDP_SMOOTH_BINS")),
+        (("HEATMAP_COVERAGE",), module_constant("tether.services.plots", "HEATMAP_COVERAGE")),
         (("DEFAULT_DWELL_NBINS",), module_constant("tether.analysis.dwell", "DEFAULT_DWELL_NBINS")),
         (
             ("DEFAULT_TPROB_NBINS",),
