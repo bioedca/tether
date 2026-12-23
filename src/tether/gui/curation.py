@@ -994,7 +994,11 @@ class CurationEventFilter:
         return True
 
     def _push_button(self, widget: Any) -> Any:
-        """``widget`` if it is a ``QPushButton`` or a help control, else ``None`` (#832).
+        """``widget`` if it is a button that keeps its keys, else ``None`` (#832).
+
+        That is a ``QPushButton``, a help control or a button of a tool bar. The section bar's
+        buttons take the focus with Tab (#1937), so Space on one opens its section and never
+        accepts a molecule.
 
         A help control is a ``QToolButton`` of [`tether.gui.help_links`][]: a **?**, or the
         Float or Close button of a dock's title bar (#1938). It carries the dynamic property
@@ -1003,7 +1007,10 @@ class CurationEventFilter:
         widgets = self._qtwidgets
         if isinstance(widget, widgets.QPushButton):
             return widget
-        if isinstance(widget, widgets.QToolButton) and widget.property("tetherHelpControl"):
+        if isinstance(widget, widgets.QToolButton) and (
+            widget.property("tetherHelpControl")
+            or isinstance(widget.parentWidget(), widgets.QToolBar)
+        ):
             return widget
         return None
 

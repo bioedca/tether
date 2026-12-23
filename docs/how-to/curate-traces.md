@@ -574,6 +574,9 @@ You can open a section at any time. Click its name on the section bar under the 
 or choose it in **View → Section**. Or press Ctrl+1 for Prepare, Ctrl+2 for Curate and correct
 and Ctrl+3 for Analyze. On macOS, use Cmd.
 
+**Tab** and **Shift+Tab** also stop on the buttons of the section bar. Press **Space** or
+**Enter** to push the button that has the focus.
+
 The section bar also shows the next step that `tether status` gives for the open project.
 Click **Go to** on the bar to open the section of that step. A project made from imported
 traces opens in **Curate and correct**.
