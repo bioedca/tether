@@ -1789,9 +1789,11 @@ def test_load_project_missing_file_is_fail_soft(shell, tmp_path) -> None:
 def test_file_menu_exposes_open_close_and_quit(shell) -> None:
     labels = [a.text() for a in shell.file_menu.actions() if not a.isSeparator()]
     assert labels == [
+        "Ne&w project from a movie…",
         "&Open project…",
         "Open &recent",
         "&Close project",
+        "&Import existing analysis…",
         "Save as &recipe…",
         "&Merge labels from…",
         "&Export",
@@ -1811,7 +1813,7 @@ def test_file_menu_open_action_opens_the_picked_project(shell, tmp_path, monkeyp
         "getOpenFileName",
         staticmethod(lambda *a, **k: (str(project.path), "")),
     )
-    shell.file_menu.actions()[0].trigger()
+    shell._act_open_project.trigger()
     assert shell.molecule_list.count() == 3
     assert "3 molecule(s)" in shell.status_message
 
@@ -1822,7 +1824,7 @@ def test_file_menu_open_action_cancel_reports(shell, monkeypatch) -> None:
     monkeypatch.setattr(
         QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", ""))
     )
-    shell.file_menu.actions()[0].trigger()
+    shell._act_open_project.trigger()
     assert shell.status_message == "Open project cancelled"
     assert shell.molecule_list.count() == 0
 

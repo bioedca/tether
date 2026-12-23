@@ -55,7 +55,7 @@ to the application.
   ([how-to](docs/how-to/curate-traces.md#4-set-a-category-and-the-analysis-window)).
 - **Neighbor view.** The view shows the cached image patch of the selected molecule and the
   distance to its nearest neighbor. It warns you when the apertures overlap.
-- **Whole-project idealization.** **Idealize → Idealize project…**, or the **I** key, fits the
+- **Whole-project idealization.** **Process → Idealize project…**, or the **I** key, fits the
   accepted molecules with the consensus VB-HMM or ebFRET in the **isolated tMAVEN sidecar**. It
   runs in the background with progress and **Cancel**, and it can refit only a stale model
   ([how-to](docs/how-to/idealize.md)).

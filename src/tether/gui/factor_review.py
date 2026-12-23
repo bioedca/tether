@@ -5,7 +5,7 @@
 The correction states BLEEDTHROUGH_REQUIRED, GAMMA_REVIEW and CALIBRATION_BLOCKED of G03 each
 need a page on which a person sees the evidence and decides. This dock of Curate and correct
 holds one page for each, so the correction can be made as soon as a set of curated traces is
-open. It is a tab beside the Browser, and **Corrections → Review factors** brings it to the
+open. It is a tab beside the Browser, and **Process → Review factors** brings it to the
 front:
 
 * **Bleedthrough** — the factor α of each condition with its source and version (#926), and

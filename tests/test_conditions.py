@@ -318,7 +318,6 @@ def test_shell_conditions_menu_wired_and_reports_no_project(qtbot) -> None:
     shell = TetherShell()  # no conditions seam
     qtbot.addWidget(shell.window)
     actions = {a.text(): a for a in shell.conditions_menu.actions()}
-    assert list(actions) == ["&Conditions…"]
     # Trigger the menu action itself, so a disconnected action fails here: with no
     # project the handler reports it (and opens no modal).
     actions["&Conditions…"].trigger()

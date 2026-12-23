@@ -1938,7 +1938,7 @@ and it runs the same service code. So a form writes the same records as its cont
 
 | Form | What it does | Control in the application |
 |---|---|---|
-| [`tether correct run`](#tether-correct-run) | Runs the correction pass. | **Corrections → Run correction pass…** |
+| [`tether correct run`](#tether-correct-run) | Runs the correction pass. | **Process → Run correction pass…** |
 | [`tether correct show`](#tether-correct-show) | Prints the correction state, why each action is off, and the evidence of each page. It changes nothing. | the **Factor review** dock |
 | [`tether correct report`](#tether-correct-report) | Writes the report of a review page: a JSON file and a PNG image. | **Save report…** |
 | [`tether correct bleedthrough`](#tether-correct-bleedthrough) | Sets the bleedthrough factor α of a condition with its source, and confirms it. | **Confirm factor** |
@@ -1975,7 +1975,7 @@ that the [exit-code section](#exit-codes) gives.
 
 ## `tether correct run`
 
-Run the correction pass, as **Corrections → Run correction pass…** does in the application.
+Run the correction pass, as **Process → Run correction pass…** does in the application.
 The pass records the correction method of each molecule from the α and γ that it carries. It
 does not estimate α or γ.
 
@@ -2398,7 +2398,7 @@ series out of the layer list and never draws it.
 ## `tether hand-off`
 
 Write the molecules of a project to an SMD file that the standalone tMAVEN window opens. The file
-holds the intensity traces of each molecule, its analysis window and its class. **Hand-off → Hand
+holds the intensity traces of each molecule, its analysis window and its class. **Process → Hand
 to tMAVEN…** in the application runs the same function. Tether reads the project and changes
 nothing in it.
 
@@ -2441,7 +2441,7 @@ exp-tmaven.hdf5: 212 molecule(s) of exp.tether, corrected intensities
 
 Read the SMD file that standalone tMAVEN saved, and match each returning trace to its molecule by
 its intensities. Print each change of an analysis window and of a class, and the returning model.
-With `--apply`, write the changes that you name. **Hand-off → Import return leg…** in the
+With `--apply`, write the changes that you name. **Process → Import return leg…** in the
 application runs the same functions. There, you accept each change in a prompt.
 
 ```text
