@@ -19,6 +19,12 @@ tree with that candidate's, whichever run made the merge (#1564).
 A pull request comment from the maintainer can also join (#1679), because a cloud session cannot
 start a workflow: ``screen`` checks the author without a token, and ``comment`` joins and replies.
 The same command again, at the same head with the same message, is answered again (#1688).
+
+Two rules of the ``on`` mode save candidates (ADR-0177). A request is removed before a candidate
+is built when every check run on its head has completed, none of them is the result of a
+code-scanning tool that the rules of ``main`` require, and another queued head shows such a
+result: GitHub refused such a merge after the candidate had passed. A front candidate that fails
+is tested once more, as a new commit with the same tree, and removed only when that one fails too.
 """
 
 from __future__ import annotations
@@ -44,6 +50,8 @@ BASE = "main"
 REQUEST_PREFIX = "refs/merge-queue/pr-"
 PENDING_PREFIX = "refs/merge-queue/pending/pr-"  # a taken request: a merge or a removal under way
 CANDIDATE_PREFIX = "mq/pr-"
+#: The trailer line that the message of a second attempt adds to a candidate's (ADR-0177).
+ATTEMPT = "Merge-Queue-Attempt: 2"
 DEFAULT_WINDOW = 5
 TIMEOUT_SECONDS = 30
 #: The variables that move Git to another repository, index or object store. A process started
@@ -150,6 +158,7 @@ class Step:
     reason: str | None = None
     blocked_by: int | None = None
     paths: tuple[str, ...] = ()
+    tools: tuple[str, ...] = ()  # the code-scanning tools with no result, for `no-code-scanning`
 
 
 def run_url() -> str | None:
@@ -226,12 +235,17 @@ class GitHub:
             raise QueueError(f"GitHub did not return a tree SHA for {commit}")
         return tree["sha"]
 
-    def required_contexts(self) -> list[str]:
+    def rules(self) -> list[Any]:
+        """Return the active rules of ``main``, of every ruleset. A failed read is an error."""
+        return self._call("GET", f"/rules/branches/{BASE}?per_page=100", expect=list)[1]
+
+    def required_contexts(self, rules: Sequence[Any] | None = None) -> list[str]:
         """Return the contexts the active rules of ``main`` require, without ``merge-queue``.
 
-        A failed read, or rules that require nothing, is an error: there is no verdict then.
+        ``rules`` is the answer of ``rules``, which is read here when the caller has none. A
+        failed read, or rules that require nothing, is an error: there is no verdict then.
         """
-        rules = self._call("GET", f"/rules/branches/{BASE}?per_page=100", expect=list)[1]
+        rules = self.rules() if rules is None else rules
         contexts: list[str] = []
         for rule in rules:
             if not isinstance(rule, dict) or rule.get("type") != "required_status_checks":
@@ -247,6 +261,26 @@ class GitHub:
         if not contexts:
             raise QueueError(f"the active rules of {BASE} require no check; refusing a verdict")
         return contexts
+
+    def scanning_tools(self, rules: Sequence[Any] | None = None) -> list[str]:
+        """Return the tools whose result a ``code_scanning`` rule of ``main`` requires, once each.
+
+        ``rules`` is the answer of ``rules``, which is read here when the caller has none. The
+        screen that reads this saves a candidate and is never a gate (ADR-0177): a rule whose
+        shape cannot be read names no tool, and GitHub still applies that rule at the merge.
+        """
+        rules = self.rules() if rules is None else rules
+        tools: list[str] = []
+        for rule in rules:
+            if not isinstance(rule, dict) or rule.get("type") != "code_scanning":
+                continue
+            parameters = rule.get("parameters")
+            listed = parameters.get("code_scanning_tools") if isinstance(parameters, dict) else None
+            for item in listed if isinstance(listed, list) else []:
+                tool = item.get("tool") if isinstance(item, dict) else None
+                if isinstance(tool, str) and tool and tool not in tools:
+                    tools.append(tool)
+        return tools
 
     def check_runs(self, commit: str) -> list[dict[str, Any]]:
         """Return every check run at ``commit``, all pages."""
@@ -451,6 +485,12 @@ class Git:
             return False
         raise QueueError(f"git push of {', '.join(moves)} failed: {done.stdout.strip()}")
 
+    def on_remote(self, ref: str) -> str | None:
+        """Return the commit that ``ref`` (``refs/...``) holds on the remote now, or ``None``."""
+        listed = self.run("ls-remote", self.remote, ref).stdout.splitlines()
+        now = {name: commit for commit, name in (line.split("\t", 1) for line in listed)}
+        return now.get(ref)  # the pattern also matches a longer ref that ends with ``ref``
+
     def candidates(self) -> dict[int, str]:
         """Return the candidate branches the last fetch saw, as ``{pull request: commit}``."""
         prefix = f"refs/remotes/{self.remote}/{CANDIDATE_PREFIX}"
@@ -633,23 +673,46 @@ def join_by_comment(
     return {"joined": number, "head": head, "replied": _reply(github, number, said)}
 
 
+def candidate_message(number: int, head: str, again: bool = False) -> str:
+    """Return the commit message of a candidate of pull request ``number`` at ``head``.
+
+    ``again`` adds the trailer line ``ATTEMPT``, which marks the second attempt (ADR-0177).
+    """
+    message = f"merge queue candidate for #{number}\n\nMerge-Queue-Head: {head}"
+    return f"{message}\n{ATTEMPT}" if again else message
+
+
+def unscanned(runs: Sequence[Mapping[str, Any]], tools: Sequence[str]) -> list[str]:
+    """Return the ``tools`` that have no completed check run of that name in ``runs``.
+
+    The conclusion is not judged. GitHub applies the alert thresholds of its rule at the merge,
+    and it posts a ``neutral`` run of the tool on a head that it does not analyze, such as a
+    Dependabot head.
+    """
+    names = [run.get("name") for run in runs if run.get("status") == "completed"]
+    return [tool for tool in tools if tool not in names]
+
+
 def plan(
     git: Git,
     base: str,
     requests: Sequence[Request],
     pulls: Mapping[int, Mapping[str, Any] | None],
     repo: str,
+    without_scan: Mapping[int, Sequence[str]] | None = None,
 ) -> list[Step]:
     """Decide one state for each request, in train order.
 
     ``git`` holds ``base`` (the commit of ``main``) and every request head. ``requests`` is
     oldest first. ``pulls`` contains GitHub's response for each request, or ``None``.
+    ``without_scan`` names, for a pull request, the code-scanning tools with no result on its
+    head. Only the ``on`` mode gives it.
 
     A request is removed with one reason, checked in this order: ``closed`` (closed, or GitHub
     has no such pull request), ``retargeted`` (it no longer targets ``main``), ``fork`` (its head
     is not in this repository), ``draft`` (it was converted to a draft), ``head-moved`` (its head
-    is not the pinned head) and ``conflict-with-main``. The requests behind a removed one are
-    built without it.
+    is not the pinned head), ``no-code-scanning`` (``without_scan`` names it) and
+    ``conflict-with-main``. The requests behind a removed one are built without it.
     """
     steps: list[Step] = []
     train: list[tuple[int, str]] = []  # the candidates so far: (pull request, commit)
@@ -669,11 +732,14 @@ def plan(
             step = Step(request.pr, REMOVE, request.head, reason="draft")
         elif pull["head"]["sha"] != request.head:
             step = Step(request.pr, REMOVE, request.head, reason="head-moved")
+        elif tools := tuple((without_scan or {}).get(request.pr, ())):
+            # GitHub would refuse this merge after the candidate had passed (ADR-0177).
+            step = Step(request.pr, REMOVE, request.head, reason="no-code-scanning", tools=tools)
         else:
             tree, paths = git.merge_tree(tip, request.head)
             step = Step(request.pr, HELD, request.head, paths=paths)
         if tree is not None:
-            message = f"merge queue candidate for #{request.pr}\n\nMerge-Queue-Head: {request.head}"
+            message = candidate_message(request.pr, request.head)
             tip = git.commit_tree(tree, tip, message, request.joined)
             train.append((request.pr, tip))
             step = Step(request.pr, CANDIDATE, request.head, tree=tree, commit=tip)
@@ -755,22 +821,60 @@ REJOIN = (
 )
 
 
-def removal_comment(step: Step, failed: Sequence[tuple[str, str, str]] = (), said: str = "") -> str:
-    """The one comment a removal writes: the reason, then the way back."""
+def _failures(failed: Sequence[tuple[str, str, str]]) -> str:
+    """The failed required checks as a list: each with its conclusion and the link to its run."""
+    return "\n".join(f"- `{c}` concluded `{how}`" + (url and f": {url}") for c, how, url in failed)
+
+
+def _named(names: Sequence[str]) -> str:
+    """``names`` as code spans in a sentence: ``a``, ``a and b`` or ``a, b and c``."""
+    spans = [f"`{name}`" for name in names]
+    return ", ".join(spans[:-1]) + f" and {spans[-1]}" if len(spans) > 1 else "".join(spans)
+
+
+def removal_comment(
+    step: Step,
+    failed: Sequence[tuple[str, str, str]] = (),
+    said: str = "",
+    second: bool = False,
+) -> str:
+    """The one comment a removal writes: the reason, then the way back.
+
+    ``second`` says that ``failed`` is the result of the second attempt (ADR-0177).
+    """
     if failed:
-        lines = [f"- `{c}` concluded `{how}`" + (url and f": {url}") for c, how, url in failed]
-        why = "its candidate failed these required checks:\n\n" + "\n".join(lines)
+        run = " in the second run of the same tree" if second else ""
+        why = f"its candidate failed these required checks{run}:\n\n" + _failures(failed)
     elif said:
         why = "GitHub refused the merge: \n\n> " + said.replace("\n", "\n> ")
     elif step.reason == "conflict-with-main":
         why = "it conflicts with `main` in " + ", ".join(f"`{p}`" for p in step.paths)
     elif step.reason == "head-moved":
         why = f"its head moved after the join, which pinned `{step.head}`"
+    elif step.reason == "no-code-scanning":
+        why = (
+            f"its head `{step.head}` has no result from {_named(step.tools)}, which the rules of "
+            "`main` require, and no check run on that head is still running. GitHub refuses such "
+            "a merge after the candidate has passed.\n\n"
+            "The head needs an analysis first, and a new push to the branch starts one. The merge "
+            "of `main` is such a push when `main` has moved since the branch last merged it."
+        )
     else:
         why = {"retargeted": "it no longer targets `main`", "draft": "it became a draft"}.get(
             step.reason or "", "its head is not in this repository"
         )
     return f"The merge queue removed this pull request: {why}\n\n" + REJOIN.format(pr=step.pr)
+
+
+def retry_comment(failed: Sequence[tuple[str, str, str]]) -> str:
+    """The one comment a second attempt writes: the failed checks, and that nothing is needed."""
+    return (
+        "The candidate of this pull request failed these required checks in the merge queue:\n\n"
+        f"{_failures(failed)}\n\n"
+        "The queue tests the same tree once more: it runs every required check again. The pull "
+        "request keeps its place in the train, and you need to do nothing now. If the second run "
+        "also fails, the queue removes the pull request."
+    )
 
 
 def closing_issues(message: str) -> list[int]:
@@ -954,10 +1058,123 @@ def remove(git: Git, github: GitHub, step: Step, comment: str | None, request: R
     return True
 
 
-def _pass(
-    git: Git, github: GitHub, contexts: Sequence[str], window: int, report: dict[str, Any]
+def _screen(
+    github: GitHub,
+    requests: Sequence[Request],
+    pulls: Mapping[int, Mapping[str, Any] | None],
+    tools: Sequence[str],
+    scanned: set[str],
+) -> tuple[dict[int, list[str]], list[int]]:
+    """Return the ``tools`` with no result on the head of each request, and the requests not judged.
+
+    A closed pull request and a moved head are not read: ``plan`` removes them first. A request
+    that ``plan`` removes as retargeted, fork or draft is read too, and ``plan`` ignores the answer.
+    ``scanned`` holds the heads already seen with every result, so that the passes of one run read
+    a head once. With no tool there is no call at all.
+
+    A missing result removes a request only when every check run on its head has completed. While
+    one is queued or running, an analysis may still post its result. A listing that is empty, or
+    that cannot be read, proves nothing. Such a request is not judged in this pass and stays in
+    the train: the screen saves a candidate and is never a gate (ADR-0177).
+
+    A missing result of a tool also removes nothing until this run has seen a result of that tool
+    on a queued head. A token that could not read the results of a tool would otherwise empty the
+    queue. So one request alone in the queue is not judged without its result.
+    """
+    found: dict[int, list[str]] = {}
+    unjudged: list[int] = []
+    if not tools:
+        return found, unjudged
+    seen = set(tools) if scanned else set()  # a head in ``scanned`` showed every result
+    read: list[tuple[int, list[str], bool]] = []
+    for request in requests:
+        pull = pulls.get(request.pr)
+        if pull is None or pull.get("state") != "open" or pull["head"]["sha"] != request.head:
+            continue
+        if request.head in scanned:
+            continue
+        try:
+            runs = github.check_runs(request.head)
+        except (QueueError, OSError, http.client.HTTPException):
+            runs = []
+        missing = unscanned(runs, tools)
+        seen.update(tool for tool in tools if runs and tool not in missing)
+        if not missing:
+            scanned.add(request.head)
+        else:
+            complete = bool(runs) and all(run.get("status") == "completed" for run in runs)
+            read.append((request.pr, missing, complete))
+    for number, missing, complete in read:
+        shown = [tool for tool in missing if tool in seen]
+        if complete and shown:
+            found[number] = shown
+        else:
+            unjudged.append(number)
+    return found, unjudged
+
+
+def _is_second_attempt(git: Git, tip: str) -> bool:
+    """Return whether the candidate commit ``tip`` carries the trailer line ``ATTEMPT``."""
+    return ATTEMPT in git.run("show", "-s", "--format=%B", tip).stdout.splitlines()
+
+
+def retry(
+    git: Git,
+    github: GitHub,
+    request: Request,
+    base: str,
+    tip: str,
+    failed: Sequence[tuple[str, str, str]],
 ) -> bool:
-    """One pass of the ``on`` mode. Return whether it merged or removed, so the train changed."""
+    """Test the front candidate of ``request`` once more, after its first attempt ``tip`` failed.
+
+    The second attempt is a new commit on ``base``, where the front is always built, with the tree
+    of ``tip`` and the trailer line ``ATTEMPT`` (ADR-0177). Its push to ``mq/pr-N`` starts every
+    required workflow again on that tree. The identity and the date are fixed, so the commit is
+    the same whichever run makes it, and a second push of it changes nothing.
+
+    ``False`` when the request ref no longer holds ``request``: a leave or a rejoin landed after
+    the pass read it. The first read below stops such a run before it writes anything. The push
+    then moves the branch only from ``tip``, and only while the remote still shows ``request``
+    at its start. So a leave or a rejoin during the comment costs that comment and nothing more:
+    no push, no status, and no entry in the report. Git checks that second condition before it
+    writes, and the server does not. A leave in the moment of the push itself is not seen, and
+    the reconcile that follows every leave deletes the branch.
+
+    The comment comes first and is found again by its tag, which names ``tip``. A run that stops
+    after it leaves ``tip`` on the branch, so the next run pushes and writes no second comment.
+    ``base`` is the ``main`` that this pass fetched. When ``main`` has moved since, the next run
+    replaces the second attempt with a first attempt of the new tree.
+    """
+    asked, branch = f"{REQUEST_PREFIX}{request.pr}", f"refs/heads/{CANDIDATE_PREFIX}{request.pr}"
+    if git.on_remote(asked) != request.commit:
+        return False
+    tag = f"<!-- merge-queue retry {tip} -->"
+    if not github.commented(request.pr, tag):
+        github.comment(request.pr, f"{retry_comment(failed)}\n\n{tag}")
+    message = candidate_message(request.pr, request.head, again=True)
+    again = git.commit_tree(git.tree(tip), base, message, request.joined)
+    if not git.update_refs({asked: (request.commit, request.commit), branch: (again, tip)}):
+        return False
+    said = "its candidate failed a required check, so the queue tests the same tree once more"
+    github.set_status(request.head, "pending", said)
+    return True
+
+
+def _pass(
+    git: Git,
+    github: GitHub,
+    contexts: Sequence[str],
+    window: int,
+    report: dict[str, Any],
+    tools: Sequence[str],
+    scanned: set[str],
+) -> bool:
+    """One pass of the ``on`` mode. Return whether it merged or removed, so the train changed.
+
+    ``tools`` are the code-scanning tools that the rules of ``main`` require, and ``scanned`` the
+    heads that an earlier pass of this run saw with a result of each (see ``_screen``).
+    """
     git.fetch()
     base = git.rev(f"refs/remotes/{git.remote}/{BASE}")
     if base is None:
@@ -973,8 +1190,9 @@ def _pass(
         return True
     requests = read_requests(git)
     pulls = {r.pr: github.pull(r.pr) for r in requests}
-    steps = plan(git, base, requests, pulls, github.repo)
-    report |= {"base": base, "steps": [asdict(s) for s in steps]}
+    without_scan, unjudged = _screen(github, requests, pulls, tools, scanned)
+    steps = plan(git, base, requests, pulls, github.repo, without_scan)
+    report |= {"base": base, "steps": [asdict(s) for s in steps], "unscreened": unjudged}
     removals = [s for s in steps if s.state == REMOVE]
     by_pr = {r.pr: r for r in requests}
     for step in removals:
@@ -992,6 +1210,8 @@ def _pass(
     ]
     judged = judge_train([state for state, _ in raw])
     report["verdicts"] = {s.pr: state for s, state in zip(train, judged, strict=True)}
+    second = {pr: tip for pr, tip in tips.items() if _is_second_attempt(git, tip)}
+    report["second_run"] = [{"pr": pr, "candidate": tip} for pr, tip in second.items()]
     for place, step in enumerate(steps, start=1):
         pull = pulls[step.pr] or {}
         if LABEL not in [label.get("name") for label in pull.get("labels") or []]:
@@ -999,12 +1219,20 @@ def _pass(
         if step.state == HELD:
             github.set_status(step.head, "pending", f"held: waits for #{step.blocked_by}")
         elif not (train and step is train[0] and judged[0] != PENDING):
-            github.set_status(step.head, "pending", f"place {place} of {len(steps)} in the train")
+            said = f"place {place} of {len(steps)} in the train"
+            github.set_status(step.head, "pending", said + ", second run" * (step.pr in second))
     if not train or judged[0] == PENDING:
         return False
     front, request = train[0], by_pr[train[0].pr]
     if judged[0] == FAILED:
-        if remove(git, github, front, removal_comment(front, failed=raw[0][1]), request):
+        tip, failed = tips[front.pr], raw[0][1]
+        if front.pr not in second:
+            if not retry(git, github, request, base, tip, failed):
+                return True  # it left or rejoined after this pass read the requests; build again
+            report["retried"].append({"pr": front.pr, "candidate": tip})
+            return False  # the same train: the new commit of the front has no runs yet
+        comment = removal_comment(front, failed=failed, second=True)
+        if remove(git, github, front, comment, request):
             report["removed"].append({"pr": front.pr, "reason": "failed-checks"})
         return True
     taken = take(git, request, MERGE, f"candidate {tips[front.pr]} tree {front.tree}")
@@ -1047,11 +1275,14 @@ def _pass(
 
 def run_on(git: Git, github: GitHub, window: int) -> dict[str, Any]:
     """Reconcile in ``on`` mode: judge, merge the front, remove, and build again until stable."""
-    contexts = github.required_contexts()  # no contexts, no verdict: this raises first
+    rules = github.rules()  # one read a run, for the contexts and for the tools
+    contexts = github.required_contexts(rules)  # no contexts, no verdict: this raises first
+    tools = github.scanning_tools(rules)
     report: dict[str, Any] = {"mode": ON, "contexts": contexts, "merged": [], "removed": []}
-    report["finished"] = []
+    report |= {"finished": [], "retried": []}
+    scanned: set[str] = set()
     for _ in range(MAX_PASSES):
-        if not _pass(git, github, contexts, window, report):
+        if not _pass(git, github, contexts, window, report, tools, scanned):
             break
     queued = {step["pr"] for step in report.get("steps", [])}
     for number in github.labelled():  # a pull request that left keeps no label
@@ -1074,10 +1305,16 @@ def _summary(report: Mapping[str, Any]) -> str:
         lines.append(f"| #{step['pr']} | {step['state']} | {detail} |")
     for key, numbers in report.get("built", {}).items():
         lines.append(f"\nCandidates {key}: " + (", ".join(f"#{n}" for n in numbers) or "none"))
-    for key in ("merged", "removed"):
+    for key, title in (("merged", "Merged"), ("removed", "Removed"), ("retried", "Tested again")):
         if key in report:
             done = ", ".join(f"#{item['pr']}" for item in report[key]) or "none"
-            lines.append(f"\n{key.capitalize()}: {done}")
+            lines.append(f"\n{title}: {done}")
+    if report.get("second_run"):
+        again = ", ".join(f"#{item['pr']}" for item in report["second_run"])
+        lines.append(f"\nIn the second run of the same tree: {again}")
+    if report.get("unscreened"):
+        waits = ", ".join(f"#{number}" for number in report["unscreened"])
+        lines.append(f"\nNot judged yet for a code-scanning result: {waits}")
     done = [*report.get("finished", []), *report.get("merged", [])]
     owed = [n for item in done for n in item.get("close_by_hand", [])]
     if owed:

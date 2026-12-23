@@ -100,6 +100,17 @@ number of processes gives the largest part more room and costs a few seconds for
 process. The run prints the largest process after each process, so the margin shows in each
 job log.
 
+The merged head `91d7b6b` gives each module its part by its name. Its run on the runners,
+which ended on 2026-12-23, measured this:
+
+| Leg | Tests | Job | Largest process |
+|---|---|---|---|
+| macOS | 2,634 s | 45 minutes | 3.5 GiB |
+| Linux, under coverage | 2,474 s | 42 minutes | 5.2 GiB |
+
+The six macOS processes took 767, 320, 535, 242, 324 and 447 s. Every process ended with status
+0 on both legs.
+
 The Windows leg does not take this. Its tests run in pytest-xdist workers, nine of them in three
 shifts of three (ADR-0170 and its amendment of #2118). ADR-0170 says that the macOS and Linux
 legs stay in one process. It means that they get no pytest-xdist workers, and that still holds.
