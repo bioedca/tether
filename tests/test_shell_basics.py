@@ -944,6 +944,31 @@ def test_the_latest_model_of_a_molecule_gives_its_path_and_its_label(shell, tmp_
         assert (_drawn(shell), dock.fret_note) == first
 
 
+def test_a_trace_shorter_than_the_stored_paths_shows_its_own_frames(shell, tmp_path) -> None:
+    import h5py
+
+    # A model stores each path as wide as the project's longest trace, on the frames of the
+    # movie. The second trace is from a shorter movie, the third starts at frame 2.
+    path = _stored_fit(tmp_path, [0.3, 0.6, 0.9])
+    levels = np.linspace(0.1, 0.9, 10)
+    with h5py.File(path, "r+") as f:
+        table = f["molecules/table"]
+        for row, frames in ((1, (0, 6)), (2, (2, 9))):
+            record = table[row]
+            record["frame_range"] = record["analysis_window"] = frames
+            table[row] = record
+            f["idealization/vbconhmm/idealized"][row] = np.nan
+            f["idealization/vbconhmm/idealized"][row, slice(*frames)] = levels[slice(*frames)]
+    assert shell.load_project(path) is not None
+    for row, frames in ((1, (0, 6)), (2, (2, 9))):
+        shell.molecule_list.setCurrentRow(row)
+        assert shell.trace_dock.trace.n_frames == frames[1] - frames[0]
+        assert shell.trace_dock.idealization_curve.isVisible(), shell.status_message
+        drawn = shell.trace_dock.idealized_path
+        np.testing.assert_allclose(drawn, levels[slice(*frames)])
+        assert shell.trace_dock.fret_note == "Idealized path: vbconhmm"
+
+
 def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path) -> None:
     import h5py
 

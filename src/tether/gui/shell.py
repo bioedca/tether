@@ -11615,8 +11615,11 @@ class TetherShell:
             self._trace_dock.clear_idealization()
             return f"the stored path cannot be read: {exc}", True
         if stored.path is not None:
+            # A path is stored as wide as the longest trace, on the frames of the movie.
+            trace = self._trace_dock.trace
+            own = stored.path[trace.frame_offset : trace.frame_offset + trace.n_frames]
             try:
-                self._trace_dock.set_idealization(stored.path, stored.model_name)
+                self._trace_dock.set_idealization(own, stored.model_name)
                 return None, True
             except ValueError:  # not one level for each frame of the trace
                 reason: str | None = (
