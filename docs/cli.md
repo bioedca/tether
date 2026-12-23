@@ -728,8 +728,8 @@ tether reextract [-h] [--acceptor-movie PATH] [--map PATH] [--tmap PATH] [--tdat
 
 **What moves to the new generation.** A molecule of the new extraction *did not move* when it is
 within `--match-px` of a molecule of the previous extraction. Each must also be the closest to
-the other. It then keeps the key of that molecule. Its label, its category and its analysis window
-move to it, with the mark **carried**.
+the other. It then keeps the key of that molecule. Its label, its category, its analysis window
+and its curator tags move to it, with the mark **carried**.
 
 - A carried label does not train the ranker until a person confirms it in the application
   (Curation → Reconcile trace generation…). Accepting or rejecting the molecule again also
