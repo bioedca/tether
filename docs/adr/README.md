@@ -227,6 +227,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0172](0172-text-only-modules-and-tests-of-linux-runner-scripts-run-on-the-linux-leg-only.md) | Text-only modules and tests of Linux-runner scripts run on the Linux leg only | accepted | §12.6 (CI merge gate) |
 | [0173](0173-the-run-on-main-reuses-the-result-of-a-candidate-with-the-same-tree.md) | The run on main reuses the result of a candidate with the same tree, and a release tag needs a full run | accepted | §12.6 (CI merge gate) |
 | [0174](0174-the-analyze-preview-is-drawn-in-the-colors-of-the-window-theme-and-an-export-is-not.md) | The Analyze preview is drawn in the colors of the window theme, and an export is not | accepted; supersedes the white preview of [ADR-0124](0124-the-plot-builder-s-composition-unit-renderer-and-staleness-and-frame-time-policies.md) and [ADR-0145](0145-the-analyze-section-is-the-plot-builder-and-the-histogram-dock-is-retired.md); their other decisions govern unchanged | §7.7 FR-PLOT ("One renderer"), §7.9 FR-EXPORT, §7.3 (the window themes) |
+| [0176](0176-the-macos-and-linux-test-legs-run-as-pytest-processes-one-after-another.md) | The macOS and Linux test legs run as six pytest processes, one after another | accepted | §12.6 (CI merge gate) |
 
 <!-- gen:adr-index end -->
 

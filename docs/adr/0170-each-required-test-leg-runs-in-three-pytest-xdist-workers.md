@@ -145,3 +145,66 @@ one line.
 - pytest-xdist 3.9.0, distribution modes and `--max-worker-restart`:
   <https://pytest-xdist.readthedocs.io/en/stable/distribution.html>.
 - ADR-0072 (coverage floors), ADR-0163 (sprint projects).
+
+## Amendment, 2026-12-22 — the Windows leg has nine workers, in three shifts of three (#2118)
+
+Three workers still run tests at a time, with `--dist load` and `--max-worker-restart 0`, in
+one pytest session that writes one JUnit report. What changes is how long a worker lives.
+
+**The problem.** A worker keeps much of what its tests made, because a closed shell is not
+freed (#2095). At the end of the Windows leg each of the three workers held 4.5 to 8.3 GiB, and
+7 to 11 GiB were in the pagefile of the 16 GiB runner (the probe of #2118, runs 51119409965 and
+51148184011). Code that reads the kept memory then waits for the disk: a full pass of the
+cyclic collector took 12 s to 143 s for 5 s to 8 s of computing, and tests that take under 5 s
+in most runs took up to 313 s. A `qtbot` wait limit or a wall-clock bound that such a stall ran
+into failed, in a different test each time: 10 of the 34 Windows legs that ended on 2026-12-22
+before 14:00 UTC. With the collector's full passes only between tests (`tests/conftest.py`, the
+first part of #2118), one of 20 legs still failed a 60 s wait, because the memory was still
+more than the runner has. pytest-xdist 3.9.0 has no option that ends a worker after some tests
+and starts a new one; it starts a worker again only after a crash.
+
+**The decision.** The Windows leg starts nine workers (`-n 9`), and the step sets
+`TETHER_TEST_SHIFTS` to `3`. Where that variable is set, `tests/conftest.py` gives pytest-xdist
+its scheduler through the hook `pytest_xdist_make_scheduler`: the `LoadScheduling` of
+pytest-xdist, with the workers in shifts. The first three workers run the tests of every third
+module, in the order of collection, and end, which gives their memory back. When the last of
+them has ended, the next three, which did nothing since they collected the tests, run the
+tests of the modules after those, and then the last three run the rest. In a shift the tests
+go to the next free worker, as before. `tests/test_marker_contract.py` pins both values: the
+worker count is three times the number of shifts, on the Windows leg alone.
+
+**Why three shifts.** Two shifts were measured first (`-n 6`, 12 runs of the leg with the
+probe, run 51157672070). All 12 passed, with the same 13,581 passed and 72 skipped tests as the
+leg of `main`. A worker held 2.8 to 5.4 GiB at the end of its shift, and the pagefile held 3.8
+to 5.0 GiB at the end of the first shift, against 7 to 11 GiB before. That is still more
+memory than the runner has: one wait stood still for 24 s of its 60 s limit there. The mean
+worker held 6.3 GiB after a whole leg and 3.7 GiB after half of one, which is about 1.1 GiB
+that does not depend on the tests and about 5.2 GiB for a whole leg of them. By that, three
+workers with a third of the tests each hold about 8.5 GiB, and the six that wait hold about
+0.4 GiB each, which the runner has. The pull request of #2118 holds the runs of the leg in
+three shifts.
+
+**Consequences.**
+
+- The modules alternate between the shifts, so each shift gets about a third of each group of
+  modules that the order of collection puts together (`test_gui_*`, `test_shell_*`).
+- A test never shares a worker with a test of a module of another shift. The order of tests in
+  a worker still differs between runs, as the decision above says.
+- A worker of a later shift holds about 0.4 GiB while it waits. Windows can move that to the
+  pagefile, so the hook of `tests/conftest.py` reads it back before the worker's first test.
+- The scheduler is a subclass of a class of pytest-xdist and uses its attributes (`pending`,
+  `node2pending`, `collection`). CI pins pytest-xdist 3.9.0; a newer version must pass the
+  tests of `tests/test_session_setup.py`, which run a small directory in four workers and two
+  shifts.
+- A worker that dies still fails the leg at once (`--max-worker-restart 0`), in each shift.
+- The Linux and macOS legs stay in one process, as above.
+- The shifts are not the repair of the cause. When a closed shell is freed (#2095), three
+  workers for the whole leg are enough again, and this amendment can go.
+
+**Rejected.**
+
+- **Two pytest sessions in the step, each with half of the modules.** Ten of ten runs passed
+  (run 51155494438), but the step then has two commands and two reports, and the skip budget
+  and the test times read one (`scripts/check_skips.py`, `scripts/test_times.py`).
+- **Longer wait limits in the tests.** The stalls are minutes long at the worst, and a limit
+  that long no longer tells a slow test from a hung one (#2118: no test is weakened).

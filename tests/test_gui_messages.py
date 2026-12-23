@@ -92,6 +92,34 @@ def test_every_status_message_is_in_the_panel_with_time_and_level(shell) -> None
     assert rows[0] == ("Information", startup)
 
 
+def test_an_info_line_offers_its_action_while_it_is_the_latest(shell) -> None:
+    """A result line can offer an action (#1979); a held warning keeps its own behind it."""
+    center, button, ran = shell.messages, shell.messages.action_button, []
+
+    center.post("Exported a.csv", Level.INFO, action=("Open folder", lambda: ran.append("a")))
+    assert not button.isHidden() and button.text() == "Open folder"
+    assert button.accessibleName() == "Open folder"
+    assert center.held == [] and center.dismiss_button.isHidden()  # a result is not held
+    shell._status("Molecule mol-1 (2/3)")
+    assert button.isHidden()  # the line is gone, and its offer with it
+
+    center.post(
+        "Set category unavailable: no categories",
+        action=("Add categories…", lambda: ran.append("held")),
+    )
+    center.post("Exported b.csv", Level.INFO, action=("Open folder", lambda: ran.append("b")))
+    assert button.text() == "Open folder"
+    button.click()
+    assert ran == ["b"]
+    assert not button.isHidden() and button.text() == "Add categories…"
+    assert button.accessibleName() == "Add categories"
+    assert button.toolTip() == "Add categories: Set category unavailable: no categories"
+    assert len(center.held) == 1  # the offer of the result line did not dismiss the warning
+    button.click()
+    assert ran == ["b", "held"]
+    assert button.isHidden() and center.held == []
+
+
 def test_the_messages_dock_is_hidden_by_default_and_in_the_view_menu(shell) -> None:
     assert shell.messages_dock.isHidden()
     toggles = [action for action in shell.view_menu.actions() if action.text() == "&Messages"]
