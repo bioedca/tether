@@ -4046,7 +4046,7 @@ A break between two parts of JSON does not change it:
 "map_optics":null,"map_path":null,
 "min_separation":null,"movie":"movie.tif","output":"movie.tether","overwrite":false,
 "pair_tol":2.0,"prealign":"translation","prealign_high_sigma":20.0,
-"prealign_low_sigma":1.0,"prealign_upsample":10,"ring_inner":6.0,"ring_outer":8.0,
+"prealign_low_sigma":1.0,"prealign_upsample":10,"refuse_over_gate":false,"ring_inner":6.0,"ring_outer":8.0,
 "rms_gate":0.5,"tdat":null,"tmap":null,"window":21},"version":1}
 ```
 

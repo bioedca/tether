@@ -213,6 +213,38 @@ class ExtractionError(Exception):
     """
 
 
+#: The error of a movie refused by ``refuse_over_gate``; ``tether batch`` records the
+#: same words for a movie its ``fail`` policy rejects.
+OVER_GATE_ERROR = "registration residual exceeds the gate (policy=fail)"
+
+
+class OverGateError(ExtractionError):
+    """A movie refused by ``refuse_over_gate``: its registration is over the gate (#351).
+
+    The message is always [`OVER_GATE_ERROR`][]; the attributes hold what the registration
+    measured, so a caller that asks the user what to do can show it.
+
+    Attributes
+    ----------
+    rms_residual : float
+        The RMS residual of the registration, in pixels.
+    gate_px : float
+        The gate it was judged against, in pixels: ``rms_gate``, or a map file's own gate.
+    n_control_points : int
+        The control-point pairs the residual was measured on.
+    """
+
+    def __init__(self, rms_residual: float, gate_px: float, n_control_points: int) -> None:
+        super().__init__(rms_residual, gate_px, n_control_points)
+        self.rms_residual = rms_residual
+        self.gate_px = gate_px
+        self.n_control_points = n_control_points
+
+    def __str__(self) -> str:
+        """Return [`OVER_GATE_ERROR`][]."""
+        return OVER_GATE_ERROR
+
+
 @dataclass(frozen=True)
 class ExtractOptions:
     """Tunables for [`extract_movie`][] (PRD §11.2; defaults mirror the library).
@@ -1150,6 +1182,7 @@ def _run_pipeline(
     donor_recipe: ChannelRecipe | None = None,
     acceptor_recipe: ChannelRecipe | None = None,
     recorded_binding: Mapping[str, str] | None = None,
+    refuse_over_gate: bool = False,
 ) -> _Extracted:
     """Run stages 1-15 on one movie, or on a movie pair, and return the unpersisted result.
 
@@ -1164,6 +1197,9 @@ def _run_pipeline(
     keep its channel at the map's channel size (ADR-0164); a native fit is made on them.
     ``recorded_binding`` is what the recipes a re-extraction reuses were bound to
     ([`_recipe_geometries`][]).
+
+    ``refuse_over_gate`` stops an over-gate registration here, before the molecules and
+    their traces are read ([`_check_gate`][]).
 
     ``identity`` is the files' [`_FileRead`][] records when the caller already hashed
     them ([`add_movie_to_project`][] does, to refuse a duplicate before the work);
@@ -1376,6 +1412,7 @@ def _run_pipeline(
                         app_version=__version__,
                     )
 
+            _check_gate(reg_map, refuse_over_gate=refuse_over_gate)
             molecules = colocalize(
                 donor_spots,
                 reg_map,
@@ -1957,8 +1994,8 @@ def extract_movie(
         frame_steps=frame_steps,
         donor_recipe=donor_recipe,
         acceptor_recipe=acceptor_recipe,
+        refuse_over_gate=refuse_over_gate,
     )
-    _check_gate(extracted, refuse_over_gate=refuse_over_gate)
 
     # --- Persist atomically (movie memmap is now closed) -----------------------
     # Build at a sibling temp path, then atomically replace the destination only
@@ -2221,15 +2258,16 @@ def _refuse_duplicate_movie(project_path: Path, sha256: str, movie_path: Path) -
         )
 
 
-#: The error of a movie refused by ``refuse_over_gate``; ``tether batch`` records the
-#: same words for a movie its ``fail`` policy rejects.
-OVER_GATE_ERROR = "registration residual exceeds the gate (policy=fail)"
+def _check_gate(reg_map: RegistrationMap, *, refuse_over_gate: bool) -> None:
+    """Raise when the registration is over its gate (#1151).
 
-
-def _check_gate(extracted: _Extracted, *, refuse_over_gate: bool) -> None:
-    """Raise before anything is written when the registration is over its gate (#1151)."""
-    if refuse_over_gate and extracted.reg_map.low_confidence:
-        raise ExtractionError(OVER_GATE_ERROR)
+    [`_run_pipeline`][] calls this as soon as the map is known, before the molecules and
+    their traces are read, so a refused movie costs no trace extraction (#351).
+    """
+    if refuse_over_gate and reg_map.low_confidence:
+        raise OverGateError(
+            float(reg_map.rms_residual), float(reg_map.gate_px), int(reg_map.n_control_points)
+        )
 
 
 def add_movie_to_project(
@@ -2364,8 +2402,8 @@ def add_movie_to_project(
         frame_steps=frame_steps,
         donor_recipe=donor_recipe,
         acceptor_recipe=acceptor_recipe,
+        refuse_over_gate=refuse_over_gate,
     )
-    _check_gate(extracted, refuse_over_gate=refuse_over_gate)
 
     try:
         with guarded_project_write(
@@ -2560,8 +2598,8 @@ def reextract_movie(
         donor_recipe=donor_recipe,
         acceptor_recipe=acceptor_recipe,
         recorded_binding=recorded_binding,
+        refuse_over_gate=refuse_over_gate,
     )
-    _check_gate(extracted, refuse_over_gate=refuse_over_gate)
 
     calibration_id = f"cal-{uuid4()}"
     try:
