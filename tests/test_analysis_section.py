@@ -1941,6 +1941,35 @@ def test_a_color_that_comes_again_colors_only_its_own_layer(dynamic_path, plot_i
         assert sum(owned, []) == sorted(set(sum(owned, []))), owned
 
 
+@pytest.mark.parametrize("empty", [(), (0, 2, 3), (1, 2, 3), (1, 2, 3, 4)])
+def test_a_color_reaches_the_boundary_of_its_own_alpha_shape(empty) -> None:
+    from matplotlib.colors import to_hex, to_rgba_array
+
+    from tether.analysis.cloud import alpha_shape
+    from tether.analysis.plot_export import render_alpha_shape
+    from tether.services import plots
+
+    grid = np.stack(np.meshgrid(np.linspace(0, 1, 5), np.linspace(0, 1, 5)), axis=-1).reshape(-1, 2)
+    # An empty shape draws no boundary, and the fifth layer has the first one's color.
+    results = [
+        (name, alpha_shape(grid, alpha=1e-6 if k in empty else 1.0))
+        for k, name in enumerate("abcdef")
+    ]
+    drawn = [k for k in range(6) if k not in empty]
+    assert [k for k, (_, shape) in enumerate(results) if not shape.is_empty] == drawn
+    for chosen in drawn:
+        figure = render_alpha_shape(results, time_dt=1.0)
+        layers = [
+            PlotSeries(name, None, color="#123456" if k == chosen else None)
+            for k, (name, _) in enumerate(results)
+        ]
+        plots._name_and_color(figure, "population_fret_cloud_alpha_shape", layers, results)
+        (axes,) = figure.axes
+        for artists in (axes.collections, axes.get_legend().legend_handles):
+            colors = [to_hex(to_rgba_array(artist.get_color())[0]) for artist in artists]
+            assert [k for k, c in zip(drawn, colors, strict=True) if c == "#123456"] == [chosen]
+
+
 @pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
 def test_every_plot_draws_with_colors_a_name_and_limits(section, dynamic_path, plot_id) -> None:
     from matplotlib.colors import to_hex

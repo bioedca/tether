@@ -1307,7 +1307,7 @@ def _name_and_color(
     A renderer draws the series in order, each in the color of its place, so an artist
     belongs to the next series of that color. From the fifth series on, a color comes
     again with another line style, marker or hatch, which tells the two apart; the lines of
-    an alpha shape carry no such name, but an empty shape, which draws nothing, is known.
+    an alpha shape carry no such name, but each shape that is not empty draws exactly one.
     """
     export = _plot_export()
     one = len(series) == 1
@@ -1357,7 +1357,7 @@ def _name_and_color(
             left.sort(key=lambda k: bool(turn) and k // cycle % len(marks[0]) != turn)
             for k in left:
                 if _repaint(artist, old[k], series[k].color):
-                    at = k
+                    at = k + 1 if shapes else k
                     break
     records = [dict(record) for record in getattr(figure, export._SERIES_ATTR)]
     for record, entry in zip(records, series, strict=True):
