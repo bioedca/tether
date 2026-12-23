@@ -46,8 +46,9 @@ rejected already another reason. The trace dock of the application and the comma
 (``tether label reject``) both run it, so both write the same rows (PRD §7.2,
 FR-WORKFLOW-7). [`choosable_reject_reasons`][] names the codes it accepts.
 
-Four functions write a free tag (#634): [`add_molecule_tag`][] and [`remove_molecule_tag`][]
-for the trace dock's tag field, [`add_condition_tag`][] and [`remove_condition_tag`][] for the
+Five functions write a free tag (#634): [`add_molecule_tag`][] and [`remove_molecule_tag`][]
+for the trace dock's tag field, [`restore_molecule_tags`][] for the undo and redo of those two
+(#1939), [`add_condition_tag`][] and [`remove_condition_tag`][] for the
 Conditions dialog. Each takes the open [`Project`][tether.project.core.Project] handle,
 refuses the write when another writer holds the project, as the ``Project`` setters do,
 and raises [`RequestRefused`][] for a tag the store cannot hold, before any write. They are
@@ -65,7 +66,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     import numpy as np
 
@@ -108,6 +109,7 @@ __all__ = [
     "reject_reason_meanings",
     "remove_condition_tag",
     "remove_molecule_tag",
+    "restore_molecule_tags",
     "resolved_frame_range",
     "resolved_window",
     "run",
@@ -149,6 +151,8 @@ class StoredMolecule:
         The row's category name; ``""`` when it has none.
     molecule_id
         The row's unique ``molecule_id``.
+    tags
+        The row's tags, in stored order (#1939); ``()`` when it has none.
     """
 
     row: int
@@ -158,6 +162,7 @@ class StoredMolecule:
     window: tuple[int, int]
     category: str = ""
     molecule_id: str = ""
+    tags: tuple[str, ...] = ()
 
 
 def resolved_frame_range(frame_range: Any, n_frames: int) -> tuple[int, int]:
@@ -209,6 +214,7 @@ def stored_rows(
     import h5py  # noqa: PLC0415
 
     from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project.molecule_edits import split_tags  # noqa: PLC0415
 
     wanted = set(molecule_keys)
     with h5py.File(Path(project_path), "r") as f:
@@ -231,6 +237,7 @@ def stored_rows(
                 window=resolved_window(record["analysis_window"], frame_range),
                 category=_text(record["category"]),
                 molecule_id=_text(record["molecule_id"]),
+                tags=split_tags(record["tags"]),
             )
         )
     return tuple(out)
@@ -1135,6 +1142,33 @@ def remove_molecule_tag(
         project,
         lambda: molecule_edits.remove_molecule_tag(
             project.path, molecule_key, tag, labeler=labeler
+        ),
+        f"molecule with molecule_key {molecule_key!r}",
+    )
+
+
+def restore_molecule_tags(
+    project: Any,
+    molecule_key: str,
+    tags: Mapping[str, Sequence[str]],
+    *,
+    labeler: str | None = None,
+    reason: str = "",
+) -> bool:
+    """Give each row of ``molecule_key`` its own tags back, by ``molecule_id`` (#1939).
+
+    The undo and redo of a tag edit, through
+    [`tether.project.molecule_edits.restore_molecule_tags`][], with its
+    ``/settings/tag_audit`` row, whose ``reason`` is ``reason``. Returns whether it wrote.
+    Raises as [`add_molecule_tag`][], and [`RequestRefused`][] when a row differs by more
+    than one tag.
+    """
+    from tether.project import molecule_edits  # noqa: PLC0415
+
+    return _write_tag(
+        project,
+        lambda: molecule_edits.restore_molecule_tags(
+            project.path, molecule_key, tags, labeler=labeler, reason=reason
         ),
         f"molecule with molecule_key {molecule_key!r}",
     )
