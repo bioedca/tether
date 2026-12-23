@@ -28,9 +28,8 @@ The harness itself is ``tests/_gui_harness.py``.
 
 While a test runs, the garbage collector does not read the heap that earlier tests left, and
 a pass over the whole heap runs only between tests. A modal window that a test leaves open is
-hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below), and a window that is
-no longer shown loses the keyboard focus there. Where the job asks, the pytest-xdist workers of
-a session work in shifts (``pytest_xdist_make_scheduler`` below).
+hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below). Where the job asks,
+the pytest-xdist workers of a session work in shifts (``pytest_xdist_make_scheduler`` below).
 
 Every pytest run loads this file, the isolated sidecar and deep environments included, so it
 imports only the standard library and pytest, and it loads the runner module only when a
@@ -205,38 +204,6 @@ def _hide_modal_windows_left_open() -> None:
         window.hide()
 
 
-def _take_the_focus_from_a_window_that_is_not_shown() -> None:
-    """Clear the keyboard focus that a test left in a window that is no longer shown.
-
-    On the offscreen platform a request to activate a window arrives as a queued event. When
-    the window closes before that event is handled, the event makes the closed window the
-    active one, and the first text field of that window gets the keyboard focus. Nothing takes
-    it away again. The application-wide key filter of a shell leaves every key to a focused
-    text field, so a key of the next test in the process does nothing.
-
-    ``tests/test_gui_preferences.py`` leaves the Preferences window so, and a key test of
-    ``tests/test_keymap_editor.py`` failed on Windows when it was the next GUI test of that
-    worker. Which worker gets which tests changes with the test modules of a session and with
-    the time the tests take, so that order must not decide a result.
-
-    The signals of the widget are blocked while it loses the focus. A text field that was
-    edited reports the end of the edit when it loses the focus, and no slot of a closed window
-    has to run between two tests for that. A focus in a window that is still shown stays, and
-    so does the window: nothing is closed or deleted here. The binding is read from
-    ``sys.modules``, so a session with no GUI test imports nothing.
-    """
-    widgets = sys.modules.get("PySide6.QtWidgets")
-    app = widgets.QApplication.instance() if widgets is not None else None
-    focus = app.focusWidget() if app is not None else None
-    if focus is None or focus.window().isVisible():
-        return
-    blocked = focus.blockSignals(True)
-    try:
-        focus.clearFocus()
-    finally:
-        focus.blockSignals(blocked)
-
-
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     """Let the garbage collector read the heap of earlier tests only between tests (#2118).
@@ -259,8 +226,6 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     after it becomes garbage, where the collector alone freed it at a moment of its choosing.
 
     A modal window that the test left open is hidden first (``_hide_modal_windows_left_open``).
-    Then a window that is not shown loses the keyboard focus
-    (``_take_the_focus_from_a_window_that_is_not_shown``).
 
     The first test of a process has such a pass before it. A pytest-xdist worker of a later
     shift (``pytest_xdist_make_scheduler`` below) did nothing since it collected the tests, so
@@ -271,7 +236,6 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     gc.freeze()
     yield
     _hide_modal_windows_left_open()
-    _take_the_focus_from_a_window_that_is_not_shown()
     gc.unfreeze()
     if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
         _read_the_whole_heap()

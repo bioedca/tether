@@ -3,8 +3,8 @@
 """What ``tests/conftest.py`` does between two tests of a session (#2118).
 
 It lets the garbage collector read the session's heap only there, and it hides a modal window
-that a test left open. It takes the keyboard focus from a window that is no longer shown. It
-also runs the pytest-xdist workers of a session in shifts where the job asks.
+that a test left open. It also runs the pytest-xdist workers of a session in shifts where the
+job asks.
 
 Each test here runs pytest on a small directory that holds a copy of that file, so the hook
 is the one every session loads, and the checks do not depend on what this session holds. In
@@ -178,45 +178,6 @@ def test_3_no_modal_window_is_active_again():
     assert all(shiboken6.isValid(kept) for kept in KEPT)
 """
 
-_THE_FOCUS_LEFT_IN_A_CLOSED_WINDOW = """
-import shiboken6
-from PySide6 import QtWidgets
-
-APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-KEPT = []
-HEARD = []
-
-
-def _window_with_an_edited_text_field():
-    window = QtWidgets.QDialog()
-    field = QtWidgets.QLineEdit(window)
-    field.insert("typed")  # so the field reports the end of the edit when it loses the focus
-    field.editingFinished.connect(lambda: HEARD.append("the edit ended"))
-    window.show()
-    window.activateWindow()
-    KEPT.extend([window, field])
-    return window
-
-
-def test_1_closes_a_window_before_its_activation_arrives():
-    _window_with_an_edited_text_field().close()
-    APP.processEvents()  # the activation arrives now, for a window that is closed
-    assert APP.focusWidget() is KEPT[1] and not KEPT[0].isVisible()
-
-
-def test_2_nothing_has_the_focus_and_the_closed_window_heard_nothing():
-    assert APP.focusWidget() is None
-    assert shiboken6.isValid(KEPT[0]) and shiboken6.isValid(KEPT[1]) and HEARD == []
-    _window_with_an_edited_text_field()  # this one stays open
-    APP.processEvents()
-    assert APP.focusWidget() is KEPT[3]
-
-
-def test_3_a_window_that_is_still_shown_keeps_its_focus():
-    assert APP.focusWidget() is KEPT[3] and KEPT[2].isVisible() and HEARD == []
-    KEPT[2].close()
-"""
-
 #: A plugin of the controller: it writes the name of each worker that has ended.
 _WORKERS_THAT_ENDED = """
 from pathlib import Path
@@ -280,15 +241,6 @@ def test_the_collector_reads_the_whole_heap_only_between_tests(tmp_path, source)
 @pytest.mark.gui
 def test_a_modal_window_that_a_test_left_open_is_hidden_and_not_deleted(tmp_path) -> None:
     proc = _run(tmp_path, _A_MODAL_WINDOW_LEFT_OPEN)
-    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
-    assert "3 passed" in proc.stdout
-
-
-@pytest.mark.gui
-def test_the_focus_that_a_test_left_in_a_closed_window_is_cleared_and_no_slot_runs(
-    tmp_path,
-) -> None:
-    proc = _run(tmp_path, _THE_FOCUS_LEFT_IN_A_CLOSED_WINDOW)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "3 passed" in proc.stdout
 
