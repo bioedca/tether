@@ -92,7 +92,8 @@ Idealized the project with consensus VB-HMM: 2 states, 2 molecules fitted (model
 
 The model is stored under the name of its method, `vbconhmm` or `ebhmm`. A fit replaces a
 model of the same name, and the dialog says so before you start. A stepped line is drawn over
-the blue efficiency trace of the selected molecule, if the fit included it. The line is black in
+the blue efficiency trace of the selected molecule, if the fit included it. Select another
+fitted molecule to see its line. The line is black in
 the light theme and white in the dark theme
 ([Application window themes and trace colors](../reference/gui-theme.md#trace-colors)).
 

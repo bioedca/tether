@@ -28,12 +28,12 @@ molecule's corrected E ([`tether.fret.corrected_fret`][] with its applied α and
 ``"corrected E"``. A molecule with no valid correction stays on apparent E, its axis reads
 ``"apparent E"``, and a note on the panel says so ([`NO_CORRECTION_TEXT`][]): never a blank
 or a silently substituted value. The choice is a view: it writes nothing to the project.
-The idealization **step overlay** is populated by
-the whole-project fit (#625) through [`TraceDock.set_idealization`][]; it stays
-empty/hidden until a molecule is idealized, and is cleared when a new trace is
-shown so a stale path never bleeds onto the next molecule. Its states were fitted on
-apparent E, so it is hidden while the panel shows corrected E, and the note says so
-([`IDEALIZATION_HIDDEN_TEXT`][]). tMAVEN visual-parity
+The idealization **step overlay** is populated through [`TraceDock.set_idealization`][]:
+the shell gives it the path the project stores for the shown molecule, on each selection and
+when a whole-project fit ends (#625, #2132). It is cleared when a new trace is shown, so one
+molecule's path never bleeds onto the next, and stays empty for a molecule with none. Its
+states were fitted on apparent E, so it is hidden while the panel shows corrected E, and
+the note says so ([`IDEALIZATION_HIDDEN_TEXT`][]). tMAVEN visual-parity
 of this plot is verified with the M6 seven-plot gallery (§10), not in this PR.
 Under the plots, the [`reject_reason`][tether.gui.trace_dock.TraceDock.reject_reason] row
 shows the reason of the shown molecule's reject and lets the curator choose another (#1496,
@@ -1721,7 +1721,7 @@ class TraceDock:
         self._menu_frame = None
         self._trace = trace
         # A new molecule invalidates any prior idealization overlay (_render below
-        # hides it via _render_idealization); a finished project fit repopulates it.
+        # hides it via _render_idealization); the shell then gives this one's own (#2132).
         self._idealized = None
         # The reason row showed the previous molecule; the shell shows this one's.
         self._reject_reason.clear()

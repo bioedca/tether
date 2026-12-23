@@ -761,3 +761,178 @@ def test_the_s_key_and_menu_item_hide_and_show_the_idealized_path(shell, qtbot, 
     assert action.isChecked() and dock.idealization_curve.isVisible()
     assert shell.status_message == "Idealized path shown"
     assert shell.molecule_list.currentRow() == 0  # S did not move the list
+
+
+# --- each selected molecule shows its own stored path (#2132) --------------------
+
+#: A fake fit's level for each molecule, by its place in the fit.
+_LEVELS = (0.2, 0.5, 0.8)
+
+
+@pytest.fixture
+def sidecar(monkeypatch):
+    """The sidecar is found and answers each fit at once, with a flat path per molecule."""
+    from tether.idealize import IdealizationResult, StateModel, read_smd
+    from tether.idealize.supervisor import ProbeResult
+    from tether.services import idealize as service
+
+    def fit(smd_path, *, nstates, model_type="vbconhmm", **_kwargs):
+        smd = read_smd(smd_path)
+        n = smd.n_molecules
+        model = StateModel(
+            model_type=model_type,
+            nstates=nstates,
+            means=np.array(_LEVELS[:nstates]),
+            variances=np.full(nstates, 0.01),
+            tmatrix=np.eye(nstates),
+            norm_tmatrix=np.eye(nstates),
+            elbo=-10.0,
+            dtype="FRET",
+            idealized=np.repeat(np.array(_LEVELS[:n])[:, None], smd.n_frames, axis=1),
+            ran=np.arange(n, dtype="int64"),
+        )
+        return IdealizationResult(
+            model=model,
+            state_paths={},
+            dwells=[],
+            model_path=Path(smd_path),
+            status={"ok": True},
+            molecule_keys=smd.molecule_keys,
+        )
+
+    monkeypatch.setattr(service, "_runner", fit)
+    monkeypatch.setattr(service, "_probe", lambda _supervision: ProbeResult(True, "fake"))
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+
+
+def _stored_fit(tmp_path, levels, *, fitted=None, model_name="vbconhmm", project=None):
+    """A project with a stored model: molecule ``i`` has the flat path ``levels[i]``.
+
+    ``fitted`` are the rows the model holds, every row by default. With ``project``, the
+    model is written to that project, after the ones it holds.
+    """
+    from _analysis_store import fresh_input_hashes, to_str
+    from tether.imaging.extract import read_molecules
+    from tether.project.idealize import write_idealization_model
+
+    path = (project or _store(tmp_path, n=len(levels))).path
+    rows = list(range(len(levels))) if fitted is None else list(fitted)
+    molecules = read_molecules(path)
+    hashes = fresh_input_hashes(path)
+    paths = np.repeat(np.asarray(levels, dtype="float64")[rows][:, None], 10, axis=1)
+    write_idealization_model(
+        path,
+        model_name=model_name,
+        model_type="vbconhmm",
+        nstates=1,
+        dtype="FRET",
+        means=np.array([0.5]),
+        variances=None,
+        tmatrix=None,
+        norm_tmatrix=None,
+        elbo=None,
+        idealized=paths,
+        state_paths=np.zeros(paths.shape, dtype="int64"),
+        molecule_keys=[to_str(molecules["molecule_key"][i]) for i in rows],
+        molecule_ids=[to_str(molecules["molecule_id"][i]) for i in rows],
+        input_hashes=[hashes[i] for i in rows],
+        intensity_quantity="corrected",
+        selected_by="fixed",
+        elbo_by_nstates=None,
+        app_version="test",
+        created_utc=f"2026-01-0{2 if project else 1}T00:00:00+00:00",
+        overwrite=False,
+    )
+    return path
+
+
+def _drawn(shell) -> float | None:
+    """The one level of the idealized path on screen, or ``None`` when no line is drawn."""
+    curve = shell.trace_dock.idealization_curve
+    if not curve.isVisible():
+        return None
+    (level,) = set(curve.getData()[1].tolist())
+    return level
+
+
+def test_after_a_fit_each_selected_molecule_shows_its_own_path(
+    shell, qtbot, tmp_path, sidecar
+) -> None:
+    from _analysis_store import to_str
+    from tether.gui.idealize_project import ProjectFit
+    from tether.imaging.extract import read_molecules
+
+    project = _store(tmp_path, n=3)
+    for key in read_molecules(project.path)["molecule_key"][:2]:
+        project.accept(to_str(key))
+    assert shell.load_project(project.path) is not None
+    assert shell.idealize_project(ProjectFit(nstates=2))
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert _drawn(shell) == pytest.approx(0.2)
+
+    shell.molecule_list.setCurrentRow(1)
+    assert _drawn(shell) == pytest.approx(0.5)
+    shell.molecule_list.setCurrentRow(0)
+    assert _drawn(shell) == pytest.approx(0.2)
+    # The fit left out the undecided molecule.
+    shell.molecule_list.setCurrentRow(2)
+    assert _drawn(shell) is None
+    assert "no idealized path: model vbconhmm did not fit the molecule" in shell.status_message
+
+
+def test_an_opened_project_shows_the_paths_it_stores(shell, tmp_path) -> None:
+    path = _stored_fit(tmp_path, [0.3, 0.6])
+    assert shell.load_project(path) is not None
+    assert shell.molecule_list.currentRow() == 0
+    assert _drawn(shell) == pytest.approx(0.3)
+    shell.molecule_list.setCurrentRow(1)
+    assert _drawn(shell) == pytest.approx(0.6)
+    assert shell.status_message == "Molecule mol-1 (2/2)"
+
+
+def test_a_molecule_with_no_stored_path_says_why(shell, tmp_path) -> None:
+    path = _stored_fit(tmp_path, [0.3, 0.6], fitted=[0])
+    assert shell.load_project(path) is not None
+    why = "model vbconhmm did not fit the molecule"
+    shell.molecule_list.setCurrentRow(1)
+    assert _drawn(shell) is None and shell.trace_dock.idealized_path is None
+    assert shell.status_message == f"Molecule mol-1 (2/2); no idealized path: {why}"
+
+    action = shell._act_show_idealized
+    action.trigger()
+    assert shell.status_message == "Idealized path hidden"
+    # Hidden by choice: the list no longer explains a line that nobody asked for.
+    shell.molecule_list.setCurrentRow(0)
+    shell.molecule_list.setCurrentRow(1)
+    assert shell.status_message == "Molecule mol-1 (2/2)"
+    action.trigger()
+    assert shell.status_message == f"Idealized path on, but not drawn: {why}"
+    shell.molecule_list.setCurrentRow(0)
+    assert _drawn(shell) == pytest.approx(0.3)
+
+
+def test_the_latest_model_that_fitted_the_molecule_gives_its_path(shell, tmp_path) -> None:
+    from tether.project import Project
+
+    path = _stored_fit(tmp_path, [0.3, 0.6])
+    # Written later, under a name that sorts first, and only for the second molecule.
+    _stored_fit(tmp_path, [0.1, 0.9], fitted=[1], model_name="ebhmm", project=Project.open(path))
+    assert shell.load_project(path) is not None
+    assert _drawn(shell) == pytest.approx(0.3)
+    shell.molecule_list.setCurrentRow(1)
+    assert _drawn(shell) == pytest.approx(0.9)
+
+
+def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path) -> None:
+    import h5py
+
+    path = _stored_fit(tmp_path, [0.3, 0.6])
+    with h5py.File(path, "r+") as f:  # the shape an ebFRET fit stores today (#2133)
+        group = f["idealization/vbconhmm"]
+        paths = group["idealized"][()]
+        del group["idealized"]
+        group["idealized"] = paths[:, :, None]
+    assert shell.load_project(path) is not None
+    shell.molecule_list.setCurrentRow(1)
+    assert _drawn(shell) is None
+    assert "no idealized path: the path of model vbconhmm cannot be drawn" in shell.status_message
