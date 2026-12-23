@@ -458,10 +458,10 @@ def test_the_application_starts_in_the_system_scheme(qapp, qtbot, system_scheme,
     with TetherShell() as shell:
         qtbot.addWidget(shell.window)
         expected = theme.theme(scheme)
-        sheet = qapp.styleSheet()  # a style sheet wraps the style; look beneath it
-        qapp.setStyleSheet("")
-        assert qapp.style().name().lower() == "fusion"
-        qapp.setStyleSheet(sheet)
+        # A style sheet wraps the style; look beneath it. Taking the sheet off and putting it
+        # back can make a theme change in a later test crash (#1936).
+        wrapped = [child.metaObject().className() for child in qapp.style().children()]
+        assert wrapped == ["QFusionStyle"]
         assert _window_colour(qapp) == expected.color("window")
         assert _background(shell.trace_dock.graphics) == expected.color("plot-background")
         assert shell.theme_actions["system"].isChecked()
