@@ -1931,3 +1931,36 @@ def test_a_part_shown_again_takes_the_theme_chosen_while_it_was_hidden(qtbot) ->
         for plot in (dock.crosscorr_plot, dock.fret_histogram):
             axis = plot.getAxis("bottom")
             assert QtGui.QPen(axis.pen()).color() == QtGui.QColor(second.color("plot-axis"))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_every_grid_is_drawn_behind_what_its_plot_shows(qtbot) -> None:
+    # #2135: the axes draw the grid, and pyqtgraph puts them over the curves, so a grid line
+    # cut a trace into dashes. The scene lists its items in drawing order, topmost first.
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(trace_from_smd(read_smd(FIXTURE).raw, 0, frame_time=0.1))
+
+        def check(grid_colour: str) -> None:
+            order = {item: i for i, item in enumerate(dock.graphics.scene().items())}
+            for plot in (dock.intensity_plot, dock.fret_plot, dock.crosscorr_plot):
+                axes = [plot.getAxis(name) for name in ("left", "bottom", "top", "right")]
+                assert plot.items
+                assert max(order[i] for i in plot.items) < min(order[a] for a in axes)
+                for axis in axes[:2]:
+                    assert axis.grid is not False
+                    assert QtGui.QPen(axis.tickPen()).color() == QtGui.QColor(grid_colour)
+
+        check(theme.current().color("plot-grid"))
+        for name in theme.THEME_NAMES:
+            dock.apply_theme(theme.theme(name))
+            dock.toggle_grid()
+            assert dock.crosscorr_plot.getAxis("left").grid is False
+            dock.toggle_grid()
+            check(theme.theme(name).color("plot-grid"))

@@ -2177,6 +2177,11 @@ class TraceDock:
     def _apply_grid(self) -> None:
         for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
             plot.showGrid(x=self._grid, y=self._grid, alpha=_GRID_ALPHA)
+            # The axes draw the grid, and pyqtgraph puts them over the view box and its
+            # curves, so a line would cut a trace into dashes (#2135).
+            below = plot.getViewBox().zValue() - 1
+            for name in ("left", "bottom", "top", "right"):
+                plot.getAxis(name).setZValue(below)
 
     def _apply_intensity_labels(self) -> None:
         label, units = _INTENSITY_LABELS[self._intensity_mode]
