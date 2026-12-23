@@ -3837,7 +3837,9 @@ Published the draft 1021: 10.5072/zenodo.1021, https://sandbox.zenodo.org/record
 Remove the writer lock of a path when a Tether process of yours held it on this computer and that
 process no longer runs. A process that is killed while it writes leaves such a lock. The lock then
 refuses the next writer, for example `tether extract --overwrite` or
-`tether export subset --overwrite`. The refusal of these two commands names this command.
+`tether export subset --overwrite`. The refusal of these two commands names this command. For a
+path that starts with `-`, write `--` before the path, as the refusal does:
+`tether lock recover -- -result.tether`.
 
 ```text
 tether lock recover [-h] path
@@ -3856,9 +3858,19 @@ of the application does. Then it releases the lock, so the file `<path>.lock` is
 `Project.read_lock_takeovers()` reads the record
 ([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
 
+> **Note.** The record is part of the project. A retry of `tether extract` or
+> `tether export subset` with `--overwrite` replaces the project together with its takeover
+> record. After that, only the `WARNING` line of the log shows the takeover. To keep the record,
+> copy the project before the retry.
+
 When `path` holds no project, Tether only removes `<path>.lock`. This is the case for an output
 that the stopped command did not write, and for a map file. The output line then says why
 Tether wrote no takeover record. The file `<path>.lock.guard` stays. Tether never removes it.
+
+Sometimes Tether cannot read the file at `path`, for example because of its permissions or a
+damaged disk. Or the file is a project that this Tether cannot write, such as one of a newer
+version. Tether then still releases the lock. It names the holder that it removed, says that it
+wrote no takeover record, and exits with code `1`.
 
 Tether refuses these locks, and it writes nothing:
 
@@ -3877,7 +3889,7 @@ log is set up, Python writes that line to stderr.
 
 **Exit codes:**
 
-- `0`: Tether removed the lock. For a project, it also recorded the takeover.
+- `0`: Tether removed the lock. It also recorded the takeover, or `path` is not a project.
 - `1`: the command failed. Tether could not read, take or release the lock, or another writer
   took the lock after the recovery. Or it could not write the takeover record. Tether then
   still releases the lock. The message names the step that failed.
@@ -3894,6 +3906,7 @@ $ tether lock recover movie.tether
 lock recover on movie.tether: took it from ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00) for ana@LAB-PC (pid 41377)
 movie.tether: removed the lock of ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00), a Tether process of yours on this computer that no longer runs
   recorded the takeover in movie.tether
+  a retry with --overwrite replaces the project together with this record; the WARNING line of the tether.project.lock log stays
   released the lock: movie.tether.lock is gone
 ```
 
