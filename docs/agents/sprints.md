@@ -226,8 +226,9 @@ zero.
 - **The maintainer's Greptile budget is copied here** (#1800). He sets it, and resets it whenever
   he likes, as two repository variables (Settings, Secrets and variables, Actions, Variables):
   `GREPTILE_BUDGET`, a number of credits, and `GREPTILE_BUDGET_SINCE`, the time the count starts,
-  such as `2026-12-07T23:07Z`. Once set, `greptile_usage.py --fail-over-share` counts Tether's
-  Greptile credits since that time against it, in place of the cycle's share and grant. A cloud
+  such as `2026-12-07T23:07Z`. Once set, `greptile_usage.py` counts Tether's Greptile credits
+  since that time against it, in place of the cycle's share and grant, and `--tier` asks a paid
+  tier only while it covers one; with none set, every gate review is `lite` (ADR-0175). A cloud
   session's proxy refuses the variables API, so the script there reads the copy this issue
   carries, as fresh as its last rewrite; run the workflow by hand to pass a change on at once.
 - To see the body without writing it: `<py> .agents/bin/review_dashboard.py --dry-run`.
