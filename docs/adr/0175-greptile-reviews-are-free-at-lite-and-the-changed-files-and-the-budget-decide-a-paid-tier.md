@@ -125,7 +125,8 @@ change to it still makes a pull request code (ADR-0142, decision 5), and its Gre
 
 **The numbers are fitted to one month of this repository.** The 420 pull requests merged from
 2026-11-22 to 2026-12-22 route as 307 `lite` (73%), 94 `base` and 19 `plus`. At the discounted
-prices below that is 30.2 credits, inside the 50 a month the maintainer plans to add (decision 6).
+prices below that is 30.2 credits a month. The seat held 40.8 credits on 2026-12-22 (the
+maintainer, in the same session), and he plans to add 50 a month (decision 6).
 
 ### 3. The budget steps the tier down
 
@@ -160,9 +161,9 @@ prices below that is 30.2 credits, inside the 50 a month the maintainer plans to
   `--tier` printed. CodeRabbit is the fallback only when Greptile refuses a `lite` review as well
   (ADR-0142, decision 4, which this narrows).
 
-The last two points and the place of the product requirements document in section 2 are the
-author's reading of decisions 1 to 4, and the maintainer confirms or changes them on the pull
-request of this record.
+The last two points and the place of the product requirements document in section 2 were the
+author's reading of decisions 1 to 4. The maintainer was asked about the three in the same chat
+session and kept them as written.
 
 ### 5. `apex` and TREX
 
@@ -181,16 +182,19 @@ start is earlier does not lose what it had used. A pull request reviewed on both
 instant reads its later free reviews as credits too: a clean review's only trace is the counter in
 Greptile's summary comment, which does not date them, so the counter is read whole, high and so the
 safe way. The maintainer sets the budget again once this merges, which starts a count under the new
-prices alone.
+prices alone: `GREPTILE_BUDGET` to the credits Greptile's usage page shows, as a whole number, and
+`GREPTILE_BUDGET_SINCE` to the instant he read them, at or after `TIERED_SINCE`. Until this merges
+the script on `main` still counts every review as one credit, so the budget stays as it is.
 
 The count of a cycle (`--cycle`, or no budget) is unchanged and still reads every review as one
 credit. It describes the plan before this one.
 
 ### 7. When the plan changes to Pro
 
-On Pro a `lite` review costs 0.25 credits and runs "through Auto mode only"
-([pricing](https://www.greptile.com/pricing), read 2026-12-22), so it can be neither free nor set as
-the default tier. This record is written for Core. Before the seat moves to Pro the maintainer
+On Pro a `lite` review costs 0.25 credits, 0.05 with the discount, and runs "through Auto mode
+only" ([pricing](https://www.greptile.com/pricing), read 2026-12-22), so it can be neither free nor
+set as the default tier. In Auto mode Greptile picks the tier of each review, and a request can
+raise its choice but not lower it. This record is written for Core. Before the seat moves to Pro the maintainer
 decides again: whether the default becomes Auto with `plus` as its deepest tier, how many `lite`
 reviews a pull request may take, and what a review asked at no tier is counted at. Until that
 decision merges, a seat on Pro should be read as having no free tier.
@@ -210,7 +214,9 @@ decision merges, a seat on Pro should be read as having no free tier.
 - Not verified here: Greptile documents the tier request for `base`, `plus` and `apex`, and its
   documentation does not mention `lite` at all. That a request raises a `lite` default for one
   review follows from the pages quoted above; the first routed pull request confirms it on the
-  review's summary, which shows the tier of a `plus` review, and on Greptile's usage page.
+  review's summary, which shows the tier of a `plus` review, and on Greptile's usage page. The
+  maintainer had the gate review of this record's own pull request asked at `base` to check it,
+  and that pull request records what the review and the usage page showed.
 
 ## More information
 
