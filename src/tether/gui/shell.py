@@ -32,7 +32,9 @@ The window hosts its **sections** (#341, ADR-0116): the central widget is a
 ``QStackedWidget`` with one page per section of the
 [`SectionRegistry`][tether.gui.sections.SectionRegistry] — Prepare, Curate and
 correct, Analyze (Deposit is registered but hidden until #956) — and each dock belongs to
-one section and shows only while that section is current.
+one section and shows only while that section is current. The update notice of
+``tether-gui`` puts its bar above that widget, in a central widget that holds both
+([`tether.gui.update_notice`][], #1930).
 [`TetherShell.set_section`][tether.gui.shell.TetherShell.set_section] switches; a
 switch never touches the session lock of ADR-0055.
 
@@ -108,10 +110,13 @@ from tether.gui.sections import (
 from tether.gui.task_service import TaskService
 from tether.gui.undo import (
     CATEGORY,
+    CATEGORY_LIST,
     CURATION,
     CURATION_BULK,
+    TAGS,
     WINDOW,
     WINDOW_BULK,
+    CategoryListState,
     UndoEntry,
     UndoStack,
     WindowState,
@@ -127,6 +132,7 @@ from tether.services.curation import (
     curation_traces,
     molecule_states,
     overlap_lookup,
+    restore_molecule_tags,
     stored_molecule,
     stored_rows,
     summed_bleach_frame,
@@ -137,7 +143,7 @@ if TYPE_CHECKING:
     from os import PathLike
     from typing import Protocol
 
-    from pyqtgraph.Qt import QtWidgets
+    from pyqtgraph.Qt import QtCore, QtWidgets
 
     from tether.analysis.overlap import OverlapInfo
     from tether.gui.category_editor import CategoryEdit, CategoryEditor, CategorySource
@@ -265,6 +271,14 @@ _DEFAULT_SECTION = CURATE_SECTION
 #: The version of the window layout the shell stores (#1933). A stored layout of another
 #: version is not restored, so raise it when a change makes an older layout wrong.
 _LAYOUT_VERSION = 1
+
+#: The size of a window with no stored layout (#1930): this share of the available screen
+#: in each direction, and at most this width and height in logical pixels.
+_FIRST_SCREEN_SHARE = 0.8
+_FIRST_SIZE_CAP = (1600, 1000)
+#: The height kept above the start page for the update question of a first start, whose bar
+#: is put there after the window has its size ([`tether.gui.update_notice`][]).
+_QUESTION_ROOM = 80
 
 #: The docks built on first use, after the stored layout was restored (#628). A stored
 #: layout that places a dock the window lacks and that is not one of these names a dock
@@ -507,6 +521,36 @@ def _category_state(rows: Sequence[StoredMolecule]) -> tuple[tuple[str, str], ..
     return tuple((m.molecule_id, m.category) for m in rows)
 
 
+def _tag_state(rows: Sequence[StoredMolecule]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Each stored row's ``(molecule_id, tags)``, the tag state an undo writes back (#1939).
+
+    Raises ``KeyError`` when ``rows`` is empty.
+    """
+    if not rows:
+        raise KeyError("no stored row of the molecule")
+    return tuple((m.molecule_id, m.tags) for m in rows)
+
+
+def _category_list_state(
+    path: str | Path, condition_id: str, keys: Sequence[str] = ()
+) -> CategoryListState:
+    """The category list of ``condition_id`` as an undo writes it back (#1939).
+
+    ``keys`` are the molecules a rename writes; the state holds the category of each of
+    their rows that is of the condition.
+    """
+    from tether.services.curation import category_names
+
+    rows: dict[str, list[StoredMolecule]] = {}
+    for stored in stored_rows(path, keys) if keys else ():
+        if stored.condition_id == condition_id:
+            rows.setdefault(stored.molecule_key, []).append(stored)
+    return CategoryListState(
+        names=tuple(category_names(path, condition_id)),
+        rows=tuple((key, _category_state(rows[key])) for key in keys if key in rows),
+    )
+
+
 def _movie_panel_unavailable() -> str | None:
     """Why no napari movie panel can be built in this process, or ``None`` (#356).
 
@@ -544,6 +588,84 @@ def _new_movie_panel() -> Any:
     from tether.gui.movie_panel import NapariMoviePanel
 
     return NapariMoviePanel(title="Tether — movie", show=False)
+
+
+def _elided_label() -> Any:
+    """A one-line label that draws its text elided with ``…`` where it has too little room (#1935).
+
+    ``text()`` stays whole, for the tooltip and a screen reader; ``shown_text()`` is the text
+    as drawn. The section bar can shrink it, so it never pushes the item after it off the bar.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    class _ElidedLabel(QtWidgets.QLabel):
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - Qt override
+            width = self.fontMetrics().horizontalAdvance("Next step…")
+            return QtCore.QSize(width, super().minimumSizeHint().height())
+
+        def shown_text(self) -> str:
+            return self.fontMetrics().elidedText(
+                self.text(), QtCore.Qt.TextElideMode.ElideRight, self.contentsRect().width()
+            )
+
+        def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
+            painter = QtGui.QPainter(self)
+            self.style().drawItemText(
+                painter,
+                self.contentsRect(),
+                self.alignment(),
+                self.palette(),
+                self.isEnabled(),
+                self.shown_text(),
+                self.foregroundRole(),
+            )
+            painter.end()
+
+    label = _ElidedLabel()
+    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    return label
+
+
+def _step_control(readiness: Any, keymap: Keymap) -> str:
+    """The control that does the next step, to follow its text on the section bar (#1935).
+
+    Return ``""`` when the step has no control of its own: a job to wait for or to retry, or
+    accept and reject with no key. The window has no fit control in Analyze, so the text for
+    the fits names the menu of Curate and correct.
+    """
+    from tether.gui import corrected_review as review
+    from tether.gui.keymap_editor import chord_label
+
+    step = readiness.next_step
+    if step.stage is None:
+        return ""
+    stage = readiness.stage(step.stage)
+    if step.action != stage.action or stage.state.value == "running":
+        return ""
+    if step.stage in ("sources", "map", "traces"):
+        return "click Extract…"
+    if step.stage == "curation":
+        keys = []
+        for action, verb in ((CurationAction.ACCEPT, "accept"), (CurationAction.REJECT, "reject")):
+            chords = sorted(keymap.chords_for(Command(action)), key=lambda c: (c[1], c[0]))
+            if chords:
+                keys.append(f"{chord_label(*chords[0])} to {verb}")
+        return "press " + ", ".join(keys) if keys else ""
+    if step.stage == "corrections":
+        button = {
+            "CALIBRATION_APPROVED": review.APPLY_TEXT,
+            "CORRECTED_REVIEW": review.FINISH_TEXT,
+            "CALIBRATION_STALE": review.AGAIN_TEXT,
+        }.get(readiness.correction_state)
+        if button is not None:
+            return f"click {button} on {review.TITLE}"
+        return "choose Corrections → Review factors"
+    if step.stage == "fits":
+        # A stale fit that came from tMAVEN goes back there, not to a fit of the window.
+        if step.action.startswith("hand "):
+            return "choose Hand-off → Hand to tMAVEN… in Curate and correct"
+        return "choose Idealize → Idealize project… in Curate and correct"
+    return ""
 
 
 def _local_paths(mime: Any) -> list[Path]:
@@ -710,6 +832,7 @@ class CheatSheetOverlay:
             self._note_label = QtWidgets.QLabel(note)
             self._note_label.setWordWrap(True)
             layout.addWidget(self._note_label)
+        self._opened_size: Any | None = None
         self.refresh()
 
     @property
@@ -765,7 +888,12 @@ class CheatSheetOverlay:
             self._note_label.setText(note)
 
     def show(self) -> None:
+        """Show the sheet with every row in view, or at the size the user gave it (#1970)."""
+        from tether.gui.keymap_editor import fit_to_table
+
         self.refresh()
+        if self._opened_size in (None, self._dialog.size()):
+            self._opened_size = fit_to_table(self._dialog, self._table)
         self._dialog.show()
 
 
@@ -1507,14 +1635,14 @@ class TetherShell:
             self._window,
             self.open_help,
             shown=lambda: self._show_hint(self._section),
-            resized=self._place_hint,
+            page=self._section_stack,
+            page_moved=self._place_hint,
         )
         # The default layout, kept before a stored one is restored, for View -> Reset
-        # layout (#628). A window never shown reports Qt's placeholder size and takes its
-        # real one from its size hint on the first show; adjustSize applies that sizing now,
-        # so the size kept is the one a fresh launch shows.
+        # layout (#628). A window never shown reports Qt's placeholder size, and adjustSize
+        # gives it a real one, so the docks have sizes to keep. The size a fresh launch shows
+        # is set at the end, once the section bar and the status bar are filled (#1930).
         self._window.adjustSize()
-        self._default_size = self._window.size()
         self._default_state = self._window.saveState(_LAYOUT_VERSION)
         self._default_docks = set(self._dock_default_area)
 
@@ -1724,9 +1852,8 @@ class TetherShell:
         self._act_next_step.setObjectName("next-step")
         self._act_next_step.triggered.connect(self.go_to_next_step)
         self._section_bar.addSeparator()
-        self._next_step_label = QtWidgets.QLabel()
+        self._next_step_label = _elided_label()
         self._next_step_label.setObjectName("next-step-label")
-        self._next_step_label.setWordWrap(False)
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
         # The ? of each section (#1938): it shows while its section shows.
@@ -1852,6 +1979,11 @@ class TetherShell:
         self._window.statusBar().addPermanentWidget(self._jobs_indicator)
         self._messages.subscribe(lambda message: self._jobs.note_line(message.text))
 
+        # The size of a window with no stored layout (#1930). What the section bar and the
+        # start page need is read once, now, so View -> Reset layout gives the same size later
+        # on the same screen, whatever is open.
+        self._first_need = self._read_first_need()
+        self._window.resize(self._first_size())
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
 
@@ -1925,12 +2057,18 @@ class TetherShell:
 
     @property
     def next_step_action(self) -> Any:
-        """The **Go to** action of the guided mode: it opens the section of the next step."""
+        """The **Go to** action of the guided mode: it opens the section of the next step.
+
+        It is hidden while it would lead nowhere: in that section, or with none to open (#1935).
+        """
         return self._act_next_step
 
     @property
     def next_step_text(self) -> str:
-        """The next step the section bar shows now: the text of ``tether status``."""
+        """The next step on the section bar, whole: the text of ``tether status``.
+
+        In the section of the step, the control to use follows it (#1935).
+        """
         return self._next_step_label.text()
 
     def go_to_next_step(self) -> str | None:
@@ -2022,20 +2160,21 @@ class TetherShell:
         self._sync_review_page()
         for gate in self._requirement_gates:
             gate.update(self._readiness)
+        self._sync_next_step()
+
+    def _sync_next_step(self) -> None:
+        """Show the next step, and **Go to** only while another section shows (#1935)."""
         step = guided_step(self._readiness, self._sections)
-        if step is None:
-            self._next_step_label.setText("Next step: open or import a project")
-            self._act_next_step.setText("Go to the next step")
-            self._act_next_step.setEnabled(False)
-            return
-        self._next_step_label.setText(f"Next step: {step.action}")
-        self._next_step_label.setToolTip(step.action)
-        if step.section is None:
-            self._act_next_step.setText("Go to the next step")
-            self._act_next_step.setEnabled(False)
-        else:
-            self._act_next_step.setText(f"Go to {step.title}")
-            self._act_next_step.setEnabled(True)
+        text = "open or import a project" if step is None else step.action
+        goes = step is not None and step.section not in (None, self._section)
+        if step is not None and step.section == self._section:
+            control = _step_control(self._readiness, self._keymap)
+            text += f" — {control}" if control else ""
+        self._next_step_label.setText(f"Next step: {text}")
+        self._next_step_label.setToolTip(self._next_step_label.text())
+        self._act_next_step.setText(f"Go to {step.title}" if goes else "Go to the next step")
+        self._act_next_step.setVisible(goes)
+        self._act_next_step.setEnabled(goes)
 
     def set_section(self, section_id: str) -> None:
         """Show the section ``section_id``: its page, its docks, and no other section's docks.
@@ -2049,6 +2188,7 @@ class TetherShell:
             return
         self._show_section(section_id)
         self._section_actions[section_id].setChecked(True)
+        self._sync_next_step()
         # An open cheat-sheet follows the section, so it never lists keys that do not act.
         self._cheatsheet.refresh()
 
@@ -3281,19 +3421,30 @@ class TetherShell:
             CURATE_SECTION, "Ranker", self._ranker_panel.widget, DockArea.RIGHT
         )
 
-    def _set_ranker_model(self, text: str, level: Any = None) -> None:
-        """Show the state of the ranker in its dock and in the status area."""
-        from tether.gui.messages import Level
+    def _set_ranker_model(self, text: Any, level: Any = None) -> None:
+        """Show the state of the ranker in its dock and in the status area.
 
+        ``text`` is a line, or the [`RefusalMessage`][tether.gui.messages.RefusalMessage] of a
+        ranker with no model (#1924).
+        """
+        from tether.gui.messages import Level, Place, RefusalMessage, show_refusal
+
+        if isinstance(text, RefusalMessage):
+            if self._ranker_panel is not None:
+                self._ranker_panel.set_model(text.text)
+            show_refusal(
+                text, Place.BANNER, self._window, level=level or Level.INFO, source="Ranker"
+            )
+            return
         if self._ranker_panel is not None:
             self._ranker_panel.set_model(text)
         self._status(f"Ranker: {text}", level or Level.INFO)
 
-    def _feature_gap_text(self, path: Path, reason: str | None = None) -> str | None:
+    def _feature_gap_text(self, path: Path, needs_values: bool = False) -> str | None:
         """Why molecules lack feature values, in plain words, else ``None`` (#1967).
 
-        Some molecules have no row in the feature cache, or ``reason`` (a ranking reason)
-        asks for the values to be computed again. The text names no Python function.
+        Some molecules have no row in the feature cache, or ``needs_values``: the ranking
+        service found values that must be computed again. The text names no Python function.
         """
         from tether.services.feature_values import feature_coverage
 
@@ -3303,13 +3454,13 @@ class TetherShell:
             coverage = None
         if coverage is not None and not coverage.complete:
             return coverage.describe()
-        if reason is not None and "compute_features" in reason:
+        if needs_values:
             return "the feature values must be computed again"
         return None
 
-    def _show_feature_gap(self, path: Path, reason: str | None) -> None:
+    def _show_feature_gap(self, path: Path, needs_values: bool) -> None:
         """Show in the Ranker dock which molecules lack feature values, with Compute now."""
-        gap = self._feature_gap = self._feature_gap_text(path, reason)
+        gap = self._feature_gap = self._feature_gap_text(path, needs_values)
         if self._ranker_panel is not None:
             text = None
             if gap is not None:
@@ -3428,7 +3579,7 @@ class TetherShell:
             )
             return
         self._presort_read = read
-        self._show_feature_gap(path, read.reason)
+        self._show_feature_gap(path, read.needs_values)
         self._open_model_sessions(path, read)
         row = self._molecule_list.currentRow()
         self._open_movie = self._traces[row].movie_id if 0 <= row < len(self._traces) else None
@@ -3467,7 +3618,7 @@ class TetherShell:
         A condition whose model loaded (#640) is scored by that model; the other molecules
         by the fit of the project at open (#639), when there is one.
         """
-        from tether.gui.ranker_panel import plain_reason
+        from tether.gui.ranker_panel import values_refusal
         from tether.services.ranking import combined_fit, model_scores
 
         read = self._presort_read
@@ -3483,11 +3634,11 @@ class TetherShell:
                 continue
             used.append(cid)
         if fit is None and not scores:
+            text: Any = f"No model loaded: {reason}. The list is in file order."
             if self._feature_gap is not None:
-                reason = f"{self._feature_gap}; press Compute now to compute them"
-            elif reason is not None:
-                reason = plain_reason(reason)
-            self._set_ranker_model(f"No model loaded: {reason}. The list is in file order.", level)
+                what = "No model loaded: the list is in file order"
+                text = values_refusal(what, self._feature_gap, read.detail)
+            self._set_ranker_model(text, level)
             return
         self._presort_fit = combined_fit(read, fit, scores)
         self._file_order_gate.recheck()
@@ -4665,6 +4816,7 @@ class TetherShell:
         """Rank the molecules like ``store_row``'s in ``scope`` and show them in the dock."""
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        from tether.gui.messages import Level, Place, RefusalMessage, show_refusal
         from tether.services.ranking import similar_traces
 
         verb = "Find similar"
@@ -4679,7 +4831,9 @@ class TetherShell:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._similar = result
         reason = self._show_similar(name)
-        if reason is not None:
+        if isinstance(reason, RefusalMessage):
+            show_refusal(reason, Place.BANNER, self._window, level=Level.INFO, source=verb)
+        elif reason is not None:
             self._status(f"{verb}: no result: {reason}")
         else:
             where = "its movie" if scope == "movie" else "its condition"
@@ -4740,23 +4894,22 @@ class TetherShell:
             return name, "", ""
         return name, STATE_TEXT[state.curation], state.category
 
-    def _show_similar(self, name: str) -> str | None:
+    def _show_similar(self, name: str) -> Any:
         """Show ``self._similar`` in the Similar traces dock, and show the dock.
 
-        Returns why there is no result, as the header says it, else ``None``. A result with no
-        feature values says so in plain words and offers **Compute now** (#1967).
+        Returns why there is no result, else ``None``. For a project whose molecules lack
+        feature values that is a [`RefusalMessage`][tether.gui.messages.RefusalMessage], and
+        the dock offers **Compute now** (#1967, #1924).
         """
-        from tether.gui.ranker_panel import plain_reason
-        from tether.gui.similar_panel import distance_text, header_text
+        from tether.gui.ranker_panel import values_refusal
+        from tether.gui.similar_panel import distance_text, header_text, no_result_text
 
         result = self._similar
-        reason, offer = result.reason, False
-        if reason is not None and self._project_path is not None:
-            gap = self._feature_gap_text(self._project_path, reason)
+        refusal = None
+        if result.reason is not None and self._project_path is not None:
+            gap = self._feature_gap_text(self._project_path, result.needs_values)
             if gap is not None:
-                reason, offer = f"{gap}; press Compute now to compute them", True
-            else:
-                reason = plain_reason(reason)
+                refusal = values_refusal(no_result_text(name, result.scope), gap, result.detail)
         self._ensure_similar_dock()
         assert self._similar_panel is not None and self._similar_dock is not None
         rows = []
@@ -4770,18 +4923,19 @@ class TetherShell:
             features=result.features,
             constant_features=result.constant_features,
             n_unsearchable=result.n_unsearchable,
-            reason=reason,
+            reason=result.reason,
         )
         self._similar_panel.show_result(
-            header,
+            header if refusal is None else refusal.text,
             result.scope,
             rows,
             self._similar_categories(result.row),
-            offer_compute=offer,
+            empty=result.reason is not None,
+            offer_compute=refusal is not None,
         )
         self._similar_dock.setVisible(True)
         self._similar_dock.raise_()
-        return reason
+        return result.reason if refusal is None else refusal
 
     def _similar_categories(self, store_row: int) -> list[str]:
         """The category list of the condition of ``store_row``'s molecule, or ``[]``."""
@@ -4962,7 +5116,7 @@ class TetherShell:
                 CATEGORY,
                 key,
                 list_row,
-                f"category {name} for {target}",
+                f"category {name} of {target}",
                 before,
                 after=_read_or_none(read),
             )
@@ -6280,7 +6434,8 @@ class TetherShell:
         self._window.setWindowState(
             self._window.windowState() & ~(state.WindowMaximized | state.WindowFullScreen)
         )
-        self._window.resize(self._default_size)
+        # For the screen the window is on now, which need not be the one it started on.
+        self._window.resize(self._first_size())
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
         self._fitted_sections = {}
         self._enforce_sections(shown_by_section=every_dock)
@@ -6316,7 +6471,7 @@ class TetherShell:
             + separator * len(widths)
             + self._section_stack.minimumSizeHint().width()
         )
-        room = self._available_width() - (
+        room = self._available_size().width() - (
             self._window.frameGeometry().width() - self._window.width()
         )
         wanted = min(needed, room)
@@ -6377,10 +6532,48 @@ class TetherShell:
                 QtCore.Qt.Orientation.Horizontal,
             )
 
-    def _available_width(self) -> int:
-        """The width of the screen the window is on, less the taskbar and the like."""
+    def _available_size(self) -> QtCore.QSize:
+        """Return the size of the window's screen, less the taskbar and the like."""
+        from pyqtgraph.Qt import QtCore
+
         screen = self._window.screen()
-        return 0 if screen is None else screen.availableGeometry().width()
+        return QtCore.QSize(0, 0) if screen is None else screen.availableGeometry().size()
+
+    def _read_first_need(self) -> QtCore.QSize:
+        """Return the size that shows the section bar and the start page whole (#1930)."""
+        from pyqtgraph.Qt import QtCore
+
+        bars = (self._window.menuBar(), self._section_bar, self._window.statusBar())
+        return QtCore.QSize(
+            self._section_bar.sizeHint().width(),
+            _QUESTION_ROOM
+            + self._start_page.whole_height()
+            + sum(bar.sizeHint().height() for bar in bars),
+        )
+
+    def _first_size(self) -> QtCore.QSize:
+        """Return the size of the window on its screen when no layout is stored (#1930).
+
+        It is ``_FIRST_SCREEN_SHARE`` of the available screen, at most ``_FIRST_SIZE_CAP``.
+        Where that would cut the section bar or the start page, the window is as large as
+        they need, as far as the screen allows.
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        screen = self._available_size()
+        share = QtCore.QSize(
+            int(screen.width() * _FIRST_SCREEN_SHARE), int(screen.height() * _FIRST_SCREEN_SHARE)
+        )
+        title = self._window.style().pixelMetric(
+            QtWidgets.QStyle.PixelMetric.PM_TitleBarHeight, None, self._window
+        )
+        room = screen - QtCore.QSize(0, title)
+        return (
+            share.boundedTo(QtCore.QSize(*_FIRST_SIZE_CAP))
+            .expandedTo(self._first_need)
+            .boundedTo(room)
+            .expandedTo(self._window.minimumSizeHint())
+        )
 
     def _dock_width_need(self, dock: Any) -> int:
         """The width ``dock`` shows its controls in unclipped, and its tab group's names whole."""
@@ -7754,7 +7947,7 @@ class TetherShell:
         if self._hint_card is not None:
             from tether.gui.help_links import place_hint_card
 
-            place_hint_card(self._hint_card, self._window)
+            place_hint_card(self._hint_card, self._window, self._section_stack)
 
     @property
     def first_use_hints(self) -> bool:
@@ -7836,6 +8029,7 @@ class TetherShell:
         """
         self._keymap.bindings = dict(keymap.bindings)
         self._cheatsheet.refresh()
+        self._sync_next_step()  # it names the accept and reject keys (#1935)
         if self._keymap_file is None:
             self._status("Keyboard shortcuts changed for this session (no keymap file to save to)")
             return False
@@ -9574,7 +9768,8 @@ class TetherShell:
         nor the ranker's labels. Refused with a status message, with nothing written: in a
         read-only project, while idealization runs, with no project molecule selected, and
         for a tag with a comma or a control character or a tag of the pipeline. A tag the
-        molecule carries already writes nothing. Returns whether a tag was written.
+        molecule carries already writes nothing. A written tag is one step of the undo list
+        (#1939). Returns whether a tag was written.
         """
         return self._write_tag(tag, add=True)
 
@@ -9582,7 +9777,8 @@ class TetherShell:
         """Remove the free tag ``tag`` from the selected molecule (#634).
 
         A click on the tag in the trace dock. The same rules as [`add_tag`][]; a tag of
-        the pipeline is refused. Returns whether a tag was removed.
+        the pipeline is refused. An undo puts the tag back in its earlier place. Returns
+        whether a tag was removed.
         """
         return self._write_tag(tag, add=False)
 
@@ -9600,6 +9796,11 @@ class TetherShell:
         target = self._logged_name(key, row)
         name = tag.strip()
         write = add_molecule_tag if add else remove_molecule_tag
+
+        def read() -> tuple[tuple[str, tuple[str, ...]], ...]:
+            return _tag_state(stored_rows(project.path, (key,)))
+
+        before = _read_or_none(read)
         try:
             self._guard_session_write(project, nonce)
             written = write(project, key, name, labeler=self._curator_name)
@@ -9607,8 +9808,13 @@ class TetherShell:
             self._status(f"{verb} refused: {exc}")
             return False
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            self._keep_history_if_unchanged(key, before, read)
             self._status(f"{verb} failed: {exc}")
             return False
+        if written:
+            step = f"tag “{name}”" if add else f"removal of tag “{name}”"
+            after = _read_or_none(read)
+            self._record_undo(TAGS, key, row, f"{step} of {target}", before, after=after)
         rows = self._molecule_view.rows_of_key(key)
         for each in rows:
             state = self._molecule_view.state(each)
@@ -9917,7 +10123,12 @@ class TetherShell:
         self._sync_undo_actions()
 
     def _keep_history_if_unchanged(
-        self, key: str | tuple[str, ...], before: object, read: Callable[[], object]
+        self,
+        key: str | tuple[str, ...],
+        before: object,
+        read: Callable[[], object],
+        *,
+        condition_id: str = "",
     ) -> None:
         """Keep molecule ``key``'s entries after a failed write only if its state is unchanged.
 
@@ -9925,28 +10136,37 @@ class TetherShell:
         its label and then fail on its reject-log row. An undo or a redo written over such
         a state would take it back unseen, so the molecule's entries leave both lists
         unless its state can be read and still equals ``before``. A tuple of keys (a bulk
-        entry, #643) drops the entries of each of them.
+        entry, #643) drops the entries of each of them, and ``condition_id`` those of the
+        condition's category list (#1939).
         """
         if before is not None and _read_or_none(read) == before:
             return
-        self._forget_undo(*((key,) if isinstance(key, str) else key))
+        self._forget_undo(*((key,) if isinstance(key, str) else key), condition_id=condition_id)
 
-    def _forget_undo(self, *keys: str) -> None:
+    def _forget_undo(self, *keys: str, condition_id: str = "") -> None:
         """Drop the entries of each molecule of ``keys`` from both lists.
 
         See [`UndoStack.forget`][]. A bulk entry passes every key it holds, so no molecule
         of it keeps an earlier entry that its stored state no longer supports (#643).
+        ``condition_id`` drops the entries of that condition's category list too (#1939).
         """
         for key in keys:
             self._undo.forget(key)
+        if condition_id:
+            self._undo.forget_condition(condition_id)
         self._sync_undo_actions()
 
     def _sync_undo_actions(self) -> None:
         """Name the action each Edit entry acts on, and enable it only when there is one."""
         undo, redo = self._undo.undo_entry, self._undo.redo_entry
-        self._act_undo.setText(f"&Undo {undo.description}" if undo else "&Undo")
+
+        def name(entry: UndoEntry) -> str:
+            # A menu reads a lone "&" as a mnemonic, and a category or a tag can hold one.
+            return entry.description.replace("&", "&&")
+
+        self._act_undo.setText(f"&Undo {name(undo)}" if undo else "&Undo")
         self._act_undo.setEnabled(undo is not None)
-        self._act_redo.setText(f"&Redo {redo.description}" if redo else "&Redo")
+        self._act_redo.setText(f"&Redo {name(redo)}" if redo else "&Redo")
         self._act_redo.setEnabled(redo is not None)
 
     def undo(self) -> bool:
@@ -9954,7 +10174,8 @@ class TetherShell:
 
         The molecule gets its stored state from before the action again, by new writes:
         the curation log and the molecule edit log gain rows and lose none (PRD §5.1).
-        The list then selects that molecule. Refused, with a status message, while the
+        The list then selects that molecule. A change to a category list (#1939) is taken
+        back whole and selects none. Refused, with a status message, while the
         project is read-only, while idealization runs, and when there is nothing to undo.
         Returns whether a state was written back.
         """
@@ -9985,7 +10206,7 @@ class TetherShell:
             # Something the lists do not hold changed the molecule since (a return-leg
             # import, a bulk reject, a step the store refused): writing this step would
             # take that back unseen, so the molecule's entries leave both lists.
-            self._forget_undo(*entry.molecule_keys)
+            self._forget_undo(*entry.molecule_keys, condition_id=entry.condition_id)
             self._status(
                 f"{verb} unavailable: {entry.description} was changed since by an edit "
                 "that cannot be undone, so its steps are no longer on the lists"
@@ -10008,6 +10229,7 @@ class TetherShell:
                 entry.molecule_keys,
                 entry.before if redo else entry.after,
                 lambda: self._read_entry_state(project, entry),
+                condition_id=entry.condition_id,
             )
             still_there = self._undo.redo_entry if redo else self._undo.undo_entry
             if still_there is entry:
@@ -10040,6 +10262,10 @@ class TetherShell:
             return _bulk_window_states(project.path, entry.keys)
         if entry.kind == CATEGORY:
             return _category_state(stored_rows(project.path, (key,)))
+        if entry.kind == TAGS:
+            return _tag_state(stored_rows(project.path, (key,)))
+        if entry.kind == CATEGORY_LIST:
+            return _category_list_state(project.path, entry.condition_id, entry.keys)
         return _window_state(stored_rows(project.path, (key,)), entry.row)
 
     def _write_undo_state(
@@ -10053,10 +10279,11 @@ class TetherShell:
         """Write ``state`` back for ``entry``'s molecule by the action's own setters.
 
         Each write appends to its log: ``/labels`` (and ``/labels/reject_log``) for an
-        accept or reject, ``/settings/molecule_audit`` for a category or a window, whose
-        ``reason`` column then reads ``undo`` or ``redo``. ``write_guard``, when given, runs
-        before each molecule's window write of a photobleach mark, so a lock lost part way
-        stops the writes.
+        accept or reject, ``/settings/molecule_audit`` for a category or a window and
+        ``/settings/tag_audit`` for a tag, whose ``reason`` column then reads ``undo`` or
+        ``redo``. A category list has no log: it is written whole, and only the molecules a
+        rename wrote gain rows. ``write_guard``, when given, runs before each molecule's write
+        of a photobleach mark or a rename, so a lock lost part way stops the writes.
         """
         key = entry.molecule_key
         labeler = self._labeler_kwargs()
@@ -10087,6 +10314,12 @@ class TetherShell:
             )
         elif entry.kind == CATEGORY:
             project.restore_categories(key, dict(state), reason=reason, **labeler)
+        elif entry.kind == TAGS:
+            restore_molecule_tags(
+                project, key, dict(state), labeler=self._curator_name, reason=reason
+            )
+        elif entry.kind == CATEGORY_LIST:
+            self._write_category_list_state(project, entry, state, reason, write_guard)
         elif entry.kind == WINDOW_BULK:
             # One step for every window of a photobleach mark (#1959), each by new rows.
             for each, window in state:
@@ -10104,6 +10337,38 @@ class TetherShell:
                 project.reset_analysis_window(key, reason=reason, **labeler)
             else:
                 project.restore_analysis_windows(key, dict(window.rows), reason=reason, **labeler)
+
+    def _write_category_list_state(
+        self,
+        project: Project,
+        entry: UndoEntry,
+        state: CategoryListState,
+        reason: str,
+        write_guard: Callable[[], None] | None,
+    ) -> None:
+        """Write a condition's category list back, then the molecules a rename wrote (#1939).
+
+        The list goes first: the library gives a molecule only a name its list holds. A row
+        whose earlier name the list does not hold cannot be written back, so the step is
+        refused before any write rather than part way.
+        """
+        other = entry.after if state == entry.before else entry.before
+        now = {molecule_id: name for _, rows in other.rows for molecule_id, name in rows}
+        changed = [
+            (key, {molecule_id: name for molecule_id, name in rows if now.get(molecule_id) != name})
+            for key, rows in state.rows
+        ]
+        for _, rows in changed:
+            for name in rows.values():
+                if name and name not in state.names:
+                    raise ValueError(f"the category “{name}” of a molecule is not in the list")
+        project.set_category_list(entry.condition_id, list(state.names))
+        for key, rows in changed:
+            if not rows:
+                continue
+            if write_guard is not None:
+                write_guard()
+            project.restore_categories(key, rows, reason=reason, **self._labeler_kwargs())
 
     def _refresh_undo_rows(self, project: Project, entry: UndoEntry) -> None:
         """Show the stored state of ``entry``'s molecule on its list rows and trace view."""
@@ -10124,14 +10389,21 @@ class TetherShell:
                 )
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
-            elif entry.kind == CATEGORY:
-                # Each list row shows its own stored category; a listed row the store
-                # does not hold shows its key's first.
-                by_row = {m.row: m for m in stored_rows(project.path, (key,))}
-                first = next(iter(by_row.values()))
-                for i in rows:
-                    own = by_row.get(self._store_row(i), first)
-                    self._molecule_view.update_rows([i], category=own.category)
+            elif entry.kind in (CATEGORY, CATEGORY_LIST, TAGS):
+                # Each list row shows its own stored category and tags; a listed row the
+                # store does not hold shows its key's first.
+                stored: dict[str, dict[int, StoredMolecule]] = {}
+                for m in stored_rows(project.path, entry.molecule_keys):
+                    stored.setdefault(m.molecule_key, {})[m.row] = m
+                for each, by_row in stored.items():
+                    first = next(iter(by_row.values()))
+                    for i in self._molecule_view.rows_of_key(each):
+                        own = by_row.get(self._store_row(i), first)
+                        self._molecule_view.update_rows([i], category=own.category, tags=own.tags)
+                if entry.kind == TAGS:
+                    self._sync_tag_completions()
+                elif entry.kind == CATEGORY_LIST:
+                    self._cheatsheet.refresh()  # the number keys follow the list (#633)
             else:
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
@@ -10204,7 +10476,7 @@ class TetherShell:
             CATEGORY,
             key,
             row,
-            f"category {integer_class} ({name}) for {target}",
+            f"category {integer_class} ({name}) of {target}",
             before,
             after=_read_or_none(read),
         )
@@ -10238,7 +10510,7 @@ class TetherShell:
             CATEGORY,
             key,
             row,
-            f"category clearing for {target}",
+            f"category clearing of {target}",
             before,
             after=_read_or_none(read),
         )
@@ -10365,13 +10637,76 @@ class TetherShell:
         self._cheatsheet.refresh()
         return CategoryEdit(ok=True, names=tuple(names), message=message)
 
+    def _record_category_list_undo(
+        self,
+        project: Project,
+        condition_id: str,
+        description: str,
+        before: CategoryListState | None,
+        keys: tuple[str, ...] = (),
+    ) -> None:
+        """Put a stored change of a condition's category list on the undo list (#1939).
+
+        ``keys`` are the molecules a rename wrote. When a state cannot be read, the change is
+        stored but cannot be undone, and the entries of the list and of ``keys`` leave both
+        lists, as [`_record_undo`][] does for a molecule.
+        """
+        after = _read_or_none(lambda: _category_list_state(project.path, condition_id, keys))
+        if before is None or after is None:
+            self._undo.clear_redo()
+            self._forget_undo(*keys, condition_id=condition_id)
+            return
+        if after == before:
+            return
+        self._undo.push(
+            UndoEntry(
+                CATEGORY_LIST,
+                "",
+                -1,
+                description,
+                before,
+                after,
+                keys=keys,
+                condition_id=condition_id,
+            )
+        )
+        self._sync_undo_actions()
+
+    def _write_category_list(
+        self,
+        project: Project,
+        nonce: str,
+        condition_id: str,
+        write: Callable[[], Any],
+        describe: Callable[[tuple[str, ...]], str],
+    ) -> tuple[str, ...]:
+        """Run one change of a condition's list that writes no molecule; return the new names.
+
+        The list before and after goes on the undo list as ``describe(names)`` (#1939). A
+        failed write is raised again for the caller to report.
+        """
+
+        def read() -> CategoryListState:
+            return _category_list_state(project.path, condition_id)
+
+        before = _read_or_none(read)
+        try:
+            self._guard_session_write(project, nonce)
+            names = tuple(write().categories)
+        except Exception:
+            self._keep_history_if_unchanged((), before, read, condition_id=condition_id)
+            raise
+        self._record_category_list_undo(project, condition_id, describe(names), before)
+        return names
+
     def add_category(self, name: str, *, condition_id: str | None = None) -> CategoryEdit:
         """Add ``name`` at the end of the list of a condition.
 
         ``condition_id`` names the condition; ``None`` takes the selected molecule's, as
         it does for each of the list changes below. It calls
         [`Project.add_category`][tether.project.core.Project.add_category] under the
-        session's lock. The new name takes the next number key.
+        session's lock. The new name takes the next number key. Each of the list changes is
+        one step of the undo list (#1939).
         """
         verb = "Add category"
         target = self._category_target(verb, condition_id)
@@ -10379,11 +10714,15 @@ class TetherShell:
             return self._category_failed(self.status_message, condition_id, post=False)
         project, condition_id, nonce = target
         try:
-            self._guard_session_write(project, nonce)
-            result = project.add_category(condition_id, name)
+            names = self._write_category_list(
+                project,
+                nonce,
+                condition_id,
+                lambda: project.add_category(condition_id, name),
+                lambda names: f"add of category “{names[-1]}”",
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             return self._category_failed(f"{verb} failed: {exc}", condition_id)
-        names = result.categories
         return self._category_done(names, f"Category {len(names)} ({names[-1]}) added")
 
     def rename_category(
@@ -10403,11 +10742,19 @@ class TetherShell:
         if target is None:
             return self._category_failed(self.status_message, condition_id, post=False)
         project, condition_id, nonce = target
+        members: tuple[str, ...] = ()
+
+        def read() -> CategoryListState:
+            return _category_list_state(project.path, condition_id, members)
+
+        before = None
         try:
             members = self._category_members(condition_id, old)
+            before = _read_or_none(read)
             self._guard_session_write(project, nonce)
             result = project.rename_category(condition_id, old, new)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            self._keep_history_if_unchanged(members, before, read, condition_id=condition_id)
             return self._category_failed(f"{verb} failed: {exc}", condition_id)
         renamed = result.categories[result.code_of(new.strip())]
         reason = f"category renamed from {old!r} to {renamed!r}"
@@ -10418,6 +10765,9 @@ class TetherShell:
                 project.set_category(key, renamed, reason=reason, **self._labeler_kwargs())
             except Exception as exc:  # noqa: BLE001 - say what is left, never hide it
                 left = len(members) - moved
+                # Renamed part way: no step can take that back whole (#1939).
+                self._undo.clear_redo()
+                self._forget_undo(*members, condition_id=condition_id)
                 self._after_states_changed()
                 return self._category_failed(
                     f"{verb}: “{old}” is now “{renamed}” in the list, but {left} of "
@@ -10426,6 +10776,13 @@ class TetherShell:
                 )
             self._molecule_view.update_rows(self._molecule_view.rows_of_key(key), category=renamed)
             moved += 1
+        self._record_category_list_undo(
+            project,
+            condition_id,
+            f"rename of category “{old}” to “{renamed}”",
+            before,
+            keys=members,
+        )
         self._after_states_changed()
         noun = "molecule keeps" if moved == 1 else "molecules keep"
         return self._category_done(
@@ -10447,15 +10804,20 @@ class TetherShell:
         project, condition_id, nonce = target
         try:
             used = len(self._category_members(condition_id, name))
-            self._guard_session_write(project, nonce)
-            result = project.remove_category(condition_id, name)
+            names = self._write_category_list(
+                project,
+                nonce,
+                condition_id,
+                lambda: project.remove_category(condition_id, name),
+                lambda _names: f"removal of category “{name}”",
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             return self._category_failed(f"{verb} failed: {exc}", condition_id)
         message = f"Category “{name}” removed"
         if used:
             noun = "molecule keeps" if used == 1 else "molecules keep"
             message += f"; {used} {noun} it as a name that is not in the list"
-        return self._category_done(result.categories, message)
+        return self._category_done(names, message)
 
     def move_category(
         self, name: str, offset: int, *, condition_id: str | None = None
@@ -10490,13 +10852,16 @@ class TetherShell:
             )
         names.insert(target_index, names.pop(index))
         try:
-            self._guard_session_write(project, nonce)
-            result = project.set_category_list(condition_id, names)
+            stored = self._write_category_list(
+                project,
+                nonce,
+                condition_id,
+                lambda: project.set_category_list(condition_id, names),
+                lambda _names: f"move of category “{name}”",
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             return self._category_failed(f"{verb} failed: {exc}", condition_id)
-        return self._category_done(
-            result.categories, f"Category “{name}” is now category {target_index + 1}"
-        )
+        return self._category_done(stored, f"Category “{name}” is now category {target_index + 1}")
 
     def start_category_list(
         self, names: Sequence[str], action: str, *, condition_id: str | None = None
@@ -10526,15 +10891,18 @@ class TetherShell:
                     f"{noun}. A list is started only for a condition with no category.",
                     condition_id,
                 )
-            self._guard_session_write(project, nonce)
-            result = project.set_category_list(condition_id, list(names))
+            stored = self._write_category_list(
+                project,
+                nonce,
+                condition_id,
+                lambda: project.set_category_list(condition_id, list(names)),
+                lambda _names: "start of the category list",
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             return self._category_failed(f"{action} failed: {exc}", condition_id)
-        count = len(result.categories)
+        count = len(stored)
         noun = "category" if count == 1 else "categories"
-        return self._category_done(
-            result.categories, f"{action}: {count} {noun} added, keys 1 to {count}"
-        )
+        return self._category_done(stored, f"{action}: {count} {noun} added, keys 1 to {count}")
 
     def category_sources(self, condition_id: str) -> tuple[CategorySource, ...]:
         """The other conditions of the project that have a category, for **Copy from…**.
@@ -10685,7 +11053,7 @@ class TetherShell:
             lambda: project.set_analysis_window(key, *wanted, **self._labeler_kwargs()),
             verb,
             "Analysis window",
-            f"analysis-window {name}",
+            "analysis window",
         )
 
     def _reset_window(self) -> None:
@@ -10705,7 +11073,7 @@ class TetherShell:
             lambda: project.reset_analysis_window(key, **self._labeler_kwargs()),
             verb,
             "Analysis window reset to",
-            "window reset",
+            "analysis window reset",
         )
 
     def _photobleach(self) -> None:
@@ -10754,7 +11122,7 @@ class TetherShell:
             lambda: project.set_analysis_window(key, start, bleach, **self._labeler_kwargs()),
             verb,
             f"{found} analysis window",
-            "photobleach edit",
+            "photobleach mark",
         )
 
     @property
@@ -10917,7 +11285,7 @@ class TetherShell:
             )
             return
         after = _window_state(tuple(by_row.values()), store_row)
-        description = f"{undo_text} for {target}"
+        description = f"{undo_text} of {target}"
         self._record_undo(WINDOW, key, row, description, before, after=after)
         selected = by_row.get(store_row) or next(iter(by_row.values()))
         start, stop = selected.window

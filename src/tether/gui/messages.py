@@ -16,8 +16,15 @@ Every message the window gives goes through one [`MessageCenter`][]. It
   on a click; the panel wraps long text and shows each affected file of a message as an
   entry of its own;
 * writes the same lines to a rotating log file, ``tether.log`` in [`log_folder_path`][].
-  The log holds the text of each message as the status bar shows it and nothing else: no
-  trace data and no file contents. A path is in it only where a message shows that path.
+  The log holds the text and the details of each message, and of each refusal that a page or a
+  dialog shows, and nothing else: no trace data and no file contents. A path is in it only
+  where a message or its details name that path.
+
+A refusal has one shape and one helper (#1924): a [`RefusalMessage`][] says what happened, why,
+and what to do next, in the user's words, and [`show_refusal`][] shows it in the place the page
+defines ([`Place`][]) and writes it whole to the log, with its technical details. A page with no
+data shows an [`EmptyState`][]: a line of text and at most one action. The rule for the words is
+in the contributor guide (``docs/maintainers/writing-style.md``, rule 11).
 
 A caller that names no level gets the one [`classify`][] reads from the text, so the window's
 existing messages need no change: the message conventions of the shell (``"<action> failed:
@@ -45,13 +52,17 @@ from typing import Any
 __all__ = [
     "LOG_DIR_ENV",
     "LOG_FILE_NAME",
+    "EmptyState",
     "Level",
     "Message",
     "MessageCenter",
     "MessagesPanel",
+    "Place",
+    "RefusalMessage",
     "classify",
     "log_folder_path",
     "post",
+    "show_refusal",
 ]
 
 #: An environment variable that moves the log folder (the tests point it at a temporary one).
@@ -193,6 +204,245 @@ def post(
         window.statusBar().showMessage(text)
     else:
         center.post(text, level, details=details)
+
+
+# --- refusals and empty states (#1924) ----------------------------------------------------
+
+
+def _sentence(part: str) -> str:
+    """``part`` as a sentence of its own: a capital first, and a mark at the end."""
+    part = part.strip()
+    return part[:1].upper() + part[1:] + ("" if part.endswith((".", "!", "?")) else ".")
+
+
+@dataclass(frozen=True)
+class RefusalMessage:
+    """A refusal in three parts, in the user's words (rule 11 of the writing guide).
+
+    Attributes
+    ----------
+    what : str
+        What happened, as a sentence: ``"Tether cannot find the sidecar."``
+    why : str
+        The cause, in words the user knows.
+    todo : str
+        What to do next, as an instruction: ``"press Compute now to compute them"``.
+    details : tuple of str
+        The technical cause (an exception, a function name, an identifier). It goes to the
+        log, to the Messages panel and to the details of a dialog, never into the message.
+
+    Raises
+    ------
+    ValueError
+        One of the three parts is empty.
+
+    Examples
+    --------
+    >>> from tether.gui.messages import RefusalMessage
+    >>> refusal = RefusalMessage(
+    ...     "No model loaded", "the project has no feature values", "press Compute now"
+    ... )
+    >>> refusal.line
+    'No model loaded. The project has no feature values. Press Compute now.'
+    >>> print(refusal.text)
+    No model loaded.
+    Why: the project has no feature values.
+    What to do: press Compute now.
+    """
+
+    what: str
+    why: str
+    todo: str
+    details: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a message that leaves one of its three parts out."""
+        if not all(part.strip() for part in (self.what, self.why, self.todo)):
+            raise ValueError("a refusal says what happened, why, and what to do next")
+
+    @property
+    def text(self) -> str:
+        """The three parts, each on a line of its own, for a page or a dialog."""
+        return f"{_sentence(self.what)}\n{self.reason}"
+
+    @property
+    def reason(self) -> str:
+        """The lines after the first: why, and what to do."""
+        why, todo = (part.strip() for part in (self.why, self.todo))
+        ends = ["" if part.endswith((".", "!", "?")) else "." for part in (why, todo)]
+        return f"Why: {why}{ends[0]}\nWhat to do: {todo}{ends[1]}"
+
+    @property
+    def line(self) -> str:
+        """The three parts on one line, for the status bar."""
+        return " ".join(_sentence(part) for part in (self.what, self.why, self.todo))
+
+
+class Place(StrEnum):
+    """Where a page shows a refusal ([`show_refusal`][]).
+
+    ``INLINE`` is a label of the page or of the dialog, beside the control that refused.
+    ``BANNER`` is the message line of the window, where a warning is held until the user
+    presses **Dismiss**. ``DIALOG`` is a message box, for an action that the user started and
+    that has no place of its own on the page.
+    """
+
+    INLINE = "inline"
+    BANNER = "banner"
+    DIALOG = "dialog"
+
+
+def _center_of(widget: Any) -> MessageCenter | None:
+    """Return the center of the window that ``widget`` is in, through a dialog's parent."""
+    while widget is not None:
+        center = _CENTERS.get(widget)
+        if center is not None:
+            return center
+        widget = widget.parentWidget()
+    return None
+
+
+def show_refusal(
+    refusal: RefusalMessage,
+    place: Place,
+    target: Any,
+    *,
+    level: Level = Level.WARNING,
+    source: str = "",
+) -> Any:
+    """Show ``refusal`` in ``place`` and write it whole, with its details, to the log.
+
+    Parameters
+    ----------
+    refusal : RefusalMessage
+        The three parts and the technical details.
+    place : Place
+        Where the page shows it.
+    target : QWidget
+        The ``QLabel`` for ``INLINE``, the window for ``BANNER``, the parent for ``DIALOG``.
+        The log is that of the window the target is in.
+    level : Level, optional
+        How serious it is. ``INFO`` keeps a banner from being held until **Dismiss**.
+    source : str, optional
+        The action or the dock that refused, put before a banner's line: ``"Ranker"``.
+
+    Returns
+    -------
+    QMessageBox or None
+        The open box for ``DIALOG`` (it does not block), else ``None``.
+    """
+    if place is Place.BANNER:
+        line = f"{source}: {refusal.line}" if source else refusal.line
+        post(target, line, level, details=refusal.details)
+        return None
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    box = None
+    if place is Place.INLINE:
+        if target.text() == refusal.text:
+            return None  # a page that checks its choice again shows, and logs, a refusal once
+        target.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        target.setWordWrap(True)
+        target.setText(refusal.text)
+    else:
+        box = QtWidgets.QMessageBox(target)
+        box.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        icons = QtWidgets.QMessageBox.Icon
+        box.setIcon(
+            {Level.INFO: icons.Information, Level.WARNING: icons.Warning}.get(level, icons.Critical)
+        )
+        box.setWindowTitle("Tether")
+        box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        box.setText(_sentence(refusal.what))
+        box.setInformativeText(refusal.reason)
+        if refusal.details:
+            box.setDetailedText("\n".join(refusal.details))
+        box.open()
+    center = _center_of(target)
+    if center is not None:
+        center.log(refusal.line, level, details=refusal.details)
+    return box
+
+
+class EmptyState:
+    """What a page shows when it has no data: a line of text and at most one action (#1924).
+
+    [`widget`][] is hidden until [`show`][tether.gui.messages.EmptyState.show] gives a text.
+
+    Parameters
+    ----------
+    name : str
+        The accessible name of the text, such as ``"Ranker feature values"``.
+    action : tuple of (str, callable or None), optional
+        The label and the callback of the action that fills the page, such as
+        ``("Compute now", compute)``. With ``None`` as the callback, the page connects
+        [`button`][] itself.
+    action_name, action_tip : str, optional
+        The accessible name and the tooltip of the button. The default name is its label.
+    takes_focus : bool, optional
+        ``False`` keeps the button out of the focus chain, on a page whose keys act on a trace.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        action: tuple[str, Callable[[], object] | None] | None = None,
+        *,
+        action_name: str = "",
+        action_tip: str = "",
+        takes_focus: bool = True,
+    ) -> None:
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        self._widget = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(self._widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._label = QtWidgets.QLabel("")
+        self._label.setAccessibleName(name)
+        self._label.setWordWrap(True)
+        self._label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        layout.addWidget(self._label)
+        self._button: Any | None = None
+        if action is not None:
+            text, run = action
+            self._button = QtWidgets.QPushButton(text)
+            self._button.setAccessibleName(action_name or text.rstrip("…"))
+            self._button.setToolTip(action_tip)
+            if not takes_focus:
+                self._button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            if run is not None:
+                self._button.clicked.connect(lambda: run())
+            layout.addWidget(self._button, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
+        self._widget.setVisible(False)
+
+    @property
+    def widget(self) -> Any:
+        """The ``QWidget`` the page puts where its data goes."""
+        return self._widget
+
+    @property
+    def button(self) -> Any | None:
+        """The button of the action, or ``None`` for an empty state with none."""
+        return self._button
+
+    @property
+    def text(self) -> str | None:
+        """The text shown, or ``None`` while the empty state is hidden."""
+        return None if self._widget.isHidden() else self._label.text()
+
+    def show(self, text: str, *, offer: bool = True) -> None:
+        """Show ``text``, with the action unless ``offer`` is ``False``."""
+        self._label.setText(text)
+        if self._button is not None:
+            self._button.setVisible(offer)
+        self._widget.setVisible(True)
+
+    def hide(self) -> None:
+        """Hide the text and the action: the page has data."""
+        self._widget.setVisible(False)
+        self._label.setText("")
+        if self._button is not None:
+            self._button.setVisible(False)
 
 
 #: The room Qt keeps between the status-bar message and the bar's edge or its first
@@ -389,6 +639,10 @@ class MessageCenter:
         self._held.clear()
         self._action = None
         self._sync()
+
+    def log(self, text: str, level: Level, *, details: Sequence[str] = ()) -> None:
+        """Write a line to the log file alone, for text that a page shows itself (#1924)."""
+        self._write(Message(dt.datetime.now().astimezone(), level, text, tuple(details)))
 
     def close(self) -> None:
         """Close the log file when the window closes.

@@ -857,6 +857,51 @@ def test_the_pipeline_tags_cannot_be_added_or_removed(tmp_path: Path) -> None:
     assert _tags(path, "k0") == LOW_CONFIDENCE_TAG
 
 
+def test_restored_tags_are_each_rows_own_in_their_stored_order(tmp_path: Path) -> None:
+    """The undo of a tag edit (#1939): two rows of one key had different tags."""
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES)), ("k0", KEY_A, (0, N_FRAMES))])
+    before = ("a,b,low-confidence-registration", "low-confidence-registration,b")
+    for row, text in enumerate(before):
+        _set_raw_tags(path, row, text)
+    M.remove_molecule_tag(path, "k0", "a", timestamp=TS)  # changes the first row only
+    n_audit = M.read_tag_audit(path).shape[0]
+    with h5py.File(path, "r") as f:
+        ids = [_s(v) for v in f["molecules/table"].fields("molecule_id")[:]]
+
+    wanted = {i: M.split_tags(text) for i, text in zip(ids, before, strict=True)}
+    written = M.restore_molecule_tags(path, "k0", wanted, reason="undo", timestamp=TS)
+
+    with h5py.File(path, "r") as f:
+        stored = tuple(_s(v) for v in f["molecules/table"].fields("tags")[:])
+    assert stored == before
+    assert written.shape == (1,) and M.read_tag_audit(path).shape == (n_audit + 1,)
+    assert (_s(written[0]["event"]), _s(written[0]["tag"])) == ("add_tag", "a")
+    assert _s(written[0]["reason"]) == "undo"
+    assert M.restore_molecule_tags(path, "k0", wanted, timestamp=TS).shape == (0,)
+
+
+@pytest.mark.parametrize(
+    ("wanted", "match"),
+    [
+        (("b", "a"), "more than one tag"),
+        (("a", "b", "c", "d"), "more than one tag"),
+        (("a", "b", "round-trip-unavailable"), "pipeline"),
+    ],
+)
+def test_a_restore_that_is_not_one_curator_tag_edit_is_refused(
+    tmp_path: Path, wanted: tuple[str, ...], match: str
+) -> None:
+    path = _seed(tmp_path, [("k0", KEY_A, (0, N_FRAMES))])
+    _set_raw_tags(path, 0, "a,b")
+    molecule_id = _s(_row(path, "k0")["molecule_id"])
+    with pytest.raises(ValueError, match=match):
+        M.restore_molecule_tags(path, "k0", {molecule_id: wanted}, timestamp=TS)
+    with pytest.raises(TypeError):
+        M.restore_molecule_tags(path, "k0", {molecule_id: "a"}, timestamp=TS)
+    assert _tags(path, "k0") == "a,b"
+    assert M.read_tag_audit(path).shape == (0,)
+
+
 def test_tags_change_neither_curation_nor_category_nor_features(tmp_path: Path) -> None:
     """Acceptance criterion: a tag is not a label, a category or a ranker input."""
     from tether.project import labels

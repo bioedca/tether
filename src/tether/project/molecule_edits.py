@@ -19,7 +19,8 @@ The headless writers behind a curator's per-molecule edits:
 
 * **Free tags** — the user's own labels such as ``revisit`` or ``figure 2 candidate``,
   in the M0-frozen comma-joined ``/molecules.tags`` field (#634, ADR-0165).
-  [`add_molecule_tag`][] and [`remove_molecule_tag`][] change one tag. The field also
+  [`add_molecule_tag`][] and [`remove_molecule_tag`][] change one tag, and
+  [`restore_molecule_tags`][] takes one such change back (#1939). The field also
   holds the two tags the pipeline writes ([`PIPELINE_TAGS`][]); a curator can neither add
   nor remove those. A tag is independent of the curation label, the category and the
   ranker: no tag write touches ``/labels``, ``curation_label``, ``category`` or the
@@ -82,7 +83,7 @@ it before they call in.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -107,6 +108,7 @@ __all__ = [
     "reset_analysis_window",
     "restore_analysis_windows",
     "restore_categories",
+    "restore_molecule_tags",
     "set_analysis_window",
     "set_category",
     "split_tags",
@@ -980,6 +982,98 @@ def remove_molecule_tag(
     name = _check_curator_tag(tag, "remove")
     return _write_molecule_tag(
         path, molecule_key, name, add=False, labeler=labeler, reason=reason, timestamp=timestamp
+    )
+
+
+def restore_molecule_tags(
+    path: str | Path,
+    molecule_key: str,
+    tags: Mapping[str, Sequence[str]],
+    *,
+    labeler: str | None = None,
+    reason: str = "",
+    timestamp: str | None = None,
+) -> np.ndarray:
+    """Give each row of a molecule its own tags back, by ``molecule_id`` (#1939).
+
+    The writer behind an undo or redo of a tag edit. ``tags`` maps a row's
+    ``molecule_id`` to its tags in stored order; a row it does not name keeps its tags.
+    [`add_molecule_tag`][] puts a tag last and writes every row of the key, so it cannot
+    put a removed tag back in its place, nor leave alone a row that never had the change.
+
+    A row may differ from ``tags`` by one curator tag, added or removed: that is what one
+    tag edit changes, and it logs the one ``/settings/tag_audit`` row such an edit logs.
+    A row that already has its tags logs nothing. Same matching and provenance as
+    [`add_molecule_tag`][].
+
+    Raises
+    ------
+    KeyError
+        If no ``/molecules`` row carries ``molecule_key``.
+    TypeError
+        If a row's tags are one string and not a sequence of tags.
+    ValueError
+        If a row differs by more than one tag or in the order of the others, if that tag
+        is one of [`PIPELINE_TAGS`][] or [`check_tag`][] refuses it, or for the provenance
+        [`add_molecule_tag`][] refuses. Nothing is written.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.project.features import WINDOW_WRITE_GUARD  # noqa: PLC0415
+
+    wanted: dict[str, tuple[str, ...]] = {}
+    for molecule_id, names in tags.items():
+        if isinstance(names, str):
+            raise TypeError("tags must be a sequence of tags, not a single string")
+        wanted[str(molecule_id)] = tuple(name.strip() for name in names)
+    labeler, timestamp = _resolve_provenance(labeler, timestamp, reason)
+    path = Path(path)
+    with WINDOW_WRITE_GUARD, h5py.File(path, "r+") as f:
+        mol_table = f[_MOLECULES][TABLE]
+        table = mol_table[:]
+        changed: list[tuple[int, str]] = []
+        audit = []
+        for i in _matched_rows(table, molecule_key, path):
+            molecule_id = _to_str(table["molecule_id"][i])
+            old = split_tags(table["tags"][i])
+            new = wanted.get(molecule_id, old)
+            if new == old:
+                continue
+            tag, add = _one_tag_change(old, new)
+            _check_curator_tag(tag, "add" if add else "remove")
+            changed.append((i, join_tags(new)))
+            audit.append(
+                {
+                    "event": _ADD_TAG if add else _REMOVE_TAG,
+                    "target": TAG_TARGET_MOLECULE,
+                    "molecule_id": molecule_id,
+                    "molecule_key": molecule_key,
+                    "condition_id": _to_str(table["condition_id"][i]),
+                    "tag": tag,
+                    "old_tags": _to_str(table["tags"][i]),
+                    "new_tags": join_tags(new),
+                    "labeler": labeler,
+                    "timestamp": timestamp,
+                    "reason": reason,
+                }
+            )
+        # 1) the audit rows FIRST, 2) then the field (ordered for recovery).
+        written = _append_tag_audit(f, audit)
+        for i, joined in changed:
+            row = mol_table[i]
+            row["tags"] = joined
+            mol_table[i] = row
+    return written
+
+
+def _one_tag_change(old: tuple[str, ...], new: tuple[str, ...]) -> tuple[str, bool]:
+    """Return the one tag that differs and whether ``new`` adds it; else ``ValueError``."""
+    longer, shorter = (new, old) if len(new) > len(old) else (old, new)
+    for tag in longer:
+        if tuple(t for t in longer if t != tag) == shorter:
+            return tag, longer is new
+    raise ValueError(
+        f"the tags {join_tags(old)!r} and {join_tags(new)!r} differ by more than one tag"
     )
 
 
