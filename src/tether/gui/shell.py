@@ -1852,6 +1852,10 @@ class TetherShell:
         self._next_step_label.setObjectName("next-step-label")
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
+        # Qt gives the buttons of a tool bar no focus: let Tab stop on them (#1937). A click
+        # still leaves the focus where it was, so the curation keys act on after it.
+        for action in (*self._section_actions.values(), self._act_next_step):
+            self._section_bar.widgetForAction(action).setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
         # The ? of each section (#1938): it shows while its section shows.
         from tether.gui import help_links
 
