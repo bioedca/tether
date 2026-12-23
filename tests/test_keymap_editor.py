@@ -118,6 +118,37 @@ def test_save_leaves_no_temporary_file(tmp_path) -> None:
 # --- the shell and the editor (Qt) -------------------------------------------
 
 
+@pytest.mark.gui
+@_needs_qt
+def test_a_keymap_saved_before_the_large_window_steps_gains_them(tmp_path) -> None:
+    """A file without the Shift steps (#1956) gets them; a chord it already uses is kept."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.keymap_editor import chord_label
+
+    key = QtCore.Qt.Key
+    large = {
+        A.WINDOW_START_DEC_LARGE,
+        A.WINDOW_START_INC_LARGE,
+        A.WINDOW_END_DEC_LARGE,
+        A.WINDOW_END_INC_LARGE,
+    }
+    defaults = Keymap.default()
+    older = Keymap({c: cmd for c, cmd in defaults.bindings.items() if cmd.action not in large})
+    plus = (int(key.Key_Plus), _SHIFT)
+    older.bindings[plus] = Command(A.GRID)
+    older.save(tmp_path / "keymap.json")
+
+    loaded = Keymap.load(tmp_path / "keymap.json", defaults=defaults)
+
+    assert loaded.bindings == {**defaults.bindings, plus: Command(A.GRID)}
+    rows = dict(loaded.cheatsheet())
+    # The rows hold the native text of a chord: "Shift+-", or "⇧-" on macOS.
+    for minus in (key.Key_Minus, key.Key_Underscore):
+        assert rows[chord_label(int(minus), _SHIFT)] == "Analysis-window start −10"
+    assert rows[chord_label(int(key.Key_Equal), _SHIFT)] == "Analysis-window start +10"
+
+
 @pytest.fixture
 def launch(qapp, qtbot):
     from tether.gui.shell import TetherShell
@@ -152,6 +183,22 @@ def _cheatsheet(shell) -> dict[str, str]:
     return dict(shell.cheatsheet.rows)
 
 
+def _give_the_keyboard_to(shell, widget, qtbot) -> None:
+    """Make the shell's window the active one, with the focus on ``widget``, as a click does.
+
+    A curation key acts by where the focus is, so a key test says where that is and does not
+    take it from what ran before.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    with qtbot.waitExposed(shell.window):
+        shell.show()
+    shell.window.activateWindow()
+    widget.setFocus()
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is widget)
+    assert QtWidgets.QApplication.activeWindow() is shell.window
+
+
 def _menu_action(shell, menu_title, action_text):
     from pyqtgraph.Qt import QtWidgets
 
@@ -184,7 +231,10 @@ def test_a_binding_changed_in_the_editor_acts_at_once_and_after_a_restart(
     assert path.exists()
     assert shell.status_message == f"Keyboard shortcuts saved to {path}"
 
-    # In effect at once: A accepts, Space no longer does, and the cheat-sheet says so.
+    # In effect at once: A accepts, Space no longer does, and the cheat-sheet says so. The
+    # editor is closed, so the user is back in the main window, with the focus on the list.
+    assert not editor.dialog.isVisible()
+    _give_the_keyboard_to(shell, shell.molecule_list, qtbot)
     qtbot.keyClick(shell.molecule_list, key.Key_A)
     assert shell.controller.history == [Command(A.ACCEPT)]
     qtbot.keyClick(shell.molecule_list, key.Key_Space)
@@ -201,6 +251,7 @@ def test_a_binding_changed_in_the_editor_acts_at_once_and_after_a_restart(
         f"Ready — A accept · {_label(key.Key_Backspace)} reject · {_label(key.Key_Return)} jump"
     )
     assert _cheatsheet(restarted).get("A") == "Accept trace"
+    _give_the_keyboard_to(restarted, restarted.molecule_list, qtbot)
     qtbot.keyClick(restarted.molecule_list, key.Key_A)
     assert restarted.controller.history == [Command(A.ACCEPT)]
 

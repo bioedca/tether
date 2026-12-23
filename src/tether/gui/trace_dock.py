@@ -49,6 +49,15 @@ the project's photobleach pass stores it in ``/molecules.bleach_frames``
 ([`TraceView.bleach_frames`][tether.gui.trace_dock.TraceView]). The calibration window keeps its
 own mark, a band in the acceptor colour.
 
+**Window by mouse** (#1956). The two edges of the analysis window can be dragged on both time
+plots; the pointer changes over an edge. The edges snap to whole frames, keep at least one frame
+between them and stop at the ends of the trace. While an edge moves, only the picture follows it;
+the callbacks of [`TraceDock.connect_window_edge`][] hear the new frame once, when the button is
+released, and ``Esc`` ends the drag at the earlier window. Where an edge and the frame cursor are
+close together, the nearer one takes the drag. The plots' context menu has the same two edits,
+**Start window here** and **End window here**, for the frame under the pointer. The dock writes
+nothing itself: the shell stores the edge by the command that the window keys use.
+
 **Muted E outside the window** (#1959). After both dyes bleach, E is a ratio of two values near
 zero and the FRET panel fills with full-height spikes. So E is drawn in two layers: the whole
 trace faint ([`TraceDock.fret_curve`][], at a low opacity), and the frames inside the analysis
@@ -77,7 +86,7 @@ The FRET panel does not change with it. The **G** key shows or hides the grid
 
 **Legend** (#1955). A strip above the plots names the intensity curves, each with a swatch
 at least as thick as its line ([`TraceDock.legend`][]). It sits outside every data area and
-cannot be dragged, so it never covers a trace and a drag on a plot always pans or zooms the plot.
+cannot be dragged, so it never covers a trace and never takes a drag meant for a plot.
 The total's entry shows only while the total is drawn.
 
 **Reset view** (#1957). A zoom or a pan of the time plots is undone by the **Reset view**
@@ -113,7 +122,9 @@ or ``pyqtgraph.mkQApp`` provides one).
 
 from __future__ import annotations
 
+import functools
 import math
+import weakref
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -139,6 +150,7 @@ __all__ = [
     "CALIBRATION_BAND_TEXT",
     "CALIBRATION_WINDOW_TEXT",
     "DEFAULT_CROSSCORR_MAX_LAG",
+    "END_WINDOW_TEXT",
     "IDEALIZATION_HIDDEN_TEXT",
     "IDEALIZED_PATH_WIDTH",
     "INTENSITY_MODE_LABELS",
@@ -146,10 +158,12 @@ __all__ = [
     "NO_CORRECTION_TEXT",
     "OUTSIDE_WINDOW_TEXT",
     "RESET_VIEW_TEXT",
+    "START_WINDOW_TEXT",
     "TRACE_PARTS",
     "TRACE_PART_LABELS",
     "UNREAD_STATE_TEXT",
     "VIEW_OPTIONS_TEXT",
+    "WINDOW_EDGE_TEXT",
     "TracePart",
     "Efficiency",
     "IntensityMode",
@@ -209,6 +223,12 @@ DEFAULT_CROSSCORR_MAX_LAG = 50
 
 #: The text that names each kind of window in the trace view (#928).
 ANALYSIS_WINDOW_TEXT = "Analysis window: the frames the analysis reads (dashed lines)"
+#: The tooltip of an edge of the analysis window while it can be dragged (#1956).
+WINDOW_EDGE_TEXT = f"{ANALYSIS_WINDOW_TEXT}. Drag an edge to move it; Esc cancels the drag"
+#: The two window edits of the time plots' context menu (#1956). Each uses the frame under the
+#: pointer: it becomes the first, or the last, frame inside the window.
+START_WINDOW_TEXT = "Start window here"
+END_WINDOW_TEXT = "End window here"
 CALIBRATION_WINDOW_TEXT = (
     "Calibration window: the frames whose bleach step is the gamma evidence "
     "(hatched band with solid edges)"
@@ -612,6 +632,112 @@ def state_levels(idealized: np.ndarray | None) -> np.ndarray:
     return np.unique(arr[np.isfinite(arr)])
 
 
+@functools.cache
+def _window_mouse_classes() -> tuple[type, type, type]:
+    """The Qt classes of the mouse edits of the analysis window (#1956).
+
+    Returns ``(edge, view box, escape filter)``: a vertical line at one edge of the window,
+    which hands its drag to the dock; a time plot's view box, which notes the frame under the
+    pointer before its context menu shows; and the event filter that cancels a drag on
+    ``Esc``. Built once, on first use, so importing this module needs no Qt. Each holds the
+    dock weakly, so none of them keeps a closed dock alive.
+    """
+    import pyqtgraph as pg
+    from pyqtgraph.Qt import QtCore
+
+    left = QtCore.Qt.MouseButton.LeftButton
+
+    class WindowEdge(pg.InfiniteLine):
+        """One edge of the analysis window on one plot: ``bound`` 0 is the start, 1 the end."""
+
+        def __init__(self, dock: TraceDock, bound: int) -> None:
+            super().__init__(pos=0.0, angle=90, movable=False)
+            self._dock = weakref.ref(dock)
+            self.bound = bound
+            self._offset = 0.0
+            # Over the frame cursor's line, so an edge is asked first and can yield to it.
+            self.setZValue(1)
+
+        def _takes(self, event: Any) -> bool:
+            """Whether a drag from ``event`` is this edge's: no other line is nearer."""
+            dock = self._dock()
+            return dock is not None and dock._nearest_line(self, event) is self
+
+        def _show_hover(self, hover: bool) -> None:
+            if hover == self.mouseHovering:
+                return
+            self.setMouseHover(hover)
+            dock = self._dock()
+            if dock is not None:
+                dock._sync_pointer()
+
+        def hoverEvent(self, ev: Any) -> None:  # noqa: N802 (pyqtgraph override)
+            dock = self._dock()
+            if dock is not None and dock.window_drag is not None:
+                return  # the pointer keeps its shape until the drag ends
+            self._show_hover(
+                not ev.isExit() and self.movable and self._takes(ev) and ev.acceptDrags(left)
+            )
+
+        def mouseDragEvent(self, ev: Any) -> None:  # noqa: N802 (pyqtgraph override)
+            dock = self._dock()
+            if dock is None or not self.movable or ev.button() != left:
+                ev.ignore()
+                return
+            if ev.isStart():
+                if not self._takes(ev):
+                    ev.ignore()
+                    return
+                self._offset = self.value() - self.mapToParent(ev.buttonDownPos()).x()
+                dock._begin_window_drag(self.bound)
+                self._show_hover(True)  # the press ended the hover
+            # Accepted after a cancel too: the rest of the movement must not pan the plot.
+            ev.accept()
+            dock._move_window_drag(self._offset + self.mapToParent(ev.pos()).x())
+            if ev.isFinish():
+                dock._finish_window_drag()
+                self._show_hover(False)
+
+    class TimeViewBox(pg.ViewBox):
+        """The view box of a time plot; its context menu edits the window at the pointer."""
+
+        def __init__(self, dock: TraceDock) -> None:
+            super().__init__()
+            self._dock = weakref.ref(dock)
+
+        def raiseContextMenu(self, ev: Any) -> None:  # noqa: N802 (pyqtgraph override)
+            dock = self._dock()
+            if dock is not None:
+                dock._set_menu_position(self.mapSceneToView(ev.scenePos()).x())
+            super().raiseContextMenu(ev)
+
+    escape = QtCore.Qt.Key.Key_Escape
+    key_press = QtCore.QEvent.Type.KeyPress
+    shortcut_override = QtCore.QEvent.Type.ShortcutOverride
+
+    class EscapeFilter(QtCore.QObject):
+        """Cancels the drag of an edge on ``Esc``; on the application only while one runs."""
+
+        def __init__(self, dock: TraceDock) -> None:
+            super().__init__()
+            self._dock = weakref.ref(dock)
+
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
+            kind = event.type()
+            if kind not in (key_press, shortcut_override) or event.key() != escape:
+                return False
+            dock = self._dock()
+            if dock is None:
+                return False
+            if kind == shortcut_override:
+                event.accept()  # the key then comes as a key press, not as a shortcut
+            else:
+                dock._cancel_window_drag()
+            return True
+
+    return WindowEdge, TimeViewBox, EscapeFilter
+
+
 class TraceDock:
     """A pyqtgraph per-trace viewer: intensity + FRET efficiency + marginal histograms.
 
@@ -664,7 +790,7 @@ class TraceDock:
             )
 
         import pyqtgraph as pg
-        from pyqtgraph.Qt import QtCore, QtWidgets
+        from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
         self._pg = pg
         self._trace: TraceView | None = None
@@ -681,6 +807,14 @@ class TraceDock:
         # (start, stop) frames, or None (the whole trace). set_trace takes it from the
         # trace; set_analysis_window replaces it after a curation edit (#359).
         self._window: tuple[int, int] | None = None
+        # The mouse edits of the window (#1956): the edge being dragged and the window it
+        # would give, the frame under the pointer when the context menu opened, and who hears
+        # a finished edit. The key filter lives only while a drag runs.
+        self._drag_bound: int | None = None
+        self._drag_window: tuple[int, int] | None = None
+        self._drag_key_filter: QtCore.QObject | None = None
+        self._menu_frame: int | None = None
+        self._window_edge_callbacks: list[Callable[[int, int], object]] = []
         # Preference; the *effective* mode also depends on whether the current
         # trace carries a frame_time (a frame-index-only trace forces "frames").
         self._time_mode: TimeMode = "seconds" if seconds_by_default else "frames"
@@ -852,7 +986,8 @@ class TraceDock:
         vbox.addWidget(self._tags.widget)
 
         # --- row 0: intensity time-series + its marginal ---------------------
-        self._intensity_plot = self._graphics.addPlot(row=0, col=0)
+        window_edge, time_view_box, self._escape_filter_class = _window_mouse_classes()
+        self._intensity_plot = self._graphics.addPlot(row=0, col=0, viewBox=time_view_box(self))
         self._intensity_plot.setLabel("left", "Intensity", units="a.u.")
         # "a.u." is dimensionless — suppress pyqtgraph's auto SI prefixing, which
         # would relabel the axis "k a.u." and silently rescale the shown values.
@@ -865,7 +1000,7 @@ class TraceDock:
         self._intensity_hist.getAxis("left").setStyle(showValues=False)
 
         # --- row 1: FRET time-series + its marginal --------------------------
-        self._fret_plot = self._graphics.addPlot(row=1, col=0)
+        self._fret_plot = self._graphics.addPlot(row=1, col=0, viewBox=time_view_box(self))
         self._fret_plot.setLabel("left", _FRET_LABEL)
         self._fret_plot.setLabel("bottom", "Time", units="s")
         self._fret_plot.setXLink(self._intensity_plot)
@@ -940,14 +1075,32 @@ class TraceDock:
         self._state_markers: list[Any] = []
         # The analysis-window bounds on the FRET panel: a line at the first frame
         # inside the window and one at the first frame after it (#359).
-        self._window_lines = (
-            pg.InfiniteLine(pos=0.0, angle=90, movable=False),
-            pg.InfiniteLine(pos=0.0, angle=90, movable=False),
+        self._window_lines = (window_edge(self, 0), window_edge(self, 1))
+        # The same two edges on the intensity panel (#1956). They draw nothing until the
+        # pointer is over one: there the edge of the grey shade marks the bound.
+        self._window_grips = (window_edge(self, 0), window_edge(self, 1))
+        for plot, lines in (
+            (self._fret_plot, self._window_lines),
+            (self._intensity_plot, self._window_grips),
+        ):
+            for line in lines:
+                plot.addItem(line, ignoreBounds=True)
+                line.setVisible(False)
+                line.setToolTip(ANALYSIS_WINDOW_TEXT)
+        # The same two edits in the context menu of both time plots (#1956), off until
+        # somebody listens (connect_window_edge) and a trace shows.
+        self._window_actions = tuple(
+            QtGui.QAction(text, self._widget) for text in (START_WINDOW_TEXT, END_WINDOW_TEXT)
         )
-        for line in self._window_lines:
-            self._fret_plot.addItem(line, ignoreBounds=True)
-            line.setVisible(False)
-            line.setToolTip(ANALYSIS_WINDOW_TEXT)
+        for bound, action in enumerate(self._window_actions):
+            action.setObjectName(f"trace-window-{('start', 'end')[bound]}-here")
+            action.setEnabled(False)
+            action.triggered.connect(lambda _=False, bound=bound: self._set_edge_here(bound))
+        for plot in (self._intensity_plot, self._fret_plot):
+            menu = plot.getViewBox().menu
+            first = menu.actions()[0]
+            menu.insertActions(first, self._window_actions)
+            menu.insertSeparator(first)
         # The calibration window (#928): a band on the intensity panel, where the bleach
         # steps are, so it never reads as the analysis window's dashed lines. It is hatched
         # and has solid edges (#1958), so the two differ by more than colour.
@@ -1041,8 +1194,13 @@ class TraceDock:
         self._crosscorr_zero.setPen(reference)
         self._crosscorr_lag0.setPen(reference)
         bound = pg.mkPen(active.trace("idealized"), width=1.0, style=self._dash_line())
+        grip = pg.mkPen(active.trace("idealized"), width=2.0)
         for line in self._window_lines:
             line.setPen(bound)
+            line.setHoverPen(grip)
+        for line in self._window_grips:
+            line.setPen(None)
+            line.setHoverPen(grip)
         self._calibration_band.setBrush(self._calibration_brush(active))
         edge = self._calibration_edge_pen(active)
         for line in self._calibration_band.lines:
@@ -1219,7 +1377,7 @@ class TraceDock:
         ``()`` with no trace, no known window, or a window over the whole trace (#364). Each
         range is shaded on the intensity and the FRET panel.
         """
-        trace, window = self._trace, self._window
+        trace, window = self._trace, self._shown_window
         if trace is None or window is None:
             return ()
         ranges = ((0, window[0]), (window[1], trace.n_frames))
@@ -1403,14 +1561,35 @@ class TraceDock:
     def analysis_window(self) -> tuple[int, int] | None:
         """The analysis window drawn, as trace-relative ``(start, stop)`` frames, or ``None``.
 
-        ``None`` means no window is known and the whole trace is shown as analysed.
+        ``None`` means no window is known and the whole trace is shown as analysed. While an
+        edge is dragged this stays the window as it was; [`window_drag`][] is the new one.
         """
         return self._window
+
+    @property
+    def window_drag(self) -> tuple[int, int] | None:
+        """The window the drag of an edge would give now, or ``None`` with no drag (#1956)."""
+        return self._drag_window
+
+    @property
+    def _shown_window(self) -> tuple[int, int] | None:
+        """The window the plots draw: the dragged one while an edge moves, else the stored."""
+        return self._window if self._drag_window is None else self._drag_window
 
     @property
     def window_lines(self) -> tuple[pg.InfiniteLine, pg.InfiniteLine]:
         """The FRET panel's two analysis-window bound lines (hidden with no window)."""
         return self._window_lines
+
+    @property
+    def window_grips(self) -> tuple[pg.InfiniteLine, pg.InfiniteLine]:
+        """The same two bounds on the intensity panel (#1956), drawn only under the pointer."""
+        return self._window_grips
+
+    @property
+    def window_actions(self) -> tuple[Any, Any]:
+        """**Start window here** and **End window here** of the plots' context menu (#1956)."""
+        return self._window_actions
 
     @property
     def calibration_window(self) -> tuple[int, int] | None:
@@ -1538,6 +1717,8 @@ class TraceDock:
         """Display ``trace``, replacing any previous one, and refresh histograms."""
         if not isinstance(trace, TraceView):
             raise TypeError(f"set_trace expects a TraceView, got {type(trace).__name__}")
+        self._end_window_drag()  # the drag was the previous molecule's
+        self._menu_frame = None
         self._trace = trace
         # A new molecule invalidates any prior idealization overlay (_render below
         # hides it via _render_idealization); a finished project fit repopulates it.
@@ -1546,6 +1727,7 @@ class TraceDock:
         self._reject_reason.clear()
         self._tags.clear()
         self._window = trace.analysis_window
+        self._sync_window_actions()
         self._calibration = trace.calibration_window
         # The cross-correlation depends only on the trace, so it is computed once
         # here; a time-mode toggle only re-lays its lag axis (_render_crosscorr). A hidden
@@ -1582,6 +1764,19 @@ class TraceDock:
         self._time_checkbox.setChecked(self.time_mode == "seconds")
         self._time_checkbox.blockSignals(False)
         self._render()
+
+    def connect_window_edge(self, callback: Callable[[int, int], object]) -> None:
+        """Call ``callback(bound, frame)`` when the mouse moved an edge of the window (#1956).
+
+        Once per finished drag that changed the window, and once per **Start window here** or
+        **End window here**. ``bound`` is 0 for the start and 1 for the end, and ``frame`` the
+        new value of that bound in the trace-relative ``(start, stop)``, so for the end it is
+        the first frame after the window. The dock keeps showing the earlier window until
+        [`set_analysis_window`][] gives it the stored one. Until a callback is connected, the
+        edges cannot be dragged and the two menu items are off.
+        """
+        self._window_edge_callbacks.append(callback)
+        self._sync_window_actions()
 
     def set_frame_cursor(self, frame: int) -> None:
         """Move the frame cursor to trace frame ``frame`` (a call, not a drag: no callback).
@@ -1863,12 +2058,16 @@ class TraceDock:
         """
         if self._trace is None:
             raise RuntimeError("set_trace before its analysis window")
-        self._window = None if window is None else _checked_window(window, self._trace.n_frames)
+        checked = None if window is None else _checked_window(window, self._trace.n_frames)
+        self._end_window_drag()  # it started from the window this call replaces
+        self._window = checked
         self._trace = replace(self._trace, analysis_window=self._window)
         self._render()
 
     def clear(self) -> None:
         """Remove the current trace and blank every curve/histogram, the reason and tag rows."""
+        self._end_window_drag()
+        self._menu_frame = None
         self._trace = None
         self._reject_reason.clear()
         self._tags.clear()
@@ -1876,7 +2075,13 @@ class TraceDock:
         self._window = None
         self._calibration = None
         self._cursor_frame = None
-        for line in (*self._window_lines, *self._cursor_lines, *self._bleach_lines):
+        self._sync_window_actions()
+        for line in (
+            *self._window_lines,
+            *self._window_grips,
+            *self._cursor_lines,
+            *self._bleach_lines,
+        ):
             line.setVisible(False)
         for pair in self._outside_shades:
             for shade in pair:
@@ -2038,7 +2243,7 @@ class TraceDock:
         efficiency = self._displayed(trace)
         self._fret_curve.setData(x, efficiency, connect="finite")
         self._fret_window_curve.setData(
-            x, _inside_window(efficiency, self._window), connect="finite"
+            x, _inside_window(efficiency, self._shown_window), connect="finite"
         )
         self._fret_plot.setLabel("left", self.fret_label)
 
@@ -2139,17 +2344,148 @@ class TraceDock:
         Each line sits on a frame edge (half a step before the frame), the same edges
         the idealization step overlay is drawn between. No window hides both lines.
         """
-        window = self._window
+        window = self._shown_window
         step = self._axis_step() if self._trace is not None else 1.0
         self._render_calibration(step)
         self._render_segments(step)
-        if window is None or self._trace is None:
-            for line in self._window_lines:
-                line.setVisible(False)
+        for lines in (self._window_lines, self._window_grips):
+            if window is None or self._trace is None:
+                for line in lines:
+                    line.setVisible(False)
+                continue
+            for line, frame in zip(lines, window, strict=True):
+                line.setPos((frame - 0.5) * step)
+                line.setVisible(True)
+
+    # --- the window by mouse (#1956) -----------------------------------------
+
+    def _sync_window_actions(self) -> None:
+        """Let the edges move and the menu items work while somebody listens and a trace shows."""
+        on = bool(self._window_edge_callbacks)
+        for line in (*self._window_lines, *self._window_grips):
+            line.setMovable(on)
+            line.setToolTip(WINDOW_EDGE_TEXT if on else ANALYSIS_WINDOW_TEXT)
+        for action in self._window_actions:
+            action.setEnabled(on and self._trace is not None)
+
+    def _sync_pointer(self) -> None:
+        """Show the resize pointer while it is over any edge, else the plots' own pointer.
+
+        Asked of all the edges, because the edge the pointer enters is told before the one it
+        leaves.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        viewport = self._graphics.viewport()
+        if any(line.mouseHovering for line in (*self._window_lines, *self._window_grips)):
+            viewport.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
+        else:
+            viewport.unsetCursor()
+
+    def _nearest_line(self, edge: Any, event: Any) -> Any:
+        """The draggable line of ``edge``'s plot nearest the pointer of ``event``.
+
+        An edge sits half a frame from the frames beside it, so on a long trace the frame
+        cursor, or the other edge of a short window, can be a pixel away. The nearer line
+        takes the drag, so each of them can be reached from its own side.
+        """
+        view = edge.getViewBox()
+        down = getattr(event, "buttonDownScenePos", None)
+        x = view.mapSceneToView(event.scenePos() if down is None else down()).x()
+        if edge in self._window_lines:
+            lines = (*self._window_lines, self._cursor_lines[1])
+        else:
+            lines = (*self._window_grips, self._cursor_lines[0])
+        shown = [line for line in lines if line.isVisible()]
+        return min(shown, key=lambda line: abs(line.value() - x), default=None)
+
+    def _begin_window_drag(self, bound: int) -> None:
+        """Start the drag of the window's start (``bound`` 0) or end (1); ``Esc`` cancels it."""
+        if self._trace is None or self._window is None:
             return
-        for line, frame in zip(self._window_lines, window, strict=True):
-            line.setPos((frame - 0.5) * step)
-            line.setVisible(True)
+        self._end_window_drag()  # a drag whose release never came
+        self._drag_bound, self._drag_window = bound, self._window
+        from pyqtgraph.Qt import QtWidgets
+
+        # On the application, because the drag leaves the keyboard focus where it was.
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            self._drag_key_filter = self._escape_filter_class(self)
+            app.installEventFilter(self._drag_key_filter)
+
+    def _move_window_drag(self, position: float) -> None:
+        """Put the dragged edge at the frame edge nearest axis ``position`` and draw it."""
+        bound, window, trace = self._drag_bound, self._drag_window, self._trace
+        if bound is None or window is None or trace is None or not math.isfinite(position):
+            return
+        frame = round(position / self._axis_step() + 0.5)
+        if bound == 0:
+            wanted = (min(max(frame, 0), window[1] - 1), window[1])
+        else:
+            wanted = (window[0], max(min(frame, trace.n_frames), window[0] + 1))
+        if wanted != window:
+            self._drag_window = wanted
+            self._draw_shown_window()
+
+    def _finish_window_drag(self) -> None:
+        """End the drag; tell the callbacks when the window it leaves is another one."""
+        bound, wanted = self._drag_bound, self._drag_window
+        self._cancel_window_drag()
+        if bound is not None and wanted is not None and wanted != self._window:
+            self._tell_window_edge(bound, wanted[bound])
+
+    def _cancel_window_drag(self) -> None:
+        """End the drag of an edge and draw the window as it was before it."""
+        if self._end_window_drag():
+            self._draw_shown_window()
+
+    def _end_window_drag(self) -> bool:
+        """Forget the drag and its key filter without drawing; return whether there was one."""
+        if self._drag_key_filter is not None:
+            from pyqtgraph.Qt import QtWidgets
+
+            app = QtWidgets.QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self._drag_key_filter)
+            self._drag_key_filter = None
+        dragged = self._drag_window is not None
+        self._drag_bound = self._drag_window = None
+        return dragged
+
+    def _draw_shown_window(self) -> None:
+        """Redraw only what follows the window while an edge moves: edges, shades, bright E.
+
+        The marginals, the **Normalized** scale and the idealized path wait for the stored
+        window ([`set_analysis_window`][]).
+        """
+        trace = self._trace
+        if trace is None:
+            return
+        self._render_window()
+        self._fret_window_curve.setData(
+            trace.time_axis(self.time_mode),
+            _inside_window(self._displayed(trace), self._shown_window),
+            connect="finite",
+        )
+
+    def _set_menu_position(self, position: float) -> None:
+        """Note the frame at axis ``position``, where a time plot's context menu opens."""
+        if self._trace is None or not math.isfinite(position):
+            self._menu_frame = None
+            return
+        frame = round(position / self._axis_step())
+        self._menu_frame = min(max(frame, 0), self._trace.n_frames - 1)
+
+    def _set_edge_here(self, bound: int) -> None:
+        """**Start window here** (``bound`` 0) or **End window here** (1) at the menu's frame."""
+        frame = self._menu_frame
+        if self._trace is not None and frame is not None:
+            # The end is the first frame after the window, so the frame itself stays inside.
+            self._tell_window_edge(bound, frame + bound)
+
+    def _tell_window_edge(self, bound: int, frame: int) -> None:
+        for callback in list(self._window_edge_callbacks):
+            callback(bound, frame)
 
     def _render_calibration(self, step: float) -> None:
         """Draw the calibration band and name it in the legend (#928, #1958).
@@ -2359,6 +2695,8 @@ class TraceDock:
     def close(self) -> None:
         """Close and release the dock widget."""
         theme.unsubscribe(self.apply_theme)
+        self._end_window_drag()
+        self._window_edge_callbacks.clear()
         self._cursor_callbacks.clear()
         self._efficiency_callbacks.clear()
         self._parts_callbacks.clear()

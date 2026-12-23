@@ -1107,7 +1107,8 @@ class TetherShell:
         )
         # The Curate movie viewer follows the level too (#1949).
         self._detail.changed.connect(self._level_movie_panel)
-        # So do the settings of the plots in Analyze (#1975).
+        # So do the plot list of Analyze, which shows each plot's code at the Expert level
+        # (#1974), and the settings of its plots (#1975).
         self._analysis_section.set_detail_level(self._detail.level)
         self._detail.changed.connect(self._analysis_section.set_detail_level)
         self._preferences_dialog: Any | None = None
@@ -1374,6 +1375,8 @@ class TetherShell:
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
+        # The mouse edits of the analysis window (#1956): stored as the window keys store.
+        self._trace_dock.connect_window_edge(self._set_window_edge)
         # The calibration band's view option (#1958): as stored, and each click stored.
         self._follow_calibration_band_preference()
         # The trace panel's View options (#1960): as stored, and each click stored.
@@ -10625,11 +10628,24 @@ class TetherShell:
         return self._categories_button
 
     def _nudge_window(self, bound: int, delta: int) -> None:
-        """Move the analysis window's start (``bound`` 0) or end (``bound`` 1) by ``delta``.
+        """Move the analysis window's start (``bound`` 0) or end (``bound`` 1) by ``delta``."""
+        self._move_window_edge(bound, lambda stored: stored.window[bound] + delta)
 
-        The window is ``[start, stop)`` in absolute frames. A nudge that would leave the
-        molecule's ``frame_range`` or empty the window is refused and stores nothing; a
-        stored one redraws the dock's window and idealization overlay (§7.3).
+    def _set_window_edge(self, bound: int, frame: int) -> None:
+        """Put the window's start or end at trace frame ``frame``: a drag or the plot menu (#1956).
+
+        ``frame`` is trace-relative, as the dock gives it; the trace starts at the
+        molecule's first frame.
+        """
+        self._move_window_edge(bound, lambda stored: stored.frame_range[0] + frame)
+
+    def _move_window_edge(self, bound: int, target: Callable[[StoredMolecule], int]) -> None:
+        """Store the analysis window with its start or end at the frame ``target`` names.
+
+        The window is ``[start, stop)`` in absolute frames. A move past the end of the
+        molecule's ``frame_range`` stops there. One that would empty the window or change
+        nothing is refused and stores nothing; a stored one redraws the dock's window and
+        idealization overlay (§7.3).
         """
         verb = "Analysis-window editing"
         selection = self._writable_selection(verb)
@@ -10645,13 +10661,14 @@ class TetherShell:
             return
         start, stop = stored.window
         wanted = [start, stop]
-        wanted[bound] += delta
         lo, hi = stored.frame_range
+        wanted[bound] = min(max(target(stored), lo), hi)
         name = "start" if bound == 0 else "end"
         if wanted[0] >= wanted[1]:
             reason = "the window must keep at least one frame"
-        elif wanted[0] < lo or wanted[1] > hi:
-            reason = f"the window {name} is at the trace {name}"
+        elif wanted == [start, stop]:
+            at_end = wanted[bound] == (lo, hi)[bound]
+            reason = f"the window {name} is at the {'trace ' + name if at_end else 'frame chosen'}"
         else:
             reason = None
         if reason is not None:

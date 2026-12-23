@@ -41,9 +41,9 @@ how it matches its tMAVEN counterpart. This page tells you how to make them.
 
 The **Analyze** section draws each population plot of Tether. It has three parts:
 
-- **Plot** — the list of plots. A plot that reads a fit, such as the TDP, also shows the
-  **Idealization model** to read. The dwell times and the transition probabilities also show
-  the states.
+- **Plot** — the list of plots, in [three groups](#the-plots-of-the-list). A plot that reads a
+  fit, such as the TDP, also shows the **Idealization model** to read. The dwell times and the
+  transition probabilities also show the states.
 - **Layers** — the series of the plot. A project opens with one series, **All molecules**.
   **Add selection** adds **All molecules**, or one series for each condition, movie or source
   file of the project. It also adds one series for each decision (**Accepted**,
@@ -57,7 +57,7 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 
 1. Open the project with `tether-gui movie.tether`.
 2. Choose **View → Section → Analyze**.
-3. In **Plot**, keep **FRET-efficiency histogram (A1)**, the first plot.
+3. In **Plot**, keep **FRET-efficiency histogram**, the first plot.
 
 The histogram of **All molecules** shows. You do not add a series first. The population line
 under the figure says which molecules the series holds, for example:
@@ -78,10 +78,60 @@ Point to a series in **Layers** to see its population line as a tooltip. The sta
 names the plot and the count of each series.
 
 Rejected molecules are left out, and the population line says how many. Choose
-**Transition-density plot (B1)** or **Dwell-time survival (B2)** in **Plot** to see the other
-two plots over the same series. If the project has no fit yet, the section says so in place of
-the figure. To save a plot as a figure, use the
-script below. **View → Section → Curate and correct** takes you back to the traces.
+**Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two plots
+over the same series. If the project has no fit yet, the section says so in place of the
+figure. To save a plot as a figure, use the script below. **View → Section → Curate and correct** takes you back to the traces.
+
+### The plots of the list
+
+**Plot** groups the plots, and says under each name what the plot shows. A plot that cannot
+draw yet also shows the reason there, before you choose it. For example,
+`Needs an idealization` means that the project has no fit.
+
+Population:
+
+- **FRET-efficiency histogram**: How often each FRET efficiency occurs, over all frames.
+- **FRET-efficiency histogram with bootstrap band**: The histogram with a confidence band, from
+  resampling the molecules.
+- **Per-condition FRET-efficiency histograms**: One histogram for each condition, on the same
+  axes.
+- **FRET-efficiency histogram with model Gaussians**: The histogram with the curve of each
+  state of the idealization. It needs a fit.
+- **Time-vs-signal heatmap**: FRET efficiency against time, all molecules together.
+- **State-number distribution**: How many molecules visit one state, two states and so on. It
+  needs a fit.
+
+Kinetics:
+
+- **Transition-density plot**: The FRET level before each change of state against the level
+  after it. It needs a fit.
+- **Dwell-time survival**: How long the molecules stay in one state before they leave it. It
+  needs a fit.
+- **Transition-probability histogram**: How likely each molecule is to go from one state to
+  another in one frame. It needs a fit.
+- **Transition-synchronized heatmap**: FRET efficiency against time, with the traces lined up
+  at a change of state. It needs a fit.
+- **Successive-frame FRET cloud (E at frame i vs i + 1)**: FRET efficiency in each frame
+  against the next frame.
+
+Quality checks:
+
+- **Donor–acceptor cross-correlation**: How the donor and acceptor signals change together, at
+  each time lag.
+- **Donor–acceptor anticorrelation events**: When the donor and acceptor signals of each
+  molecule move in opposite directions.
+- **Raw FRET cloud**: The FRET efficiency of each frame against time, as points.
+- **FRET-cloud support (alpha shape)**: The outline of the raw FRET cloud.
+- **State-number hint (k-vs-RMSE elbow)**: A rough hint at the number of states, from clusters
+  of the FRET efficiency.
+
+A plot of the changes between states needs a fit with two states or more. These are the
+transition-density plot, the transition-probability histogram and the transition-synchronized
+heatmap.
+
+Some figure titles end in a code, such as `(B2)`. It is the plot's number in Tether's
+requirements. To see the code in the list, choose **Expert** in **Edit → Preferences…**, then
+point to the plot.
 
 ### Change how a plot looks, and read its values
 
@@ -146,7 +196,7 @@ the movie returns the movie to curation. Its undecided molecules are then drawn 
 
 ### The states of the dwell-time plot
 
-**Dwell-time survival (B2)** draws one state of the fit. **State** lists each state by its E
+**Dwell-time survival** draws one state of the fit. **State** lists each state by its E
 level, the lowest first, for example `E ≈ 0.35 (state 1)`. The level is the mean that the fit
 found for the state, in apparent E. The number in brackets is the state's index, which the
 figure title and a saved composition use.
@@ -181,7 +231,7 @@ over stale fits says so. A saved [composition](#save-the-composition-and-open-it
 the choice too, so the series opens again with its stale molecules drawn. A composition saved
 before Tether kept it (format version 1) opens with every series leaving its stale molecules out.
 
-The **FRET-efficiency histogram with model Gaussians (A1)** draws the model's own curves. They
+The **FRET-efficiency histogram with model Gaussians** draws the model's own curves. They
 come from the fit of every molecule the model was fitted on, the stale ones too. So when a
 series has stale molecules, a warning above the figure says so. The histogram under the curves
 leaves the stale molecules out unless you check the box.
