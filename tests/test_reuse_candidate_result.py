@@ -138,6 +138,30 @@ def test_a_kept_candidate_built_on_the_candidate_ahead_reuses_when_the_base_tree
     assert _decide(replies).verdict == "reuse"
 
 
+def test_a_second_attempt_with_the_same_tree_is_the_candidate_the_result_rests_on() -> None:
+    """The queue tests a failed front once more, as a newer commit with the same tree (ADR-0177).
+
+    The commit id and the run ids of the second attempt are made up. The replies of #2021 stand
+    for the first attempt, here with one failed check.
+    """
+    replies = _replies()
+    second = "5e" * 20
+    replies[f"/git/commits/{second}"] = _commit(TREE, BEFORE)
+    first = replies[f"/commits/{CANDIDATE}/check-runs?per_page=100&page=1"]
+    replies[f"/commits/{second}/check-runs?per_page=100&page=1"] = copy.deepcopy(first)
+    first["check_runs"][3] = _check("test (windows-latest)", "failure")
+    listed = replies["/actions/runs?branch=mq/pr-2021&event=push&per_page=100"]["workflow_runs"]
+    older = list(listed)
+    listed[:0] = [_run(second, ".github/workflows/sidecar.yml", 1), _run(second, CI, 2)]
+
+    decision = _decide(replies)
+
+    assert (decision.verdict, decision.candidate) == ("reuse", second)
+    assert decision.run == f"https://github.com/{REPO}/actions/runs/2"
+    listed[:] = older  # without the second attempt, the failed first attempt gives a full run
+    _full(replies, "'test (windows-latest)' latest completed run concluded 'failure'")
+
+
 def _full(replies: dict, said: str, **kwargs) -> None:
     decision = _decide(replies, **kwargs)
     assert (decision.verdict, decision.candidate, decision.run) == ("full", "", "")

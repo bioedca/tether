@@ -76,6 +76,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
+import re
 import struct
 from contextlib import suppress
 from pathlib import Path
@@ -235,6 +236,9 @@ _HISTOGRAM_REFRESH_DEBOUNCE_MS = 250
 #: HDF5 refuse the next write's ``r+`` open. It took 0.37 s on 2000 molecules of 2000 frames
 #: with one fit, so it waits for a pause in the curation rather than following each key.
 _READINESS_REFRESH_DEBOUNCE_MS = 1000
+
+#: A whole ``molecule_id``: ``mol-`` and the 32 hexadecimal characters of a UUID.
+_MOLECULE_ID = re.compile(r"mol-[0-9a-f]{32}")
 
 #: File filter for the hand-off SMD / model open+save dialogs (tMAVEN uses HDF5).
 _SMD_FILTER = "tMAVEN SMD (*.hdf5 *.smd);;All files (*)"
@@ -1387,6 +1391,8 @@ class TetherShell:
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
+        # The mouse edits of the analysis window (#1956): stored as the window keys store.
+        self._trace_dock.connect_window_edge(self._set_window_edge)
         # The calibration band's view option (#1958): as stored, and each click stored.
         self._follow_calibration_band_preference()
         # The trace panel's View options (#1960): as stored, and each click stored.
@@ -4684,8 +4690,9 @@ class TetherShell:
         self._status(f"Molecule list {view.order_text()}; Next and Previous follow this order")
 
     def go_to_molecule(self, text: str) -> int | None:
-        """Select the molecule that **Go to molecule** names: a number or a name (#1928).
+        """Select the molecule that **Go to molecule** names: a number, a name or an id (#1928).
 
+        An id is the ``molecule_id`` or the ``molecule_key`` of the exported table (#1979).
         Returns its list row. A molecule the filter hides is shown by showing all molecules
         first, as a selection from outside the list is. The status says when none matches.
         """
@@ -4697,11 +4704,36 @@ class TetherShell:
             return None
         row = self._molecule_view.find_row(text)
         if row is None:
-            self._status(f"Go to molecule: no molecule is named {text!r}", Level.WARNING)
+            try:
+                row = self._row_of_id(text)
+            except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+                self._status(f"Go to molecule failed: {exc}")
+                return None
+        if row is None:
+            self._status(f"Go to molecule: no molecule has the name or id {text!r}", Level.WARNING)
             return None
         self._select_shown(row)
         self._molecule_list.setFocus()
         return row
+
+    def _row_of_id(self, text: str) -> int | None:
+        """The list row of the ``molecule_key`` or ``molecule_id`` ``text``, whatever its case.
+
+        A key can name several rows (§7.10); the first in the order shown is taken. The list
+        holds no ``molecule_id``, so a whole one is looked up in the project.
+        """
+        wanted = text.casefold()
+        for row in self._molecule_view.shown_order():
+            if (self._traces[row].molecule_key or "").casefold() == wanted:
+                return row
+        if self._project_path is None or not _MOLECULE_ID.fullmatch(wanted):
+            return None
+        keys = {trace.molecule_key for trace in self._traces if trace.molecule_key}
+        for stored in stored_rows(self._project_path, keys):
+            if stored.molecule_id == wanted:
+                row = self._list_row(stored.row)
+                return None if row < 0 else row
+        return None
 
     def _remember_molecule_columns(self, shown: tuple[str, ...], widths: dict[str, int]) -> None:
         """Keep the molecule table's shown columns and widths for the next launch."""
@@ -8275,8 +8307,8 @@ class TetherShell:
         return started is not None
 
     def _finish_export(self, outcome: TaskOutcome) -> None:
-        """Report a finished export on the main thread."""
-        from tether.gui.exports import TITLES
+        """Report a finished export on the main thread; its result offers **Open folder**."""
+        from tether.gui.exports import OPEN_FOLDER, TITLES
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
         from tether.services.exports import error_text, export_message
@@ -8290,7 +8322,20 @@ class TetherShell:
         elif outcome.state is not TaskState.DONE:
             self._status(f"{title} failed: {error_text(outcome.error)}", Level.ERROR)
         else:
-            self._status(export_message(outcome.value))
+            written = outcome.value.path
+            self._messages.post(
+                export_message(outcome.value),
+                Level.INFO,
+                action=(OPEN_FOLDER, lambda: self.open_export_folder(written)),
+            )
+
+    def open_export_folder(self, written: str | os.PathLike[str]) -> bool:
+        """Open the folder of the exported file ``written``: **Open folder** (#1979)."""
+        from tether.gui.exports import open_export_folder
+
+        opened, folder = open_export_folder(written)
+        self._status(f"Opened {folder}" if opened else f"Could not open {folder}")
+        return opened
 
     def _save_recipe_dialog(self) -> None:
         """Menu entry: choose where the recipe goes, then [`save_recipe`][]."""
@@ -10710,11 +10755,24 @@ class TetherShell:
         return self._categories_button
 
     def _nudge_window(self, bound: int, delta: int) -> None:
-        """Move the analysis window's start (``bound`` 0) or end (``bound`` 1) by ``delta``.
+        """Move the analysis window's start (``bound`` 0) or end (``bound`` 1) by ``delta``."""
+        self._move_window_edge(bound, lambda stored: stored.window[bound] + delta)
 
-        The window is ``[start, stop)`` in absolute frames. A nudge that would leave the
-        molecule's ``frame_range`` or empty the window is refused and stores nothing; a
-        stored one redraws the dock's window and idealization overlay (§7.3).
+    def _set_window_edge(self, bound: int, frame: int) -> None:
+        """Put the window's start or end at trace frame ``frame``: a drag or the plot menu (#1956).
+
+        ``frame`` is trace-relative, as the dock gives it; the trace starts at the
+        molecule's first frame.
+        """
+        self._move_window_edge(bound, lambda stored: stored.frame_range[0] + frame)
+
+    def _move_window_edge(self, bound: int, target: Callable[[StoredMolecule], int]) -> None:
+        """Store the analysis window with its start or end at the frame ``target`` names.
+
+        The window is ``[start, stop)`` in absolute frames. A move past the end of the
+        molecule's ``frame_range`` stops there. One that would empty the window or change
+        nothing is refused and stores nothing; a stored one redraws the dock's window and
+        idealization overlay (§7.3).
         """
         verb = "Analysis-window editing"
         selection = self._writable_selection(verb)
@@ -10730,13 +10788,14 @@ class TetherShell:
             return
         start, stop = stored.window
         wanted = [start, stop]
-        wanted[bound] += delta
         lo, hi = stored.frame_range
+        wanted[bound] = min(max(target(stored), lo), hi)
         name = "start" if bound == 0 else "end"
         if wanted[0] >= wanted[1]:
             reason = "the window must keep at least one frame"
-        elif wanted[0] < lo or wanted[1] > hi:
-            reason = f"the window {name} is at the trace {name}"
+        elif wanted == [start, stop]:
+            at_end = wanted[bound] == (lo, hi)[bound]
+            reason = f"the window {name} is at the {'trace ' + name if at_end else 'frame chosen'}"
         else:
             reason = None
         if reason is not None:

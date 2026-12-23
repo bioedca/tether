@@ -234,6 +234,10 @@ selects the molecule with that number: `12` selects `mol-12`. When the box above
 hides that molecule, the list shows all molecules first. When no molecule has that name, the
 status bar says so.
 
+To find a row of an [exported molecule table](export-results.md#export-the-molecule-table) in
+the list, copy its `display_name` into **Go to molecule**. Its whole `molecule_id` or
+`molecule_key` works too.
+
 ### Count and filter the molecules
 
 Above the list, two lines count the molecules. The first line counts the molecules of the
@@ -745,16 +749,28 @@ drawn only inside it.
 
 1. Select the molecule.
 2. Press **-** or **=** to move the start of the window one frame earlier or later.
-3. Press **[** or **]** to move its end one frame earlier or later.
+3. Press **[** or **]** to move its end one frame earlier or later. Hold Shift with one of
+   these four keys to move the edge 10 frames.
 4. To give the window back the whole trace, press **R**.
 
-After each key the status bar gives the window that is now saved, for example
-`Analysis window [12, 340) for mol-4`. The first number is the first frame inside the window.
+You can also set the window with the mouse, on the intensity plot or the FRET plot:
+
+- Drag an edge of the window. The pointer changes to a two-way arrow when it is over an edge.
+  Press Esc before you release the button to keep the earlier window.
+- Right-click a frame and choose **Start window here** or **End window here**. That frame
+  becomes the first or the last frame inside the window.
+
+When an edge is close to the frame cursor, the drag moves the nearer of the two. To move the
+edge, point at its other side.
+
+After each key, drag or menu choice, the status bar gives the window that is now saved. An
+example is `Analysis window [12, 340) for mol-4`. The first number is the first frame inside the window.
 The second is the first frame after it. After **R** the line starts with
 `Analysis window reset to`.
 
-A key that would move a bound off the trace or empty the window changes nothing. The status
-bar then starts with `Analysis window unchanged at` and says why.
+An edge stops at the end of the trace, and the window always keeps at least one frame. A
+change that is not possible changes nothing. The status bar then starts with
+`Analysis window unchanged at` and says why.
 
 A window you set by hand is kept when photobleach detection runs again over the whole project.
 After **R**, that detection may set the window of the molecule automatically again.
@@ -924,6 +940,7 @@ on macOS). To do it again, choose **Edit → Redo** or press **Ctrl+Shift+Z**. O
 - Accept, reject and un-reject.
 - A category key (**1**–**9**, the overflow list) and **0**.
 - The analysis-window keys **-**, **=**, **[**, **]** and **R**, and the photobleach key **P**.
+- A drag of a window edge, **Start window here** and **End window here**. One drag is one step.
 - A reason you set in the **Reject reason** row.
 - A threshold reject. One undo takes back all of its molecules.
 - **Mark photobleach for all molecules**. One undo gives back all of its windows.

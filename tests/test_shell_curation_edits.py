@@ -14,6 +14,14 @@ import pytest
 
 pytest.importorskip("h5py")
 
+from test_trace_dock import (  # noqa: E402, PLC2701
+    at_frame,
+    drag_edge,
+    every_move,  # noqa: F401 (a fixture)
+    mouse,
+    press_and_move,
+)
+
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
 
@@ -241,6 +249,156 @@ def test_window_nudge_stops_at_the_trace_and_keeps_a_frame(shell, qtbot, tmp_pat
     _press(qtbot, shell, "Key_Equal")  # would empty a one-frame window
     assert _window(project, keys[1]) == (5, 6)
     assert "at least one frame" in shell.status_message
+
+
+@pytest.mark.parametrize(
+    ("key_name", "expected"),
+    [
+        ("Key_Equal", (22, 50)),
+        ("Key_Plus", (22, 50)),  # what Qt reports for Shift+= on a US keyboard
+        ("Key_Minus", (2, 50)),
+        ("Key_Underscore", (2, 50)),
+        ("Key_BracketRight", (12, 60)),
+        ("Key_BraceRight", (12, 60)),
+        ("Key_BracketLeft", (12, 40)),
+        ("Key_BraceLeft", (12, 40)),
+    ],
+)
+def test_shift_with_a_window_key_moves_the_edge_ten_frames(
+    shell, qtbot, tmp_path, key_name, expected
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    project, keys = _loaded(shell, tmp_path, windows=[(12, 50)] * 3)
+    key, shift = getattr(QtCore.Qt.Key, key_name), QtCore.Qt.KeyboardModifier.ShiftModifier
+
+    qtbot.keyClick(shell.molecule_list, key, shift)
+
+    assert _window(project, keys[0]) == expected
+    assert shell.undo_stack.undo_count == 1
+
+    # The next step stops at the end of the trace, and one more changes nothing.
+    toward_the_end = expected in ((2, 50), (12, 60))
+    qtbot.keyClick(shell.molecule_list, key, shift)
+    if toward_the_end:
+        stopped = _window(project, keys[0])
+        assert stopped == ((0, 50) if expected[0] == 2 else (12, N_FRAMES))
+        qtbot.keyClick(shell.molecule_list, key, shift)
+        assert _window(project, keys[0]) == stopped
+        assert "is at the trace" in shell.status_message
+
+
+def test_a_large_step_that_would_empty_the_window_changes_nothing(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    project, keys = _loaded(shell, tmp_path, windows=[(10, 18)] * 3)
+    qtbot.keyClick(
+        shell.molecule_list, QtCore.Qt.Key.Key_BraceLeft, QtCore.Qt.KeyboardModifier.ShiftModifier
+    )
+    assert _window(project, keys[0]) == (10, 18)
+    assert "at least one frame" in shell.status_message
+
+
+@pytest.fixture
+def mouse_shell(shell, qtbot, tmp_path, every_move):  # noqa: F811
+    """A shown shell in Curate with the window ``[10, 50)`` on each molecule."""
+    project, keys = _loaded(shell, tmp_path, windows=[(10, 50)] * 3)
+    shell.window.resize(1400, 900)
+    shell.window.show()
+    qtbot.waitExposed(shell.window)
+    qtbot.wait(20)
+    return shell, project, keys
+
+
+def test_dragging_an_edge_stores_what_the_keys_store_in_one_undo_step(mouse_shell, qtbot) -> None:
+    shell, project, keys = mouse_shell
+    dock = shell.trace_dock
+
+    drag_edge(dock, dock.fret_plot, 9.5, 16.5)  # the start, seven frames later
+    dragged = _window(project, keys[0])
+    assert dragged == (17, 50)
+    assert dock.analysis_window == dragged
+    assert shell.status_message.startswith("Analysis window [17, 50) for ")
+    assert shell.undo_stack.undo_count == 1
+    assert [e.decode() for e in project.read_molecule_audit()["event"]] == ["set_analysis_window"]
+
+    shell.molecule_list.setCurrentRow(1)
+    for _ in range(7):
+        _press(qtbot, shell, "Key_Equal")
+    assert _window(project, keys[1]) == dragged  # the same window as the keys give
+
+    shell.molecule_list.setCurrentRow(0)
+    drag_edge(dock, dock.intensity_plot, 49.5, 29.5)
+    assert _window(project, keys[0]) == (17, 30)
+    assert shell.undo()
+    assert _window(project, keys[0]) == (17, 50)
+    assert dock.analysis_window == (17, 50)
+
+
+def test_escape_during_a_drag_stores_nothing(mouse_shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    shell, project, keys = mouse_shell
+    dock = shell.trace_dock
+    end = at_frame(dock, dock.fret_plot, 30)
+    press_and_move(dock, at_frame(dock, dock.fret_plot, 9.5), end)
+    assert dock.window_drag is not None
+
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Escape)
+    mouse(dock.graphics, "release", end)
+
+    assert _window(project, keys[0]) == (10, 50)
+    assert dock.analysis_window == (10, 50)
+    assert [line.isVisible() for line in dock.window_lines] == [True, True]
+    assert shell.undo_stack.undo_count == 0
+    assert project.read_molecule_audit().shape[0] == 0
+
+
+def test_the_plot_menu_items_store_the_window(mouse_shell) -> None:
+    shell, project, keys = mouse_shell
+    dock = shell.trace_dock
+    start_here, end_here = dock.window_actions
+    dock._set_menu_position(20 * dock._axis_step())
+    start_here.trigger()
+    assert _window(project, keys[0]) == (20, 50)
+    dock._set_menu_position(35 * dock._axis_step())
+    end_here.trigger()
+    assert _window(project, keys[0]) == (20, 36)  # frame 35 is the last one inside
+    assert shell.undo_stack.undo_count == 2
+
+    end_here.trigger()  # the same frame again
+    assert "unchanged at [20, 36): the window end is at the frame chosen" in shell.status_message
+    dock._set_menu_position(40 * dock._axis_step())
+    start_here.trigger()  # after the end
+    assert "at least one frame" in shell.status_message
+    assert _window(project, keys[0]) == (20, 36)
+    assert shell.undo_stack.undo_count == 2
+
+
+def test_a_drag_on_a_read_only_project_goes_back(qapp, qtbot, tmp_path, every_move) -> None:  # noqa: F811
+    from tether.gui.shell import TetherShell
+
+    project, keys = _store(tmp_path, windows=[(10, 50)] * 3)
+    writer, reader = TetherShell(), TetherShell()
+    qtbot.addWidget(writer.window)
+    qtbot.addWidget(reader.window)
+    try:
+        assert writer.load_project(project.path) is not None
+        assert reader.load_project(project.path) is not None
+        reader.molecule_list.setCurrentRow(0)
+        reader.window.resize(1400, 900)
+        reader.window.show()
+        qtbot.waitExposed(reader.window)
+        qtbot.wait(20)
+        drag_edge(reader.trace_dock, reader.trace_dock.fret_plot, 9.5, 20.5)
+        assert "unavailable: project is read-only" in reader.status_message
+        step = reader.trace_dock._axis_step()
+        lines = reader.trace_dock.window_lines
+        assert [line.value() / step for line in lines] == pytest.approx([9.5, 49.5])
+    finally:
+        reader.close()
+        writer.close()
+    assert _window(project, keys[0]) == (10, 50)
 
 
 def test_r_restores_the_frame_range(shell, qtbot, tmp_path) -> None:
