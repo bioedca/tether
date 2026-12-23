@@ -1169,29 +1169,22 @@ def _series_movies(
 def _trace_lengths(
     project: str | PathLike[str], series: Sequence[PlotSeries], *, include_rejected: bool
 ) -> list[list[int]]:
-    """Return how many frames each molecule of each series has, longest first.
+    """Return how many frames each trace of each series has on the heatmap, longest first.
 
-    The frames of a molecule are its analysis window, or its frame range when it has none,
-    as the population functions read them.
+    The traces are read as the heatmap reads them. One with no finite apparent E draws
+    nothing and is not in the heatmap's ``N``, so it has no part in where the heatmap ends.
     """
-    from tether.analysis.selection import resolve_selection  # noqa: PLC0415
-    from tether.imaging.extract import read_molecules  # noqa: PLC0415
-    from tether.project.core import Project  # noqa: PLC0415
-    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
 
-    proj = Project.open(project)
-    molecules = read_molecules(proj.path)
-    molecules = molecules[curation_filter_mask(molecules, include_rejected=include_rejected)]
-    lengths: list[tuple[str, int]] = []
-    for row in molecules:
-        window, frames = row["analysis_window"], row["frame_range"]
-        low, high = window if window[1] > window[0] else frames
-        lengths.append((_text(row["molecule_key"]), int(high) - int(low)))
+    from tether.analysis._store import windowed_channels  # noqa: PLC0415
+    from tether.fret.efficiency import apparent_fret  # noqa: PLC0415
+
+    quantity = str(_function_default(_HEATMAP, "intensity_quantity"))
     out = []
     for entry in series:
-        keys = resolve_selection(entry.selection, proj)
-        wanted = None if keys is None else set(keys)
-        out.append(sorted((n for k, n in lengths if wanted is None or k in wanted), reverse=True))
+        traces = windowed_channels(project, entry.selection, quantity, include_rejected)
+        efficiencies = [apparent_fret(donor, acceptor) for donor, acceptor in traces]
+        out.append(sorted((len(e) for e in efficiencies if np.isfinite(e).any()), reverse=True))
     return out
 
 

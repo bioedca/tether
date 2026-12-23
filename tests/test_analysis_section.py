@@ -1647,6 +1647,35 @@ def test_the_heatmap_says_where_it_is_cut_and_can_show_the_full_length(
     assert section.refresh().settings["time_bins"] == 40
 
 
+@pytest.mark.parametrize("silent", [160, 20])
+def test_a_trace_with_no_signal_has_no_part_in_where_the_heatmap_is_cut(tmp_path, silent) -> None:
+    from _analysis_store import build_store_with_model
+    from tether.idealize import NO_STATE
+    from tether.services.plots import compose_plot
+
+    # 13 traces end at frame 60 and 12 at frame 120; five more have no signal in their window.
+    ends = [60] * 13 + [120] * 12 + [silent] * 5
+    states = np.full((30, 160), NO_STATE)
+    for row, end in zip(states[:25], ends, strict=False):
+        row[:end] = 1
+    project, keys = build_store_with_model(
+        tmp_path, states, np.array([0.2, 0.7]), windows=[(0, end) for end in ends]
+    )
+    for settings, frames, note in (
+        ({}, 60, "Cut at frame 60: 12 of 25 traces go on, the longest to frame 120"),
+        ({"time_bins": "full"}, 120, ""),
+    ):
+        outcome, with_signal = (
+            compose_plot(project.path, HEATMAP, [PlotSeries("s", chosen)], settings=settings)
+            for chosen in (None, keys[:25])
+        )
+        result = outcome.results[0][1]
+        assert result.n_molecules == 25
+        assert outcome.settings["time_bins"] == frames
+        assert _cuts(outcome) == _cuts(with_signal) == [note]
+        np.testing.assert_array_equal(result.counts, with_signal.results[0][1].counts)
+
+
 @pytest.mark.parametrize("asked, frames", [(None, 100), ("full", 160), (70, 70)])
 def test_compared_conditions_have_the_same_time_range(uneven_path, asked, frames) -> None:
     from tether.imaging.extract import read_molecules

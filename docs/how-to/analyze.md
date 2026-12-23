@@ -165,8 +165,10 @@ display choice. The line under the figure still gives the number of transitions.
 When you open the heatmap, it leaves out the later frames, which fewer than half of the molecules
 reach. The plot says where it stops and how many traces continue, for example
 `Cut at 10 s: 10 of 30 traces go on, the longest to 16 s`. So the end of the plot is not the end
-of the signal. N still counts each molecule. Select **Full length** to see every frame. All the
-series of one heatmap have the same time range, so you can compare conditions.
+of the signal. Select **Full length** to see every frame. All the series of one heatmap have the
+same time range, so you can compare conditions.
+
+N counts each molecule that has a signal, and only those molecules set where the heatmap stops.
 
 To change how a series looks, select it in **Layers**:
 
