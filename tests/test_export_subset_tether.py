@@ -297,6 +297,41 @@ def test_idealization_rows_filtered_to_the_exported_molecules(tmp_path):
     assert set(sub.live_idealization_keys("vbconhmm")) == set(picked)
 
 
+def _add_state_axis(path, width: int) -> None:
+    """Store the model's paths as ``(molecules, frames, width)``, as ebFRET's were (#2133)."""
+    with h5py.File(path, "r+") as f:
+        group = f["idealization"]["vbconhmm"]
+        for member in ("idealized", "state_path"):
+            wide = np.repeat(group[member][()][:, :, None], width, axis=2)
+            del group[member]
+            group.create_dataset(member, data=wide)
+
+
+def test_an_old_ebfret_path_is_exported_as_molecules_by_frames(tmp_path):
+    project, keys = _source(tmp_path)
+    with h5py.File(project.path, "r") as f:
+        levels = f["idealization"]["vbconhmm"]["idealized"][()]
+    _add_state_axis(project.path, 1)
+    out = tmp_path / "subset.tether"
+
+    export_subset_tether(project, out, molecule_keys=[keys[1], keys[3]])
+
+    with h5py.File(out, "r") as f:
+        group = f["idealization"]["vbconhmm"]
+        np.testing.assert_array_equal(group["state_path"][()], _state_matrix()[[1, 3]])
+        np.testing.assert_array_equal(group["idealized"][()], levels[[1, 3]])
+
+
+def test_a_path_with_a_wide_extra_axis_is_not_exported(tmp_path):
+    project, _ = _source(tmp_path)
+    _add_state_axis(project.path, 2)
+    out = tmp_path / "subset.tether"
+
+    with pytest.raises(ValueError, match=r"model 'vbconhmm': 'idealized' has shape \(4, 12, 2\)"):
+        export_subset_tether(project, out)
+    assert not out.exists()
+
+
 def test_duplicate_molecule_key_idealization_filters_by_molecule_id(tmp_path):
     """§7.10 duplicate-molecule_key regression: two rows share a key but have distinct
     molecule_ids; when the curation filter splits them (one REJECT, dropped by default),
