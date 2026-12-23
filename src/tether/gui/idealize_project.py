@@ -20,8 +20,6 @@ The window runs it on its background-task service (#343), with progress and **Ca
 * [`fit_project`][] — the fit itself, on the worker thread.
 * [`FitProgress`][] — the stage, the fit count and the elapsed time the dialog shows while
   the fit runs (#1971).
-* [`stored_path`][] — the stored path of one molecule, which the trace panel draws, or why
-  there is none (#2132).
 * [`outcome_message`][] — the status line after the fit, and [`fit_summary`][] the summary
   the dialog ends with: the molecules fitted, the model, its states, the molecules skipped and
   why (#1971).
@@ -57,7 +55,6 @@ from tether.services.idealize import FitFacts, accepted_keys, read_fit_facts
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    import numpy as np
     from pyqtgraph.Qt import QtWidgets
 
     from tether.gui.tasks import CancelToken, ProgressReport
@@ -74,7 +71,6 @@ __all__ = [
     "FitProgress",
     "IdealizeProjectDialog",
     "ProjectFit",
-    "StoredPath",
     "accepted_counts",
     "check_sidecar",
     "fit_project",
@@ -90,7 +86,6 @@ __all__ = [
     "scope_note",
     "skipped_molecules",
     "stored_model",
-    "stored_path",
 ]
 
 #: The name the dialog and the status line give each method of ``IDEALIZE_METHODS``.
@@ -387,67 +382,6 @@ def stored_model(result: IdealizeResult) -> StoredIdealization | None:
     if result.fitted is not None:
         return result.fitted
     return next((r.refit for r in result.refits if r.refit is not None), None)
-
-
-@dataclass(frozen=True)
-class StoredPath:
-    """What a project stores for the idealized path of one molecule (#2132).
-
-    ``path`` is the per-frame level a stored model gave the molecule, or ``None``.
-    ``model_name`` is that model. ``reason`` says why there is no path, and is ``None``
-    beside a path. ``any_model`` is ``False`` when the project stores no model at all.
-    """
-
-    path: np.ndarray | None = None
-    model_name: str | None = None
-    reason: str | None = None
-    any_model: bool = True
-
-
-def stored_path(project_path: str | os.PathLike[str], row: int, molecule_key: str) -> StoredPath:
-    """Read the stored idealized path of ``/molecules`` row ``row`` (read-only, #2132).
-
-    Several models can hold the molecule. The one written last is read, as the **States**
-    column of the molecule list does. The join is on the row's unique ``molecule_id``, since
-    two rows can share a ``molecule_key``; ``molecule_key`` only checks that the row is still
-    the molecule the list shows. Only the one row of the path is read, so a selection stays
-    quick in a project with many molecules.
-    """
-    import h5py  # noqa: PLC0415
-
-    from tether.io.schema import TABLE  # noqa: PLC0415
-    from tether.project.idealize import (  # noqa: PLC0415
-        IDEALIZATION_GROUP,
-        list_idealizations,
-    )
-
-    def text(value: object) -> str:
-        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
-
-    names = list_idealizations(project_path)
-    if not names:
-        return StoredPath(reason="the project stores no idealization", any_model=False)
-    with h5py.File(project_path, "r") as f:
-        table = f["molecules"][TABLE]
-        record = table[row] if 0 <= row < table.shape[0] else None
-        if record is None or text(record["molecule_key"]) != molecule_key:
-            return StoredPath(reason="the project file no longer holds the molecule in its row")
-        wanted = text(record["molecule_id"])
-        fits: list[tuple[str, str, int]] = []
-        for name in names:
-            group = f[IDEALIZATION_GROUP][name]
-            ids = [text(each) for each in group["molecule_id"][()]]
-            if wanted in ids:
-                fits.append((text(group.attrs.get("created_utc", "")), name, ids.index(wanted)))
-        if not fits:
-            which = f"model {names[0]}" if len(names) == 1 else "no stored model"
-            verb = "did not fit" if len(names) == 1 else "fitted"
-            return StoredPath(reason=f"{which} {verb} the molecule")
-        _created, name, index = max(fits)
-        group = f[IDEALIZATION_GROUP][name]
-        if "idealized" not in group:
-            return StoredPath(model_name=name, reason=f"model {name} stores no path")
-        return StoredPath(path=group["idealized"][index], model_name=name)
 
 
 def outcome_message(fit: ProjectFit, result: IdealizeResult) -> str:

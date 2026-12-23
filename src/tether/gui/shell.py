@@ -11566,7 +11566,7 @@ class TetherShell:
         stores a model but no path is drawn, else ``None``. The reason is also kept for the
         **Show idealized path** command.
         """
-        from tether.gui.idealize_project import stored_path
+        from tether.services.idealize import stored_path
 
         self._no_path_reason = None
         key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
