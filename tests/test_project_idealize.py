@@ -27,7 +27,12 @@ import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 
 from _synth import step_traces as _step_trace  # noqa: E402
-from tether.analysis import population_transition_density  # noqa: E402
+from tether.analysis import (  # noqa: E402
+    population_state_number,
+    population_transition_density,
+    population_transition_sync_histogram2d,
+)
+from tether.gui.molecule_list import state_counts  # noqa: E402
 from tether.idealize import IdealizationResult, StateModel, read_smd  # noqa: E402
 from tether.idealize._sidecar_runner import STATUS_PREFIX  # noqa: E402
 from tether.idealize.driver import NO_STATE  # noqa: E402
@@ -68,6 +73,7 @@ from tether.project.idealize import (  # noqa: E402
     write_idealization_model,
 )
 from tether.project.labels import CurationLabel  # noqa: E402
+from tether.services.idealize import read_fit_facts  # noqa: E402
 
 _PARSED = parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif")
 _WINDOW = 21
@@ -1107,10 +1113,35 @@ def test_a_path_with_a_wide_extra_axis_is_refused(tmp_path) -> None:
         )
     assert list_idealizations(proj) == []
 
+
+def test_a_stored_path_with_a_wide_extra_axis_is_refused_where_it_is_used(tmp_path) -> None:
+    proj, keys = _build_store(tmp_path / "e.tether", _step_trace(2, 30), _step_trace(2, 30))
+    fit = _make_runner({2: -1.0}, [])
     idealize_molecules(proj, nstates=2, _runner=fit)
     _store_the_old_way(proj.path, "vbconhmm", width=2)
+
+    # What needs no path still reads, so the model can be listed and fitted again.
+    stored = read_idealization(proj, "vbconhmm")
+    assert stored.molecule_keys == keys
+    assert stale_molecule_keys(proj, "vbconhmm") == []
+    assert read_fit_facts(proj).models["vbconhmm"].n_rows == 2
+
+    # Each use of a path says why, and no analysis comes up empty.
     with pytest.raises(ValueError, match=r"model 'vbconhmm': 'idealized' has shape \(2, 30, 2\)"):
-        read_idealization(proj, "vbconhmm")
+        stored.idealized[0]  # the row that the trace panel draws
+    shape = r"model 'vbconhmm': 'state_path' has shape \(2, 30, 2\)"
+    with pytest.raises(ValueError, match=shape):
+        state_counts(keys, stored.molecule_keys, stored.state_paths)
+    for analysis in (
+        population_transition_density,
+        population_state_number,
+        population_transition_sync_histogram2d,
+    ):
+        with pytest.raises(ValueError, match=shape):
+            analysis(proj, model_name="vbconhmm")
+
+    idealize_molecules(proj, nstates=2, overwrite=True, _runner=fit)
+    assert read_idealization(proj, "vbconhmm").state_paths.shape == (2, 30)
 
 
 # --- analysis-window unset fallback ------------------------------------------
