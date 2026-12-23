@@ -214,15 +214,14 @@ def test_cheatsheet_overlay_reflects_the_keymap(shell) -> None:
 
 def test_status_bar_and_cheatsheet_do_not_advertise_deferred_keys(shell) -> None:
     # #345: every deferred command is marked unavailable on the shipped cheat sheet, the
-    # working ones are not. Jump works since #357, so the ready line names its key again
-    # and the sheet offers it plainly; the grid works since #364, so nothing is deferred.
+    # working ones are not. Jump works since #357, so the sheet offers it plainly; the grid
+    # works since #364, so nothing is deferred. The ready line names no key (#1931).
     from tether.gui.curation import CurationAction
     from tether.gui.shell import DEFERRED_ACTIONS
 
     assert CurationAction.JUMP not in DEFERRED_ACTIONS
     assert CurationAction.GRID not in DEFERRED_ACTIONS
-    assert shell.status_message.endswith(" jump")
-    assert "grid" not in shell.status_message.lower()
+    assert shell.status_message == "Ready — no project is open"
     shown = _cheatsheet_cells(shell.cheatsheet)
     assert shown == shell.keymap.cheatsheet(unavailable=DEFERRED_ACTIONS)
     rows = dict(shown)

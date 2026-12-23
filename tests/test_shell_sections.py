@@ -133,10 +133,12 @@ def _names(docks) -> list[str]:
     return [dock.objectName() for dock in docks]
 
 
-def test_the_browser_dock_belongs_to_curate_and_shows_only_there(shell) -> None:
+def test_the_browser_dock_belongs_to_curate_and_shows_only_there(shell, tmp_path) -> None:
     # Curate also holds the Factor review dock (#930) and the Corrected review dock (#931).
     assert shell.section_docks("curate")[:2] == [shell.browser_dock, shell.factor_review_dock]
     assert _names(shell.section_docks("curate"))[2:] == ["curate-corrected-review"]
+    assert shell.browser_dock.isHidden()  # no project is open yet (#1931)
+    assert shell.load_project(_store(tmp_path).path) is not None
     assert not shell.browser_dock.isHidden()
     shell.set_section("analyze")
     assert shell.browser_dock.isHidden()
@@ -185,7 +187,8 @@ def test_the_dock_menu_offers_only_the_current_sections_docks(shell, tmp_path) -
     assert shell.browser_dock.isHidden()
 
 
-def test_a_dock_the_user_closed_stays_closed_across_a_switch(shell) -> None:
+def test_a_dock_the_user_closed_stays_closed_across_a_switch(shell, tmp_path) -> None:
+    assert shell.load_project(_store(tmp_path).path) is not None  # its docks show (#1931)
     shell.browser_dock.close()
     assert shell.browser_dock.isHidden()
     shell.set_section("analyze")
