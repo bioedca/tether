@@ -226,6 +226,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0171](0171-finish-curation-record.md) | Finish curation is a record of each movie in `/settings/curation_finishes` | accepted | §7.13 (FR-WORKFLOW-2, FR-WORKFLOW-3), §7.5 (the curation filter) |
 | [0172](0172-text-only-modules-and-tests-of-linux-runner-scripts-run-on-the-linux-leg-only.md) | Text-only modules and tests of Linux-runner scripts run on the Linux leg only | accepted | §12.6 (CI merge gate) |
 | [0173](0173-the-run-on-main-reuses-the-result-of-a-candidate-with-the-same-tree.md) | The run on main reuses the result of a candidate with the same tree, and a release tag needs a full run | accepted | §12.6 (CI merge gate) |
+| [0176](0176-the-macos-and-linux-test-legs-run-as-pytest-processes-one-after-another.md) | The macOS and Linux test legs run as six pytest processes, one after another | accepted | §12.6 (CI merge gate) |
 
 <!-- gen:adr-index end -->
 
