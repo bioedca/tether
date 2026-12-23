@@ -2390,9 +2390,10 @@ class TetherShell:
         if self._fitted_sections is not None and not restored:
             # A dock new to the default layout widens its area as a first start does. An open
             # project builds several and then fills them, so they are fitted once, after it
-            # (#1954).
+            # (#1954). A window that is not shown has no sizes to fit; `show` fits it.
             self._fitted_sections.pop(section_id, None)
-            QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
+            if self._window.isVisible():
+                QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
         return dock_widget
 
     def _detach_section_dock(self, dock_widget: Any) -> None:

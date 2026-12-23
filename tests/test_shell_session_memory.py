@@ -953,6 +953,29 @@ def test_a_text_written_just_before_the_docks_are_fitted_counts(
     assert at_once == fitted()
 
 
+def test_a_project_opened_in_a_window_not_shown_leaves_no_fit_waiting(
+    launch, tmp_path, qapp, monkeypatch
+) -> None:
+    """The docks are fitted when the window shows. A fit queued before that does nothing, but it
+    is one more timer in the first event loop, which a waiting background task shares (#1954)."""
+    from tether.gui.shell import CURATE_SECTION, TetherShell
+
+    fits = []
+    fit = TetherShell._fit_shown_section
+    monkeypatch.setattr(
+        TetherShell, "_fit_shown_section", lambda shell: (fits.append(shell), fit(shell))
+    )
+    shell = launch()
+    shell.set_section(CURATE_SECTION)
+    shell.load_project(_store(tmp_path))
+    _settle(qapp)
+    assert fits == []
+
+    shell.show()
+    _settle(qapp)
+    assert fits == [shell]
+
+
 def test_a_layout_stored_before_the_traces_got_half_is_restored_as_it_was(
     launch, tmp_path, qapp, desktop_screen, monkeypatch
 ) -> None:
