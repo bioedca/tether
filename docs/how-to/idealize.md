@@ -50,7 +50,8 @@ transition-density and dwell-time analyses read that fit.
 
 1. Open the project with `tether-gui movie.tether`.
 2. In the **Curate and correct** section, press **I**, or choose **Process → Idealize
-   project…**. The **Idealize project** dialog opens.
+   project…**. The **Idealize project** dialog opens. The **Analyze** section has an
+   **Idealize** menu for it too.
 3. Choose the **Method**: **consensus VB-HMM (vbconhmm)** or **ebFRET (ebhmm)**.
 4. Choose the **State count**: **Automatic** tries one to four states and keeps the count with
    the largest ELBO. **Fixed** uses the count you type.
