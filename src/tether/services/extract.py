@@ -20,10 +20,11 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from tether.services.base import CommandFailed, Request, RequestRefused, ServiceError
+from tether.services.base import CommandFailed, Request, RequestRefused
 from tether.services.profile import ExtractionFields, frame_steps_from_text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -179,10 +180,13 @@ class PublishResult:
     ----------
     summary
         The core's extraction summary of the movie.
+    appended
+        ``True`` for a movie that is new in the project, ``False`` for a movie that the
+        project held: it got a new trace generation. That movie keeps its condition and its
+        frame time, so those of the request are not used.
     reconciliation
-        ``None`` for a movie that is new in the project. For a movie that the project held,
-        the carried, new and lost molecules of its new trace generation (#923); the movie
-        then keeps its condition and its frame time, so those of the request are not used.
+        The carried, new and lost molecules of the new trace generation (#923), or ``None``
+        for an appended movie and when the lists could not be read back.
     n_feature_values
         The molecules of the project whose feature values were computed after the publish, or
         ``None`` when they were not asked for or not computed.
@@ -192,14 +196,10 @@ class PublishResult:
     """
 
     summary: ExtractionSummary
+    appended: bool = True
     reconciliation: GenerationReconciliation | None = None
     n_feature_values: int | None = None
     feature_error: str = ""
-
-    @property
-    def appended(self) -> bool:
-        """Whether the movie is new in the project, not a new generation of one it held."""
-        return self.reconciliation is None
 
 
 def check_adapter(name: str, movies: tuple[str, ...]) -> None:
@@ -391,11 +391,11 @@ def publish_into_project(
     if request.overwrite or request.count_only:
         raise RequestRefused("a publish into an open project takes no overwrite and no count_only")
     project = Path(request.output)
-    reconciliation = None
     try:
         publish_guard()  # a lock that is gone already refuses before the long work
         settings = _core_settings(request)
-        if held_movie_id(project, request.movie, request.acceptor_movie) is None:
+        appended = held_movie_id(project, request.movie, request.acceptor_movie) is None
+        if appended:
             summary = add_movie_to_project(
                 project,
                 request.movie,
@@ -409,14 +409,19 @@ def publish_into_project(
                 project, request.movie, publish_guard=publish_guard, **settings
             )
             summary = generation.extraction
-            reconciliation = reconcile_generation(project, summary.movie_id)
     except (ExtractionError, LockError, OSError) as exc:
         raise CommandFailed(str(exc)) from exc
+    # The extraction is in the project from here on: nothing after this fails the publish.
+    reconciliation = None
+    if not appended:
+        with suppress(OSError, KeyError, ValueError):
+            reconciliation = reconcile_generation(project, summary.movie_id)
     n_features, error = None, ""
     if compute_features:
         n_features, error = _feature_values(project, publish_guard)
     return PublishResult(
         summary=summary,
+        appended=appended,
         reconciliation=reconciliation,
         n_feature_values=n_features,
         feature_error=error,
@@ -425,10 +430,9 @@ def publish_into_project(
 
 def _feature_values(project: Path, guard: Callable[[], None]) -> tuple[int | None, str]:
     """Compute the feature values of ``project`` under ``guard``; return the count or why not."""
-    from tether.project.lock import LockError
     from tether.services.feature_values import compute_feature_values
 
     try:
         return compute_feature_values(project, write_guard=guard).n_computed, ""
-    except (ServiceError, LockError) as exc:
+    except Exception as exc:  # noqa: BLE001 - the extraction is in the project all the same
         return None, str(exc)
