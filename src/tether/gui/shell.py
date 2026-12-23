@@ -798,6 +798,7 @@ class CheatSheetOverlay:
             self._note_label = QtWidgets.QLabel(note)
             self._note_label.setWordWrap(True)
             layout.addWidget(self._note_label)
+        self._opened_size: Any | None = None
         self.refresh()
 
     @property
@@ -853,7 +854,12 @@ class CheatSheetOverlay:
             self._note_label.setText(note)
 
     def show(self) -> None:
+        """Show the sheet with every row in view, or at the size the user gave it (#1970)."""
+        from tether.gui.keymap_editor import fit_to_table
+
         self.refresh()
+        if self._opened_size in (None, self._dialog.size()):
+            self._opened_size = fit_to_table(self._dialog, self._table)
         self._dialog.show()
 
 

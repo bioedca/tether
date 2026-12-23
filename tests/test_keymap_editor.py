@@ -509,3 +509,97 @@ def test_a_failed_save_keeps_the_keys_for_the_session(launch, tmp_path) -> None:
     editor.save()
     assert shell.keymap.command_for(key.Key_A) == Command(A.ACCEPT)
     assert "not saved" in shell.status_message
+
+
+# --- the size the two shortcut dialogs open at (#1970) ------------------------
+
+
+def _shortcut_dialog(shell, name):
+    """Open one of the two dialogs; return its ``QDialog`` and its table."""
+    from pyqtgraph.Qt import QtWidgets
+
+    opened = shell.show_cheatsheet() if name == "sheet" else shell.show_keymap_editor()
+    return opened.dialog, opened.dialog.findChild(QtWidgets.QTableWidget)
+
+
+def _set_screen(monkeypatch, width, height) -> None:
+    """Give every screen this free area: the offscreen one is 800 by 800."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    monkeypatch.setattr(QtGui.QScreen, "availableSize", lambda self: QtCore.QSize(width, height))
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("name", ["sheet", "editor"])
+def test_a_shortcut_dialog_opens_with_every_row_in_view(launch, qapp, monkeypatch, name) -> None:
+    _set_screen(monkeypatch, 1920, 1080)
+    dialog, table = _shortcut_dialog(launch(), name)
+    qapp.processEvents()
+    assert table.rowCount() >= 28  # the default keymap
+    # Neither table scrolls, so no row and no column is cut.
+    assert table.verticalScrollBar().maximum() == 0
+    assert table.horizontalScrollBar().maximum() == 0
+    assert dialog.size().expandedTo(dialog.sizeHint()) == dialog.size()
+    # Resizable both ways: nothing pins the size it opened at.
+    opened = dialog.size()
+    for change in (60, -60):
+        dialog.resize(opened.width() + 60, opened.height() + change)
+        assert dialog.height() == opened.height() + change
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("name", ["sheet", "editor"])
+def test_a_shortcut_dialog_stays_on_a_small_screen(launch, qapp, monkeypatch, name) -> None:
+    _set_screen(monkeypatch, 700, 400)
+    dialog, table = _shortcut_dialog(launch(), name)
+    qapp.processEvents()
+    assert dialog.height() < 400
+    assert table.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_sheet_moved_to_a_small_screen_stays_on_it(launch, qapp, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from pyqtgraph.Qt import QtCore
+
+    _set_screen(monkeypatch, 1920, 1080)
+    shell = launch()
+    shell.set_section("analyze")
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    # The user moves the sheet to a second, smaller screen; the window stays on the first.
+    small = SimpleNamespace(availableSize=lambda: QtCore.QSize(700, 400))
+    monkeypatch.setattr(dialog, "screen", lambda: small, raising=False)
+    dialog.close()
+    shell.set_section("curate")
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    qapp.processEvents()
+    assert dialog.height() < 400
+    assert table.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_sheet_keeps_only_a_size_the_user_gave_it(launch, qapp, monkeypatch) -> None:
+    _set_screen(monkeypatch, 1920, 1080)
+    shell = launch()
+    shell.set_section("analyze")  # no key acts there, so the sheet opens without rows
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    empty = dialog.size()
+    dialog.close()
+    shell.set_section("curate")
+    dialog, table = _shortcut_dialog(shell, "sheet")
+    qapp.processEvents()
+    fitted = dialog.size()
+    assert fitted.height() > empty.height()
+    assert table.verticalScrollBar().maximum() == 0
+
+    dialog.resize(fitted.width() + 40, 300)
+    chosen = dialog.size()
+    dialog.close()
+    assert _shortcut_dialog(shell, "sheet")[0].size() == chosen
+    # Another session starts from the content again.
+    assert _shortcut_dialog(launch(), "sheet")[0].size() == fitted

@@ -1011,3 +1011,46 @@ def test_the_save_dialogs_start_in_the_projects_folder(shell, tmp_path, monkeypa
     recipe.trigger()
     assert asked[-1] == str(tmp_path)
     assert _latest(shell) == "Save as recipe cancelled"
+
+
+# --- the size the dialog opens at (#1970) -----------------------------------------
+
+
+@pytest.mark.parametrize("kind_name", ["TABLE", "TRACES", "SUBSET"])
+def test_the_dialog_opens_wide_enough_for_its_path(qapp, qtbot, monkeypatch, kind_name):
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    from tether.gui.exports import ExportDialog
+    from tether.services.exports import ExportKind
+
+    monkeypatch.setattr(QtGui.QScreen, "availableSize", lambda self: QtCore.QSize(1920, 1080))
+
+    def shown(folder: str):
+        opened = ExportDialog(ExportKind[kind_name], Path(folder) / "movie.tether")
+        qtbot.addWidget(opened.dialog)
+        opened.dialog.show()
+        return opened
+
+    def in_view(field) -> int:
+        """How many characters the field shows from the start of its text."""
+        field.home(False)
+        field.grab()  # painting applies the scroll position
+        return field.cursorPositionAt(QtCore.QPoint(field.width() - 1, field.height() // 2))
+
+    opened = shown("/data")
+    path = "/home/scientist/2026-12-12/experiment-1/condition-a/movie_01"
+    assert len(path) == 60
+    opened.destination.setText(path)
+    assert in_view(opened.destination) == 60
+    dialog = opened.dialog
+    assert dialog.size().expandedTo(dialog.sizeHint()) == dialog.size()
+    for change in (50, -50):
+        width = dialog.width() + change
+        dialog.resize(width, dialog.height())
+        assert dialog.width() == width
+
+    # A longer proposed path widens the dialog further.
+    longer = shown("/home/scientist/" + "experiment-with-a-long-name/" * 3)
+    text = longer.destination.text()
+    assert len(text) > 90
+    assert in_view(longer.destination) == len(text)
