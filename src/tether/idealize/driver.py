@@ -194,6 +194,25 @@ def _decode(value) -> str:
     return value.decode() if isinstance(value, bytes) else str(value)
 
 
+def path_by_frame(path: np.ndarray, name: str, where: str) -> np.ndarray:
+    """A per-molecule path array as ``(n_molecules, n_frames)`` (#2133).
+
+    tMAVEN's ebFRET writes its idealized path with an extra last axis of length 1, and
+    Tether stored it so before #2133. That axis is dropped here. An array of up to two
+    dimensions is returned as it is. Any other shape raises `ValueError`, whose message
+    gives ``where`` and ``name``: a longer axis holds more than one value for a frame,
+    and there is no rule to choose one.
+    """
+    if path.ndim <= 2:
+        return path
+    if path.ndim == 3 and path.shape[-1] == 1:
+        return path[:, :, 0]
+    raise ValueError(
+        f"{where}: {name!r} has shape {path.shape}; expected (molecules, frames), "
+        "or that with a last axis of length 1"
+    )
+
+
 def read_model(path: str | PathLike[str], group: str = MODEL_GROUP) -> StateModel:
     """Read a tMAVEN/Appendix-D.2 ``model`` HDF5 file into a [`StateModel`][].
 
@@ -201,7 +220,9 @@ def read_model(path: str | PathLike[str], group: str = MODEL_GROUP) -> StateMode
     ``var``/``tmatrix``/``norm_tmatrix``/``idealized``/``likelihood``/``ran`` are
     read when present. An optional array member that is an HDF5 group rather than
     a dataset (older tMAVEN builds store ``rates`` that way) reads as absent.
-    ``elbo`` is the final ELBO (``likelihood[-1, 0]``).
+    ``elbo`` is the final ELBO (``likelihood[-1, 0]``). An ``idealized`` array with the
+    extra last axis of an ebFRET fit reads as ``(n_molecules, n_frames)``
+    ([`path_by_frame`][tether.idealize.driver.path_by_frame]).
     """
     import h5py
 
@@ -224,6 +245,10 @@ def read_model(path: str | PathLike[str], group: str = MODEL_GROUP) -> StateMode
             if not isinstance(member, h5py.Dataset):
                 return None
             return np.asarray(member[()], dtype="float64")
+
+        idealized = _arr("idealized")
+        if idealized is not None:
+            idealized = path_by_frame(idealized, "idealized", str(path))
 
         likelihood = _arr("likelihood")
         elbo = None
@@ -271,7 +296,7 @@ def read_model(path: str | PathLike[str], group: str = MODEL_GROUP) -> StateMode
             dtype=dtype_val,
             likelihood=likelihood,
             ran=ran,
-            idealized=_arr("idealized"),
+            idealized=idealized,
             rates=_arr("rates"),
             pi=_arr("pi"),
             frac=_arr("frac"),
