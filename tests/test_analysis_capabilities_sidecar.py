@@ -19,10 +19,13 @@ pytestmark = pytest.mark.sidecar
 SMD = Path(__file__).parent / "fixtures" / "smd_4mol.hdf5"
 
 
+@pytest.fixture(params=["vbconhmm", "ebhmm", "vbgmm_vbhmm", "kmeans_vbhmm", "vbfret", "vbgmm"])
+def key(request) -> str:
+    """One sidecar key of each family. A fixture, because the gate's stand-in takes no argument."""
+    return request.param
+
+
 @requires_sidecar
-@pytest.mark.parametrize(
-    "key", ["vbconhmm", "ebhmm", "vbgmm_vbhmm", "kmeans_vbhmm", "vbfret", "vbgmm"]
-)
 def test_the_record_is_what_tmaven_writes(tmp_path, key) -> None:
     smd = tmp_path / "in.hdf5"
     shutil.copy(SMD, smd)
