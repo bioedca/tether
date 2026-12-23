@@ -8,7 +8,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 - **Status:** accepted
 - **Date:** 2026-12-11
 - **Deciders:** bioedca (issue #634, approved in the Sprint A3 charter #1850; the ADR question
-  settled in grooming on 2026-12-11; desk card `a3-fence-634-adr`, option "allow")
+  settled in grooming on 2026-12-11; desk card `a3-fence-634-adr`, option "allow"); decision 8
+  changed on 2026-12-23 (issue #1869, approved in the Sprint A4 charter #2160; desk card
+  `a4-approve-charter`)
 - **PRD anchor:** §5.1 (`/molecules.tags`, `/conditions.tags`, `/settings`), §7.6 (FR-ANNOTATE,
   free tags)
 - **Milestone:** M16
@@ -93,12 +95,18 @@ Option 1.
    calls them through service functions in `tether.services.curation`, which check the
    single-writer lock as the `Project` setters do (§5.4). They are not registered as commands
    yet.
-8. **Generations.** Tags are generation-local. A re-extraction (`write_generation`, ADR-0136)
-   gives a molecule that did not move its key, label, category and window, but not its tags.
-   The new generation starts with the pipeline's tags only. The earlier tags stay in the
-   archived generation and in `/settings/tag_audit`, so nothing is lost without a record.
-   Issue [#1869](https://github.com/bioedca/tether/issues/1869) asks whether a re-extraction
-   should carry them, as it carries the category. A change of this rule amends this record.
+8. **Generations.** A curator's tags move with the molecule. A re-extraction
+   (`write_generation`, ADR-0136) gives a molecule that did not move its curator tags, together
+   with its key, label, category and window. The pipeline tags come from the new extraction only,
+   and the curator's tags go after them. A molecule that moved, or is new, gets no tag from an
+   old row. The carry writes no row in `/settings/tag_audit`: it is not an edit, and
+   `carried_keys` records it, as it does for the category. The earlier tags also stay in the
+   archived generation and in the log. This is the rule since issue
+   [#1869](https://github.com/bioedca/tether/issues/1869). Before it, a new generation started
+   with the pipeline's tags only.
+9. **A tag edit is history.** A strict batch overwrite (`--policy fail --overwrite`) does not
+   replace a project whose `/settings/tag_audit` has a row, as it does not replace one with a
+   row in `/settings/molecule_audit` (issue #1869).
 
 ## Consequences
 
@@ -112,8 +120,11 @@ Option 1.
 - A tag set in a split file does not come back with the merge-back of its labels: the merge-back
   copies curation labels only. That is unchanged by this decision.
 - A reader that wants only the curator's tags subtracts `PIPELINE_TAGS`.
-- A curator who re-extracts a movie must tag its molecules again. The archived generation and
-  the log show the earlier tags. A test pins this rule, so a change of it is deliberate.
+- A curator who re-extracts a movie tags again only the molecules that did not keep their key.
+  The archived generation and the log show the earlier tags of the others. A test pins this
+  rule, so a change of it is deliberate.
+- A generation that an earlier build wrote without the tags does not get them back. Its
+  archived generation and the log hold them.
 
 ## Pros and cons of the other options
 

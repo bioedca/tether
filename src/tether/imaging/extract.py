@@ -855,10 +855,13 @@ def _carry_from_previous(
     new_movie: Any,
     earlier_conditions: set[str] | None = None,
 ) -> tuple[list[str], np.ndarray]:
-    """Give each molecule of ``rows`` that did not move its previous key, label, category, window.
+    """Give each molecule of ``rows`` that did not move its previous key and curation.
 
+    The curation is the label, the category, the analysis window and the curator's tags.
     Mutates ``rows`` in place and returns the carried ``molecule_key`` values and a mask
-    of the rows that took them (ADR-0136).
+    of the rows that took them (ADR-0136). A row keeps the pipeline tags of the new
+    extraction, and the previous row's other tags go after them: a previous pipeline tag
+    describes the previous extraction, so it is not carried (ADR-0165).
     Positions are compared in the raw camera frame: each generation's ``donor_xy`` is in
     its own donor sub-image, so it is first mapped back through that generation's donor
     crop, rotation and flip (``previous_movie`` and ``new_movie`` are the two
@@ -870,6 +873,11 @@ def _carry_from_previous(
     of the newest archived generation that had molecules) is read instead (#1284).
     """
     from tether.io.generations import match_previous  # noqa: PLC0415
+    from tether.project.molecule_edits import (  # noqa: PLC0415
+        PIPELINE_TAGS,
+        join_tags,
+        split_tags,
+    )
 
     carried: list[str] = []
     matched = np.zeros(rows.shape[0], dtype=bool)
@@ -891,6 +899,9 @@ def _carry_from_previous(
         rows["category"][j] = old["category"]
         window = np.clip(np.asarray(old["analysis_window"], dtype=np.int64), 0, n_frames)
         rows["analysis_window"][j] = window if window[0] < window[1] else [0, n_frames]
+        curator_tags = [tag for tag in split_tags(old["tags"]) if tag not in PIPELINE_TAGS]
+        if curator_tags:
+            rows["tags"][j] = join_tags([*split_tags(rows["tags"][j]), *curator_tags])
         carried.append(_decode_key(old["molecule_key"]))
         matched[j] = True
     conditions = {_decode_key(c) for c in previous["condition_id"]}
@@ -981,9 +992,10 @@ def write_generation(
     A new molecule within ``match_px`` of a previous one, in the raw camera frame (each
     generation's donor position mapped back through its own donor geometry), the two
     being each other's closest such partner, "did not move": it keeps that molecule's
-    ``molecule_key`` and its curation label, category and analysis window, and its key
-    is recorded as carried. An unmatched molecule gets a camera-position key. If an
-    earlier generation already held that key, the new key also names its generation.
+    ``molecule_key`` and its curation label, category, analysis window and curator tags
+    (ADR-0165), and its key is recorded as carried. An unmatched molecule gets a
+    camera-position key. If an earlier generation already held that key, the new key also
+    names its generation.
     Corrections, bleach frames and the ML class start again from their not-computed
     sentinels (ADR-0016). A feature cache with a row for a previous molecule is dropped.
 
