@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What ``tests/conftest.py`` does between two tests of a session (#2118).
 
-It lets the garbage collector read the session's heap only there, and it hides a modal window
-that a test left open. It also runs the pytest-xdist workers of a session in shifts where the
-job asks.
+It lets the garbage collector read the session's heap only there, it hides a modal window that
+a test left open, and it takes the keyboard focus from a hidden window. It also runs the
+pytest-xdist workers of a session in shifts where the job asks.
 
 Each test here runs pytest on a small directory that holds a copy of that file, so the hook
 is the one every session loads, and the checks do not depend on what this session holds. In
@@ -178,6 +178,45 @@ def test_3_no_modal_window_is_active_again():
     assert all(shiboken6.isValid(kept) for kept in KEPT)
 """
 
+_A_HIDDEN_WINDOW_WITH_THE_FOCUS = """
+import shiboken6
+from PySide6 import QtWidgets
+
+APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+KEPT = []
+
+
+def _open():
+    window = QtWidgets.QDialog()
+    field = QtWidgets.QLineEdit(window)
+    window.show()
+    window.activateWindow()
+    KEPT.append((window, field))
+    return window, field
+
+
+def test_1_closes_a_window_before_qt_has_activated_it():
+    window, field = _open()
+    window.hide()
+    APP.processEvents()
+    assert not window.isVisible()
+    assert APP.focusWidget() is field
+
+
+def test_2_the_hidden_window_has_not_kept_the_focus():
+    assert APP.focusWidget() is None
+    assert all(shiboken6.isValid(kept) for kept in KEPT[0])
+    window, field = _open()
+    field.setFocus()
+    APP.processEvents()
+    assert window.isVisible()
+    assert APP.focusWidget() is field
+
+
+def test_3_a_window_that_is_still_shown_has_kept_it():
+    assert APP.focusWidget() is KEPT[1][1]
+"""
+
 #: A plugin of the controller: it writes the name of each worker that has ended.
 _WORKERS_THAT_ENDED = """
 from pathlib import Path
@@ -241,6 +280,12 @@ def test_the_collector_reads_the_whole_heap_only_between_tests(tmp_path, source)
 @pytest.mark.gui
 def test_a_modal_window_that_a_test_left_open_is_hidden_and_not_deleted(tmp_path) -> None:
     proc = _run(tmp_path, _A_MODAL_WINDOW_LEFT_OPEN)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "3 passed" in proc.stdout
+
+
+def test_a_hidden_window_does_not_keep_the_focus_for_the_next_test(tmp_path) -> None:
+    proc = _run(tmp_path, _A_HIDDEN_WINDOW_WITH_THE_FOCUS)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "3 passed" in proc.stdout
 
