@@ -76,6 +76,7 @@ import numpy as np
 from tether.idealize.driver import (
     DEFAULT_SIDECAR_TIMEOUT,
     IdealizationResult,
+    path_by_frame,
     run_vbfret,
     states_from_idealized,
 )
@@ -722,7 +723,9 @@ def _idealized_and_paths(result: IdealizationResult) -> tuple[np.ndarray, np.nda
             "the model has no finite state mean (a per-trace model keeps its states per "
             "trace); refusing to persist state paths that would all read state 0"
         )
-    idealized = np.asarray(idealized, dtype="float64")
+    idealized = path_by_frame(
+        np.asarray(idealized, dtype="float64"), "idealized", "the fitted model"
+    )
     paths = states_from_idealized(idealized, means)
     return idealized, paths
 
@@ -1076,7 +1079,12 @@ def read_staleness_stamp(project: Project | str | PathLike[str], model_name: str
 def read_idealization(
     project: Project | str | PathLike[str], model_name: str
 ) -> StoredIdealization:
-    """Read ``/idealization/{model_name}`` back into a [`StoredIdealization`][]."""
+    """Read ``/idealization/{model_name}`` back into a [`StoredIdealization`][].
+
+    An ebFRET model saved before #2133 has an extra last axis of length 1 on its
+    ``idealized`` and ``state_path``. It reads as ``(n_molecules, n_frames)``, and the
+    file is not changed. A path of any other shape raises `ValueError`.
+    """
     import h5py
 
     from tether.project.core import Project as _Project
@@ -1088,6 +1096,11 @@ def read_idealization(
 
         def _opt(name: str) -> np.ndarray | None:
             return np.asarray(g[name][()], dtype="float64") if name in g else None
+
+        where = f"{Path(path).name}, model {model_name!r}"
+        idealized = _opt("idealized")
+        if idealized is not None:
+            idealized = path_by_frame(idealized, "idealized", where)
 
         elbo_json = g.attrs.get("elbo_by_nstates")
         elbo_by_nstates = (
@@ -1118,8 +1131,10 @@ def read_idealization(
             tmatrix=_opt("tmatrix"),
             norm_tmatrix=_opt("norm_tmatrix"),
             elbo=float(g.attrs["elbo"]) if "elbo" in g.attrs else None,
-            idealized=_opt("idealized"),
-            state_paths=np.asarray(g["state_path"][()], dtype="int64"),
+            idealized=idealized,
+            state_paths=path_by_frame(
+                np.asarray(g["state_path"][()], dtype="int64"), "state_path", where
+            ),
             molecule_keys=[_to_str(k) for k in g["molecule_key"][()]],
             molecule_ids=stamp.molecule_ids,
             input_hashes=stamp.input_hashes,

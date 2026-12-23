@@ -232,6 +232,21 @@ def test_read_model_group_member_is_absent(tmp_path, member, attr):
         assert model.elbo is None
 
 
+def test_read_model_drops_the_unit_state_axis_of_an_ebfret_path(tmp_path):
+    # tMAVEN's ebFRET writes ``idealized`` as (molecules, frames, 1) (#2133).
+    flat = np.array([[0.2, 0.2, 0.8, np.nan], [0.8, 0.2, 0.2, 0.2]])
+    mp = _write_model(tmp_path / "m.hdf5", mean=np.array([0.2, 0.8]), idealized=flat[:, :, None])
+    np.testing.assert_array_equal(read_model(mp).idealized, flat)
+
+
+@pytest.mark.parametrize("shape", [(2, 4, 3), (2, 4, 0), (2, 4, 1, 1)])
+def test_read_model_refuses_a_path_with_a_wide_extra_axis(tmp_path, shape):
+    # Only a last axis of length 1 is dropped; no other shape is guessed at (#2133).
+    mp = _write_model(tmp_path / "m.hdf5", mean=np.array([0.2, 0.8]), idealized=np.zeros(shape))
+    with pytest.raises(ValueError, match=r"m\.hdf5: 'idealized' has shape \(2, 4, "):
+        read_model(mp)
+
+
 def test_read_model_requires_mean(tmp_path):
     mp = tmp_path / "nomean.hdf5"
     _write_model(mp, nstates=2)
