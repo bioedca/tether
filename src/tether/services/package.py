@@ -53,8 +53,6 @@ PACKAGE_CREATE = "package create"
 PACKAGE_CHECK = "package check"
 PACKAGE_VERIFY = "package verify"
 
-#: What reading a project or a map file can raise; ``PackageError`` is a ``ValueError``.
-_READ_ERRORS = (OSError, KeyError, ValueError)
 #: The largest file that can be an earlier report: a report holds no data, only names.
 _REPORT_MAX = 16 << 20
 
@@ -91,7 +89,12 @@ class PackageCreateResult:
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class PackageCheckRequest(Request):
-    """Check the package of ``projects`` (#952); ``report`` is a path for the JSON report."""
+    """Check the package of ``projects`` (#952); ``report`` is a path for the JSON report.
+
+    ``download`` permits the check to read a file that a cloud provider keeps as a
+    placeholder, which downloads it. Without it, the check lists each one and reads none
+    (#1899).
+    """
 
     COMMAND: ClassVar[str] = PACKAGE_CHECK
     PATH_FIELDS: ClassVar[tuple[str, ...]] = ("projects", "map_files", "report")
@@ -99,6 +102,7 @@ class PackageCheckRequest(Request):
     projects: tuple[str, ...]
     map_files: tuple[str, ...] = ()
     report: str | None = None
+    download: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -116,6 +120,7 @@ class PackageCheckResult:
         return (
             f"{len(c.missing)} missing, {len(c.unverified)} without a recorded checksum, "
             f"{len(c.wrong_checksum)} with another checksum"
+            + (f", {len(c.placeholders)} not on this disk" if c.placeholders else "")
         )
 
 
@@ -167,8 +172,6 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
         plan = plan_package(request.projects, map_files=request.map_files)
     except PackageError as exc:
         raise RequestRefused(str(exc)) from exc
-    except _READ_ERRORS as exc:
-        raise CommandFailed(f"the projects could not be read: {exc}") from exc
     if not plan.complete:
         raise RequestRefused(
             "\n".join(
@@ -241,11 +244,11 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
     if request.report is not None:
         _refuse_report_over(Path(request.report), (*request.projects, *request.map_files))
     try:
-        check = check_package(request.projects, map_files=request.map_files)
+        check = check_package(
+            request.projects, map_files=request.map_files, download=request.download
+        )
     except PackageError as exc:
         raise RequestRefused(str(exc)) from exc
-    except _READ_ERRORS as exc:
-        raise CommandFailed(f"the projects could not be read: {exc}") from exc
     report = None
     if request.report is not None:
         report = Path(request.report)
