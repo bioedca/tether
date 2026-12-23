@@ -1699,6 +1699,29 @@ def test_the_fret_panel_names_the_model_only_while_its_path_is_drawn(qtbot) -> N
 
 @pytest.mark.gui
 @_needs_qt
+def test_the_model_label_keeps_the_no_correction_warning(qtbot) -> None:
+    from tether.gui.trace_dock import NO_CORRECTION_TEXT, TraceDock
+
+    trace = TraceView(donor=np.ones(6), acceptor=np.ones(6))  # no valid correction
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_corrected_refusal(None)
+        dock.set_efficiency("corrected")
+        dock.set_trace(trace)
+        assert dock.fret_note == NO_CORRECTION_TEXT
+        # The path was fitted on apparent E, which this molecule shows: both facts are said.
+        dock.set_idealization(np.full(6, 0.5), "vbconhmm")
+        assert dock.idealization_curve.isVisible()
+        assert dock.fret_note == f"{NO_CORRECTION_TEXT}\nIdealized path: vbconhmm"
+        assert dock._fret_note.item.toPlainText() == dock.fret_note
+        dock.set_time_mode("frames")  # a redraw does not repeat a line
+        assert dock.fret_note == f"{NO_CORRECTION_TEXT}\nIdealized path: vbconhmm"
+        dock.set_idealization_shown(False)
+        assert dock.fret_note == NO_CORRECTION_TEXT
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_e_histogram_marks_each_state_of_the_fit(qtbot) -> None:
     from pyqtgraph.Qt import QtGui
 

@@ -1451,7 +1451,8 @@ class TraceDock:
         [`NO_CORRECTION_TEXT`][] for a molecule with no valid correction while the corrected
         side is chosen, [`IDEALIZATION_HIDDEN_TEXT`][] while corrected E shows over an
         idealized molecule, and [`idealized_path_text`][] while the path of a named
-        model is drawn (#2132).
+        model is drawn (#2132). A molecule with no valid correction and a drawn path shows
+        both, one on each line.
         """
         return self._fret_note_text
 
@@ -2232,7 +2233,10 @@ class TraceDock:
         """Show ``text`` as the FRET panel's note in the theme's text colour, or hide it."""
         self._fret_note_text = text
         # The label takes HTML, and a model's name can hold any character.
-        shown = html.escape(text or "", quote=False)
+        shown = html.escape(text or "", quote=False).replace("\n", "<br>")
+        if text is not None:  # readable where a trace or a path passes behind it
+            paper = self._theme.color("plot-background")
+            shown = f'<span style="background-color: {paper}">{shown}</span>'
         self._fret_note.setText(shown, color=self._theme.color("text"), size="9pt")
         self._fret_note.setVisible(text is not None)
 
@@ -2656,7 +2660,9 @@ class TraceDock:
         self._idealization_curve.setData(edges, y)
         self._idealization_curve.setVisible(True)
         if self._idealized_model is not None:
-            self._set_fret_note(idealized_path_text(self._idealized_model))
+            # Under the warning that apparent E stands in for corrected E, never over it (#362).
+            lines = (self._fret_note_text, idealized_path_text(self._idealized_model))
+            self._set_fret_note("\n".join(line for line in lines if line))
         self._draw_state_markers(state_levels(y))
 
     def _draw_state_markers(self, levels: np.ndarray) -> None:
