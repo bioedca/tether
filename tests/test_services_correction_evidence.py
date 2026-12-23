@@ -308,6 +308,39 @@ def test_the_evidence_is_frozen_once_approved(tmp_path: Path, report: Path) -> N
         proj.release_lock()
 
 
+def test_a_frozen_factor_refuses_a_change_and_not_its_own_values(
+    tmp_path: Path, report: Path
+) -> None:
+    """#1878: the rule of Confirm factor takes the texts of the form, with no write."""
+    path = tmp_path / "one.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    compute_gamma(path)
+    proj = Project.open(path)
+    proj.acquire_lock()
+    try:
+        _confirm_factors(proj, report, A)
+        evidence = ce.bleedthrough_evidence(path)
+        factor = evidence.conditions[0].factor
+        assert factor is not None
+        assert ce.frozen_refusal(evidence, A, "0.12", factor.source, "x") is None  # not frozen
+        approve_corrections(proj, by="Ana")
+    finally:
+        proj.release_lock()
+    evidence = ce.bleedthrough_evidence(path)
+    same = (A, "0.1", factor.source, f" {factor.reference} ")
+    assert ce.stored_confirmation(evidence, *same) == factor
+    assert ce.frozen_refusal(evidence, *same) is None
+    for change in (
+        (A, "0.12", factor.source, factor.reference),
+        (A, "0.1", "literature", factor.reference),
+        (A, "0.1", factor.source, "another sample"),
+    ):
+        refusal = ce.frozen_refusal(evidence, *change)
+        assert refusal is not None and "frozen in CALIBRATION_APPROVED" in refusal
+    assert ce.stored_confirmation(evidence, B, "0.1", factor.source, factor.reference) is None
+
+
 def test_the_blocked_view_names_the_reason_and_the_two_ways_out(gamma_project: Project) -> None:
     path = gamma_project.path
     assert not ce.blocked_evidence(path).blocked

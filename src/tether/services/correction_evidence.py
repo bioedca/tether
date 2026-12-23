@@ -74,10 +74,13 @@ __all__ = [
     "confirm_refusal",
     "contributor_trace",
     "factor_sources",
+    "frozen_refusal",
     "gamma_evidence",
+    "pending_inclusion",
     "report_dict",
     "report_path",
     "set_gamma_contributor_held",
+    "stored_confirmation",
     "write_report",
 ]
 
@@ -196,6 +199,53 @@ def confirm_refusal(alpha: str, source: str, reference: str) -> str | None:
     except ValueError:
         return "enter α as a number"
     return confirm_problem(value, source, reference)
+
+
+def stored_confirmation(
+    evidence: BleedthroughEvidence,
+    condition_id: str,
+    alpha: float | str,
+    source: str,
+    reference: str,
+) -> LeakageFactor | None:
+    """Return the latest factor of ``condition_id`` when it is confirmed with these values.
+
+    A confirmation of the same α, source and reference then stores nothing. The reference is
+    compared as the store keeps it, with no space at its ends.
+    """
+    factor = next((c.factor for c in evidence.conditions if c.condition_id == condition_id), None)
+    if factor is None or not factor.confirmed:
+        return None
+    same = (factor.alpha, factor.source, factor.reference) == (
+        float(alpha),
+        source,
+        reference.strip(),
+    )
+    return factor if same else None
+
+
+def frozen_refusal(
+    evidence: BleedthroughEvidence,
+    condition_id: str,
+    alpha: float | str,
+    source: str,
+    reference: str,
+) -> str | None:
+    """Return why the factor of ``condition_id`` cannot change now, or ``None`` when it can.
+
+    An approval freezes the factors, so in CALIBRATION_APPROVED the store refuses each change
+    of one. The values of the confirmed factor change nothing, so they are not refused. This
+    is the part of the **Confirm factor** rule that reads the project; [`confirm_refusal`][]
+    reads the values, and passes first, so ``alpha`` is a number or its text (#1878).
+    """
+    if evidence.state != "CALIBRATION_APPROVED":
+        return None
+    if stored_confirmation(evidence, condition_id, alpha, source, reference) is not None:
+        return None
+    return (
+        "the bleedthrough factors are frozen in CALIBRATION_APPROVED; apply the correction "
+        "version first, and a change then makes the calibration stale"
+    )
 
 
 def bleedthrough_evidence(path: str | PathLike[str]) -> BleedthroughEvidence:
@@ -740,6 +790,34 @@ def report_path(project: str | PathLike[str], kind: str, *, when: datetime | Non
 
 
 # --- the service command of the γ page ---------------------------------------------------------
+
+
+def pending_inclusion(path: str | PathLike[str], molecule_key: str) -> bool:
+    """Return whether a stored inclusion of ``molecule_key`` still waits for its event (#1878).
+
+    An inclusion that makes γ valid again stores its γ pass and then sends *new evidence*. If
+    the send fails, the project stays in CALIBRATION_BLOCKED with a valid γ, and a repeated
+    inclusion sends the event. That is the case when the latest decision of the key is an
+    inclusion, no transition is newer than it, and the stored γ pass withholds no γ. A read
+    with no lock.
+    """
+    from tether.project.correction_states import read_correction_state  # noqa: PLC0415
+    from tether.project.gamma_contributors import (  # noqa: PLC0415
+        _stored_withheld,
+        read_gamma_contributor_decisions,
+    )
+
+    status = read_correction_state(path)
+    if status.state.value != "CALIBRATION_BLOCKED" or status.last is None:
+        return False
+    rows = read_gamma_contributor_decisions(path)
+    decisions = [row for row in rows if _text(row["molecule_key"]) == molecule_key]
+    if not decisions or not bool(decisions[-1]["included"]):
+        return False
+    # Both times are the UTC ISO 8601 text of one fixed width, so they compare as text.
+    if _text(decisions[-1]["timestamp"]) <= status.last.timestamp:
+        return False
+    return not _stored_withheld(Path(path))
 
 
 def set_gamma_contributor_held(
