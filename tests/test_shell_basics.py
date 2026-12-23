@@ -896,6 +896,7 @@ def test_a_molecule_with_no_stored_path_says_why(shell, tmp_path) -> None:
     why = "model vbconhmm did not fit the molecule"
     shell.molecule_list.setCurrentRow(1)
     assert _drawn(shell) is None and shell.trace_dock.idealized_path is None
+    assert shell.trace_dock.fret_note is None
     assert shell.status_message == f"Molecule mol-1 (2/2); no idealized path: {why}"
 
     action = shell._act_show_idealized
@@ -911,16 +912,26 @@ def test_a_molecule_with_no_stored_path_says_why(shell, tmp_path) -> None:
     assert _drawn(shell) == pytest.approx(0.3)
 
 
-def test_the_latest_model_that_fitted_the_molecule_gives_its_path(shell, tmp_path) -> None:
+def test_the_latest_model_of_a_molecule_gives_its_path_and_its_label(shell, tmp_path) -> None:
     from tether.project import Project
 
     path = _stored_fit(tmp_path, [0.3, 0.6])
     # Written later, under a name that sorts first, and only for the second molecule.
     _stored_fit(tmp_path, [0.1, 0.9], fitted=[1], model_name="ebhmm", project=Project.open(path))
     assert shell.load_project(path) is not None
-    assert _drawn(shell) == pytest.approx(0.3)
-    shell.molecule_list.setCurrentRow(1)
-    assert _drawn(shell) == pytest.approx(0.9)
+    dock = shell.trace_dock
+    first = (pytest.approx(0.3), "Idealized path: vbconhmm")
+    second = (pytest.approx(0.9), "Idealized path: ebhmm")
+    # Two neighbours with paths of two models: the label and the line always agree, going
+    # there and back, and again after a reopen.
+    for _ in range(2):
+        for row, expected in ((0, first), (1, second), (0, first)):
+            shell.molecule_list.setCurrentRow(row)
+            assert (_drawn(shell), dock.fret_note) == expected
+        shell.close_project()
+        assert shell.project_path is None and dock.fret_note is None
+        assert shell.load_project(path) is not None
+        assert (_drawn(shell), dock.fret_note) == first
 
 
 def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path) -> None:

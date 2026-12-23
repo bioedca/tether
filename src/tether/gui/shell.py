@@ -11601,7 +11601,7 @@ class TetherShell:
             return f"no idealized path: {self._no_path_reason}"
         if stored.path is not None:
             try:
-                self._trace_dock.set_idealization(stored.path)
+                self._trace_dock.set_idealization(stored.path, stored.model_name)
                 return None
             except Exception as exc:  # noqa: BLE001 - a mismatched path must not crash
                 reason = f"the path of model {stored.model_name} cannot be drawn: {exc}"
