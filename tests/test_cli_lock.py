@@ -29,6 +29,7 @@ import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -372,18 +373,30 @@ def test_a_project_that_cannot_be_read_now_is_not_called_no_project(
     assert len(lock_takeovers.read_takeovers(project_path)) == 0
 
 
-@pytest.mark.skipif(
-    os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0,
-    reason="needs POSIX permissions and a user that they bind",
-)
 def test_a_project_without_read_permission_is_not_called_no_project(
-    project_path, me, capsys
+    project_path, me, capsys, monkeypatch
 ) -> None:
-    """The reproduction of #1882, item 3: ``chmod 000`` after a killed writer."""
+    """The reproduction of #1882, item 3: ``chmod 000`` after a killed writer.
+
+    Windows and root still read such a file, so there both reads of it are refused instead.
+    """
     crashed = _crashed_lock(project_path, me)
+    real_open = Path.open
+
+    def refuse(path, *args, **kwargs):
+        if Path(path) == project_path:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
     project_path.chmod(0)
     try:
-        _assert_released_without_a_record(project_path, crashed, capsys, says="Permission denied")
+        with monkeypatch.context() as patch:
+            if os.access(project_path, os.R_OK):
+                patch.setattr(h5py, "File", refuse)
+                patch.setattr(Path, "open", refuse)
+            _assert_released_without_a_record(
+                project_path, crashed, capsys, says="Permission denied"
+            )
     finally:
         project_path.chmod(0o600)
     assert len(lock_takeovers.read_takeovers(project_path)) == 0
