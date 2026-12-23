@@ -315,6 +315,9 @@ _UNKNOWN_LAYER_CORRECTED_TEXT = (
 _UNREAD_FACTORS_CORRECTED_TEXT = (
     "corrected E needs the stored correction factors, and they could not be read"
 )
+#: The status line of a window that starts, always with no project open: it names no curation
+#: key, as there is nothing to accept yet (#1931).
+_READY_TEXT = "Ready — no project is open"
 #: What **Go to corrections** reports when the corrections stage is done (#933). The plots of
 #: the Analyze section read apparent E all the same.
 _CORRECTIONS_DONE_TEXT = (
@@ -1567,6 +1570,10 @@ class TetherShell:
         # Whether a dock of a section that is not current shows again when its section does;
         # kept so a dock the user closed stays closed across a switch.
         self._dock_restore: dict[Any, bool] = {}
+        # The docks that show nothing without a project, set once they are built below, and
+        # whether they are hidden for that reason now (#1931).
+        self._project_docks: tuple[Any, ...] = ()
+        self._project_docks_held = False
         # Each dock's default area, so View -> Reset layout can return a dock built after
         # the default layout was captured to its default place too (#628).
         self._dock_default_area: dict[Any, Any] = {}
@@ -1613,6 +1620,9 @@ class TetherShell:
         self._factor_review_dock = dock_widgets[CURATE_SECTION, "factor-review"]
         self._window.tabifyDockWidget(self._browser_dock, self._factor_review_dock)
         self._browser_dock.raise_()
+        # The docks built later (Movie, Overlap, Ranker, Similar) exist only while a project
+        # is open, so only the ones built here need hiding without one (#1931).
+        self._project_docks = tuple(self._section_docks[CURATE_SECTION])
         self._show_section(_DEFAULT_SECTION)
         # Build the window-wide Messages dock before saving the default layout (#627).
         from tether.gui.messages import Level, MessageCenter, MessagesPanel
@@ -1811,14 +1821,18 @@ class TetherShell:
                 self._section_menus[spec.id].append(section_menu)
         self._sync_section_menus()
 
-        # View menu: View -> Theme -> System / Light / Dark (#675). The choice is kept in
-        # the preferences file (#1923) and create_shell applies it at the next start.
+        # View menu: View -> Theme -> System / Light / Dark (#675) and the palette themes
+        # (#1936). The choice is kept in the preferences file (#1923) and create_shell
+        # applies it at the next start.
         self._view_menu = self._window.menuBar().addMenu("&View")
         self._theme_menu = self._view_menu.addMenu("&Theme")
         self._theme_group = QtGui.QActionGroup(self._window)
         self._theme_actions: dict[str, Any] = {}
-        for value, label in (("system", "&System"), ("light", "&Light"), ("dark", "&Dark")):
-            action = self._theme_menu.addAction(label)
+        for value, label in theme.mode_labels():
+            brand = value not in theme.PALETTE_THEMES
+            if value == next(iter(theme.PALETTE_THEMES)):
+                self._theme_menu.addSeparator()
+            action = self._theme_menu.addAction(f"&{label}" if brand else label)
             action.setCheckable(True)
             action.setData(value)
             self._theme_group.addAction(action)
@@ -1980,6 +1994,10 @@ class TetherShell:
         self._window.statusBar().addPermanentWidget(self._jobs_indicator)
         self._messages.subscribe(lambda message: self._jobs.note_line(message.text))
 
+        # No project is open yet, so the project docks hide now (#1931): shown, they would hold
+        # the window larger than the size it is given below.
+        self._sync_start_page()
+        self._window.layout().activate()
         # The size of a window with no stored layout (#1930). What the section bar and the
         # start page need is read once, now, so View -> Reset layout gives the same size later
         # on the same screen, whatever is open.
@@ -1988,11 +2006,10 @@ class TetherShell:
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
 
-        # The one message of an unusable keymap file (#635), else the ready line, which
-        # names the current accept and reject keys rather than the defaults.
+        # The one message of an unusable keymap file (#635), else the ready line. It names no
+        # curation key, since no project is open yet and there is nothing to accept (#1931).
         startup_level = Level.WARNING if self._keymap_error is not None else Level.INFO
-        self._messages.post(self._keymap_error or self._ready_message(), startup_level)
-        self._sync_start_page()
+        self._messages.post(self._keymap_error or _READY_TEXT, startup_level)
 
     # --- accessors -----------------------------------------------------------
 
@@ -2227,13 +2244,7 @@ class TetherShell:
         The show/hide item of each other section's dock is hidden too, so the window's dock
         menu (a right click on the menu bar) cannot show a dock outside its section.
         """
-        if (
-            self._fitted_sections is not None
-            and self._section in self._fitted_sections
-            and self._window.isVisible()
-        ):
-            # The widths the section leaves with, the user's own included (#1933).
-            self._fitted_sections[self._section] = self._side_widths(self._section)
+        self._keep_side_widths()
         for other, docks in self._section_docks.items():
             if other == section_id:
                 continue
@@ -2243,6 +2254,8 @@ class TetherShell:
                 dock_widget.hide()
                 dock_widget.toggleViewAction().setVisible(False)
         for dock_widget in self._section_docks[section_id]:
+            if self._held(dock_widget):
+                continue  # it shows once a project opens (#1931)
             dock_widget.toggleViewAction().setVisible(True)
             if self._dock_restore.pop(dock_widget, True):
                 dock_widget.show()
@@ -2264,6 +2277,44 @@ class TetherShell:
             self._set_side_widths(section_id, self._fitted_sections[section_id])
         self._sync_section_help()
         self._show_hint(section_id)
+
+    def _held(self, dock_widget: Any) -> bool:
+        """Whether ``dock_widget`` is hidden now because nothing is loaded (#1931)."""
+        return self._project_docks_held and dock_widget in self._project_docks
+
+    def _holds(self, section_id: str) -> bool:
+        """Whether the docks of ``section_id`` are hidden now for want of a project (#1931)."""
+        return self._project_docks_held and section_id == CURATE_SECTION
+
+    def _hold_project_docks(self, hold: bool) -> None:
+        """Hide the docks that need a project while the start page shows (#1931).
+
+        A held dock keeps its answer in ``_dock_restore``, as a dock of another section does,
+        so the stored layout still says whether the user had it open. Releasing the docks
+        puts them back as the stored or default layout has them. In the default layout they
+        are fitted on the first release, and later ones give back the widths they had.
+        """
+        if hold == self._project_docks_held:
+            return
+        self._project_docks_held = hold
+        if hold:
+            for dock_widget in self._project_docks:
+                if dock_widget not in self._dock_restore:
+                    self._dock_restore[dock_widget] = not dock_widget.isHidden()
+                dock_widget.hide()
+                dock_widget.toggleViewAction().setVisible(False)
+            return
+        if self._section != CURATE_SECTION:
+            return
+        for dock_widget in self._project_docks:
+            dock_widget.toggleViewAction().setVisible(True)
+            if self._dock_restore.pop(dock_widget, True):
+                dock_widget.show()
+        fitted = self._fitted_sections or {}
+        if CURATE_SECTION in fitted:
+            self._set_side_widths(CURATE_SECTION, fitted[CURATE_SECTION])
+        else:
+            self._fit_section_docks(CURATE_SECTION)
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -2309,9 +2360,17 @@ class TetherShell:
         return dock_widget
 
     def _detach_section_dock(self, dock_widget: Any) -> None:
-        """Remove a lazily-built dock from the window and from its section."""
+        """Remove a lazily-built dock from the window and from its section.
+
+        Its answer is kept, so the dock built for the next project shows again unless the
+        user closed it, whichever section was current when this one went (#1931).
+        """
+        shown = self._dock_restore.pop(dock_widget, not dock_widget.isHidden())
+        if shown:
+            self._stored_section_hidden.add(dock_widget.objectName())
+        else:
+            self._stored_section_hidden.discard(dock_widget.objectName())
         self._window.removeDockWidget(dock_widget)
-        self._dock_restore.pop(dock_widget, None)
         self._dock_default_area.pop(dock_widget, None)
         for docks in self._section_docks.values():
             if dock_widget in docks:
@@ -2989,6 +3048,7 @@ class TetherShell:
         # The review pages of the correction states (#930), a tab beside the Browser.
         self._act_factor_review = menu.addAction("Review &factors")
         self._act_factor_review.triggered.connect(lambda: self.show_factor_review())
+        self.require(self._act_factor_review, PROJECT_OPEN)  # its dock needs one (#1931)
         menu.aboutToShow.connect(self.sync_correction_controls)
 
     def _populate_idealize_menu(self, menu: Any) -> None:
@@ -3055,12 +3115,12 @@ class TetherShell:
 
     @property
     def view_menu(self) -> QtWidgets.QMenu:
-        """The ``&View`` menu: ``&Theme`` (System, Light, Dark) and ``Trace &colors``."""
+        """The ``&View`` menu: ``&Theme`` (System and the named themes) and ``Trace &colors``."""
         return self._view_menu
 
     @property
     def theme_actions(self) -> dict[str, Any]:
-        """The checkable **View → Theme** actions, by mode (``system``/``light``/``dark``)."""
+        """The checkable **View → Theme** actions, by mode (``tether.gui.theme.MODES``)."""
         return dict(self._theme_actions)
 
     @property
@@ -3071,7 +3131,7 @@ class TetherShell:
     def set_theme_mode(self, mode: str) -> bool:
         """Show the window in the theme ``mode`` now and keep it for later starts (#1923).
 
-        ``mode`` is ``system``, ``light`` or ``dark``, as **View → Theme** offers. The window
+        ``mode`` is one of ``tether.gui.theme.MODES``, as **View → Theme** offers. The window
         changes at once; if the preferences file cannot be written, the choice still holds for
         this session and the messages say it was not kept. Return whether it was stored.
         """
@@ -6283,7 +6343,7 @@ class TetherShell:
                 return
 
     def _section_hidden_docks(self) -> list[str]:
-        """The docks hidden only because their section is not current (by object name)."""
+        """The docks hidden only by their section, or by the want of a project (by object name)."""
         names = {dock.objectName() for dock, shown in self._dock_restore.items() if shown}
         # A dock not built in this session (Overlap, Movie) keeps the stored
         # answer, since Qt keeps its stored place and visibility for the next launch too.
@@ -6391,14 +6451,15 @@ class TetherShell:
         """Apply the section rule after Qt restored a state that knows nothing of sections.
 
         A dock named in ``shown_by_section`` was hidden at save time only because its
-        section was not current, so it counts as shown. The current section's docks then
-        show or stay closed as restored, and every other section's docks are hidden.
+        section was not current, or because no project was open (#1931), so it counts as
+        shown. The current section's docks then show or stay closed as restored, and every
+        other section's docks are hidden, as are the docks held back without a project.
         """
         self._dock_restore.clear()
         for section_id, docks in self._section_docks.items():
             for dock in docks:
                 visible = dock.objectName() in shown_by_section or not dock.isHidden()
-                if section_id == self._section:
+                if section_id == self._section and not self._held(dock):
                     dock.setVisible(visible)
                     dock.toggleViewAction().setVisible(True)
                 else:
@@ -6435,11 +6496,14 @@ class TetherShell:
         self._window.setWindowState(
             self._window.windowState() & ~(state.WindowMaximized | state.WindowFullScreen)
         )
-        # For the screen the window is on now, which need not be the one it started on.
-        self._window.resize(self._first_size())
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
         self._fitted_sections = {}
         self._enforce_sections(shown_by_section=every_dock)
+        # The size last: the docks hidden above, all of them with no project open (#1931),
+        # must not hold the window larger than a first start shows it.
+        self._window.layout().activate()
+        # For the screen the window is on now, which need not be the one it started on.
+        self._window.resize(self._first_size())
         self._fit_section_docks(self._section)
 
     def _fit_section_docks(self, section_id: str) -> None:
@@ -6450,11 +6514,14 @@ class TetherShell:
         dock area takes its widest dock's need, and the window widens, as far as its screen
         allows, until the section's page keeps its own minimum beside them. The docks
         stacked in one area share its height as their controls ask. A dock the user floated
-        keeps its size.
+        keeps its size. A section whose docks wait for a project is fitted once they show
+        (#1931).
         """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         if self._fitted_sections is None or not self._window.isVisible():
+            return
+        if self._holds(section_id):
             return
         stacks = self._side_stacks(section_id)
         widths = {
@@ -6517,6 +6584,19 @@ class TetherShell:
             area: max(dock.width() for dock in stack)
             for area, stack in self._side_stacks(section_id).items()
         }
+
+    def _keep_side_widths(self) -> None:
+        """Keep the widths the current section shows with, the user's own included (#1933).
+
+        Read as the section is left and as a project closes, before its docks go (#1931).
+        """
+        if (
+            self._fitted_sections is not None
+            and self._section in self._fitted_sections
+            and self._window.isVisible()
+            and not self._holds(self._section)
+        ):
+            self._fitted_sections[self._section] = self._side_widths(self._section)
 
     def _set_side_widths(self, section_id: str, widths: dict[Any, int]) -> None:
         """Give each side dock area of ``section_id`` its width in ``widths``."""
@@ -7536,6 +7616,7 @@ class TetherShell:
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
         self._stop_movie_job()
+        self._keep_side_widths()
         self._reset_movie_panel()
         for dock_attr, widget_attr in (
             ("_overlap_dock", "_overlap_dock_widget"),
@@ -7780,6 +7861,7 @@ class TetherShell:
         )
 
     def _sync_start_page(self) -> None:
+        """Show the start page while nothing is loaded, with the project docks hidden."""
         empty = self._project_path is None and not self._traces
         if empty:
             # The list File -> Open recent has (#1929); the page reads it again as it shows.
@@ -7787,6 +7869,7 @@ class TetherShell:
         self._curate_stack.setCurrentWidget(
             self._start_page.widget if empty else self._trace_dock.widget
         )
+        self._hold_project_docks(empty)
 
     def new_project_from_movie(self, paths: Iterable[str | Path] | None = None) -> bool:
         """Start page: show Prepare and add the movies of a new project to its Import list.
@@ -8070,21 +8153,6 @@ class TetherShell:
             title = action.text().replace("&", "")
             add(QtGui.QKeySequence.mnemonic(action.text()), f"{title} menu")
         return chords
-
-    def _ready_message(self) -> str:
-        """The start-up status line, naming the accept, reject and jump keys (#635, #357)."""
-        from tether.gui.keymap_editor import chord_label
-
-        parts = []
-        for action, verb in (
-            (CurationAction.ACCEPT, "accept"),
-            (CurationAction.REJECT, "reject"),
-            (CurationAction.JUMP, "jump"),
-        ):
-            chords = sorted(self._keymap.chords_for(Command(action)), key=lambda c: (c[1], c[0]))
-            if chords:
-                parts.append(f"{chord_label(*chords[0])} {verb}")
-        return "Ready — " + " · ".join(parts) if parts else "Ready"
 
     def _picker_categories(self) -> list[str]:
         """The category list the overflow picker offers.
@@ -9083,7 +9151,13 @@ class TetherShell:
         return self._factor_review.widget
 
     def show_factor_review(self) -> None:
-        """Bring the Factor review dock to the front (Corrections → Review factors, #930)."""
+        """Bring the Factor review dock to the front (Corrections → Review factors, #930).
+
+        With nothing loaded the dock stays hidden, and the status bar says why (#1931).
+        """
+        if self._held(self._factor_review_dock):
+            self._status("Review factors: open or import a project first")
+            return
         self._factor_review_dock.show()
         self._factor_review_dock.raise_()
 

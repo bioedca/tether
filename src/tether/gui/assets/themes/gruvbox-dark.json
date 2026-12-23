@@ -1,0 +1,32 @@
+{
+  "title": "Gruvbox Dark",
+  "palette": {
+    "name": "Gruvbox Dark",
+    "project": "https://github.com/jdinhify/vscode-theme-gruvbox",
+    "source": "tm-themes 1.12.13 (npm), themes/gruvbox-dark-hard.json and themes/gruvbox-dark-medium.json",
+    "license": "MIT",
+    "copyright": "Copyright © 2017 JD",
+    "adjusted": {
+      "plot-background": "#1d2021",
+      "reject": "#fb4934"
+    }
+  },
+  "colors": {
+    "window": "#1d2021",
+    "surface": "#282828",
+    "text": "#ebdbb2",
+    "text-muted": "#a89984",
+    "border": "#3c3836",
+    "selection": "#fabd2f",
+    "selection-text": "#1d2021",
+    "plot-background": "#17191a",
+    "plot-axis": "#a89984",
+    "plot-grid": "#3c3836"
+  },
+  "state": {
+    "accept": "#b8bb26",
+    "reject": "#fb5946",
+    "caution": "#fabd2f",
+    "info": "#83a598"
+  }
+}

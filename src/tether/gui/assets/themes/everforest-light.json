@@ -1,0 +1,37 @@
+{
+  "title": "Everforest Light",
+  "palette": {
+    "name": "Everforest Light",
+    "project": "https://github.com/sainnhe/everforest-vscode",
+    "source": "tm-themes 1.12.13 (npm), themes/everforest-light.json",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2020 sainnhe",
+    "adjusted": {
+      "text-muted": "#879686",
+      "selection": "#8da101",
+      "plot-background": "#fdf6e3",
+      "accept": "#8da101",
+      "reject": "#f85552",
+      "caution": "#dfa000",
+      "info": "#3a94c5"
+    }
+  },
+  "colors": {
+    "window": "#f4f0d9",
+    "surface": "#fdf6e3",
+    "text": "#5c6a72",
+    "text-muted": "#616f60",
+    "border": "#e0dcc7",
+    "selection": "#687601",
+    "selection-text": "#fdf6e3",
+    "plot-background": "#fefbf1",
+    "plot-axis": "#5c6a72",
+    "plot-grid": "#e6e2cc"
+  },
+  "state": {
+    "accept": "#647201",
+    "reject": "#d70c09",
+    "caution": "#8b6400",
+    "info": "#2d7297"
+  }
+}

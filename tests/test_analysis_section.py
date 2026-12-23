@@ -27,6 +27,9 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   transition-density plot; a display setting, a layer's color and its name draw the plot
   again and come back with a composition; each default is the registered one; and no color,
   name, limit or smoothing changes the numbers an export writes (#1975);
+* the preview is drawn in the colours of the window theme and follows a change of it, while
+  the figure keeps the export's colours and an exported file is the same in every theme
+  (#1936, ADR-0174);
 * the plot list has three groups, no PRD code in an entry, a line on what each plot shows and
   the reason an entry's needs are not met; the code is in the Expert tooltip only (#1974).
 """
@@ -151,6 +154,111 @@ def test_the_preview_canvas_holds_the_figure_the_renderer_drew(section, modelled
     assert canvas.figure is section.figure is section.outcome.figure
     assert section.figure.canvas is canvas
     assert section.empty_text is None
+
+
+@pytest.fixture
+def window_theme():
+    """Set the window theme, and give the session its own back after the test."""
+    from tether.gui import theme
+
+    before = theme.mode()
+    yield theme.set_mode
+    theme.set_mode(before)
+
+
+def _margin(canvas) -> str:
+    """The colour of the drawn preview's first pixel, in its margin."""
+    from matplotlib.colors import to_hex
+
+    return to_hex(np.asarray(canvas.buffer_rgba())[0, 0] / 255)
+
+
+def _paper_and_ink(figure) -> list[tuple[str, str]]:
+    """Each colour a theme may lend: of every text, and of every face of a patch."""
+    from matplotlib.colors import to_hex
+    from matplotlib.patches import Patch
+    from matplotlib.text import Text
+
+    texts = [("text", to_hex(t.get_color())) for t in figure.findobj(Text)]
+    return texts + [("face", to_hex(p.get_facecolor())) for p in figure.findobj(Patch)]
+
+
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_the_preview_takes_the_theme_and_an_export_does_not(
+    section, modelled, window_theme, tmp_path, plot_id
+) -> None:
+    """ADR-0174: the theme colours one draw; the figure and its files stay as exported."""
+    from tether.analysis.plot_export import export_figure
+
+    def exported(name: str) -> bytes:
+        out = export_figure(
+            section.figure,
+            tmp_path / name,
+            tether_export=f"plot:{plot_id}",
+            source="exp.tether",
+            parameters={},
+            created_utc="2026-01-01T00:00:00Z",
+            formats=("png",),
+            stamp=False,
+        )
+        return out.paths["png"].read_bytes()
+
+    path, _keys = modelled
+    window_theme("light")
+    _open(section, path)
+    section.set_plot(plot_id)
+    section.add_series(PlotSeries(ALL_MOLECULES, None))
+    section.figure.draw_without_rendering()
+    section.figure.set_layout_engine("none")  # it moves an axes a little at each draw
+    own, light = _paper_and_ink(section.figure), exported("light")
+
+    active = window_theme("tokyo-night")
+    section.canvas.draw()
+    assert _margin(section.canvas) == active.color("plot-background")
+    assert _paper_and_ink(section.figure) == own
+    assert exported("dark") == light
+
+
+def test_the_preview_follows_a_theme_change_without_making_the_plot_again(
+    qtbot, section, modelled, window_theme
+) -> None:
+    path, _keys = modelled
+    window_theme("light")
+    section.set_project(path)
+    section.widget.resize(900, 700)  # room for the margin that `_margin` reads
+    section.widget.show()
+    figure, canvas = section.figure, section.canvas
+    canvas.draw()
+    for name in ("gruvbox-dark", "rose-pine-dawn", "dark"):
+        paper = window_theme(name).color("plot-background")
+        qtbot.waitUntil(lambda paper=paper: _margin(canvas) == paper, timeout=5000)
+    assert section.figure is figure and section.canvas is canvas
+
+
+def test_the_theme_leaves_the_data_and_the_marks_on_it_alone(section, modelled) -> None:
+    """The series colours, the ink over a heat map and the event peaks are the export's."""
+    from matplotlib.colors import to_hex
+
+    from tether.gui import theme
+
+    path, _keys = modelled
+    _open(section, path)
+    section.add_series(PlotSeries(ALL_MOLECULES, None))
+    seen = {}
+    for plot_id in ("population_time_signal_histogram2d", "population_raw_fret_cloud"):
+        section.set_plot(plot_id)
+        (note,) = section.figure.axes[0].texts
+        own = to_hex(note.get_color())
+        with theme.figure_colors(section.figure, theme.theme("dark")):
+            seen[plot_id] = (own, to_hex(note.get_color()))
+    assert set(seen.values()) == {("#ffffff", "#ffffff"), ("#000000", "#000000")}
+
+    section.set_plot("population_anticorrelation_events")
+    ax = section.figure.axes[0]
+    (peaks,) = [line for line in ax.lines if line.get_label() == "peak"]
+    with theme.figure_colors(section.figure, theme.theme("dark")):
+        assert to_hex(peaks.get_color()) == "#000000"
+        assert to_hex(ax.title.get_color()) == theme.theme("dark").color("text")
 
 
 def test_a_model_plot_without_a_model_shows_what_is_missing(section, tmp_path) -> None:

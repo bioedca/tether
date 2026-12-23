@@ -1035,6 +1035,9 @@ def test_five_thousand_molecules_read_no_file_and_compute_values_lazily(shell, m
     shell.window.show()
     shell.set_section("curate")
     shell.window.resize(1400, 1000)  # a table tall enough to draw some rows
+    # The Browser shows once molecules are loaded (#1931): give the table its height first.
+    shell.set_molecules(traces[:1], states[:1])
+    shell.window.grab()
     shell.molecule_view.set_columns_shown(["name", "mean_e"])  # a value column in view
     computed: list[int] = []
     real = molecule_list.trace_values

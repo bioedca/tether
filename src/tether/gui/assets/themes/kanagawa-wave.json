@@ -1,0 +1,31 @@
+{
+  "title": "Kanagawa Wave",
+  "palette": {
+    "name": "Kanagawa Wave",
+    "project": "https://github.com/paccodes/kanagawa-vscode-theme",
+    "source": "tm-themes 1.12.13 (npm), themes/kanagawa-wave.json",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2026 Pierre-Alain Castella",
+    "adjusted": {
+      "reject": "#e46876"
+    }
+  },
+  "colors": {
+    "window": "#1f1f28",
+    "surface": "#2a2a37",
+    "text": "#dcd7ba",
+    "text-muted": "#c8c093",
+    "border": "#54546d",
+    "selection": "#7e9cd8",
+    "selection-text": "#16161d",
+    "plot-background": "#16161d",
+    "plot-axis": "#c8c093",
+    "plot-grid": "#363646"
+  },
+  "state": {
+    "accept": "#98bb6c",
+    "reject": "#e56f7c",
+    "caution": "#e6c384",
+    "info": "#7e9cd8"
+  }
+}

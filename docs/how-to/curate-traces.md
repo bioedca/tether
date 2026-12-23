@@ -51,6 +51,9 @@ The start page also has these entries:
 Each entry has one line under it that says what it does. Press Tab to move to an entry.
 Press Enter or Space to select it.
 
+While no project is open, the start page fills the section and its panels do not show. They come
+back, as you arranged them, when a project opens. **File → Close project** hides them again.
+
 When the project opens, the status bar at the bottom of the application window names it and its molecule
 count:
 
@@ -1186,6 +1189,10 @@ computer:
 update check. On macOS the item is in the application menu, **Tether**. A change
 takes effect at once. The menu items of each setting still work, for example **View → Theme**.
 They show the same value as the window.
+
+**Theme** offers eight themes for the window, four light and four dark, and **System**. The
+picture under it shows a theme when you point at its name in the list. The window changes when you
+select the name. The plots and the movie viewer change with it.
 
 **Default work folder** is where a save dialog starts when no project is open. **Extract…**
 and **Make channel map…** use it, and so do the other save dialogs. A dialog uses this folder

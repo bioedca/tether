@@ -52,8 +52,10 @@ The **Analyze** section draws each population plot of Tether. It has three parts
   series. Each series has its own color on the figure.
 - **Plot settings** — the bins, the limits of the axes and the other settings of the plot. See
   [Change how a plot looks](#change-how-a-plot-looks-and-read-its-values).
-- The figure. It is the same figure that an export writes. Under it, the population line
-  says what each series holds and how many of its molecules the plot draws.
+- The figure. It is the same figure that an export writes. Its background and text take the
+  colors of the window theme. An exported file always has black text on white.
+  Under the figure, the population line says what each series holds and how many of its
+  molecules the plot draws.
 
 1. Open the project with `tether-gui movie.tether`.
 2. Choose **View → Section → Analyze**.
