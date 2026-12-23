@@ -925,6 +925,8 @@ from the application and from the command line:
   no frame time is drawn on a frame-index axis that says so ([#376](https://github.com/bioedca/tether/issues/376)).
 - **One renderer.** The preview and the export use the same renderer, so the exported figure is the figure that the
   user saw ([#373](https://github.com/bioedca/tether/issues/373), [#374](https://github.com/bioedca/tether/issues/374)).
+  On the screen, the background and the text take the colors of the window theme, and the exported figure does not
+  ([ADR-0174](adr/0174-the-analyze-preview-is-drawn-in-the-colors-of-the-window-theme-and-an-export-is-not.md)).
 - **Save and open again.** A composition saves as a file that names the plot type, the series with their analysis-set
   versions, the parameters and the styling, and holds no data. Opening it gives the same layer list.
 - **Export.** A composed plot exports as one figure with all its series (§7.9).

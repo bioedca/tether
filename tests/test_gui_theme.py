@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests for the light and dark window themes (#675, PRD §7.3).
+"""Tests for the window themes (#675, #1936, PRD §7.3).
 
 Three layers:
 
 * **Tokens (no Qt).** Every text token reaches 4.5 : 1 and every data-colour token
-  3 : 1 against its background (WCAG 2.x), in both themes and both trace palettes;
+  3 : 1 against its background (WCAG 2.x), in every theme and both trace palettes;
   the ``safe`` palette stays distinguishable under simulated protanopia,
   deuteranopia and tritanopia.
+* **Theme files (#1936).** Each palette theme is one file that sets exactly the tokens
+  ``tether.gui.theme`` declares and names its palette, source and licence.
 * **No fixed colour.** An AST scan of ``src/tether/gui`` finds no colour value
   outside ``tether.gui.theme``; the scan is shown to catch the lines it replaced.
 * **``pytest-qt``, headless.** The application starts in the scheme the system
@@ -28,6 +30,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import logging
 import math
 import os
@@ -64,6 +67,11 @@ def test_contrast_ratio_matches_the_wcag_end_points() -> None:
 @pytest.mark.parametrize("name", theme.THEME_NAMES)
 def test_every_text_token_reaches_4_5_to_1(name: str) -> None:
     t = theme.theme(name)
+    # A selected row and a control border drawn from a token: the 3 : 1 non-text floor. The
+    # other control outlines are Qt Fusion's own, made from the window colour, not a token.
+    for bg in ("window", "surface"):
+        assert theme.contrast_ratio(t.color("selection"), t.color(bg)) >= LINE_FLOOR, (name, bg)
+        assert theme.contrast_ratio(t.state("caution"), t.color(bg)) >= LINE_FLOOR, (name, bg)
     pairs = [
         ("text", "window"),
         ("text", "surface"),
@@ -71,6 +79,7 @@ def test_every_text_token_reaches_4_5_to_1(name: str) -> None:
         ("text-muted", "surface"),
         ("selection-text", "selection"),
         ("plot-axis", "plot-background"),  # axis labels and tick numbers are text
+        ("text", "plot-background"),  # plot titles and legends
     ]
     for fg, bg in pairs:
         assert theme.contrast_ratio(t.color(fg), t.color(bg)) >= TEXT_FLOOR, (name, fg, bg)
@@ -89,6 +98,45 @@ def test_every_trace_token_reaches_3_to_1(name: str, palette: str) -> None:
     for token in theme.TRACE_TOKENS:
         ratio = theme.contrast_ratio(t.trace(token, palette), t.color("plot-background"))
         assert ratio >= LINE_FLOOR, (name, palette, token, round(ratio, 2))
+
+
+@pytest.mark.parametrize("name", theme.THEME_NAMES)
+def test_every_series_colour_reaches_3_to_1_on_the_analyze_preview(name: str) -> None:
+    """The preview keeps the export's data colours, so its plot area must suit them (ADR-0174)."""
+    figure_module = pytest.importorskip("matplotlib.figure")
+    from matplotlib.colors import to_hex
+
+    from tether.analysis.plot_export import SERIES_COLORS
+
+    figure = figure_module.Figure()
+    ax = figure.add_subplot()
+    active = theme.theme(name)
+    with theme.figure_colors(figure, active):
+        area, ink = to_hex(ax.get_facecolor()), to_hex(ax.title.get_color())
+        assert to_hex(figure.get_facecolor()) == active.color("plot-background")
+    assert ink == active.color("text")
+    assert theme.contrast_ratio(ink, area) >= TEXT_FLOOR
+    for color in SERIES_COLORS:
+        assert theme.contrast_ratio(color, area) >= LINE_FLOOR, (name, color, area)
+    assert to_hex(ax.get_facecolor()) == to_hex(figure.get_facecolor()) == "#ffffff"
+    assert to_hex(ax.title.get_color()) == "#000000"
+
+
+def test_a_tick_made_during_a_themed_draw_goes_back_to_black() -> None:
+    """An axis copies its first tick for each one it still needs, theme colour included."""
+    figure_module = pytest.importorskip("matplotlib.figure")
+    from matplotlib.colors import to_hex
+
+    figure = figure_module.Figure()
+    axis = figure.add_subplot().xaxis
+    few = len(axis.get_major_ticks())
+    with theme.figure_colors(figure, theme.theme("dark")):
+        axis.set_ticks(range(few + 5))
+        ticks = axis.get_major_ticks()
+        assert to_hex(ticks[-1].label1.get_color()) == theme.theme("dark").color("text")
+    assert len(ticks) == few + 5
+    assert {to_hex(tick.label1.get_color()) for tick in ticks} == {"#000000"}
+    assert {to_hex(tick.tick1line.get_color()) for tick in ticks} == {"#000000"}
 
 
 @pytest.mark.parametrize("palette", list(theme.TRACE_PALETTES))
@@ -227,6 +275,67 @@ def test_the_check_rejects_the_totals_first_proposed_in_the_issue() -> None:
         assert worst < 3.0 and where == "deuteranopia acceptor/total", (name, worst, where)
 
 
+# --- the palette theme files (#1936) -----------------------------------------
+
+_THEMES = _GUI / "assets" / "themes"
+
+
+def _theme_file(name: str) -> dict:
+    return json.loads((_THEMES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def test_six_to_eight_themes_can_be_chosen_and_each_palette_theme_has_its_file() -> None:
+    assert 6 <= len(theme.THEME_NAMES) <= 8
+    assert {theme.theme(name).base for name in theme.PALETTE_THEMES} == set(theme.THEME_BASES)
+    assert sorted(p.stem for p in _THEMES.glob("*.json")) == sorted(theme.PALETTE_THEMES)
+    labels = dict(theme.mode_labels())
+    assert tuple(labels) == theme.MODES
+    assert len(set(labels.values())) == len(theme.MODES)
+
+
+@pytest.mark.parametrize("name", theme.THEME_NAMES)
+def test_every_theme_sets_exactly_the_declared_tokens(name: str) -> None:
+    t = theme.theme(name)
+    assert set(t.colors) == set(theme.COLOR_TOKENS)
+    assert set(t.states) == set(theme.STATE_TOKENS)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d["colors"].update({"button-hover": "#112233"}), "undeclared.*button-hover"),
+        (lambda d: d["state"].update({"warning": "#112233"}), "undeclared.*warning"),
+        (lambda d: d["colors"].pop("text"), "does not set.*text"),
+        (lambda d: d["colors"].update({"text": "white"}), "not #rrggbb"),
+        (lambda d: d.update({"style": "QPushButton { padding: 9px; }"}), "keys.*style"),
+    ],
+)
+def test_a_theme_file_with_a_token_the_module_does_not_declare_is_refused(change, message) -> None:
+    data = _theme_file("tokyo-night")
+    theme._checked("tokyo-night", data)  # as shipped, it passes
+    change(data)
+    with pytest.raises(ValueError, match=message):
+        theme._checked("tokyo-night", data)
+
+
+@pytest.mark.parametrize("name", list(theme.PALETTE_THEMES))
+def test_each_theme_file_records_its_palette_source_and_licence(name: str) -> None:
+    data = _theme_file(name)
+    palette = data["palette"]
+    assert data["title"] == palette["name"]
+    assert palette["project"].startswith("https://")
+    assert palette["source"].startswith("tm-themes ")
+    assert palette["license"] == "MIT"
+    notice = (_THEMES / "NOTICE.txt").read_text(encoding="utf-8")
+    for line in (f"{name}.json", palette["project"], palette["copyright"]):
+        assert line in notice
+    # Each colour moved for contrast is named with the palette's own colour, which differs.
+    tokens = data["colors"] | data["state"]
+    for token, original in palette["adjusted"].items():
+        assert _HEX.fullmatch(original), token
+        assert tokens[token] != original, token
+
+
 # --- no fixed colour outside the theme module --------------------------------
 
 _HEX = re.compile(r"#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
@@ -340,7 +449,7 @@ def _window_colour(app) -> str:
 
 
 @_needs_qt
-@pytest.mark.parametrize("scheme", theme.THEME_NAMES)
+@pytest.mark.parametrize("scheme", theme.THEME_BASES)
 def test_the_application_starts_in_the_system_scheme(qapp, qtbot, system_scheme, scheme) -> None:
     from tether.gui.shell import TetherShell
 
@@ -349,10 +458,10 @@ def test_the_application_starts_in_the_system_scheme(qapp, qtbot, system_scheme,
     with TetherShell() as shell:
         qtbot.addWidget(shell.window)
         expected = theme.theme(scheme)
-        sheet = qapp.styleSheet()  # a style sheet wraps the style; look beneath it
-        qapp.setStyleSheet("")
-        assert qapp.style().name().lower() == "fusion"
-        qapp.setStyleSheet(sheet)
+        # A style sheet wraps the style; look beneath it. Taking the sheet off and putting it
+        # back can make a theme change in a later test crash (#1936).
+        wrapped = [child.metaObject().className() for child in qapp.style().children()]
+        assert wrapped == ["QFusionStyle"]
         assert _window_colour(qapp) == expected.color("window")
         assert _background(shell.trace_dock.graphics) == expected.color("plot-background")
         assert shell.theme_actions["system"].isChecked()
@@ -386,7 +495,7 @@ def test_view_theme_recolours_the_open_window_and_plots(qapp, qtbot, system_sche
     with TetherShell() as shell, OverlapDock() as overlap:
         qtbot.addWidget(shell.window)
         dock = shell.trace_dock
-        for name in ("dark", "light", "dark"):
+        for name in ("dark", "catppuccin-latte", "tokyo-night"):
             shell.theme_actions[name].trigger()
             t = theme.theme(name)
             assert theme.mode() == name
@@ -408,7 +517,7 @@ def test_view_theme_recolours_the_open_window_and_plots(qapp, qtbot, system_sche
 
 
 @_needs_qt
-def test_the_idealized_line_is_clearly_visible_in_both_themes() -> None:
+def test_the_idealized_line_is_clearly_visible_in_every_theme() -> None:
     # #617: the old near-black (20, 20, 20) line on pyqtgraph's black plot was 1.1 : 1.
     for name in theme.THEME_NAMES:
         t = theme.theme(name)
@@ -423,7 +532,7 @@ def test_state_roles_take_the_state_tokens(qapp, qtbot, system_scheme) -> None:
 
     with TetherShell() as shell:
         qtbot.addWidget(shell.window)
-        for name in theme.THEME_NAMES:
+        for name in ("light", "gruvbox-dark"):
             theme.set_mode(name)
             banner = shell.read_only_banner
             banner.setText("Read-only project: test")
@@ -443,10 +552,12 @@ def test_the_napari_viewer_follows_the_theme(qtbot, system_scheme) -> None:
     overlay = MovieOverlay(donor_xy=[[10.0, 12.0]], acceptor_xy=[[40.0, 12.0]])
     with open_movie(fixture) as reader, NapariMoviePanel() as panel:
         panel.add_movie(reader, overlay=overlay)
-        for name in ("dark", "light"):
+        for name in ("kanagawa-wave", "everforest-light"):  # test_movie_panel has light, dark
             theme.set_mode(name)
             t = theme.theme(name)
-            assert panel.viewer.theme == name
+            assert panel.viewer.theme == t.base
+            canvas = panel.viewer.window._qt_viewer.canvas  # the surround of the image
+            assert canvas.bgcolor.lower().startswith(t.color("window"))
             donor = panel.donor_layer.face_color[0][:3]
             ring = panel.acceptor_aperture_layer.border_color[0][:3]
             assert np.allclose(donor * 255, theme.rgba(t.trace("donor"))[:3], atol=0.5)

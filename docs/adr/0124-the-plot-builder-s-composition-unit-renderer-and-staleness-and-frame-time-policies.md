@@ -5,7 +5,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # 0124 — The plot builder's composition unit, its one renderer, and its staleness and frame-time policies
 
-- **Status:** accepted
+- **Status:** accepted; its rule that the preview has the colors of the export is superseded by
+  [ADR-0174](0174-the-analyze-preview-is-drawn-in-the-colors-of-the-window-theme-and-an-export-is-not.md)
 - **Date:** 2026-11-16
 - **Deciders:** bioedca (the acceptance criteria of #373, approved 2026-11-13; the plan change
   of 2026-11-14 that makes a version of an analysis set the composition unit, cards C4 and C5,

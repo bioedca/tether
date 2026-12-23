@@ -1,0 +1,31 @@
+{
+  "title": "Tokyo Night",
+  "palette": {
+    "name": "Tokyo Night",
+    "project": "https://github.com/tokyo-night/tokyo-night-vscode-theme",
+    "source": "tm-themes 1.12.13 (npm), themes/tokyo-night.json",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2018-present Enkia",
+    "adjusted": {
+      "text-muted": "#787c99"
+    }
+  },
+  "colors": {
+    "window": "#16161e",
+    "surface": "#1a1b26",
+    "text": "#c0caf5",
+    "text-muted": "#80849f",
+    "border": "#363b54",
+    "selection": "#7aa2f7",
+    "selection-text": "#16161e",
+    "plot-background": "#16161e",
+    "plot-axis": "#9aa5ce",
+    "plot-grid": "#363b54"
+  },
+  "state": {
+    "accept": "#9ece6a",
+    "reject": "#f7768e",
+    "caution": "#e0af68",
+    "info": "#7dcfff"
+  }
+}

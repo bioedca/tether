@@ -469,6 +469,16 @@ Red Hat Display  (OFL-1.1)  — Regular, Medium and Bold, version 1.030.
   a font. scripts/brand/README.md records the SHA-256 of each font file.
 
 --------------------------------------------------------------------------------
+Color palettes of the application themes (MIT)
+--------------------------------------------------------------------------------
+
+Six window themes arrange the colors of third-party editor themes, read from the
+npm package tm-themes 1.12.13: Catppuccin Latte, Everforest Light, Rosé Pine Dawn,
+Gruvbox Dark, Kanagawa Wave and Tokyo Night. Some colors were changed for contrast.
+Tether ships them under src/tether/gui/assets/themes/, with the project, the
+copyright line and the MIT License text of each in NOTICE.txt beside them.
+
+--------------------------------------------------------------------------------
 Tether brand files
 --------------------------------------------------------------------------------
 
