@@ -25,7 +25,9 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   of the population function, and R² only where a fit is drawn, with no verdict (#1976);
 * the preview is drawn in the colours of the window theme and follows a change of it, while
   the figure keeps the export's colours and an exported file is the same in every theme
-  (#1936, ADR-0174).
+  (#1936, ADR-0174);
+* the plot list has three groups, no PRD code in an entry, a line on what each plot shows and
+  the reason an entry's needs are not met; the code is in the Expert tooltip only (#1974).
 """
 
 from __future__ import annotations
@@ -92,12 +94,12 @@ def _all_texts(figure) -> str:
 def test_every_registry_plot_is_reachable_from_the_plot_list(section) -> None:
     combo = section.plot_combo
     listed = [combo.itemData(i) for i in range(combo.count())]
-    assert listed == [spec.id for spec in PLOTS]
-    assert len(listed) == 16
+    assert sorted(i for i in listed if i is not None) == sorted(spec.id for spec in PLOTS)
     for spec in PLOTS:
         section.set_plot(spec.id)
         assert section.plot_id == spec.id
-        assert combo.currentText() == spec.title
+        # The entry's name is the registry's title without its PRD code (#1974).
+        assert spec.title.startswith(combo.currentText())
 
 
 def test_two_selections_are_two_named_removable_series(section, modelled) -> None:
@@ -1414,3 +1416,213 @@ def test_state_levels_reads_each_states_mean_by_index(three_levels) -> None:
     assert state_levels(path, MODEL) == pytest.approx([0.6, -0.12, 0.35])
     with pytest.raises(KeyError):
         state_levels(path, "no-such-model")
+
+
+# --- the plot chooser's groups, lines and reasons (#1974) ---------------------------------
+
+
+def _entries(section) -> dict[str, int]:
+    """Each plot's row in the chooser, by registry id."""
+    combo = section.plot_combo
+    return {
+        combo.itemData(row): row for row in range(combo.count()) if combo.itemData(row) is not None
+    }
+
+
+def _reasons(section) -> dict[str, str | None]:
+    return {plot_id: section.plot_needs(plot_id) for plot_id in _entries(section)}
+
+
+def _open_list(section) -> None:
+    """Open the plot list, which writes each entry's reason and tooltip, and close it."""
+    section.plot_combo.showPopup()
+    section.plot_combo.hidePopup()
+
+
+def test_the_chooser_has_three_groups_and_no_prd_code(section) -> None:
+    import re
+
+    from tether.gui.analysis_section import PLOT_DESCRIPTIONS, PLOT_GROUPS
+
+    combo = section.plot_combo
+    rows = [(combo.itemText(row), combo.itemData(row)) for row in range(combo.count())]
+    headings = [text for text, plot_id in rows if plot_id is None]
+    assert headings == ["Population", "Kinetics", "Quality checks"] == list(PLOT_GROUPS)
+    # Every plot of the registry is under one group and has its line.
+    grouped = [plot_id for plot_ids in PLOT_GROUPS.values() for plot_id in plot_ids]
+    assert [plot_id for _, plot_id in rows if plot_id is not None] == grouped
+    assert sorted(grouped) == sorted(spec.id for spec in PLOTS) == sorted(PLOT_DESCRIPTIONS)
+    for text, plot_id in rows:
+        assert not re.search(r"\b[A-Z]\d+[a-z]?\b", text), text
+        assert not re.search(r"\b[A-Z]\d+[a-z]?\b", PLOT_DESCRIPTIONS.get(plot_id, "")), plot_id
+    # A heading cannot be chosen, and the first plot is chosen at the start.
+    for row, (_, plot_id) in enumerate(rows):
+        assert combo.model().item(row).isEnabled() is (plot_id is not None)
+    assert section.plot_id == PLOTS[0].id
+
+
+def test_the_arrow_keys_pass_over_a_heading(section, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.analysis_section import PLOT_GROUPS
+
+    population, kinetics, _quality = PLOT_GROUPS.values()
+    section.set_plot(population[-1])
+    qtbot.keyClick(section.plot_combo, QtCore.Qt.Key.Key_Down)
+    assert section.plot_id == kinetics[0]
+    qtbot.keyClick(section.plot_combo, QtCore.Qt.Key.Key_Up)
+    assert section.plot_id == population[-1]
+
+
+def test_an_entry_says_what_it_needs_before_it_is_chosen(section, tmp_path, modelled) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from _analysis_store import build_store_with_channels
+
+    combo = section.plot_combo
+    tip = QtCore.Qt.ItemDataRole.ToolTipRole
+    assert set(_reasons(section).values()) == {"Needs an open project"}
+
+    rng = np.random.default_rng(1)
+    (tmp_path / "bare").mkdir()
+    project, _keys = build_store_with_channels(
+        tmp_path / "bare", rng.uniform(1, 2, (2, 20)), rng.uniform(1, 2, (2, 20))
+    )
+    section.set_project(project.path)
+    chosen = section.plot_id
+    _open_list(section)
+    rows = _entries(section)
+    for spec in PLOTS:
+        reason = section.plot_needs(spec.id)
+        assert reason == ("Needs an idealization" if spec.needs_model else None), spec.id
+        shown = combo.itemData(rows[spec.id], tip)
+        assert ("Needs an idealization" in shown) is spec.needs_model, spec.id
+        # The open list draws the reason as a line of its own, so the entry is taller.
+        view = combo.view()
+        height = view.sizeHintForIndex(combo.model().index(rows[spec.id], 0)).height()
+        plain = view.sizeHintForIndex(combo.model().index(rows[PLOTS[0].id], 0)).height()
+        assert (height > plain) is spec.needs_model, spec.id
+    assert section.plot_id == chosen  # read with nothing chosen
+
+    path, _keys = modelled
+    section.set_project(path)
+    _open_list(section)
+    assert set(_reasons(section).values()) == {None}
+    assert "Needs" not in combo.itemData(rows["population_dwell_times"], tip)
+
+
+def test_a_one_state_model_does_not_meet_a_plot_of_transitions(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_model
+
+    project, _keys = build_store_with_model(
+        tmp_path, np.zeros((3, 40), dtype=int), np.array([0.4]), model_name=MODEL
+    )
+    section.set_project(project.path)
+    needs = {plot_id for plot_id, reason in _reasons(section).items() if reason is not None}
+    assert needs == {
+        "population_transition_density",
+        "population_transition_prob_histogram",
+        "population_transition_sync_histogram2d",
+    }
+    assert section.plot_needs("population_transition_density") == (
+        "Needs an idealization with two states or more"
+    )
+
+
+def test_a_draw_never_loads_the_model_for_the_reasons(section, modelled, monkeypatch) -> None:
+    """Codex review on #2103: a draw of a plot with no model reads none for the plot list."""
+    from tether.project import idealize
+
+    path, _keys = modelled
+    loaded: list[str] = []
+    real = idealize.read_idealization
+
+    def counted(project, model_name):
+        loaded.append(model_name)
+        return real(project, model_name)
+
+    monkeypatch.setattr(idealize, "read_idealization", counted)
+    section.set_project(path)
+    section.refresh()
+    assert section.plot_id == PLOTS[0].id and section.outcome.drawn
+    assert loaded == []
+    # The list reads the model as it opens, once for the three plots that need its states.
+    _open_list(section)
+    assert loaded == [MODEL]
+
+
+def test_the_open_list_draws_each_line_of_an_entry(section, qtbot, monkeypatch) -> None:
+    """The delegate paints the name, the line and the reason; a heading keeps its own look."""
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    from tether.gui.analysis_section import PLOT_DESCRIPTIONS
+
+    _open_list(section)
+    view = section.plot_combo.view()
+    drawn: list[str] = []
+
+    class _Painter(QtGui.QPainter):
+        def drawText(self, *args) -> None:  # noqa: N802 - Qt override
+            drawn.append(args[-1])
+
+    index = section.plot_combo.model().index(_entries(section)["population_dwell_times"], 0)
+    option = QtWidgets.QStyleOptionViewItem()
+    option.initFrom(view)
+    image = QtGui.QImage(600, 80, QtGui.QImage.Format.Format_ARGB32)
+    painter = _Painter(image)
+    try:
+        section.plot_combo.itemDelegate().paint(painter, option, index)
+    finally:
+        painter.end()
+    assert drawn == [
+        "Dwell-time survival",
+        PLOT_DESCRIPTIONS["population_dwell_times"],
+        "Needs an open project",
+    ]
+
+
+def test_the_prd_code_is_in_the_tooltip_at_the_expert_level_only(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    shell = TetherShell()
+    qtbot.addWidget(shell.window)
+    try:
+        page = shell.analysis_section
+        row = _entries(page)["population_transition_sync_histogram2d"]
+        tip = QtCore.Qt.ItemDataRole.ToolTipRole
+        _open_list(page)
+        assert "A2b" not in page.plot_combo.itemData(row, tip)
+        assert "A1" not in page.plot_combo.toolTip()
+        shell.set_detail_level("expert")
+        assert "PRD code: A1." in page.plot_combo.toolTip()  # with the list still closed
+        _open_list(page)
+        assert "PRD code: A2b." in page.plot_combo.itemData(row, tip)
+        assert "A2b" not in page.plot_combo.itemText(row)
+        # A plot with no code in the PRD names none.
+        cloud = _entries(page)["population_raw_fret_cloud"]
+        assert "PRD" not in page.plot_combo.itemData(cloud, tip)
+        shell.set_detail_level("simple")
+        _open_list(page)
+        assert "A2b" not in page.plot_combo.itemData(row, tip)
+    finally:
+        shell.close()
+
+
+def test_the_analysis_guide_lists_each_plot_as_the_chooser_does(section) -> None:
+    from pathlib import Path
+
+    from tether.gui.analysis_section import PLOT_DESCRIPTIONS, PLOT_GROUPS
+
+    guide = Path(__file__).parents[1] / "docs" / "how-to" / "analyze.md"
+    text = " ".join(guide.read_text("utf-8").split())
+    needs = {spec.id: spec.needs_model for spec in PLOTS}
+    rows = _entries(section)
+    for group, plot_ids in PLOT_GROUPS.items():
+        lines = []
+        for plot_id in plot_ids:
+            name = section.plot_combo.itemText(rows[plot_id])
+            needed = " It needs a fit." if needs[plot_id] else ""
+            lines.append(f"- **{name}**: {PLOT_DESCRIPTIONS[plot_id]}.{needed}")
+        assert f"{group}: {' '.join(lines)}" in text
