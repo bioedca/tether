@@ -178,7 +178,9 @@ The screen saves candidates. It is not a gate:
   [a removal](#a-removal-and-the-rejoin) describes.
 - `observe` mode does not screen.
 
-The removal comment names the head and each tool without a result. Such a head needs a new push,
+The removal comment names the head and each tool that the removal rests on. The result of such a
+tool is missing on the head, and the run saw it on another queued head. The comment does not name a
+tool whose result no queued head shows. Such a head needs a new push,
 because nothing was running on it and only a push was seen to start an analysis. The merge of
 `main` is such a push when `main` has moved. Then get the closing review on the new head and join
 again at that head, as for every rejoin.
@@ -396,7 +398,8 @@ The comment gives the reason, which is one of these:
 - the reason GitHub gave when it refused the merge
 - the paths that conflict with `main`
 - that the head moved after the join
-- that the head has no result from a code-scanning tool, with the name of the tool
+- that the head has no result from a code-scanning tool, with the name of each tool that the
+  removal rests on
 
 The train behind is built again without it, and the other pull requests go on.
 

@@ -158,7 +158,7 @@ class Step:
     reason: str | None = None
     blocked_by: int | None = None
     paths: tuple[str, ...] = ()
-    tools: tuple[str, ...] = ()  # the code-scanning tools with no result, for `no-code-scanning`
+    tools: tuple[str, ...] = ()  # the tools that a `no-code-scanning` removal rests on (`_screen`)
 
 
 def run_url() -> str | None:
@@ -705,8 +705,8 @@ def plan(
 
     ``git`` holds ``base`` (the commit of ``main``) and every request head. ``requests`` is
     oldest first. ``pulls`` contains GitHub's response for each request, or ``None``.
-    ``without_scan`` names, for a pull request, the code-scanning tools with no result on its
-    head. Only the ``on`` mode gives it.
+    ``without_scan`` names, for a pull request, the code-scanning tools that its removal rests on
+    (see ``_screen``). Only the ``on`` mode gives it.
 
     A request is removed with one reason, checked in this order: ``closed`` (closed, or GitHub
     has no such pull request), ``retargeted`` (it no longer targets ``main``), ``fork`` (its head
@@ -1065,7 +1065,7 @@ def _screen(
     tools: Sequence[str],
     scanned: set[str],
 ) -> tuple[dict[int, list[str]], list[int]]:
-    """Return the ``tools`` with no result on the head of each request, and the requests not judged.
+    """Return the ``tools`` that each removal for a missing result rests on, and who was not judged.
 
     A closed pull request and a moved head are not read: ``plan`` removes them first. A request
     that ``plan`` removes as retargeted, fork or draft is read too, and ``plan`` ignores the answer.
@@ -1079,7 +1079,8 @@ def _screen(
 
     A missing result of a tool also removes nothing until this run has seen a result of that tool
     on a queued head. A token that could not read the results of a tool would otherwise empty the
-    queue. So one request alone in the queue is not judged without its result.
+    queue. So one request alone in the queue is not judged without its result. Only the tools
+    seen so are returned for a request, and the removal comment names those and no other.
     """
     found: dict[int, list[str]] = {}
     unjudged: list[int] = []

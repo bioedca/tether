@@ -92,8 +92,11 @@ name each request that the run did not judge.
 The plan checks this reason after `head-moved` and before it merges the head with the train. So the
 queue builds no candidate for that request, and it builds the requests behind without it. The
 removal takes the existing path: the take, the `failure` status and one comment. The comment names
-the head and each tool without a result. It says that the head needs a new push, because nothing
-else was seen to start an analysis.
+the head and each tool that the removal rests on. Those are the tools whose result is missing on
+the head and that the run saw on another queued head. The comment does not name a tool whose
+result no queued head shows, because the queue cannot tell such a missing result from one that it
+cannot read. The comment says that the head needs a new push, because nothing else was seen to
+start an analysis.
 
 The screen is an optimization and never a gate:
 
