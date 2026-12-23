@@ -289,7 +289,7 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
             modules: dict = {}
             for nodeid in self.collection:
                 modules.setdefault(nodeid.split("::")[0], len(modules))
-            count = min(int(asked), len(workers), len(modules))
+            count = min(int(asked), len(workers))
             for shift in range(count):
                 crew = {
                     worker
@@ -301,7 +301,13 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
                     for index in self.pending
                     if modules[self.collection[index].split("::")[0]] % count == shift
                 ]
-                self._shifts.append((crew, tests))
+                if tests:
+                    self._shifts.append((crew, tests))
+                    continue
+                # Fewer modules than shifts (#2122): this crew has no tests, so it ends now and
+                # the crews that have tests are no larger than those of a full session.
+                for worker in crew:
+                    worker.shutdown()
             del self.pending[:]
             self._begin_the_next_shift()
 
