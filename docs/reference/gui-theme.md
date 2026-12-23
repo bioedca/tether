@@ -128,10 +128,10 @@ version (ink) and a dark version (chalk), and the icons change with the theme.
 |---|---|
 | File → Open project | project |
 | Curation → Assign category | curate |
-| Hand-off → Hand to tMAVEN | hand-off |
-| Hand-off → Import return leg | import |
+| Process → Hand to tMAVEN | hand-off |
+| Process → Import return leg | import |
 | Import → Deep-LASI bundle | import |
-| Conditions → Conditions… | conditions |
+| Process → Conditions… | conditions |
 
 An icon is never the only sign of a function. Each menu item keeps its text.
 
@@ -141,7 +141,7 @@ its own section:
 | Section | Menus |
 |---|---|
 | Prepare | Import |
-| Curate and correct | Curation, Hand-off, Conditions, Corrections, Idealize |
+| Curate and correct | Curation, Process |
 | Analyze | none: the page is the plot builder |
 
 **Busy indicator.** When a task runs and does not give a percentage, the right end of the
@@ -165,7 +165,7 @@ move.
 **Progress row.** The progress row is a row of beam dots for a task that gives a
 percentage. The dots fill from left to right, and the percentage is beside the row.
 Assistive technology reads the row as a progress bar with its value. The whole-project fit,
-**Idealize → Idealize project…** (`Idealizing project`), gives a percentage: one step for
+**Process → Idealize project…** (`Idealizing project`), gives a percentage: one step for
 each state count it fits. It also shows **Cancel**
 ([#625](https://github.com/bioedca/tether/issues/625)).
 

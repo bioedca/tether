@@ -29,7 +29,7 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 * the plot list has three groups, no PRD code in an entry, a line on what each plot shows and
   the reason an entry's needs are not met; the code is in the Expert tooltip only (#1974).
 * a plot whose molecules lack a fit says so and offers **Idealize now…**, which opens the
-  dialog of **Idealize → Idealize project…**, and the plot is drawn when the fit ends (#1978).
+  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978).
 """
 
 from __future__ import annotations

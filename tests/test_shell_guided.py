@@ -173,7 +173,7 @@ def _strip_button(shell):
     ("make", "section", "control"),
     [
         (_new_project, "prepare", "click Extract…"),
-        (_stale_fit, "analyze", "Idealize → Idealize project… in Curate and correct"),
+        (_stale_fit, "analyze", "Process → Idealize project… in Curate and correct"),
         (_imported, "curate", " to accept, "),
     ],
     ids=["prepare", "analyze", "curate"],
@@ -233,8 +233,8 @@ def test_the_strip_names_the_keys_in_force(shell, tmp_path) -> None:
 @pytest.mark.parametrize(
     ("state", "control"),
     [
-        ("APPARENT_REVIEW", "Corrections → Review factors"),
-        ("GAMMA_REVIEW", "Corrections → Review factors"),
+        ("APPARENT_REVIEW", "Process → Review factors"),
+        ("GAMMA_REVIEW", "Process → Review factors"),
         ("CALIBRATION_APPROVED", "click Apply version on Corrected review"),
         ("CORRECTED_REVIEW", "click Finish review on Corrected review"),
         ("CALIBRATION_STALE", "click Calculate again on Corrected review"),

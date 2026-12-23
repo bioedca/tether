@@ -1230,6 +1230,94 @@ def test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it(
     assert texts[-2:] == [line, "Accepted mol-0"]
 
 
+# --- the menu entries of the curation keys (#1932) ---------------------------------
+
+
+def _choose(shell, name: str) -> None:
+    """Choose the menu entry with the object name ``name``, as a click on it does."""
+    (entry,) = [a for a, _command in shell._key_actions if a.objectName() == name]
+    assert entry.isEnabled()
+    entry.trigger()
+
+
+def _label(project, key) -> int:
+    return project.curation_label(key)
+
+
+def test_the_accept_entry_stores_an_accept(shell, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    _choose(shell, "accept")
+    assert [_label(project, key) for key in keys] == [1, 0, 0]
+
+
+def test_the_reject_entry_stores_a_reject_and_clear_decision_takes_it_back(shell, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    _choose(shell, "reject")
+    assert [_label(project, key) for key in keys] == [-1, 0, 0]
+    shell.molecule_list.setCurrentRow(0)
+    _choose(shell, "clear-decision")
+    assert [_label(project, key) for key in keys] == [0, 0, 0]
+
+
+def test_the_category_entries_store_and_clear_a_category(shell, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path)
+    for slot in range(1, 10):
+        _choose(shell, f"assign-category-{slot}")
+        assert _category(project, keys[0]) == CATEGORIES[slot - 1]
+    _choose(shell, "clear-category")
+    assert _category(project, keys[0]) == ""
+
+
+@pytest.mark.parametrize(
+    ("entry", "window"),
+    [
+        ("window-start-inc", (11, 50)),
+        ("window-start-dec", (9, 50)),
+        ("window-end-inc", (10, 51)),
+        ("window-end-dec", (10, 49)),
+        ("reset-window", (0, N_FRAMES)),
+    ],
+)
+def test_a_window_entry_stores_what_its_key_stores(shell, tmp_path, entry, window) -> None:
+    project, keys = _loaded(shell, tmp_path, windows=[(10, 50)] * 3)
+    _choose(shell, entry)
+    assert _window(project, keys[0]) == window
+    assert _window(project, keys[1]) == (10, 50)
+
+
+def test_the_photobleach_entry_stores_the_window_that_p_stores(shell, qtbot, tmp_path) -> None:
+    project, keys = _loaded(shell, tmp_path, windows=[(4, N_FRAMES)] * 3)
+    _choose(shell, "photobleach")
+    marked = _window(project, keys[0])
+    assert marked[0] == 4 and abs(marked[1] - BLEACH) <= 2
+    assert _window(project, keys[1]) == (4, N_FRAMES)
+    shell.undo()
+    assert _window(project, keys[0]) == (4, N_FRAMES)
+    shell.molecule_list.setCurrentRow(0)
+    _press(qtbot, shell, "Key_P")
+    assert _window(project, keys[0]) == marked
+
+
+def test_the_navigation_and_view_entries_do_what_their_keys_do(shell, qtbot, tmp_path) -> None:
+    project, _keys = _loaded(shell, tmp_path)
+    before = project.read_labels().tolist()
+    _choose(shell, "next")
+    assert shell.molecule_list.currentRow() == 1
+    _choose(shell, "previous")
+    assert shell.molecule_list.currentRow() == 0
+    _choose(shell, "next-undecided")
+    assert shell.molecule_list.currentRow() == 1
+    _choose(shell, "grid")
+    assert shell.status_message == "Grid hidden"
+    _press(qtbot, shell, "Key_G")
+    assert shell.status_message == "Grid shown"
+    _choose(shell, "jump")
+    from_menu = shell.status_message
+    _press(qtbot, shell, "Key_Return")
+    assert from_menu == shell.status_message and from_menu.startswith("Jump to movie spot")
+    assert project.read_labels().tolist() == before  # none of them writes
+
+
 # --- one undo step per edit, named as the list names the molecule (#1939) ---------
 
 

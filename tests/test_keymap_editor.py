@@ -215,7 +215,7 @@ def test_a_binding_changed_in_the_editor_acts_at_once_and_after_a_restart(
     path = tmp_path / "config" / "keymap.json"
     shell = launch(path)
     # The menu action itself, so a disconnected action fails.
-    _menu_action(shell, "&Curation", "&Edit keyboard shortcuts…").trigger()
+    _menu_action(shell, "&Help", "&Edit keyboard shortcuts…").trigger()
     editor = shell._keymap_editor
     assert editor is not None and editor.dialog.isVisible()
 
