@@ -582,6 +582,31 @@ def test_each_hint_shows_once_on_this_computer(hinted, qtbot) -> None:
     assert preferences.hints_shown(hinted.prefs) == {"analyze", "curate", "prepare"}
 
 
+def test_the_first_start_hint_names_no_hidden_dock_and_no_dead_key(hinted, qtbot) -> None:
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    from tether.gui import help_links
+
+    shell = hinted()
+    _shown(shell, qtbot)
+    assert shell.start_page_visible and shell.hint_card is not None
+    text = help_links.SECTION_HINTS["curate"].text
+    docks = shell.window.findChildren(QtWidgets.QDockWidget)
+    hidden = {dock.windowTitle() for dock in docks if dock.isHidden()}
+    assert "Browser" in hidden
+    assert not [title for title in hidden if title in text]
+    # With no trace the curation keys do nothing. The text is the same on each platform, so
+    # compare it with the portable name of each key, not with the one macOS shows.
+    portable = QtGui.QKeySequence.SequenceFormat.PortableText
+    keys = {QtGui.QKeySequence(k | m).toString(portable) for k, m in shell.keymap.bindings}
+    assert {"Space", "Backspace"} <= keys
+    assert not keys & set(re.findall(r"[\w+]+", text))
+    # Each menu it names shows on the menu bar.
+    menus = {a.text().replace("&", "") for a in shell.window.menuBar().actions() if a.isVisible()}
+    named = set(re.findall(r"the (\w+) menu", text))
+    assert named == {"File", "Curation", "Process"} and named <= menus
+
+
 def test_dont_show_again_hides_the_hint(hinted, qtbot) -> None:
     from pyqtgraph.Qt import QtWidgets
 
