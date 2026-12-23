@@ -446,6 +446,7 @@ def test_hiding_the_project_docks_does_not_change_the_stored_layout(
     first.show()
     _settle(qapp)
     assert first.load_project(project) is not None
+    _settle(qapp)
     first.window.addDockWidget(right, first.browser_dock)
     corrected_review(first).close()
     first.window.resizeDocks([first.browser_dock], [first.browser_dock.width() + 40], horizontal)
@@ -758,6 +759,13 @@ def _needed_width(shell, dock) -> int:
     from pyqtgraph.Qt import QtWidgets
 
     need = dock.sizeHint().width()
+    if dock is shell._overlap_dock_widget:
+        # Its image is no control: it is drawn whole at any width (#1954).
+        need = max(label.sizeHint().width() for label in dock.findChildren(QtWidgets.QLabel))
+    elif dock is shell._ranker_dock:
+        # Its text wraps, and it shows whole in a narrower dock (the test of the Curate
+        # layout below); its buttons do not, and Qt's minimum holds them (#1954).
+        need = dock.minimumSizeHint().width()
     titles = {dock.windowTitle()} | {
         d.windowTitle() for d in shell.window.tabifiedDockWidgets(dock)
     }
@@ -800,6 +808,209 @@ def test_no_dock_of_the_default_layout_is_narrower_than_its_controls(
         }
         for dock in _shown_docks(shell):
             assert dock.width() >= _needed_width(shell, dock), (section, dock.objectName(), seen)
+
+
+def _attach_wide_movie_dock(shell) -> None:
+    """Dock a stand-in for the movie viewer that asks for a wide window, as napari's does."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.sections import DockArea
+    from tether.gui.shell import CURATE_SECTION
+
+    class Viewer(QtWidgets.QMainWindow):
+        def sizeHint(self):  # noqa: N802 - the Qt name
+            return QtCore.QSize(1100, 800)
+
+    viewer = Viewer()
+    viewer.setCentralWidget(QtWidgets.QWidget())
+    shell._movie_dock_widget = shell._attach_section_dock(
+        CURATE_SECTION, "Movie", viewer, DockArea.RIGHT
+    )
+
+
+def _assert_traces_get_the_most_room(shell) -> None:
+    page = shell.trace_dock.widget
+    widths = {d.objectName(): d.width() for d in _shown_docks(shell)}
+    assert {"curate-browser", "curate-movie", "curate-overlap", "curate-ranker"} <= set(widths)
+    seen = (shell.window.width(), page.width(), widths)
+    assert page.isVisible() and 2 * page.width() >= shell.window.width(), seen
+    assert page.width() > max(widths.values()), seen
+
+
+def _assert_ranker_text_is_not_cut(panel) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    labels = [
+        label
+        for label in panel.widget.findChildren(QtWidgets.QLabel)
+        if label.isVisible() and label.text()
+    ]
+    assert labels
+    for label in labels:
+        assert label.height() >= label.heightForWidth(label.width()), label.text()
+
+
+def _assert_the_list_row_and_the_ranker_text_show_whole(shell) -> None:
+    table = shell.molecule_list
+    assert table.viewport().width() >= table.horizontalHeader().length()
+    _assert_ranker_text_is_not_cut(shell._ranker_panel)
+    assert shell._ranker_panel.widget.verticalScrollBar().maximum() == 0
+
+
+@pytest.mark.parametrize("shown_first", [False, True], ids=["project-first", "window-first"])
+@pytest.mark.parametrize(("width", "height"), [(1920, 1080), (1366, 768)])
+def test_the_default_curate_layout_gives_the_traces_half_of_the_window(
+    launch, tmp_path, qapp, monkeypatch, width, height, shown_first
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import CURATE_SECTION, TetherShell
+
+    monkeypatch.setattr(TetherShell, "_available_size", lambda _self: QtCore.QSize(width, height))
+    shell = launch()
+    shell.set_section(CURATE_SECTION)
+    if shown_first:
+        shell.show()
+        _settle(qapp)
+    shell.load_project(_store(tmp_path))
+    _attach_wide_movie_dock(shell)
+    shell.show()
+    _settle(qapp)
+    assert shell.window.width() <= width
+    _assert_traces_get_the_most_room(shell)
+    if width == 1920:
+        # Only this screen has the room for both beside half a window of traces.
+        _assert_the_list_row_and_the_ranker_text_show_whole(shell)
+    first = _layout_by_section(shell, qapp)[CURATE_SECTION]
+
+    # On the whole screen, then after View -> Reset layout from an arrangement of the user's.
+    shell.set_section(CURATE_SECTION)
+    shell.window.resize(width, height)
+    _settle(qapp)
+    _assert_traces_get_the_most_room(shell)
+    _move_browser_right_and_maximize(shell, qapp)
+    shell.reset_layout_action.trigger()
+    _settle(qapp)
+    _assert_traces_get_the_most_room(shell)
+    assert _layout_by_section(shell, qapp)[CURATE_SECTION] == first
+
+
+def test_a_windows_path_in_the_ranker_does_not_widen_its_dock(qapp) -> None:
+    """The Ranker names the model file. Qt breaks no line at a backslash, so on Windows the
+    path held the dock wider than half a window leaves beside the molecule list (#1954)."""
+    from tether.gui.ranker_panel import RankerPanel
+
+    panel = RankerPanel()
+    least = panel.widget.minimumSizeHint().width()
+    text = "The model is in C:\\Users\\someone\\AppData\\Local\\smFRET\\projects\\2026\\models."
+    for write in (panel.set_model, panel.set_condition_model, panel.set_offer):
+        write(text)
+        assert panel.widget.minimumSizeHint().width() == least
+    assert (panel.model_text, panel.condition_model_text, panel.offer_text) == (text,) * 3
+
+
+def test_the_ranker_scrolls_when_its_text_needs_more_height(qtbot, qapp) -> None:
+    """A retrain writes more lines than a narrow dock has the height for: they scroll and are
+    not cut, the last one included, and nothing scrolls sideways (#1954)."""
+    from tether.gui.ranker_panel import RankerPanel
+
+    panel = RankerPanel()
+    qtbot.addWidget(panel.widget)
+    panel.widget.resize(panel.widget.minimumSizeHint())
+    panel.widget.show()
+    _settle(qapp)
+    path = "C:\\Users\\someone\\smFRET\\projects\\a condition of the summer\\models\\ranker.json"
+    panel.set_condition_model(f"Model loaded from {path}.\nLast trained on 12 human labels.")
+    panel.set_offer(f"Model retrained and saved to {path}. The next movies are sorted by it.")
+    _settle(qapp)
+    _assert_ranker_text_is_not_cut(panel)
+    area = panel.widget
+    assert area.verticalScrollBar().maximum() > 0
+    assert area.widget().width() <= area.viewport().width()
+
+
+def test_a_text_written_just_before_the_docks_are_fitted_counts(
+    launch, tmp_path, qapp, desktop_screen
+) -> None:
+    """The fit reads the sizes of the text a dock shows now, not of the text before it: on
+    macOS the first start and Reset layout gave the Ranker two widths (#1954)."""
+    shell = launch()
+    shell.load_project(_store(tmp_path))
+    _attach_wide_movie_dock(shell)
+    shell.show()
+    _settle(qapp)
+
+    def fitted() -> tuple[int, int]:
+        return shell._ranker_dock.width(), shell._ranker_dock.height()
+
+    shell._ranker_panel.set_model("A longer line about the model of the ranker. " * 12)
+    shell._fit_section_docks("curate")
+    qapp.processEvents()
+    at_once = fitted()
+    _settle(qapp)
+    shell._fit_section_docks("curate")
+    _settle(qapp)
+    assert at_once == fitted()
+
+
+def test_a_project_opened_in_a_window_not_shown_leaves_no_fit_waiting(
+    launch, tmp_path, qapp, monkeypatch
+) -> None:
+    """The docks are fitted when the window shows. A fit queued before that does nothing, but it
+    is one more timer in the first event loop, which a waiting background task shares (#1954)."""
+    from tether.gui.shell import CURATE_SECTION, TetherShell
+
+    fits = []
+    fit = TetherShell._fit_shown_section
+    monkeypatch.setattr(
+        TetherShell, "_fit_shown_section", lambda shell: (fits.append(shell), fit(shell))
+    )
+    shell = launch()
+    shell.set_section(CURATE_SECTION)
+    shell.load_project(_store(tmp_path))
+    _settle(qapp)
+    assert fits == []
+
+    shell.show()
+    _settle(qapp)
+    assert fits == [shell]
+
+
+def test_a_layout_stored_before_the_traces_got_half_is_restored_as_it_was(
+    launch, tmp_path, qapp, desktop_screen, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.shell import CURATE_SECTION
+
+    project = _store(tmp_path)
+    first = launch()
+    first.load_project(project)
+    first.show()
+    _settle(qapp)
+    # The arrangement of the default layout before #1954: a narrow list, a wide right side.
+    first.window.resizeDocks(
+        [first.browser_dock, first._overlap_dock_widget],
+        [300, 640],
+        QtCore.Qt.Orientation.Horizontal,
+    )
+    _settle(qapp)
+    wanted = _layout_by_section(first, qapp)[CURATE_SECTION]
+    assert wanted["curate-overlap"][2] > 600
+    size = first.window.size()
+    first.close()
+
+    # Qt shrinks a restored window to the screen, and that of the tests is 800 px wide.
+    def _restore_size(window, _geometry) -> bool:
+        window.resize(size)
+        return True
+
+    monkeypatch.setattr(QtWidgets.QMainWindow, "restoreGeometry", _restore_size)
+    second = launch()
+    second.load_project(project)
+    second.show()
+    _settle(qapp)
+    assert _layout_by_section(second, qapp)[CURATE_SECTION] == wanted
 
 
 # --- curator name -----------------------------------------------------------------------------
