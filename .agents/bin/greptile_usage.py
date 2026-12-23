@@ -55,6 +55,16 @@ under-counting, because the expensive mistake is believing there is budget left 
 
 Reconcile against Settings -> Usage before treating the number as authoritative.
 
+**From `TIERED_SINCE` on a review is billed by its tier** (ADR-0175). The seat is on Greptile's
+Core plan: a `lite` review, the default, is unlimited and costs nothing, and only a review asked at
+`base` (1 credit), `plus` (3) or `apex` (10) draws on credits, less the sign-in discount
+(`DISCOUNT_PERCENT`). A paid tier is asked in the comment that starts the review, so the count of
+the budget from then on is the count of those comments. ``--tier PR`` prints the tier a pull
+request's gate review is asked at: the one its changed files call for (`review_tier`), stepped down
+to what the maintainer's budget still covers, and `lite` when no budget is set. It never prints
+`apex`, which only the maintainer asks. The count of a cycle (no budget set, or ``--cycle``) still
+reads every review as one credit, as the plan before it billed them.
+
 Stdlib only, and shells out to ``gh`` for auth - the same soft dependency ``claim.py`` already has.
 """
 
@@ -215,6 +225,80 @@ TREX_ASK = re.compile(r"@greptileai\s+trex\b", re.IGNORECASE)
 
 #: What a TREX run costs on top of its review (Greptile, docs/account/billing-seats).
 TREX_CREDITS = 3
+
+#: What a review costs at each paid tier, in credits (Greptile, docs/code-review/review-tiers and
+#: /pricing, read 2026-12-22). `lite` is not here: on the Core plan it is unlimited and free.
+TIER_CREDITS = {"base": 1, "plus": 3, "apex": 10}
+
+#: The tiers `--tier` may print, lowest first. Never `apex`: only the maintainer asks it (ADR-0175).
+ROUTED_TIERS = ("lite", "base", "plus")
+
+#: Greptile takes this much off a review's credits on a seat signed in with ChatGPT (/pricing, read
+#: 2026-12-22: "80% off eligible credit costs"; the maintainer, 2026-12-22, said to count it). Set
+#: it to 0 if the seat is not signed in that way: the count then reads five times too LOW otherwise.
+#: A TREX run is counted without it, as the page does not say a run is eligible.
+DISCOUNT_PERCENT = 80
+
+#: From this instant a review is billed by the tier it was asked at, and one asked at no tier is a
+#: free `lite` review (ADR-0175). A review before it reads as one credit, as it was counted then:
+#: where the seat was on Core earlier, that reads high, the safe direction.
+TIERED_SINCE = "2026-12-23T00:00:00Z"
+
+#: This share of the maintainer's budget is kept for `plus`: a `base` review is asked only while
+#: more than it would be left afterwards, so the pull requests least able to take a wrong merge
+#: (`PLUS_PATHS`) are not starved by the many that take `base` (ADR-0175).
+PLUS_RESERVE_PERCENT = 20
+
+#: A comment that starts a Greptile review: its handle, then the rest of that line.
+REVIEW_ASK = re.compile(r"@greptile(?:ai)?\b([^\r\n]*)", re.IGNORECASE)
+
+#: A paid tier named in that line. Greptile documents "review this at plus", "plus review" and
+#: "tier: plus" (docs/code-review/review-tiers); any whole word is read, which can only over-count.
+TIER_WORD = re.compile(r"\b(apex|plus|base)\b", re.IGNORECASE)
+
+#: `plus`, whatever the size of the change: the frozen oracles, tolerances and schema manifest, the
+#: module that declares the HDF5 skeleton, and the single-writer lock. A wrong merge here is what
+#: this repository is least able to recover from (`.greptile/config.json`'s instructions).
+PLUS_PATHS = (
+    "schema/",
+    "src/tether/io/schema.py",
+    "src/tether/project/lock.py",
+    "src/tether/project/lock_takeovers.py",
+    "src/tether/project/_guarded_publish.py",
+)
+
+#: The packages that compute a scientific number. Any change takes `base`; one of
+#: `PLUS_SCIENCE_LINES` changed lines or more in them takes `plus`.
+SCIENCE_PATHS = (
+    "src/tether/analysis/",
+    "src/tether/fret/",
+    "src/tether/idealize/",
+    "src/tether/imaging/",
+    "src/tether/ml/",
+)
+PLUS_SCIENCE_LINES = 150
+
+#: The project store and the file readers: `base` from `BASE_STORE_LINES` changed lines in them.
+STORE_PATHS = ("src/tether/project/", "src/tether/io/")
+BASE_STORE_LINES = 80
+
+#: `base`, whatever the size: the agent layer and its skill, the review configuration, the three
+#: dependency stacks, and the workflows that release and merge. `AGENTS.md` at any depth and
+#: `CLAUDE.md` are read by name in `review_tier`.
+BASE_PATHS = (
+    ".agents/",
+    ".claude/",
+    ".greptile/",
+    "conda-lock.yml",
+    "environment.yml",
+    "pyproject.toml",
+    "sidecar/",
+    "deep/",
+    ".github/workflows/release.yml",
+    ".github/workflows/merge-queue.yml",
+    "scripts/merge_queue.py",
+    "scripts/dump_schema.py",
+)
 
 #: The maintainer's budget (#1800): credits, then the start. Environment variables first, then the
 #: repository variables, then the copy `review_dashboard.py` writes into the dashboard issue.
@@ -393,6 +477,84 @@ def pull_request_kind(paths: list[str]) -> str:
     return "code"
 
 
+#: One changed file of a pull request: its name, with the earlier name of a renamed file, and its
+#: added and deleted lines together.
+Changed = tuple[tuple[str, ...], int]
+
+
+def review_tier(changed: list[Changed]) -> tuple[str, str]:
+    """The tier a pull request's changed files call for, and the reason (ADR-0175).
+
+    A docs/test-only pull request (`pull_request_kind`) is `lite` whatever its paths: it takes no
+    metered provider (ADR-0142), so a Markdown file in a directory named below asks for nothing
+    paid (Greptile P1 on #2120). For any other, the first test that holds decides, most scrutiny
+    first: a file in `PLUS_PATHS`; `PLUS_SCIENCE_LINES` changed lines or more in `SCIENCE_PATHS`;
+    any file there; `AGENTS.md` at any depth or `CLAUDE.md`; a file in `BASE_PATHS`;
+    `BASE_STORE_LINES` changed lines or more in `STORE_PATHS`. Everything else is `lite`. A
+    renamed file is read by both names and its lines are counted once.
+    """
+
+    def named(prefixes: tuple[str, ...]) -> str | None:
+        return next((n for names, _ in changed for n in names if n.startswith(prefixes)), None)
+
+    def lines(prefixes: tuple[str, ...]) -> int:
+        return sum(n for names, n in changed if any(name.startswith(prefixes) for name in names))
+
+    paths = [name for names, _ in changed for name in names]
+    if paths and pull_request_kind(paths) == "docs/test-only":
+        return "lite", "docs/test-only: a Codex review is its gate"
+    if frozen := named(PLUS_PATHS):
+        return "plus", f"{frozen} is a frozen reference, the HDF5 skeleton or the writer lock"
+    science = lines(SCIENCE_PATHS)
+    if science >= PLUS_SCIENCE_LINES:
+        return "plus", f"{science} changed lines in the scientific packages"
+    if computed := named(SCIENCE_PATHS):
+        return "base", f"{computed} computes a scientific number"
+    for path in paths:
+        if path == "CLAUDE.md" or path.rsplit("/", 1)[-1] == "AGENTS.md":
+            return "base", f"{path} is the agent contract"
+    if operated := named(BASE_PATHS):
+        return "base", f"{operated} is agent, dependency, release or merge machinery"
+    store = lines(STORE_PATHS)
+    if store >= BASE_STORE_LINES:
+        return "base", f"{store} changed lines in the project store and the file readers"
+    return "lite", "no file that calls for a paid tier"
+
+
+def tier_price(tier: str) -> int:
+    """What one review at a paid ``tier`` draws on the budget, in hundredths of a credit."""
+    return TIER_CREDITS[tier] * (100 - DISCOUNT_PERCENT)
+
+
+def affordable_tier(wanted: str, left: int, budget: int) -> str:
+    """``wanted``, stepped down to what ``left`` of ``budget`` covers (hundredths of a credit).
+
+    `plus` falls to `base` and then to `lite`. `base` is asked only while more than
+    `PLUS_RESERVE_PERCENT` of the budget would be left after it; a pull request that called for
+    `plus` and cannot have it takes `base` out of that reserve, which is what the reserve is for.
+    """
+    if wanted == "plus":
+        if left >= tier_price("plus"):
+            return "plus"
+        return "base" if left >= tier_price("base") else "lite"
+    reserve = budget * PLUS_RESERVE_PERCENT // 100
+    if wanted == "base" and left - tier_price("base") >= reserve:
+        return "base"
+    return "lite"
+
+
+def asked_tier(body: str) -> str | None:
+    """The paid tier a comment asks Greptile for, the highest it names, or ``None`` for none."""
+    named = [word.lower() for rest in REVIEW_ASK.findall(body) for word in TIER_WORD.findall(rest)]
+    return max(named, key=TIER_CREDITS.__getitem__) if named else None
+
+
+def _show(hundredths: int) -> str:
+    """Credits as text: a whole number where it is one, else two decimals."""
+    whole, part = divmod(hundredths, 100)
+    return str(whole) if not part else f"{whole}.{part:02d}"
+
+
 def _current_cycle(now: datetime) -> str:
     """The ``YYYY-MM`` the cycle running at ``now`` started in."""
     if now.day >= CYCLE_DAY:
@@ -508,7 +670,9 @@ def _credits(
     With ``budget``, ``[start, end)`` is the maintainer's budget, and a summary comment created
     before ``start`` reads its counter less the review objects submitted before ``start``, and at
     least one: a clean review leaves no object, before or after, so it reads high, the safe way
-    (Codex P1 on #1802: reading one there under-counted).
+    (Codex P1 on #1802: reading one there under-counted). A summary comment written before ``end``
+    and edited at or after it reads the same way: its counter then holds the reviews after ``end``
+    too, which reads high by that many (ADR-0175).
 
     Raises :class:`Unreadable` if anything cannot be read. Never returns zero to mean "could not
     tell".
@@ -533,13 +697,20 @@ def _credits(
         for comment in comments:
             body = comment.get("body") or ""
             when = comment.get("updated_at") or ""
-            if _by_bot(comment) and SUMMARY.search(body) and start <= when < end:
+            created = comment.get("created_at") or ""
+            if not (_by_bot(comment) and SUMMARY.search(body)):
+                continue
+            # Written before the count's end and edited at or after it, by a later review. Its
+            # counter is the only trace of the clean reviews before the end, so it is read whole
+            # (Codex P1 on #2120: read as one, a free review after `TIERED_SINCE` erased them).
+            edited_later = budget and created < end <= when
+            if start <= when < end or edited_later:
                 counter = REVIEWS_SO_FAR.search(body)
                 reading = int(counter.group(1)) if counter else 1
-                if budget and (comment.get("created_at") or "") < start:
+                if budget and created < start:
                     reading = max(1, reading - before)
                 summary = max(summary, reading)
-                summary_at = max(summary_at, when)
+                summary_at = max(summary_at, max(created, start) if edited_later else when)
         asked_trex = sum(
             1
             for comment in comments
@@ -555,24 +726,142 @@ def _credits(
     return credits, prs_seen, detail
 
 
+def _paid_asks(comments: list[dict], start: str, end: str) -> list[str]:
+    """The paid tiers asked of Greptile in ``comments`` created in ``[start, end)``."""
+    return [
+        tier
+        for comment in comments
+        if not _by_bot(comment) and start <= (comment.get("created_at") or "") < end
+        for tier in [asked_tier(comment.get("body") or "")]
+        if tier
+    ]
+
+
+def _paid(repo: str, start: str, end: str) -> tuple[int, list[tuple[int, int, str]]]:
+    """Hundredths of a credit asked for in ``[start, end)``, and the detail per pull request.
+
+    Each comment that asks Greptile for a paid tier is counted at that tier's price, whether or not
+    its review completed, and each TREX run asked on demand at ``TREX_CREDITS`` without the
+    discount: both read high, the safe way. A review asked at no tier is `lite` and free.
+    """
+    total = 0
+    detail: list[tuple[int, int, str]] = []
+    for pull in _pull_requests(repo, start):
+        if (pull.get("author") or {}).get("login") != SEAT or pull["updatedAt"] < start:
+            continue
+        number = pull["number"]
+        comments = _listed(repo, f"repos/{repo}/issues/{number}/comments", f"#{number} comments")
+        asked_trex = sum(
+            1
+            for comment in comments
+            if TREX_ASK.search(comment.get("body") or "")
+            and start <= (comment.get("created_at") or "") < end
+        )
+        spent = sum(tier_price(tier) for tier in _paid_asks(comments, start, end))
+        spent += 100 * TREX_CREDITS * asked_trex
+        if spent:
+            total += spent
+            asked = [c.get("created_at") or "" for c in comments if asked_tier(c.get("body") or "")]
+            detail.append((number, spent, max(asked, default=pull["updatedAt"])[:10]))
+    return total, detail
+
+
+def _budget_used(budget: Budget) -> tuple[int, int, list[tuple[int, int, str]]]:
+    """Hundredths of a credit used on Tether since the budget's start, PRs and detail (ADR-0175).
+
+    Up to `TIERED_SINCE` every review is one credit, as `_credits` counts; from it on only the paid
+    tiers asked for are, as `_paid` counts. Raises :class:`Unreadable` like both.
+    """
+    used, rows = 0, []
+    if budget.since < TIERED_SINCE:
+        credits, _, before = _credits(TETHER, budget.since, TIERED_SINCE, budget=True)
+        used, rows = 100 * credits, [(number, 100 * count, when) for number, count, when in before]
+    paid, after = _paid(TETHER, max(budget.since, TIERED_SINCE), END_OF_TIME)
+    rows += after
+    return used + paid, len({number for number, _, _ in rows}), rows
+
+
+#: The comment that asks Greptile for a review at each tier `--tier` prints.
+ASK = {
+    "lite": "@greptileai review  (on a draft: @greptileai review this draft)",
+    "base": "@greptileai review this at base",
+    "plus": "@greptileai review this at plus",
+}
+
+
+def report_tier(number: int) -> int:
+    """Print the tier pull request ``number``'s gate review is asked at; the exit code of `main`.
+
+    The first line is the tier alone. `lite` is free; a paid tier is printed only where the changed
+    files call for it, this pull request has asked for none yet (one paid review, ADR-0069) and the
+    maintainer's budget covers it. Anything unread is UNKNOWN (exit 2), never `lite` by default.
+    """
+    try:
+        files = _listed(TETHER, f"repos/{TETHER}/pulls/{number}/files", f"#{number} files")
+        wanted, why = review_tier(
+            [
+                (
+                    tuple(
+                        name
+                        for name in (entry.get("filename"), entry.get("previous_filename"))
+                        if isinstance(name, str)
+                    ),
+                    int(entry.get("changes") or 0),
+                )
+                for entry in files
+            ]
+        )
+        tier, note = wanted, ""
+        if wanted != "lite":
+            path = f"repos/{TETHER}/issues/{number}/comments"
+            if _paid_asks(_listed(TETHER, path, f"#{number} comments"), "", END_OF_TIME):
+                tier, note = "lite", "this pull request has asked for its one paid review"
+            elif (budget := read_budget(os.environ)) is None:
+                tier, note = "lite", f"no budget is set ({BUDGET_VARS[0]}): no paid tier is asked"
+            else:
+                used, _, _ = _budget_used(budget)
+                left = max(100 * budget.credits - used, 0)
+                tier = affordable_tier(wanted, left, 100 * budget.credits)
+                note = (
+                    f"budget: {_show(left)} of {budget.credits} credit(s) left since "
+                    f"{budget.since}; {wanted} costs {_show(tier_price(wanted))}"
+                )
+    except (Unreadable, ValueError) as exc:
+        print(f"error: cannot decide the tier - {exc}", file=sys.stderr)
+        print("It is UNKNOWN, not lite. Re-run before asking for a review.", file=sys.stderr)
+        return EXIT_UNKNOWN
+    print(tier)
+    print(f"  the changed files call for {wanted}: {why}")
+    if note:
+        print(f"  {note}")
+    print(f"  ask: {ASK[tier]}")
+    return 0
+
+
 def report_budget(budget: Budget, fail_over_share: bool) -> int:
     """Tether's credits since the budget's start, against it; the exit code `main` returns."""
     try:
-        used, seen, rows = _credits(TETHER, budget.since, END_OF_TIME, budget=True)
+        used, seen, rows = _budget_used(budget)
     except Unreadable as exc:
         print(f"error: cannot count the budget - {exc}", file=sys.stderr)
         print("What is left of it is UNKNOWN. Re-run before spending a credit.", file=sys.stderr)
         return EXIT_UNKNOWN
     print(f"Greptile credits — {TETHER}, under the maintainer's budget")
     print(f"  budget: {budget.credits} credit(s) since {budget.since}, read from {budget.source}")
-    print(f"  used {used} over {seen} PR(s) since then; {max(budget.credits - used, 0)} left")
+    left = max(100 * budget.credits - used, 0)
+    print(f"  used {_show(used)} over {seen} PR(s) since then; {_show(left)} left")
     print("  the budget decides --fail-over-share; the cycle's share and grant do not")
+    print(
+        f"  from {TIERED_SINCE} only the paid tiers asked for are counted (base "
+        f"{_show(tier_price('base'))}, plus {_show(tier_price('plus'))}, apex "
+        f"{_show(tier_price('apex'))}); a lite review is free"
+    )
     if rows:
         print("\n  spent on:")
         for number, count, when in sorted(rows, key=lambda row: row[2], reverse=True):
-            plural = "s" if count != 1 else ""
-            print(f"    {when}  {TETHER}#{number}  {count} credit{plural}")
-    if fail_over_share and used >= budget.credits:
+            plural = "s" if count != 100 else ""
+            print(f"    {when}  {TETHER}#{number}  {_show(count)} credit{plural}")
+    if fail_over_share and used >= 100 * budget.credits:
         print(f"\nerror: Tether has used its budget of {budget.credits}", file=sys.stderr)
         return EXIT_OVER_BUDGET
     return 0
@@ -612,7 +901,18 @@ def main() -> int:
         metavar="PR",
         help="print whether pull request PR is 'code' (Greptile) or 'docs/test-only' (Codex alone)",
     )
+    parser.add_argument(
+        "--tier",
+        type=int,
+        metavar="PR",
+        help=(
+            "print the tier pull request PR's Greptile gate review is asked at - lite, base or "
+            "plus, never apex - with the reason and the comment that asks for it (ADR-0175)"
+        ),
+    )
     args = parser.parse_args()
+    if args.tier is not None:
+        return report_tier(args.tier)
     if args.kind is not None:
         try:
             files = _listed(

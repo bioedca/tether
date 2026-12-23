@@ -465,10 +465,10 @@ Before you ask for a review or merge, confirm each item:
   - Record a result from every provider that the lane reached. The result is **either** a
     substantive review **or** the quoted "nothing to review" of that provider for the head it
     read. A Codex 👍 counts as such a result.
-  - **A code PR needs one metered review with no actionable comments.** That review is Greptile,
-    or CodeRabbit when Greptile has no credit (ADR-0142). Its one-review cap can be spent with
-    every finding disposed of. Then the Codex review of the final head that closed the gate in its
-    place is required instead.
+  - **A code PR needs one gate review with no actionable comments.** That review is Greptile, at
+    the tier `greptile_usage.py --tier <PR>` prints (ADR-0175), or CodeRabbit when Greptile
+    refuses even a `lite` review (ADR-0142). A gate review can leave findings, each disposed of.
+    Then the Codex review of the final head that closed the gate in its place is required instead.
   - **A docs-only or test-only PR needs no metered review.** A clean posted Codex review of the
     final head is its gate.
   - That is a verdict that a completed review reached, not the absence of a review. Record the
@@ -499,8 +499,10 @@ Before you ask for a review or merge, confirm each item:
   - Record the Greptile review of a code PR as this item asks for CodeRabbit's review. The
     `Last reviewed commit` of its summary comment is the head that it read. After its findings,
     record the Codex close.
-  - With no Greptile credit, record the budget reading. Then record the CodeRabbit review. Nothing
-    stands in for a CodeRabbit that refused: a refusal is a wait.
+  - Record what `--tier` printed, with the tier asked. Where it stepped the tier down for the
+    budget, that line is the record. Where Greptile refused a `lite` review too, record the
+    refusal and then the CodeRabbit review. Nothing stands in for a CodeRabbit that refused: a
+    refusal is a wait.
   - Fix the blocking findings. Defer the non-blocking findings to a follow-up issue, as
     `AGENTS.md` says.
 - [ ] A resolved design decision that changed is updated in the PRD, an ADR or both, in the
@@ -546,13 +548,16 @@ governs.
 5. Find the kind of the PR with `python .agents/bin/greptile_usage.py --kind <PR>` (ADR-0142).
    A docs-only or test-only PR stops the review here. Its gate is the clean Codex review of the
    final head. Go to step 8.
-6. A code PR is marked ready for review. It asks one standard Greptile review with an
-   `@greptileai review` comment, while
-   `python .agents/bin/greptile_usage.py --fail-over-share` exits 0. A clean Greptile review is the
-   gate. A Greptile review with findings needs more. Treat the findings as step 7 says. Then ask
-   Codex for a closing review of the final head. With no Greptile credit, the PR asks CodeRabbit
-   instead. It asks once, in its turn in the queue, with an `@coderabbitai full review` comment.
-   The incremental command reviews nothing here. A refusal is not that one review.
+6. A code PR is marked ready for review. Run `python .agents/bin/greptile_usage.py --tier <PR>`
+   (ADR-0175). It prints the tier of the gate review, `lite`, `base` or `plus`, and the comment
+   that asks Greptile for it. Post that comment. A `lite` review is free: a PR may ask one
+   earlier, on a draft too, and more than once. `base` and `plus` draw on the maintainer's
+   budget, and a PR asks a paid tier once. Only the maintainer asks an `apex` review or a TREX
+   run. A clean Greptile review is the gate. A Greptile review with findings needs more. Treat the
+   findings as step 7 says. Then ask Codex for a closing review of the final head. If Greptile
+   refuses even a `lite` review, the PR asks CodeRabbit instead. It asks once, in its turn in the
+   queue, with an `@coderabbitai full review` comment. The incremental command reviews nothing
+   here. A refusal is not that one review.
 7. Fix each serious finding. Defer or answer the others as `AGENTS.md` says.
 8. Resolve each review thread. An unresolved thread blocks the merge, even with green checks.
 
