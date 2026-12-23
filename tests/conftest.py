@@ -29,7 +29,8 @@ The harness itself is ``tests/_gui_harness.py``.
 While a test runs, the garbage collector does not read the heap that earlier tests left, and
 a pass over the whole heap runs only between tests. A modal window that a test leaves open is
 hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below). Where the job asks,
-the pytest-xdist workers of a session work in shifts (``pytest_xdist_make_scheduler`` below).
+the pytest-xdist workers of a session work in shifts (``pytest_xdist_make_scheduler`` below),
+and each numeric library has one thread in a worker (``pytest_xdist_setupnodes`` below).
 
 Every pytest run loads this file, the isolated sidecar and deep environments included, so it
 imports only the standard library and pytest, and it loads the runner module only when a
@@ -259,6 +260,44 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     gc.unfreeze()
     if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
         _read_the_whole_heap()
+
+
+#: The variables that give each numeric library its number of threads: OpenMP (the fits of
+#: scikit-learn use it), OpenBLAS, MKL and Numba. The ``sidecar / parity`` step and
+#: ``scripts/run_mutation.py`` set the same four to one (#1909).
+THREAD_COUNT_ENVS = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMBA_NUM_THREADS",
+)
+
+
+@pytest.hookimpl(optionalhook=True)  # a hook of pytest-xdist, where it is installed
+def pytest_xdist_setupnodes(config: pytest.Config, specs: object) -> None:
+    """Give each numeric library one thread in the pytest-xdist workers of a session.
+
+    A numeric library starts one thread for each core of the machine, which suits one
+    process. The Windows leg runs three workers at a time on the four cores of its runner.
+    The threads of one worker then wait for cores that the other workers use, and a small
+    computation takes many times longer. The fit of the ranker's model on twelve rows,
+    measured on four cores under Linux:
+
+    * one thread: 20 ms, whatever else ran;
+    * four threads, idle cores: 63 ms;
+    * four threads beside two to four busy processes: 1 s to 4 s in the median, up to 9 s.
+
+    A test waits 20 s for such a fit (``_retrain`` in ``tests/test_gui_ranker_model.py``).
+
+    pytest-xdist calls this hook in the controller before it starts a worker. A worker
+    inherits the environment of the controller, so each library finds its variable when it
+    loads. To set the variable in the worker is too late for some: plugins load NumPy, and
+    with it the BLAS library, before this file loads there. The processes that a test starts
+    inherit the variables too. A value that is already set stays. A session without workers
+    sets nothing, because its one process has the cores to itself.
+    """
+    for name in THREAD_COUNT_ENVS:
+        os.environ.setdefault(name, "1")
 
 
 #: Set to ``3`` by the Windows leg of the ``test`` job (#2118, ADR-0170): the pytest-xdist

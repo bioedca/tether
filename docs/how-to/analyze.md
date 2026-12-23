@@ -50,6 +50,8 @@ The **Analyze** section draws each population plot of Tether. It has three parts
   **Undecided**, **Rejected**), each category and each tag. A value is not offered when a
   molecule in it shares its key with a molecule outside it. **Remove** takes out the selected
   series. Each series has its own color on the figure.
+- **Plot settings** — the bins, the limits of the axes and the other settings of the plot. See
+  [Change how a plot looks](#change-how-a-plot-looks-and-read-its-values).
 - The figure. It is the same figure that an export writes. Its background and text take the
   colors of the window theme. An exported file always has black text on white.
   Under the figure, the population line says what each series holds and how many of its
@@ -132,6 +134,54 @@ heatmap.
 Some figure titles end in a code, such as `(B2)`. It is the plot's number in Tether's
 requirements. To see the code in the list, choose **Expert** in **Edit → Preferences…**, then
 point to the plot.
+
+### Change how a plot looks, and read its values
+
+Point to the figure to read a value. The line under the figure gives what is under the pointer:
+
+- On a FRET-efficiency histogram: the limits of the bin, and each series' value in it.
+- On a heatmap: the time or the frame, the E bin and the count.
+- On the transition-density plot: the bins of the initial and the final E, and the number of
+  transitions.
+- On any other plot: the position on the two axes.
+
+The settings are under **Layers**. Each change draws the plot again:
+
+- **Bins** sets how many bins the plot has.
+- **Frames shown** sets how many frames the time-vs-signal heatmap counts. **Automatic** ends it
+  at the last frame that half of the molecules reach. **Full length** counts every frame.
+- **X axis** and **Y axis** set the lowest and the highest value the plot shows.
+- **Reset plot settings** gives each setting its default again.
+
+At the Expert detail level there are three more. **Bin width** sets the bins by their width.
+**Draw a density** changes between a probability density and counts. **Smoothing (bins)** smooths
+the transition-density plot. A setting you changed also shows at the Simple level.
+
+The transition-density plot is smoothed when you open it, because a few hundred transitions fill
+only a few pixels. The plot says so, for example `Smoothed for display (σ = 2 bins)`. This is a
+display choice. The line under the figure still gives the number of transitions. Set
+**Smoothing (bins)** to **Off** to see the counts as they are.
+
+When you open the heatmap, it leaves out the later frames, which fewer than half of the molecules
+reach. The plot says where it stops and how many traces continue, for example
+`Cut at 10 s: 10 of 30 traces go on, the longest to 16 s`. So the end of the plot is not the end
+of the signal. Select **Full length** to see every frame. All the series of one heatmap have the
+same time range, so you can compare conditions.
+
+N counts each molecule that has a signal, and only those molecules set where the heatmap stops.
+
+To change how a series looks, select it in **Layers**:
+
+1. Type its name in the box under the list. The legend shows the name.
+2. Choose **Color → Choose color…**. **Automatic color** gives its first color back.
+
+A heatmap, a cloud and the per-condition histograms have colors of their own. They do not use
+the color of the series.
+
+The name, the color, the limits and the smoothing never change the numbers behind the plot. The
+other settings do. A different number of bins counts the same values again. The frames of a
+heatmap that the plot leaves out are also not in an exported data table. An export records every
+setting.
 
 ### Undecided molecules after a finished curation
 
@@ -223,15 +273,15 @@ The better fix is to [fit the stale molecules again](idealize.md#after-you-chang
 
 ### Save the composition and open it again
 
-A *composition* is the plot, its idealization model and states, and its layer list. Save it to
-come back to the same plot later.
+A *composition* is the plot, its idealization model and states, its settings, and its layer
+list. Save it to come back to the same plot later.
 
 - **Save composition…** writes the composition to a `.json` file. The file names the project
   and the plot. It names each series with its molecules, and the model and the states. It
   holds no trace data. A later change of the project does not change it.
-- **Open composition…** reads a file back. The plot, the model and the states are as you saved
-  them. The layer list has the same series in the same order. Each series keeps its name. A
-  selection keeps the molecules it held when you saved it. **All molecules** has no fixed
+- **Open composition…** reads a file back. The plot, the model, the states and the settings are as
+  you saved them. The layer list has the same series in the same order. Each series keeps its
+  name and its color. A selection keeps the molecules it held when you saved it. **All molecules** has no fixed
   list. It is every molecule of the project when you open the file, also one added later.
 
 A FRET-efficiency histogram saved with **Corrected E** checked opens in corrected E, on the
@@ -243,6 +293,9 @@ says so and changes nothing. A series can name molecules that are no longer in t
 The section then names the series and what is missing under the buttons. It leaves that
 series out and never draws it from a guess. A file of an unknown format version is refused
 with a message.
+
+A composition with a setting or a color you chose has format version 4, which
+an older Tether refuses.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
