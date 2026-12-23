@@ -15,6 +15,7 @@ Like the other ``tether.gui`` dialogs, the dialog holds a ``QDialog`` and import
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tether.services.exports import (
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
 
     from pyqtgraph.Qt import QtWidgets
 
-__all__ = ["MENU_TEXT", "TITLES", "ExportDialog"]
+__all__ = ["MENU_TEXT", "OPEN_FOLDER", "TITLES", "ExportDialog", "open_export_folder"]
 
 
 #: The menu text of each export.
@@ -48,11 +49,31 @@ TITLES: dict[ExportKind, str] = {
     ExportKind.SUBSET: "Export a subset project",
 }
 
+#: The button that the result line of a finished export offers (#1979).
+OPEN_FOLDER = "Open folder"
+
 _FILTER: dict[ExportKind, str] = {
     ExportKind.TABLE: "CSV table (*.csv)",
     ExportKind.TRACES: "Deep-LASI text (*.txt)",
     ExportKind.SUBSET: "Tether project (*.tether)",
 }
+
+
+def open_export_folder(written: str | os.PathLike[str]) -> tuple[bool, Path]:
+    """Open the folder of the file ``written`` in the system's file manager (#1979).
+
+    Returns whether the system took the request, and the folder. The folder goes to
+    [`open_external`][tether.gui.about.open_external] as a ``file:`` address that Qt builds,
+    which is right for a Windows drive or network share and for a name with a space or ``#``.
+    """
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui import about
+
+    folder = Path(written).absolute().parent
+    address = QtCore.QUrl.fromLocalFile(str(folder))
+    encoded = address.toString(QtCore.QUrl.ComponentFormattingOption.FullyEncoded)
+    return about.open_external(encoded), folder
 
 
 class ExportDialog:

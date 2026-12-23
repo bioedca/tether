@@ -3,5 +3,55 @@
   "triggerOnDrafts": false,
   "triggerOnUpdates": false,
   "strictness": 2,
-  "instructions": "Tether is a single-molecule FRET analysis suite. A review here costs a metered credit, so weight findings by what is hard to recover from: a silently wrong scientific number, a change to the additive-only HDF5 schema without an ADR and version bump, a secret or private path, raw or unlicensed data, or a concurrency defect in the single-writer project lock. Prefer one well-evidenced blocking finding over many stylistic ones. On frozen, provenance-locked oracles - the reference artifacts under schema/ and the tolerances they pin, which a PR cites rather than edits - take the frozen value as given and review the code against it. That emphatically does NOT extend to a pull request that CHANGES a measured fixture, a reference value, or a tolerance: when the value and its assertion move together, the test proves nothing about the value, and the derivation and its provenance are exactly what needs scrutiny. Weakening a tolerance to make an implementation pass is the failure mode this repository most needs caught."
+  "instructions": "Tether is a single-molecule FRET analysis suite. A review here is a gate before merge, so weight findings by what is hard to recover from: a silently wrong scientific number, a change to the additive-only HDF5 schema without an ADR and version bump, a secret or private path, raw or unlicensed data, or a concurrency defect in the single-writer project lock. Prefer one well-evidenced blocking finding over many stylistic ones. On frozen, provenance-locked oracles - the reference artifacts under schema/ and the tolerances they pin, which a PR cites rather than edits - take the frozen value as given and review the code against it. That emphatically does NOT extend to a pull request that CHANGES a measured fixture, a reference value, or a tolerance: when the value and its assertion move together, the test proves nothing about the value, and the derivation and its provenance are exactly what needs scrutiny. Weakening a tolerance to make an implementation pass is the failure mode this repository most needs caught.",
+  "rules": [
+    {
+      "id": "frozen-oracle",
+      "rule": "Every file under schema/ is a frozen, provenance-locked reference value, tolerance or manifest. Flag a loosened tolerance or a changed reference value that the pull request does not justify with its source, version, checksum and an ADR. A value and its assertion that move together prove nothing about the value.",
+      "scope": [
+        "schema/**"
+      ],
+      "severity": "high"
+    },
+    {
+      "id": "additive-hdf5-schema",
+      "rule": "The .tether HDF5 project store is additive-only. Flag a removal, a rename, or a dtype or shape change of an existing group, dataset or compound field, and any decrease of schema_version. A deliberate structural change needs an ADR, a schema_version bump and a regenerated schema/schema_frozen.json in the same pull request.",
+      "scope": [
+        "src/tether/io/schema.py",
+        "src/tether/project/**",
+        "schema/schema_frozen.json"
+      ],
+      "severity": "high"
+    },
+    {
+      "id": "single-writer-lock",
+      "rule": "HDF5 is not multi-writer safe, so a canonical write to a .tether project happens only while the single-writer lock of src/tether/project/lock.py is held. Flag a write path that can run without the lock, and a change that lets two writers hold it or lets a non-owner write.",
+      "scope": [
+        "src/tether/project/**",
+        "src/tether/services/**"
+      ],
+      "severity": "high"
+    },
+    {
+      "id": "isolated-dependency-stacks",
+      "rule": "Tether keeps three isolated dependency stacks: the base lock (PySide6, NumPy 2), sidecar/ (PyQt5, numpy<2, the tMAVEN dependencies) and deep/ (the optional torch stack). Flag a dependency added to the wrong stack, and base code that imports a package only the sidecar or deep stack provides.",
+      "scope": [
+        "conda-lock.yml",
+        "environment.yml",
+        "pyproject.toml",
+        "sidecar/**",
+        "deep/**",
+        "src/tether/**"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "registered-tunables",
+      "rule": "A default parameter that changes a scientific result is a tunable, and docs/PRD.md section 11.2 is the single table that registers them. Flag a new or changed tunable that the same pull request does not register there.",
+      "scope": [
+        "src/tether/**"
+      ],
+      "severity": "medium"
+    }
+  ]
 }

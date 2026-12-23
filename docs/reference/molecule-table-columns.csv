@@ -1,6 +1,7 @@
 name,type,unit,can_be_blank,description
 molecule_id,string,none,yes,Stable identifier of the row: mol- followed by 32 hexadecimal characters. Unique within a store.
 molecule_key,string,none,yes,Cross-file join key: a 64-character SHA-256 hex digest of the movie hash and the quantized donor position. An analysis-only import hashes its source instead. Not unique.
+display_name,string,none,no,"Name that the application's molecule list shows: mol- and the zero-based row of the molecule in the store, such as mol-7. Holds inside one store only."
 movie_id,string,none,yes,"Identifier of the source /movies row. Empty in an analysis-only project, which has no movie."
 source_filename,string,none,yes,"Name of the file the row's provenance was parsed from: the movie, or the imported SMD or .txt file."
 condition_id,string,none,yes,Condition key.

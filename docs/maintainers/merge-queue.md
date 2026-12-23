@@ -7,7 +7,8 @@ description: "How the merge queue works: join (by dispatch or comment) and leave
 **Who this page is for.** Contributors and agent sessions whose pull requests merge to `main`,
 and the maintainer, who sets up the App and the mode. To join or leave, you need write access to
 the repository. Users do not need this page. The decision is
-[ADR-0135](../adr/0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md).
+[ADR-0135](../adr/0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md),
+amended by [ADR-0177](../adr/0177-the-merge-queue-screens-for-a-code-scanning-result-and-tests-a-failed-front-once-more.md).
 
 When the queue merges a head onto the `main` it tested, the tree that lands passes every required
 check first. A head merged directly while it carries the queue's `success` is not covered by that.
@@ -18,8 +19,8 @@ In `observe` mode the queue tests candidates and prints a plan, and its reconcil
 comment, label or merge. The one comment it writes in `observe` mode is the reply to a
 [join by comment](#the-join-by-comment), which answers the join and not the reconcile. In `on` mode
 it also judges the candidates, merges the front of the train and removes a pull request that cannot
-merge. The queue tolerates a `main` that moves without it, and builds the train again from the new
-`main`.
+merge. It tests a failed front candidate once more before it removes the pull request. The queue
+tolerates a `main` that moves without it, and builds the train again from the new `main`.
 
 **The contract sends every pull request to `main` through the queue** (ADR-0159). Once the ruleset
 requires the status `merge-queue`, a direct merge of a head the queue has not passed is refused. A
@@ -131,7 +132,58 @@ its tree already is not pushed again, so it keeps its runs.
 |---|---|
 | `candidate` | It merges cleanly on top of the candidate ahead. |
 | `held` | It conflicts with a pull request ahead, not with `main`. The plan names the blocker. |
-| `remove` | It closed, was retargeted, comes from a fork, became a draft, its head moved, or it conflicts with `main`. The plan gives the reason, and the train is built without it. |
+| `remove` | It closed, was retargeted, comes from a fork, became a draft, its head moved, its head has no code-scanning result (mode `on` only), or it conflicts with `main`. The plan gives the reason, and the train is built without it. |
+
+## The code-scanning screen (mode `on`)
+
+The rules of `main` can hold a rule of the type `code_scanning`. The rule names tools, such as
+`CodeQL`, whose result GitHub requires before a merge. GitHub refuses the merge of a head that has
+no result, even after its candidate passed every required check. On 2026-12-22 the queue removed
+two pull requests for that reason. Each removal built every candidate behind it again.
+
+So the queue looks for the result before it builds a candidate
+([ADR-0177](../adr/0177-the-merge-queue-screens-for-a-code-scanning-result-and-tests-a-failed-front-once-more.md)).
+Each run reads the tools from the rules of `main`, in the same read that gives the required checks.
+For each open request at its pinned head, the run reads the check runs of that head. A tool has a
+result when the head carries a completed check run with the name of the tool.
+
+The queue removes a request with the reason `no-code-scanning` when all of these hold:
+
+- A required tool has no result on the head.
+- Every check run on the head has completed, so no analysis is still on its way.
+- The same run saw a result of that tool on another queued head. That shows that the queue can
+  read the results of the tool.
+
+The queue builds no candidate for that request, and it builds the requests behind without it. This
+holds also for a request that an earlier run queued.
+
+The third condition guards the whole queue. Without it, a token that could not read the results of
+a tool would make the queue remove every request. So a request that is alone in the queue is not
+judged when its result is missing. It gets its candidate, and GitHub applies its rule at the merge.
+
+**A head with a check run that is queued or running is not judged yet.** GitHub posts the check
+run of the tool some time after the analysis starts, so its result can still arrive. The request
+stays in the train and gets its candidate. Each later run reads the head again. The step summary
+names each request that the run did not judge under **Not judged yet for a code-scanning result**.
+
+The screen saves candidates. It is not a gate:
+
+- It does not judge the conclusion of the check run. GitHub applies the alert thresholds of its
+  rule at the merge.
+- A head that GitHub does not analyze passes, for example a Dependabot head. GitHub posts a
+  `neutral` check run of the tool on such a head.
+- A rule that the queue cannot read names no tool, and with no tool the queue reads no head.
+  A listing of check runs that is empty, or that the queue cannot read, removes nothing. GitHub
+  still applies its rule at the merge. A refused merge removes the pull request, as
+  [a removal](#a-removal-and-the-rejoin) describes.
+- `observe` mode does not screen.
+
+The removal comment names the head and each tool that the removal rests on. The result of such a
+tool is missing on the head, and the run saw it on another queued head. The comment does not name a
+tool whose result no queued head shows. Such a head needs a new push,
+because nothing was running on it and only a push was seen to start an analysis. The merge of
+`main` is such a push when `main` has moved. Then get the closing review on the new head and join
+again at that head, as for every rejoin.
 
 ## The verdict (mode `on`)
 
@@ -148,6 +200,48 @@ and never passed.
 
 A candidate counts as `failed` only when every candidate ahead of it passed, because a failure can
 come from a pull request ahead. Until then it is `pending`.
+
+**The queue tests a failed front candidate once more**
+([ADR-0177](../adr/0177-the-merge-queue-screens-for-a-code-scanning-result-and-tests-a-failed-front-once-more.md)).
+The first failure of the front candidate does not remove its pull request. The queue pushes a new
+commit with the same tree to `mq/pr-N`, so every required workflow runs again on that tree. The
+parent of the new commit is `main`, and its message ends with the line `Merge-Queue-Attempt: 2`.
+Each required workflow cancels its unfinished run of the first commit, through its `concurrency`
+group.
+
+The queue first reads the request ref again. When a `leave` or a rejoin changed it, the queue
+writes nothing and builds the train again. Otherwise it writes **one** comment on the pull request,
+then pushes the commit, then sets the status `merge-queue` to `pending`. The comment lists the
+failed checks with links to their runs. It says that the pull request keeps its place and that its
+author needs to do nothing.
+
+The push moves `mq/pr-N` only from the failed commit, and only while the remote still shows the
+request when the push starts. A `leave` or a rejoin that lands during the comment stops the push, so
+it costs that one comment and nothing more. Git checks the request before it writes and not with
+the write. A `leave` in the moment of the push itself is therefore not seen, and the reconcile that
+follows every `leave` deletes the branch.
+
+The comment ends with a hidden tag that names the failed commit. A run that stops after the comment
+leaves the first commit on the branch. The next run finds the tag, writes no second comment, and
+pushes. The step summary of the run names the pull request under **Tested again**. Each later run
+names it under **In the second run of the same tree**, and the status on its head ends with
+`second run`.
+
+The queue judges the second commit like any candidate. When it passes, the queue merges the pull
+request, and the pending ref records the second commit. When it fails, the queue removes the pull
+request (see [a removal](#a-removal-and-the-rejoin)). So a merge still needs one run in which every
+required check passed on the tree that lands.
+
+The candidates behind the front keep their branches and their runs, because their trees do not
+change. A candidate gets one second attempt for each tree. When `main` moves, the queue builds the
+front candidate again with a new tree, and that candidate starts at a first attempt. A candidate
+that is not the front gets no second attempt, because the queue does not judge its failure yet.
+
+**What the second attempt costs.** A test that fails only sometimes now passes the queue more often
+than before. Only the comment and the report of the run record its first failure. When the front
+candidate fails again for the same cause, the second attempt adds one cycle of the required checks.
+That cause can be a defect of the pull request, or one outside it that repeats, such as a runner
+time limit. The candidates behind wait for that cycle before the queue builds them again.
 
 ## The merge
 
@@ -261,6 +355,9 @@ message, a label or a branch name:
 - Every check that the rules of `main` require concluded `success` on that candidate. The one
   exemption is that of the release guard: `commitlint` reports `skipped` on a push.
 
+After a second attempt, two commits on `mq/pr-N` have that tree. The script reads the newest one,
+which is the second attempt.
+
 Then the verdict is `reuse`. Every required job still runs and reports under its own name. It
 only writes a notice that links the candidate run, so the run ends in a few minutes. A reused test leg
 takes an Ubuntu runner, not a macOS or Windows one. The workflow run also reports one job named
@@ -280,9 +377,10 @@ workflow run that reused. The nightly `sidecar` run gives `sidecar / parity` a f
 ## A removal and the rejoin
 
 A pull request is removed for a `remove` state of the plan, or when GitHub refuses its merge. It is
-also removed when its candidate failed and every candidate ahead passed. The queue takes the
-request and sets the status `merge-queue` to `failure` on the pinned head. It writes **one**
-comment, deletes the candidate, takes the label off and, last, deletes the pending ref.
+also removed when the second attempt of its front candidate failed (see
+[the verdict](#the-verdict-mode-on)). The queue takes the request and sets the status `merge-queue`
+to `failure` on the pinned head. It writes **one** comment, deletes the candidate, takes the label
+off and, last, deletes the pending ref.
 
 **A durable comment.** The pending ref holds the comment until it is written. Its commit message
 is the comment, and its one parent is the request commit. When the comment POST fails, the run
@@ -296,10 +394,12 @@ saved the comment, gets no second comment.
 
 The comment gives the reason, which is one of these:
 
-- the failed checks, with links to their runs
+- the failed checks of the second attempt, with links to their runs
 - the reason GitHub gave when it refused the merge
 - the paths that conflict with `main`
 - that the head moved after the join
+- that the head has no result from a code-scanning tool, with the name of each tool that the
+  removal rests on
 
 The train behind is built again without it, and the other pull requests go on.
 
@@ -307,14 +407,17 @@ A pull request that closed (it merged the direct way, say) leaves quietly, with 
 
 **The rejoin.** The thread of the removed pull request merges `main` and fixes the cause. It gets
 the closing review on the new head and joins again at that head, under the go-ahead it already had.
-The comment gives the command.
+The comment gives the command. A head that the [screen](#the-code-scanning-screen-mode-on) removed
+had no analysis running, so it needs a new push like any other removed head. If the result of the
+tool does appear on that same head later, the head can join again unchanged.
 
 ## Statuses and the label (mode `on`)
 
 | The pull request | Status `merge-queue` on the pinned head | Label `merge-queue` |
 |---|---|---|
-| queued (a candidate) | `pending`, with its place in the train | yes |
+| queued (a candidate) | `pending`, with its place in the train, and `second run` during a second attempt | yes |
 | held | `pending`, with the number of the pull request it waits for; no comment | yes |
+| at the front, after a first failure | `pending`, and one comment that the queue tests the tree once more | yes |
 | merged | `success` | removed |
 | removed | `failure`, and one comment | removed |
 
@@ -366,8 +469,8 @@ mode.
 | Workflows | write | push a candidate whose tree changes a file under `.github/workflows/` |
 | Pull requests | write | read a pull request (`GET /pulls/N`); the comment (`POST /issues/N/comments`, and `GET /issues/N/comments` to find a comment already written); the label (`POST /issues/N/labels`, `DELETE /issues/N/labels/merge-queue`, `GET /issues?labels=merge-queue`) |
 | Commit statuses | write | the status `merge-queue` (`POST /statuses/SHA`) |
-| Checks | read | the runs of a candidate (`GET /commits/SHA/check-runs`) |
-| Metadata | read | the required checks (`GET /rules/branches/main`); every App has it |
+| Checks | read | the runs of a candidate, and of a pinned head for the code-scanning screen (`GET /commits/SHA/check-runs`) |
+| Metadata | read | the required checks and the code-scanning tools (`GET /rules/branches/main`); every App has it |
 
 GitHub's REST reference names these permissions for these endpoints (read through Context7
 `/github/docs`, data version fpt-2026-03-10, on 2026-11-26).

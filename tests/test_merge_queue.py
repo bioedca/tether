@@ -62,6 +62,7 @@ class World:
         self.clock = 0
         self.contexts: list[str] | None = ["lint", "commitlint", "merge-queue"]
         self.runs: dict[str, list[dict]] = {}  # check runs by commit
+        self.scanning: list = []  # the `code_scanning` rules of `main`: none unless a test adds one
         self.statuses: list[tuple[str, str, str]] = []  # (commit, state, description)
         self.comments: list[tuple[int, str]] = []
         self.comment_failures: list[str] = []  # how the next comment POSTs fail, in order
@@ -132,6 +133,26 @@ class World:
             for n in names
         ]
 
+    def require_scan(self, *tools: str) -> None:
+        """Add a ``code_scanning`` rule to ``main`` that requires a result of each of ``tools``."""
+        thresholds = {"alerts_threshold": "errors", "security_alerts_threshold": "high_or_higher"}
+        listed = [{"tool": tool} | thresholds for tool in tools]
+        self.scanning.append(
+            {"type": "code_scanning", "parameters": {"code_scanning_tools": listed}}
+        )
+
+    def scanned(
+        self, commit: str, tool: str = "CodeQL", conclusion: str | None = "success"
+    ) -> None:
+        """Give ``commit`` a check run of ``tool``: finished, or still running with ``None``."""
+        self.runs.setdefault(commit, []).append(_run(tool, conclusion, "2026-12-22T10:00:00Z"))
+
+    def unscanned(self, number: int, files: dict[str, str]) -> str:
+        """Join a pull request whose head has finished every check and was never analyzed."""
+        head = self.join(number, files)
+        self.passing(head)
+        return head
+
     def pass_candidates(self, **conclusions: str) -> None:
         for _, commit in mq.Git(self.origin).refs("refs/heads/mq/pr-"):
             self.passing(commit, **conclusions)
@@ -170,7 +191,7 @@ class World:
                 return 500, b"{}"
             checks = {"required_status_checks": [{"context": c} for c in self.contexts]}
             rules = [{"type": "deletion"}, {"type": "required_status_checks", "parameters": checks}]
-            return 200, json.dumps(rules).encode()
+            return 200, json.dumps(rules + self.scanning).encode()
         if method == "GET" and (found := re.fullmatch(r"/commits/(\w+)/check-runs\?.*", path)):
             return 200, json.dumps({"check_runs": self.runs.get(found[1], [])}).encode()
         if method == "POST" and (found := re.fullmatch(r"/statuses/(\w+)", path)):
@@ -1030,18 +1051,37 @@ def test_a_refused_merge_removes_the_pull_request_and_quotes_github(world: World
     assert world.origin_ref("refs/merge-queue/pr-1") is None
 
 
-def test_a_failed_front_is_removed_with_one_comment_naming_the_checks(world: World) -> None:
+def _fail_front(world: World, number: int = 1) -> str:
+    """Fail ``lint`` on the commit that ``mq/pr-N`` holds now, and return that commit."""
+    tip = world.origin_ref(f"refs/heads/mq/pr-{number}")
+    assert tip is not None
+    world.passing(tip, lint="failure")
+    return tip
+
+
+def _removals(world: World) -> list[tuple[int, str]]:
+    """The removal comments, without the comment of a second attempt."""
+    return [(n, body) for n, body in world.comments if "removed this pull request" in body]
+
+
+def test_a_front_that_fails_twice_is_removed_with_one_comment_naming_the_checks(
+    world: World,
+) -> None:
     head = world.join(1, {"a.txt": "a\n"})
     world.join(2, {"b.txt": "b\n"})
     run_on(world)
-    world.passing(world.origin_ref("refs/heads/mq/pr-1"), lint="failure")
+    first = _fail_front(world)
+    assert run_on(world)["retried"] == [{"pr": 1, "candidate": first}]  # tested once more first
+    _fail_front(world)
 
     report = run_on(world)
-    run_on(world)  # a second run comments no second time
+    run_on(world)  # a later run comments no second time
 
     assert report["removed"][0] == {"pr": 1, "reason": "failed-checks"}
-    ((number, body),) = world.comments
+    assert len(world.comments) == 2, "the comment of the second attempt, then one removal"
+    ((number, body),) = _removals(world)
     assert number == 1 and "- `lint` concluded `failure`: https://ci.example/lint" in body
+    assert "in the second run of the same tree" in body
     assert "To rejoin" in body and "-f pr=1" in body
     assert [s for c, s, _ in world.statuses if c == head][-1] == "failure"
     assert world.origin_ref("refs/heads/mq/pr-1") is None
@@ -1192,12 +1232,17 @@ def test_a_rejoin_during_the_run_merges_the_new_request_and_not_the_old(
     assert payload["commit_message"] == "the replacement message"
 
 
-def test_a_rejoin_during_the_run_is_not_removed_for_the_old_candidate(
-    world: World, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("attempt", [1, 2], ids=["first-failure", "second-failure"])
+def test_a_rejoin_during_the_run_is_not_tested_again_or_removed_for_the_old_candidate(
+    world: World, monkeypatch: pytest.MonkeyPatch, attempt: int
 ) -> None:
     world.join(1, {"a.txt": "a\n"})
     run_on(world)
     world.pass_candidates(lint="failure")
+    if attempt == 2:
+        assert run_on(world)["retried"], "the first failure is tested once more"
+        world.pass_candidates(lint="failure")
+    written = list(world.comments)  # nothing yet, or the comment of the second attempt
     read, raced = world.github.check_runs, []
 
     def rejoin_then_read(commit: str) -> list:
@@ -1208,10 +1253,14 @@ def test_a_rejoin_during_the_run_is_not_removed_for_the_old_candidate(
         return read(commit)
 
     monkeypatch.setattr(world.github, "check_runs", rejoin_then_read)
-    run_on(world)
+    report = run_on(world)
 
     assert world.origin_ref("refs/merge-queue/pr-1"), "the new request is judged on its own"
-    assert not world.comments and "failure" not in [s for _, s, _ in world.statuses]
+    assert world.comments == written and "failure" not in [s for _, s, _ in world.statuses]
+    assert report["retried"] == [] and report["removed"] == []
+    tip = world.origin_ref("refs/heads/mq/pr-1")
+    assert _git(world.origin, "rev-parse", f"{tip}^{{tree}}") == world.squash(1)[0]
+    assert mq.ATTEMPT not in _git(world.origin, "show", "-s", "--format=%B", tip)
 
 
 # --- #1480: one write boundary and a durable removal comment -------------------------------------
@@ -1288,6 +1337,9 @@ def test_a_rejoin_just_before_a_removal_keeps_the_replacement_request(
     world.join(1, {"a.txt": "a\n"})
     run_on(world)
     world.pass_candidates(lint="failure")
+    assert run_on(world)["retried"], "the first failure is tested once more"
+    world.pass_candidates(lint="failure")
+    written = list(world.comments)  # the comment of the second attempt
 
     def rejoin() -> None:
         mq.leave(world.github, 1)
@@ -1299,7 +1351,7 @@ def test_a_rejoin_just_before_a_removal_keeps_the_replacement_request(
 
     request = mq.read_requests(world.git)[0]
     assert request.head == world.pulls[1]["head"]["sha"], "the new request is judged on its own"
-    assert not world.comments and "failure" not in [s for _, s, _ in world.statuses]
+    assert world.comments == written and "failure" not in [s for _, s, _ in world.statuses]
 
 
 @pytest.mark.parametrize("failure", ["refused", "lost"])
@@ -1308,7 +1360,9 @@ def test_a_failed_removal_comment_is_written_exactly_once_by_a_later_run(
 ) -> None:
     head = world.join(1, {"a.txt": "a\n"})
     run_on(world)
-    world.passing(world.origin_ref("refs/heads/mq/pr-1"), lint="failure")
+    first = _fail_front(world)
+    assert run_on(world)["retried"] == [{"pr": 1, "candidate": first}]  # tested once more first
+    _fail_front(world)
     world.comment_failures = [failure]  # "lost": the comment lands, but its reply fails
 
     assert main_exit(world, "build", "--mode", "on") == 2
@@ -1320,8 +1374,10 @@ def test_a_failed_removal_comment_is_written_exactly_once_by_a_later_run(
     run_on(world)
 
     assert report["finished"] == [{"pr": 1, "action": "remove"}]
-    ((number, body),) = world.comments
+    assert len(world.comments) == 2, "the comment of the second attempt, then one removal"
+    ((number, body),) = _removals(world)
     assert number == 1 and "- `lint` concluded `failure`" in body and "To rejoin" in body
+    assert "in the second run of the same tree" in body
     assert [s for c, s, _ in world.statuses if c == head][-1] == "failure"
     assert not _git(world.origin, "for-each-ref", "refs/merge-queue", "refs/heads/mq")
     assert not world.labels
@@ -1658,3 +1714,751 @@ def test_a_status_write_that_keeps_failing_keeps_the_take_until_it_succeeds(
 
     after = [state for commit, state, _ in world.statuses[before:] if commit == head]
     assert after[0] == "pending" and world.merged, "withdrawn first, then judged and merged"
+
+
+# --- ADR-0177: a head with no code-scanning result is left out before a candidate is built -------
+
+
+def _head_reads(world: World, head: str) -> list[str]:
+    """The check-run reads that the queue made for ``head``."""
+    return [path for _, path in world.calls if f"/commits/{head}/check-runs" in path]
+
+
+def test_the_scanning_tools_come_from_the_code_scanning_rules_once_each_in_order(
+    world: World,
+) -> None:
+    assert world.github.scanning_tools() == [], "the fake has no such rule unless a test adds one"
+    world.require_scan("CodeQL", "Other")
+    world.scanning.append({"type": "code_scanning"})  # an unreadable rule beside readable ones
+    world.require_scan("Other", "Alpha", "CodeQL")
+    named = {"parameters": {"code_scanning_tools": [{"tool": "Elsewhere"}]}}
+    world.scanning.append({"type": "code_quality"} | named)  # the type decides, not the shape
+
+    assert world.github.scanning_tools() == ["CodeQL", "Other", "Alpha"], "the order of the rules"
+    assert world.github.scanning_tools([{"type": "code_scanning"} | named]) == ["Elsewhere"]
+    assert world.github.required_contexts() == ["lint", "commitlint"], "the contexts are untouched"
+    world.contexts = None  # the rules cannot be read: an error, as for every call
+    with pytest.raises(mq.QueueError, match="HTTP 500"):
+        world.github.scanning_tools()
+
+
+def test_the_unscanned_tools_have_no_completed_run_and_no_conclusion_is_judged() -> None:
+    runs = [_run("CodeQL", "failure", "1"), _run("Other", None, "1"), _run("lint", "success", "1")]
+    assert mq.unscanned(runs, ["CodeQL", "Other", "Third"]) == ["Other", "Third"]
+    assert mq.unscanned(runs, []) == [] and mq.unscanned([], ["CodeQL"]) == ["CodeQL"]
+    odd = [{"name": ["CodeQL"], "status": "completed"}, {"status": "completed"}]
+    assert mq.unscanned(odd, ["CodeQL"]) == ["CodeQL"], "a name that is no string names no tool"
+    part = [_run("Analyze (CodeQL)", "success", "1")]
+    assert mq.unscanned(part, ["CodeQL"]) == ["CodeQL"], "only the whole name is the tool"
+
+
+def test_the_removal_comment_names_one_two_or_three_tools_in_a_sentence() -> None:
+    assert mq._named(["a"]) == "`a`" and mq._named(["a", "b"]) == "`a` and `b`"
+    assert mq._named(["a", "b", "c"]) == "`a`, `b` and `c`"
+
+
+def test_the_plan_removes_an_unscanned_request_after_head_moved_and_before_any_merge(
+    world: World,
+) -> None:
+    world.join(1, {"shared.txt": _LINES.replace("line 5\n", "line five\n")})
+    world.join(2, {"b.txt": "b\n"})
+    world.join(3, {"c.txt": "c\n"})
+    world.commit("main", {"shared.txt": _LINES.replace("line 5\n", "LINE 5\n")})  # #1 conflicts
+    world.pulls[2]["head"]["sha"] = world.commit("pr-2", {"b.txt": "pushed after the join\n"})
+    world.git.fetch()
+    base = world.git.rev("refs/remotes/origin/main")
+    requests = mq.read_requests(world.git)
+    missing = {1: ["CodeQL"], 2: ["CodeQL"]}
+
+    planned = mq.plan(world.git, base, requests, world.pulls, REPO, missing)
+
+    steps = {step.pr: step for step in planned}
+    assert (steps[1].state, steps[1].reason) == (mq.REMOVE, "no-code-scanning")
+    assert steps[1].tools == ("CodeQL",) and steps[1].paths == (), "it was never merged"
+    assert (steps[2].reason, steps[2].tools) == ("head-moved", ())
+    assert (steps[3].state, steps[3].tree) == (mq.CANDIDATE, world.squash(3)[0])
+    assert world.plan()[1].reason == "conflict-with-main", "no argument, so no screen"
+
+
+def test_a_head_with_no_code_scanning_result_is_removed_before_any_candidate_is_built(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.require_scan("CodeQL")
+    head = world.unscanned(1, {"a.txt": "a\n"})
+    world.scanned(world.join(2, {"b.txt": "b\n"}))
+    push, pushed = world.git.push, []
+
+    def record_then_push(commit: str, branch: str) -> None:
+        pushed.append(branch)
+        push(commit, branch)
+
+    monkeypatch.setattr(world.git, "push", record_then_push)
+
+    report = run_on(world)
+    run_on(world)  # a later run comments no second time
+
+    assert report["removed"] == [{"pr": 1, "reason": "no-code-scanning"}]
+    assert pushed == ["mq/pr-2"], "no candidate of #1 was built or pushed"
+    assert world.origin_ref("refs/heads/mq/pr-1") is None
+    assert world.origin_ref("refs/merge-queue/pr-1") is None
+    assert world.origin_ref("refs/merge-queue/pending/pr-1") is None
+    ((number, body),) = world.comments
+    assert number == 1 and f"its head `{head}` has no result from `CodeQL`" in body
+    assert "which the rules of `main` require, and no check run on that head is still" in body
+    assert "a new push to the branch starts one" in body and "Wait for" not in body
+    assert "To rejoin, merge `main` into the branch" in body and "-f pr=1" in body
+    assert report["unscreened"] == [], "both heads were judged"
+    assert _last_status(world, head) == "failure" and world.labels == {2}
+    # The request behind is built without it: #2 sits on `main` alone.
+    assert _git(world.origin, "rev-parse", "mq/pr-2^") == world.origin_ref("refs/heads/main")
+    assert _git(world.origin, "rev-parse", "mq/pr-2^{tree}") == world.squash(2)[0]
+
+
+_ANALYZE = "Analyze (python)"  # a job of the analysis; the tool posts `CodeQL` at its first upload
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+@pytest.mark.parametrize("ends", ["with-the-result", "without-a-result"])
+def test_a_head_is_not_judged_while_a_check_run_on_it_is_queued_or_running(
+    world: World,
+    status: str,
+    ends: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary = world.origin.parent / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    world.require_scan("CodeQL")
+    head = world.unscanned(1, {"a.txt": "a\n"})
+    world.scanned(world.join(2, {"b.txt": "b\n"}))
+    world.runs[head].append(_run(_ANALYZE, None, "2026-12-22T10:00:00Z") | {"status": status})
+
+    assert main_exit(world, "build", "--mode", "on") == 0  # the analysis is still on its way
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["removed"] == [] and report["unscreened"] == [1] and not world.comments
+    assert "Not judged yet for a code-scanning result: #1" in summary.read_text(encoding="utf-8")
+    assert world.origin_ref("refs/heads/mq/pr-1") and world.origin_ref("refs/merge-queue/pr-1")
+    assert _last_status(world, head) == "pending"
+
+    world.runs[head][-1] = _run(
+        _ANALYZE, "success" if ends == "with-the-result" else "cancelled", "1"
+    )
+    if ends == "with-the-result":
+        world.scanned(head)
+    report = run_on(world)
+
+    gone = [] if ends == "with-the-result" else [{"pr": 1, "reason": "no-code-scanning"}]
+    assert report["removed"] == gone and report["unscreened"] == []
+    assert bool(world.origin_ref("refs/heads/mq/pr-1")) == (not gone), "its candidate goes with it"
+    assert len(world.comments) == len(gone)
+
+
+@pytest.mark.parametrize("listing", ["empty", "unreadable"])
+def test_a_head_whose_check_runs_are_empty_or_unreadable_is_not_judged_and_the_run_goes_on(
+    world: World, listing: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.require_scan("CodeQL")
+    head = world.join(1, {"a.txt": "a\n"})  # the fake lists no check run for it
+    world.scanned(world.join(2, {"b.txt": "b\n"}))
+    answer = world.github._transport
+
+    def refuse_the_head(method: str, url: str, body: bytes | None) -> tuple[int, bytes]:
+        if f"/commits/{head}/check-runs" in url:
+            return 502, b"{}"
+        return answer(method, url, body)
+
+    if listing == "unreadable":
+        monkeypatch.setattr(world.github, "_transport", refuse_the_head)
+
+    report = run_on(world)
+
+    assert report["removed"] == [] and report["unscreened"] == [1] and not world.comments
+    assert report["built"]["pushed"] == [1, 2], "the screen is no gate: both candidates are built"
+    assert world.origin_ref("refs/merge-queue/pr-1") and _last_status(world, head) == "pending"
+
+
+@pytest.mark.parametrize("queued", [1, 3])
+def test_no_request_is_removed_for_a_tool_whose_result_no_queued_head_shows(
+    world: World, queued: int
+) -> None:
+    # A token that cannot read the results of the tool sees every head so. The screen must not
+    # empty the queue on that evidence, so it removes only for a tool that it saw on a head.
+    world.require_scan("CodeQL")
+    heads = [world.unscanned(n, {f"{n}.txt": f"{n}\n"}) for n in range(1, queued + 1)]
+
+    report = run_on(world)
+
+    assert report["removed"] == [] and not world.comments
+    assert report["unscreened"] == list(range(1, queued + 1))
+    assert report["built"]["pushed"] == list(range(1, queued + 1)), "each one gets its candidate"
+    assert {_last_status(world, head) for head in heads} == {"pending"}
+
+    world.scanned(world.join(9, {"9.txt": "9\n"}))  # one head shows that the result can be read
+    report = run_on(world)
+
+    gone = [{"pr": n, "reason": "no-code-scanning"} for n in range(1, queued + 1)]
+    assert report["removed"] == gone and report["unscreened"] == []
+    assert world.origin_ref("refs/merge-queue/pr-9") and len(world.comments) == queued
+
+
+def test_a_request_is_removed_only_for_the_tools_that_a_queued_head_shows(world: World) -> None:
+    world.require_scan("CodeQL", "Other")
+    world.scanned(world.unscanned(1, {"a.txt": "a\n"}), "CodeQL")  # no queued head shows `Other`
+    world.unscanned(2, {"b.txt": "b\n"})  # neither
+
+    report = run_on(world)
+
+    assert report["removed"] == [{"pr": 2, "reason": "no-code-scanning"}]
+    assert report["unscreened"] == [1], "its one missing result is of a tool that no head shows"
+    ((number, body),) = world.comments
+    assert number == 2 and "has no result from `CodeQL`, which" in body and "`Other`" not in body
+
+
+def test_a_head_that_github_does_not_analyze_passes_on_its_neutral_run(world: World) -> None:
+    # The live shape of a Dependabot head (#2116 at 23eecb5): no analysis job, and one completed
+    # `CodeQL` run that GitHub posts itself. Its rule does not apply to such a pull request.
+    world.require_scan("CodeQL")
+    head = world.unscanned(1, {"a.txt": "a\n"})
+    posted = {"output": {"title": "2 configurations not found"}}
+    world.runs[head].append(_run("CodeQL", "neutral", "2026-12-22T10:00:00Z") | posted)
+
+    report = run_on(world)
+
+    assert report["removed"] == [] and report["unscreened"] == [] and not world.comments
+    assert world.origin_ref("refs/heads/mq/pr-1")
+
+
+def test_a_request_that_the_plan_removes_first_is_not_read_for_the_screen(world: World) -> None:
+    world.require_scan("CodeQL")
+    heads = [world.unscanned(n, {f"{n}.txt": f"{n}\n"}) for n in (1, 2, 3)]
+    del world.pulls[1]  # GitHub answers 404
+    world.pulls[2]["state"] = "closed"
+    world.pulls[3]["head"]["sha"] = world.commit("pr-3", {"3.txt": "pushed after the join\n"})
+
+    report = run_on(world)
+
+    reasons = {item["pr"]: item["reason"] for item in report["removed"]}
+    assert reasons == {1: "closed", 2: "closed", 3: "head-moved"}
+    assert [len(_head_reads(world, head)) for head in heads] == [0, 0, 0]
+    assert [number for number, _ in world.comments] == [3], "a closed one leaves quietly"
+
+
+@pytest.mark.parametrize(
+    "conclusion", ["success", "neutral", "failure", "cancelled", "skipped", "timed_out"]
+)
+def test_a_completed_code_scanning_run_keeps_its_head_whatever_it_concluded(
+    world: World, conclusion: str
+) -> None:
+    world.require_scan("CodeQL")
+    head = world.join(1, {"a.txt": "a\n"})
+    world.scanned(head, conclusion=conclusion)
+
+    report = run_on(world)
+
+    assert report["removed"] == [] and not world.comments, "GitHub judges the alerts at the merge"
+    assert world.origin_ref("refs/heads/mq/pr-1") and world.origin_ref("refs/merge-queue/pr-1")
+    assert _last_status(world, head) == "pending"
+
+
+def test_without_a_code_scanning_rule_no_head_is_screened_or_read(world: World) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+
+    report = run_on(world)
+
+    assert report["removed"] == [] and world.origin_ref("refs/heads/mq/pr-1")
+    assert not _head_reads(world, head), "no rule names a tool, so no head is read"
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"type": "code_scanning"},
+        {"type": "code_scanning", "parameters": None},
+        {"type": "code_scanning", "parameters": {"code_scanning_tools": "CodeQL"}},
+        {"type": "code_scanning", "parameters": {"code_scanning_tools": [{"tool": 5}, "x", {}]}},
+        {"type": "code_scanning", "parameters": {"code_scanning_tools": [{"tool": ""}]}},
+        "code_scanning",
+    ],
+    ids=[
+        "no-parameters",
+        "null-parameters",
+        "tools-not-a-list",
+        "tool-not-a-string",
+        "empty-tool-name",
+        "not-a-rule",
+    ],
+)
+def test_a_code_scanning_rule_that_cannot_be_read_screens_nothing(world: World, rule) -> None:
+    world.scanning.append(rule)
+    head = world.join(1, {"a.txt": "a\n"})
+
+    assert world.github.scanning_tools() == []
+    report = run_on(world)
+
+    assert report["removed"] == [] and world.origin_ref("refs/heads/mq/pr-1")
+    assert not _head_reads(world, head) and not world.comments, "the screen fails open"
+
+
+@pytest.mark.parametrize(
+    "rules", [[("CodeQL", "Other")], [("CodeQL",), ("Other",)]], ids=["two-tools", "two-rules"]
+)
+def test_every_tool_of_every_code_scanning_rule_is_required(
+    world: World, rules: list[tuple[str, ...]]
+) -> None:
+    for tools in rules:
+        world.require_scan(*tools)
+    world.scanned(world.join(1, {"a.txt": "a\n"}), "CodeQL")  # one of the two
+    world.unscanned(2, {"b.txt": "b\n"})  # neither
+    both = world.join(3, {"c.txt": "c\n"})
+    world.scanned(both, "CodeQL")
+    world.scanned(both, "Other")
+
+    report = run_on(world)
+
+    gone = [{"pr": 1, "reason": "no-code-scanning"}, {"pr": 2, "reason": "no-code-scanning"}]
+    assert report["removed"] == gone
+    bodies = dict(world.comments)
+    assert "has no result from `Other`, which" in bodies[1] and "`CodeQL`" not in bodies[1]
+    assert "has no result from `CodeQL` and `Other`, which" in bodies[2]
+    assert "a new push to the branch starts one" in bodies[2]
+    assert world.origin_ref("refs/heads/mq/pr-3") and len(world.comments) == 2
+
+
+def test_a_request_that_was_queued_before_is_screened_by_the_next_run(world: World) -> None:
+    head = world.unscanned(1, {"a.txt": "a\n"})
+    world.scanned(world.join(2, {"b.txt": "b\n"}))
+    run_on(world)
+    assert world.origin_ref("refs/heads/mq/pr-1"), "queued, with a candidate"
+    world.require_scan("CodeQL")  # the rule is new, and the head carries no result
+
+    report = run_on(world)
+
+    assert report["removed"] == [{"pr": 1, "reason": "no-code-scanning"}]
+    assert world.origin_ref("refs/heads/mq/pr-1") is None, "its candidate goes with it"
+    assert _last_status(world, head) == "failure" and len(world.comments) == 1
+
+
+def test_a_head_with_every_result_is_read_once_in_a_run_of_several_passes(world: World) -> None:
+    world.require_scan("CodeQL")
+    world.unscanned(1, {"a.txt": "a\n"})  # removed in the first pass, so the run makes a second
+    heads = [world.join(n, {f"{n}.txt": f"{n}\n"}) for n in (2, 3)]
+    for head in heads:
+        world.scanned(head)
+    rules = ("GET", "/rules/branches/main?per_page=100")
+    before = world.calls.count(rules)
+
+    report = run_on(world)
+
+    assert [item["pr"] for item in report["removed"]] == [1] and len(report["steps"]) == 2
+    assert [len(_head_reads(world, head)) for head in heads] == [1, 1]
+    assert world.calls.count(rules) - before == 1, "one read a run gives the contexts and the tools"
+    run_on(world)
+    assert [len(_head_reads(world, head)) for head in heads] == [2, 2], "each run screens again"
+
+
+def test_a_rejoin_at_a_new_head_that_has_the_result_is_accepted(world: World) -> None:
+    world.require_scan("CodeQL")
+    world.unscanned(1, {"a.txt": "a\n"})
+    world.scanned(world.join(2, {"b.txt": "b\n"}))
+    assert run_on(world)["removed"] == [{"pr": 1, "reason": "no-code-scanning"}]
+    new = world.pulls[1]["head"]["sha"] = world.commit("pr-1", {"a.txt": "pushed again\n"})
+    world.scanned(new)  # the push started an analysis, and it finished
+    mq.join(world.github, 1, new, "squash message of #1")
+
+    report = run_on(world)
+
+    assert report["removed"] == [] and world.origin_ref("refs/merge-queue/pr-1")
+    assert _git(world.origin, "rev-parse", "mq/pr-1^{tree}") == world.squash(2, 1)[1], "behind #2"
+    assert len(world.comments) == 1, "only the removal of the first head"
+
+
+def test_a_request_with_no_result_behind_a_good_candidate_is_removed_and_never_built(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.require_scan("CodeQL")
+    world.scanned(world.join(1, {"a.txt": "a\n"}))
+    world.unscanned(2, {"b.txt": "b\n"})
+    world.scanned(world.join(3, {"c.txt": "c\n"}))
+    push, pushed = world.git.push, []
+
+    def record_then_push(commit: str, branch: str) -> None:
+        pushed.append(branch)
+        push(commit, branch)
+
+    monkeypatch.setattr(world.git, "push", record_then_push)
+
+    report = run_on(world)
+
+    assert report["removed"] == [{"pr": 2, "reason": "no-code-scanning"}]
+    assert pushed == ["mq/pr-1", "mq/pr-3"], "no candidate of #2 was built or pushed"
+    assert world.origin_ref("refs/heads/mq/pr-2") is None
+    # The request behind is built on the one ahead, without #2.
+    assert _git(world.origin, "rev-parse", "mq/pr-3^") == world.origin_ref("refs/heads/mq/pr-1")
+    assert _git(world.origin, "rev-parse", "mq/pr-3^{tree}") == world.squash(1, 3)[1]
+    assert [number for number, _ in world.comments] == [2] and world.labels == {1, 3}
+
+
+def test_with_the_rule_a_failed_front_is_tested_again_and_then_merges(world: World) -> None:
+    world.require_scan("CodeQL")
+    head = world.join(1, {"a.txt": "a\n"})
+    world.scanned(head)
+    run_on(world)
+    first = _fail_front(world)
+
+    report = run_on(world)
+
+    assert report["retried"] == [{"pr": 1, "candidate": first}]
+    assert report["removed"] == [] and report["unscreened"] == []
+    again = world.origin_ref("refs/heads/mq/pr-1")
+    assert again is not None and again != first
+    world.passing(again)
+
+    report = run_on(world)
+
+    assert [item["pr"] for item in report["merged"]] == [1] and report["removed"] == []
+    ((number, _, payload),) = world.merged
+    assert (number, payload["sha"]) == (1, head)
+
+
+def test_a_rejoin_at_the_same_head_is_accepted_once_its_result_is_there(world: World) -> None:
+    world.require_scan("CodeQL")
+    head = world.unscanned(1, {"a.txt": "a\n"})
+    world.scanned(world.join(2, {"b.txt": "b\n"}))
+    assert run_on(world)["removed"] == [{"pr": 1, "reason": "no-code-scanning"}]
+    world.scanned(head)  # the result came late, on the same head
+    mq.join(world.github, 1, head, "squash message of #1")
+
+    report = run_on(world)
+
+    assert report["removed"] == [] and report["unscreened"] == []
+    assert world.origin_ref("refs/heads/mq/pr-1") and world.origin_ref("refs/merge-queue/pr-1")
+    assert _last_status(world, head) == "pending"
+    assert len(world.comments) == 1, "only the removal of the first join"
+
+
+def test_observe_mode_reads_no_rule_and_screens_no_head(world: World) -> None:
+    world.require_scan("CodeQL")
+    head = world.join(1, {"a.txt": "a\n"})
+
+    assert main_exit(world, "build") == 0  # the default mode is observe
+
+    assert world.origin_ref("refs/heads/mq/pr-1") and world.origin_ref("refs/merge-queue/pr-1")
+    assert not _head_reads(world, head) and not _writes(world)
+    assert ("GET", "/rules/branches/main?per_page=100") not in world.calls
+
+
+def test_a_failed_no_code_scanning_comment_is_written_once_by_a_later_run(world: World) -> None:
+    world.require_scan("CodeQL", "Other")
+    head = world.unscanned(1, {"a.txt": "a\n"})
+    other = world.join(2, {"b.txt": "b\n"})
+    world.scanned(other, "CodeQL")
+    world.scanned(other, "Other")
+    world.comment_failures = ["refused"]
+
+    assert main_exit(world, "build", "--mode", "on") == 2
+    assert world.origin_ref("refs/merge-queue/pending/pr-1"), "the comment is still owed"
+
+    report = run_on(world)
+    run_on(world)
+
+    assert report["finished"] == [{"pr": 1, "action": "remove"}]
+    ((number, body),) = world.comments
+    step = mq.Step(1, mq.REMOVE, head, reason="no-code-scanning", tools=("CodeQL", "Other"))
+    written = mq.removal_comment(step) + "\n\n<!-- merge-queue removal"
+    assert number == 1 and body.startswith(written), "the pending ref kept every paragraph"
+    left = _git(
+        world.origin, "for-each-ref", "--format=%(refname)", "refs/merge-queue", "refs/heads/mq"
+    )
+    assert left.split() == ["refs/heads/mq/pr-2", "refs/merge-queue/pr-2"], "nothing of #1 is left"
+
+
+# --- ADR-0177: a failed front candidate is tested once more before it is removed -----------------
+
+
+def _message(world: World, commit: str) -> str:
+    return _git(world.origin, "show", "-s", "--format=%B", commit)
+
+
+def _tree(world: World, commit: str) -> str:
+    return _git(world.origin, "rev-parse", f"{commit}^{{tree}}")
+
+
+def test_a_failed_front_is_tested_once_more_and_not_removed(world: World) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    assert run_on(world)["second_run"] == []
+    assert world.statuses[-1] == (head, "pending", "place 1 of 1 in the train")
+    first = _fail_front(world)
+    main = world.origin_ref("refs/heads/main")
+    candidate = f"merge queue candidate for #1\n\nMerge-Queue-Head: {head}"
+    assert _message(world, first) == candidate, "the first candidate message is unchanged"
+
+    report = run_on(world)
+
+    assert report["retried"] == [{"pr": 1, "candidate": first}] and report["removed"] == []
+    assert world.origin_ref("refs/merge-queue/pr-1"), "the pull request keeps its place"
+    assert world.origin_ref("refs/merge-queue/pending/pr-1") is None
+    again = world.origin_ref("refs/heads/mq/pr-1")
+    assert again is not None and again != first
+    assert _tree(world, again) == _tree(world, first), "the same tree is tested"
+    assert _git(world.origin, "show", "-s", "--format=%P", again) == main
+    assert _message(world, again) == f"{candidate}\nMerge-Queue-Attempt: 2"
+    ((number, body),) = world.comments
+    assert number == 1 and body.endswith(f"<!-- merge-queue retry {first} -->")
+    assert "- `lint` concluded `failure`: https://ci.example/lint" in body
+    assert "tests the same tree once more" in body and "keeps its place" in body
+    assert "If the second run also fails, the queue removes the pull request." in body
+    assert "removed this pull request" not in body and "To rejoin" not in body
+    assert world.statuses[-1][:2] == (head, "pending") and "once more" in world.statuses[-1][2]
+    assert "failure" not in [state for _, state, _ in world.statuses]
+    assert 1 in world.labels
+
+    refs = _git(world.origin, "for-each-ref")
+    report = run_on(world)  # the new commit has no runs yet
+
+    assert report["retried"] == [] and report["verdicts"] == {1: mq.PENDING}
+    assert _git(world.origin, "for-each-ref") == refs and len(world.comments) == 1
+    assert report["built"] == {"pushed": [], "kept": [1], "deleted": []}
+    assert report["second_run"] == [{"pr": 1, "candidate": again}], "the commit under test now"
+    assert world.statuses[-1] == (head, "pending", "place 1 of 1 in the train, second run")
+
+
+def test_a_second_attempt_that_passes_merges_and_its_commit_is_the_one_recorded(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    first = _fail_front(world)
+    run_on(world)
+    again = world.origin_ref("refs/heads/mq/pr-1")
+    assert again is not None and again != first
+    tree = _tree(world, again)
+    world.passing(again)
+    take, taken = mq.take, []
+
+    def take_and_record(*args: object) -> mq.Pending | None:
+        taken.append(take(*args))
+        return taken[-1]
+
+    monkeypatch.setattr(mq, "take", take_and_record)
+    report = run_on(world)
+
+    ((number, merged, payload),) = world.merged
+    assert (number, payload["sha"]) == (1, head) and _tree(world, merged) == tree
+    assert [item["pr"] for item in report["merged"]] == [1] and report["removed"] == []
+    (pending,) = taken
+    assert pending is not None and pending.comment == f"candidate {again} tree {tree}"
+    assert len(world.comments) == 1, "only the comment of the second attempt"
+    assert not _git(world.origin, "for-each-ref", "refs/merge-queue", "refs/heads/mq")
+
+
+def test_the_candidate_behind_keeps_its_commit_and_its_runs_across_a_second_attempt(
+    world: World,
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    world.join(2, {"b.txt": "b\n"})
+    run_on(world)
+    first, behind = _fail_front(world), world.origin_ref("refs/heads/mq/pr-2")
+    assert behind is not None and _git(world.origin, "rev-parse", f"{behind}^") == first
+    world.passing(behind)  # it was built on the first attempt, and its runs passed
+
+    report = run_on(world)  # the front is tested again
+    later = run_on(world)
+
+    assert report["retried"] == [{"pr": 1, "candidate": first}]
+    assert world.origin_ref("refs/heads/mq/pr-2") == behind, "not pushed again: it keeps its runs"
+    for built in (report["built"], later["built"]):
+        assert built == {"pushed": [], "kept": [1, 2], "deleted": []}
+    again = world.origin_ref("refs/heads/mq/pr-1")
+    assert again is not None and again != first
+    world.passing(again)
+    trees = world.squash(1, 2)
+
+    run_on(world)
+
+    assert [number for number, _, _ in world.merged] == [1, 2], "both merge, #2 on its first runs"
+    assert [_tree(world, commit) for _, commit, _ in world.merged] == trees
+
+
+@pytest.mark.parametrize("failure", ["refused", "lost"])
+def test_a_failed_second_attempt_comment_is_written_exactly_once_by_a_later_run(
+    world: World, failure: str
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    first = _fail_front(world)
+    world.comment_failures = [failure]  # "lost": the comment lands, but its reply fails
+
+    assert main_exit(world, "build", "--mode", "on") == 2
+    assert world.origin_ref("refs/heads/mq/pr-1") == first, "the first attempt stays in place"
+    assert world.origin_ref("refs/merge-queue/pr-1"), "still queued"
+
+    report = run_on(world)
+    run_on(world)
+
+    assert report["retried"] == [{"pr": 1, "candidate": first}]
+    ((number, body),) = world.comments
+    assert number == 1 and body.endswith(f"<!-- merge-queue retry {first} -->")
+    again = world.origin_ref("refs/heads/mq/pr-1")
+    assert again is not None and again != first and mq.ATTEMPT in _message(world, again)
+
+
+def test_a_failure_behind_the_front_is_not_judged_and_not_tested_again(world: World) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    world.join(2, {"b.txt": "b\n"})
+    run_on(world)  # builds both; the front has no runs yet
+    behind = _fail_front(world, 2)
+
+    report = run_on(world)
+
+    assert report["verdicts"] == {1: mq.PENDING, 2: mq.PENDING}
+    assert report["retried"] == [] and report["removed"] == [] and not world.comments
+    assert world.origin_ref("refs/heads/mq/pr-2") == behind, "#2 may have failed because of #1"
+    assert world.origin_ref("refs/merge-queue/pr-2")
+
+
+def test_a_candidate_rebuilt_on_a_main_that_moved_starts_at_a_first_attempt(world: World) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    first = _fail_front(world)
+    run_on(world)
+    second = world.origin_ref("refs/heads/mq/pr-1")
+    assert second is not None and mq.ATTEMPT in _message(world, second)
+    main = world.commit("main", {"README": "tether, moved on\n"})  # the tree to test changes
+
+    run_on(world)
+
+    rebuilt = world.origin_ref("refs/heads/mq/pr-1")
+    assert rebuilt is not None and _tree(world, rebuilt) != _tree(world, second)
+    assert _message(world, rebuilt) == f"merge queue candidate for #1\n\nMerge-Queue-Head: {head}"
+    world.passing(rebuilt, lint="failure")
+
+    report = run_on(world)
+
+    assert report["retried"] == [{"pr": 1, "candidate": rebuilt}] and report["removed"] == []
+    assert world.origin_ref("refs/merge-queue/pr-1"), "a new tree gets its own second attempt"
+    tags = [body.rsplit("\n", 1)[-1] for _, body in world.comments]
+    assert tags == [f"<!-- merge-queue retry {tip} -->" for tip in (first, rebuilt)]
+    again = world.origin_ref("refs/heads/mq/pr-1")
+    assert again is not None and _git(world.origin, "show", "-s", "--format=%P", again) == main
+    assert _tree(world, again) == _tree(world, rebuilt) and mq.ATTEMPT in _message(world, again)
+
+
+def test_a_leave_during_the_run_stops_the_second_attempt(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    _fail_front(world)
+    read = world.github.check_runs
+
+    def leave_then_read(commit: str) -> list:
+        mq.leave(world.github, 1)  # a leave lands after this pass read the requests
+        return read(commit)
+
+    monkeypatch.setattr(world.github, "check_runs", leave_then_read)
+    report = run_on(world)
+
+    assert report["retried"] == [] and not world.comments, "nothing is written for a request gone"
+    assert not _git(world.origin, "for-each-ref", "refs/merge-queue", "refs/heads/mq")
+
+
+def test_a_leave_during_the_comment_of_a_second_attempt_stops_its_push_and_its_status(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    first = _fail_front(world)
+    comment, update, pushes = world.github.comment, world.git.update_refs, []
+
+    def leave_then_comment(number: int, body: str) -> None:
+        mq.leave(world.github, 1)  # a leave lands after `retry` read the request once more
+        comment(number, body)
+
+    def update_and_record(moves: dict) -> bool:
+        done = update(moves)
+        pushes.append((sorted(moves), done, world.origin_ref("refs/heads/mq/pr-1")))
+        return done
+
+    monkeypatch.setattr(world.github, "comment", leave_then_comment)
+    monkeypatch.setattr(world.git, "update_refs", update_and_record)
+    report = run_on(world)
+
+    both = ["refs/heads/mq/pr-1", "refs/merge-queue/pr-1"]
+    assert pushes == [(both, False, first)], "one push, refused, and the branch did not move"
+    assert report["retried"] == [] and len(world.comments) == 1, "the comment is the whole cost"
+    assert not [said for _, _, said in world.statuses if "once more" in said]
+    assert not _git(world.origin, "for-each-ref", "refs/merge-queue", "refs/heads/mq")
+
+
+def test_a_second_attempt_of_a_candidate_that_failed_behind_the_front_is_built_on_main(
+    world: World,
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    world.join(2, {"b.txt": "b\n"})
+    run_on(world)
+    front, behind = world.origin_ref("refs/heads/mq/pr-1"), _fail_front(world, 2)
+    assert front is not None and _git(world.origin, "rev-parse", f"{behind}^") == front
+    world.passing(front)
+
+    report = run_on(world)  # #1 merges; #2 keeps its commit by its tree and is the front now
+
+    assert [number for number, _, _ in world.merged] == [1]
+    assert report["retried"] == [{"pr": 2, "candidate": behind}] and report["removed"] == []
+    again, main = world.origin_ref("refs/heads/mq/pr-2"), world.origin_ref("refs/heads/main")
+    assert again is not None and mq.ATTEMPT in _message(world, again)
+    assert _git(world.origin, "rev-parse", f"{again}^") == main != front, "on `main`, as built"
+    assert _tree(world, again) == _tree(world, behind) == world.squash(2)[0]
+
+
+def test_on_remote_reads_the_ref_of_that_name_and_no_longer_ref_that_ends_with_it(
+    world: World,
+) -> None:
+    world.join(1, {"a.txt": "a\n"})
+    request, other = world.origin_ref("refs/merge-queue/pr-1"), world.origin_ref("refs/heads/main")
+    _git(
+        world.origin, "update-ref", "refs/heads/refs/merge-queue/pr-1", other
+    )  # `ls-remote` lists it
+
+    assert request != other and world.git.on_remote("refs/merge-queue/pr-1") == request
+    _git(world.origin, "update-ref", "-d", "refs/merge-queue/pr-1")
+    assert world.git.on_remote("refs/merge-queue/pr-1") is None, "the longer ref is no request"
+
+
+def test_the_report_and_the_step_summary_name_the_pull_request_tested_again(
+    world: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary = world.origin.parent / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    world.join(1, {"a.txt": "a\n"})
+    assert main_exit(world, "build", "--mode", "on") == 0
+    first = _fail_front(world)
+    assert "Tested again: none" in summary.read_text(encoding="utf-8")
+    capsys.readouterr()
+
+    assert main_exit(world, "build", "--mode", "on") == 0
+
+    assert json.loads(capsys.readouterr().out)["retried"] == [{"candidate": first, "pr": 1}]
+    assert "Tested again: #1" in summary.read_text(encoding="utf-8")
+    assert "In the second run" not in summary.read_text(encoding="utf-8")
+
+    assert main_exit(world, "build", "--mode", "on") == 0  # a later run, during the second run
+
+    assert "Tested again: none" in summary.read_text(encoding="utf-8")
+    assert "In the second run of the same tree: #1" in summary.read_text(encoding="utf-8")
+
+
+def test_the_second_attempt_is_the_same_commit_whichever_run_makes_it(world: World) -> None:
+    head = world.join(1, {"a.txt": "a\n"})
+    run_on(world)
+    first = _fail_front(world)
+    world.git.fetch()
+    (request,) = mq.read_requests(world.git)
+    base = world.git.rev("refs/remotes/origin/main")
+    assert base is not None
+    message = mq.candidate_message(1, head, again=True)
+    expected = world.git.commit_tree(_tree(world, first), base, message, request.joined)
+
+    run_on(world)
+
+    assert world.origin_ref("refs/heads/mq/pr-1") == expected, "a second push of it changes nothing"
