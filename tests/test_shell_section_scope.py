@@ -13,6 +13,7 @@ bindings that act in the current section, asserted against the live `Keymap`.
 from __future__ import annotations
 
 import importlib.util
+import sys
 
 import pytest
 
@@ -223,7 +224,32 @@ def _entries(menu) -> list:
 
 def _key_texts(shell) -> dict:
     """Each curation command that a menu entry runs, with the key text of that entry."""
-    return {command: entry.text().partition("\t")[2] for entry, command in shell._key_actions}
+    shown = {}
+    for entry, command in shell._key_actions:
+        text = entry.property("keylessText")
+        assert entry.text().startswith(text)
+        key = entry.text().removeprefix(text)
+        if key and sys.platform == "darwin":
+            assert key.startswith(" (") and key.endswith(")"), entry.text()
+            key = key[2:-1]
+        elif key:
+            assert key.startswith("\t"), entry.text()
+            key = key[1:]
+        shown[command] = key
+    return shown
+
+
+@pytest.mark.parametrize(
+    ("platform", "shown"),
+    [("win32", "&Accept\tSpace"), ("linux", "&Accept\tSpace"), ("darwin", "&Accept (Space)")],
+)
+def test_the_key_text_of_an_entry_is_no_native_menu_key_on_macos(platform, shown) -> None:
+    from tether.gui.shell import _menu_key_text
+
+    # Qt makes the text after a tab a key of the native macOS menu, which then takes Home
+    # and the arrow keys before the curation event filter.
+    assert _menu_key_text("&Accept", "Space", platform) == shown
+    assert _menu_key_text("&Accept", "", platform) == "&Accept"
 
 
 def test_no_menu_of_curate_is_tiny_and_every_earlier_action_is_reachable(shell) -> None:
@@ -279,13 +305,16 @@ def test_the_menu_key_follows_a_rebinding_in_the_shortcut_editor(shell, qtbot) -
 def test_the_category_entries_name_the_categories_of_the_selected_molecule(
     shell, monkeypatch
 ) -> None:
+    from tether.gui.shell import _menu_key_text
+
     monkeypatch.setattr(shell, "category_names", lambda: {1: "bound", 2: "A&B"})
-    shell._category_menu.aboutToShow.emit()
-    assert [entry.text() for entry, _command in shell._category_entries][:3] == [
-        "Assign category 1 (bound)\t1",
-        "Assign category 2 (A&&B)\t2",
-        "Assign category 3 (not in the list)\t3",
-    ]
+    for _ in range(2):  # a menu that opens again shows each key once
+        shell._category_menu.aboutToShow.emit()
+        assert [entry.text() for entry, _command in shell._category_entries][:3] == [
+            _menu_key_text("Assign category 1 (bound)", "1"),
+            _menu_key_text("Assign category 2 (A&&B)", "2"),
+            _menu_key_text("Assign category 3 (not in the list)", "3"),
+        ]
 
 
 # --- the curation keymap is scoped to Curate and correct -------------------

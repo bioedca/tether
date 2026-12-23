@@ -276,6 +276,9 @@ _GEOMETRY_MAGIC = 0x1D9D0CB
 #: Why a project writer cannot start while the Import dock links a source again (#913).
 _RELINK_RUNNING = "a source of the project is being linked again; wait for it to finish"
 
+#: The ``QAction`` property that holds a menu entry's text without its curation key (#1932).
+_KEYLESS_TEXT = "keylessText"
+
 #: Why the movie switcher is off while the open project has no movie (#1505), for example a
 #: project made from imported traces.
 _NO_MOVIE_TEXT = "Not available: the project has no movie."
@@ -443,6 +446,22 @@ def _redo_keys(platform: str | None = None) -> tuple[str, ...]:
 
     platform = sys.platform if platform is None else platform
     return ("Ctrl+Shift+Z", "Ctrl+Y") if platform == "win32" else ("Ctrl+Shift+Z",)
+
+
+def _menu_key_text(text: str, key: str, platform: str | None = None) -> str:
+    """The text of a menu entry that shows ``key``, a curation key that is no shortcut (#1932).
+
+    The key stands after a tab, which a menu draws in its shortcut column. On macOS it
+    stands in brackets: there Qt makes the text after a tab a key of the native menu, and
+    that menu takes the arrow keys and Home before the event filter gets them (§7.3).
+    ``platform`` defaults to ``sys.platform``.
+    """
+    import sys
+
+    if not key:
+        return text
+    platform = sys.platform if platform is None else platform
+    return f"{text} ({key})" if platform == "darwin" else f"{text}\t{key}"
 
 
 def _read_or_none(read: Callable[[], Any]) -> Any:
@@ -2734,22 +2753,26 @@ class TetherShell:
     def _sync_menu_keys(self) -> None:
         """Show the current key of each curation command beside its menu entry (#1932).
 
-        The key is text after a tab, which a menu draws in its shortcut column. It is no
-        ``QAction`` shortcut: that one would take the key before the event filter does, in a
-        text field too (§7.3). A command with more than one key shows the first.
+        The key is only text (`_menu_key_text`). It is no ``QAction`` shortcut: that one would
+        take the key before the event filter does, in a text field too (§7.3). A command with
+        more than one key shows the first.
         """
         from tether.gui.keymap_editor import chord_label
 
         for entry, command in self._key_actions:
-            text = entry.text().partition("\t")[0]
+            text = entry.property(_KEYLESS_TEXT)
+            if text is None:
+                text = entry.text()
+                entry.setProperty(_KEYLESS_TEXT, text)
             chords = sorted(self._keymap.chords_for(command), key=lambda c: (c[1], c[0]))
-            entry.setText(f"{text}\t{chord_label(*chords[0])}" if chords else text)
+            entry.setText(_menu_key_text(text, chord_label(*chords[0]) if chords else ""))
 
     def _sync_category_menu(self) -> None:
         """Name the category that each entry assigns to the selected molecule (#1932)."""
         names = self.category_names()
         for entry, command in self._category_entries:
-            entry.setText(action_description(command, names).replace("&", "&&"))
+            text = action_description(command, names).replace("&", "&&")
+            entry.setProperty(_KEYLESS_TEXT, text)
         self._sync_menu_keys()
 
     def _populate_curation_menu(self, menu: Any) -> None:

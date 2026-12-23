@@ -601,6 +601,7 @@ def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp
 
     from tether.gui.curation import Command, CurationAction
     from tether.gui.keymap_editor import chord_label
+    from tether.gui.shell import _menu_key_text
 
     project = _store(tmp_path)
     assert shell.load_project(project.path) is not None
@@ -611,7 +612,7 @@ def test_the_reset_view_key_and_menu_item_show_the_whole_trace(shell, qtbot, tmp
     ]
     action = shell._act_reset_view
     key = chord_label(int(QtCore.Qt.Key.Key_Home.value))  # "Home", or a glyph on macOS
-    assert action.text() == f"Reset trace &view\t{key}" and action.isEnabled()
+    assert action.text() == _menu_key_text("Reset trace &view", key) and action.isEnabled()
     dock = shell.trace_dock
     x = dock.trace.time_axis(dock.time_mode)
 
@@ -638,6 +639,7 @@ def test_the_s_key_and_menu_item_hide_and_show_the_idealized_path(shell, qtbot, 
     from pyqtgraph.Qt import QtCore
 
     from tether.gui.curation import Command, CurationAction
+    from tether.gui.shell import _menu_key_text
 
     project = _store(tmp_path)
     assert shell.load_project(project.path) is not None
@@ -647,7 +649,7 @@ def test_the_s_key_and_menu_item_hide_and_show_the_idealized_path(shell, qtbot, 
         (int(QtCore.Qt.Key.Key_S.value), 0)
     ]
     action = shell._act_show_idealized
-    assert action.text() == "Show &idealized path\tS"
+    assert action.text() == _menu_key_text("Show &idealized path", "S")
     assert action.isCheckable() and action.isChecked() and action.isEnabled()
     dock = shell.trace_dock
     n = dock.trace.n_frames

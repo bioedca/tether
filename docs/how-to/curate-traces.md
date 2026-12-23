@@ -556,8 +556,8 @@ Curate and correct in this window only. It stays as you set it while the window 
 when you open another project. When you start Tether again, the link is on.
 
 **Help → Keyboard shortcuts…** shows every key at any time. The **Curation** menu also has an
-entry for each curation key, and it shows the key beside the entry. The entry does what the key
-does. **Idealize project…** is in the **Process** menu.
+entry for each curation key, and it shows the key beside the entry, in brackets on macOS. The entry
+does what the key does. **Idealize project…** is in the **Process** menu.
 
 The keys on this page are the ones Tether starts with. To move one, see
 [Change a key](#change-a-key).
