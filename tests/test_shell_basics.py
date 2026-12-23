@@ -496,6 +496,101 @@ def test_the_start_page_shows_until_something_is_loaded(shell) -> None:
     assert shell.start_page_visible
 
 
+def _project_docks(shell) -> list:
+    return [d for d in shell.section_docks("curate") if d in shell._project_docks]
+
+
+def _shown(docks) -> set[str]:
+    return {d.objectName() for d in docks if not d.isHidden()}
+
+
+_CURATE_DOCKS = {"curate-browser", "curate-factor-review", "curate-corrected-review"}
+
+
+def test_with_no_project_open_no_project_dock_shows_and_no_curation_key_is_named(
+    shell, qtbot
+) -> None:
+    from tether.gui.curation import Command, CurationAction
+    from tether.gui.keymap_editor import chord_label
+
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    assert shell.section == "curate" and shell.start_page_visible
+    for section in ("curate", "prepare", "analyze", "curate"):
+        shell.set_section(section)
+        assert _shown(shell.section_docks("curate")) == set()
+        # Nor does the window's dock menu offer one.
+        assert not any(d.toggleViewAction().isVisible() for d in _project_docks(shell))
+    # The start page has the section area: the page spans the window.
+    assert shell.section_stack.width() == shell.window.width()
+    # The Import dock needs no project: it starts one.
+    shell.set_section("prepare")
+    assert _shown(shell.section_docks("prepare")) == {"prepare-import"}
+
+    message = shell.status_message
+    assert message == "Ready — no project is open"
+    for action in (CurationAction.ACCEPT, CurationAction.REJECT, CurationAction.JUMP):
+        for chord in shell.keymap.chords_for(Command(action)):
+            assert chord_label(*chord) not in message
+
+
+def test_the_project_docks_show_with_a_project_and_hide_again_when_it_closes(
+    shell, tmp_path, qtbot
+) -> None:
+    project = _store(tmp_path)
+    shell.show()
+    qtbot.waitExposed(shell.window)
+    for _ in range(2):
+        assert shell.load_project(project.path) is not None
+        assert _shown(_project_docks(shell)) == _CURATE_DOCKS
+        assert all(d.toggleViewAction().isVisible() for d in _project_docks(shell))
+        # The Browser is the tab in front of its group, as on a first start.
+        assert not shell.browser_dock.visibleRegion().isEmpty()
+        assert shell.factor_review_dock.visibleRegion().isEmpty()
+        shell.set_section("analyze")
+        assert shell.close_project()
+        assert shell.section == "curate" and shell.start_page_visible
+        assert _shown(shell.section_docks("curate")) == set()
+
+
+def test_a_project_opened_in_another_section_shows_its_docks_on_the_switch(shell, tmp_path) -> None:
+    shell.set_section("prepare")
+    assert shell.load_project(_store(tmp_path).path) is not None
+    assert shell.section == "prepare"
+    assert _shown(_project_docks(shell)) == set()
+    shell.set_section("curate")
+    assert _shown(_project_docks(shell)) == _CURATE_DOCKS
+
+
+@pytest.mark.parametrize("closed_from", ["curate", "analyze"])
+def test_a_dock_the_user_closed_stays_closed_after_close_project(
+    shell, tmp_path, closed_from
+) -> None:
+    project = _store(tmp_path)
+    shell.load_project(project.path)
+    shell.browser_dock.close()
+    shell._ranker_dock.close()
+    shell.set_section(closed_from)
+    assert shell.close_project()
+    shell.load_project(project.path)
+    shell.set_section("curate")
+    assert shell.browser_dock.isHidden() and shell._ranker_dock.isHidden()
+    # The others show again, the ones built with each project too.
+    assert not shell.factor_review_dock.isHidden()
+    assert not shell._overlap_dock_widget.isHidden()
+
+
+def test_review_factors_opens_no_dock_with_no_project(shell, tmp_path) -> None:
+    assert not shell._act_factor_review.isEnabled()
+    shell.show_factor_review()
+    assert shell.factor_review_dock.isHidden()
+    assert shell.status_message == "Review factors: open or import a project first"
+    shell.load_project(_store(tmp_path).path)
+    assert shell._act_factor_review.isEnabled()
+    shell.show_factor_review()
+    assert not shell.factor_review_dock.isHidden()
+
+
 def test_the_start_page_opens_a_project_and_the_tutorial(shell, opened) -> None:
     from tether.gui import about
 

@@ -54,6 +54,9 @@ The **File** menu has the same two entries at any time: **New project from a mov
 Each entry has one line under it that says what it does. Press Tab to move to an entry.
 Press Enter or Space to select it.
 
+While no project is open, the start page fills the section and its panels do not show. They come
+back, as you arranged them, when a project opens. **File → Close project** hides them again.
+
 When the project opens, the status bar at the bottom of the application window names it and its molecule
 count:
 

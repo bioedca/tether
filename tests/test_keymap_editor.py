@@ -247,9 +247,8 @@ def test_a_binding_changed_in_the_editor_acts_at_once_and_after_a_restart(
     # And after a restart.
     restarted = launch(path)
     assert restarted.keymap_error is None
-    assert restarted.status_message == (
-        f"Ready — A accept · {_label(key.Key_Backspace)} reject · {_label(key.Key_Return)} jump"
-    )
+    # No project is open yet, so the ready line names no curation key (#1931).
+    assert restarted.status_message == "Ready — no project is open"
     assert _cheatsheet(restarted).get("A") == "Accept trace"
     _give_the_keyboard_to(restarted, restarted.molecule_list, qtbot)
     qtbot.keyClick(restarted.molecule_list, key.Key_A)
@@ -486,13 +485,7 @@ def test_an_inaccessible_keymap_path_starts_with_the_defaults(
 def test_no_keymap_file_starts_with_the_defaults_silently(launch, tmp_path) -> None:
     shell = launch(tmp_path / "absent.json")
     assert shell.keymap_error is None
-    key, _ = _qt()
-    backspace = _label(key.Key_Backspace)  # the native text: "⌫" on macOS
-    # Enter jumps since #357, so the ready line names its key again.
-    assert shell.status_message == (
-        f"Ready — {_label(key.Key_Space)} accept · {backspace} reject · "
-        f"{_label(key.Key_Return)} jump"
-    )
+    assert shell.status_message == "Ready — no project is open"
     assert not (tmp_path / "absent.json").exists()
 
 
