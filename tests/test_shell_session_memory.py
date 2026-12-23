@@ -560,8 +560,8 @@ def _needed_width(shell, dock) -> int:
         # Its image is no control: it is drawn whole at any width (#1954).
         need = max(label.sizeHint().width() for label in dock.findChildren(QtWidgets.QLabel))
     elif dock is shell._ranker_dock:
-        # Its text wraps, and it shows whole in a narrower dock (the test of the Ranker's text
-        # below); its buttons do not, and Qt's minimum holds them (#1954).
+        # Its text wraps, and it shows whole in a narrower dock (the test of the Curate
+        # layout below); its buttons do not, and Qt's minimum holds them (#1954).
         need = dock.minimumSizeHint().width()
     titles = {dock.windowTitle()} | {
         d.windowTitle() for d in shell.window.tabifiedDockWidgets(dock)
@@ -634,6 +634,21 @@ def _assert_traces_get_the_most_room(shell) -> None:
     assert page.width() > max(widths.values()), seen
 
 
+def _assert_the_list_row_and_the_ranker_text_show_whole(shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    table = shell.molecule_list
+    assert table.viewport().width() >= table.horizontalHeader().length()
+    labels = [
+        label
+        for label in shell._ranker_panel.widget.findChildren(QtWidgets.QLabel)
+        if label.isVisible() and label.text()
+    ]
+    assert labels
+    for label in labels:
+        assert label.height() >= label.heightForWidth(label.width()), label.text()
+
+
 @pytest.mark.parametrize("shown_first", [False, True], ids=["project-first", "window-first"])
 @pytest.mark.parametrize(("width", "height"), [(1920, 1080), (1366, 768)])
 def test_the_default_curate_layout_gives_the_traces_half_of_the_window(
@@ -653,6 +668,9 @@ def test_the_default_curate_layout_gives_the_traces_half_of_the_window(
     _settle(qapp)
     assert shell.window.width() <= width
     _assert_traces_get_the_most_room(shell)
+    if width == 1920:
+        # Only this screen has the room for both beside half a window of traces.
+        _assert_the_list_row_and_the_ranker_text_show_whole(shell)
     first = _layout_by_section(shell, qapp)[CURATE_SECTION]
 
     # On the whole screen, then after View -> Reset layout from an arrangement of the user's.
@@ -665,37 +683,6 @@ def test_the_default_curate_layout_gives_the_traces_half_of_the_window(
     _settle(qapp)
     _assert_traces_get_the_most_room(shell)
     assert _layout_by_section(shell, qapp)[CURATE_SECTION] == first
-
-
-def test_the_default_curate_layout_shows_a_whole_row_of_the_molecule_list(
-    launch, tmp_path, qapp, desktop_screen
-) -> None:
-    shell = launch()
-    shell.load_project(_store(tmp_path))
-    shell.show()
-    _settle(qapp)
-    table = shell.molecule_list
-    assert table.viewport().width() >= table.horizontalHeader().length()
-
-
-def test_the_ranker_text_shows_whole_beside_the_images_of_the_default_layout(
-    launch, tmp_path, qapp, desktop_screen
-) -> None:
-    from pyqtgraph.Qt import QtWidgets
-
-    shell = launch()
-    shell.load_project(_store(tmp_path))
-    _attach_wide_movie_dock(shell)
-    shell.show()
-    _settle(qapp)
-    labels = [
-        label
-        for label in shell._ranker_panel.widget.findChildren(QtWidgets.QLabel)
-        if label.isVisible() and label.text()
-    ]
-    assert labels
-    for label in labels:
-        assert label.height() >= label.heightForWidth(label.width()), label.text()
 
 
 def test_a_text_written_just_before_the_docks_are_fitted_counts(
