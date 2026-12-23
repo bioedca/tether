@@ -1,0 +1,94 @@
+{"kind": "pass", "t": 34.0, "where": "between", "how": "automatic", "gen": 2, "frozen": false, "wall": 0.265, "cpu": 0.264, "majflt": 0, "collected": 0, "test": ""}
+{"kind": "pass", "t": 35.6, "where": "between", "how": "automatic", "gen": 2, "frozen": false, "wall": 0.263, "cpu": 0.263, "majflt": 0, "collected": 0, "test": ""}
+{"kind": "census", "label": "between", "t": 36.9, "objects": 356000, "shells": 0, "maxrss": 406712}
+{"kind": "pass", "t": 42.1, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.292, "cpu": 0.288, "majflt": 0, "collected": 33318, "test": ""}
+{"kind": "pass", "t": 44.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.321, "cpu": 0.319, "majflt": 0, "collected": 87654, "test": ""}
+{"kind": "pass", "t": 46.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.314, "cpu": 0.311, "majflt": 0, "collected": 31181, "test": ""}
+{"kind": "pass", "t": 48.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.308, "cpu": 0.308, "majflt": 0, "collected": 22539, "test": ""}
+{"kind": "pass", "t": 49.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.279, "cpu": 0.277, "majflt": 0, "collected": 40133, "test": ""}
+{"kind": "pass", "t": 51.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.287, "cpu": 0.274, "majflt": 0, "collected": 28063, "test": ""}
+{"kind": "pass", "t": 53.5, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.308, "cpu": 0.303, "majflt": 0, "collected": 40246, "test": ""}
+{"kind": "pass", "t": 55.4, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.305, "cpu": 0.304, "majflt": 0, "collected": 22641, "test": ""}
+{"kind": "pass", "t": 57.3, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.299, "cpu": 0.299, "majflt": 0, "collected": 29250, "test": ""}
+{"kind": "pass", "t": 59.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.305, "cpu": 0.305, "majflt": 0, "collected": 1512, "test": ""}
+{"kind": "pass", "t": 62.3, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.313, "cpu": 0.312, "majflt": 0, "collected": 14486, "test": ""}
+{"kind": "pass", "t": 64.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.344, "cpu": 0.342, "majflt": 0, "collected": 138306, "test": ""}
+{"kind": "pass", "t": 68.5, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.332, "cpu": 0.332, "majflt": 0, "collected": 28732, "test": ""}
+{"kind": "pass", "t": 70.7, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.303, "cpu": 0.295, "majflt": 0, "collected": 0, "test": ""}
+{"kind": "pass", "t": 72.6, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.321, "cpu": 0.321, "majflt": 0, "collected": 8503, "test": ""}
+{"kind": "pass", "t": 74.6, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.316, "cpu": 0.316, "majflt": 0, "collected": 12445, "test": ""}
+{"kind": "pass", "t": 76.7, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.326, "cpu": 0.32, "majflt": 0, "collected": 4919, "test": ""}
+{"kind": "pass", "t": 80.1, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.305, "cpu": 0.301, "majflt": 0, "collected": 5701, "test": ""}
+{"kind": "pass", "t": 81.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.274, "cpu": 0.273, "majflt": 0, "collected": 3911, "test": ""}
+{"kind": "pass", "t": 83.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.304, "cpu": 0.302, "majflt": 0, "collected": 8374, "test": ""}
+{"kind": "pass", "t": 85.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.275, "cpu": 0.268, "majflt": 0, "collected": 8690, "test": ""}
+{"kind": "pass", "t": 87.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.268, "cpu": 0.268, "majflt": 0, "collected": 10246, "test": ""}
+{"kind": "pass", "t": 90.5, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.343, "cpu": 0.343, "majflt": 0, "collected": 561, "test": ""}
+{"kind": "pass", "t": 93.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.379, "cpu": 0.379, "majflt": 0, "collected": 40, "test": ""}
+{"kind": "pass", "t": 96.4, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.376, "cpu": 0.366, "majflt": 0, "collected": 712, "test": ""}
+{"kind": "census", "label": "between", "t": 97.6, "objects": 537038, "shells": 9, "maxrss": 730892}
+{"kind": "pass", "t": 99.1, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.399, "cpu": 0.398, "majflt": 0, "collected": 483, "test": ""}
+{"kind": "pass", "t": 102.6, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.379, "cpu": 0.366, "majflt": 0, "collected": 1497, "test": ""}
+{"kind": "pass", "t": 105.1, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.491, "cpu": 0.491, "majflt": 0, "collected": 3667, "test": ""}
+{"kind": "pass", "t": 109.6, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.489, "cpu": 0.489, "majflt": 0, "collected": 1950, "test": ""}
+{"kind": "pass", "t": 113.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.519, "cpu": 0.512, "majflt": 0, "collected": 628, "test": ""}
+{"kind": "pass", "t": 120.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.723, "cpu": 0.712, "majflt": 0, "collected": 49706, "test": ""}
+{"kind": "pass", "t": 128.3, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.809, "cpu": 0.794, "majflt": 0, "collected": 104298, "test": ""}
+{"kind": "pass", "t": 146.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.765, "cpu": 0.74, "majflt": 0, "collected": 749, "test": ""}
+{"kind": "pass", "t": 150.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.735, "cpu": 0.734, "majflt": 0, "collected": 69, "test": ""}
+{"kind": "pass", "t": 156.3, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.691, "cpu": 0.682, "majflt": 0, "collected": 55, "test": ""}
+{"kind": "census", "label": "between", "t": 157.9, "objects": 995062, "shells": 29, "maxrss": 1694716}
+{"kind": "pass", "t": 161.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.779, "cpu": 0.773, "majflt": 0, "collected": 75, "test": ""}
+{"kind": "pass", "t": 165.6, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.781, "cpu": 0.778, "majflt": 0, "collected": 242, "test": ""}
+{"kind": "pass", "t": 170.7, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.756, "cpu": 0.752, "majflt": 0, "collected": 143, "test": ""}
+{"kind": "pass", "t": 177.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.691, "cpu": 0.689, "majflt": 0, "collected": 693, "test": ""}
+{"kind": "pass", "t": 185.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.761, "cpu": 0.746, "majflt": 0, "collected": 136822, "test": ""}
+{"kind": "pass", "t": 190.5, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.594, "cpu": 0.587, "majflt": 0, "collected": 8140, "test": ""}
+{"kind": "pass", "t": 194.5, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.653, "cpu": 0.645, "majflt": 0, "collected": 221, "test": ""}
+{"kind": "pass", "t": 199.7, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.653, "cpu": 0.647, "majflt": 0, "collected": 1998, "test": ""}
+{"kind": "pass", "t": 204.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.855, "cpu": 0.852, "majflt": 0, "collected": 4314, "test": ""}
+{"kind": "pass", "t": 211.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.889, "cpu": 0.888, "majflt": 0, "collected": 1946, "test": ""}
+{"kind": "pass", "t": 217.1, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.752, "cpu": 0.744, "majflt": 0, "collected": 1986, "test": ""}
+{"kind": "census", "label": "between", "t": 218.8, "objects": 1197448, "shells": 69, "maxrss": 2195064}
+{"kind": "pass", "t": 222.3, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.738, "cpu": 0.738, "majflt": 0, "collected": 4864, "test": ""}
+{"kind": "pass", "t": 227.5, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.835, "cpu": 0.832, "majflt": 0, "collected": 1340, "test": ""}
+{"kind": "pass", "t": 232.6, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.914, "cpu": 0.913, "majflt": 0, "collected": 773, "test": ""}
+{"kind": "pass", "t": 239.5, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.109, "cpu": 1.108, "majflt": 0, "collected": 988, "test": ""}
+{"kind": "pass", "t": 247.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.97, "cpu": 0.953, "majflt": 0, "collected": 51418, "test": ""}
+{"kind": "pass", "t": 254.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.113, "cpu": 1.112, "majflt": 0, "collected": 5649, "test": ""}
+{"kind": "pass", "t": 261.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.124, "cpu": 1.112, "majflt": 0, "collected": 326, "test": ""}
+{"kind": "pass", "t": 268.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 0.94, "cpu": 0.931, "majflt": 0, "collected": 1727, "test": ""}
+{"kind": "pass", "t": 274.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.192, "cpu": 1.186, "majflt": 0, "collected": 1917, "test": ""}
+{"kind": "census", "label": "between", "t": 280.3, "objects": 1540167, "shells": 102, "maxrss": 2423184}
+{"kind": "pass", "t": 281.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.077, "cpu": 1.066, "majflt": 0, "collected": 23477, "test": ""}
+{"kind": "pass", "t": 289.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.298, "cpu": 1.297, "majflt": 0, "collected": 13984, "test": ""}
+{"kind": "pass", "t": 297.3, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.523, "cpu": 1.512, "majflt": 0, "collected": 132, "test": ""}
+{"kind": "pass", "t": 306.7, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.266, "cpu": 1.262, "majflt": 0, "collected": 121, "test": ""}
+{"kind": "pass", "t": 315.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.338, "cpu": 1.337, "majflt": 0, "collected": 11, "test": ""}
+{"kind": "pass", "t": 323.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.101, "cpu": 1.097, "majflt": 0, "collected": 395, "test": ""}
+{"kind": "pass", "t": 334.4, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.556, "cpu": 1.556, "majflt": 0, "collected": 51164, "test": ""}
+{"kind": "census", "label": "between", "t": 340.9, "objects": 1931767, "shells": 130, "maxrss": 3295212}
+{"kind": "pass", "t": 345.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 2.007, "cpu": 2.006, "majflt": 0, "collected": 212775, "test": ""}
+{"kind": "pass", "t": 358.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.986, "cpu": 1.977, "majflt": 0, "collected": 230854, "test": ""}
+{"kind": "pass", "t": 370.3, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.405, "cpu": 1.403, "majflt": 0, "collected": 35159, "test": ""}
+{"kind": "pass", "t": 378.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.412, "cpu": 1.412, "majflt": 0, "collected": 38551, "test": ""}
+{"kind": "pass", "t": 387.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.276, "cpu": 1.27, "majflt": 0, "collected": 153568, "test": ""}
+{"kind": "pass", "t": 395.8, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.404, "cpu": 1.403, "majflt": 0, "collected": 0, "test": ""}
+{"kind": "census", "label": "between", "t": 401.5, "objects": 1783881, "shells": 130, "maxrss": 3340236}
+{"kind": "pass", "t": 405.4, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.394, "cpu": 1.389, "majflt": 0, "collected": 4122, "test": ""}
+{"kind": "pass", "t": 413.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.429, "cpu": 1.423, "majflt": 0, "collected": 86555, "test": ""}
+{"kind": "pass", "t": 423.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.372, "cpu": 1.368, "majflt": 0, "collected": 9967, "test": ""}
+{"kind": "pass", "t": 432.6, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.348, "cpu": 1.342, "majflt": 0, "collected": 5364, "test": ""}
+{"kind": "pass", "t": 440.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.515, "cpu": 1.509, "majflt": 0, "collected": 23080, "test": ""}
+{"kind": "pass", "t": 450.9, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.658, "cpu": 1.645, "majflt": 0, "collected": 17428, "test": ""}
+{"kind": "pass", "t": 461.4, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.624, "cpu": 1.62, "majflt": 0, "collected": 1902, "test": ""}
+{"kind": "census", "label": "between", "t": 462.9, "objects": 2075682, "shells": 160, "maxrss": 3370844}
+{"kind": "pass", "t": 475.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.799, "cpu": 1.788, "majflt": 0, "collected": 9184, "test": ""}
+{"kind": "pass", "t": 486.3, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.634, "cpu": 1.626, "majflt": 0, "collected": 4868, "test": ""}
+{"kind": "pass", "t": 498.6, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.763, "cpu": 1.754, "majflt": 0, "collected": 1348, "test": ""}
+{"kind": "pass", "t": 510.5, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.669, "cpu": 1.666, "majflt": 0, "collected": 831, "test": ""}
+{"kind": "pass", "t": 521.0, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.905, "cpu": 1.9, "majflt": 0, "collected": 3187, "test": ""}
+{"kind": "census", "label": "between", "t": 524.2, "objects": 2502976, "shells": 201, "maxrss": 4594788}
+{"kind": "pass", "t": 533.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.686, "cpu": 1.674, "majflt": 0, "collected": 12944, "test": ""}
+{"kind": "pass", "t": 557.1, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.685, "cpu": 1.672, "majflt": 0, "collected": 24788, "test": ""}
+{"kind": "pass", "t": 567.2, "where": "between", "how": "asked", "gen": 2, "frozen": false, "wall": 1.707, "cpu": 1.689, "majflt": 0, "collected": 904, "test": ""}
