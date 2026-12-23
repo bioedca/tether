@@ -255,14 +255,23 @@ def _ran(tmp_path: Path) -> dict[str, set[str]]:
     return ran
 
 
-def _run_in_workers(tmp_path: Path, shifts: str) -> subprocess.CompletedProcess:
+#: The same for nine workers in three shifts: the second shift is gw3 to gw5 (#2122).
+_A_MODULE_IN_THREE_SHIFTS = _A_MODULE_IN_SHIFTS.replace(
+    '("gw2", "gw3")', '("gw3", "gw4", "gw5")'
+).replace('{"gw0", "gw1"}', '{"gw0", "gw1", "gw2"}')
+
+
+def _run_in_workers(
+    tmp_path: Path, shifts: str, workers: int = 4, modules: str = "abcd", source: str = ""
+) -> subprocess.CompletedProcess:
     (tmp_path / "conftest.py").write_bytes(_CONFTEST.read_bytes())
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "ended_workers.py").write_text(_WORKERS_THAT_ENDED, encoding="utf-8")
-    for name in "abcd":
-        (tmp_path / f"test_{name}.py").write_text(_A_MODULE_IN_SHIFTS, encoding="utf-8")
+    for name in modules:
+        path = tmp_path / f"test_{name}.py"
+        path.write_text(source or _A_MODULE_IN_SHIFTS, encoding="utf-8")
     cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "ended_workers", "-v"]
-    cmd += ["-n", "4", "--dist", "load", "--max-worker-restart", "0", str(tmp_path)]
+    cmd += ["-n", str(workers), "--dist", "load", "--max-worker-restart", "0", str(tmp_path)]
     env = {**os.environ, "TETHER_TEST_SHIFTS": shifts}
     return subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
 
@@ -283,6 +292,25 @@ def test_two_shifts_give_each_half_of_the_modules_to_its_own_workers(tmp_path) -
         for line in path.read_text(encoding="utf-8").splitlines()
     ]
     assert sorted(lines) == sorted(f"test_{name} {n}" for name in "abcd" for n in range(12))
+
+
+@pytest.mark.parametrize("modules", ["a", "ab"])
+def test_fewer_modules_than_shifts_make_no_shift_larger(tmp_path, modules) -> None:
+    """Nine workers in three shifts are three at a time, whatever the session collects (#2122)."""
+    pytest.importorskip("xdist")
+    assert '"gw5")' in _A_MODULE_IN_THREE_SHIFTS and '"gw2"}' in _A_MODULE_IN_THREE_SHIFTS
+    proc = _run_in_workers(tmp_path, "3", 9, modules, _A_MODULE_IN_THREE_SHIFTS)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert f"{12 * len(modules)} passed" in proc.stdout
+    ran = _ran(tmp_path)
+    assert ran["test_a"] <= {"gw0", "gw1", "gw2"}, ran
+    assert ran.get("test_b", set()) <= {"gw3", "gw4", "gw5"}, ran
+    lines = [
+        line
+        for path in tmp_path.glob("ran-*.txt")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert sorted(lines) == sorted(f"test_{name} {n}" for name in modules for n in range(12))
 
 
 def test_without_the_variable_the_scheduler_is_the_one_of_pytest_xdist(tmp_path) -> None:
