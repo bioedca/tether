@@ -786,6 +786,7 @@ class AnalysisSection:
         form.addWidget(QtWidgets.QLabel("Plot"))
         self._plot_combo = _plot_list(self._sync_plot_entries)
         self._plot_combo.setObjectName("analysis-plot")
+        self._plot_combo.setAccessibleName("Plot")
         # The codes of the plots show at the Expert detail level only (#1974).
         self._expert = False
         # Each entry's data is its registry id; its line and its reason have their own roles.

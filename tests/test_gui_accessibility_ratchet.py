@@ -93,7 +93,7 @@ _GAPS: dict[tuple[str, str, str], int] = {
     ("dock prepare-import", "focus", "Open the guide Import movies"): 1,
     ("dock prepare-import", "name", "PlotWidget"): 1,
     ("dock prepare-import", "trap", "QTableWidget"): 3,
-    ("page analyze", "name", "QComboBox"): 2,
+    ("page analyze", "name", "QComboBox"): 1,
     ("page analyze", "name", "QSpinBox"): 3,
     ("page analyze", "name", "analysis-layers"): 1,
     ("page curate", "focus", "dim ×"): 1,
