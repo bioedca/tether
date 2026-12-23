@@ -16,8 +16,9 @@ category can go to several selected results at once, after a confirmation that s
 count. Bulk accept and bulk reject are not offered here.
 
 The header names the features that the distance reads, so that "similar" has a stated
-meaning. When molecules have no feature values (#1967), the header says so in plain words and
-the dock offers **Compute now**, which computes them as a job with progress and **Cancel**.
+meaning. A search with no result shows an empty state in its place: why there is none, and,
+when molecules have no feature values (#1967), **Compute now**, which computes them as a job
+with progress and **Cancel**.
 Like the rest of ``tether.gui``, [`SimilarPanel`][] is a composition wrapper, and importing
 this module costs no Qt.
 """
@@ -29,7 +30,14 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-__all__ = ["COLUMNS", "SCOPE_TEXT", "SimilarPanel", "distance_text", "header_text"]
+__all__ = [
+    "COLUMNS",
+    "SCOPE_TEXT",
+    "SimilarPanel",
+    "distance_text",
+    "header_text",
+    "no_result_text",
+]
 
 #: The text of each scope in the dock's scope box, in the order of
 #: [`SIMILAR_SCOPES`][tether.services.ranking.SIMILAR_SCOPES].
@@ -49,6 +57,11 @@ def distance_text(distance: float) -> str:
     return f"{distance:.3f}"
 
 
+def no_result_text(name: str, scope: str) -> str:
+    """Return what happened when a search found nothing: ``"No traces like … in its movie"``."""
+    return f"No traces like {name} in {_SCOPE_WORDS.get(scope, scope)}"
+
+
 def header_text(
     name: str,
     scope: str,
@@ -63,9 +76,9 @@ def header_text(
 
     ``reason`` replaces the result with why there is none.
     """
-    where = _SCOPE_WORDS.get(scope, scope)
     if reason is not None:
-        return f"No traces like {name} in {where}: {reason}."
+        return f"{no_result_text(name, scope)}: {reason}."
+    where = _SCOPE_WORDS.get(scope, scope)
     noun = "molecule" if count == 1 else "molecules"
     lines = [f"Traces like {name} in {where}, the nearest first: {count} {noun}."]
     if features:
@@ -145,17 +158,20 @@ class SimilarPanel:
         self._header.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         layout.addWidget(self._header)
 
-        # Shown with a header that says molecules lack their feature values (#1967).
+        # In place of the header when there is no result; Compute now shows with it when
+        # molecules lack their feature values (#1967).
+        from tether.gui.messages import EmptyState
         from tether.gui.ranker_panel import COMPUTE_NOW, COMPUTE_TIP
 
-        self._compute_button = QtWidgets.QPushButton(COMPUTE_NOW)
-        self._compute_button.setAccessibleName("Compute feature values now")
-        self._compute_button.setToolTip(COMPUTE_TIP)
-        self._compute_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
-        self._compute_button.setVisible(False)
-        if compute is not None:
-            self._compute_button.clicked.connect(lambda: compute())
-        layout.addWidget(self._compute_button)
+        self._empty = EmptyState(
+            "Similar traces header",
+            (COMPUTE_NOW, compute),
+            action_name="Compute feature values now",
+            action_tip=COMPUTE_TIP,
+            takes_focus=False,
+        )
+        self._empty.button.setVisible(False)
+        layout.addWidget(self._empty.widget)
 
         self._table = QtWidgets.QTableWidget(0, len(COLUMNS))
         self._table.setAccessibleName("Similar traces")
@@ -203,8 +219,8 @@ class SimilarPanel:
 
     @property
     def header(self) -> str:
-        """The header, as shown."""
-        return self._header.text()
+        """The header, as shown: what was searched, or why there is no result."""
+        return self._header.text() if self._empty.text is None else self._empty.text
 
     @property
     def scope(self) -> str:
@@ -239,7 +255,7 @@ class SimilarPanel:
     @property
     def compute_button(self) -> Any:
         """The **Compute now** button, shown when molecules lack feature values (#1967)."""
-        return self._compute_button
+        return self._empty.button
 
     @property
     def table(self) -> Any:
@@ -267,16 +283,22 @@ class SimilarPanel:
         rows: Sequence[tuple[str, str, str, str]],
         categories: Sequence[str],
         *,
+        empty: bool = False,
         offer_compute: bool = False,
     ) -> None:
         """Show a new result: its header, its scope, its rows and the categories offered.
 
-        ``offer_compute`` shows **Compute now** under the header (#1967).
+        ``empty`` says that there is no result and ``header`` says why; ``offer_compute``
+        then shows **Compute now** under it (#1967).
         """
         from pyqtgraph.Qt import QtWidgets
 
-        self._header.setText(header)
-        self._compute_button.setVisible(offer_compute)
+        self._header.setText("" if empty else header)
+        self._header.setVisible(not empty)
+        if empty:
+            self._empty.show(header, offer=offer_compute)
+        else:
+            self._empty.hide()
         index = self._scope.findData(scope)
         if index >= 0:
             self._scope.setCurrentIndex(index)
