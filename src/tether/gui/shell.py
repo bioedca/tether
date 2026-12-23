@@ -110,10 +110,13 @@ from tether.gui.sections import (
 from tether.gui.task_service import TaskService
 from tether.gui.undo import (
     CATEGORY,
+    CATEGORY_LIST,
     CURATION,
     CURATION_BULK,
+    TAGS,
     WINDOW,
     WINDOW_BULK,
+    CategoryListState,
     UndoEntry,
     UndoStack,
     WindowState,
@@ -129,6 +132,7 @@ from tether.services.curation import (
     curation_traces,
     molecule_states,
     overlap_lookup,
+    restore_molecule_tags,
     stored_molecule,
     stored_rows,
     summed_bleach_frame,
@@ -515,6 +519,36 @@ def _category_state(rows: Sequence[StoredMolecule]) -> tuple[tuple[str, str], ..
     if not rows:
         raise KeyError("no stored row of the molecule")
     return tuple((m.molecule_id, m.category) for m in rows)
+
+
+def _tag_state(rows: Sequence[StoredMolecule]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Each stored row's ``(molecule_id, tags)``, the tag state an undo writes back (#1939).
+
+    Raises ``KeyError`` when ``rows`` is empty.
+    """
+    if not rows:
+        raise KeyError("no stored row of the molecule")
+    return tuple((m.molecule_id, m.tags) for m in rows)
+
+
+def _category_list_state(
+    path: str | Path, condition_id: str, keys: Sequence[str] = ()
+) -> CategoryListState:
+    """The category list of ``condition_id`` as an undo writes it back (#1939).
+
+    ``keys`` are the molecules a rename writes; the state holds the category of each of
+    their rows that is of the condition.
+    """
+    from tether.services.curation import category_names
+
+    rows: dict[str, list[StoredMolecule]] = {}
+    for stored in stored_rows(path, keys) if keys else ():
+        if stored.condition_id == condition_id:
+            rows.setdefault(stored.molecule_key, []).append(stored)
+    return CategoryListState(
+        names=tuple(category_names(path, condition_id)),
+        rows=tuple((key, _category_state(rows[key])) for key in keys if key in rows),
+    )
 
 
 def _movie_panel_unavailable() -> str | None:
@@ -5078,7 +5112,7 @@ class TetherShell:
                 CATEGORY,
                 key,
                 list_row,
-                f"category {name} for {target}",
+                f"category {name} of {target}",
                 before,
                 after=_read_or_none(read),
             )
@@ -9730,7 +9764,8 @@ class TetherShell:
         nor the ranker's labels. Refused with a status message, with nothing written: in a
         read-only project, while idealization runs, with no project molecule selected, and
         for a tag with a comma or a control character or a tag of the pipeline. A tag the
-        molecule carries already writes nothing. Returns whether a tag was written.
+        molecule carries already writes nothing. A written tag is one step of the undo list
+        (#1939). Returns whether a tag was written.
         """
         return self._write_tag(tag, add=True)
 
@@ -9738,7 +9773,8 @@ class TetherShell:
         """Remove the free tag ``tag`` from the selected molecule (#634).
 
         A click on the tag in the trace dock. The same rules as [`add_tag`][]; a tag of
-        the pipeline is refused. Returns whether a tag was removed.
+        the pipeline is refused. An undo puts the tag back in its earlier place. Returns
+        whether a tag was removed.
         """
         return self._write_tag(tag, add=False)
 
@@ -9756,6 +9792,11 @@ class TetherShell:
         target = self._logged_name(key, row)
         name = tag.strip()
         write = add_molecule_tag if add else remove_molecule_tag
+
+        def read() -> tuple[tuple[str, tuple[str, ...]], ...]:
+            return _tag_state(stored_rows(project.path, (key,)))
+
+        before = _read_or_none(read)
         try:
             self._guard_session_write(project, nonce)
             written = write(project, key, name, labeler=self._curator_name)
@@ -9763,8 +9804,13 @@ class TetherShell:
             self._status(f"{verb} refused: {exc}")
             return False
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            self._keep_history_if_unchanged(key, before, read)
             self._status(f"{verb} failed: {exc}")
             return False
+        if written:
+            step = f"tag “{name}”" if add else f"removal of tag “{name}”"
+            after = _read_or_none(read)
+            self._record_undo(TAGS, key, row, f"{step} of {target}", before, after=after)
         rows = self._molecule_view.rows_of_key(key)
         for each in rows:
             state = self._molecule_view.state(each)
@@ -10073,7 +10119,12 @@ class TetherShell:
         self._sync_undo_actions()
 
     def _keep_history_if_unchanged(
-        self, key: str | tuple[str, ...], before: object, read: Callable[[], object]
+        self,
+        key: str | tuple[str, ...],
+        before: object,
+        read: Callable[[], object],
+        *,
+        condition_id: str = "",
     ) -> None:
         """Keep molecule ``key``'s entries after a failed write only if its state is unchanged.
 
@@ -10081,28 +10132,37 @@ class TetherShell:
         its label and then fail on its reject-log row. An undo or a redo written over such
         a state would take it back unseen, so the molecule's entries leave both lists
         unless its state can be read and still equals ``before``. A tuple of keys (a bulk
-        entry, #643) drops the entries of each of them.
+        entry, #643) drops the entries of each of them, and ``condition_id`` those of the
+        condition's category list (#1939).
         """
         if before is not None and _read_or_none(read) == before:
             return
-        self._forget_undo(*((key,) if isinstance(key, str) else key))
+        self._forget_undo(*((key,) if isinstance(key, str) else key), condition_id=condition_id)
 
-    def _forget_undo(self, *keys: str) -> None:
+    def _forget_undo(self, *keys: str, condition_id: str = "") -> None:
         """Drop the entries of each molecule of ``keys`` from both lists.
 
         See [`UndoStack.forget`][]. A bulk entry passes every key it holds, so no molecule
         of it keeps an earlier entry that its stored state no longer supports (#643).
+        ``condition_id`` drops the entries of that condition's category list too (#1939).
         """
         for key in keys:
             self._undo.forget(key)
+        if condition_id:
+            self._undo.forget_condition(condition_id)
         self._sync_undo_actions()
 
     def _sync_undo_actions(self) -> None:
         """Name the action each Edit entry acts on, and enable it only when there is one."""
         undo, redo = self._undo.undo_entry, self._undo.redo_entry
-        self._act_undo.setText(f"&Undo {undo.description}" if undo else "&Undo")
+
+        def name(entry: UndoEntry) -> str:
+            # A menu reads a lone "&" as a mnemonic, and a category or a tag can hold one.
+            return entry.description.replace("&", "&&")
+
+        self._act_undo.setText(f"&Undo {name(undo)}" if undo else "&Undo")
         self._act_undo.setEnabled(undo is not None)
-        self._act_redo.setText(f"&Redo {redo.description}" if redo else "&Redo")
+        self._act_redo.setText(f"&Redo {name(redo)}" if redo else "&Redo")
         self._act_redo.setEnabled(redo is not None)
 
     def undo(self) -> bool:
@@ -10110,7 +10170,8 @@ class TetherShell:
 
         The molecule gets its stored state from before the action again, by new writes:
         the curation log and the molecule edit log gain rows and lose none (PRD §5.1).
-        The list then selects that molecule. Refused, with a status message, while the
+        The list then selects that molecule. A change to a category list (#1939) is taken
+        back whole and selects none. Refused, with a status message, while the
         project is read-only, while idealization runs, and when there is nothing to undo.
         Returns whether a state was written back.
         """
@@ -10141,7 +10202,7 @@ class TetherShell:
             # Something the lists do not hold changed the molecule since (a return-leg
             # import, a bulk reject, a step the store refused): writing this step would
             # take that back unseen, so the molecule's entries leave both lists.
-            self._forget_undo(*entry.molecule_keys)
+            self._forget_undo(*entry.molecule_keys, condition_id=entry.condition_id)
             self._status(
                 f"{verb} unavailable: {entry.description} was changed since by an edit "
                 "that cannot be undone, so its steps are no longer on the lists"
@@ -10164,6 +10225,7 @@ class TetherShell:
                 entry.molecule_keys,
                 entry.before if redo else entry.after,
                 lambda: self._read_entry_state(project, entry),
+                condition_id=entry.condition_id,
             )
             still_there = self._undo.redo_entry if redo else self._undo.undo_entry
             if still_there is entry:
@@ -10196,6 +10258,10 @@ class TetherShell:
             return _bulk_window_states(project.path, entry.keys)
         if entry.kind == CATEGORY:
             return _category_state(stored_rows(project.path, (key,)))
+        if entry.kind == TAGS:
+            return _tag_state(stored_rows(project.path, (key,)))
+        if entry.kind == CATEGORY_LIST:
+            return _category_list_state(project.path, entry.condition_id, entry.keys)
         return _window_state(stored_rows(project.path, (key,)), entry.row)
 
     def _write_undo_state(
@@ -10209,10 +10275,11 @@ class TetherShell:
         """Write ``state`` back for ``entry``'s molecule by the action's own setters.
 
         Each write appends to its log: ``/labels`` (and ``/labels/reject_log``) for an
-        accept or reject, ``/settings/molecule_audit`` for a category or a window, whose
-        ``reason`` column then reads ``undo`` or ``redo``. ``write_guard``, when given, runs
-        before each molecule's window write of a photobleach mark, so a lock lost part way
-        stops the writes.
+        accept or reject, ``/settings/molecule_audit`` for a category or a window and
+        ``/settings/tag_audit`` for a tag, whose ``reason`` column then reads ``undo`` or
+        ``redo``. A category list has no log: it is written whole, and only the molecules a
+        rename wrote gain rows. ``write_guard``, when given, runs before each molecule's write
+        of a photobleach mark or a rename, so a lock lost part way stops the writes.
         """
         key = entry.molecule_key
         labeler = self._labeler_kwargs()
@@ -10243,6 +10310,12 @@ class TetherShell:
             )
         elif entry.kind == CATEGORY:
             project.restore_categories(key, dict(state), reason=reason, **labeler)
+        elif entry.kind == TAGS:
+            restore_molecule_tags(
+                project, key, dict(state), labeler=self._curator_name, reason=reason
+            )
+        elif entry.kind == CATEGORY_LIST:
+            self._write_category_list_state(project, entry, state, reason, write_guard)
         elif entry.kind == WINDOW_BULK:
             # One step for every window of a photobleach mark (#1959), each by new rows.
             for each, window in state:
@@ -10260,6 +10333,38 @@ class TetherShell:
                 project.reset_analysis_window(key, reason=reason, **labeler)
             else:
                 project.restore_analysis_windows(key, dict(window.rows), reason=reason, **labeler)
+
+    def _write_category_list_state(
+        self,
+        project: Project,
+        entry: UndoEntry,
+        state: CategoryListState,
+        reason: str,
+        write_guard: Callable[[], None] | None,
+    ) -> None:
+        """Write a condition's category list back, then the molecules a rename wrote (#1939).
+
+        The list goes first: the library gives a molecule only a name its list holds. A row
+        whose earlier name the list does not hold cannot be written back, so the step is
+        refused before any write rather than part way.
+        """
+        other = entry.after if state == entry.before else entry.before
+        now = {molecule_id: name for _, rows in other.rows for molecule_id, name in rows}
+        changed = [
+            (key, {molecule_id: name for molecule_id, name in rows if now.get(molecule_id) != name})
+            for key, rows in state.rows
+        ]
+        for _, rows in changed:
+            for name in rows.values():
+                if name and name not in state.names:
+                    raise ValueError(f"the category “{name}” of a molecule is not in the list")
+        project.set_category_list(entry.condition_id, list(state.names))
+        for key, rows in changed:
+            if not rows:
+                continue
+            if write_guard is not None:
+                write_guard()
+            project.restore_categories(key, rows, reason=reason, **self._labeler_kwargs())
 
     def _refresh_undo_rows(self, project: Project, entry: UndoEntry) -> None:
         """Show the stored state of ``entry``'s molecule on its list rows and trace view."""
@@ -10280,14 +10385,21 @@ class TetherShell:
                 )
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
-            elif entry.kind == CATEGORY:
-                # Each list row shows its own stored category; a listed row the store
-                # does not hold shows its key's first.
-                by_row = {m.row: m for m in stored_rows(project.path, (key,))}
-                first = next(iter(by_row.values()))
-                for i in rows:
-                    own = by_row.get(self._store_row(i), first)
-                    self._molecule_view.update_rows([i], category=own.category)
+            elif entry.kind in (CATEGORY, CATEGORY_LIST, TAGS):
+                # Each list row shows its own stored category and tags; a listed row the
+                # store does not hold shows its key's first.
+                stored: dict[str, dict[int, StoredMolecule]] = {}
+                for m in stored_rows(project.path, entry.molecule_keys):
+                    stored.setdefault(m.molecule_key, {})[m.row] = m
+                for each, by_row in stored.items():
+                    first = next(iter(by_row.values()))
+                    for i in self._molecule_view.rows_of_key(each):
+                        own = by_row.get(self._store_row(i), first)
+                        self._molecule_view.update_rows([i], category=own.category, tags=own.tags)
+                if entry.kind == TAGS:
+                    self._sync_tag_completions()
+                elif entry.kind == CATEGORY_LIST:
+                    self._cheatsheet.refresh()  # the number keys follow the list (#633)
             else:
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
@@ -10360,7 +10472,7 @@ class TetherShell:
             CATEGORY,
             key,
             row,
-            f"category {integer_class} ({name}) for {target}",
+            f"category {integer_class} ({name}) of {target}",
             before,
             after=_read_or_none(read),
         )
@@ -10394,7 +10506,7 @@ class TetherShell:
             CATEGORY,
             key,
             row,
-            f"category clearing for {target}",
+            f"category clearing of {target}",
             before,
             after=_read_or_none(read),
         )
@@ -10521,13 +10633,76 @@ class TetherShell:
         self._cheatsheet.refresh()
         return CategoryEdit(ok=True, names=tuple(names), message=message)
 
+    def _record_category_list_undo(
+        self,
+        project: Project,
+        condition_id: str,
+        description: str,
+        before: CategoryListState | None,
+        keys: tuple[str, ...] = (),
+    ) -> None:
+        """Put a stored change of a condition's category list on the undo list (#1939).
+
+        ``keys`` are the molecules a rename wrote. When a state cannot be read, the change is
+        stored but cannot be undone, and the entries of the list and of ``keys`` leave both
+        lists, as [`_record_undo`][] does for a molecule.
+        """
+        after = _read_or_none(lambda: _category_list_state(project.path, condition_id, keys))
+        if before is None or after is None:
+            self._undo.clear_redo()
+            self._forget_undo(*keys, condition_id=condition_id)
+            return
+        if after == before:
+            return
+        self._undo.push(
+            UndoEntry(
+                CATEGORY_LIST,
+                "",
+                -1,
+                description,
+                before,
+                after,
+                keys=keys,
+                condition_id=condition_id,
+            )
+        )
+        self._sync_undo_actions()
+
+    def _write_category_list(
+        self,
+        project: Project,
+        nonce: str,
+        condition_id: str,
+        write: Callable[[], Any],
+        describe: Callable[[tuple[str, ...]], str],
+    ) -> tuple[str, ...]:
+        """Run one change of a condition's list that writes no molecule; return the new names.
+
+        The list before and after goes on the undo list as ``describe(names)`` (#1939). A
+        failed write is raised again for the caller to report.
+        """
+
+        def read() -> CategoryListState:
+            return _category_list_state(project.path, condition_id)
+
+        before = _read_or_none(read)
+        try:
+            self._guard_session_write(project, nonce)
+            names = tuple(write().categories)
+        except Exception:
+            self._keep_history_if_unchanged((), before, read, condition_id=condition_id)
+            raise
+        self._record_category_list_undo(project, condition_id, describe(names), before)
+        return names
+
     def add_category(self, name: str, *, condition_id: str | None = None) -> CategoryEdit:
         """Add ``name`` at the end of the list of a condition.
 
         ``condition_id`` names the condition; ``None`` takes the selected molecule's, as
         it does for each of the list changes below. It calls
         [`Project.add_category`][tether.project.core.Project.add_category] under the
-        session's lock. The new name takes the next number key.
+        session's lock. The new name takes the next number key. Each of the list changes is
+        one step of the undo list (#1939).
         """
         verb = "Add category"
         target = self._category_target(verb, condition_id)
@@ -10535,11 +10710,15 @@ class TetherShell:
             return self._category_failed(self.status_message, condition_id, post=False)
         project, condition_id, nonce = target
         try:
-            self._guard_session_write(project, nonce)
-            result = project.add_category(condition_id, name)
+            names = self._write_category_list(
+                project,
+                nonce,
+                condition_id,
+                lambda: project.add_category(condition_id, name),
+                lambda names: f"add of category “{names[-1]}”",
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             return self._category_failed(f"{verb} failed: {exc}", condition_id)
-        names = result.categories
         return self._category_done(names, f"Category {len(names)} ({names[-1]}) added")
 
     def rename_category(
@@ -10559,11 +10738,19 @@ class TetherShell:
         if target is None:
             return self._category_failed(self.status_message, condition_id, post=False)
         project, condition_id, nonce = target
+        members: tuple[str, ...] = ()
+
+        def read() -> CategoryListState:
+            return _category_list_state(project.path, condition_id, members)
+
+        before = None
         try:
             members = self._category_members(condition_id, old)
+            before = _read_or_none(read)
             self._guard_session_write(project, nonce)
             result = project.rename_category(condition_id, old, new)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            self._keep_history_if_unchanged(members, before, read, condition_id=condition_id)
             return self._category_failed(f"{verb} failed: {exc}", condition_id)
         renamed = result.categories[result.code_of(new.strip())]
         reason = f"category renamed from {old!r} to {renamed!r}"
@@ -10574,6 +10761,9 @@ class TetherShell:
                 project.set_category(key, renamed, reason=reason, **self._labeler_kwargs())
             except Exception as exc:  # noqa: BLE001 - say what is left, never hide it
                 left = len(members) - moved
+                # Renamed part way: no step can take that back whole (#1939).
+                self._undo.clear_redo()
+                self._forget_undo(*members, condition_id=condition_id)
                 self._after_states_changed()
                 return self._category_failed(
                     f"{verb}: “{old}” is now “{renamed}” in the list, but {left} of "
@@ -10582,6 +10772,13 @@ class TetherShell:
                 )
             self._molecule_view.update_rows(self._molecule_view.rows_of_key(key), category=renamed)
             moved += 1
+        self._record_category_list_undo(
+            project,
+            condition_id,
+            f"rename of category “{old}” to “{renamed}”",
+            before,
+            keys=members,
+        )
         self._after_states_changed()
         noun = "molecule keeps" if moved == 1 else "molecules keep"
         return self._category_done(
@@ -10603,15 +10800,20 @@ class TetherShell:
         project, condition_id, nonce = target
         try:
             used = len(self._category_members(condition_id, name))
-            self._guard_session_write(project, nonce)
-            result = project.remove_category(condition_id, name)
+            names = self._write_category_list(
+                project,
+                nonce,
+                condition_id,
+                lambda: project.remove_category(condition_id, name),
+                lambda _names: f"removal of category “{name}”",
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             return self._category_failed(f"{verb} failed: {exc}", condition_id)
         message = f"Category “{name}” removed"
         if used:
             noun = "molecule keeps" if used == 1 else "molecules keep"
             message += f"; {used} {noun} it as a name that is not in the list"
-        return self._category_done(result.categories, message)
+        return self._category_done(names, message)
 
     def move_category(
         self, name: str, offset: int, *, condition_id: str | None = None
@@ -10646,13 +10848,16 @@ class TetherShell:
             )
         names.insert(target_index, names.pop(index))
         try:
-            self._guard_session_write(project, nonce)
-            result = project.set_category_list(condition_id, names)
+            stored = self._write_category_list(
+                project,
+                nonce,
+                condition_id,
+                lambda: project.set_category_list(condition_id, names),
+                lambda _names: f"move of category “{name}”",
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             return self._category_failed(f"{verb} failed: {exc}", condition_id)
-        return self._category_done(
-            result.categories, f"Category “{name}” is now category {target_index + 1}"
-        )
+        return self._category_done(stored, f"Category “{name}” is now category {target_index + 1}")
 
     def start_category_list(
         self, names: Sequence[str], action: str, *, condition_id: str | None = None
@@ -10682,15 +10887,18 @@ class TetherShell:
                     f"{noun}. A list is started only for a condition with no category.",
                     condition_id,
                 )
-            self._guard_session_write(project, nonce)
-            result = project.set_category_list(condition_id, list(names))
+            stored = self._write_category_list(
+                project,
+                nonce,
+                condition_id,
+                lambda: project.set_category_list(condition_id, list(names)),
+                lambda _names: "start of the category list",
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             return self._category_failed(f"{action} failed: {exc}", condition_id)
-        count = len(result.categories)
+        count = len(stored)
         noun = "category" if count == 1 else "categories"
-        return self._category_done(
-            result.categories, f"{action}: {count} {noun} added, keys 1 to {count}"
-        )
+        return self._category_done(stored, f"{action}: {count} {noun} added, keys 1 to {count}")
 
     def category_sources(self, condition_id: str) -> tuple[CategorySource, ...]:
         """The other conditions of the project that have a category, for **Copy from…**.
@@ -10841,7 +11049,7 @@ class TetherShell:
             lambda: project.set_analysis_window(key, *wanted, **self._labeler_kwargs()),
             verb,
             "Analysis window",
-            f"analysis-window {name}",
+            "analysis window",
         )
 
     def _reset_window(self) -> None:
@@ -10861,7 +11069,7 @@ class TetherShell:
             lambda: project.reset_analysis_window(key, **self._labeler_kwargs()),
             verb,
             "Analysis window reset to",
-            "window reset",
+            "analysis window reset",
         )
 
     def _photobleach(self) -> None:
@@ -10910,7 +11118,7 @@ class TetherShell:
             lambda: project.set_analysis_window(key, start, bleach, **self._labeler_kwargs()),
             verb,
             f"{found} analysis window",
-            "photobleach edit",
+            "photobleach mark",
         )
 
     @property
@@ -11073,7 +11281,7 @@ class TetherShell:
             )
             return
         after = _window_state(tuple(by_row.values()), store_row)
-        description = f"{undo_text} for {target}"
+        description = f"{undo_text} of {target}"
         self._record_undo(WINDOW, key, row, description, before, after=after)
         selected = by_row.get(store_row) or next(iter(by_row.values()))
         start, stop = selected.window

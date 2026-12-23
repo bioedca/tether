@@ -16,10 +16,11 @@ molecule (or of the selected condition) and edits them:
 The row is presentational: it writes nothing and reads no project. It hands the tag to
 add or remove to the callbacks the owner connects, and the owner writes it through the
 tag service functions of [`tether.services.curation`][], which refuse a tag with a comma
-and say why. A tag is independent of accept, reject and category, and is not a training
-label for the ranker. The field is a text-entry widget, so the bare curation keys do not
-act while it has the focus (PRD §7.3). Like the dock, the row imports Qt only when it is
-built.
+and say why. The shell also puts each change of a molecule's tags on the undo list, so
+**Edit → Undo** takes back a tag typed or clicked by mistake (#1939). A tag is
+independent of accept, reject and category, and is not a training label for the ranker.
+The field is a text-entry widget, so the bare curation keys do not act while it has the
+focus (PRD §7.3). Like the dock, the row imports Qt only when it is built.
 
 ``Enter`` in the field adds the tag and stops there (#1963): [`keep_enter`][] keeps it from
 reaching the default button of a dialog that hosts the row, such as **Close** of the
