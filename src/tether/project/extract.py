@@ -2249,6 +2249,8 @@ def add_movie_to_project(
     map_frame_steps: ChannelRecipe | None = None,
     donor_recipe: ChannelRecipe | None = None,
     acceptor_recipe: ChannelRecipe | None = None,
+    condition: str | None = None,
+    frame_time: float | None = None,
 ) -> ExtractionSummary:
     """Extract ``movie_path`` and append it to the existing project ``project_path``.
 
@@ -2301,6 +2303,13 @@ def add_movie_to_project(
     donor_recipe, acceptor_recipe:
         The movie's channel recipes, run on each channel after the cut; as for
         [`extract_movie`][] (#1436, ADR-0164).
+    condition:
+        The name of the movie's condition; as for [`extract_movie`][] (#1951). Its
+        ``/conditions`` row is part of the same publish. ``None`` keeps the condition of
+        the file name.
+    frame_time:
+        Seconds per frame for a movie whose file records none; as for
+        [`extract_movie`][] (#1951). A frame time that the file records is kept.
 
     Returns
     -------
@@ -2325,6 +2334,9 @@ def add_movie_to_project(
 
     _check_inputs(movie_path, tmap, tdat, map_path, acceptor_path)
     _check_recipes(donor_recipe, acceptor_recipe)
+    _check_condition_and_frame_time(condition, frame_time)
+    if condition is not None:
+        condition = condition.strip()
     if not project_path.is_file():
         raise ExtractionError(
             f"project not found: {project_path} (extract_movie creates a new project)"
@@ -2374,7 +2386,14 @@ def add_movie_to_project(
             # The copy is the state that will be published: check it, not the name.
             _refuse_duplicate_movie(stage, extracted.sha256, movie_path)
             movie_id, calibration_id, molecule_ids = _persist(
-                stage, extracted, movie_path, tmap=tmap, tdat=tdat, map_path=map_path
+                stage,
+                extracted,
+                movie_path,
+                tmap=tmap,
+                tdat=tdat,
+                map_path=map_path,
+                condition=condition,
+                frame_time=frame_time,
             )
             _mark_project_stages_unfinished(stage)
     except ExtractionError:
@@ -2383,7 +2402,15 @@ def add_movie_to_project(
         raise ExtractionError(f"failed to append to {project_path.name}: {exc}") from exc
 
     return _summary(
-        project_path, extracted, movie_id, calibration_id, molecule_ids, map_path=map_path
+        project_path,
+        extracted,
+        movie_id,
+        calibration_id,
+        molecule_ids,
+        map_path=map_path,
+        condition_id=_named_condition(parse_filename(movie_path.name), condition).condition_id,
+        condition=condition,
+        frame_time=frame_time,
     )
 
 
