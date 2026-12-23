@@ -100,8 +100,9 @@ options for 5 to 7.
 ### 2. The tier the changed files call for
 
 `<py> .agents/bin/greptile_usage.py --tier <PR>` prints it. It reads GitHub's list of changed files,
-a renamed file by both names, with each file's added and deleted lines. The first test that holds
-decides:
+a renamed file by both names, with each file's added and deleted lines. A docs-only or test-only
+pull request, as `--kind` reads it, is `lite` whatever its paths: a Markdown file inside a directory
+the table names asks for nothing paid. For any other pull request the first test that holds decides:
 
 | Tier | Changed files |
 | --- | --- |
@@ -183,8 +184,11 @@ instant reads its later free reviews as credits too: a clean review's only trace
 Greptile's summary comment, which does not date them, so the counter is read whole, high and so the
 safe way. The maintainer sets the budget again once this merges, which starts a count under the new
 prices alone: `GREPTILE_BUDGET` to the credits Greptile's usage page shows, as a whole number, and
-`GREPTILE_BUDGET_SINCE` to the instant he read them, at or after `TIERED_SINCE`. Until this merges
-the script on `main` still counts every review as one credit, so the budget stays as it is.
+`GREPTILE_BUDGET_SINCE` to the instant he read them, at or after `TIERED_SINCE`. He reads them while
+no paid review is running: Greptile charges a review when it completes and the script counts it
+from the time of its request, so one asked before that instant and finished after it would be in
+neither number. Until this merges the script on `main` still counts every review as one credit, so
+the budget stays as it is.
 
 The count of a cycle (`--cycle`, or no budget) is unchanged and still reads every review as one
 credit. It describes the plan before this one.

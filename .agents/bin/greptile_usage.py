@@ -485,11 +485,13 @@ Changed = tuple[tuple[str, ...], int]
 def review_tier(changed: list[Changed]) -> tuple[str, str]:
     """The tier a pull request's changed files call for, and the reason (ADR-0175).
 
-    The first test that holds decides, most scrutiny first: a file in `PLUS_PATHS`;
-    `PLUS_SCIENCE_LINES` changed lines or more in `SCIENCE_PATHS`; any file there; `AGENTS.md` at
-    any depth or `CLAUDE.md`; a file in `BASE_PATHS`; `BASE_STORE_LINES` changed lines or more in
-    `STORE_PATHS`. Everything else is `lite`, and so is a docs/test-only pull request. A renamed
-    file is read by both names and its lines are counted once.
+    A docs/test-only pull request (`pull_request_kind`) is `lite` whatever its paths: it takes no
+    metered provider (ADR-0142), so a Markdown file in a directory named below asks for nothing
+    paid (Greptile P1 on #2120). For any other, the first test that holds decides, most scrutiny
+    first: a file in `PLUS_PATHS`; `PLUS_SCIENCE_LINES` changed lines or more in `SCIENCE_PATHS`;
+    any file there; `AGENTS.md` at any depth or `CLAUDE.md`; a file in `BASE_PATHS`;
+    `BASE_STORE_LINES` changed lines or more in `STORE_PATHS`. Everything else is `lite`. A
+    renamed file is read by both names and its lines are counted once.
     """
 
     def named(prefixes: tuple[str, ...]) -> str | None:
@@ -499,6 +501,8 @@ def review_tier(changed: list[Changed]) -> tuple[str, str]:
         return sum(n for names, n in changed if any(name.startswith(prefixes) for name in names))
 
     paths = [name for names, _ in changed for name in names]
+    if paths and pull_request_kind(paths) == "docs/test-only":
+        return "lite", "docs/test-only: a Codex review is its gate"
     if frozen := named(PLUS_PATHS):
         return "plus", f"{frozen} is a frozen reference, the HDF5 skeleton or the writer lock"
     science = lines(SCIENCE_PATHS)
@@ -514,8 +518,6 @@ def review_tier(changed: list[Changed]) -> tuple[str, str]:
     store = lines(STORE_PATHS)
     if store >= BASE_STORE_LINES:
         return "base", f"{store} changed lines in the project store and the file readers"
-    if paths and pull_request_kind(paths) == "docs/test-only":
-        return "lite", "docs/test-only: a Codex review is its gate"
     return "lite", "no file that calls for a paid tier"
 
 

@@ -112,8 +112,9 @@ review; before that date it counts every review as one credit, as the plan then 
 
 It is a proxy, not an invoice. It reads **high** where a paid request did not complete, and where
 the seat was already on Core before that date. It reads **low** if the seat is not signed in with
-ChatGPT while `DISCOUNT_PERCENT` says it is, and for a TREX run or a paid tier that an account
-rule started, which leave no request. Reconcile against Settings → Usage before treating the
+ChatGPT while `DISCOUNT_PERCENT` says it is, for a TREX run or a paid tier that an account
+rule started, which leave no request, and for a paid review that was still running when the budget
+was set again, which is why the maintainer reads the balance while none is. Reconcile against Settings → Usage before treating the
 remaining figure as authoritative. What it will not do is read *low by accident* — a pull request it
 cannot read makes the answer **unknown** rather than silently small.
 
