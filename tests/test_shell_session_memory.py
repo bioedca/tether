@@ -890,6 +890,20 @@ def test_the_default_curate_layout_gives_the_traces_half_of_the_window(
     assert _layout_by_section(shell, qapp)[CURATE_SECTION] == first
 
 
+def test_a_windows_path_in_the_ranker_does_not_widen_its_dock(qapp) -> None:
+    """The Ranker names the model file. Qt breaks no line at a backslash, so on Windows the
+    path held the dock wider than half a window leaves beside the molecule list (#1954)."""
+    from tether.gui.ranker_panel import RankerPanel
+
+    panel = RankerPanel()
+    least = panel.widget.minimumSizeHint().width()
+    text = "The model is in C:\\Users\\someone\\AppData\\Local\\smFRET\\projects\\2026\\models."
+    for write in (panel.set_model, panel.set_condition_model, panel.set_offer):
+        write(text)
+        assert panel.widget.minimumSizeHint().width() == least
+    assert (panel.model_text, panel.condition_model_text, panel.offer_text) == (text,) * 3
+
+
 def test_a_text_written_just_before_the_docks_are_fitted_counts(
     launch, tmp_path, qapp, desktop_screen
 ) -> None:
