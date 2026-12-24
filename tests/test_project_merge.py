@@ -47,7 +47,14 @@ from tether.project.labels import (  # noqa: E402
     set_curation_label,
     unreject,
 )
-from tether.project.merge import MergeConflict, merge_labels  # noqa: E402
+from tether.project.merge import (  # noqa: E402
+    MergeConflict,
+    SplitSourceError,
+    check_split_source,
+    merge_labels,
+    preview_merge,
+    read_split,
+)
 
 _WINDOW = 21
 _ACCEPT = int(CurationLabel.ACCEPT)
@@ -842,3 +849,112 @@ def test_the_merge_takes_the_transition_lock(tmp_path, monkeypatch) -> None:
 
     assert taken == [owner]
     assert held == [True]
+
+
+def _reextract_same_spots(path: Path) -> None:
+    """A second generation of the store's movie that finds the same spots: new IDs, same keys."""
+    from tether.imaging.extract import write_generation
+
+    write_generation(
+        path,
+        movie=_movie(12),
+        molecules=_molecules(3),
+        traces=_traces(3),
+        parsed=parse_filename(_FILENAME),
+        registration_map=_reg_map(),
+    )
+
+
+def test_a_split_from_before_a_reextraction_is_still_a_split(tmp_path) -> None:
+    """A re-extraction gives new molecule IDs; the generation records keep the old ones (#1891)."""
+    import shutil
+
+    from tether.io.generations import pending_label_ids
+
+    owner, split, other = (tmp_path / f"{n}.tether" for n in ("owner", "split", "other"))
+    keys = _store(owner, n=3)
+    shutil.copy(owner, split)
+    _store(other, n=3)  # the same movie extracted into another project: same keys, other IDs
+    assert _keys(other) == keys
+    accept(split, keys[1], labeler="bob")
+    accept(other, keys[1], labeler="bob")
+    old_ids = {_to_text(v) for v in read_molecules(owner)["molecule_id"]}
+
+    _reextract_same_spots(owner)
+
+    assert _keys(owner) == keys
+    new_ids = {_to_text(v) for v in read_molecules(owner)["molecule_id"]}
+    assert old_ids.isdisjoint(new_ids)
+    check_split_source(owner, split)
+    (seen,) = preview_merge(owner, [split])
+    assert (seen.appended, seen.adopted) == (1, (keys[1],))
+    with pytest.raises(SplitSourceError, match="other.tether is not a split of owner.tether"):
+        check_split_source(owner, other)
+    # The label was made on the earlier extraction, so it waits for its review (ADR-0136).
+    assert merge_labels(owner, split).adopted == (keys[1],)
+    row = read_molecules(owner)[keys.index(keys[1])]
+    assert _to_text(row["molecule_id"]) in pending_label_ids(owner)
+
+
+def test_a_merge_writes_the_read_it_is_given(tmp_path) -> None:
+    owner, split = tmp_path / "owner.tether", tmp_path / "split.tether"
+    keys = _store(owner, n=3)
+    _store(split, n=3)
+    reject(split, keys[0], labeler="bob", reason="artifact")
+    snapshot = read_split(split)
+    reject(split, keys[1], labeler="bob", reason="artifact")
+    report = merge_labels(owner, snapshot)
+    assert (report.appended, report.reject_log_appended) == (1, 1)
+    assert [_to_text(r["molecule_key"]) for r in _labels_of(owner)] == [keys[0]]
+    assert read_split(split).digest != snapshot.digest
+
+
+def test_rows_that_name_the_owners_file_are_refused_unless_it_holds_them(tmp_path) -> None:
+    import shutil
+
+    owner, split = tmp_path / "owner.tether", tmp_path / "split.tether"
+    keys = _store(owner, n=3)
+    accept(owner, keys[0], labeler="alice")
+    shutil.copy(owner, split)
+    accept(split, keys[1], labeler="bob")
+    # The copy carries alice's row, which the owner holds: it is a duplicate, not a claim.
+    assert merge_labels(owner, split).appended == 1
+    accept(split, keys[2], labeler="bob", source_file="owner.tether")
+    before = owner.read_bytes()
+    with pytest.raises(SplitSourceError, match="1 label.* own file name"):
+        merge_labels(owner, split)
+    assert owner.read_bytes() == before
+
+
+def test_a_merge_enters_the_callers_guard_last_and_writes_only_inside_it(tmp_path) -> None:
+    """An adoption rewrites whole /molecules rows, so it excludes the window and tag writes."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+
+    from tether.project.features import WINDOW_WRITE_GUARD
+
+    owner, split = tmp_path / "owner.tether", tmp_path / "split.tether"
+    keys = _store(owner, n=3)
+    _store(split, n=3)
+    accept(split, keys[0], labeler="bob")
+    before = owner.read_bytes()
+    seen = []
+
+    @contextmanager
+    def guard():
+        with ThreadPoolExecutor(1) as other:  # reentrant, so another thread asks for it
+            free = other.submit(WINDOW_WRITE_GUARD.acquire, blocking=False).result()
+        seen.append((free, owner.read_bytes() == before))
+        yield
+        seen.append(_n_rows(owner))
+
+    @contextmanager
+    def refused():
+        raise RuntimeError("the lock is gone")
+        yield
+
+    with pytest.raises(RuntimeError, match="the lock is gone"):
+        merge_labels(owner, split, write_guard=refused)
+    assert owner.read_bytes() == before
+    assert merge_labels(owner, split, write_guard=guard).weights_recomputed == 1
+    assert seen == [(False, True), 1]
