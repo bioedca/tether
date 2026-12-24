@@ -1520,6 +1520,7 @@ def test_a_source_linked_again_stays_selected_when_its_row_changes(page, qtbot, 
     # The source linked again has a stored record now, and those come first.
     assert _names(page.source_table) == ["b.tif", "a.tif"]
     assert _highlighted(page.source_table) == ["b.tif"]
+    assert page._selected_source() == page.sources[0].source_id  # what the page acts on (#2229)
 
 
 @needs_qt
@@ -1691,5 +1692,9 @@ def test_tab_past_the_frame_times_chooses_no_movie_for_the_buttons(page, qtbot, 
         page._time_field.setValue(0.1)
         qtbot.keyClick(buttons["&Give frame time"], key.Key_Space)
         assert [time.seconds for time in page.frame_times] == [before[0].seconds, 0.1]
+        # The refresh highlighted that movie again, and the next button takes it from there.
+        assert _highlighted(page.time_table) == ["b.tif"]
+        qtbot.keyClick(buttons["&Confirm frame time"], key.Key_Space)
+        assert [time.verified for time in page.frame_times] == [before[0].verified, True]
     finally:
         project.release_lock()
