@@ -164,7 +164,15 @@ plots show different time ranges, the intensity plot shows its own time values t
 
 After [Idealize project](idealize.md), the fitted path of the selected molecule is a wide
 stepped line drawn over the FRET trace. The E histogram beside it has a line at each state
-level that the path visits. Press the S key, or choose **Curation → Show idealized path**, to
+level that the path visits. Each fitted molecule that you select shows its own path, also after
+you close the project and open it again. When no stored model fitted the molecule, no line is
+drawn, and the status bar says why.
+
+The FRET plot names the model of the line at its top left, for example
+`Idealized path: vbconhmm`. When several stored models fitted the molecule, the line is from the
+model that was written last. So two molecules can show lines from different models.
+
+Press the S key, or choose **Curation → Show idealized path**, to
 hide or show the path and its lines. This changes the view only. The path stays in the project.
 
 1. Press **Right arrow** or **Down arrow** for the next molecule.

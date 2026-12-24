@@ -32,6 +32,8 @@ from tether.services.base import CommandFailed, Request, RequestRefused, Service
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Callable
 
+    import numpy as np
+
     from tether.idealize.supervisor import ProbeResult, SidecarSupervision
     from tether.project.core import Project
     from tether.project.idealize import StoredIdealization
@@ -44,12 +46,14 @@ __all__ = [
     "ModelFacts",
     "ModelRefit",
     "SidecarUnavailable",
+    "StoredPath",
     "accepted_keys",
     "parse_nstates_grid",
     "read_fit_facts",
     "run",
     "run_held",
     "sidecar_problem",
+    "stored_path",
 ]
 
 #: The whole-project methods, in the order a front end offers them (the default first).
@@ -639,3 +643,61 @@ def read_fit_facts(project: Project) -> FitFacts:
             imported=stored.nstates_selected_by == _IMPORTED,
         )
     return FitFacts(conditions, accepted, models, sidecar_problem())
+
+
+@dataclasses.dataclass(frozen=True)
+class StoredPath:
+    """What a project stores for the idealized path of one molecule (#2132).
+
+    ``path`` is the per-frame level a stored model gave the molecule, or ``None``.
+    ``model_name`` is that model. ``reason`` says why there is no path, and is ``None``
+    beside a path. ``any_model`` is ``False`` when the project stores no model at all.
+    """
+
+    path: np.ndarray | None = None
+    model_name: str | None = None
+    reason: str | None = None
+    any_model: bool = True
+
+
+def stored_path(project_path: str | Path, row: int, molecule_key: str) -> StoredPath:
+    """Read the stored idealized path of ``/molecules`` row ``row`` (read-only, #2132).
+
+    Several models can hold the molecule. The one written last is read, as the **States**
+    column of the molecule list does. The join is on the row's unique ``molecule_id``, since
+    two rows can share a ``molecule_key``; ``molecule_key`` only checks that the row is still
+    the molecule the list shows. Only the one row of the path is read, so a selection stays
+    quick in a project with many molecules.
+    """
+    import h5py
+
+    from tether.io.schema import TABLE
+    from tether.project.idealize import IDEALIZATION_GROUP, list_idealizations
+
+    def text(value: object) -> str:
+        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+    names = list_idealizations(project_path)
+    if not names:
+        return StoredPath(reason="the project stores no idealization", any_model=False)
+    with h5py.File(project_path, "r") as f:
+        table = f["molecules"][TABLE]
+        record = table[row] if 0 <= row < table.shape[0] else None
+        if record is None or text(record["molecule_key"]) != molecule_key:
+            return StoredPath(reason="the project file no longer holds the molecule in its row")
+        wanted = text(record["molecule_id"])
+        fits: list[tuple[str, str, int]] = []
+        for name in names:
+            group = f[IDEALIZATION_GROUP][name]
+            ids = [text(each) for each in group["molecule_id"][()]]
+            if wanted in ids:
+                fits.append((text(group.attrs.get("created_utc", "")), name, ids.index(wanted)))
+        if not fits:
+            which = f"model {names[0]}" if len(names) == 1 else "no stored model"
+            verb = "did not fit" if len(names) == 1 else "fitted"
+            return StoredPath(reason=f"{which} {verb} the molecule")
+        _created, name, index = max(fits)
+        group = f[IDEALIZATION_GROUP][name]
+        if "idealized" not in group:
+            return StoredPath(model_name=name, reason=f"model {name} stores no path")
+        return StoredPath(path=group["idealized"][index], model_name=name)

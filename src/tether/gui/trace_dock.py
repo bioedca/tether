@@ -28,12 +28,12 @@ molecule's corrected E ([`tether.fret.corrected_fret`][] with its applied α and
 ``"corrected E"``. A molecule with no valid correction stays on apparent E, its axis reads
 ``"apparent E"``, and a note on the panel says so ([`NO_CORRECTION_TEXT`][]): never a blank
 or a silently substituted value. The choice is a view: it writes nothing to the project.
-The idealization **step overlay** is populated by
-the whole-project fit (#625) through [`TraceDock.set_idealization`][]; it stays
-empty/hidden until a molecule is idealized, and is cleared when a new trace is
-shown so a stale path never bleeds onto the next molecule. Its states were fitted on
-apparent E, so it is hidden while the panel shows corrected E, and the note says so
-([`IDEALIZATION_HIDDEN_TEXT`][]). tMAVEN visual-parity
+The idealization **step overlay** is populated through [`TraceDock.set_idealization`][]:
+the shell gives it the path the project stores for the shown molecule, on each selection and
+when a whole-project fit ends (#625, #2132). It is cleared when a new trace is shown, so one
+molecule's path never bleeds onto the next, and stays empty for a molecule with none. Its
+states were fitted on apparent E, so it is hidden while the panel shows corrected E, and
+the note says so ([`IDEALIZATION_HIDDEN_TEXT`][]). tMAVEN visual-parity
 of this plot is verified with the M6 seven-plot gallery (§10), not in this PR.
 Under the plots, the [`reject_reason`][tether.gui.trace_dock.TraceDock.reject_reason] row
 shows the reason of the shown molecule's reject and lets the curator choose another (#1496,
@@ -102,7 +102,9 @@ colour. The E histogram beside it draws one horizontal marker at each state leve
 path visits ([`state_levels`][], [`TraceDock.state_marker_levels`][]); a molecule with no
 path draws none, and the markers hide whenever the path does. The overlay and its markers are
 hidden and shown by [`TraceDock.set_idealization_shown`][] (the shell's curation key, **S**
-by default); the path itself is kept, and the choice is a view that writes nothing.
+by default); the path itself is kept, and the choice is a view that writes nothing. While a
+path is drawn, a note at the top left of the FRET panel names the stored model it is from
+([`idealized_path_text`][], #2132).
 
 **View options** (#1960). The **View options** menu at the right end of the legend has a
 check box for each optional part of the panel: **Cross-correlation**, **Intensity histogram**
@@ -123,6 +125,7 @@ or ``pyqtgraph.mkQApp`` provides one).
 from __future__ import annotations
 
 import functools
+import html
 import math
 import weakref
 from dataclasses import dataclass, replace
@@ -170,6 +173,7 @@ __all__ = [
     "TimeMode",
     "TraceDock",
     "TraceView",
+    "idealized_path_text",
     "state_levels",
     "trace_from_smd",
 ]
@@ -618,6 +622,14 @@ def _step_edges(centers: np.ndarray, step: float) -> np.ndarray:
     return edges
 
 
+def idealized_path_text(model_name: str) -> str:
+    """The FRET panel's note while a path is drawn: the stored model it is from (#2132).
+
+    Two molecules can show paths of different models, so the panel names each one's.
+    """
+    return f"Idealized path: {model_name}"
+
+
 def state_levels(idealized: np.ndarray | None) -> np.ndarray:
     """The distinct state levels an idealized path visits, ascending (#1972).
 
@@ -803,6 +815,8 @@ class TraceDock:
         # analysis window), or None when nothing is idealized. Kept so a seconds/
         # frame-index toggle re-lays the overlay on the new x-axis (see _render).
         self._idealized: np.ndarray | None = None
+        # The stored model that path is from, which the FRET panel names (#2132).
+        self._idealized_model: str | None = None
         # The stored analysis window drawn for the current trace, as trace-relative
         # (start, stop) frames, or None (the whole trace). set_trace takes it from the
         # trace; set_analysis_window replaces it after a curation edit (#359).
@@ -1436,7 +1450,9 @@ class TraceDock:
 
         [`NO_CORRECTION_TEXT`][] for a molecule with no valid correction while the corrected
         side is chosen, [`IDEALIZATION_HIDDEN_TEXT`][] while corrected E shows over an
-        idealized molecule.
+        idealized molecule, and [`idealized_path_text`][] while the path of a named
+        model is drawn (#2132). A molecule with no valid correction and a drawn path shows
+        both, one on each line.
         """
         return self._fret_note_text
 
@@ -1721,8 +1737,9 @@ class TraceDock:
         self._menu_frame = None
         self._trace = trace
         # A new molecule invalidates any prior idealization overlay (_render below
-        # hides it via _render_idealization); a finished project fit repopulates it.
+        # hides it via _render_idealization); the shell then gives this one's own (#2132).
         self._idealized = None
+        self._idealized_model = None
         # The reason row showed the previous molecule; the shell shows this one's.
         self._reject_reason.clear()
         self._tags.clear()
@@ -2072,6 +2089,7 @@ class TraceDock:
         self._reject_reason.clear()
         self._tags.clear()
         self._idealized = None
+        self._idealized_model = None
         self._window = None
         self._calibration = None
         self._cursor_frame = None
@@ -2107,7 +2125,7 @@ class TraceDock:
         self._render_efficiency()
         self._remove_bars()
 
-    def set_idealization(self, idealized: np.ndarray) -> None:
+    def set_idealization(self, idealized: np.ndarray, model_name: str | None = None) -> None:
         """Draw the idealized FRET **step overlay** over the FRET panel (§7.4).
 
         ``idealized`` is the per-frame idealized FRET level for the *current* trace
@@ -2117,6 +2135,10 @@ class TraceDock:
         drawn, as a centred step aligned to the FRET curve's x-axis; a toggle
         between the seconds and frame-index axes re-lays it. Raises if no trace is
         shown yet or the length disagrees — the overlay is always trace-relative.
+
+        ``model_name`` is the stored model the path is from. The panel names it while the
+        path is drawn ([`fret_note`][]), since two molecules can show paths of different
+        models (#2132).
         """
         if self._trace is None:
             raise RuntimeError("set_trace before its idealization overlay")
@@ -2131,11 +2153,13 @@ class TraceDock:
             )
         arr.setflags(write=False)
         self._idealized = arr
+        self._idealized_model = model_name
         self._render_idealization()
 
     def clear_idealization(self) -> None:
         """Hide the idealization step overlay (keeps the trace displayed)."""
         self._idealized = None
+        self._idealized_model = None
         self._render_idealization()
 
     def set_idealization_shown(self, shown: bool) -> None:
@@ -2213,7 +2237,12 @@ class TraceDock:
     def _set_fret_note(self, text: str | None) -> None:
         """Show ``text`` as the FRET panel's note in the theme's text colour, or hide it."""
         self._fret_note_text = text
-        self._fret_note.setText(text or "", color=self._theme.color("text"), size="9pt")
+        # The label takes HTML, and a model's name can hold any character.
+        shown = html.escape(text or "", quote=False).replace("\n", "<br>")
+        if text is not None:  # readable where a trace or a path passes behind it
+            paper = self._theme.color("plot-background")
+            shown = f'<span style="background-color: {paper}">{shown}</span>'
+        self._fret_note.setText(shown, color=self._theme.color("text"), size="9pt")
         self._fret_note.setVisible(text is not None)
 
     def _fret_note_for(self, trace: TraceView) -> str | None:
@@ -2635,6 +2664,10 @@ class TraceDock:
         edges = _step_edges(x, self._axis_step())
         self._idealization_curve.setData(edges, y)
         self._idealization_curve.setVisible(True)
+        if self._idealized_model is not None:
+            # Under the warning that apparent E stands in for corrected E, never over it (#362).
+            lines = (self._fret_note_text, idealized_path_text(self._idealized_model))
+            self._set_fret_note("\n".join(line for line in lines if line))
         self._draw_state_markers(state_levels(y))
 
     def _draw_state_markers(self, levels: np.ndarray) -> None:
