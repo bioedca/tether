@@ -89,7 +89,8 @@ records. It also compares the size of the package with the limits of one Zenodo 
 tether package check tutorial.tether
 ```
 
-With exit code `3`, the output names each source that is missing or changed. Then write the
+With exit code `3`, the output names each source that is missing, changed or only in the cloud.
+To download and check the files that are only in the cloud, add `--download`. Then write the
 package into a new folder, and read it again:
 
 ```bash

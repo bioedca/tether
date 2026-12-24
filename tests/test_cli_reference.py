@@ -90,7 +90,7 @@ _EXPECTED_OPTION_COUNTS = {
     "apertures": 11,
     "lock recover": 0,
     "package create": 2,
-    "package check": 3,
+    "package check": 4,
     "package verify": 1,
     "deposit draft": 3,
     "deposit upload": 2,

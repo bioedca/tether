@@ -13,6 +13,7 @@ is logged append-only, audit row first. Headless; no schema change.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -995,15 +996,15 @@ def test_condition_tags_refuse_an_unknown_condition_and_a_comma(tmp_path: Path) 
     assert M.read_tag_audit(path).shape == (0,)
 
 
-def test_a_re_extraction_starts_the_tags_again_and_keeps_their_record(tmp_path: Path) -> None:
-    """Tags are generation-local (ADR-0165): a new generation keeps none of them.
+def test_a_re_extraction_carries_the_curator_tags_and_keeps_their_record(tmp_path: Path) -> None:
+    """A molecule that keeps its key keeps its curator tags (ADR-0165, issue 1869).
 
-    The matched molecule keeps its key, so the curator can find it, and the earlier tags
-    stay in the archived generation and in ``/settings/tag_audit``. Issue 1869 asks
-    whether a re-extraction should carry them, as it carries the category; a change of
-    that rule changes this test and ADR-0165 together.
+    Its pipeline tags are those of the new extraction only, and come first. A molecule
+    that moved gets no tag from the old row. The earlier tags stay in the archived
+    generation and in ``/settings/tag_audit``, which the carry does not write to.
     """
     pytest.importorskip("scipy")
+    from _analysis_store import reg_map  # noqa: PLC0415
     from tether.imaging.coloc import ColocalizedMolecules  # noqa: PLC0415
     from tether.imaging.extract import (  # noqa: PLC0415
         MovieMetadata,
@@ -1016,18 +1017,7 @@ def test_a_re_extraction_starts_the_tags_again_and_keeps_their_record(tmp_path: 
     from tether.io.filename import parse_filename  # noqa: PLC0415
     from tether.io.generations import archived_generations  # noqa: PLC0415
 
-    xy = np.array([[20.0, 30.0]])
-    molecules = ColocalizedMolecules(
-        donor_xy=xy,
-        acceptor_xy=xy.copy(),
-        acceptor_detected=np.zeros(1, dtype=bool),
-        donor_index=np.arange(1, dtype=np.intp),
-        acceptor_index=np.full(1, -1, dtype=np.intp),
-    )
-    frame = np.full((64, 64), 80.0)
-    rows, cols = np.mgrid[0:64, 0:64]
-    frame[np.hypot(rows - xy[0, 1], cols - xy[0, 0]) <= 3] += 300.0
-    channel = np.broadcast_to(frame, (15, 64, 64)).copy()
+    channel = np.full((15, 64, 64), 80.0)
     movie = MovieMetadata(
         movie_id="movie",
         sha256="1" * 64,
@@ -1041,23 +1031,52 @@ def test_a_re_extraction_starts_the_tags_again_and_keeps_their_record(tmp_path: 
         donor_geometry=ChannelGeometry(crop=(1, 1, 64, 64)),
         acceptor_geometry=ChannelGeometry(crop=(1, 65, 64, 128)),
     )
-    extraction = {
-        "movie": movie,
-        "molecules": molecules,
-        "traces": extract_molecules(channel, channel, molecules),
-        "parsed": parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif"),
-    }
+
+    def extraction(moving_x: float, *, over_gate: bool) -> dict[str, object]:
+        """The inputs of one extraction: a still molecule, and one at ``moving_x``."""
+        xy = np.array([[20.0, 30.0], [moving_x, 30.0]])
+        molecules = ColocalizedMolecules(
+            donor_xy=xy,
+            acceptor_xy=xy.copy(),
+            acceptor_detected=np.zeros(2, dtype=bool),
+            donor_index=np.arange(2, dtype=np.intp),
+            acceptor_index=np.full(2, -1, dtype=np.intp),
+        )
+        return {
+            "movie": movie,
+            "molecules": molecules,
+            "traces": extract_molecules(channel, channel, molecules),
+            "parsed": parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif"),
+            "registration_map": replace(
+                reg_map(), rms_residual=0.75 if over_gate else 0.25, gate_px=0.5
+            ),
+        }
+
     path = create_project(tmp_path / "exp.tether")
-    write_extraction(path, **extraction)
-    key = _s(read_molecules(path)["molecule_key"][0])
-    M.add_molecule_tag(path, key, "revisit", timestamp=TS)
-
-    record, _ = write_generation(path, **extraction)
-
-    assert record.carried_keys == (key,)
-    assert _tags(path, key) == ""
-    with h5py.File(path, "r") as f:
-        ((_, archived),) = archived_generations(f, "movie")
-        assert [_s(t) for t in archived["molecules"]["tags"][()]] == ["revisit"]
+    write_extraction(path, **extraction(44.0, over_gate=True))
+    still, moved = (_s(k) for k in read_molecules(path)["molecule_key"])
+    for key, tag in ((still, "revisit"), (still, "figure 2"), (moved, "odd baseline")):
+        M.add_molecule_tag(path, key, tag, timestamp=TS)
+    first_tags = [
+        "low-confidence-registration,revisit,figure 2",
+        "low-confidence-registration,odd baseline",
+    ]
     audit = M.read_tag_audit(path)
-    assert [(_s(r["molecule_key"]), _s(r["new_tags"])) for r in audit] == [(key, "revisit")]
+    assert [_s(r["new_tags"]) for r in audit][-2:] == first_tags
+
+    # In the gate now: the old pipeline tag goes, the curator's tags stay in their order.
+    record, _ = write_generation(path, **extraction(48.0, over_gate=False))
+    assert record.carried_keys == (still,)
+    assert [_s(t) for t in read_molecules(path)["tags"]] == ["revisit,figure 2", ""]
+
+    # Over the gate again: the new pipeline tag goes before the curator's tags.
+    write_generation(path, **extraction(48.0, over_gate=True))
+    assert [_s(t) for t in read_molecules(path)["tags"]] == [
+        "low-confidence-registration,revisit,figure 2",
+        "low-confidence-registration",
+    ]
+
+    with h5py.File(path, "r") as f:
+        archived = [group["molecules"]["tags"][()] for _, group in archived_generations(f, "movie")]
+    assert [[_s(t) for t in tags] for tags in archived] == [first_tags, ["revisit,figure 2", ""]]
+    np.testing.assert_array_equal(M.read_tag_audit(path), audit)
