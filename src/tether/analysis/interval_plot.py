@@ -69,8 +69,9 @@ def draw_intervals(
     ------
     ValueError
         The figure has no series record, or ``intervals`` is not one entry for each series. Or
-        an interval is of a statistic that its series does not plot. Or a series has the bootstrap band of its molecules, which is another interval: draw the
-        ``histogram`` of that result instead.
+        an interval is of a statistic that its series does not plot. Or a series has the
+        bootstrap band of its molecules, which is another interval: draw the ``histogram`` of
+        that result instead.
     """
     plotted = getattr(figure, _PLOTTED_ATTR, None)
     records = getattr(figure, _SERIES_ATTR, None)
@@ -108,7 +109,7 @@ def draw_intervals(
 
 
 def _statistics(result: Any) -> tuple[str, ...]:
-    """The statistics that ``result`` can have an interval of. The first one is its curve."""
+    """Name the statistics that ``result`` can have an interval of, its curve first."""
     if isinstance(result, DwellTimeAnalysis):
         return ("survival", "rate")
     if isinstance(result, StateNumberCounts):
