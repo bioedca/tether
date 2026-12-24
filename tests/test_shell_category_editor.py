@@ -812,30 +812,61 @@ def test_enter_on_a_naming_button_of_conditions_presses_it(
     assert dialog.isVisible()
 
 
-def test_a_held_enter_presses_a_focused_button_once(qapp, qtbot, tmp_path) -> None:
+def _send_enter(widget, kind: str, *, repeat: bool = False) -> None:
+    """Send one Enter event, ``KeyPress`` or ``KeyRelease``, as a keyboard sends it."""
     from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
+    event = QtGui.QKeyEvent(
+        getattr(QtCore.QEvent.Type, kind),
+        int(QtCore.Qt.Key.Key_Return),
+        QtCore.Qt.KeyboardModifier(0),
+        "\r",
+        repeat,
+    )
+    QtWidgets.QApplication.sendEvent(widget, event)
+
+
+def test_a_held_enter_presses_a_focused_button_once_when_it_is_released(
+    qapp, qtbot, tmp_path, monkeypatch
+) -> None:
+    # The button opens the naming form, whose OK is a default button. A repeat of the key
+    # that reached the form accepted it, and gave an unnamed condition an empty name.
+    from tether.gui.conditions import ConditionValidationDialog
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        ConditionValidationDialog, "_prompt_correction", lambda self: opened.append("form")
+    )
+    owner, dialog, _field, _written = _conditions(tmp_path)
+    _show(qtbot, dialog)
+    button = owner.name_this_button
+    button.setFocus()
+
+    _send_enter(button, "KeyPress")
+    for _ in range(3):
+        _send_enter(button, "KeyRelease", repeat=True)
+        _send_enter(button, "KeyPress", repeat=True)
+    assert opened == []  # the form opens only once no repeat can follow
+    assert button.isDown()
+
+    _send_enter(button, "KeyRelease")
+    assert opened == ["form"]
+    assert not button.isDown()
+
+
+def test_a_release_of_enter_alone_presses_no_button(qapp, qtbot, tmp_path) -> None:
+    # Enter went down in a window that closed, and comes up on the button behind it.
     editor, dialog, field, written = _categories(tmp_path)
     _show(qtbot, dialog)
     field.setText("pilot")
     button = editor.button("add")
     button.setFocus()
-    for repeat in (False, True, True):
-        press = QtGui.QKeyEvent(
-            QtCore.QEvent.Type.KeyPress,
-            int(QtCore.Qt.Key.Key_Return),
-            QtCore.Qt.KeyboardModifier(0),
-            "\r",
-            repeat,
-        )
-        QtWidgets.QApplication.sendEvent(button, press)
-        # The added name cleared the field, which turned the button off and moved the focus.
-        # Put both back, so a second press would add this name too.
-        field.setText("second")
-        button.setFocus()
-        assert button.isEnabled() and dialog.focusWidget() is button
 
-    assert written() == ["pilot"]
+    _send_enter(button, "KeyPress", repeat=True)
+    _send_enter(button, "KeyRelease")
+
+    assert written() == []
+    assert not button.isDown()
 
 
 @pytest.mark.parametrize("build", [_categories, _conditions], ids=lambda b: b.__name__[1:])

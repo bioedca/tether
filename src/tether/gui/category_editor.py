@@ -109,23 +109,33 @@ def press_focused_button_on_enter(dialog: QtWidgets.QDialog) -> Any:
     A ``QPushButton`` takes ``Enter`` only while it is auto-default or default. A dialog
     whose buttons are neither, so that ``Enter`` elsewhere presses none of them (#1963),
     also loses ``Enter`` on the button the user moved to with **Tab**. The button passes the
-    key on, and this filter on ``dialog`` then clicks it. ``Enter`` with any other widget
-    focused is left alone, and a held key presses the button once. Return the filter; it is
-    a child of ``dialog``, and the caller keeps the reference so the filter lives as long.
+    key on to this filter on ``dialog``. As with ``Space``, the key going down pushes the
+    button in and its release clicks it. A held key so clicks once, and none of its repeats
+    reaches a window that the click opens, where it would press the default button. ``Enter``
+    with any other widget focused is left alone. Return the filter; it is a child of
+    ``dialog``, and the caller keeps the reference so the filter lives as long.
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     # ``QKeyEvent.key()`` is an ``int`` and a ``Qt.Key`` member does not hash equal to one.
     enter = {QtCore.Qt.Key.Key_Return.value, QtCore.Qt.Key.Key_Enter.value}
 
+    down, up = QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease
+
     class _PressFocused(QtCore.QObject):
         def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
-            if event.type() != QtCore.QEvent.Type.KeyPress or int(event.key()) not in enter:
+            if event.type() not in (down, up) or int(event.key()) not in enter:
                 return False
             button = watched.focusWidget()
             if not isinstance(button, QtWidgets.QAbstractButton):
                 return False
-            if not event.isAutoRepeat():
+            if event.isAutoRepeat():
+                return True
+            if event.type() == down:
+                button.setDown(True)
+            elif button.isDown():
+                # Only a key that went down on this button: Qt lifts the button when it
+                # loses the focus, and a release alone can come from a window that closed.
                 button.click()
             return True
 
