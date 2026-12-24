@@ -879,11 +879,11 @@ def state_levels(project: str | PathLike[str], model_name: str) -> list[float | 
     level the dwell-time figure names for each state. A model that stores no means gives
     ``None`` for each of its states. Raise `KeyError` when the project has no such model.
     """
-    from tether.project.idealize import read_idealization  # noqa: PLC0415
+    from tether.project.idealize import read_model_states  # noqa: PLC0415
 
-    stored = read_idealization(project, model_name)
+    stored = read_model_states(project, model_name)
     if stored.means is None:
-        return [None] * int(stored.nstates)
+        return [None] * stored.nstates
     return [float(m) for m in stored.means]
 
 
@@ -1001,9 +1001,7 @@ def value_selections(project: str | PathLike[str]) -> dict[str, tuple[SavedSelec
 
 def _model_state_count(project: str | PathLike[str], model_name: str) -> int:
     """How many states the model ``model_name`` of ``project`` has."""
-    from tether.project.idealize import read_idealization  # noqa: PLC0415
-
-    return len(read_idealization(project, model_name).means)
+    return len(state_levels(project, model_name))
 
 
 def _missing_states(spec: PlotSpec, options: Mapping[str, Any], n_states: int) -> str | None:
