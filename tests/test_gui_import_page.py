@@ -1572,6 +1572,8 @@ def test_link_again_names_the_source_on_the_page_while_its_dialog_is_open(
     """The macOS file dialog has no title, so the page and the status bar name the file."""
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.messages import Level, classify
+
     project, (_a, b) = _project_with_two_moved_movies(tmp_path)
     page.widget.resize(480, 400)  # shorter than its contents
     with qtbot.waitExposed(page.widget):
@@ -1602,12 +1604,14 @@ def test_link_again_names_the_source_on_the_page_while_its_dialog_is_open(
         return answer, ""
 
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", stand_in)
-    asked = "Linking b.tif again: choose the file at its new place"
+    asked = "To link b.tif again, choose the file at its new place"
 
     button_at_the_lower_edge()
     page._relink_button.click()  # cancelled
     assert seen == [[asked, asked]]  # under the button, and in the status bar
-    assert page.message == page.lines[-1] == "Not linked: no file chosen for b.tif"
+    assert page.message == page.lines[-1] == "Nothing was linked: no file chosen for b.tif"
+    named_so = [line.replace("b.tif", "not lost.tif") for line in page.lines]
+    assert {classify(line) for line in [*page.lines, *named_so]} == {Level.INFO}
     texts = [w.text() for w in page.widget.findChildren(QtWidgets.QLabel)]
     assert not any("choose" in text for text in texts)
 

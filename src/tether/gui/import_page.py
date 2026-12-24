@@ -1559,7 +1559,9 @@ class ImportPage:
             self._say("Not linked: select a source of the project")
             return
         source = self._sources[row]
-        asked = f"Linking {source.name} again: choose the file at its new place"
+        # Neither line may read as a warning: a cancel is the user's choice, and a file name can
+        # hold any word (``messages.classify``).
+        asked = f"To link {source.name} again, choose the file at its new place"
         self._relink_note.setText(asked)
         self._relink_note.setVisible(True)
         self._lay_out_page()
@@ -1576,7 +1578,7 @@ class ImportPage:
         if path:
             self.relink(source.source_id, path)
         else:
-            self._say(f"Not linked: no file chosen for {source.name}")
+            self._say(f"Nothing was linked: no file chosen for {source.name}")
 
     # --- helpers ---------------------------------------------------------------------
 
