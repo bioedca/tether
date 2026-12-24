@@ -475,7 +475,9 @@ def place_hint_card(card: Any, window: Any, page: Any) -> None:
     margin = 12
     width = max(200, min(380, page.width() - 2 * margin))
     card.setFixedWidth(width)
-    card.adjustSize()
+    # Not adjustSize: for a widget that is not a window it takes the height of the size hint,
+    # which is for the text wrapped at the hint's own width, not at this one (#2108).
+    card.resize(width, card.heightForWidth(width))
     origin = page.mapTo(window, page.rect().topRight())
     card.move(origin.x() - width - margin, origin.y() + margin)
     card.raise_()

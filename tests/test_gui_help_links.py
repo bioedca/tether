@@ -611,6 +611,66 @@ def test_the_hint_sits_over_the_top_right_of_the_page(hinted, qtbot) -> None:
     )
 
 
+def _whole_text(card) -> bool:
+    from pyqtgraph.Qt import QtWidgets
+
+    labels = card.findChildren(QtWidgets.QLabel)
+    return len(labels) == 2 and all(
+        label.height() >= label.heightForWidth(label.width()) for label in labels
+    )
+
+
+def test_each_hint_shows_its_whole_text(hinted, qtbot) -> None:
+    """#2108: at the first show and after the window is resized, inside the page."""
+    from tether.gui import help_links
+
+    shell = hinted()
+    shell.window.resize(1536, 900)
+    _shown(shell, qtbot)
+    window, page = shell.window, shell.section_stack
+
+    def on_page(card) -> bool:
+        shown = page.rect().translated(page.mapTo(window, page.rect().topLeft()))
+        return window.rect().contains(card.geometry()) and shown.contains(card.geometry())
+
+    sections = ("curate", "prepare", "analyze")  # The window opens in the first one.
+    assert set(sections) == set(help_links.SECTION_HINTS)
+    for section_id in sections:
+        window.resize(1536, 900)
+        shell.set_section(section_id)
+        card = shell.hint_card
+        assert _whole_text(card), section_id
+        window.resize(900, 900)
+        assert window.width() == max(900, window.minimumSizeHint().width())
+        qtbot.waitUntil(lambda card=card: on_page(card), timeout=2000)
+        assert _whole_text(card), section_id
+
+
+@pytest.mark.parametrize("section_id", ["analyze", "curate", "prepare"])
+def test_a_hint_follows_the_width_of_its_page(qtbot, section_id) -> None:
+    """A narrow page wraps the text to more lines, and a wide one gives the height back."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import help_links
+
+    window = QtWidgets.QWidget()
+    qtbot.addWidget(window)
+    page = QtWidgets.QWidget(window)
+    hint = help_links.SECTION_HINTS[section_id]
+    card = help_links.hint_card(window, section_id, hint, lambda: None)
+    heights = []
+    for width in (800, 240, 800):
+        window.resize(width, 600)
+        page.resize(width, 600)
+        help_links.place_hint_card(card, window, page)
+        card.show()
+        window.show()
+        assert _whole_text(card), width
+        assert page.geometry().contains(card.geometry()), width
+        heights.append(card.height())
+    assert heights[0] == heights[2] < heights[1]
+
+
 def test_show_hints_again_brings_every_hint_back(hinted, qtbot) -> None:
     from tether.gui import preferences
 
