@@ -282,17 +282,39 @@ def test_a_factor_the_confirm_rule_refuses_writes_nothing(tmp_path, capsys) -> N
     assert not (tmp_path / "p-reports").exists()
 
 
-def test_a_factor_the_state_refuses_removes_the_report_it_wrote(tmp_path, capsys) -> None:
+def test_a_change_of_a_frozen_factor_is_refused_before_its_report(
+    tmp_path, capsys, monkeypatch
+) -> None:
     path = _gamma_review(tmp_path)
     bt = ("correct", "bleedthrough", path, A, "--source", "donor-only-sample", "--reference", REF)
     assert _main(*bt, "--alpha", "0.1") == 0
     assert _main("correct", "approve", path) == 0
     kept = sorted((tmp_path / "p-reports").iterdir())
+    before = _digest(path)
     capsys.readouterr()
 
-    assert _main(*bt, "--alpha", "0.12") == 1  # frozen in CALIBRATION_APPROVED
-    assert "the bleedthrough factors are frozen in CALIBRATION_APPROVED" in capsys.readouterr().err
+    def no_report(*_args, **_kwargs):
+        raise AssertionError("a refused change writes no report")
+
+    monkeypatch.setattr("tether.services.correction_evidence.write_report", no_report)
+    for more in ((), ("--no-confirm",)):
+        assert _main(*bt, "--alpha", "0.12", *more) == 2
+        err = capsys.readouterr().err
+        assert "the bleedthrough factors are frozen in CALIBRATION_APPROVED" in err
     assert sorted((tmp_path / "p-reports").iterdir()) == kept
+    assert _digest(path) == before
+    assert _main(*bt, "--alpha", "0.1") == 0  # the confirmed values change nothing
+
+
+def test_a_factor_the_store_refuses_removes_the_report_it_wrote(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    path = _gamma_review(tmp_path)
+    monkeypatch.setattr("tether.project.leakage_factors.set_leakage_factor", _fail)
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    assert _main(*bt, "--reference", REF) == 1
+    assert "the store refused the write" in capsys.readouterr().err
+    assert list((tmp_path / "p-reports").iterdir()) == []
 
 
 def test_apply_refuses_a_version_that_is_not_the_approved_one(tmp_path, capsys) -> None:
@@ -681,3 +703,231 @@ def test_a_recipe_step_whose_pass_corrects_nothing_fails(tmp_path, capsys) -> No
 
     # Apparent E by choice is no failure.
     assert _main("run", _recipe_of(tmp_path, project=path.name, apparent_e_only=True)) == 0
+
+
+# --- the edge cases of the review of #1864 (#1878) --------------------------------------------
+
+
+def _set_method(path: Path, condition: str, method: str) -> None:
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["correction_method"][table["condition_id"] == condition.encode()] = method
+        f["molecules"]["table"][:] = table
+
+
+def _override(path: Path, condition: str) -> tuple[object, ...]:
+    values = ("--gamma", "1.2", "--alpha", "0.1", "--source", "a calibration")
+    return ("correct", "override", path, condition, *values)
+
+
+def test_an_override_names_a_withheld_factor_only_while_a_condition_has_failed(
+    tmp_path, capsys
+) -> None:
+    from tether.project.correct import METHOD_APPARENT_TOGGLE  # noqa: PLC0415
+
+    path = _factors(tmp_path, alpha=[NAN] * 6, gamma=[NAN] * 6, conditions=[A, A, B, B, "c", "c"])
+    run_correction_pass(path)
+    _set_method(path, "c", METHOD_APPARENT_TOGGLE)  # kept at apparent E by choice
+
+    assert _main(*_override(path, A)) == 0
+    err = capsys.readouterr().err
+    assert "corrections unavailable for cond-b: a factor was withheld" in err
+
+    assert _main(*_override(path, B)) == 0
+    captured = capsys.readouterr()
+    assert "4 manual, 2 at apparent E" in captured.out
+    assert captured.err == ""  # no condition has failed, so no factor was withheld
+
+
+def test_show_refuses_a_project_of_a_newer_schema_version(tmp_path, capsys) -> None:
+    path = _gamma_review(tmp_path)
+    with h5py.File(path, "r+") as f:
+        f.attrs["schema_version"] = int(f.attrs["schema_version"]) + 1
+    assert _main("correct", "report", path, "gamma") == 2  # as the other forms refuse it
+    capsys.readouterr()
+    for more in ((), ("--json",)):
+        assert _main("correct", "show", path, *more) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "tether correct show: cannot read" in captured.err and "schema" in captured.err
+
+
+def _send(path: Path, event: str) -> None:
+    from tether.project import correction_states as cs  # noqa: PLC0415
+    from tether.project.core import Project  # noqa: PLC0415
+
+    project = Project.open(path)
+    project.acquire_lock()
+    try:
+        cs.send_event(project, cs.CorrectionEvent(event), cs.Actor.person("Ana"))
+    finally:
+        project.release_lock()
+
+
+def _blocked_by_exclusions(path: Path) -> list[str]:
+    """Exclude contributors until γ is withheld; return the keys, the excluded ones first."""
+    keys = [c.molecule_key for c in gamma_evidence(path).contributors]
+    for i, key in enumerate(keys):
+        assert _main("correct", "contributor", path, key, "--exclude", "drift") == 0
+        if correction_state_name(path) == "CALIBRATION_BLOCKED":
+            return keys[i:] + keys[:i]
+    raise AssertionError("no exclusion blocked the project")
+
+
+def test_a_repeated_inclusion_sends_the_event_that_failed(tmp_path, capsys, monkeypatch) -> None:
+    from tether.project import correction_states as cs  # noqa: PLC0415
+
+    path = _gamma_review(tmp_path)
+    key, never_excluded, *_ = _blocked_by_exclusions(path)
+    send = cs.send_event
+
+    def no_space(project, event, *args, **kwargs):  # noqa: ANN001, ANN202
+        if event is cs.CorrectionEvent.NEW_EVIDENCE:
+            raise OSError("no space left on device")
+        return send(project, event, *args, **kwargs)
+
+    include = ("correct", "contributor", path, key, "--include")
+    with monkeypatch.context() as failing:
+        failing.setattr(cs, "send_event", no_space)
+        assert _main(*include) == 1
+    assert correction_state_name(path) == "CALIBRATION_BLOCKED"
+    assert gamma_evidence(path).contributors  # the inclusion and its γ pass are stored
+    capsys.readouterr()
+
+    # Another included contributor has no stored inclusion that waits: refused as before.
+    before = _digest(path)
+    assert _main("correct", "contributor", path, never_excluded, "--include") == 2
+    assert "the contributor is included" in capsys.readouterr().err
+    assert _digest(path) == before
+
+    assert _main(*include) == 0
+    out = capsys.readouterr().out
+    assert "its pending event is sent now; the correction state is GAMMA_REVIEW" in out
+    assert correction_state_name(path) == "GAMMA_REVIEW"
+    assert _main(*include) == 2  # nothing waits any more
+    assert "the contributor is included" in capsys.readouterr().err
+
+
+def test_a_repeated_inclusion_is_refused_when_a_later_event_blocked_the_project(
+    tmp_path, capsys
+) -> None:
+    path = _gamma_review(tmp_path)
+    key, *_ = _blocked_by_exclusions(path)
+    include = ("correct", "contributor", path, key, "--include")
+    assert _main(*include) == 0
+    assert correction_state_name(path) == "GAMMA_REVIEW"
+    _send(path, "insufficient evidence")
+    capsys.readouterr()
+    assert _main(*include) == 2  # the stored inclusion sent its event before
+    assert "the contributor is included" in capsys.readouterr().err
+    assert correction_state_name(path) == "CALIBRATION_BLOCKED"
+
+
+@pytest.fixture
+def after_release(monkeypatch):
+    """Return a function that makes another writer act as soon as a form releases the lock."""
+    from tether.project.core import Project  # noqa: PLC0415
+
+    release = Project.release_lock
+
+    def arrange(act) -> None:  # noqa: ANN001
+        def released(self) -> None:  # noqa: ANN001
+            release(self)
+            monkeypatch.setattr(Project, "release_lock", release)
+            act()
+
+        monkeypatch.setattr(Project, "release_lock", released)
+
+    return arrange
+
+
+def test_a_result_holds_the_state_its_own_write_left(tmp_path, after_release) -> None:
+    """A writer that takes the lock next does not change the result of the form before it."""
+    path = _factors(tmp_path, alpha=[NAN] * 2, gamma=[NAN] * 2)
+    (condition,) = correction_conditions(path)
+    after_release(lambda: _main(*_override(path, condition)))
+    result = cc.run_correct(cc.CorrectRunRequest(project=str(path)))
+    assert result.failure is not None and result.failure.conditions == (condition,)
+    assert correction_state_name(path) == "GAMMA_REVIEW"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    path = _factors(other, alpha=[NAN] * 2, gamma=[NAN] * 2)
+    run_correction_pass(path)
+    after_release(lambda: _send(path, "insufficient evidence"))
+    result = cc.run_override(
+        cc.CorrectOverrideRequest(
+            project=str(path), condition=condition, gamma=1.2, alpha=0.1, source="a calibration"
+        )
+    )
+    assert (result.failure, result.state) == (None, "GAMMA_REVIEW")
+    assert correction_state_name(path) == "CALIBRATION_BLOCKED"
+
+
+def test_a_decision_and_an_apply_hold_the_state_their_own_write_left(
+    tmp_path, after_release
+) -> None:
+    path = _gamma_review(tmp_path)
+    key = gamma_evidence(path).contributors[0].molecule_key
+    after_release(lambda: _send(path, "insufficient evidence"))
+    decided = cc.run_contributor(
+        cc.CorrectContributorRequest(project=str(path), molecule=key, reason="drift")
+    )
+    assert (decided.changed, decided.state) == (True, "GAMMA_REVIEW")
+    assert correction_state_name(path) == "CALIBRATION_BLOCKED"
+    _send(path, "new evidence")
+
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    assert _main(*bt, "--reference", REF) == 0
+    assert _main("correct", "approve", path) == 0
+    after_release(lambda: _send(path, "calibration evidence changes"))
+    applied = cc.run_apply(cc.CorrectApplyRequest(project=str(path)))
+    assert applied.state == "CORRECTED_REVIEW"
+    assert correction_state_name(path) == "CALIBRATION_STALE"
+
+
+def test_a_confirmation_that_stores_nothing_writes_no_report_and_names_the_stored_one(
+    tmp_path, capsys
+) -> None:
+    path = _gamma_review(tmp_path)
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    bt = (*bt, "--reference", REF)
+    assert _main(*bt, "--by", "tester") == 0
+    (stored,) = (tmp_path / "p-reports").glob("*.json")
+    assert f"  evidence: {stored}" in capsys.readouterr().out
+    before, kept = _digest(path), sorted((tmp_path / "p-reports").iterdir())
+    given = tmp_path / "given.json"
+    assert _main("correct", "report", path, "bleedthrough", "-o", given) == 0
+    capsys.readouterr()
+
+    for more in ((), ("--report", given), ("--no-confirm",)):
+        assert _main(*bt, "--by", "someone else", *more) == 0
+        out = capsys.readouterr().out
+        assert "version 1: α 0.1, donor-only-sample, confirmed by tester" in out
+        assert "  nothing stored: this version has these values already" in out
+        names = f"{stored.name}, {stored.with_suffix('.png').name}"
+        assert f"  evidence of its confirmation: {names}" in out
+        assert "given.json" not in out
+    assert _digest(path) == before
+    assert sorted((tmp_path / "p-reports").iterdir()) == kept
+
+
+def test_a_repeated_confirmation_sends_the_event_that_failed(tmp_path, monkeypatch) -> None:
+    from tether.project import correction_states as cs  # noqa: PLC0415
+
+    path = tmp_path / "p.tether"
+    _store(path, [A, A])
+    _send(path, "finish initial curation")
+    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "literature")
+
+    def no_space(*_args, **_kwargs):
+        raise OSError("no space left on device")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(cs, "send_event", no_space)
+        assert _main(*bt, "--reference", REF) == 1
+    assert correction_state_name(path) == "BLEEDTHROUGH_REQUIRED"
+    kept = sorted((tmp_path / "p-reports").iterdir())
+    assert _main(*bt, "--reference", REF) == 0
+    assert correction_state_name(path) == "GAMMA_REVIEW"
+    assert sorted((tmp_path / "p-reports").iterdir()) == kept

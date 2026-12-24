@@ -266,6 +266,24 @@ def test_a_condition_with_no_value_leaves_the_form_empty(shell, tmp_path) -> Non
     assert review._bt_alpha.text() == "" and review._bt_reference.text() == ""
 
 
+def test_a_change_of_a_frozen_factor_is_off_and_writes_no_report(shell, qtbot, tmp_path) -> None:
+    """#1878: the page refuses the change before its report, as ``tether correct`` does."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    assert review.approve(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert _state(path) == "CALIBRATION_APPROVED"
+    reports = sorted((tmp_path / "g-reports").iterdir())
+
+    review._bt_table.selectRow(0)  # the confirmed factor fills the form: no change
+    assert review._bt_confirm.isEnabled()
+    review._bt_alpha.setText("0.12")
+    assert not review._bt_confirm.isEnabled()
+    assert "frozen in CALIBRATION_APPROVED" in review._bt_hint.text()
+    assert not review.confirm_factor()
+    assert sorted((tmp_path / "g-reports").iterdir()) == reports
+
+
 # --- the gamma page ----------------------------------------------------------------------------
 
 
