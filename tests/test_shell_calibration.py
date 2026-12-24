@@ -180,9 +180,11 @@ def _made_map(qtbot, tmp_path: Path) -> Path:
 
 
 def test_an_over_gate_map_is_a_warning_not_a_plain_success(shell, qtbot, tmp_path) -> None:
-    """The status line names the over-gate map and its gate (Greptile P1; dialog is #351)."""
+    """The status line of an accepted over-gate map names it and its gate (Greptile P1, #351)."""
     from dataclasses import replace
 
+    from tether.gui.help_links import HELP_PROPERTY
+    from tether.gui.registration_dialog import OverGateChoice
     from tether.imaging.calibrate import load_map, save_map
 
     saved = load_map(_made_map(qtbot, tmp_path))
@@ -191,6 +193,12 @@ def test_an_over_gate_map_is_a_warning_not_a_plain_success(shell, qtbot, tmp_pat
     shell.channel_map.choose_map(strict)
     movie = _write(tmp_path / "strict_001.tif", np.stack([_frame(_MOLECULES)] * 10))
     assert shell.channel_map.extract_with_map(movie, tmp_path / "strict.tether") is True
+    qtbot.waitUntil(lambda: shell.channel_map.over_gate_dialog is not None, timeout=120_000)
+    dialog = shell.channel_map.over_gate_dialog
+    # The dialog blocks the shell's window, which gave it the help of its guide (#1938).
+    assert dialog.dialog.isModal() and dialog.dialog.parent() is shell.window
+    assert dialog.dialog.property(HELP_PROPERTY) == "dialog:low-confidence-registration"
+    dialog.buttons[OverGateChoice.ACCEPT].click()
     _finished(qtbot, shell.channel_map)
     result = shell.channel_map.last_result
     assert result is not None and result.summary.low_confidence_registration
