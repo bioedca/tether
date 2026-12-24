@@ -239,6 +239,68 @@ def test_the_preview_follows_a_theme_change_without_making_the_plot_again(
     assert section.figure is figure and section.canvas is canvas
 
 
+def _draws(canvas) -> list[str]:
+    """A list that gets the margin's colour at each draw of the preview from now on."""
+    seen: list[str] = []
+    canvas.mpl_connect("draw_event", lambda _event: seen.append(_margin(canvas)))
+    return seen
+
+
+def test_a_preview_that_is_not_on_the_screen_is_drawn_when_it_is_shown(
+    qtbot, section, modelled, window_theme
+) -> None:
+    """#2259: each draw that is due while the page is hidden waits, and one draw shows them all."""
+    from pyqtgraph.Qt import QtWidgets
+
+    path, _keys = modelled
+    window_theme("light")
+    section.widget.resize(900, 700)  # room for the margin that `_margin` reads
+    section.set_project(path)
+    replaced = _draws(section.canvas)
+    QtWidgets.QApplication.processEvents()
+    section.set_plot("population_transition_density")  # a new figure, on a new canvas
+    canvas = section.canvas
+    drawn = _draws(canvas)
+    QtWidgets.QApplication.processEvents()
+    dark = window_theme("dark").color("plot-background")
+    QtWidgets.QApplication.processEvents()
+    assert (replaced, drawn) == ([], [])
+
+    section.widget.show()
+    qtbot.waitUntil(lambda: bool(drawn), timeout=5000)
+    assert set(drawn) == {dark}
+    assert canvas.figure is section.figure
+
+    section.widget.hide()
+    QtWidgets.QApplication.processEvents()
+    drawn.clear()
+    light = window_theme("light").color("plot-background")
+    QtWidgets.QApplication.processEvents()
+    assert drawn == []
+    section.widget.show()
+    qtbot.waitUntil(lambda: bool(drawn), timeout=5000)
+    assert set(drawn) == {light}
+
+
+def test_a_draw_that_is_due_when_the_page_closes_raises_nothing(section, modelled) -> None:
+    """#2259: Matplotlib's timer still fires after Qt deleted the canvas.
+
+    An error out of the slot of a timer stays set in PySide, and the next call that looks for
+    a Python override can crash, so the canvas must not raise there.
+    """
+    from matplotlib.backends.qt_compat import _isdeleted
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    path, _keys = modelled
+    section.set_project(path)
+    canvas = section.canvas
+    section.close()
+    QtCore.QCoreApplication.sendPostedEvents(None, int(QtCore.QEvent.Type.DeferredDelete))
+    assert _isdeleted(canvas)
+    canvas._draw_idle()  # what the timer calls
+    QtWidgets.QApplication.processEvents()  # and the timer itself
+
+
 def test_the_theme_leaves_the_data_and_the_marks_on_it_alone(section, modelled) -> None:
     """The series colours, the ink over a heat map and the event peaks are the export's."""
     from matplotlib.colors import to_hex
