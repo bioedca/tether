@@ -63,7 +63,7 @@ import hashlib
 import json
 import math
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -731,6 +731,66 @@ def _idealized_and_paths(result: IdealizationResult) -> tuple[np.ndarray, np.nda
     return idealized, paths
 
 
+def _fill_model_group(
+    g: Any, model: StoredIdealization, dtype: str, extra_attrs: Mapping[str, object] | None
+) -> None:
+    """Write the attributes and datasets of one model into its new, empty group ``g``.
+
+    The one place that knows the layout of a stored model (ADR-0024). A candidate of a model
+    scan has the same layout in a group of its own (ADR-0181).
+    """
+    import h5py
+
+    str_dt = h5py.string_dtype(encoding="utf-8")
+    g.attrs["type"] = model.model_type
+    g.attrs["nstates"] = int(model.nstates)
+    g.attrs["dtype"] = dtype
+    g.attrs["intensity_quantity"] = model.intensity_quantity
+    g.attrs["nstates_selected_by"] = model.nstates_selected_by
+    g.attrs["n_molecules"] = len(model.molecule_keys)
+    g.attrs["app_version"] = model.app_version
+    g.attrs["created_utc"] = model.created_utc
+    if model.elbo is not None:
+        g.attrs["elbo"] = model.elbo
+    if model.elbo_by_nstates is not None:
+        # Serialize a non-finite score (the -inf sentinel) as JSON null, so the
+        # attr is always valid JSON; read_idealization maps null back to -inf.
+        g.attrs["elbo_by_nstates"] = json.dumps(
+            {str(k): (v if math.isfinite(v) else None) for k, v in model.elbo_by_nstates.items()}
+        )
+    for key, value in (extra_attrs or {}).items():
+        g.attrs[key] = value
+
+    g.create_dataset("mean", data=np.asarray(model.means, dtype="float64"))
+    if model.variances is not None:
+        g.create_dataset("var", data=np.asarray(model.variances, dtype="float64"))
+    if model.tmatrix is not None:
+        g.create_dataset("tmatrix", data=np.asarray(model.tmatrix, dtype="float64"))
+    if model.norm_tmatrix is not None:
+        g.create_dataset("norm_tmatrix", data=np.asarray(model.norm_tmatrix, dtype="float64"))
+    # Appendix-D.2 population-model members (PRD §10). Written only when the fit
+    # produced them; a threshold/k-means model has no rate matrix or priors.
+    if model.rates is not None:
+        g.create_dataset("rates", data=np.asarray(model.rates, dtype="float64"))
+    if model.pi is not None:
+        g.create_dataset("pi", data=np.asarray(model.pi, dtype="float64"))
+    if model.frac is not None:
+        g.create_dataset("frac", data=np.asarray(model.frac, dtype="float64"))
+    if model.priors:
+        pg = g.create_group("priors")
+        for name, arr in model.priors.items():
+            pg.create_dataset(name, data=np.asarray(arr, dtype="float64"))
+    g.create_dataset(
+        "idealized", data=np.asarray(model.idealized, dtype="float64"), compression="gzip"
+    )
+    g.create_dataset(
+        "state_path", data=np.asarray(model.state_paths, dtype="int64"), compression="gzip"
+    )
+    g.create_dataset("molecule_key", data=list(model.molecule_keys), dtype=str_dt)
+    g.create_dataset("molecule_id", data=list(model.molecule_ids), dtype=str_dt)
+    g.create_dataset("input_hash", data=list(model.input_hashes), dtype=str_dt)
+
+
 def write_idealization_model(
     path: Path,
     *,
@@ -828,7 +888,30 @@ def write_idealization_model(
                 f"extra_attrs may not override canonical model attrs: {sorted(clashing)}"
             )
 
-    str_dt = h5py.string_dtype(encoding="utf-8")
+    stored = StoredIdealization(
+        model_name=model_name,
+        model_type=model_type,
+        nstates=nstates,
+        means=means,
+        variances=variances,
+        tmatrix=tmatrix,
+        norm_tmatrix=norm_tmatrix,
+        elbo=elbo,
+        idealized=idealized,
+        state_paths=state_paths,
+        molecule_keys=molecule_keys,
+        molecule_ids=molecule_ids,
+        input_hashes=input_hashes,
+        intensity_quantity=intensity_quantity,
+        nstates_selected_by=selected_by,
+        elbo_by_nstates=elbo_by_nstates,
+        app_version=app_version,
+        created_utc=created_utc,
+        rates=rates,
+        pi=pi,
+        frac=frac,
+        priors=priors,
+    )
     canonical_path = Path(path)
     guarded_stage: Path | None = None
     write_path = canonical_path
@@ -862,53 +945,7 @@ def write_idealization_model(
             if staging in parent:
                 del parent[staging]  # clean up a prior aborted write
             g = parent.create_group(staging)
-            g.attrs["type"] = model_type
-            g.attrs["nstates"] = int(nstates)
-            g.attrs["dtype"] = dtype
-            g.attrs["intensity_quantity"] = intensity_quantity
-            g.attrs["nstates_selected_by"] = selected_by
-            g.attrs["n_molecules"] = len(molecule_keys)
-            g.attrs["app_version"] = app_version
-            g.attrs["created_utc"] = created_utc
-            if elbo is not None:
-                g.attrs["elbo"] = elbo
-            if elbo_by_nstates is not None:
-                # Serialize a non-finite score (the -inf sentinel) as JSON null, so the
-                # attr is always valid JSON; read_idealization maps null back to -inf.
-                g.attrs["elbo_by_nstates"] = json.dumps(
-                    {str(k): (v if math.isfinite(v) else None) for k, v in elbo_by_nstates.items()}
-                )
-            for key, value in (extra_attrs or {}).items():
-                g.attrs[key] = value
-
-            g.create_dataset("mean", data=np.asarray(means, dtype="float64"))
-            if variances is not None:
-                g.create_dataset("var", data=np.asarray(variances, dtype="float64"))
-            if tmatrix is not None:
-                g.create_dataset("tmatrix", data=np.asarray(tmatrix, dtype="float64"))
-            if norm_tmatrix is not None:
-                g.create_dataset("norm_tmatrix", data=np.asarray(norm_tmatrix, dtype="float64"))
-            # Appendix-D.2 population-model members (PRD §10). Written only when the fit
-            # produced them; a threshold/k-means model has no rate matrix or priors.
-            if rates is not None:
-                g.create_dataset("rates", data=np.asarray(rates, dtype="float64"))
-            if pi is not None:
-                g.create_dataset("pi", data=np.asarray(pi, dtype="float64"))
-            if frac is not None:
-                g.create_dataset("frac", data=np.asarray(frac, dtype="float64"))
-            if priors:
-                pg = g.create_group("priors")
-                for name, arr in priors.items():
-                    pg.create_dataset(name, data=np.asarray(arr, dtype="float64"))
-            g.create_dataset(
-                "idealized", data=np.asarray(idealized, dtype="float64"), compression="gzip"
-            )
-            g.create_dataset(
-                "state_path", data=np.asarray(state_paths, dtype="int64"), compression="gzip"
-            )
-            g.create_dataset("molecule_key", data=list(molecule_keys), dtype=str_dt)
-            g.create_dataset("molecule_id", data=list(molecule_ids), dtype=str_dt)
-            g.create_dataset("input_hash", data=list(input_hashes), dtype=str_dt)
+            _fill_model_group(g, stored, dtype, extra_attrs)
 
             # Swap inside the staging project. For a guarded write the canonical
             # project has not been opened or mutated by this process.
@@ -1119,56 +1156,62 @@ def read_idealization(
     path = project.path if isinstance(project, _Project) else Path(project)
     with h5py.File(path, "r") as f:
         g = _model_group(f, model_name, path)
-        stamp = _read_stamp(g)
+        return _stored_model(g, model_name, f"{Path(path).name}, model {model_name!r}")
 
-        def _opt(name: str) -> np.ndarray | None:
-            return np.asarray(g[name][()], dtype="float64") if name in g else None
 
-        where = f"{Path(path).name}, model {model_name!r}"
-        elbo_json = g.attrs.get("elbo_by_nstates")
-        elbo_by_nstates = (
-            # A JSON null is the -inf sentinel a non-finite score was serialized as.
-            {
-                int(k): (float(v) if v is not None else float("-inf"))
-                for k, v in json.loads(elbo_json).items()
-            }
-            if elbo_json is not None
-            else None
-        )
-        # The Appendix-D.2 ``priors/`` subgroup (population-model hyperparameters):
-        # every dataset in it, or None for a model that carries no priors.
-        priors: dict[str, np.ndarray] | None = None
-        if "priors" in g and isinstance(g["priors"], h5py.Group):
-            pg = g["priors"]
-            priors = {
-                name: np.asarray(pg[name][()], dtype="float64")
-                for name in pg
-                if isinstance(pg[name], h5py.Dataset)
-            } or None
-        return StoredIdealization(
-            model_name=model_name,
-            model_type=_to_str(g.attrs.get("type", "")),
-            nstates=int(g.attrs["nstates"]),
-            means=_opt("mean"),
-            variances=_opt("var"),
-            tmatrix=_opt("tmatrix"),
-            norm_tmatrix=_opt("norm_tmatrix"),
-            elbo=float(g.attrs["elbo"]) if "elbo" in g.attrs else None,
-            idealized=_read_path(g, "idealized", "float64", where) if "idealized" in g else None,
-            state_paths=_read_path(g, "state_path", "int64", where),
-            molecule_keys=[_to_str(k) for k in g["molecule_key"][()]],
-            molecule_ids=stamp.molecule_ids,
-            input_hashes=stamp.input_hashes,
-            intensity_quantity=stamp.intensity_quantity,
-            nstates_selected_by=_to_str(g.attrs.get("nstates_selected_by", "fixed")),
-            elbo_by_nstates=elbo_by_nstates,
-            app_version=_to_str(g.attrs.get("app_version", "")),
-            created_utc=_to_str(g.attrs.get("created_utc", "")),
-            rates=_opt("rates"),
-            pi=_opt("pi"),
-            frac=_opt("frac"),
-            priors=priors,
-        )
+def _stored_model(g: Any, model_name: str, where: str) -> StoredIdealization:
+    """The model of one open group with the layout of `_fill_model_group`; ``where`` names it."""
+    import h5py
+
+    stamp = _read_stamp(g)
+
+    def _opt(name: str) -> np.ndarray | None:
+        return np.asarray(g[name][()], dtype="float64") if name in g else None
+
+    elbo_json = g.attrs.get("elbo_by_nstates")
+    elbo_by_nstates = (
+        # A JSON null is the -inf sentinel a non-finite score was serialized as.
+        {
+            int(k): (float(v) if v is not None else float("-inf"))
+            for k, v in json.loads(elbo_json).items()
+        }
+        if elbo_json is not None
+        else None
+    )
+    # The Appendix-D.2 ``priors/`` subgroup (population-model hyperparameters):
+    # every dataset in it, or None for a model that carries no priors.
+    priors: dict[str, np.ndarray] | None = None
+    if "priors" in g and isinstance(g["priors"], h5py.Group):
+        pg = g["priors"]
+        priors = {
+            name: np.asarray(pg[name][()], dtype="float64")
+            for name in pg
+            if isinstance(pg[name], h5py.Dataset)
+        } or None
+    return StoredIdealization(
+        model_name=model_name,
+        model_type=_to_str(g.attrs.get("type", "")),
+        nstates=int(g.attrs["nstates"]),
+        means=_opt("mean"),
+        variances=_opt("var"),
+        tmatrix=_opt("tmatrix"),
+        norm_tmatrix=_opt("norm_tmatrix"),
+        elbo=float(g.attrs["elbo"]) if "elbo" in g.attrs else None,
+        idealized=_read_path(g, "idealized", "float64", where) if "idealized" in g else None,
+        state_paths=_read_path(g, "state_path", "int64", where),
+        molecule_keys=[_to_str(k) for k in g["molecule_key"][()]],
+        molecule_ids=stamp.molecule_ids,
+        input_hashes=stamp.input_hashes,
+        intensity_quantity=stamp.intensity_quantity,
+        nstates_selected_by=_to_str(g.attrs.get("nstates_selected_by", "fixed")),
+        elbo_by_nstates=elbo_by_nstates,
+        app_version=_to_str(g.attrs.get("app_version", "")),
+        created_utc=_to_str(g.attrs.get("created_utc", "")),
+        rates=_opt("rates"),
+        pi=_opt("pi"),
+        frac=_opt("frac"),
+        priors=priors,
+    )
 
 
 def stale_molecule_keys(project: Project | str | PathLike[str], model_name: str) -> list[str]:

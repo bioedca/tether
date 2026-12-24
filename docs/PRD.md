@@ -718,7 +718,14 @@ sidecar, as a fit of the whole project: **Process → Idealize project…** (the
 `tmaven.maven.maven_class` → imports states/dwells into a model named for its method. It runs in the background with
 progress and a cancel that leaves the project unchanged, and "Refit stale only" refits a model whose molecules are
 stale with the settings it stored ([#625](https://github.com/bioedca/tether/issues/625)); it is the same fit as
-`tether idealize`. Auto state-count selection **shall** use max ELBO, with a fixed state count as the manual override.
+`tether idealize`. It **shall** also fit each condition separately, one fit after another, on the command line
+([#2222](https://github.com/bioedca/tether/issues/2222)) and in the dialog
+([#2223](https://github.com/bioedca/tether/issues/2223)). Each condition then has its own state count and its own
+model, named for its condition and its method, and these fits never replace the whole-project fit. A cancel or a
+failure keeps the models already saved. The dialog fills in the same name for a fit of one condition, and the user can
+edit it. A fit of one condition **shall** take exactly the molecules of that condition, each by its unique
+`molecule_id` ([#2221](https://github.com/bioedca/tether/issues/2221)).
+Auto state-count selection **shall** use max ELBO, with a fixed state count as the manual override.
 Per-trace vbFRET is not a method the application offers; it stays a headless fit through `tether.idealize.run_vbfret`,
 and #545 keeps its parity evidence (§9.6). **In-app idealization is a hard requirement; a hand-off-only MVP is not
 acceptable** (see §10).
@@ -755,7 +762,8 @@ a *model scan*: the user selects model families × state counts K, with their pr
 convergence settings; each fit is one background job (FR-WORKFLOW-5), and every candidate fit is stored with its
 effective settings ([#937](https://github.com/bioedca/tether/issues/937); the page is
 [#940](https://github.com/bioedca/tether/issues/940)). The reference for the scan is the maintainer's script
-`tmaven_state_scan.py` (one family × K, which the scan extends to many families × K).
+`tmaven_state_scan.py` (one family × K, which the scan extends to many families × K). A scan **shall** fit a version of
+an analysis set as one shared model (the default) or each selected condition on its own.
 
 - **Families.** The scan **shall** offer all modelers of the pinned tMAVEN. A family that has no parity check against
   standalone tMAVEN carries the mark **"no parity evidence"** in the page, in each result and in the figure footer
@@ -767,11 +775,14 @@ effective settings ([#937](https://github.com/bioedca/tether/issues/937); the pa
   other modelers are [#936](https://github.com/bioedca/tether/issues/936), and their parity evidence is
   [#948](https://github.com/bioedca/tether/issues/948) to [#950](https://github.com/bioedca/tether/issues/950).
 - **Comparison.** Fits **shall** be compared only inside one score context: the same data and the same score
-  ([#939](https://github.com/bioedca/tether/issues/939)). The ELBO stages and the likelihood types are labelled.
+  ([#939](https://github.com/bioedca/tether/issues/939)). Fits of different conditions hold different molecules, so they
+  are never ranked against each other. The ELBO stages and the likelihood types are labelled.
   K-means has no likelihood, and a raw maximum-likelihood value alone does not select K; a selection criterion is
   offered only where it is valid. The max-ELBO auto selection above stays the rule for the VB families.
-- **Active fit.** The user selects one active fit and the alternatives stay stored. The active fit drives the plots,
-  and a stale fit never supplies a current result.
+- **Active fit.** The user selects one active fit for the shared model, and one for each condition that is fitted
+  separately. The alternatives stay stored. The active fit of the shared model drives the plots until a plot can name
+  a fit for each layer ([#2225](https://github.com/bioedca/tether/issues/2225)), and a stale fit never supplies a
+  current result.
 - **Capabilities.** Each fit **shall** state what it supports ([#938](https://github.com/bioedca/tether/issues/938)).
   With no ordered state path, the dwell and TDP controls stay unavailable; with no supported transition output, the
   HMM rate controls stay unavailable; a mixture fit does not get HMM capabilities by finishing. Rates in s⁻¹ need a

@@ -109,8 +109,17 @@ _NODE_STAGE = {
 #: The node whose instances are ``<set id>/v<number>`` (``tether.project.analysis_sets``).
 _SET_VERSION = "analysis_set_version"
 
+#: The job of one fit of a model scan (`tether.services.scan.ScanFitRequest`).
+_SCAN_FIT = "scan fit"
+
 #: The stage that the job of each service command (ADR-0100) works on.
-_COMMAND_STAGE = {"extract": "traces", "batch": "traces", "idealize": "fits", "map": "map"}
+_COMMAND_STAGE = {
+    "extract": "traces",
+    "batch": "traces",
+    "idealize": "fits",
+    _SCAN_FIT: "fits",
+    "map": "map",
+}
 
 #: The ``nstates_selected_by`` of a fit imported from standalone tMAVEN (#367 handoff).
 _IMPORTED = "imported"
@@ -323,8 +332,10 @@ def _text(value: object) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
-def _store_facts(path: Path) -> tuple[bool, int, int, frozenset[str]]:
+def _store_facts(path: Path) -> tuple[bool, int, int, frozenset[str], int]:
     """Read the analysis-only flag, the movies with a map (and low), and the imported fits.
+
+    The last value counts the candidates of model scans (ADR-0181).
 
     A fit imported from standalone tMAVEN is one ``--stale-only`` never refits.
     """
@@ -343,7 +354,8 @@ def _store_facts(path: Path) -> tuple[bool, int, int, frozenset[str]]:
             for name in (models if models is not None else ())
             if _text(models[name].attrs.get("nstates_selected_by", "")) == _IMPORTED
         )
-    return analysis_only, len(mapped), low, imported
+        candidates = len(f["settings"].get("scan_candidates", ()))
+    return analysis_only, len(mapped), low, imported, candidates
 
 
 def _prepare_stages(
@@ -466,8 +478,13 @@ def _corrections_stage(status: CorrectionStatus) -> tuple[StageState, str, str]:
     return StageState.IN_PROGRESS, detail, action
 
 
-def _fits_stage(summary: ProjectSummary, imported: frozenset[str]) -> tuple[StageState, str, str]:
+def _fits_stage(
+    summary: ProjectSummary, imported: frozenset[str], n_candidates: int
+) -> tuple[StageState, str, str]:
     models = summary.idealizations
+    if not models and n_candidates:
+        # A scan ends the fitting; the choice of the active fit is #939.
+        return StageState.READY, _plural(n_candidates, "scan candidate"), ""
     if not models:
         return StageState.NOT_STARTED, "no fit", "fit the molecules (tether idealize PROJECT)"
     detail = _plural(len(models), "model")
@@ -499,12 +516,17 @@ def _job_status(job: JobRecord) -> JobStatus:
 
 
 def _jobs_to_retry(jobs: list[JobRecord]) -> list[JobRecord]:
-    """Keep unsuccessful jobs whose latest attempt is still outstanding."""
+    """Keep unsuccessful jobs whose latest attempt is still outstanding.
+
+    A later job of the same command replaces an unsuccessful one. The fits of one model scan do
+    not replace each other: their jobs are stored together, before the first fit (ADR-0181).
+    """
     # The store writes UTC timestamps at fixed precision, so they sort in time order.
     finished: dict[str, str] = {}
     for job in jobs:
         if job.state == "done":
-            finished[job.command] = max(finished.get(job.command, ""), job.ended_utc)
+            at = job.created_utc if job.command == _SCAN_FIT else job.ended_utc
+            finished[job.command] = max(finished.get(job.command, ""), at)
 
     pending: list[JobRecord] = []
     for job in jobs:
@@ -707,7 +729,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         raise ProjectReadinessError(str(exc)) from exc
     store = Path(path)
     try:
-        analysis_only, n_mapped, n_low, imported = _store_facts(store)
+        analysis_only, n_mapped, n_low, imported, n_candidates = _store_facts(store)
         correction = correction_states.read_correction_state(store)
         finished = any(
             t.event is correction_states.CorrectionEvent.FINISH_INITIAL_CURATION
@@ -770,7 +792,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     computed = _prepare_stages(summary, analysis_only, n_mapped, n_low)
     computed["curation"] = _curation_stage(summary, finished, rule, open_movies)
     computed["corrections"] = _corrections_stage(correction)
-    computed["fits"] = _fits_stage(summary, imported)
+    computed["fits"] = _fits_stage(summary, imported, n_candidates)
     stale_stages = {s.stage for s in stale}
     running = {j.stage for j in job_records if j.state == "running"}
     stages: list[StageReadiness] = []
