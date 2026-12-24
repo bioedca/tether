@@ -103,6 +103,8 @@ def _table(columns: tuple[tuple[str, str], ...]) -> Any:
     """Return a read-only table with the titles and the title tooltips of ``columns``."""
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.curation import ROW_KEYS_PROPERTY
+
     table = QtWidgets.QTableWidget(0, len(columns))
     for c, (title, tip) in enumerate(columns):
         item = QtWidgets.QTableWidgetItem(title)
@@ -112,8 +114,9 @@ def _table(columns: tuple[tuple[str, str], ...]) -> Any:
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
     table.verticalHeader().setVisible(False)
-    # Tab leaves the table for the next control; the arrow keys move in it (#2140).
+    # Tab leaves the table for the next control, and Up and Down choose the row (#2140).
     table.setTabKeyNavigation(False)
+    table.setProperty(ROW_KEYS_PROPERTY, True)
     _fit_columns(table)
     return table
 

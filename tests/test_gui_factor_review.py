@@ -186,6 +186,42 @@ def test_tab_and_shift_tab_leave_the_table_of_a_page(section_shell, qtbot, kind)
         assert QtWidgets.QApplication.focusWidget() is not table
 
 
+@pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])
+def test_up_and_down_choose_the_row_of_a_table_and_left_and_right_the_molecule(
+    section_shell, qtbot, tmp_path, kind
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from test_shell_basics import _activate
+
+    path = _gamma_project(tmp_path, [A] * 6 + [B] * 6)
+    shell = section_shell("curate", project=path)
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    review, molecules = shell.factor_review, shell.molecule_list
+    review.show_page(kind)
+    table = {"bleedthrough": review._bt_table, "gamma": review._gm_table}[kind]
+    assert table.rowCount() >= 2
+    molecules.setCurrentRow(1)
+    table.setFocus()
+    table.setCurrentCell(0, 0)
+
+    def press(name: str) -> tuple[int, int]:
+        qtbot.keyClick(table, getattr(QtCore.Qt.Key, name))
+        (row,) = (index.row() for index in table.selectionModel().selectedRows())
+        return row, molecules.currentRow()
+
+    assert press("Key_Down") == (1, 1)
+    assert press("Key_Up") == (0, 1)
+    assert press("Key_Right") == (0, 2)
+    assert press("Key_Left") == (0, 1)
+
+    # With the focus on the molecule list, Down is the next molecule again.
+    molecules.setFocus()
+    qtbot.keyClick(molecules, QtCore.Qt.Key.Key_Down)
+    assert (table.currentRow(), molecules.currentRow()) == (0, 2)
+
+
 def _text_room(field) -> int:
     """The width of the text area of the line edit ``field``."""
     from pyqtgraph.Qt import QtWidgets
