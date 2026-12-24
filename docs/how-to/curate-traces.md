@@ -684,9 +684,9 @@ setting for the next start. A script that opens the window can also set it with
 `TetherShell(advance_after_curation=False)`.
 
 When a button has the keyboard focus, **Space** and **Enter** push that button. They do not
-accept the molecule or jump to it. When a check box such as **File order** has the focus,
-**Space** selects or clears it and does not accept the molecule. Click the molecule list to
-curate with the keys again.
+accept the molecule or jump to it. On a check box, such as **File order**, **Space** selects or
+clears the box and does not accept the molecule. Click the molecule list to curate with the
+keys again.
 
 ### Give a reject its reason
 
