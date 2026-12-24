@@ -10,9 +10,11 @@ or the production site ([`SITES`][]).
 * **A draft is bound to its manifest.** [`ZenodoClient.create_draft`][] and
   [`ZenodoClient.open_draft`][] send ``manifest.json`` first. A draft that already holds
   another ``manifest.json`` is refused, and [`Draft`][] records the SHA-256 of the manifest.
-* **Each file is checked.** The client reads each file of the package one time as it
-  sends it. The SHA-256 must be the one that the manifest gives, and the MD5 and the size
-  must be the ones that Zenodo gives for its copy.
+* **Each file is checked.** A file must be a regular file inside the package, not a link.
+  The client reads each file before it sends it and again as it sends it. The size and the
+  SHA-256 must be the ones that the manifest gives, and the MD5 and the size must be the
+  ones that Zenodo gives for its copy. For ``README.txt`` the manifest gives the text
+  itself, so the client takes the size and the SHA-256 of that text in UTF-8.
 * **A retry is file-level reconciliation.** [`ZenodoClient.reconcile`][] lists the files
   of the draft as complete, not complete, missing or extra. [`ZenodoClient.upload`][]
   keeps each complete file, deletes the copy of a file that is not complete, and sends
@@ -38,14 +40,15 @@ import http.client
 import json
 import logging
 import os
+import stat
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from tether.project.package import MANIFEST_NAME, README_NAME, read_manifest
 
@@ -103,7 +106,11 @@ _log = logging.getLogger(__name__)
 
 
 class DepositError(RuntimeError):
-    """A deposit step failed. ``status`` is the HTTP code of Zenodo's answer, or ``None``."""
+    """A deposit step failed. ``status`` is the HTTP code of Zenodo's answer, or ``None``.
+
+    After more than one try of a request, it is the code of the last try, and ``None`` when
+    that try got no answer.
+    """
 
     def __init__(self, message: str, *, status: int | None = None) -> None:
         self.status = status
@@ -125,10 +132,17 @@ class _Transient(DepositError):
     ``failure`` is the last failure alone, with no advice.
     """
 
-    def __init__(self, message: str, *, wait: float | None = None, failure: str = "") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        wait: float | None = None,
+        failure: str = "",
+    ) -> None:
         self.wait = wait
         self.failure = failure
-        super().__init__(message)
+        super().__init__(message, status=status)
 
 
 class _Token:
@@ -213,7 +227,11 @@ class Publication:
     """A published record, as Zenodo shows it after [`ZenodoClient.publish`][].
 
     ``version`` is the version text of the record's metadata (``""`` when it has none).
-    ``manifest_sha256`` is the SHA-256 of the ``manifest.json`` that was published.
+    ``manifest_sha256`` is the SHA-256 of the ``manifest.json`` of the package, and
+    ``manifest_checked`` says whether the client compared that file with the copy on Zenodo
+    (size and MD5). It is true from [`ZenodoClient.publish`][], which compares the draft just
+    before its request. It is false from [`ZenodoClient.read_publication`][], which returns
+    the hash that its caller gives and checks nothing.
     ``title``, ``creators`` (each name as ``Family name, Given names``) and
     ``publication_date`` (``YYYY-MM-DD``) are the values that the record published, which
     [`record_publication`][tether.project.deposits.record_publication] stores for its
@@ -232,6 +250,7 @@ class Publication:
     title: str = ""
     creators: tuple[str, ...] = ()
     publication_date: str = ""
+    manifest_checked: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return the record as a report writes it."""
@@ -276,13 +295,15 @@ class _Local:
 
     ``sha256`` is the SHA-256 that the file must have: the one that the manifest gives for an
     entry, the one of the bytes read for ``manifest.json``, and the one of the README text of
-    the manifest for ``README.txt`` (#958).
+    the manifest for ``README.txt`` (#958). ``root`` is the package folder with its links
+    resolved, which must hold the file.
     """
 
     key: str
     path: Path
     size: int
     sha256: str
+    root: Path
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -298,6 +319,34 @@ def _default_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_NoRedirect())
 
 
+def _regular(path: Path, key: str, root: Path) -> os.stat_result:
+    """Return the ``stat`` of a file of the package, refusing what is not one.
+
+    A link, or a file through a link out of the package, is not a file of the package
+    (verify_package refuses it too): its bytes could come from anywhere (#958). A folder, a
+    pipe or a device is refused too (#1922).
+    """
+    try:
+        linked = path.is_symlink() or not path.resolve().is_relative_to(root)
+        found = None if linked else path.stat()
+    except (OSError, RuntimeError, ValueError) as exc:  # a loop of links, a NUL in a name
+        raise DepositError(f"{key} of the package cannot be read: {exc}") from exc
+    if found is None:
+        raise DepositError(f"{key} is a link, not a file of the package. Write the package again.")
+    if not stat.S_ISREG(found.st_mode):
+        raise DepositError(f"{key} is not a regular file. Write the package again.")
+    return found
+
+
+def _open(local: _Local) -> BinaryIO:
+    """Open a file of the package, checked again: it can change after the files are listed."""
+    _regular(local.path, local.key, local.root)
+    try:
+        return local.path.open("rb")
+    except OSError as exc:
+        raise DepositError(f"{local.key} of the package cannot be read: {exc}") from exc
+
+
 def _package_files(package: Path) -> list[_Local]:
     """List the files of ``package`` in the order the client sends them.
 
@@ -305,6 +354,8 @@ def _package_files(package: Path) -> list[_Local]:
     ``README.txt``. Each name in the draft is the path of the file in the package.
     """
     path = package / MANIFEST_NAME
+    root = package.resolve()
+    _regular(path, MANIFEST_NAME, root)
     try:
         snapshot = path.read_bytes()
     except OSError as exc:
@@ -312,39 +363,29 @@ def _package_files(package: Path) -> list[_Local]:
     # The entries come from these bytes, the SHA-256 of these bytes binds the draft, and
     # the upload checks the bytes it sends against it, so the manifest that is parsed,
     # bound and sent is one and the same.
-    manifest = read_manifest(package, data=snapshot)
+    try:
+        manifest = read_manifest(package, data=snapshot)
+        # The README is the text of the manifest, as verify_package checks it: an upload or a
+        # publication checks its bytes as it checks each entry (#958).
+        readme = manifest.readme.encode("utf-8")
+    except ValueError as exc:  # PackageError, or a README text that UTF-8 cannot hold
+        raise DepositError(f"The package cannot be sent: {exc}") from exc
     digest = hashlib.sha256(snapshot).hexdigest()
-    files = [_Local(MANIFEST_NAME, path, len(snapshot), digest)]
+    files = [_Local(MANIFEST_NAME, path, len(snapshot), digest, root)]
     files += [
-        _Local(e.path, package.joinpath(*e.path.split("/")), e.size, e.sha256)
+        _Local(e.path, package.joinpath(*e.path.split("/")), e.size, e.sha256, root)
         for e in sorted(manifest.entries, key=lambda e: e.path)
     ]
-    # The README is the text of the manifest, as verify_package checks it: an upload or a
-    # publication checks its bytes as it checks each entry (#958).
-    readme = manifest.readme.encode("utf-8")
-    files.append(
-        _Local(README_NAME, package / README_NAME, len(readme), hashlib.sha256(readme).hexdigest())
-    )
-    root = package.resolve()
-    out = []
+    readme_sha = hashlib.sha256(readme).hexdigest()
+    files.append(_Local(README_NAME, package / README_NAME, len(readme), readme_sha, root))
     for local in files:
-        # A link, or a file through a link out of the package, is not a file of the package
-        # (verify_package refuses it too): its bytes could come from anywhere (#958).
-        if local.path.is_symlink() or not local.path.resolve().is_relative_to(root):
-            raise DepositError(
-                f"{local.key} is a link, not a file of the package. Write the package again."
-            )
-        try:
-            size = local.path.stat().st_size
-        except OSError as exc:
-            raise DepositError(f"{local.key} of the package cannot be read: {exc}") from exc
-        if local.sha256 and size != local.size:
+        size = _regular(local.path, local.key, root).st_size
+        if size != local.size:
             raise DepositError(
                 f"{local.key} has {size} bytes; the manifest gives {local.size}. "
                 "The package changed after it was written."
             )
-        out.append(_Local(local.key, local.path, size, local.sha256))
-    return out
+    return files
 
 
 class ZenodoClient:
@@ -477,6 +518,7 @@ class ZenodoClient:
         raise _Transient(
             f"{method} {url} failed {tries} time(s); the last failure: {last}. "
             "The draft is kept: reconcile it and upload again.",
+            status=status or None,
             wait=asked,
             failure=last,
         )
@@ -495,7 +537,7 @@ class ZenodoClient:
             raise DepositError(
                 f"Deposit {found.get('id')} is published. Tether uploads only to a draft."
             )
-        bucket = (found.get("links") or {}).get("bucket")
+        bucket = _object(found, "links").get("bucket")
         if not isinstance(bucket, str) or not bucket:
             raise DepositError(f"Deposit {found.get('id')} has no file bucket")
         return self._url(bucket)
@@ -511,7 +553,8 @@ class ZenodoClient:
             raise DepositError(
                 f"The request to make a draft on {self.site} failed ({exc.failure}). Zenodo "
                 "can have made the draft all the same: look at the drafts of the account "
-                "before you make another, and continue a draft that is there with open_draft."
+                "before you make another, and continue a draft that is there with open_draft.",
+                status=exc.status,
             ) from exc
         if not isinstance(found, dict) or not isinstance(found.get("id"), int):
             raise DepositError("Zenodo made a draft but gave no deposit id")
@@ -568,11 +611,11 @@ class ZenodoClient:
 
     def _local_md5(self, local: _Local, cancel: CancelToken | None) -> str:
         """Return the MD5 of a file of the package; check its SHA-256 in the same read."""
-        stat = local.path.stat()
-        key = (str(local.path), stat.st_size, stat.st_mtime_ns, local.sha256)
+        now = _regular(local.path, local.key, local.root)
+        key = (str(local.path), now.st_size, now.st_mtime_ns, local.sha256)
         if key not in self._md5:
             md5, sha = hashlib.md5(usedforsecurity=False), hashlib.sha256()
-            with local.path.open("rb") as handle:
+            with _open(local) as handle:
                 while block := handle.read(_CHUNK):
                     if cancel is not None:
                         cancel.raise_if_cancelled()
@@ -633,7 +676,9 @@ class ZenodoClient:
         after the upload.
 
         Each file to send is checked against its SHA-256 before the first byte is sent, so a
-        file that is not the one of the manifest is never sent.
+        file that is not the one of the manifest is never sent. ``README.txt`` is checked
+        against the README text of the manifest in the same way. Each file goes to the bucket
+        that Zenodo gives for the deposit now, not to the ``bucket`` of ``draft``.
 
         Raises
         ------
@@ -645,7 +690,8 @@ class ZenodoClient:
         self._same_site(draft)
         files = _package_files(Path(package))
         _bound(draft, files)
-        self._editable(self._deposition(draft.deposit_id))
+        bucket = self._editable(self._deposition(draft.deposit_id))
+        draft = replace(draft, bucket=bucket)
         state, remote = self._compare(draft.deposit_id, files, cancel)
         if MANIFEST_NAME not in state.complete:
             # The draft no longer holds the manifest that it is bound to: another package
@@ -684,14 +730,14 @@ class ZenodoClient:
         ``cancel`` is asked after each such read.
         """
         path = f"{_DEPOSITIONS}/{draft.deposit_id}/files/{urllib.parse.quote(copy.file_id)}"
-        last = ""
+        last, status = "", None
         for attempt in range(1, self._attempts + 1):
             refused: DepositError | None = None
             try:
                 self._send("DELETE", path, ok=(204,), attempts=1)
                 return
             except _Transient as exc:
-                last = exc.failure
+                last, status = exc.failure, exc.status
                 self._sleep(float(2 ** (attempt - 1)) if exc.wait is None else exc.wait)
             except DepositError as exc:
                 if attempt == 1 or exc.status != 404:
@@ -707,7 +753,8 @@ class ZenodoClient:
                 raise refused
         raise DepositError(
             f"Zenodo did not delete its copy of {copy.key} in {self._attempts} tries; the last "
-            f"failure: {last}. The draft is kept: upload again."
+            f"failure: {last}. The draft is kept: upload again.",
+            status=status,
         )
 
     def _drop(self, draft: Draft, key: str, cancel: CancelToken | None) -> None:
@@ -734,7 +781,7 @@ class ZenodoClient:
 
         def chunks() -> Iterator[bytes]:
             md5, sha, done = hashlib.md5(usedforsecurity=False), hashlib.sha256(), 0
-            with local.path.open("rb") as handle:
+            with _open(local) as handle:
                 while block := handle.read(_CHUNK):
                     if cancel is not None:
                         cancel.raise_if_cancelled()
@@ -862,7 +909,8 @@ class ZenodoClient:
         last: DepositError | None = None
         for read in range(1, _PUBLISH_READS + 1):
             try:
-                return self.read_publication(draft.deposit_id, draft.manifest_sha256)
+                record = self.read_publication(draft.deposit_id, draft.manifest_sha256)
+                return replace(record, manifest_checked=True)
             except DepositError as exc:
                 last = exc
                 if read < _PUBLISH_READS:
@@ -872,11 +920,13 @@ class ZenodoClient:
                 f"The answer to the request to publish deposit {deposit_id} was lost "
                 f"({refused.failure}), and Zenodo did not show the record as published in "
                 f"{_PUBLISH_READS} reads. Zenodo can still publish it: read the record again "
-                "later with read_publication, and do not publish it again before that."
+                "later with read_publication, and do not publish it again before that.",
+                status=refused.status,
             ) from refused
         raise NotPublished(
             f"Tether asked Zenodo to publish deposit {deposit_id}, but it could not confirm "
-            f"the publication: {last} Read the record again later with read_publication."
+            f"the publication: {last} Read the record again later with read_publication.",
+            status=None if last is None else last.status,
         ) from last
 
     def _draft(self, deposit_id: int, package: str | os.PathLike[str], *, bind: bool) -> Draft:
@@ -941,8 +991,14 @@ class ZenodoClient:
     def read_publication(self, deposit_id: int, manifest_sha256: str = "") -> Publication:
         """Read the record ``deposit_id`` and return it if Zenodo shows it as published.
 
+        ``manifest_sha256`` is returned as it is given, with ``manifest_checked`` false: this
+        read does not compare it with the record. ``check_publication`` compares the files of
+        the record with a package.
+
         Raises
         ------
+        DepositError
+            If the answer shows a published record but one of its fields has the wrong type.
         NotPublished
             If the deposit is not submitted, its state is not ``done`` or it has no DOI.
         """
@@ -953,21 +1009,21 @@ class ZenodoClient:
                 f"Deposit {deposit_id} is not published on {self.site}: Zenodo shows the "
                 f"state {found.get('state')!r}. Read it again later; nothing was deleted."
             )
-        metadata = found.get("metadata") or {}
+        metadata, links = _object(found, "metadata"), _object(found, "links")
         creators = metadata.get("creators") or ()
         return Publication(
             site=self.site,
             deposit_id=int(deposit_id),
-            record_id=int(found.get("record_id") or deposit_id),
-            doi=str(doi),
-            concept_doi=str(found.get("conceptdoi") or ""),
-            record_url=str(found.get("record_url") or (found.get("links") or {}).get("html", "")),
-            version=str(metadata.get("version") or ""),
+            record_id=_record_id(found, int(deposit_id)),
+            doi=_text(found, "doi"),
+            concept_doi=_text(found, "conceptdoi"),
+            record_url=_text(found, "record_url") or _text(links, "html"),
+            version=_text(metadata, "version"),
             manifest_sha256=manifest_sha256,
             checked_utc=datetime.now(UTC).isoformat(),
-            title=str(metadata.get("title") or ""),
+            title=_text(metadata, "title"),
             creators=tuple(str(c.get("name") or "") for c in creators if isinstance(c, dict)),
-            publication_date=str(metadata.get("publication_date") or ""),
+            publication_date=_text(metadata, "publication_date"),
         )
 
     def read_draft(self, deposit_id: int, package: str | os.PathLike[str]) -> Draft:
@@ -1026,11 +1082,42 @@ def _bound(draft: Draft, files: Sequence[_Local]) -> None:
 
 
 def _same_as_manifest(local: _Local, sha256: str) -> None:
-    if local.sha256 and sha256 != local.sha256:
+    if sha256 != local.sha256:
         raise DepositError(
             f"{local.key} is not the file that the manifest gives (another SHA-256). "
             "The package changed after it was written: write it again."
         )
+
+
+def _object(found: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """Return the object ``key`` of a deposit as Zenodo gives it, empty when it is absent."""
+    value = found.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise DepositError(f"Zenodo gave deposit {found.get('id')} with a {key} that is no object")
+    return value
+
+
+def _text(found: Mapping[str, Any], key: str) -> str:
+    """Return the text ``key`` of a record as Zenodo gives it, ``""`` when it is absent."""
+    value = found.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise DepositError(f"Zenodo gave a published record with a {key} that is no text")
+    return value
+
+
+def _record_id(found: Mapping[str, Any], deposit_id: int) -> int:
+    """Return the record id of a deposit; it is ``deposit_id`` when Zenodo gives none."""
+    value = found.get("record_id")
+    if value is None:
+        return deposit_id
+    digits = "" if isinstance(value, bool) or not isinstance(value, int | str) else str(value)
+    if not (digits.isascii() and digits.isdigit() and len(digits) < 20):
+        raise DepositError(f"Zenodo gave deposit {deposit_id} with a record_id that is no number")
+    return int(digits)
 
 
 def _md5_of(checksum: object) -> str:
@@ -1072,7 +1159,8 @@ def _describe(status: int, text: bytes) -> str:
     if not isinstance(data, dict):
         return f"HTTP {status}"
     parts = [f"HTTP {status}: {data.get('message', '')}".rstrip(": ")]
-    for error in data.get("errors") or []:
+    errors = data.get("errors")
+    for error in errors if isinstance(errors, list) else ():
         if isinstance(error, dict):
             field = f"{error['field']}: " if error.get("field") else ""
             parts.append(f"{field}{error.get('message', '')}")

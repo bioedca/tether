@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import dataclasses
 import email.message
 import hashlib
 import io
@@ -192,6 +193,13 @@ def _draft(package: Path) -> Draft:
     digest = hashlib.sha256((package / "manifest.json").read_bytes()).hexdigest()
     bucket = "https://sandbox.zenodo.org/api/files/5b3e0f4e-7c1d-4b8a-9f2e-0a1b2c3d4e5f"
     return Draft("sandbox", _DEPOSIT, bucket, digest)
+
+
+def _link(path: Path, target: Path) -> None:
+    try:
+        path.symlink_to(target)
+    except OSError:
+        pytest.skip("this machine cannot make a symbolic link")
 
 
 def _puts(replay: _Replay) -> list[str]:
@@ -735,12 +743,208 @@ def test_a_link_in_the_package_is_refused(tmp_path: Path, name: str) -> None:
     outside = tmp_path / "outside"
     outside.write_bytes(target.read_bytes())
     target.unlink()
-    try:
-        target.symlink_to(outside)
-    except OSError:
-        pytest.skip("this machine cannot make a symbolic link")
+    _link(target, outside)
     with pytest.raises(DepositError, match=f"{name} is a link, not a file of the package"):
         zenodo._package_files(package)
+
+
+@pytest.mark.parametrize("broken", ["{", "[]", "surrogate"])
+def test_a_manifest_that_cannot_be_read_is_a_deposit_error(
+    tmp_path: Path, token: str, broken: str
+) -> None:
+    """A caller that catches ``DepositError`` also gets a manifest that is not one (#1922)."""
+    package = _package(tmp_path)
+    draft, manifest = _draft(package), package / "manifest.json"
+    if broken == "surrogate":  # JSON can hold a README text that UTF-8 cannot
+        text = json.loads(manifest.read_text(encoding="utf-8"))
+        broken = json.dumps(text | {"readme": "\ud800"})
+    manifest.write_text(broken, encoding="utf-8")
+    client, replay, _ = _client("resume-after-stop", package)
+    with pytest.raises(DepositError, match="The package cannot be sent"):
+        client.upload(draft, package)
+    assert replay.sent == []
+
+
+@pytest.mark.parametrize("name", ["manifest.json", "maps/fedcbafedcba/pair.tmap", "README.txt"])
+def test_a_folder_in_place_of_a_file_is_refused_before_any_request(
+    tmp_path: Path, token: str, name: str
+) -> None:
+    package = _package(tmp_path)
+    draft = _draft(package)
+    (package / name).unlink()
+    (package / name).mkdir()
+    client, replay, _ = _client("resume-after-stop", package)
+    with pytest.raises(DepositError, match=f"{name} is not a regular file"):
+        client.upload(draft, package)
+    assert replay.sent == []
+
+
+def test_a_linked_manifest_is_refused_unread(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    draft = _draft(package)
+    outside = tmp_path / "outside.json"
+    outside.write_text("not a manifest", encoding="utf-8")
+    (package / "manifest.json").unlink()
+    _link(package / "manifest.json", outside)
+    client, replay, _ = _client("resume-after-stop", package)
+    with pytest.raises(DepositError, match="manifest.json is a link, not a file of the package"):
+        client.upload(draft, package)
+    assert replay.sent == []
+
+
+def test_a_file_that_becomes_a_link_before_it_is_sent_gives_no_byte(
+    tmp_path: Path, token: str
+) -> None:
+    """Each file is checked again when it is opened: an upload can take hours (#1922)."""
+    package = _package(tmp_path)
+    target = package / "maps/fedcbafedcba/pair.tmap"
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"x" * target.stat().st_size)
+    client, replay, _ = _client("put-answer-lost-file-complete", package)
+    recorded, sent = replay.open, []
+
+    def swap_then_send(request: object, timeout: float) -> object:
+        if request.get_method() != "PUT":
+            return recorded(request, timeout)
+        target.unlink()
+        _link(target, outside)
+        sent.extend(request.data)
+        raise AssertionError("the bytes of the link were sent")
+
+    replay.open = swap_then_send  # type: ignore[method-assign]
+    with pytest.raises(DepositError, match="pair.tmap is a link, not a file of the package"):
+        client.upload(_draft(package), package)
+    assert sent == []
+
+
+def test_an_entry_with_no_checksum_is_not_sent(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    manifest = package / "manifest.json"
+    text = json.loads(manifest.read_text(encoding="utf-8"))
+    for entry in text["entries"]:
+        entry["sha256"] = ""
+    manifest.write_text(json.dumps(text), encoding="utf-8")
+    client, replay, _ = _client("put-answer-lost-file-complete", package)
+    with pytest.raises(DepositError, match="is not the file that the manifest gives"):
+        client.upload(_draft(package), package)
+    assert _puts(replay) == []
+
+
+def test_the_last_http_code_stays_on_the_error(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("bad-gateway", package)
+    with pytest.raises(DepositError, match="failed 3 time") as caught:
+        client.upload(_draft(package), package)
+    assert caught.value.status == 502
+    # The same code reaches the errors that a lost request to make or publish a draft raises.
+    client, replay, _ = _client("create-answer-lost", package)
+    replay.exchanges[0]["response"] = {"status": 503}
+    with pytest.raises(DepositError, match="look at the drafts") as caught:
+        client.create_draft(package)
+    assert caught.value.status == 503
+    client, replay, _ = _client("publish-request-lost-not-published", package)
+    replay.exchanges[5]["response"] = {"status": 504}
+    with pytest.raises(NotPublished, match="was lost") as caught:
+        client.publish(_DEPOSIT, package)
+    assert caught.value.status == 504
+    client, replay, _ = _client("delete-answer-lost", package, attempts=1)
+    replay.exchanges[2]["response"] = {"status": 503}
+    replay.exchanges[3] = replay.exchanges[1]  # the file is still listed
+    with pytest.raises(DepositError, match="did not delete its copy") as caught:
+        client.upload(_draft(package), package)
+    assert caught.value.status == 503
+    # A last try with no answer has no code.
+    client, replay, _ = _client("create-answer-lost", package)
+    with pytest.raises(DepositError) as caught:
+        client.create_draft(package)
+    assert caught.value.status is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("metadata", []),
+        ("metadata", "text"),
+        ("links", []),
+        ("links", {"html": 5}),
+        ("record_id", {}),
+        ("record_id", "a1021"),
+        ("record_id", True),
+        ("doi", ["10.5072/zenodo.1021"]),
+        ("conceptdoi", 1020),
+        ("metadata", {"title": ["A test package"]}),
+        ("metadata", {"version": {}}),
+    ],
+)
+def test_a_published_record_with_a_malformed_field_is_a_deposit_error(
+    tmp_path: Path, token: str, field: str, value: object
+) -> None:
+    client, replay, _ = _client("cli-status-published", _package(tmp_path))
+    record = replay.resources["published"]
+    record[field] = value
+    if field == "links":
+        del record["record_url"]  # the page then comes from the links
+    named = next(iter(value)) if isinstance(value, dict) and value else field
+    with pytest.raises(DepositError, match=f"with a {named} that is no"):
+        client.read_publication(_DEPOSIT)
+
+
+def test_a_published_record_with_absent_fields_is_read(tmp_path: Path, token: str) -> None:
+    client, replay, _ = _client("cli-status-published", _package(tmp_path))
+    record = replay.resources["published"]
+    for field in ("metadata", "links", "record_id", "record_url", "conceptdoi"):
+        record[field] = None
+    found = client.read_publication(_DEPOSIT)
+    assert (found.record_id, found.record_url, found.title) == (_DEPOSIT, "", "")
+
+
+def test_a_draft_with_malformed_links_is_a_deposit_error(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("unbound-draft", package)
+    replay.resources["draft"]["links"] = ["a", "b"]
+    with pytest.raises(DepositError, match="with a links that is no object"):
+        client.open_draft(_DEPOSIT, package)
+
+
+@pytest.mark.parametrize("errors", [5, True, {"field": "x"}, "text", None])
+def test_an_error_answer_with_malformed_errors_keeps_its_message(
+    tmp_path: Path, token: str, errors: object
+) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("invalid-metadata", package)
+    message = replay.exchanges[0]["response"]["json"]["message"]
+    replay.exchanges[0]["response"]["json"]["errors"] = errors
+    with pytest.raises(DepositError, match=f"HTTP 400: {message}$") as caught:
+        client.set_metadata(_draft(package), {"upload_type": "dataset"})
+    assert caught.value.status == 400
+
+
+def test_an_upload_sends_to_the_bucket_of_the_deposit_that_it_read(
+    tmp_path: Path, token: str
+) -> None:
+    """The bucket of the ``Draft`` can be the one of another draft (#1922)."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("put-answer-lost-file-complete", package)
+    other = "https://sandbox.zenodo.org/api/files/00000000-0000-4000-8000-00000000000f"
+    draft = dataclasses.replace(_draft(package), bucket=other)
+    assert client.upload(draft, package).whole
+    assert not any(url.startswith(other) for _, url in replay.sent)
+    assert not replay.exchanges
+
+
+def test_a_publication_says_whether_its_manifest_hash_was_checked(
+    tmp_path: Path, token: str
+) -> None:
+    package = _package(tmp_path)
+    client, _, _ = _client("publish-request-lost", package)
+    published = client.publish(_DEPOSIT, package)
+    assert published.manifest_checked and published.to_dict()["manifest_checked"] is True
+    assert published.manifest_sha256 == _draft(package).manifest_sha256
+    client, replay, _ = _client("cli-status-published", package)
+    del replay.exchanges[1:]
+    read = client.read_publication(_DEPOSIT, "0" * 64)
+    assert read.manifest_sha256 == "0" * 64
+    assert read.manifest_checked is False
 
 
 def test_publish_refuses_a_manifest_that_was_not_checked(tmp_path: Path, token: str) -> None:

@@ -36,6 +36,11 @@ process for a whole leg, such a test also failed for what a test of an earlier m
 open. A process of a split run holds one part of the modules, so it reads those registries at
 its end (``left_open``): a process that ends with an entry in one of them fails the run.
 
+Where ``$TETHER_RUNNER_REPORT`` names a folder, each pytest process also reports its peak
+resident memory at its end (#2096): each process of a split run, and each pytest-xdist worker.
+It prints a line and writes a small file there, which ``scripts/test_times.py`` reads. It
+compares the value with nothing, and no error in it changes the result of the run.
+
 The variable is for a run of the whole suite. The options that read the record of the last
 run (``--lf``, ``--ff``, ``--sw``, ``--cache-clear``) reach each process and act there on its
 part alone, so they do not select what they select in one process. A person who stops the run
@@ -49,6 +54,7 @@ a run is the ordinary single process.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -66,8 +72,11 @@ import pytest
 #: The number of pytest processes one command becomes; unset, empty or ``1`` is an ordinary run.
 PROCESSES_ENV = "TETHER_PYTEST_PROCESSES"
 PART_OPTION = "--process-part"
+#: The folder of the runner report (#2096); unset or empty, no process reports its memory.
+REPORT_ENV = "TETHER_RUNNER_REPORT"
 _PART = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 _SPLIT = pytest.StashKey[tuple[int, int] | None]()
+_REPORT_FOLDER = pytest.StashKey[str]()
 #: Options that make pytest print something and run no test: such a command is never split.
 _NO_RUN = ("help", "version", "showfixtures", "show_fixtures_per_test")
 #: The part of a file comes from this text and the name of the file (``in_part``). It is one of
@@ -172,14 +181,85 @@ def left_open(modules: Mapping[str, object] | None = None) -> list[str]:
     return found
 
 
+def _peak_working_set() -> int | None:
+    """Return the peak working set of this process, which Windows keeps, in bytes."""
+    import ctypes
+    from ctypes import wintypes
+
+    sizes = ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage")
+    sizes += ("QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage")
+    sizes += ("PagefileUsage", "PeakPagefileUsage")
+
+    class Counters(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS of psapi.h
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)]
+        _fields_ += [(name, ctypes.c_size_t) for name in sizes]
+
+    counters = Counters(cb=ctypes.sizeof(Counters))
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    read = kernel32.K32GetProcessMemoryInfo
+    read.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+    done = read(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb)
+    return counters.PeakWorkingSetSize if done else None
+
+
+def peak_memory() -> int | None:
+    """Return the peak resident memory of this process in bytes; ``None`` where it is not known."""
+    try:
+        import resource
+    except ImportError:  # Windows
+        return _peak_working_set() if sys.platform == "win32" else None
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak if sys.platform == "darwin" else peak * 1024  # bytes on macOS, KiB on Linux
+
+
+def _name_of_process(config: pytest.Config) -> str:
+    """Name this pytest process in the runner report."""
+    part = part_of(config)
+    names = [f"process {part[0]} of {part[1]}"] if part else []
+    if hasattr(config, "workerinput"):
+        names.append(f"worker {config.workerinput['workerid']}")
+    elif config.getoption("dist", "no") != "no":
+        names.append("controller of the workers")
+    return ", ".join(names) or "the one process"
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtestloop(session: pytest.Session) -> None:
+    """Take ``$TETHER_RUNNER_REPORT`` out of the environment before the first test.
+
+    So a pytest process that a test starts reports nothing. The pytest-xdist workers of this
+    process have started by now, and each has its own copy of the variable.
+    """
+    session.config.stash[_REPORT_FOLDER] = os.environ.pop(REPORT_ENV, "")
+
+
+def _report_peak_memory(config: pytest.Config) -> None:
+    """Print the peak resident memory of this process and write it to the runner report."""
+    folder = config.stash.get(_REPORT_FOLDER, "")
+    if not folder:
+        return
+    try:
+        name, peak = _name_of_process(config), peak_memory()
+        size = "not known" if peak is None else f"{peak / 2**30:.2f} GiB"
+        # pytest may still be on the line of its last test.
+        print(f"\n[{REPORT_ENV}] {name}: peak resident memory {size}", flush=True)
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        text = json.dumps({"process": name, "peak_bytes": peak})
+        (Path(folder) / f"peak-{os.getpid()}.json").write_text(text, encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - a report never changes the result of the tests
+        print(f"[{REPORT_ENV}] no peak memory: {exc!r}", file=sys.stderr, flush=True)
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session) -> None:
-    """Fail a process of a split run that ends with something that one of its tests left open.
+    """Report the peak memory, and fail a split process whose tests left something open.
 
     Only a process that would have passed changes its status: a failed test already fails the
     run. A run of every module in one process is not checked here, and it needs no check: there
     the tests that read a registry see what each earlier module left.
     """
+    _report_peak_memory(session.config)
     if part_of(session.config) is None or hasattr(session.config, "workerinput"):
         return
     found = left_open()
