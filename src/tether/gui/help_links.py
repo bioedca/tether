@@ -197,6 +197,12 @@ _DIALOGS = (
         "docs/io/legacy-import.md",
         "the-wizard-and-opening-a-project-live",
     ),
+    (
+        "Low-confidence registration",
+        "low-confidence-registration",
+        "docs/how-to/extract-traces.md",
+        "when-the-registration-is-over-the-gate",
+    ),
     ("About Tether", "about", "docs/index.md", "cite-tether"),
     ("Jobs", "jobs", "docs/how-to/idealize.md", "see-the-fit-in-the-jobs-panel"),
     (

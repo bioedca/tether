@@ -164,7 +164,15 @@ plots show different time ranges, the intensity plot shows its own time values t
 
 After [Idealize project](idealize.md), the fitted path of the selected molecule is a wide
 stepped line drawn over the FRET trace. The E histogram beside it has a line at each state
-level that the path visits. Press the S key, or choose **Curation → Show idealized path**, to
+level that the path visits. Each fitted molecule that you select shows its own path, also after
+you close the project and open it again. When no stored model fitted the molecule, no line is
+drawn, and the status bar says why.
+
+The FRET plot names the model of the line at its top left, for example
+`Idealized path: vbconhmm`. When several stored models fitted the molecule, the line is from the
+model that was written last. So two molecules can show lines from different models.
+
+Press the S key, or choose **Curation → Show idealized path**, to
 hide or show the path and its lines. This changes the view only. The path stays in the project.
 
 1. Press **Right arrow** or **Down arrow** for the next molecule.
@@ -1117,8 +1125,8 @@ A new map, channel geometry or extraction option can make you extract a movie ag
 [`tether reextract`](../cli.md#tether-reextract) or a recipe step for it. That writes a new
 *trace generation* and keeps the one you curated
 ([ADR-0136](../adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation.md)). A molecule
-that did not move keeps its key. Its label, category and analysis window move to it with the
-mark **carried**. Every fit and correction of the movie becomes stale.
+that did not move keeps its key. Its label, category, analysis window and your tags move to it
+with the mark **carried**. Every fit and correction of the movie becomes stale.
 
 To see what moved, open the project and choose **Curation → Reconcile trace generations…**.
 The page lists each movie extracted again, in three groups:

@@ -577,7 +577,7 @@ is the next generation.
 
 The first extraction is generation 1. The shared trace arrays hold only the active (newest) generation. Before its rows are replaced, the previous generation is copied unchanged to
 `/generations/archive/<movie_id>/<generation>`, and `/generations/table` records one row per generation (`tether.io.generations`). A molecule within 0.5 px (`GENERATION_MATCH_PX`) of its
-closest partner keeps its `molecule_key`, label, category and analysis window. Every fit and
+closest partner keeps its `molecule_key`, label, category, analysis window and curator tags. Every fit and
 correction of the movie becomes stale
 ([ADR-0136](adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation.md),
 [`/generations`](reference/tether-format.md#generations-the-trace-generations-of-each-movie)).
