@@ -16,7 +16,10 @@ relative path in a step is read from the folder of the recipe file.
 [`run_recipe`][] runs the steps in order, each through its service command and each as a
 stored job (ADR-0126) in the project the step writes. The job's one part names the recipe
 by its SHA-256 and the step by its number. A per-user checkpoint marks the completed
-prefix of the latest run, including steps that write no project.
+prefix of the latest run, including steps that write no project. A failed ``correct run``
+step counts as completed for a resume once a person repaired the project: it records no
+correction failure, and holds an override or an approval of the factors that a person stored
+after that failed attempt (ADR-0102, amendment of 2026-12-23).
 A command that reaches an approval step asks an [`ApprovalGate`][]: an approval already
 recorded lets it go on, a policy is the command's to apply, and with neither the run
 stops with [`ApprovalStop`][] (exit code ``4`` of ``tether run``). [`recipe_from_project`][]
@@ -48,8 +51,8 @@ from tether.services.base import (
     request_to_mapping,
 )
 from tether.services.batch import BatchRequest, BatchResult
+from tether.services.correction_commands import CORRECT_RUN, CorrectPassResult
 from tether.services.correction_commands import PERSON_ONLY as _CORRECT_PERSON_ONLY
-from tether.services.correction_commands import CorrectPassResult
 from tether.services.deeplasi import DeepLasiImportRequest
 from tether.services.deposit import (
     DepositReconcileResult,
@@ -570,11 +573,11 @@ def _project_of(request: Request) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _project_runs(
+def _step_jobs(
     recipe: Recipe, step: RecipeStep, project: str
-) -> Iterator[tuple[str | None, str | None, bool]]:
-    """Yield the step's recorded attempts and completion flags, newest first."""
-    from tether.project.jobs import JobState, read_jobs  # noqa: PLC0415
+) -> Iterator[tuple[dict[str, Any], Any]]:
+    """Yield the part and the job of each recorded attempt of the step, newest first."""
+    from tether.project.jobs import read_jobs  # noqa: PLC0415
 
     if not Path(project).is_file():
         return
@@ -586,7 +589,67 @@ def _project_runs(
             and part["recipe_version"] == recipe.version
             and part["step"] == step.number
         ):
-            yield part.get("run_id"), part.get("attempt_id"), job.stored_state is JobState.DONE
+            yield part, job
+
+
+def _project_runs(
+    recipe: Recipe, step: RecipeStep, project: str
+) -> Iterator[tuple[str | None, str | None, bool]]:
+    """Yield the step's recorded attempts and completion flags, newest first."""
+    from tether.project.jobs import JobState  # noqa: PLC0415
+
+    for part, job in _step_jobs(recipe, step, project):
+        yield part.get("run_id"), part.get("attempt_id"), job.stored_state is JobState.DONE
+
+
+def _person_repair(
+    recipe: Recipe, step: RecipeStep, run_id: str | None, attempt_id: str | None = None
+) -> str | None:
+    """Return the text of the record that completes a failed ``correct run`` step, or ``None``.
+
+    The pass refuses a project with manual or approved factors, so a step that failed could
+    never run again after a person repaired the project (#1878). The step counts as completed
+    when its latest attempt in the run ``run_id`` is stored *failed*, the project records no
+    correction failure, and a person stored an override or an approval of the factors after
+    that attempt. Both are transitions of the correction state, with the person and the time.
+    """
+    from tether.project import correction_states as cs  # noqa: PLC0415
+    from tether.project.jobs import JobState  # noqa: PLC0415
+    from tether.services.corrections import correction_failure  # noqa: PLC0415
+
+    project = _project_of(step.request)
+    if step.request.COMMAND != CORRECT_RUN or not project:
+        return None
+    failed = next(
+        (
+            job
+            for part, job in _step_jobs(recipe, step, project)
+            if part.get("run_id") == run_id
+            and (attempt_id is None or part.get("attempt_id") == attempt_id)
+        ),
+        None,
+    )
+    if failed is None or failed.stored_state is not JobState.FAILED:
+        return None
+    if correction_failure(project) is not None:
+        return None
+    for record in reversed(cs.read_correction_transitions(project, cs.PROJECT_SCOPE)):
+        # Both times are the UTC ISO 8601 text of one fixed width, so they compare as text.
+        if record.timestamp <= failed.ended_utc:
+            break
+        if record.actor.by != "person":
+            continue
+        if record.event is cs.CorrectionEvent.APPROVE:
+            what = f"the approval of correction version {record.detail.get('factor_version')}"
+        elif record.event is cs.CorrectionEvent.OVERRIDE or (
+            # The override sends this event in BLEEDTHROUGH_REQUIRED, and only it gives a γ.
+            record.event is cs.CorrectionEvent.CONFIRM_BLEEDTHROUGH and "gamma" in record.detail
+        ):
+            what = f"the manual α and γ (source: {record.detail.get('source')!r})"
+        else:
+            continue
+        return f"not run again: {what}, stored by {record.actor.name} at {record.timestamp}"
+    return None
 
 
 def _project_done(
@@ -647,6 +710,7 @@ def _recover_checkpoint(recipe: Recipe) -> _Checkpoint:
                     )
             break
         recorded_run, _, done = next(_project_runs(recipe, step, project), (None, None, False))
+        done = done or _person_repair(recipe, step, recorded_run) is not None
         if not done or (completed and recorded_run != run_id):
             break
         completed, run_id = step.number, recorded_run
@@ -682,11 +746,15 @@ def _resume_checkpoint(recipe: Recipe, path: Path) -> _Checkpoint:
     ):
         raise RecipeError("the recipe checkpoint is invalid")
 
-    # A pending attempt can have a durable job if advancing the checkpoint failed.
+    # A pending attempt can have a durable job if advancing the checkpoint failed, and a person
+    # can have repaired the project after a failed correction pass.
     if attempt_id is not None and saved < len(recipe.steps):
         step = recipe.steps[saved]
         project = _project_of(step.request)
-        if project and _project_done(recipe, step, project, run_id, attempt_id):
+        if project and (
+            _project_done(recipe, step, project, run_id, attempt_id)
+            or _person_repair(recipe, step, run_id, attempt_id) is not None
+        ):
             saved += 1
             attempt_id = None
 
@@ -698,7 +766,10 @@ def _resume_checkpoint(recipe: Recipe, path: Path) -> _Checkpoint:
             continue
         identity = file_identity(project) or Path(project)
         if identity not in verified_projects:
-            if _project_done(recipe, step, project, run_id):
+            if (
+                _project_done(recipe, step, project, run_id)
+                or _person_repair(recipe, step, run_id) is not None
+            ):
                 # A later completed step may have replaced the project and its job table.
                 verified_projects.add(identity)
             else:
@@ -1034,10 +1105,11 @@ def run_recipe(
     """Run ``recipe`` in order until a step fails, defers a stage or needs approval.
 
     With ``resume``, the completed prefix of the latest run of the same recipe is
-    skipped. The first unfinished step and all following steps run again; a
-    ``deeplasi-import`` that is the first unfinished step keeps the acquisitions its
-    earlier attempt imported and imports only the others (#1778). Without
-    ``resume``, the new run starts with an empty checkpoint. ``progress`` is called
+    skipped. A failed ``correct run`` step that a person repaired since is in that prefix,
+    and the message of its outcome names the record (#1878). The first unfinished step and
+    all following steps run again; a ``deeplasi-import`` that is the first unfinished step
+    keeps the acquisitions its earlier attempt imported and imports only the others (#1778).
+    Without ``resume``, the new run starts with an empty checkpoint. ``progress`` is called
     with the outcome of each step.
     """
     from tether.project.lock import _lifecycle_guard  # noqa: PLC0415, PLC2701
@@ -1069,7 +1141,8 @@ def _run_from_checkpoint(
     first_unfinished = state.completed + 1 if resume else None
     for step in recipe.steps:
         if step.number <= state.completed:
-            outcome = StepOutcome(step.number, step.request.COMMAND, "skipped")
+            repaired = _person_repair(recipe, step, state.run_id) or ""
+            outcome = StepOutcome(step.number, step.request.COMMAND, "skipped", repaired)
         else:
             try:
                 if state.attempt_id is None and _project_of(step.request):
@@ -1116,14 +1189,17 @@ def plan_recipe(recipe: Recipe, *, resume: bool = False) -> list[str]:
     With ``resume``, it also reads the checkpoint and any relevant job records.
     """
     registry = _registry()
-    start = _resume_checkpoint(recipe, _checkpoint_path(recipe)).completed if resume else 0
+    state = _resume_checkpoint(recipe, _checkpoint_path(recipe)) if resume else _Checkpoint(0)
     total = len(recipe.steps)
     lines = [f"recipe {recipe.sha256[:12]} (version {recipe.version}), {total} step(s)"]
     for step in recipe.steps:
         request = step.request
         entry = registry.command(request.COMMAND)
-        done = " (done; skipped by --resume)" if step.number <= start else ""
-        lines.append(f"step {step.number}/{total}: tether {request.COMMAND}{done}")
+        done = step.number <= state.completed
+        skipped = " (done; skipped by --resume)" if done else ""
+        lines.append(f"step {step.number}/{total}: tether {request.COMMAND}{skipped}")
+        if done and (repaired := _person_repair(recipe, step, state.run_id)) is not None:
+            lines.append(f"  {repaired}")
         for name in request.PATH_FIELDS:
             value = getattr(request, name)
             if value not in (None, (), ""):

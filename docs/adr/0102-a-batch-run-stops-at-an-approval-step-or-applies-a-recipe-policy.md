@@ -180,3 +180,32 @@ person name, and the copy keeps its policy text.
 - ADR-0014 (the RMS gate and the over-gate branch), ADR-0031 (batch supervision), ADR-0068 (one project holds one
   experiment).
 - The exit codes are in [the command-line reference](../cli.md#exit-codes).
+
+## Amendment, 2026-12-23 — a resume goes on past a correction step that a person repaired (#1878)
+
+**The problem.** A `correct run` step fails when the pass corrects no molecule (#656). A person
+repairs the project with `tether correct override`. On `--resume` the runner ran the pass again, and
+the pass refuses a project with manual factors, because it would relabel them as estimated. An
+approved correction version refuses the pass too. So the later steps of the recipe could never run.
+
+**The decision** (the maintainer, desk card `b4-1878-recipe-resume`, 2026-12-23, option "count").
+`--resume` counts a failed `correct run` step as completed, and does not run the pass again, when:
+
+- the project records no correction failure (PRD §7.2), and
+- the project holds an override or an approval that a person stored after that failed attempt.
+
+In each other case the step runs again. The provenance guard of the store does not change.
+
+**How it is read.** The attempt is the latest job of the step in the run that `--resume` continues,
+stored `failed`. The override and the approval are transitions of the correction state (ADR-0131):
+*sourced override*, *confirm bleedthrough factor* with a γ (the same override in
+BLEEDTHROUGH_REQUIRED) and *approve*. Each holds the person and the time, which must be later than
+the end of the attempt. A transition by a policy does not count. An `alpha.confirm` approval alone
+does not count either: it approves no γ and does not refuse the pass, so the step can run again.
+
+**What is recorded.** Nothing new. The job of the step stays `failed`, because its pass did fail, and
+each resume reads the condition again from the project. The run output and the plan of `--dry-run`
+name the record: the values' source or the version, the person and the time.
+
+**Not chosen:** an option of `tether run` that names the step to pass over, and no change at all
+with a new recipe for the later steps.

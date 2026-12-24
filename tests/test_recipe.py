@@ -34,6 +34,7 @@ from tether.services.batch import BatchResult
 from tether.services.idealize import IdealizeResult, ModelRefit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_cli_correct import NAN, _factors  # noqa: E402, PLC2701 - a project with factors
 from test_extract_cli import _make_movie  # noqa: E402, PLC2701 - the synthetic movie
 from test_map_file import _write_beads  # noqa: E402, PLC2701 - the synthetic bead image
 
@@ -1655,3 +1656,148 @@ def test_a_step_that_does_not_fit_and_a_skipped_step_are_not_fitted(tmp_path, mo
     assert (idealize.state, idealize.fitted) == ("done", True)
     skipped = rc.run_recipe(rc.read_recipe(path), resume=True).steps
     assert [(o.state, o.fitted) for o in skipped] == [("skipped", False), ("skipped", False)]
+
+
+# --- a correction step that a person repaired (#1878) -----------------------------------------
+
+
+@pytest.fixture
+def failed_correction(tmp_path, capsys):
+    """A recipe of a pass, its report and a second pass, stopped at a total failure of step 1."""
+    project = _factors(tmp_path, alpha=[NAN] * 4, gamma=[NAN] * 4, conditions=["a", "a", "b", "b"])
+    other = tmp_path / "other"
+    other.mkdir()
+    _factors(other, alpha=[0.1] * 2, gamma=[1.1] * 2)
+    path = _write(
+        tmp_path,
+        _recipe(
+            _step("correct run", project="f.tether"),
+            _step("correct report", project="f.tether", kind="gamma", output="gamma.json"),
+            _step("correct run", project="other/f.tether"),
+        ),
+    )
+    assert main(["run", str(path)]) == 1
+    assert "no molecule carries a correction" in capsys.readouterr().out
+    return path, project
+
+
+def _override(project: Path, condition: str) -> None:
+    values = ["--gamma", "1.2", "--alpha", "0.1", "--source", "calibration 7"]
+    assert main(["correct", "override", str(project), condition, *values]) == 0
+
+
+def test_resume_goes_on_past_a_correction_step_that_an_override_repaired(
+    tmp_path, capsys, failed_correction
+) -> None:
+    path, project = failed_correction
+    _override(project, "a")
+    capsys.readouterr()
+    # One condition has still failed, so the step runs again, and the store refuses the pass.
+    assert main(["run", str(path), "--resume"]) == 1
+    assert "step 1/3 correct run: failed" in capsys.readouterr().out
+
+    _override(project, "b")
+    before = hashlib.sha256(project.read_bytes()).hexdigest()
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume", "--dry-run"]) == 0
+    plan = capsys.readouterr().out
+    assert "step 1/3: tether correct run (done; skipped by --resume)\n  not run again: " in plan
+    assert "step 2/3: tether correct report\n" in plan
+
+    assert main(["run", str(path), "--resume"]) == 0
+    first, second, third = capsys.readouterr().out.splitlines()
+    named = "not run again: the manual α and γ (source: 'calibration 7'), stored by "
+    assert first.startswith(f"step 1/3 correct run: skipped: {named}")
+    assert second == "step 2/3 correct report: done"
+    assert third == "step 3/3 correct run: done"
+    assert hashlib.sha256(project.read_bytes()).hexdigest() == before
+    (job,) = read_jobs(project)
+    assert job.state is JobState.FAILED  # the record of the attempt stays as it was
+
+    # The later steps are done, and a resume does not run them again.
+    assert main(["run", str(path), "--resume"]) == 0
+    assert "done" not in capsys.readouterr().out
+
+
+def test_a_repaired_correction_step_is_recovered_without_the_local_checkpoint(
+    capsys, failed_correction
+) -> None:
+    path, project = failed_correction
+    _override(project, "a")
+    _override(project, "b")
+    rc._checkpoint_path(rc.read_recipe(path)).unlink()
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume"]) == 0
+    assert "step 1/3 correct run: skipped: not run again" in capsys.readouterr().out
+
+
+def test_a_correction_step_runs_again_without_a_repair_by_a_person_after_it(
+    tmp_path, capsys, failed_correction, monkeypatch
+) -> None:
+    from tether.project import correction_states as cs
+
+    path, project = failed_correction
+    first = "step 1/3 correct run: "
+    # The project still records the failure.
+    assert main(["run", str(path), "--resume"]) == 1
+    assert first + "failed" in capsys.readouterr().out
+
+    # No failure is recorded, and the override is a policy's, or older than the attempt.
+    _override(project, "a")
+    _override(project, "b")
+    recipe = rc.read_recipe(path)
+    run_id = json.loads(rc._checkpoint_path(recipe).read_text(encoding="utf-8"))["run_id"]
+    assert rc._person_repair(recipe, recipe.steps[0], run_id) is not None
+    assert rc._person_repair(recipe, recipe.steps[0], "another run") is None
+    assert rc._person_repair(recipe, recipe.steps[1], run_id) is None
+    records = cs.read_correction_transitions(project)
+    for change in (
+        {"actor": cs.Actor.policy("a rule")},
+        {"timestamp": "2026-01-01T00:00:00.000000+00:00"},
+    ):
+        changed = [dataclasses.replace(r, **change) for r in records]
+        with monkeypatch.context() as patch:
+            patch.setattr(cs, "read_correction_transitions", lambda *_a, _c=changed: _c)
+            assert rc._person_repair(recipe, recipe.steps[0], run_id) is None
+
+    # A new run is not a resume: its pass runs, and the store refuses the manual factors.
+    capsys.readouterr()
+    assert main(["run", str(path)]) == 1
+    assert "carry a manual α or γ" in capsys.readouterr().out
+    # The override is older than that attempt, so a resume runs the step again.
+    assert main(["run", str(path), "--resume"]) == 1
+    assert first + "failed" in capsys.readouterr().out
+
+
+def test_an_approval_of_the_factors_completes_a_failed_correction_step(tmp_path, capsys) -> None:
+    from test_cli_correct import REF, _gamma_review
+    from tether.project import lock
+
+    project = _gamma_review(tmp_path)
+    path = _write(tmp_path, _recipe(_step("correct run", project="p.tether")))
+    bt = ["correct", "bleedthrough", str(project), "cond-a", "--alpha", "0.1"]
+    run = registry.command("correct run").run
+
+    def locked(request):  # noqa: ANN001, ANN202 - another writer takes the lock before the pass
+        me = lock.local_identity()
+        other = lock.LockIdentity(host=f"{me.host}-OTHER", user="alice", pid=1234)
+        held = lock.acquire(request.project, identity=other)
+        try:
+            return run(request)
+        finally:
+            lock.release(request.project, held)
+
+    with pytest.MonkeyPatch.context() as patch:
+        _replace_run(patch, "correct run", locked)
+        assert main(["run", str(path)]) == 1
+    # A confirmed α approves no factor version, so the step would still run again.
+    assert main([*bt, "--source", "donor-only-sample", "--reference", REF]) == 0
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume", "--dry-run"]) == 0
+    assert "skipped by --resume" not in capsys.readouterr().out
+
+    assert main(["correct", "approve", str(project), "--by", "Ana"]) == 0
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume"]) == 0
+    out = capsys.readouterr().out
+    assert "skipped: not run again: the approval of correction version 1, stored by Ana at" in out
