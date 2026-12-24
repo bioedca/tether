@@ -63,6 +63,7 @@ import hashlib
 import json
 import math
 import os
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -80,7 +81,7 @@ from tether.idealize.driver import (
     run_vbfret,
     states_from_idealized,
 )
-from tether.idealize.smd import write_smd
+from tether.idealize.smd import read_smd, write_smd
 from tether.idealize_choices import IDEALIZE_METHODS
 from tether.imaging.extract import read_molecules, read_traces
 from tether.project._guarded_publish import _replace_project
@@ -353,31 +354,53 @@ def _select_rows(
         rows = []
         for k in wanted:
             rows.extend(by_key[k])
-    if not include_rejected:
-        from tether.project.labels import CurationLabel
-
-        rows = [
-            row
-            for row in rows
-            if int(molecules["curation_label"][row]) != int(CurationLabel.REJECT)
-        ]
-    return rows
+    return _without_rejected(molecules, rows, include_rejected)
 
 
-def _rows_by_id(molecules: np.ndarray, molecule_ids: list[str]) -> list[int]:
-    """Row indices (store order) of exactly the rows whose ``molecule_id`` is listed.
+def _rows_by_id(
+    molecules: np.ndarray, molecule_ids: Sequence[str], *, include_rejected: bool
+) -> list[int]:
+    """Row indices (caller's order) of exactly the rows whose ``molecule_id`` is listed.
 
-    The re-fit selection of an existing model. Unlike a ``molecule_key``, the
-    ``molecule_id`` is unique per row (§7.10), so a rejected row that shares a key
-    with a member is not pulled into the cohort. A listed id absent from
-    ``/molecules`` is an error, as a missing key is in ``_select_rows``.
+    Unlike a ``molecule_key``, the ``molecule_id`` is unique per row (§7.10), so a row
+    that shares a key with a listed one is not pulled in (#2221). A listed id absent from
+    ``/molecules`` is an error, as a missing key is in ``_select_rows``, and so is an id
+    listed twice. Rejected rows are excluded unless explicitly included, as there.
     """
-    wanted = set(molecule_ids)
-    ids = [_to_str(i) for i in molecules["molecule_id"]]
-    missing = sorted(wanted.difference(ids))
+    wanted = list(molecule_ids)
+    repeated = sorted({mid for mid, n in Counter(wanted).items() if n > 1})
+    if repeated:
+        raise ValueError(f"molecule_ids lists {repeated} more than once")
+    row_by_id = {_to_str(mid): row for row, mid in enumerate(molecules["molecule_id"])}
+    missing = [mid for mid in wanted if mid not in row_by_id]
     if missing:
         raise KeyError(f"no molecule with molecule_id(s) {missing} in the store")
-    return [row for row, mid in enumerate(ids) if mid in wanted]
+    return _without_rejected(molecules, [row_by_id[mid] for mid in wanted], include_rejected)
+
+
+def _without_rejected(molecules: np.ndarray, rows: list[int], include_rejected: bool) -> list[int]:
+    """``rows`` without the rejected ones, unless ``include_rejected`` (PRD §7.5)."""
+    if include_rejected:
+        return rows
+    from tether.project.labels import CurationLabel
+
+    labels = molecules["curation_label"]
+    return [row for row in rows if int(labels[row]) != int(CurationLabel.REJECT)]
+
+
+def _require_chosen_molecules(smd_path: Path, chosen: list[str]) -> None:
+    """Refuse a fit whose input holds other molecules than ``chosen``, row for row (#2221).
+
+    The sidecar fits the rows of the SMD, so its ``molecule_id`` values, read back after the
+    fit, are the molecules of the model. Called before anything is written to the project.
+    """
+    fitted = read_smd(smd_path).molecule_ids or []
+    if fitted != chosen:
+        others = len(set(fitted).symmetric_difference(chosen))
+        raise ValueError(
+            f"the fit does not hold the {len(chosen)} molecules that were chosen "
+            f"({others} differ, or their order does); nothing was saved"
+        )
 
 
 def _windows(molecules: np.ndarray, rows: list[int]) -> tuple[np.ndarray, np.ndarray]:
@@ -436,6 +459,7 @@ def idealize_molecules(
     project: Project | str | PathLike[str],
     molecule_keys: list[str] | None = None,
     *,
+    molecule_ids: Sequence[str] | None = None,
     model_type: str = MODEL_TYPE_DEFAULT,
     nstates: int | None = None,
     nstates_grid: tuple[int, ...] = NSTATES_GRID_DEFAULT,
@@ -451,7 +475,6 @@ def idealize_molecules(
     write_guard: Callable[[], None] | None = None,
     seed: int | None = None,
     _runner: Callable[..., IdealizationResult] = run_vbfret,
-    _molecule_ids: list[str] | None = None,
 ) -> StoredIdealization:
     """Idealize selected molecules and write ``/idealization/{model_name}``.
 
@@ -462,7 +485,13 @@ def idealize_molecules(
     molecule_keys:
         The molecules to idealize (``None`` = every eligible extracted molecule).
         Rejected rows are omitted unless ``include_rejected=True``. Order is store
-        order; a duplicate ``molecule_key`` (§7.10) idealizes each matching row.
+        order; a duplicate ``molecule_key`` (§7.10) idealizes each matching row, also
+        one of another condition or label. To fit exact rows, give ``molecule_ids``.
+    molecule_ids:
+        The molecules to idealize by their unique ``molecule_id``, in the order given
+        (#2221). Each id names one row, so no other row that shares its ``molecule_key``
+        is fitted. Rejected rows are omitted unless ``include_rejected=True``. Give keys or
+        ids, not both.
     model_type:
         A sidecar model key (default ``"vbconhmm"``; see
         [`tether.idealize.run_vbfret`][]). A per-trace key (``"vbfret"``) is
@@ -516,11 +545,13 @@ def idealize_molecules(
     Raises
     ------
     ValueError
-        Empty selection, unknown ``intensity_quantity``, a store without the
-        requested trace layer, a per-trace ``model_type`` (``"vbfret"``, refused
-        before any fit), or a fitted model with no finite state mean.
+        Empty selection, ``molecule_keys`` and ``molecule_ids`` together, an id listed
+        twice, unknown ``intensity_quantity``, a store without the requested trace layer,
+        a fit that does not hold the chosen molecules (nothing is written), a per-trace
+        ``model_type`` (``"vbfret"``, refused before any fit), or a fitted model with no
+        finite state mean.
     KeyError
-        A requested ``molecule_key`` absent from ``/molecules``.
+        A requested ``molecule_key`` or ``molecule_id`` absent from ``/molecules``.
     FileExistsError
         ``/idealization/{model_name}`` exists and ``overwrite`` is False.
     tether.project.lock.LockedError
@@ -536,6 +567,8 @@ def idealize_molecules(
             "and /idealization stores one shared set of state means, so the project cannot "
             "store it yet. Fit it with tether.idealize.run_vbfret instead."
         )
+    if molecule_keys is not None and molecule_ids is not None:
+        raise ValueError("select the molecules by molecule_keys or by molecule_ids, not by both")
 
     proj = project if isinstance(project, _Project) else _Project.open(project)
     path = proj.path
@@ -564,9 +597,8 @@ def idealize_molecules(
                 f"(intensity_quantity={intensity_quantity!r})"
             )
 
-    if _molecule_ids is not None:
-        # reidealize's exact stored cohort; rejection does not filter it.
-        rows = _rows_by_id(molecules, _molecule_ids)
+    if molecule_ids is not None:
+        rows = _rows_by_id(molecules, molecule_ids, include_rejected=include_rejected)
     else:
         rows = _select_rows(molecules, molecule_keys, include_rejected=include_rejected)
     if not rows:
@@ -647,6 +679,7 @@ def idealize_molecules(
             elbo_by_nstates = None
             selected_by = "fixed"
 
+        _require_chosen_molecules(smd_path, sel_ids)
         # The sidecar fit may run for many minutes. Ownership can change while it
         # is outside the process, so re-check immediately before opening HDF5 r+.
         writer_guard()
@@ -1290,9 +1323,10 @@ class RefitMembersMoved(UserWarning):
     """A refit left out members of the stored model that moved (#1284, ADR-0136).
 
     A member moved when its ``molecule_id`` is gone from ``/molecules`` (a new trace
-    generation replaced it) and no current row carries its ``molecule_key``: the new
-    extraction found it more than ``match_px`` away, so the molecule has a new key and
-    no fit of its own. [`reidealize`][] warns with this class and fits the rest.
+    generation replaced it) and no current row is surely it. Either no row carries its
+    ``molecule_key``, because the new extraction found it more than ``match_px`` away, or
+    several rows do and nothing says which one it is (#2221). [`reidealize`][] warns with
+    this class and fits the rest.
     """
 
 
@@ -1301,8 +1335,8 @@ class RefitMembers:
     """The current rows a refit of a stored model fits (#1284, ADR-0136).
 
     ``molecule_ids`` are the current ``molecule_id`` values of the members, in store
-    order; ``moved_keys`` are the ``molecule_key`` values of the members no current row
-    holds, in model order, without repeats.
+    order; ``moved_keys`` are the ``molecule_key`` values of the members with no sure
+    current row, in model order, without repeats.
     """
 
     molecule_ids: tuple[str, ...]
@@ -1316,9 +1350,11 @@ def refit_membership(project: Project | str | PathLike[str], model_name: str) ->
     A new trace generation gives each molecule a new ``molecule_id`` (ADR-0136), so a
     member whose id is gone is found by its ``molecule_key``: a molecule that did not
     move keeps its key. Each current row answers one member at most, and a row found by
-    its id is not taken again by a key. A member found neither way moved, and its key is
-    reported in ``moved_keys``; it is never silently dropped. The rows are found
-    whatever their curation label: a stored cohort keeps its rejected members.
+    its id is not taken again by a key. A key can name several rows (§7.10). When more
+    free rows carry it than members need one, the choice is clear only if the rest of the
+    model is of one condition and exactly that many of the rows are of it (#2221). A member
+    with no sure row is reported in ``moved_keys``; it is never silently dropped. The rows
+    are found whatever their curation label: a stored cohort keeps its rejected members.
     """
     import h5py
 
@@ -1336,23 +1372,33 @@ def _members_of(path: Path, stored_ids: list[str], stored_keys: list[str]) -> Re
     """[`refit_membership`][] over a model's stored ids and keys, already read."""
     molecules = read_molecules(path)
     ids = [_to_str(m) for m in molecules["molecule_id"]]
-    keys = [_to_str(k) for k in molecules["molecule_key"]]
     row_by_id = {mid: row for row, mid in enumerate(ids)}
     taken = {row_by_id[mid] for mid in stored_ids if mid in row_by_id}
-    rows_by_key: dict[str, list[int]] = {}
-    for row, key in enumerate(keys):
-        if row not in taken:
-            rows_by_key.setdefault(key, []).append(row)
-    moved: list[str] = []
-    for mid, key in zip(stored_ids, stored_keys, strict=True):
-        if mid in row_by_id:
-            continue
-        free = rows_by_key.get(key)
-        if free:
-            taken.add(free.pop(0))
-        elif key not in moved:
-            moved.append(key)
-    return RefitMembers(tuple(ids[row] for row in sorted(taken)), tuple(moved))
+    lost = [
+        (mid, key) for mid, key in zip(stored_ids, stored_keys, strict=True) if mid not in row_by_id
+    ]
+    needed = Counter(key for _, key in lost)
+    free: dict[str, list[int]] = {key: [] for key in needed}
+    for row, key in enumerate(map(_to_str, molecules["molecule_key"])):
+        if key in free and row not in taken:
+            free[key].append(row)
+    unclear = [key for key, rows in free.items() if len(rows) > needed[key]]
+    for key in free.keys() - set(unclear):
+        taken.update(free[key])
+    moved = {key for key, rows in free.items() if len(rows) < needed[key]}
+    # Of too many rows, the ones in the condition that all the rest of the model is in.
+    conditions = [_to_str(c) for c in molecules["condition_id"]]
+    rest = {conditions[row] for row in taken}
+    for key in unclear:
+        own = [row for row in free[key] if conditions[row] and {conditions[row]} == rest]
+        if len(own) == needed[key]:
+            taken.update(own)
+        else:
+            moved.add(key)
+    return RefitMembers(
+        tuple(ids[row] for row in sorted(taken)),
+        tuple(dict.fromkeys(key for _, key in lost if key in moved)),
+    )
 
 
 def live_molecule_keys(project: Project | str | PathLike[str], model_name: str) -> list[str]:
@@ -1419,7 +1465,6 @@ def reidealize(
             RefitMembersMoved,
             stacklevel=2,
         )
-    keys = list(dict.fromkeys(stored.molecule_keys))
     if stored.nstates_selected_by == "fixed":
         nstates: int | None = stored.nstates
         nstates_grid = NSTATES_GRID_DEFAULT
@@ -1433,7 +1478,7 @@ def reidealize(
     extra = {} if _runner is None else {"_runner": _runner}
     return idealize_molecules(
         project,
-        keys,
+        molecule_ids=members.molecule_ids,
         model_type=stored.model_type,
         nstates=nstates,
         nstates_grid=nstates_grid,
@@ -1447,6 +1492,5 @@ def reidealize(
         include_rejected=True,
         require_held_lock=require_held_lock,
         write_guard=write_guard,
-        _molecule_ids=list(members.molecule_ids),
         **extra,
     )
