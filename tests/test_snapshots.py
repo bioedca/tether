@@ -75,7 +75,8 @@ def _export(project: Project, composition: PlotComposition, folder: Path, **kw):
 
 
 def _files(folder: Path) -> dict[str, bytes]:
-    return {p.name: p.read_bytes() for p in folder.iterdir()}
+    # The guard of the destination is an empty hidden file that stays (#1490).
+    return {p.name: p.read_bytes() for p in folder.iterdir() if p.suffix != ".guard"}
 
 
 # --- the fields and the lineage -----------------------------------------------------------------
@@ -181,6 +182,11 @@ def test_the_lineage_of_a_corrected_figure_gives_the_correction_version(tmp_path
         version = _frozen(project, _definition(keys, mode=AnalysisMode.CORRECTED))
         with pytest.raises(RequestRefused, match="corrected E, and the composition draws apparent"):
             _export(project, _composition(project, version), tmp_path / "out")
+        # A plot that draws only apparent E is refused too: it cannot be drawn in the set's E.
+        for plot in ("population_time_signal_histogram2d", "population_model_gaussian_overlay"):
+            with pytest.raises(RequestRefused, match="analyzed in corrected E"):
+                _export(project, _composition(project, version, plot=plot), tmp_path / "out")
+        assert _files(tmp_path / "out") == {}
         composition = _composition(project, version, efficiency="corrected")
         saved = _export(project, composition, tmp_path / "out").snapshot
         assert saved.recipe["efficiency"] == "corrected"
@@ -362,6 +368,34 @@ def test_a_snapshot_that_is_not_stored_puts_the_old_files_back(owner, tmp_path) 
         )
     assert _files(tmp_path / "out") == files
     assert project.path.read_bytes() == store
+
+
+def test_a_second_export_to_the_same_names_waits_for_the_snapshot(
+    owner, tmp_path, monkeypatch
+) -> None:
+    project, keys = owner
+    version = _frozen(project, _definition(keys))
+    other, theirs = _store(tmp_path / "day2", "two")
+    other.acquire_lock()
+    later = _frozen(other, _definition(theirs))
+    save = service.save_result_snapshot
+
+    def save_while_another_export_runs(owner_project, *args, **kwargs):
+        if owner_project is project:
+            with pytest.raises(TimeoutError):
+                _export(other, _composition(other, later), tmp_path / "out")
+        return save(owner_project, *args, **kwargs)
+
+    monkeypatch.setattr(service, "save_result_snapshot", save_while_another_export_runs)
+    monkeypatch.setattr(lock, "_GUARD_ACQUIRE_TIMEOUT_S", 0.05)
+    try:
+        saved = _export(project, _composition(project, version), tmp_path / "out").snapshot
+        assert snap.read_result_snapshots(other.path) == []
+    finally:
+        other.release_lock()
+    files = _files(tmp_path / "out")
+    for f in (*saved.figures.values(), *saved.tables.values(), saved.provenance):
+        assert f.sha256 == hashlib.sha256(files[f.file]).hexdigest()
 
 
 def test_an_export_needs_the_lock_of_the_owner(tmp_path) -> None:

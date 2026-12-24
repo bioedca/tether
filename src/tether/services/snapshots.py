@@ -41,7 +41,7 @@ from tether.project.snapshots import (
     save_result_snapshot,
 )
 from tether.services.base import CommandFailed, RequestRefused
-from tether.services.plots import compose_plot, plot_spec
+from tether.services.plots import APPARENT_E_PLOTS, compose_plot, plot_spec
 
 if TYPE_CHECKING:
     from os import PathLike
@@ -140,10 +140,13 @@ def export_result(
     RequestRefused
         A series is not from a version of an analysis set, the series are from two versions,
         ``project`` does not own the set, the drawn project is not in the version, or the
-        composition draws another E than the set is analyzed in. Nothing is written.
+        composition draws another E than the set is analyzed in. A plot that draws only
+        apparent E is refused for a set in corrected E. Nothing is written.
     CommandFailed
         The plot cannot be drawn, for example because the data changed since the freeze, or
         its fit changed during the export. Nothing is written.
+    TimeoutError
+        Another export to the same names did not end in time. Nothing is written.
     tether.project.lock.LockedError
         If ``project`` does not hold the writer lock.
     """
@@ -152,7 +155,12 @@ def export_result(
         DEFAULT_PLOT_FORMATS,
         export_figure,
     )
-    from tether.services.exports import _drop, _place, _undo  # noqa: PLC0415, PLC2701
+    from tether.services.exports import (  # noqa: PLC0415, PLC2701
+        _destination_guard,
+        _drop,
+        _place,
+        _undo,
+    )
 
     version = _version_of(project, composition)
     drawn = Path(composition.project_path)
@@ -161,7 +169,7 @@ def export_result(
         raise RequestRefused(f"{drawn.name} is not a project of the analysis-set version")
     spec = plot_spec(composition.plot)
     mode = version.definition.mode.value
-    if spec.efficiency_choice and composition.efficiency != mode:
+    if composition.plot in APPARENT_E_PLOTS and composition.efficiency != mode:
         raise RequestRefused(
             f"the analysis set {version.definition.name!r} is analyzed in {mode} E, and the "
             f"composition draws {composition.efficiency} E"
@@ -226,26 +234,29 @@ def export_result(
             provenance_path=stem.with_name(staged.provenance_path.name),
         )
         written = [*staged.paths.values(), *staged.data_paths.values(), staged.provenance_path]
-        kept, placed = _place([(p, stem.with_name(p.name)) for p in written], staged.stem)
-        try:
-            snapshot = save_result_snapshot(
-                project,
-                version,
-                actor,
-                fits=before,
-                recipe=_recipe(composition, ref),
-                settings=outcome.settings,
-                series=[SnapshotSeries(m.label, m.molecule_ids) for m in outcome.molecules],
-                tables=files.data_paths,
-                figures=files.paths,
-                provenance=files.provenance_path,
-                # The text the export drew on the figure, so the snapshot has what a reader sees.
-                footer=" · ".join(t.get_text() for t in outcome.figure.texts[n_texts:]),
-                created_utc=created,
-                write_guard=write_guard,
-            )
-        except BaseException:
-            _undo(kept, placed)
-            raise
-        _drop(kept)
+        # One export at a time uses these names, until its snapshot is stored or its files are
+        # put back: a snapshot never describes the files of another export.
+        with _destination_guard(stem):
+            kept, placed = _place([(p, stem.with_name(p.name)) for p in written], staged.stem)
+            try:
+                snapshot = save_result_snapshot(
+                    project,
+                    version,
+                    actor,
+                    fits=before,
+                    recipe=_recipe(composition, ref),
+                    settings=outcome.settings,
+                    series=[SnapshotSeries(m.label, m.molecule_ids) for m in outcome.molecules],
+                    tables=files.data_paths,
+                    figures=files.paths,
+                    provenance=files.provenance_path,
+                    # The text the export drew on the figure: what a reader sees.
+                    footer=" · ".join(t.get_text() for t in outcome.figure.texts[n_texts:]),
+                    created_utc=created,
+                    write_guard=write_guard,
+                )
+            except BaseException:
+                _undo(kept, placed)
+                raise
+            _drop(kept)
     return ExportedResult(files, snapshot)
