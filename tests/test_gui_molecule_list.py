@@ -7,7 +7,8 @@ PRD §7.3 and §7.5. The rules under test, one or more tests each:
 1. [`molecule_states`][tether.services.curation.molecule_states] reads the curation state,
    the category and the idealization marks (fitted, stale) of every row.
 2. A row shows its state as a mark and as words; the marks differ in shape, so a greyscale
-   picture tells them apart (colour is never the only sign).
+   picture tells them apart (colour is never the only sign). In a selected row the mark has
+   at least 3:1 contrast against the selection colour in every theme (#2147).
 3. After an accept or a reject the row shows the new state with no new read of the store.
 4. The header counts equal the counts in the store, for the movie and for the project.
 5. Each filter lists exactly the molecules in that state or category, in the stored order;
@@ -160,6 +161,104 @@ def test_the_state_marks_differ_in_a_greyscale_picture(qapp) -> None:
         greys = [grey for _, grey in pictures]
         assert len(set(masks)) == len(CURATION_STATES), f"{name}: two marks share a shape"
         assert len(set(greys)) == len(CURATION_STATES), f"{name}: two marks look alike in grey"
+
+
+def _drawn_colours(image) -> set[str]:
+    """The colours of the opaque pixels of ``image`` (its antialiased edges left out)."""
+    return {
+        image.pixelColor(x, y).name()
+        for y in range(image.height())
+        for x in range(image.width())
+        if image.pixelColor(x, y).alpha() == 255
+    }
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_mark_of_a_selected_row_is_clear_of_the_selection_in_every_theme(qapp) -> None:
+    # WCAG 1.4.11: 3:1 for the mark and for the star of a recommended row (#2147).
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.molecule_list import state_icon
+    from tether.services.curation import CURATION_STATES
+
+    faint = {}
+    for name in theme.THEME_NAMES:
+        active = theme.theme(name)
+        for recommended in (False, True):
+            masks = set()
+            for curation in CURATION_STATES:
+                icon = state_icon(curation, active, recommended=recommended)
+                image = icon.pixmap(32, 32, QtGui.QIcon.Mode.Selected).toImage()
+                colours = _drawn_colours(image)
+                assert colours
+                ratio = min(theme.contrast_ratio(c, active.color("selection")) for c in colours)
+                if ratio < 3:
+                    faint[name, curation, recommended] = round(ratio, 2)
+                masks.add(
+                    tuple(
+                        image.pixelColor(x, y).alpha() > 128 for y in range(32) for x in range(32)
+                    )
+                )
+            assert len(masks) == len(CURATION_STATES), f"{name}: two marks share a shape"
+    assert not faint
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_star_stays_apart_from_the_mark_of_a_selected_row(qapp) -> None:
+    # The two share one colour there, so a clear gap runs round the star (#2147).
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui.molecule_list import state_icon
+    from tether.services.curation import ACCEPTED, REJECTED
+
+    def alpha(icon, x, y):
+        image = icon.pixmap(32, 32, QtGui.QIcon.Mode.Selected).toImage()
+        return image.pixelColor(x, y).alpha()
+
+    for curation in (ACCEPTED, REJECTED):
+        # Just below the star's notch, inside the disc and the square.
+        assert alpha(state_icon(curation), 24, 13) == 255
+        assert alpha(state_icon(curation, recommended=True), 24, 13) == 0
+        assert alpha(state_icon(curation, recommended=True), 12, 18) == 255  # the mark is there
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_selected_row_is_painted_with_the_clear_mark(qapp) -> None:
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    from tether.gui import theme
+    from tether.gui.molecule_list import MoleculeListView
+    from tether.services.curation import ACCEPTED, MoleculeState
+
+    theme.install(qapp)
+    before = theme.mode()
+    view = MoleculeListView()
+    try:
+        view.populate([""], [MoleculeState(0, "k0", "m", ACCEPTED)])  # no name: the mark alone
+        table = view.table
+        table.setCurrentRow(0)
+        table.resize(300, 100)
+        for name in theme.THEME_NAMES:
+            theme.set_mode(name)
+            active = theme.current()
+            option = QtWidgets.QStyleOptionViewItem()
+            table.initViewItemOption(option)
+            option.rect = table.rect()
+            option.state |= QtWidgets.QStyle.StateFlag.State_Selected
+            image = QtGui.QImage(table.size(), QtGui.QImage.Format.Format_ARGB32)
+            image.fill(QtGui.QColor(active.color("selection")))
+            painter = QtGui.QPainter(image)
+            table.itemDelegate().paint(painter, option, table.table_model.index(0, 0))
+            painter.end()
+            assert active.color("selection-text") in _drawn_colours(image), name
+    finally:
+        theme.set_mode(before)
+        view.close()
+        view.table.deleteLater()
 
 
 # --- 3 and 4. a decision shows at once, and the counts are the store's ------------------------

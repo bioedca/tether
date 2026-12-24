@@ -453,12 +453,37 @@ def state_icon(
     colour of its state token ([`STATE_TOKENS`][]). ``recommended`` adds the star of the
     "recommended next" badge (#642) at the top right, in the text colour: filled while the
     molecule is undecided, hollow once it is labeled.
+
+    In a selected row the mark and the star take the colour of the row's text, because no
+    state colour is clear of the selection colour in every theme (#2147). The shape still
+    says the state, and a gap keeps the star apart from the mark.
     """
-    from pyqtgraph.Qt import QtCore, QtGui
+    from pyqtgraph.Qt import QtGui
 
     active = active or theme.current()
+    icon = QtGui.QIcon(
+        _mark_pixmap(
+            curation,
+            active.state(STATE_TOKENS[curation]),
+            star=active.color("text") if recommended else None,
+        )
+    )
+    # Without a pixmap of its own for a selected row, Qt tints the one above with the
+    # selection colour, which fades the mark into the row.
+    selected = active.color("selection-text")
+    icon.addPixmap(
+        _mark_pixmap(curation, selected, star=selected if recommended else None, gap=True),
+        QtGui.QIcon.Mode.Selected,
+    )
+    return icon
+
+
+def _mark_pixmap(curation: str, mark: str, *, star: str | None, gap: bool = False) -> Any:
+    """Draw one state mark in the colour ``mark``, with the badge's star in ``star`` if given."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
     size = 2 * _MARK_PX
-    colour = QtGui.QColor(active.state(STATE_TOKENS[curation]))
+    colour = QtGui.QColor(mark)
     clear = QtGui.QColor(colour)
     clear.setAlpha(0)  # the background round the mark: the state colour, fully transparent
     pixmap = QtGui.QPixmap(size, size)
@@ -478,14 +503,18 @@ def state_icon(
             painter.drawEllipse(box)
         else:
             painter.drawRect(box)
-    if recommended:
-        _draw_star(painter, QtGui.QColor(active.color("text")), filled=curation == UNDECIDED)
+    if star is not None:
+        _draw_star(painter, QtGui.QColor(star), filled=curation == UNDECIDED, gap=gap)
     painter.end()
-    return QtGui.QIcon(pixmap)
+    return pixmap
 
 
-def _draw_star(painter: Any, colour: Any, *, filled: bool) -> None:
-    """Draw a five-pointed star at the top right of a state mark: the badge of #642."""
+def _draw_star(painter: Any, colour: Any, *, filled: bool, gap: bool = False) -> None:
+    """Draw a five-pointed star at the top right of a state mark: the badge of #642.
+
+    ``gap`` first clears the mark under and just round the star, for a star that has the
+    colour of the mark.
+    """
     import math
 
     from pyqtgraph.Qt import QtCore, QtGui
@@ -498,9 +527,16 @@ def _draw_star(painter: Any, colour: Any, *, filled: bool) -> None:
         )
         for k, radius in enumerate([outer, inner] * 5)
     ]
+    star = QtGui.QPolygonF(points)
+    if gap:
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Clear)
+        painter.setPen(QtGui.QPen(colour, 6))
+        painter.setBrush(colour)
+        painter.drawPolygon(star)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceOver)
     painter.setPen(QtGui.QPen(colour, 1.5))
     painter.setBrush(colour if filled else QtCore.Qt.BrushStyle.NoBrush)
-    painter.drawPolygon(QtGui.QPolygonF(points))
+    painter.drawPolygon(star)
 
 
 @functools.cache
