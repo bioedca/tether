@@ -277,8 +277,10 @@ SECTION_HINTS: Final[dict[str, SectionHint]] = {
     "curate": SectionHint(
         "Curate and correct decides which traces go into the analysis.",
         (
-            "Move from trace to trace in the Browser dock.",
-            "Press Space to accept a trace and Backspace to reject it.",
+            # It shows first with no project open, when the docks are hidden and the
+            # curation keys do nothing, so it names menus alone (#2151).
+            "Open or make a project with the File menu.",
+            "Accept or reject each trace with the Curation menu.",
             "Use the Process menu to correct for leakage and gamma.",
         ),
     ),

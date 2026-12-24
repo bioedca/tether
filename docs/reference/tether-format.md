@@ -226,6 +226,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/correction_versions` | absent | `approve_correction_version` (`src/tether/project/correction_versions.py`) |
 | `/settings/review_snapshots` | absent | `finish_review` (`src/tether/project/review_snapshots.py`), which **Finish review** and `tether finish-review` call |
 | `/settings/curation_finishes` | absent | `finish_curation` / `reopen_curation` (`src/tether/project/curation_finishes.py`), which **Finish curation**, **Reopen curation**, `tether finish-curation` and `tether reopen-curation` call |
+| `/settings/analysis_sets`, `/settings/analysis_set_versions`, `/settings/analysis_set_projects` | absent | `save_analysis_set` / `freeze_analysis_set` / `link_project` and `relink_project` (`src/tether/project/analysis_sets.py`) |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
 
 **Notes**
@@ -1189,10 +1190,11 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with fifteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
+with eighteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
 `gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions`,
-`review_snapshots` and `curation_finishes` are datasets.
+`review_snapshots`, `curation_finishes`, `analysis_sets` and `analysis_set_versions` are datasets.
+`analysis_set_projects` is a group of datasets.
 
 | Child | Written by | Lifecycle |
 |---|---|---|
@@ -1216,6 +1218,9 @@ with fifteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock
 | `correction_versions` | `tether.project.correction_versions` | A **dataset**: the append-only frozen correction versions, one for each approval of the factors, created when it is first needed. |
 | `review_snapshots` | `tether.project.review_snapshots` | A **dataset**: the append-only review snapshots, one for each finished review, created when it is first needed ([review snapshots](#review-snapshots)). |
 | `curation_finishes` | `tether.project.curation_finishes` | A **dataset**: the append-only finishes and reopens of the curation of each movie, created when it is first needed ([curation finishes](#curation-finishes), ADR-0171). |
+| `analysis_sets` | `tether.project.analysis_sets` | A **dataset**: the append-only revisions of each analysis set, created when it is first needed ([analysis sets](#analysis-sets), ADR-0178). |
+| `analysis_set_versions` | `tether.project.analysis_sets` | A **dataset**: the append-only frozen versions of the analysis sets, created when it is first needed. |
+| `analysis_set_projects` | `tether.project.analysis_sets` | A group with one **dataset** for each other project that a set refers to. Linking a moved project again replaces its path. |
 
 **Notes**
 
@@ -1769,6 +1774,81 @@ of one of the movie's molecules returns the movie to curation. The rows are appe
 
 1. The SHA-256 of a JSON list of `[molecule_id, curation_label]` pairs for the rows of the movie,
    sorted. The JSON text has sorted keys and no spaces.
+
+### Analysis sets
+
+An analysis set names the molecules of one or more projects that are analyzed together
+([#934](https://github.com/bioedca/tether/issues/934),
+[ADR-0178](../adr/0178-an-analysis-set-is-a-record-of-its-owning-project-with-frozen-versions.md)).
+One project, the owner, stores the set. Nothing is written to the other projects.
+
+`/settings/analysis_sets` holds one row for each saved revision of a set, and the last row of a
+`set_id` is the set as it is now. `/settings/analysis_set_versions` holds one row for each frozen
+version. No row of either dataset is changed or removed:
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `set_id` | `str:utf-8` | scalar | — | — | The set, `set-<uuid4 hex>`. |
+| `revision` or `version` | `i8` | scalar | — | — | The number of the revision or of the version in its set: 1, 2, … |
+| `name` | `str:utf-8` | scalar | — | — | The name of the set when the row was written. |
+| `definition` or `document` | `str:utf-8` | scalar | — | — | The set, or the frozen version, as JSON (below). |
+| `definition_sha256` or `document_sha256` | `str:utf-8` | scalar | — | — | The SHA-256 of that JSON text. A read checks it. |
+| `by` | `str:utf-8` | scalar | — | — | `person` or `policy`. |
+| `actor` | `str:utf-8` | scalar | — | — | The person's name, or the policy text of the recipe. |
+| `timestamp` | `str:utf-8` | scalar | — | — | When the row was written (ISO-8601 UTC). |
+| `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+Each JSON text has sorted keys and no spaces. A project is named by its reference: `owner`, or
+the name of its dataset in `/settings/analysis_set_projects`.
+
+The keys of a `definition`:
+
+| Key | Meaning |
+|---|---|
+| `mode` | `apparent` or `corrected`: the E that the set is analyzed in. |
+| `members` | The `molecule_key` of each member, by project reference. |
+| `molecule_filter` | `not_rejected` (the default) or `accepted` (note 2). |
+| `scope` | `pooled` or `per_movie`. |
+| `kinetic` | `true` when a time or a rate is read from the set. Its movies then need one frame time. |
+| `groups` | The `[project reference, condition_id]` pairs of each named condition group. |
+| `biological_replicates` | The biological replicate of a movie, by project reference and `movie_id`, for the movies that the user gave one. |
+
+The keys of a `document`:
+
+| Key | Meaning |
+|---|---|
+| `definition` | The definition that was frozen. |
+| `projects` | For each project reference: the applied `correction_version` and its `factors_sha256`, the `review_snapshot` in force and its `review_snapshot_sha256`, and the members that the filter left out (`n_rejected`, `n_undecided`). A value is `null` when the project has none. |
+| `movies` | For each movie: `project`, `movie_id`, `generation_id`, `frame_time` in seconds (`null` when it is not known), `frame_time_verified`, `technical_replicate` (note 1) and `biological_replicate` (`null` when the user gave none). |
+| `molecules` | For each molecule that passed the filter: `project`, `molecule_id`, `molecule_key`, `movie_id`, `condition_id`, `group` and `window`, the first frame and the frame after the last one. |
+
+**Notes**
+
+1. Each movie is one technical replicate, named by its SHA-256. So a movie that is in two projects
+   is one replicate. Traces that were imported with no movie have `null`.
+2. The filter reads the label of each molecule. A `molecule_key` is not unique, and an analysis
+   selects by key. So a freeze is refused when the filter takes one molecule of a key and leaves out
+   another one.
+
+Each dataset of `/settings/analysis_set_projects` holds the ids of the movies of the linked
+project. A project with no movie has the ids of its molecules there. Its attributes are:
+
+| Attribute | Type | Meaning |
+|---|---|---|
+| `artifact_path` | `str` | The path of the project file, relative to the folder of the owner. It is absolute when the file is on another drive. |
+| `anchor` | `str` | `movies` or `molecules`: what the ids are. |
+| `identity_sha256` | `str` | The SHA-256 of a JSON list of `[movie_id, sha256]` pairs, or of `[molecule_id, molecule_key]` pairs, sorted. |
+| `linked_utc` | `str` | When the project was linked, or linked again (ISO-8601 UTC). |
+
+- **A moved project.** Tether links the file again only when its `identity_sha256` is the same and
+  no other reference names the file.
+- **What a version records in the dependency graph.** A version is the instance
+  `<set_id>/v<version>` of the node `analysis_set_version`, and its identity is
+  `<version>:<document_sha256>`. Its [recorded inputs](#jobs-recorded-inputs-and-stale-marks) are
+  the trace generations of its movies. A new version marks each fit and each result that was made
+  from an earlier version of the set.
+- **Names.** A subset export with `curator_alias` aliases the `actor` of a person, and it keeps
+  only the file name of `artifact_path`.
 
 ## `/idealization` — one subgroup per fitted model
 
