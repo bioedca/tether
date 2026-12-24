@@ -23,8 +23,9 @@ ranker's, which the shell already holds. The trace values come from the traces t
 already holds, through one Qt-free function, [`trace_values`][], called for a row only when
 the row is drawn or a sort needs it; it opens no file. The number of states is shown once the
 shell gives it ([`MoleculeListView.set_state_counts`][]): after a fit, the number of distinct
-states of each fitted molecule's stored path ([`state_counts`][], #1972). A value that does
-not exist is an empty cell, never a zero.
+states of each fitted molecule's stored path ([`state_counts`][], #1972). When the shell
+reorders the rows it gives each molecule's number back with them, so the column keeps it
+(#2061). A value that does not exist is an empty cell, never a zero.
 
 **Sorting changes the view only (#1928).** A click on a column header sorts the table by that
 column; a second click reverses it. An empty cell sorts last either way, and rows with the
@@ -965,6 +966,11 @@ class MoleculeListView:
         return tuple(self._scores)
 
     @property
+    def state_counts(self) -> tuple[int | None, ...]:
+        """The number of states of every row's idealized path, in list order; ``None`` for none."""
+        return tuple(self._n_states)
+
+    @property
     def recommended_rows(self) -> tuple[int, ...]:
         """The list rows with the "recommended next" badge (#642), in list order."""
         return tuple(row for row, on in enumerate(self._recommended) if on)
@@ -991,14 +997,17 @@ class MoleculeListView:
         states: Sequence[MoleculeState | None],
         scores: Sequence[float | None] = (),
         traces: Sequence[Any] = (),
+        n_states: Sequence[int | None] = (),
     ) -> None:
         """Fill the table with one row for each of ``names``, marked with ``states``.
 
         ``names`` are in the stored order. ``states``, ``scores`` (the ranker's score of each
-        row, #639) and ``traces`` (the [`TraceView`][tether.gui.trace_dock.TraceView] of each
-        row, whose values [`trace_values`][] gives when a row is drawn, #1928) are in the
-        same order; a shorter sequence leaves the remaining rows without one. A column sort
-        that is on sorts the new rows too.
+        row, #639), ``traces`` (the [`TraceView`][tether.gui.trace_dock.TraceView] of each
+        row, whose values [`trace_values`][] gives when a row is drawn, #1928) and
+        ``n_states`` (the number of states of each row's idealized path, as
+        [`set_state_counts`][] shows it, #2061) are in the same order; a shorter sequence
+        leaves the remaining rows without one. A column sort that is on sorts the new rows
+        too.
         """
         count = len(names)
         self._names = list(names)
@@ -1006,7 +1015,7 @@ class MoleculeListView:
         self._scores = [scores[i] if i < len(scores) else None for i in range(count)]
         self._traces = [traces[i] if i < len(traces) else None for i in range(count)]
         self._values = [None] * count
-        self._n_states = [None] * count
+        self._n_states = [n_states[i] if i < len(n_states) else None for i in range(count)]
         self._recommended = [False] * count
         self._recommended_movie = None
         self._table.reset_rows(count)

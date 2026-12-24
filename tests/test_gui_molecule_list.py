@@ -1215,3 +1215,79 @@ def test_state_counts_count_the_distinct_states_of_each_stored_path() -> None:
     assert twins == {1: 1}
     with pytest.raises(ValueError, match="one row per model key"):
         state_counts(["a"], ["a", "b"], paths[:1])
+
+
+@_needs_qt
+def test_new_rows_take_their_state_counts_and_the_sort_that_is_on(qapp) -> None:
+    from tether.gui.molecule_list import MoleculeListView
+
+    view = MoleculeListView()
+    try:
+        view.populate(["a", "b", "c"], [])
+        assert view.state_counts == (None, None, None)
+        view.set_state_counts({0: 3, 2: 1})
+        assert view.state_counts == (3, None, 1)
+        view.sort_by("states")
+        assert view.shown_order() == [2, 0, 1]
+        # The same molecules in another order: the sort that is on reads the counts given.
+        view.populate(["b", "a", "c"], [], n_states=[None, 3, 1])
+        assert view.state_counts == (None, 3, 1)
+        assert view.shown_order() == [2, 1, 0]
+        # A populate that gives none, as a project that opens does, leaves the column empty.
+        view.populate(["a", "b", "c"], [])
+        assert view.state_counts == (None, None, None)
+    finally:
+        view.close()
+        view.table.deleteLater()
+        view.progress_row.deleteLater()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_reorder_of_the_list_keeps_each_molecules_state_count(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    pytest.importorskip("sklearn")
+    import test_shell_idealize_project as fits
+    from test_services_ranking import ranked_store
+    from tether.gui.idealize_project import ProjectFit
+    from tether.services import idealize as service
+
+    class Sidecar(fits._Sidecar):
+        """Every second molecule of the fit visits both states; the others visit one."""
+
+        def __call__(self, *args, **kwargs):
+            result = super().__call__(*args, **kwargs)
+            low, high = result.model.means[0], result.model.means[-1]
+            result.model.idealized[::2, : result.model.idealized.shape[1] // 2] = low
+            assert low != high
+            return result
+
+    monkeypatch.setattr(service, "_runner", Sidecar())
+    monkeypatch.setattr(service, "_probe", lambda _s: fits.ProbeResult(True, "fake"))
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    assert shell.load_project(project.path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    ranked = shell.list_store_rows
+    assert list(ranked) != sorted(ranked)  # the ranker did reorder
+    assert shell.idealize_project(ProjectFit(nstates=2))
+    fits._wait_for_the_fit(shell, qtbot)
+
+    def shown() -> dict[str, str]:
+        rows = range(shell.molecule_list.count())
+        return {shell._traces[row].molecule_key: _cell(shell, row, "states") for row in rows}
+
+    after_fit = shown()
+    # The fit holds the accepted molecules alone: the rest have an empty cell, never a zero.
+    fitted = {key for key in keys if project.curation_label(key) == 1}
+    assert {key for key, text in after_fit.items() if text} == fitted
+    assert set(after_fit.values()) == {"", "1", "2"}
+
+    shell.file_order_box.setChecked(True)
+    assert list(shell.list_store_rows) == sorted(ranked)
+    assert shown() == after_fit
+    shell.file_order_box.setChecked(False)
+    assert shell.list_store_rows == ranked
+    assert shown() == after_fit

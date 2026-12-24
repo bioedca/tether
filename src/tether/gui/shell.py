@@ -3919,8 +3919,11 @@ class TetherShell:
 
     def _apply_rows(self, order: Sequence[int], selected: int | None) -> None:
         view = self._molecule_view
+        counts = view.state_counts
+        # Joined by the /molecules row, one per molecule: a key can name two rows (§7.10).
         by_store = {
-            self._store_rows[i]: (trace, view.state(i)) for i, trace in enumerate(self._traces)
+            self._store_rows[i]: (trace, view.state(i), counts[i])
+            for i, trace in enumerate(self._traces)
         }
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
@@ -3932,6 +3935,7 @@ class TetherShell:
             [by_store[row][1] for row in order],
             [scores.get(row) for row in order],
             traces=self._traces,
+            n_states=[by_store[row][2] for row in order],
         )
         self._show_recommended()
         self._wire_roundtrip()
