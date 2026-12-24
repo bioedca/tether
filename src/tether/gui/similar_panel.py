@@ -319,6 +319,24 @@ class SimilarPanel:
             table.item(index, 2).setText(state)
             table.item(index, 3).setText(category)
 
+    def update_categories(self, categories: Sequence[str]) -> None:
+        """Offer ``categories`` after an edit of the list; the selected results stay (#1893).
+
+        The chosen category stays chosen. A rename keeps a name's place in the list, so a
+        chosen name that is gone from a list of the same length gives way to the one in its
+        place.
+        """
+        box = self._category
+        names = list(categories)
+        chosen, place, count = box.currentText(), box.currentIndex(), box.count()
+        box.clear()
+        box.addItems(names)
+        if chosen in names:
+            box.setCurrentIndex(names.index(chosen))
+        elif place >= 0 and count == len(names):
+            box.setCurrentIndex(place)
+        self._sync_assign()
+
     def select(self, indices: Sequence[int]) -> None:
         """Select the results ``indices`` (the test and keyboard-free route of a drag)."""
         from pyqtgraph.Qt import QtCore
