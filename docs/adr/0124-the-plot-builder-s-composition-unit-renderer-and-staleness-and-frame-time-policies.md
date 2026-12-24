@@ -185,6 +185,13 @@ The builder takes `dt` from `/movies.frame_time` of the movies its series read, 
 - A series with **no** frame time (`frame_time` is zero when the source movie declared none) is
   drawn on a **frame-index axis whose label says so**, and its rates are per frame.
 - The `dt` used is recorded in the export's provenance for each series.
+- **Only a verified frame time permits rates in s⁻¹ (amended 2026-12-24, #941).** "Frame time" in
+  this policy is the verified one of the #911 record: the file's own, or a user's after the separate
+  confirmation. Without it a plot that draws a rate (the dwell-time survival) is drawn per frame,
+  each label says so, and the control for s⁻¹ is off with the reason. The setting `rate_unit` is
+  `"s"` or `"frame"`. A plot that asks for `"s"` where it is not available is refused, and the
+  application and the command line give one message. `"frame"` draws rates per frame although the
+  frame time is verified. Neither lifts the refusal of a mix.
 
 ### The composition file (amended 2026-11-26, #1438)
 
@@ -192,7 +199,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1` to `4`), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `1` to `5`), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -231,6 +238,12 @@ above does not fix. It is this:
   record a default it was drawn with. A setting the plot does not take, or a value out of its
   range, refuses the file. The command line has no option for a setting or a color; it opens and
   lists such a file.
+- **Version 5 (amended 2026-12-24, #941)** adds the setting `rate_unit`, `"s"` or `"frame"`, to
+  `settings`. A save writes version 5 only for a composition that states it, and version 1 to 4 as
+  above otherwise. A file with no `rate_unit` is drawn in s⁻¹ where that is available, else per
+  frame. A version-4 file with `rate_unit` is refused. On the command line the option is
+  `--rate-unit`. `save-composition` refuses `"s"` where it is not available, and
+  `open-composition` says why a file that states it cannot be drawn so.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a

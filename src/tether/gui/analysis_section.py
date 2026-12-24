@@ -84,6 +84,13 @@ drawn in frames — its axis says so — with a warning above the figure; a seri
 have different frame times is refused with the reason. The status line names each series'
 frame time, and an export's provenance records the ``dt`` and its source.
 
+**The unit of a rate** (#941). For a plot that draws a rate the settings have **Rates in s⁻¹**.
+It is on when each series has a verified frame time, and turning it off draws the rates per
+frame. Without one it is off and disabled, and its tooltip, its accessible description and the
+line above the figure say why, in the words of
+[`rate_refusal`][tether.services.plots.rate_refusal]. The page reads the frame times on each
+draw, so a frame time confirmed on the Import dock enables it when Analyze shows again.
+
 **Apparent or corrected E** (#362). For a plot that can pool either FRET efficiency (the
 FRET-efficiency histograms, [`EFFICIENCY_PLOTS`][tether.services.plots.EFFICIENCY_PLOTS]) the
 page shows the **Corrected E** checkbox: the same apparent/corrected toggle as the trace
@@ -407,6 +414,14 @@ _SETTING_LABELS = {
     "y_range": "Y axis",
     "density": "Density",
     "smooth": "Smoothing (bins)",
+    "rate_unit": "Rates",
+}
+
+#: The words of each plot setting that is a check box.
+_CHECK_WORDS = {
+    "density": "Draw a density",
+    "full_length": "Full length",
+    "rate_unit": "Rates in s⁻¹",
 }
 
 #: What each row of the plot settings does: its tooltip (#1975).
@@ -421,6 +436,8 @@ _SETTING_TIPS = {
     "density": "Draw a probability density. When it is off, the plot draws counts.",
     "smooth": "The width of the Gaussian that smooths the plot as it is drawn. The counts and "
     "an exported data table are not smoothed.",
+    "rate_unit": "Draw the rates in s⁻¹ and the times in seconds. When it is off, the rates "
+    "are per frame and the times are in frames.",
 }
 
 #: What the notice says when a layer control is used with no layer selected (#1975).
@@ -1284,10 +1301,8 @@ class AnalysisSection:
                 pair.addWidget(QtWidgets.QLabel("to"))
                 pair.addWidget(boxes[1], 1)
                 self._setting_fields[name] = tuple(boxes)
-            elif name in ("density", "full_length"):
-                field = self._setting_fields[name] = QtWidgets.QCheckBox(
-                    "Draw a density" if name == "density" else "Full length"
-                )
+            elif name in _CHECK_WORDS:
+                field = self._setting_fields[name] = QtWidgets.QCheckBox(_CHECK_WORDS[name])
                 field.setToolTip(_SETTING_TIPS[name])
                 field.toggled.connect(lambda _c, n=name: self._on_setting_edited(n))
             else:
@@ -1639,6 +1654,8 @@ class AnalysisSection:
             )
         elif name == "density":
             value = field.isChecked()
+        elif name == "rate_unit":
+            value = "s" if field.isChecked() else "frame"
         elif name == "full_length":
             name, value = "time_bins", FULL_LENGTH if field.isChecked() else None
         else:
@@ -1687,6 +1704,8 @@ class AnalysisSection:
                 blocker = box.blockSignals(True)
                 if name in ("density", "full_length"):
                     box.setChecked(value)
+                elif name == "rate_unit":
+                    box.setChecked(value == "s" and self._outcome.rate_refusal is None)
                 elif name == "time_bins":
                     # Zero stands for a length the traces give; the text says which, and how long.
                     word = "Full length" if value == FULL_LENGTH else "Automatic"
@@ -1759,18 +1778,19 @@ class AnalysisSection:
     # --- the project, the plot and the layer list ----------------------------
 
     def gate_buttons(self, require: Callable[..., Any]) -> None:
-        """Hand *Add selection* and *Remove* to the shell's requirement gates (#1505).
+        """Hand *Add selection*, *Remove* and **Rates in s⁻¹** to the shell's gates (#1505).
 
-        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. Both
-        buttons need an open project (FR-WORKFLOW-4), and *Remove* also a selected series,
-        whose reason is [`NO_SERIES_TEXT`][]. From then on the gates own their enabled state,
-        tooltip and accessible description.
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. Each
+        needs an open project (FR-WORKFLOW-4). *Remove* also needs a selected series, whose
+        reason is [`NO_SERIES_TEXT`][], and **Rates in s⁻¹** a verified frame time (#941).
+        From then on the gates own their enabled state, tooltip and accessible description.
         """
         from tether.gui.requirements import PROJECT_OPEN
 
         self._gates = (
             require(self._add_button, PROJECT_OPEN),
             require(self._remove_button, PROJECT_OPEN, rule=self._remove_rule),
+            require(self._setting_fields["rate_unit"], PROJECT_OPEN, rule=self._rate_rule),
         )
 
     def gate_efficiency(self, require: Callable[..., Any]) -> Any:
@@ -1868,6 +1888,10 @@ class AnalysisSection:
         blocker = self._efficiency_box.blockSignals(True)
         self._efficiency_box.setChecked(checked)
         self._efficiency_box.blockSignals(blocker)
+
+    def _rate_rule(self) -> str | None:
+        """Why **Rates in s⁻¹** is off while a project is open, or ``None`` (#941)."""
+        return self._outcome.rate_refusal
 
     def _remove_rule(self) -> str | None:
         """Why *Remove* is off while a project is open, or ``None`` when a series is selected."""
@@ -2035,7 +2059,8 @@ class AnalysisSection:
         A FRET-efficiency histogram is drawn in the efficiency the file keeps (#1765), and
         the efficiency callbacks are told, so the trace dock follows; a composition saved in
         corrected E is refused, with the reason, while corrected E is not available
-        ([`corrected_refusal`][], or the correction state the command read). A plot that
+        ([`corrected_refusal`][], or the correction state the command read), as is one that
+        states a rate in s⁻¹ while that is not available (#941). A plot that
         pools apparent E only leaves the choice as it is.
         Returns the result, or ``None`` when the file was refused.
         """
@@ -2069,8 +2094,10 @@ class AnalysisSection:
             return None
         # Drawing a corrected composition in apparent E would show another figure than the
         # one saved, so it is refused: by the state the command read, or the section's own.
-        if result.efficiency_refusal is not None:
-            self._notice.setText(f"{Path(path).name} was not opened: {result.efficiency_refusal}")
+        # The same holds for one that states a rate in s⁻¹ (#941).
+        refusal = result.efficiency_refusal or result.rate_refusal
+        if refusal is not None:
+            self._notice.setText(f"{Path(path).name} was not opened: {refusal}")
             return None
         if composition.efficiency == "corrected" and self._corrected_refusal is not None:
             self._notice.setText(
@@ -2533,6 +2560,10 @@ class AnalysisSection:
         else:
             self._add_button.setEnabled(self._project is not None)
             self._remove_button.setEnabled(selected)
+            box, refusal = self._setting_fields["rate_unit"], self._rate_rule()
+            box.setEnabled(refusal is None)
+            box.setToolTip(refusal or _SETTING_TIPS["rate_unit"])
+            box.setAccessibleDescription(refusal or "")
         blocker = self._stale_box.blockSignals(True)
         self._stale_box.setChecked(selected and self._series[row].include_stale)
         self._stale_box.blockSignals(blocker)

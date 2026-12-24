@@ -71,7 +71,7 @@ _EXPECTED_OPTION_COUNTS = {
     "correct override": 3,
     "correct approve": 2,
     "correct apply": 2,
-    "save-composition": 7,
+    "save-composition": 8,
     "open-composition": 0,
     "hand-off": 3,
     "return-leg": 6,
