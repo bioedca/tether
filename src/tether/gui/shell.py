@@ -2884,6 +2884,9 @@ class TetherShell:
             frame_time_changed=self._refresh_frame_times,
             relinked=self.refresh_movies,
         )
+        # The frame-time table gives each movie's id at the Expert level (#1944, #2201).
+        self._import_page.set_detail_level(self._detail.level)
+        self._detail.changed.connect(self._import_page.set_detail_level)
         return self._import_page.widget
 
     def _refresh_frame_times(self) -> None:
@@ -12135,6 +12138,8 @@ class TetherShell:
         self._channel_map.close()
         # The same for a running preview or extraction of the Prepare page (#350).
         self._extraction.close()
+        # The level outlives the page: it no longer reaches a closed one (#2201).
+        self._detail.changed.disconnect(self._import_page.set_detail_level)
         self._import_page.close()
         self._busy_indicator.stop()
         self._messages.close()

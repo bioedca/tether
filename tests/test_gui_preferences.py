@@ -861,6 +861,52 @@ def test_the_detail_level_emits_one_signal_per_change_and_a_page_follows_it(
         assert seen == ["expert", "simple"]
 
 
+def _project_with_a_movie(tmp_path: Path) -> Path:
+    """A project with one movie, ``mov-1``."""
+    import numpy as np
+    import tifffile
+
+    from _movie_locate_store import project_with_movies
+
+    movie = tmp_path / "movie_1.tif"
+    tifffile.imwrite(movie, np.zeros((4, 16, 16), dtype=np.uint16), photometric="minisblack")
+    return project_with_movies(tmp_path, [movie])
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_import_dock_follows_the_detail_level_until_the_shell_closes(
+    qtbot, session_theme, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #2201: the tooltip of a movie in the frame-time table gives its id at Expert only.
+    from tether.gui import shell as shell_mod
+    from tether.gui.shell import TetherShell
+
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: "no viewer needed")
+    prefs_file = tmp_path / "p.json"
+    preferences.set_detail_level("expert", prefs_file)
+    path = _project_with_a_movie(tmp_path)
+
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        assert shell.load_project(path) is not None, shell.status_message
+        page = shell.import_page
+
+        def tooltip() -> str:
+            return page._time_table.item(0, 0).toolTip()
+
+        assert tooltip() == "Movie id: mov-1"  # Expert before the dock was built
+        shell.set_detail_level("simple")
+        assert tooltip() == ""
+        shell.set_detail_level("expert")
+        assert tooltip() == "Movie id: mov-1"
+        detail = shell.detail
+
+    # The detail object outlives the shell, and a change no longer reaches the closed page.
+    detail.set_level("simple")
+    assert page._expert
+
+
 @pytest.mark.gui
 @_needs_qt
 def test_the_window_changes_the_update_check_through_its_help_menu_action(
