@@ -142,7 +142,7 @@ class ReplicateInterval:
 
     @property
     def label(self) -> str:
-        """The words for a legend: the interval and its level, or why there is none."""
+        """The words for a figure: the interval and its level, or why there is none."""
         if not self.drawn:
             return f"No error bars: {self.reason}"
         if self.level is ReplicateLevel.NESTED:

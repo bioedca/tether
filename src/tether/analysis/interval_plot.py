@@ -24,6 +24,7 @@ from tether.analysis.plot_export import (
     _SERIES_ATTR,
     _drawn,
     _finite,
+    _note_under_title,
     series_style,
 )
 from tether.analysis.replicates import ReplicateInterval
@@ -33,9 +34,6 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from matplotlib.figure import Figure
 
 __all__ = ["draw_intervals"]
-
-#: The font size of the lines under the title, and the height of one of them, in points.
-_NOTE_SIZE, _NOTE_LINE = 7.0, 10.5
 
 _BAND = {"alpha": 0.25, "linewidth": 0}
 _REPLICATE = {"lw": 0.6, "alpha": 0.6}
@@ -84,18 +82,7 @@ def draw_intervals(
     for k, ((label, result), given) in enumerate(zip(series, intervals, strict=True)):
         lines = _draw_series(ax, result, given, colors[k], k, len(series))
         notes += [f"{_drawn(str(label))}: {line}" for line in lines] if len(series) > 1 else lines
-    # Above the axes, under the title: no note can cover the data or the legend there.
-    ax.set_title(ax.get_title(), pad=6.0 + _NOTE_LINE * len(notes))
-    ax.annotate(
-        "\n".join(notes),
-        xy=(0.5, 1.0),
-        xycoords="axes fraction",
-        xytext=(0, 3),
-        textcoords="offset points",
-        ha="center",
-        va="bottom",
-        fontsize=_NOTE_SIZE,
-    )
+    _note_under_title(ax, notes)
     companions = {**plotted.companions, "intervals": tuple(tuple(given) for given in intervals)}
     setattr(figure, _PLOTTED_ATTR, replace(plotted, companions=companions))
     stamped = [

@@ -329,8 +329,9 @@ def test_histogram_series_draw_their_band_and_model_in_their_colour(tmp_path):
     assert model_line.get_color() == pe.SERIES_COLORS[0]
     np.testing.assert_array_equal(model_line.get_ydata(), model.total)
     labels = [t.get_text() for t in ax.get_legend().get_texts()]
-    assert f"WT: {ci.ci_level:.0%} CI of molecules (technical variation only)" in labels
-    assert "WT: model" in labels
+    assert f"WT: {ci.ci_level:.0%} CI" in labels and "WT: model" in labels
+    note = f"{ci.ci_level:.0%} CI of molecules (technical variation only)"
+    assert note in [t.get_text() for t in ax.texts]
 
 
 # ------------------------------------------------ AC 2: one named, deterministic cycle

@@ -93,6 +93,8 @@ def test_the_molecule_band_is_not_drawn_on_biological_replicates(store) -> None:
     path, days = store
     band = compose_plot(path, BAND, _all())
     assert "95% CI of molecules (technical variation only)" in _words(band.figure)
+    legend = band.figure.axes[0].get_legend()  # short: a long label would cover the low-E peak
+    assert [t.get_text() for t in legend.get_texts()] == ["All molecules", "95% CI"]
     assert band.intervals == ()
     technical = ReplicateAssignment(technical={"m0": "sha"})
     assert compose_plot(path, BAND, _all(), replicates=technical).intervals == ()
