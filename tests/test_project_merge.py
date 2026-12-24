@@ -958,3 +958,21 @@ def test_a_merge_enters_the_callers_guard_last_and_writes_only_inside_it(tmp_pat
     assert owner.read_bytes() == before
     assert merge_labels(owner, split, write_guard=guard).weights_recomputed == 1
     assert seen == [(False, True), 1]
+
+
+def test_a_copy_for_sharing_is_refused_and_the_message_says_why(tmp_path) -> None:
+    """Its aliased names make the owner's own rows look new, and they name the owner's file."""
+    from tether.project.export import export_subset_tether
+
+    owner, shared, plain = (tmp_path / f"{n}.tether" for n in ("owner", "shared", "plain"))
+    keys = _store(owner, n=3)
+    accept(owner, keys[0], labeler="alice")
+    export_subset_tether(owner, shared, curator_alias="curator")
+    export_subset_tether(owner, plain)
+    accept(shared, keys[1], labeler="bob")
+    accept(plain, keys[1], labeler="bob")
+    with pytest.raises(SplitSourceError, match=r"shared.tether is a copy for sharing.* 1 of its"):
+        preview_merge(owner, [shared])
+    # A subset that keeps the names merges: the owner's row is a duplicate.
+    (seen,) = preview_merge(owner, [plain])
+    assert (seen.appended, seen.skipped_duplicate) == (1, 1)

@@ -302,6 +302,8 @@ class SplitSnapshot:
     label_rows: np.ndarray
     #: Its ``/labels/reject_log`` rows, or ``None`` without that log.
     reject_log: np.ndarray | None
+    #: Whether it is a subset whose curator names were replaced (**Copy for sharing**, #620).
+    names_aliased: bool = False
 
     @property
     def digest(self) -> str:
@@ -336,6 +338,7 @@ def read_split(source: ProjectRef) -> SplitSnapshot:
             molecule_ids=_molecule_ids(f[_MOLECULES][TABLE]),
             label_rows=f[_LABELS][TABLE][:],
             reject_log=f[_LABELS][REJECT_LOG][:] if REJECT_LOG in f[_LABELS] else None,
+            names_aliased=bool(f.attrs.get("tether_subset_names_aliased", 0)),
         )
 
 
@@ -411,21 +414,31 @@ class _Plan:
     agreements: list[str]
     conflicts: list[MergeConflict]
 
-    def refuse_owner_claims(self, source_path: Path, owner_path: Path) -> None:
+    def refuse_owner_claims(self, snapshot: SplitSnapshot, owner_path: Path) -> None:
         """Refuse new rows whose ``source_file`` is the owner's own file name (#1891).
 
         The project writes its own decisions under that name, and the list of disagreements
         takes such a row for the owner's
         ([`curators_disagree`][tether.services.merge_curation.curators_disagree]). A row
         the owner holds already is its own, copied into the split, and is skipped as before.
+        A copy for sharing replaces the curator names, so the rows it took from the owner
+        cannot be told from new ones, and the message then says so.
         """
         claims = sum(_to_str(row["source_file"]) == owner_path.name for row in self.matched_new)
-        if claims:
+        if not claims:
+            return
+        if snapshot.names_aliased:
             raise SplitSourceError(
-                f"{claims} label(s) of {source_path.name} name {owner_path.name}, this "
-                "project's own file name, as the file they were made in, so they would count as "
-                "this project's own decisions; curate in a copy with another file name"
+                f"{snapshot.path.name} is a copy for sharing, which replaces the curator names: "
+                f"{claims} of its label(s) come from {owner_path.name}, but under other names, "
+                "so they would be added again as this project's own decisions; to merge "
+                "labels back, curate in a personal copy instead"
             )
+        raise SplitSourceError(
+            f"{claims} label(s) of {snapshot.path.name} name {owner_path.name}, this project's "
+            "own file name, as the file they were made in, so they would count as this "
+            "project's own decisions; curate in a copy with another file name"
+        )
 
 
 def _plan(src_rows: np.ndarray, state: _OwnerState) -> _Plan:
@@ -622,7 +635,7 @@ def _merge_snapshot(
         labels_table = f[_LABELS][TABLE]
         mol_table = f[_MOLECULES][TABLE]
         plan = _plan(snapshot.label_rows, state)
-        plan.refuse_owner_claims(snapshot.path, owner_path)
+        plan.refuse_owner_claims(snapshot, owner_path)
         adopted = plan.adopted
         latest_decision = plan.latest_decision
         owner_indices = state.indices
@@ -816,7 +829,7 @@ def preview_merge(
     previews: list[MergePreview] = []
     for snapshot in snapshots:
         plan = _plan(snapshot.label_rows, state)
-        plan.refuse_owner_claims(snapshot.path, owner_path)
+        plan.refuse_owner_claims(snapshot, owner_path)
         for key in plan.adopted:
             state.labels[key] = plan.latest_decision[key][0]
         previews.append(
