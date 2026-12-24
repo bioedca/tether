@@ -231,10 +231,15 @@ only the last record.
 **The bytes of the file.** A replacement alone is not enough. HDF5 (2.1.0, the locked version)
 keeps such a string in a block with other strings. It frees the space of a replaced string and
 does not clear it. In a check on 2026-12-24, a plain replacement of a record of 25 authors
-(2.7 kB) left names of them in the file. So a save first writes spaces of the same length over
-each old record, in a session of the file for that row alone, and then writes the new record.
-No text of an earlier record is then in the bytes of the file. The tests search the bytes for
-records from 0.3 kB to 50 kB.
+(2.7 kB) left names of them in the file. So a save writes spaces of the same length over each
+old record, and opens the file again for each step, so that HDF5 uses only the block of that
+record. No text of an earlier record is then in the bytes of the file. The tests search the
+bytes for records from 0.3 kB to 50 kB.
+
+**A save that stops.** The new record first goes in a row of its own at the end. The old rows are
+then written over, the record is put in the first row, and the other rows are removed. The last
+row that has text is the record, so a save that stops at any step leaves the new record or the one
+before. The next save removes what is left of the others.
 
 **A copy for sharing.** With `curator_alias`, a copy for sharing (#620) leaves the record out,
 because its authors are real names. A deposit does not use that copy.

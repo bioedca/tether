@@ -430,28 +430,60 @@ def test_the_earlier_rows_of_an_older_project_go_at_the_next_save(project, sizes
     assert [i for i in gone if f"row{i}zq7".encode() in data] == []
 
 
-def test_a_failed_save_puts_the_last_record_back(project, monkeypatch) -> None:
+@pytest.mark.parametrize("n_old", [0, 1, 3])
+def test_a_save_that_stops_at_any_step_keeps_a_record(project, monkeypatch, n_old) -> None:
+    """Each open of the file can fail: another program can open it between two of them."""
     from tether.project import deposit_metadata as D
 
-    saved = D.save_deposit_metadata(project, _RECORD)
+    old = [_by(f"row{i}zq7", 25) for i in range(n_old)]
+    new = _by("vb2new", 30)
+    for record in old:
+        _append_as_before_1989(project.path, record)
+    start = project.path.read_bytes()
+    real_file = h5py.File
+    opens_left = 0
 
-    def fail(*_args: object) -> None:
-        raise OSError("disk full")
+    def file(*args: object, **kwargs: object) -> object:
+        nonlocal opens_left
+        opens_left -= 1
+        if opens_left < 0:
+            raise BlockingIOError("unable to lock file")
+        return real_file(*args, **kwargs)
 
-    monkeypatch.setattr(D, "_write_only_row", fail)
-    with pytest.raises(OSError, match="disk full"):
-        D.save_deposit_metadata(project, DepositMetadata(title="new"))
-    assert D.read_deposit_metadata(project.path) == saved
+    for allowed in range(20):
+        project.path.write_bytes(start)
+        opens_left = allowed
+        with monkeypatch.context() as patch:
+            patch.setattr(h5py, "File", file)
+            try:
+                D.save_deposit_metadata(project, new)
+            except BlockingIOError:
+                done = False
+            else:
+                done = True
+        kept = D.read_deposit_metadata(project.path)
+        if allowed < 2:  # the save reads the last record, then stores the new one
+            assert (kept and kept.record) == (old[-1] if old else None)
+        else:
+            assert kept.record == new
+        # The next save, of the same record, ends the work.
+        assert D.save_deposit_metadata(project, new).record == new
+        assert _rows(project.path) == 1
+        assert b"zq7" not in project.path.read_bytes()
+        if done:
+            break
+    assert done and allowed > n_old
 
 
-def test_a_save_that_was_killed_part_way_leaves_no_record(project) -> None:
-    from tether.project import deposit_metadata as D
+@pytest.mark.parametrize("sizes", [(30, 8), (36, 3), (30, 8, 20, 14, 1)])
+def test_a_text_that_hdf5_moves_leaves_no_part(project, sizes) -> None:
+    """HDF5 moves the later strings of a block down and leaves the end of the last one."""
+    from tether.project.deposit_metadata import save_deposit_metadata
 
-    D.save_deposit_metadata(project, _RECORD)
-    D._write_over(project.path, 0)
-    assert D.read_deposit_metadata(project.path) is None
-    assert D.save_deposit_metadata(project, _RECORD).record == _RECORD
-    assert _rows(project.path) == 1
+    for i, n_authors in enumerate(sizes):
+        save_deposit_metadata(project, _by(f"s{i}zq7", n_authors))
+    save_deposit_metadata(project, _by("last", 1))
+    assert b"zq7" not in project.path.read_bytes()
 
 
 def test_a_save_needs_the_writer_lock(project) -> None:
