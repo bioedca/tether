@@ -1159,7 +1159,7 @@ def _series_movies(
     model-derived population functions read — and leaves out those whose fit is stale unless
     the series includes them, with the population functions' one freshness rule
     (``fresh_selection``, ADR-0109). A molecule with no linked movie (an analysis-only
-    import) names none.
+    import) counts as the movie ``""``, whose frame time nobody knows (#941).
     """
     import numpy as np  # noqa: PLC0415
 
@@ -1190,7 +1190,6 @@ def _series_movies(
             tuple(
                 sorted(
                     {m for k, m in zip(keys, movies, strict=True) if wanted is None or k in wanted}
-                    - {""}
                 )
             )
         )
@@ -1407,8 +1406,9 @@ def _resolve_frame_times(
 
     Returns one [`SeriesFrameTime`][] per series and ``None``, or the reason the plot is
     refused: a series whose movies have different frame times (one with none counts as
-    different), or series whose frame times differ from each other, since one figure has
-    one time axis. Nothing is averaged and no default is put in its place (#376).
+    different, and so do molecules with no linked movie), or series whose frame times differ
+    from each other, since one figure has one time axis. Nothing is averaged and no default
+    is put in its place (#376).
     """
     if frame_times is None:
         return tuple(SeriesFrameTime(e.label, None, (), given=False) for e in series), None
@@ -1418,14 +1418,16 @@ def _resolve_frame_times(
         values = {movie: frame_times.get(movie) for movie in movie_ids}
         distinct = set(values.values())
         if len(distinct) > 1:
-            listed = ", ".join(f"{m}: {_seconds(v)}" for m, v in values.items())
+            listed = ", ".join(
+                f"{m or 'molecules with no movie'}: {_seconds(v)}" for m, v in values.items()
+            )
             return tuple(resolved), (
                 f"{spec.title} cannot be drawn for {entry.label!r}: its molecules come from "
                 f"movies with different frame times ({listed}). Times and rates are not "
                 "averaged across frame times; make one selection for each frame time."
             )
         dt = distinct.pop() if distinct else None
-        resolved.append(SeriesFrameTime(entry.label, dt, movie_ids))
+        resolved.append(SeriesFrameTime(entry.label, dt, tuple(filter(None, movie_ids))))
     if len({entry.dt for entry in resolved}) > 1:
         listed = ", ".join(f"{e.label!r}: {_seconds(e.dt)}" for e in resolved)
         return tuple(resolved), (

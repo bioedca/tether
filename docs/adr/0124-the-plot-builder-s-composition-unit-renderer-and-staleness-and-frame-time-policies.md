@@ -191,7 +191,8 @@ The builder takes `dt` from `/movies.frame_time` of the movies its series read, 
   each label says so, and the control for s⁻¹ is off with the reason. The setting `rate_unit` is
   `"s"` or `"frame"`. A plot that asks for `"s"` where it is not available is refused, and the
   application and the command line give one message. `"frame"` draws rates per frame although the
-  frame time is verified. Neither lifts the refusal of a mix.
+  frame time is verified. Neither lifts the refusal of a mix. Molecules with no linked movie (an
+  analysis-only import) have no frame time, so beside molecules of a verified movie they are a mix.
 
 ### The composition file (amended 2026-11-26, #1438)
 

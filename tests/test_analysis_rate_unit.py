@@ -213,6 +213,23 @@ def test_a_store_with_no_movie_has_rates_per_frame_only(two_movies) -> None:
     assert rate_refusal(path, DWELL, EVERY, model_name=MODEL) == outcome.rate_refusal
 
 
+@pytest.mark.parametrize("unit", [None, "s", "frame"])
+def test_molecules_with_no_movie_beside_a_verified_one_are_a_mix(two_movies, unit) -> None:
+    import h5py
+
+    path, movies = two_movies
+    _give(two_movies, 0.1, 0.1)
+    with h5py.File(path, "r+") as handle:
+        table = handle["molecules/table"][:]
+        table["movie_id"][3:] = b""  # an analysis-only import: nobody knows its frame time
+        handle["molecules/table"][:] = table
+    outcome = _draw(two_movies, **({} if unit is None else {"rate_unit": unit}))
+    assert not outcome.drawn and outcome.rate_refusal == outcome.missing
+    assert "molecules with no movie: no verified frame time" in outcome.missing
+    assert f"{movies[0]}: 0.1 s per frame" in outcome.missing
+    assert rate_refusal(path, DWELL, EVERY, model_name=MODEL) == outcome.missing
+
+
 def test_a_project_that_cannot_be_read_is_refused_with_its_reason(two_movies) -> None:
     import h5py
 
@@ -378,6 +395,41 @@ def test_a_mix_turns_the_control_off_and_a_file_in_per_second_is_not_opened(
     assert page.open_composition(out) is None
     assert "seconds.json was not opened" in page.notice_text
     assert page.empty_text in page.notice_text
+
+
+@needs_qt
+@pytest.mark.gui
+def test_the_layers_left_after_a_loss_still_need_their_verified_interval(
+    page, two_movies, tmp_path
+) -> None:
+    path, movies = two_movies
+    _give(two_movies, 0.1, 0.1)
+    out = tmp_path / "layers.json"
+    run(
+        SaveCompositionRequest(
+            path=str(out),
+            project=str(path),
+            plot=DWELL,
+            series=tuple(f"movie={m}" for m in movies),
+            model=MODEL,
+            settings=('rate_unit="s"',),
+        )
+    )
+    data = json.loads(out.read_text(encoding="utf-8"))
+    data["series"][0]["selection"]["molecule_keys"][0] = "gone"
+    out.write_text(json.dumps(data), encoding="utf-8")
+    # The layer that is left has its verified frame time: it opens, and the lost one is named.
+    result = page.open_composition(out)
+    assert result is not None and result.rate_refusal is None and len(result.missing) == 1
+    assert [s.label for s in page.series] == [result.found[0].label]
+    # It has none now: the file is refused, and the page keeps what it shows.
+    _give((path, movies[1:]), 0.1, confirm=False)
+    page.set_project(path)
+    before = [s.label for s in page.series]
+    assert page.open_composition(out) is None
+    assert "layers.json was not opened" in page.notice_text
+    assert "needs a verified frame interval" in page.notice_text
+    assert [s.label for s in page.series] == before
 
 
 @needs_qt

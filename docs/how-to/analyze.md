@@ -261,7 +261,8 @@ Clear **Rates in s⁻¹** to see the rates per frame when the frame time is veri
 composition keeps this choice.
 
 A plot of movies with different frame times is refused, in both units. Draw each frame time in its
-own plot.
+own plot. Molecules with no linked movie have no frame time, so Tether also refuses a plot that
+puts them together with molecules of a movie that has a verified frame time.
 
 ### Stale fits
 

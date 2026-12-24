@@ -874,17 +874,19 @@ def _efficiency_refusal(composition: PlotComposition) -> str | None:
     return _corrected_refusal(plot_spec(composition.plot), composition.project_path)
 
 
-def _rate_refusal(composition: PlotComposition) -> str | None:
+def _rate_refusal(composition: PlotComposition, missing: Sequence[str] = ()) -> str | None:
     """Say why ``composition`` cannot be drawn with the rate in s⁻¹ it states, or ``None`` (#941).
 
-    One that states no unit, or rates per frame, needs nothing.
+    One that states no unit, or rates per frame, needs nothing. A series labelled in
+    ``missing`` is left out: it is named already and is not drawn.
     """
-    if dict(composition.settings).get("rate_unit") != "s":
+    series = [s for s in composition.series if s.label not in missing]
+    if dict(composition.settings).get("rate_unit") != "s" or not series:
         return None
     return rate_refusal(
         composition.project_path,
         composition.plot,
-        composition.series,
+        series,
         model_name=composition.model_name,
     )
 
@@ -906,6 +908,5 @@ def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
         composition=composition,
         missing=missing,
         efficiency_refusal=_efficiency_refusal(composition),
-        # A series that cannot be found is named already, and its movies cannot be read.
-        rate_refusal=None if missing else _rate_refusal(composition),
+        rate_refusal=_rate_refusal(composition, [label for label, _reason in missing]),
     )
