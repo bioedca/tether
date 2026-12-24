@@ -5518,6 +5518,8 @@ class TetherShell:
         """
         from pyqtgraph.Qt import QtCore
 
+        if kept is None:  # a project was opened, not its panel built again (#2197)
+            self._movie_refusals_said.clear()
         self._project_movies = list(movies.movies)
         self._movie_aperture_radius = float(movies.aperture_radius)
         switcher = self._movie_switcher
@@ -5588,8 +5590,6 @@ class TetherShell:
         from tether.gui.movie_panel import MovieOverlay
         from tether.services.movies import open_project_movie
 
-        if kept is None:  # a project was opened, not its panel built again
-            self._movie_refusals_said.clear()
         failed: list[Any] = []
         for row in rows:
             movie = self._project_movies[row]

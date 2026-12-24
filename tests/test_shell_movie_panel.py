@@ -1044,6 +1044,17 @@ def test_a_movie_not_shown_says_why_and_whose_fault_it_is(
     assert [m for m in shell.messages.history if " not shown: " in m.text] == lines
     assert switcher.itemText(1) == "with_nan_011.tif (cannot be shown)"
 
+    # The project opened again says them again, also when the files are back only later.
+    assert shell.close_project()
+    away = [path.rename(path.with_suffix(".away")) for path in (damaged, with_nan)]
+    assert shell.load_project(tmp_path / "m.tether") is not None, shell.status_message
+    assert switcher.itemText(0) == "damaged_010.tif (file missing)"
+    for path in away:
+        path.rename(path.with_suffix(".tif"))
+    assert shell.refresh_movies()
+    again = [m.text for m in shell.messages.history if " not shown: " in m.text]
+    assert again == [m.text for m in lines] * 2
+
 
 @pytest.mark.parametrize(
     ("error", "reason"),
