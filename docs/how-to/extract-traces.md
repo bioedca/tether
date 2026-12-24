@@ -497,7 +497,8 @@ yellow lines near each other point the same way, the map does not fit well.
   lower threshold finds more spots. The wavelet method sets its own limit and takes no
   threshold.
 - Click **Fit again** to see the new quality record. The new map replaces the file of the
-  last one.
+  last one. A map that you accepted or gave to the extraction page is not replaced: the next
+  fit asks for another file name.
 
 A map needs at least 6 spots in each channel and 2 pairs. When a fit finds fewer, the window
 shows the spots that it did find and says what to change. No file is written.
@@ -505,12 +506,12 @@ shows the spots that it did find and says what to change. No file is written.
 **To accept the map**, open the project first. **Accept map** records your name, the date and
 the time in that project, with the map's report as the evidence. A map over the gate asks you
 first, in the dialog **Low-confidence registration**. After you accept the map, the extraction
-page shows it in **Map file**. A later fit asks for a new file name, so the accepted map stays
-as it was.
+page shows it in **Map file**.
 
 You can make a map before you have a project. **Use in extraction** gives the map to the
 extraction page and records no acceptance. Extract the first movie with it. Then open the
-mapping window again and click **Accept map**.
+mapping window again and click **Accept map**. After a later fit, click **Use in extraction**
+again to give the new map.
 
 Each fit writes a report beside the map file: `beads.json` and `beads.png` for `beads.npz`.
 [`tether map create`](../cli.md#tether-map-create) writes the same report for the same bead

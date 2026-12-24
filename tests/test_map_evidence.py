@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,6 +138,28 @@ def test_a_name_takes_the_nearest_pair_and_no_pair_out_of_its_reach() -> None:
     names = ["11.2,10", "30,32", "30,32.01"]
     assert named_pairs(names, pairs, tol=2.0) == {"11.2,10": 1, "30,32": 2}
     assert named_pairs(["1,2"], np.empty((0, 2)), tol=2.0) == {}
+
+
+def test_two_names_never_mean_one_pair() -> None:
+    """The name that is left over is reported and kept: its bead can come back (#917)."""
+    names = ["10,10", "13.5,10"]
+    merged = SimpleNamespace(donor_pairs=np.array([[11.5, 10.0]]), pair_tol=2.0)
+    now, lost = maps.current_names(merged, names)
+    assert (now, lost) == (("11.5,10", "13.5,10"), ("13.5,10",))
+    apart = SimpleNamespace(donor_pairs=np.array([[10.0, 10.0], [13.5, 10.0]]), pair_tol=2.0)
+    assert maps.current_names(apart, now) == (("10,10", "13.5,10"), ())
+    # The closest name and pair go first, whatever the order of the names.
+    pairs = np.array([[10.0, 10.0], [11.0, 10.0]])
+    for order in (["10.6,10", "11,10"], ["11,10", "10.6,10"]):
+        assert named_pairs(order, pairs, tol=2.0) == {"11,10": 1, "10.6,10": 0}
+
+
+def test_a_name_is_the_whole_position_and_not_a_rounded_one() -> None:
+    """Rounded to 0.01 px, a name 2 px away was out of the 2 px reach."""
+    assert pair_key([10.0049, -0.0]) == "10.0049,0"
+    assert pair_key(pair_key([1 / 3, 7.5])) == f"{1 / 3!r},7.5"
+    name = pair_key([10.0049, 0.0])
+    assert named_pairs([name], np.array([[12.0049, 0.0]]), tol=2.0) == {name: 0}
 
 
 def test_the_pairing_tolerance_is_how_far_a_removed_pair_is_found() -> None:

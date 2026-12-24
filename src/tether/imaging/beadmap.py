@@ -439,26 +439,27 @@ def bead_channel_layout(donor_side: str) -> ChannelLayout:
 
 
 def pair_key(position: str | Sequence[float]) -> str:
-    """Return the name of a bead pair: its donor position as ``"X,Y"``, to 0.01 px.
+    """Return the name of a bead pair: its donor position as ``"X,Y"``.
 
     ``position`` is ``[x, y]`` in pixels of the donor channel, or that text. It is how
-    ``removed_pairs`` names a pair (#917). Raises [`BeadMapError`][] for anything else.
+    ``removed_pairs`` names a pair (#917). The position is not rounded. Raises
+    [`BeadMapError`][] for anything else.
 
     Examples
     --------
-    >>> pair_key([12.0, 7.5]), pair_key("12, 7.50")
-    ('12,7.5', '12,7.5')
+    >>> pair_key([12.0, 7.5]), pair_key("12, 7.50"), pair_key([12.3456, 7.5])
+    ('12,7.5', '12,7.5', '12.3456,7.5')
     """
     parts = position.split(",") if isinstance(position, str) else position
     try:
-        x, y = (round(float(v), 2) + 0.0 for v in parts)
+        x, y = (float(v) + 0.0 for v in parts)
         if not np.isfinite([x, y]).all():
             raise ValueError
     except (TypeError, ValueError) as exc:
         raise BeadMapError(
             f"a removed pair is named by its donor position 'X,Y' in pixels, got {position!r}"
         ) from exc
-    return f"{x:.12g},{y:.12g}"
+    return f"{x!r},{y!r}".replace(".0,", ",").removesuffix(".0")
 
 
 def named_pairs(names: Iterable[str], donor_pairs: np.ndarray, *, tol: float) -> dict[str, int]:
@@ -468,7 +469,9 @@ def named_pairs(names: Iterable[str], donor_pairs: np.ndarray, *, tol: float) ->
     px away. The position itself can change a little between two fits: a spot near the edge of
     the image keeps its centroid, and each detection method has its own. ``tol`` is the pairing
     tolerance of the fit (PRD §11.2), the distance within which a fit takes two positions for
-    one bead. A name with no position in reach is left out.
+    one bead. The closest name and position go together first, and a position has one name at
+    most: two removed beads that a fit finds as one spot leave a name over. A name with no
+    position in reach is left out.
 
     Examples
     --------
@@ -478,10 +481,16 @@ def named_pairs(names: Iterable[str], donor_pairs: np.ndarray, *, tol: float) ->
     found: dict[str, int] = {}
     if not len(donor_pairs):
         return found
-    for name in names:
-        away = np.hypot(*(donor_pairs - [float(v) for v in pair_key(name).split(",")]).T)
-        if away.min() <= tol:
-            found[name] = int(away.argmin())
+    names = sorted(set(names))
+    away = np.array(
+        [np.hypot(*(donor_pairs - [float(v) for v in pair_key(n).split(",")]).T) for n in names]
+    ).reshape(-1, len(donor_pairs))
+    for cell in np.argsort(away, axis=None, kind="stable"):
+        name, row = np.unravel_index(cell, away.shape)
+        if away[name, row] > tol:
+            break
+        if names[name] not in found and row not in found.values():
+            found[names[name]] = int(row)
     return found
 
 

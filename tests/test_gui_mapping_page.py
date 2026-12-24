@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -274,6 +275,26 @@ def test_a_name_that_is_taken_is_refused_and_asked_for_again(bench) -> None:
     assert len(bench.asked) == 2 and bench.actions.last_result.path.name == "free.npz"
 
 
+def test_a_file_that_cannot_be_written_is_asked_for_again(bench) -> None:
+    page = bench.page
+    bench.load()
+    bench.fit()
+    page.use_in_extraction()  # the next fit needs a file of its own
+    page.select_pairs([page._index(0)])
+    page.remove_selected()
+    folder = bench.folder / "folder.npz"
+    folder.mkdir()
+    bench.answer = (str(folder), True)
+    bench.fit()
+    assert page.message.startswith("No map: ") and page.message.endswith(
+        "The next fit asks for the map file again."
+    )
+    bench.answer = (str(bench.folder / "second.npz"), True)
+    bench.fit()
+    assert len(bench.asked) == 3 and bench.actions.last_result.path.name == "second.npz"
+    assert len(page._removed) == 1  # the change to the pairs is still there
+
+
 def test_a_stacked_camera_frame_gives_a_map(bench) -> None:
     page = bench.page
     bench.load(stacked=True)
@@ -395,10 +416,22 @@ def test_a_removed_pair_stays_removed_under_another_detection_method(bench) -> N
     # The map on show is the one the page describes: it can be accepted or used.
     assert page.use_in_extraction() is True
 
+    bench.answer = (str(bench.folder / "second.npz"), True)  # extraction uses the first
     page.method.setCurrentText("intensity")  # this method finds no spot there
     bench.fit()
     assert at_the_edge() == [] and page._evidence.used.all()
     assert "1 removed pair is not found in this fit" in page.message
+    page.method.setCurrentText("bandpass")
+    assert page.message == mp.STALE_TEXT
+    page.method.setCurrentText("intensity")  # the same map again, and the pair is still lost
+    assert page.message == (
+        "These are the settings of the map on show. 1 removed pair is not found in this fit. "
+        "Check the pairs again before you accept the map."
+    )
+    page.select_pairs([0])
+    page.remove_selected()
+    page.put_back_selected()
+    assert page.message.startswith("These are the pairs of the map on show. 1 removed pair is")
 
     page.method.setCurrentText("wavelet")  # and here it is again, still removed
     bench.fit()
@@ -539,6 +572,47 @@ def test_a_fit_after_an_acceptance_asks_for_another_file(bench) -> None:
     assert (bench.folder / "map.npz").read_bytes() == accepted
 
 
+@pytest.mark.parametrize("name", ["map.npz", "map.NPZ"])  # both would write map.json
+def test_an_accepted_map_is_not_replaced_by_a_later_fit(bench, name) -> None:
+    page = bench.page
+    bench.load()
+    bench.fit()
+    bench.open_project()
+    assert page.accept() is True
+    files = [bench.folder / f"map{suffix}" for suffix in (".npz", ".json", ".png")]
+    accepted = [file.read_bytes() for file in files]
+    page.select_pairs([page._index(0)])
+    page.remove_selected()
+    bench.answer = (str(bench.folder / name), True)  # the person said "replace" in the dialog
+    assert page.fit() is False
+    assert page.message == (
+        f"Nothing was fitted: {name} belongs to a map that you accepted or gave to the "
+        "extraction page. Click Fit again and choose another file name."
+    )
+    assert [file.read_bytes() for file in files] == accepted
+    bench.answer = (str(bench.folder / "second.npz"), True)
+    bench.fit()  # it asks again
+    assert len(bench.asked) == 3 and bench.actions.last_result.path.name == "second.npz"
+
+
+def test_a_fit_does_not_replace_the_map_that_extraction_uses(bench) -> None:
+    page = bench.page
+    bench.load()
+    bench.fit()
+    assert page.use_in_extraction() is True
+    used = (bench.folder / "map.npz").read_bytes()
+    page.select_pairs([page._index(0)])
+    page.remove_selected()
+    assert page.fit() is False and "gave to the extraction page" in page.message
+    bench.answer = (str(bench.folder / "second.npz"), True)
+    bench.fit()
+    assert (bench.folder / "map.npz").read_bytes() == used
+    assert bench.used == [("map-file", bench.folder / "map.npz")]  # until the person says so
+    # The new file is the page's own: a fit again replaces it without a question.
+    bench.fit()
+    assert len(bench.asked) == 3
+
+
 def test_a_map_over_its_gate_asks_before_it_is_accepted(bench, monkeypatch) -> None:
     from pyqtgraph.Qt import QtWidgets
 
@@ -567,6 +641,69 @@ def test_a_map_over_its_gate_asks_before_it_is_accepted(bench, monkeypatch) -> N
     page.gate_dialog.buttons[OverGateChoice.ACCEPT].click()
     assert page.message.startswith("Accepted by Ana")
     assert len(read_approvals(project)) == 1
+
+
+def test_an_answer_is_not_recorded_in_a_project_opened_after_the_question(bench) -> None:
+    page = bench.page
+    bench.load(off=True)
+    bench.fit()
+    asked = bench.open_project()
+    page.accept()
+    opened = bench.open_project("other.tether")  # a finished extraction opens its project
+    page.gate_dialog.buttons[OverGateChoice.ACCEPT].click()
+    assert read_approvals(asked) == read_approvals(opened) == [] and bench.used == []
+    assert page.message == (
+        "Not accepted: the question was about exp.tether, and other.tether is open now. Click "
+        "Accept map again to accept the map in other.tether."
+    )
+    page.accept()
+    bench.project = None
+    page.gate_dialog.buttons[OverGateChoice.ACCEPT].click()
+    assert page.message == mp.NO_PROJECT_TEXT and read_approvals(opened) == []
+
+
+def test_accept_waits_for_a_write_that_replaces_the_project(
+    qapp, qtbot, tmp_path, monkeypatch
+) -> None:
+    """A correction pass publishes a copy of the file: a record made meanwhile would be lost."""
+    from test_shell_corrections import _store
+    from tether.gui.shell import TetherShell
+    from tether.project import correct
+
+    real = correct.compute_corrected_fret
+    started, go = threading.Event(), threading.Event()
+
+    def held_open(*args, **kwargs):
+        started.set()
+        assert go.wait(30)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(correct, "compute_corrected_fret", held_open)
+    shell = TetherShell(preferences_file=tmp_path / "user" / "preferences.json")
+    qtbot.addWidget(shell.window)
+    try:
+        project = _store(tmp_path)
+        assert shell.load_project(project.path) is not None
+        actions = shell._channel_map
+        actions._ask_map_file = lambda _source: (str(tmp_path / "map.npz"), True)
+        page = actions.open_mapping()
+        assert page.set_bead_file(_write_beads(tmp_path / "beads.tif"))
+        qtbot.waitUntil(lambda: not page.busy, timeout=60_000)
+        assert page.fit()
+        qtbot.waitUntil(lambda: not page.busy and not actions.busy, timeout=60_000)
+        assert shell.run_correction_pass()
+        try:
+            assert started.wait(10)
+            assert page.accept() is False and page.message.startswith("Not accepted.")
+            assert "a background task is running" in shell.messages.latest.text
+        finally:
+            go.set()
+        qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=30_000)
+        assert read_approvals(project.path) == []
+        assert page.accept() is True
+        assert [row.step for row in read_approvals(project.path)] == ["map.accept"]
+    finally:
+        shell.close()
 
 
 def test_a_refused_write_and_a_replaced_map_are_not_accepted(bench) -> None:

@@ -364,7 +364,8 @@ def current_names(
 
     A name from an earlier fit can be a little off the position of the same bead in this one
     ([`named_pairs`][tether.imaging.beadmap.named_pairs]). A name that finds its pair becomes
-    the name of that pair; any other stays as it is, and is in the second tuple too.
+    the name of that pair; any other stays as it is, and is in the second tuple too. Of two
+    names for one pair, the closest one finds it.
     """
     from tether.imaging.beadmap import named_pairs  # noqa: PLC0415
 

@@ -189,7 +189,9 @@ class MappingPage:
         self._evidence: BeadEvidence | None = None
         self._names: list[str] = []  # the name of each pair of the evidence, by its row in it
         self._removed: set[str] = set()  # the names the next fit leaves out
+        self._lost = 0  # how many removed pairs have no spot in the fit on show
         self._accepted_in: set[Path] = set()  # the projects that accepted the map on show
+        self._kept: list[Path] = []  # the map files that no fit of this page may replace
         self._gate_dialog: OverGateDialog | None = None
         self._build()
 
@@ -512,14 +514,17 @@ class MappingPage:
 
     def _settings_changed(self, *_args: object) -> None:
         if self._result is not None and self._running is None:
-            stale = self._stale()
-            self._say(STALE_TEXT if stale else "These are the settings of the map on show.")
+            if self._stale():
+                self._say(STALE_TEXT)
+            else:
+                self._say_of_map("These are the settings of the map on show.")
 
     def _forget_pairs(self) -> None:
         self._result = self._fitted = self._evidence = None
         self._names = []
         self._removed = set()
         self._accepted_in = set()
+        self._lost = 0
         self._quality.setText("")
         self._fill_table()
         self._draw()
@@ -568,8 +573,8 @@ class MappingPage:
         """**Fit**: find the spots and the pairs and fit the map; return whether it started.
 
         The first fit of a bead file asks for the map file. A fit again replaces that file and
-        its report, until the map is accepted: an accepted map is the evidence of a record, so
-        the next fit asks for another file.
+        its report, until the map is accepted or given to the extraction page. That map stays as
+        it is: the next fit asks for a file, and refuses the one of such a map.
         """
         if self._refuse_while_running():
             return False
@@ -582,6 +587,13 @@ class MappingPage:
             if chosen is None:
                 self._say("Nothing was fitted: the map needs a file name.")
                 return False
+            if self._is_kept(Path(chosen[0])):
+                self._say(
+                    f"Nothing was fitted: {Path(chosen[0]).name} belongs to a map that you "
+                    "accepted or gave to the extraction page. Click Fit again and choose another "
+                    "file name."
+                )
+                return False
             self._mapfile = _Mapfile(*chosen)
         request = self.request()
         if isinstance(request, str) or not self._fit(request):
@@ -591,6 +603,22 @@ class MappingPage:
         self._say("Finding the spots and fitting the map…")
         self._busy.start("Fitting the channel map")
         return True
+
+    def _keep(self, path: Path) -> None:
+        """Let no later fit replace the map file ``path``: the next one asks for a file."""
+        self._mapfile = None
+        if not self._is_kept(path):
+            self._kept.append(path)
+
+    def _is_kept(self, path: Path) -> bool:
+        """Whether a map saved at ``path`` would replace a kept map or its report."""
+        report, _png = map_service.report_paths(path)
+        for kept in self._kept:
+            other, _png = map_service.report_paths(kept)
+            # Two spellings can be one file, on a disk that ignores case or through a link.
+            if report == other or (report.exists() and other.exists() and report.samefile(other)):
+                return True
+        return False
 
     def fit_finished(self, outcome: TaskOutcome) -> None:
         """Show the outcome of the fit that the page started; ignore any other command's."""
@@ -617,24 +645,24 @@ class MappingPage:
             result: MapCreateResult = outcome.value
             self._mapfile.replace = True  # the file there is this page's own now
             self._result, self._fitted, self._accepted_in = result, request, set()
+            self._lost = len(lost)
             self._quality.setText(quality_text(result, request.rms_gate))
             if self._stale():  # the settings changed while the fit ran
                 self._say(STALE_TEXT)
             else:
-                self._say(
+                self._say_of_map(
                     "The map is over its gate. Remove the pairs with the largest residuals and "
                     "fit again, or accept the map with a flag."
                     if result.low_confidence
                     else "Check the pairs. Then accept the map, or change it and fit again."
                 )
-                if lost:
-                    self._say(f"{self.message} {_lost_text(len(lost))}")
         else:
             text = failure_text(outcome.error)
             if self._result is not None:
                 text += f" {self._result.path.name} still holds the last map."
-            if evidence is None and not self._mapfile.replace:
-                self._mapfile = None  # the name may be the reason: the next fit asks again
+            if evidence is None:
+                self._mapfile = None  # the file or its folder may be the reason
+                text += " The next fit asks for the map file again."
             self._result = self._fitted = None
             self._quality.setText("")
             self._say(text)
@@ -658,6 +686,10 @@ class MappingPage:
 
     def _say(self, text: str) -> None:
         self._message.setText(text)
+
+    def _say_of_map(self, text: str) -> None:
+        """Say ``text`` about the map on show, and which removed pairs its fit did not find."""
+        self._say(f"{text} {_lost_text(self._lost)}" if self._lost else text)
 
     # --- the pairs ----------------------------------------------------------------
 
@@ -740,7 +772,7 @@ class MappingPage:
             self._table.item(row, len(_COLUMNS) - 1).setText(self._state_text(self._index(row)))
         self._draw()
         if self._result is not None and not self._stale():
-            self._say("These are the pairs of the map on show.")
+            self._say_of_map("These are the pairs of the map on show.")
         else:
             count = len(self._removed)
             pairs = (
@@ -857,18 +889,27 @@ class MappingPage:
         self._gate_dialog = OverGateDialog(
             refused,
             str(result.path),
-            on_choice=self._answer_gate,
+            on_choice=lambda choice, tmap: self._answer_gate(choice, tmap, project),
             words=map_words(result.path.name),
             parent=self._dialog,
         )
         self._gate_dialog.open()
         return False
 
-    def _answer_gate(self, choice: OverGateChoice, tmap: str | None) -> None:
-        """Carry out the answer on a map over its gate."""
+    def _answer_gate(self, choice: OverGateChoice, tmap: str | None, asked: Path) -> None:
+        """Carry out the answer on a map over its gate, asked with the project ``asked`` open."""
         self._gate_dialog = None
         if choice is OverGateChoice.ACCEPT and self._result is not None:
-            self._record(self._result)
+            project = self._project_path()  # an extraction that ends opens its own project
+            if project is None:
+                self._say(NO_PROJECT_TEXT)
+            elif project != asked:
+                self._say(
+                    f"Not accepted: the question was about {asked.name}, and {project.name} is "
+                    f"open now. Click Accept map again to accept the map in {project.name}."
+                )
+            else:
+                self._record(self._result)
         elif choice is OverGateChoice.IMPORT_TMAP and tmap and self._use_map is not None:
             self._use_map("tmap", Path(tmap))
             self._say(f"Not accepted. The extraction page uses {Path(tmap).name} instead.")
@@ -892,7 +933,7 @@ class MappingPage:
 
     def _recorded(self, approval: Any) -> None:
         assert self._result is not None
-        self._mapfile = None  # the accepted file is evidence now: the next fit names another
+        self._keep(self._result.path)  # the evidence of the record
         project = self._project_path()
         if project is not None:
             self._accepted_in.add(project)
@@ -911,6 +952,7 @@ class MappingPage:
         if result is None or self._use_map is None:
             return False
         self._use_map("map-file", result.path)
+        self._keep(result.path)
         self._say(f"The extraction page uses {result.path.name}.")
         return True
 
