@@ -1473,6 +1473,8 @@ def _label_seconds(figure: Figure) -> None:
         label = _SECONDS_LABELS.get(ax.get_xlabel())
         if label is not None:
             ax.set_xlabel(label)
+        for text in ax.texts:  # the rates that `draw_intervals` writes under the title
+            text.set_text(re.sub(r"/frame$", "/s", text.get_text(), flags=re.MULTILINE))
 
 
 def _frame_warnings(frame_times: Sequence[SeriesFrameTime]) -> tuple[str, ...]:

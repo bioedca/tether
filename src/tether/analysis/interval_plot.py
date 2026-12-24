@@ -11,6 +11,7 @@ why there is none.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from tether.analysis.dwell import DwellTimeAnalysis
-from tether.analysis.histogram import Histogram1D
+from tether.analysis.histogram import Histogram1D, HistogramBootstrapCI
 from tether.analysis.plot_export import (
     _PLOTTED_ATTR,
     _SERIES_ATTR,
@@ -66,7 +67,9 @@ def draw_intervals(
     Raises
     ------
     ValueError
-        The figure has no series record, or ``intervals`` is not one entry for each series.
+        The figure has no series record, or ``intervals`` is not one entry for each series. Or
+        a series has the bootstrap band of its molecules, which is another interval: draw the
+        ``histogram`` of that result instead.
     """
     plotted = getattr(figure, _PLOTTED_ATTR, None)
     records = getattr(figure, _SERIES_ATTR, None)
@@ -75,6 +78,11 @@ def draw_intervals(
     series = list(plotted.data)
     if len(intervals) != len(series):
         raise ValueError(f"{len(intervals)} entries of intervals for {len(series)} series")
+    if any(isinstance(result, HistogramBootstrapCI) for _, result in series):
+        raise ValueError(
+            "the figure already has a bootstrap band of molecules: draw its `histogram`, "
+            "without the band, to add intervals over replicates"
+        )
     if colors is None:
         colors = [series_style(k).color for k in range(len(series))]
     ax = figure.axes[0]
@@ -83,7 +91,9 @@ def draw_intervals(
         lines = _draw_series(ax, result, given, colors[k], k, len(series))
         notes += [f"{_drawn(str(label))}: {line}" for line in lines] if len(series) > 1 else lines
     _note_under_title(ax, notes)
-    companions = {**plotted.companions, "intervals": tuple(tuple(given) for given in intervals)}
+    # Copies, as the figure's own data are: a later change by the caller changes no table.
+    kept = tuple(tuple(copy.deepcopy(given)) for given in intervals)
+    companions = {**plotted.companions, "intervals": kept}
     setattr(figure, _PLOTTED_ATTR, replace(plotted, companions=companions))
     stamped = [
         {**record, "intervals": [_finite(i.record()) for i in given]}

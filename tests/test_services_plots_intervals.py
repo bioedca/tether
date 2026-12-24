@@ -160,6 +160,20 @@ def test_a_survival_band_that_reaches_zero_keeps_the_axis(store) -> None:
     assert banded.figure.axes[0].get_ylim() == pytest.approx(plain.figure.axes[0].get_ylim())
 
 
+def test_a_rate_at_a_verified_second_per_frame_is_per_second(store) -> None:
+    path, days = store
+    outcome = compose_plot(
+        path,
+        "population_dwell_times",
+        _all(),
+        model_name=MODEL,
+        intervals=True,
+        frame_times=dict.fromkeys(days.biological, 1.0),
+    )
+    (rate,) = [w for w in _words(outcome.figure).splitlines() if w.startswith("k = ") and "[" in w]
+    assert rate.endswith("]/s")
+
+
 def test_a_plot_without_intervals_says_so(store) -> None:
     path, _days = store
     spec = next(spec for spec in PLOTS if spec.id not in INTERVAL_PLOTS)
@@ -213,6 +227,41 @@ def test_an_export_records_the_intervals_and_writes_their_numbers(store, halves,
         if (r["series"], r["statistic"], r["replicate"]) == ("last", "survival", "m4")
     ]
     assert single == interval.replicate_values[1].tolist()
+
+
+def test_the_tables_hold_the_intervals_as_they_were_drawn(store) -> None:
+    from tether.analysis.plot_data import data_tables
+    from tether.analysis.plot_export import _PLOTTED_ATTR
+
+    outcome = compose_plot(store[0], HISTOGRAM, _all(), intervals=True)
+
+    def lows() -> list[object]:
+        tables = {t.name: t for t in data_tables(getattr(outcome.figure, _PLOTTED_ATTR))}
+        table = tables["intervals"]
+        return [row[table.columns.index("ci_low")] for row in table.rows]
+
+    drawn = lows()
+    outcome.intervals[0][0].low[:] = -1.0
+    assert lows() == drawn
+
+
+def test_replicate_intervals_do_not_join_a_band_of_molecules(store) -> None:
+    """Else one figure would hold two intervals, one of them over molecules (ADR-0180)."""
+    from tether.analysis import (
+        population_apparent_e_histogram_ci,
+        population_intervals,
+        render_histogram1d,
+    )
+    from tether.analysis.interval_plot import draw_intervals
+
+    banded = population_apparent_e_histogram_ci(store[0], n_resamples=20)
+    intervals = [population_intervals(store[0], banded, assignment=store[1])]
+    figure = render_histogram1d([("sample", banded)])
+    with pytest.raises(ValueError, match=r"draw its `histogram`"):
+        draw_intervals(figure, intervals)
+    figure = render_histogram1d([("sample", banded.histogram)])
+    draw_intervals(figure, intervals)
+    assert NESTED in _words(figure)
 
 
 def test_intervals_need_a_figure_of_series(store) -> None:
