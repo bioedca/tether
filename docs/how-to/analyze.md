@@ -94,7 +94,7 @@ Population:
 
 - **FRET-efficiency histogram**: How often each FRET efficiency occurs, over all frames.
 - **FRET-efficiency histogram with bootstrap band**: The histogram with a confidence band, from
-  resampling the molecules.
+  resampling the molecules. The band shows technical variation only.
 - **Per-condition FRET-efficiency histograms**: One histogram for each condition, on the same
   axes.
 - **FRET-efficiency histogram with model Gaussians**: The histogram with the curve of each
@@ -408,6 +408,9 @@ the molecules. The resampling is seeded, so the band is the same every time the 
 [`ci_level`](../reference/parameters.md#param-bootstrap-ci-level),
 [`seed`](../reference/parameters.md#param-bootstrap-seed)).
 
+The band shows technical variation only. For an interval over replicates, see
+[Add error bars over replicates](#5-add-error-bars-over-replicates).
+
 [Plot export](../reference/exports.md#4-plot-export-pdf-svg-png) describes the files.
 To also save the numbers each figure shows, add `data_csv=True` to an `export_figure` call.
 `histogram.csv` then holds the bins, the counts and the confidence band. A dwell plot adds
@@ -483,6 +486,72 @@ The error is the precision of the least-squares fit to the bins. It does not inc
 differences between molecules, because the frames of one molecule are not independent of each
 other. [ADR-0120](../adr/0120-a-sum-of-gaussians-fit-of-a-fret-histogram-and-its-two-area-definitions.md)
 has the method and how it reproduces the published numbers.
+
+## 5. Add error bars over replicates
+
+Molecules of one movie are not independent samples. An error bar for a publication usually counts
+the biological replicates. A movie is a technical replicate. A biological replicate is a group of
+movies that you name, for example the movies of one preparation.
+
+The application window has no control for these error bars yet, so this step is a script.
+
+Add these lines to the end of `plots.py`, and run it. It prints the `movie_id` of each movie:
+
+```python
+from tether.services.movies import read_movie_names
+
+for movie_id, name in read_movie_names(project).items():
+    print(movie_id, name)
+```
+
+Then give each movie the name of its biological replicate, by `movie_id`. This example adds the
+error bars to the dwell-time plot of state 0:
+
+```python
+from tether.analysis.interval_plot import draw_intervals
+from tether.analysis.replicates import population_intervals
+
+replicates = {
+    "movie-id-1": "preparation 1",
+    "movie-id-2": "preparation 1",
+    "movie-id-3": "preparation 2",
+    "movie-id-4": "preparation 3",
+}
+intervals = population_intervals(
+    project, dwells[0], model_name=model_name, assignment=replicates
+)
+figure = render_dwell_survival([("All molecules", dwells[0])])
+draw_intervals(figure, [intervals])
+export_figure(
+    figure,
+    "dwell-error-bars",
+    tether_export="plot:b2",
+    source=project,
+    parameters={"model_name": model_name, "state": 0, **dwell_settings},
+    data_csv=True,
+)
+```
+
+The figure has a band around the plotted values, which is a 95% confidence interval. One thin line
+for each replicate shows how the replicates differ. A line under the title says what the interval
+is:
+
+- `95% CI, 3 biological replicates (nested)`: The interval counts the biological replicates.
+- `95% CI, 6 movies (technical variation only)`: No movie has a biological replicate, so the
+  interval counts the movies. It does not show how a new preparation would differ.
+- `No error bars: 2 biological replicates, and 3 are needed`: There are too few replicates for an
+  interval.
+- `No error bars: 1 movie with no biological replicate`: Give that movie a replicate too, or leave
+  its molecules out.
+
+You can also give `population_intervals` a FRET-efficiency histogram, a state-number distribution or
+a transition-probability histogram. From the model Gaussians it gives the share of the frames and
+the mean E of each state. Pass the same `molecule_keys` that made the result.
+
+Each interval resamples whole replicates, not molecules. It is less reliable for a value near zero,
+such as the edge of a histogram.
+[ADR-0180](../adr/0180-an-interval-resamples-whole-replicates-and-uses-student-s-t.md) has the
+method, its literature and its measured coverage.
 
 ## Next
 

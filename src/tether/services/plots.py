@@ -92,6 +92,7 @@ if TYPE_CHECKING:
 
     from matplotlib.figure import Figure
 
+    from tether.analysis.replicates import ReplicateAssignment, ReplicateInterval
     from tether.analysis.saved_selection import SavedSelection
     from tether.analysis.selection import MoleculeSelection
 
@@ -103,6 +104,7 @@ __all__ = [
     "EFFICIENCY_PLOTS",
     "FULL_LENGTH",
     "HEATMAP_COVERAGE",
+    "INTERVAL_PLOTS",
     "PLOTS",
     "PRESET_TITLES",
     "SETTING_LIMITS",
@@ -315,7 +317,8 @@ class PlotOutcome:
     frames for want of a verified frame time. ``frame_times`` holds one [`SeriesFrameTime`][]
     per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
     otherwise. ``settings`` holds the display settings the figure was drawn with, the
-    defaults included ([`setting_defaults`][], #1975).
+    defaults included ([`setting_defaults`][], #1975). ``intervals`` holds the replicate
+    intervals of each series, in the same order, when they were asked for (ADR-0180).
     """
 
     plot_id: str
@@ -327,6 +330,7 @@ class PlotOutcome:
     frame_times: tuple[SeriesFrameTime, ...] = ()
     include_rejected: bool = False
     settings: Mapping[str, Any] = field(default_factory=dict)
+    intervals: tuple[tuple[ReplicateInterval, ...], ...] = ()
 
     @property
     def drawn(self) -> bool:
@@ -740,6 +744,7 @@ _DENSITY_PLOTS = frozenset(_BIN_KEYWORDS) - {
 _HEATMAP = "population_time_signal_histogram2d"
 _TDP = "population_transition_density"
 _OVERLAY = "population_model_gaussian_overlay"
+_MOLECULE_BAND = "population_apparent_e_histogram_ci"
 
 # The color that the figure of one series draws it in, for each plot that draws a series in
 # one color. Several series take the colors of ``plot_export.series_style``.
@@ -760,6 +765,50 @@ COLOR_PLOTS: frozenset[str] = frozenset(_ONE_SERIES_COLORS)
 
 # What the figure of one series calls it in its legend; the series' label takes its place.
 _ONE_SERIES_NAMES = frozenset({"histogram", "survival", "RMSE"})
+
+
+#: The plots that take the intervals of ADR-0180: technical replicates, or nested ones.
+INTERVAL_PLOTS: frozenset[str] = frozenset(
+    {
+        "population_apparent_e_histogram",
+        _MOLECULE_BAND,
+        _OVERLAY,
+        "population_dwell_times",
+        "population_transition_prob_histogram",
+        "population_state_number",
+    }
+)
+
+
+def _replicate_intervals(
+    project: str | PathLike[str],
+    entry: PlotSeries,
+    result: Any,
+    replicates: ReplicateAssignment | None,
+    model_name: str | None,
+    *,
+    include_rejected: bool,
+) -> tuple[ReplicateInterval, ...]:
+    """Return the intervals of one series, from the molecules that ``result`` was made of."""
+    from tether.analysis.replicates import population_intervals  # noqa: PLC0415
+
+    made_with = {"assignment": replicates, "include_rejected": include_rejected}
+    of_model = {
+        **made_with,
+        "model_name": model_name,
+        "molecule_keys": entry.selection,
+        "include_stale": entry.include_stale,
+    }
+    if not isinstance(result, tuple):
+        return population_intervals(project, result, **of_model)
+    histogram, overlay = result
+    keys = entry.selection
+    if not entry.include_stale:
+        keys = _without_stale(project, str(model_name), keys)
+    return (
+        *population_intervals(project, histogram, molecule_keys=keys, **made_with),
+        *population_intervals(project, overlay, **of_model),
+    )
 
 
 def _function_default(plot_id: str, keyword: str) -> Any:
@@ -1474,6 +1523,8 @@ def compose_plot(
     efficiency: str = "apparent",
     include_rejected: bool = False,
     settings: Mapping[str, Any] | None = None,
+    intervals: bool = False,
+    replicates: ReplicateAssignment | None = None,
 ) -> PlotOutcome:
     """Draw the plot ``plot_id`` over ``series``, or say what it needs first.
 
@@ -1482,6 +1533,14 @@ def compose_plot(
     all, and the figure records them for an export under ``display``. The colors and the
     labels of the series, the limits of the axes and the smoothing change the figure only,
     never ``results``.
+
+    ``intervals`` draws the interval of each plotted value over whole replicates, and the
+    value of each replicate, on a plot of [`INTERVAL_PLOTS`][] (ADR-0180). ``replicates``
+    names the replicates of the movies. With a biological replicate assigned, the interval is
+    nested. Without one, each movie is a technical replicate, and the figure says so. The
+    bootstrap band of ``population_apparent_e_histogram_ci`` resamples molecules, so it is not
+    drawn on data with biological replicates: that plot then has the nested interval, also
+    with ``intervals`` off.
 
     ``include_rejected`` draws the molecules that curation rejected too: the Curate
     section's "Exclude rejected" toggle turned off (#643). It is passed to each population
@@ -1604,6 +1663,36 @@ def compose_plot(
                 missing=f"{spec.title} cannot be drawn for {entry.label!r}: {reason}",
                 staleness=staleness,
             )
+    banded = spec.id == _MOLECULE_BAND
+    found: list[tuple[ReplicateInterval, ...]] = []
+    if spec.id in INTERVAL_PLOTS and (
+        intervals or (banded and replicates is not None and replicates.biological)
+    ):
+        try:
+            found = [
+                _replicate_intervals(
+                    project,
+                    entry,
+                    result,
+                    replicates,
+                    model_name,
+                    include_rejected=include_rejected,
+                )
+                for entry, (_, result) in zip(series, results, strict=True)
+            ]
+        except (ValueError, KeyError) as exc:
+            reason = exc.args[0] if exc.args else type(exc).__name__
+            return PlotOutcome(
+                plot_id,
+                missing=f"The error bars of {spec.title} cannot be drawn: {reason}",
+                staleness=staleness,
+            )
+        if not intervals and all(i.level == "technical" for given in found for i in given):
+            found = []  # no movie of these series has a biological replicate: keep the band
+        elif banded:
+            results = [(label, result.histogram) for label, result in results]
+    elif intervals:
+        warnings = (*warnings, f"{spec.title} has no error bars.")
     try:
         figure = spec.render(results, **({"dt": dt} if spec.time_keyword else {}))
         if drawn_with.get("smooth"):
@@ -1611,6 +1700,17 @@ def compose_plot(
         if lengths:
             _say_cut(figure, lengths, given["time_bins"], dt)
         _name_and_color(figure, plot_id, series, results)
+        if found:
+            from tether.analysis.interval_plot import draw_intervals  # noqa: PLC0415
+
+            draw_intervals(
+                figure,
+                found,
+                colors=[
+                    entry.color or series_color(plot_id, k, len(series))
+                    for k, entry in enumerate(series)
+                ],
+            )
         _set_limits(figure, drawn_with)
     except (ValueError, KeyError) as exc:
         reason = exc.args[0] if exc.args else type(exc).__name__
@@ -1632,4 +1732,5 @@ def compose_plot(
         frame_times=resolved,
         include_rejected=include_rejected,
         settings=drawn_with,
+        intervals=tuple(found),
     )

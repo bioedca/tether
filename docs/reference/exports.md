@@ -868,6 +868,12 @@ A model drawn with a series keeps its own parameters in the record. Examples are
 variances and weights, or the fitted rates. Its sampled curve is data and is left out. A series drawn
 without its model overlay or cloud records `null` for it.
 
+A figure with error bars over replicates holds one record for each interval under `intervals` of the
+series. The record has the `statistic`, the `level` (`technical` or `nested`), the `method`, the
+`ci_level`, `n_resamples`, the `seed` and `min_replicates`. It has the counts `n_replicates`,
+`n_movies` and `n_molecules`, and the names of the `replicates`. `drawn` is `false` when there is no
+interval, and `reason` then says why. ADR-0180 has the method.
+
 A parameter that is NaN or infinite is recorded
 as `null`, so the file stays strict JSON. An example is the `alpha` of an empty alpha shape. So is
 one in a key that you add.
@@ -976,6 +982,9 @@ The tables of each plot, and what one row of each holds:
 | | `centroids` | With centroids | Centroid |
 | `render_population_anticorrelation` | `data` | Always | Event. A molecule with no event has no rows. |
 
+A figure with error bars over replicates has two more tables, whatever its renderer. `intervals` has
+one row for each plotted value. `replicates` has one row for each value and replicate.
+
 The columns of each table. *E* is the apparent FRET efficiency. "Seconds or frames" follows the
 frame time of the result, as the `units` line says.
 
@@ -1048,9 +1057,17 @@ frame time of the result, as the `units` line says.
 | | | `start`, `stop` | frames | The first frame of the event and the frame after its last, in the analysis window. |
 | | | `peak_frame` | frames | The frame of the peak. |
 | | | `peak_magnitude` | dimensionless | The peak \|lag-0\| Pearson correlation. |
+| Any, with error bars | `intervals` | `statistic` | — | What the interval is of, for example `survival` or `rate`. |
+| | | `level` | — | `technical` or `nested`. |
+| | | `x_is`, `x` | as `x_is` says | What `x` is, and the position of the value: a bin center, a dwell time, a number of states, or the number of a state or rate from 0. |
+| | | `value` | the unit of the statistic | The plotted value. |
+| | | `ci_low`, `ci_high` | the unit of the statistic | The interval. Both are blank when there is none. |
+| | `replicates` | `statistic`, `level`, `x_is`, `x` | as in `intervals` | The same as in `intervals`. |
+| | | `replicate` | — | The name of the biological replicate, or the `movie_id` of the movie. |
+| | | `value` | the unit of the statistic | The value from this replicate alone. |
 
-Three later additions are not in these files yet: the result snapshot, the figure footer and the
-interval method. Each adds its part when it lands.
+Two later additions are not in these files yet: the result snapshot and the figure footer. Each adds
+its part when it lands.
 
 <a id="provenance-sidecar"></a>
 

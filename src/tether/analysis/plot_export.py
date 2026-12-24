@@ -1232,7 +1232,7 @@ def render_histogram1d(
                 color=style.color,
                 alpha=0.2,
                 linewidth=0,
-                label=f"{_drawn(label)}: {h.ci_level:.0%} CI",
+                label=f"{_drawn(label)}: {h.ci_level:.0%} CI{_MOLECULE_CI}",
             )
             handles.append(band)
         if model is not None:
@@ -1278,6 +1278,10 @@ def _refuse_corrected_overlay(
             )
 
 
+#: What the legend says of the bootstrap band: it knows nothing of replicates (ADR-0180).
+_MOLECULE_CI = " of molecules (technical variation only)"
+
+
 def _overlay_records(overlays: Sequence[ModelGaussianOverlay | None]) -> list[dict[str, object]]:
     """The model overlay of each series, as its provenance record (``None`` when none).
 
@@ -1317,7 +1321,7 @@ def _one_histogram1d(
             color="#4c72b0",
             alpha=0.25,
             linewidth=0,
-            label=f"{ci.ci_level:.0%} CI",
+            label=f"{ci.ci_level:.0%} CI{_MOLECULE_CI}",
         )
     if overlay is not None:
         x = np.asarray(overlay.x, dtype="float64")
