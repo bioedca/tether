@@ -1298,6 +1298,10 @@ class TetherShell:
         # A label edit can end a finish in force; an idle Idealize project dialog follows.
         self._readiness_refresh_timer.timeout.connect(self._refresh_idealize_rule)
         self._states_refresh_due = False
+        # Why the shown molecule has no idealized path, or None; and what the status bar says
+        # of it beside another message, None while the project stores no model (#2132).
+        self._no_path_reason: str | None = None
+        self._no_path_note: str | None = None
         # The state counts of each model a fit wrote this session (#1972): the project they
         # belong to, and per model name, oldest first, each fitted molecule key's count.
         self._fitted_state_counts: tuple[Any, dict[str, dict[str, int]]] = (None, {})
@@ -2393,10 +2397,12 @@ class TetherShell:
             dock_widget.hide()
             dock_widget.toggleViewAction().setVisible(False)
         if self._fitted_sections is not None and not restored:
-            # A dock new to the default layout widens its area as a first start does.
+            # A dock new to the default layout widens its area as a first start does. An open
+            # project builds several and then fills them, so they are fitted once, after it
+            # (#1954). A window that is not shown has no sizes to fit; `show` fits it.
             self._fitted_sections.pop(section_id, None)
-            if section_id == self._section:
-                self._fit_section_docks(section_id)
+            if self._window.isVisible():
+                QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
         return dock_widget
 
     def _detach_section_dock(self, dock_widget: Any) -> None:
@@ -4852,6 +4858,8 @@ class TetherShell:
                 ]
             )
             self._after_states_changed()
+        # A return leg can bring a model, so the shown molecule's path is read again (#2132).
+        self._show_stored_path(self._molecule_list.currentRow())
 
     def _after_states_changed(self) -> None:
         """Count again, move the selection off a row that the filter now hides, show its reason."""
@@ -5353,13 +5361,17 @@ class TetherShell:
             self._current_index = row
             trace = self._traces[row]
             self._trace_dock.set_trace(trace)
+            no_path = self._show_stored_path(row)
             self._show_reject_reason()
             self._show_tags()
             # Navigation (via the ←/→/↑/↓ keys or a click) shows which molecule is
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
             # In a column sort the place is the row's place in the table, and the order is
             # named (#1928).
-            self._status(self._molecule_view.position_text(row, self._row_name(row, trace)))
+            place = self._molecule_view.position_text(row, self._row_name(row, trace))
+            # A molecule no stored fit holds shows no idealized path: say why (#2132).
+            shown = self._trace_dock.idealization_shown
+            self._status(f"{place}; {no_path}" if no_path and shown else place)
             # Refresh the overlap view last, so a seam failure surfaces (overwriting
             # the navigation status) rather than being clobbered by it; a successful
             # refresh sets no status, leaving the molecule message in place.
@@ -6664,8 +6676,9 @@ class TetherShell:
         dock area takes its widest dock's need, and the window widens, as far as its screen
         allows, until the section's page keeps its own minimum beside them. The docks
         stacked in one area share its height as their controls ask. A dock the user floated
-        keeps its size. A section whose docks wait for a project is fitted once they show
-        (#1931).
+        keeps its size. In Curate the page holds the traces, so it also keeps at least half
+        of the window (#1954). A section whose docks wait for a project is fitted once they
+        show (#1931).
         """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -6684,35 +6697,92 @@ class TetherShell:
         separator = self._window.style().pixelMetric(
             QtWidgets.QStyle.PixelMetric.PM_DockWidgetSeparatorExtent, None, self._window
         )
-        needed = (
-            sum(widths.values())
-            + separator * len(widths)
-            + self._section_stack.minimumSizeHint().width()
-        )
+        beside = sum(widths.values()) + separator * len(widths)
+        page = self._section_stack.minimumSizeHint().width()
+        if section_id == CURATE_SECTION:
+            page = max(page, beside)
+        needed = beside + page
         room = self._available_size().width() - (
             self._window.frameGeometry().width() - self._window.width()
         )
         wanted = min(needed, room)
         if wanted > self._window.width():
             self._window.resize(wanted, self._window.height())
+        if section_id == CURATE_SECTION:
+            # The page takes the odd pixel, so it never has less than half.
+            room = self._window.width() // 2 - separator * len(widths)
+            widths = self._narrowed(widths, stacks, room)
         self._set_side_widths(section_id, widths)
-        for stack in stacks.values():
+        for area, stack in stacks.items():
             if len(stack) > 1:
                 self._window.resizeDocks(
-                    stack,
-                    [dock.sizeHint().height() for dock in stack],
-                    QtCore.Qt.Orientation.Vertical,
+                    stack, self._stack_heights(stack, widths[area]), QtCore.Qt.Orientation.Vertical
                 )
         self._fitted_sections[section_id] = widths
+
+    @staticmethod
+    def _dock_content(dock: Any) -> Any:
+        """Return the widget with the controls of ``dock``, inside its scroll area if it has one."""
+        from pyqtgraph.Qt import QtWidgets
+
+        widget = dock.widget()
+        return widget.widget() if isinstance(widget, QtWidgets.QScrollArea) else widget
+
+    def _stack_heights(self, stack: list[Any], width: int) -> list[int]:
+        """Return the height to ask for each dock of ``stack``, an area ``width`` px wide.
+
+        Beside an image, which is drawn at any height, the other docks get the height their
+        wrapped text needs at that width, and the images share the rest (#1954).
+        """
+        images = {self._movie_dock_widget, self._overlap_dock_widget}
+        n_images = sum(dock in images for dock in stack)
+        if not n_images:
+            return [dock.sizeHint().height() for dock in stack]
+        needs = {}
+        for dock in stack:
+            if dock not in images:
+                content = self._dock_content(dock)
+                layout = content.layout()
+                # The width a scroll area keeps free for its bar is not the text's.
+                bar = dock.widget().minimumSizeHint().width() - content.minimumSizeHint().width()
+                text = 0 if layout is None else layout.minimumHeightForWidth(width - bar)
+                title = dock.sizeHint().height() - dock.widget().sizeHint().height()
+                needs[dock] = title + max(text, content.minimumSizeHint().height())
+        rest = sum(dock.height() for dock in stack) - sum(needs.values())
+        return [needs.get(dock, max(1, rest // n_images)) for dock in stack]
+
+    def _narrowed(
+        self, widths: dict[Any, int], stacks: dict[Any, list[Any]], room: int
+    ) -> dict[Any, int]:
+        """Return ``widths`` narrowed to fit ``room`` together, as far as the docks allow (#1954).
+
+        An area gives up width down to the least its docks can take. The area of the
+        molecule list gives last, so its rows stay whole for as long as they can.
+        """
+        narrowed = dict(widths)
+        for area in sorted(stacks, key=lambda area: self._browser_dock in stacks[area]):
+            over = sum(narrowed.values()) - room
+            if over <= 0:
+                break
+            least = max(dock.minimumSizeHint().width() for dock in stacks[area])
+            narrowed[area] = max(narrowed[area] - over, min(least, narrowed[area]))
+        return narrowed
 
     def _side_stacks(self, section_id: str) -> dict[Any, list[Any]]:
         """The shown docks of each side area of ``section_id``, one for each tab group.
 
         The window is laid out first: the docks of a section that just showed still have
-        the sizes they had hidden.
+        the sizes they had hidden. So is each dock, from its content out: one whose text was
+        just written still asks for the size of its old text (#1954).
         """
         from pyqtgraph.Qt import QtCore
 
+        for dock in self._section_docks[section_id]:
+            content = self._dock_content(dock)
+            if content.layout() is not None:
+                content.layout().activate()
+            dock.widget().updateGeometry()
+            dock.layout().activate()
         self._window.layout().activate()
         sides = {
             getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
@@ -6807,10 +6877,26 @@ class TetherShell:
         )
 
     def _dock_width_need(self, dock: Any) -> int:
-        """The width ``dock`` shows its controls in unclipped, and its tab group's names whole."""
+        """The width ``dock`` shows its controls in unclipped, and its tab group's names whole.
+
+        The Browser's need includes a whole row of the molecule list. An image is drawn at any
+        width, so what the images of the Movie and Overlap docks ask for is no need: the Movie
+        dock needs its bars, and the Overlap dock its text (#1954).
+        """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         need = dock.sizeHint().width()
+        if dock is self._browser_dock:
+            table = self._molecule_list
+            row = table.horizontalHeader().length() + 2 * table.frameWidth()
+            bar = table.verticalScrollBar().sizeHint().width()
+            # What the panel puts around the table: its margins.
+            around = dock.widget().layout().contentsMargins()
+            need = max(need, row + bar + around.left() + around.right())
+        elif dock is self._movie_dock_widget:
+            need = dock.minimumSizeHint().width()
+        elif dock is self._overlap_dock_widget:
+            need = max(label.sizeHint().width() for label in dock.findChildren(QtWidgets.QLabel))
         bars = self._window.findChildren(
             QtWidgets.QTabBar, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
         )
@@ -7215,7 +7301,7 @@ class TetherShell:
         # swallows a directory-listing failure, so this can never fail the open.
         self._set_conflict_copy_warning(conflict_copy_warning(proj_path))
         self._set_personal_copy(None)
-        self._status(f"Opened {name}{mode_suffix} — {detail}")
+        self._status(self._with_no_path_note(f"Opened {name}{mode_suffix} — {detail}"))
         if not analysis_only:
             self._report_damaged_frame_times(damaged_frame_times)
         return project
@@ -11565,7 +11651,61 @@ class TetherShell:
     def _set_idealized_shown(self, shown: bool) -> None:
         """Show or hide the idealized path and its state markers: a view, it writes nothing."""
         self._trace_dock.set_idealization_shown(shown)
+        dock = self._trace_dock
+        missing = dock.trace is not None and dock.idealized_path is None
+        if shown and missing and self._no_path_reason is not None:
+            self._status(f"Idealized path on, but not drawn: {self._no_path_reason}")
+            return
         self._status("Idealized path shown" if shown else "Idealized path hidden")
+
+    def _show_stored_path(self, row: int) -> str | None:
+        """Draw the stored idealized path of list row ``row``, the shown molecule (#2132).
+
+        The path is read from the project file each time, so it is the same after another
+        selection, a new fit and a reopen. Returns what the status bar says when the project
+        stores a model but no path is drawn, else ``None``. The reason is also kept for the
+        **Show idealized path** command, and for the messages of an open and of a fit.
+        """
+        self._no_path_reason, any_model = self._draw_stored_path(row)
+        reason = self._no_path_reason
+        self._no_path_note = f"no idealized path: {reason}" if reason and any_model else None
+        return self._no_path_note
+
+    def _with_no_path_note(self, text: str) -> str:
+        """``text``, and why the selected molecule shows no idealized path if it does not."""
+        dock = self._trace_dock
+        if self._no_path_note is None or dock.trace is None or not dock.idealization_shown:
+            return text
+        return f"{text}; the selected molecule has {self._no_path_note}"
+
+    def _draw_stored_path(self, row: int) -> tuple[str | None, bool]:
+        """Draw the stored path of list row ``row``; why none is drawn, and if a model exists."""
+        from tether.services.idealize import stored_path
+
+        key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
+        if self._project_path is None or key is None or self._trace_dock.trace is None:
+            return None, False
+        try:
+            stored = stored_path(self._project_path, self._store_row(row), key)
+        except Exception as exc:  # noqa: BLE001 - the trace still shows, without its path
+            self._trace_dock.clear_idealization()
+            return f"the stored path cannot be read: {exc}", True
+        if stored.path is not None:
+            # A path is stored as wide as the longest trace, on the frames of the movie.
+            trace = self._trace_dock.trace
+            own = stored.path[trace.frame_offset : trace.frame_offset + trace.n_frames]
+            try:
+                self._trace_dock.set_idealization(own, stored.model_name)
+                return None, True
+            except ValueError:  # not one level for each frame of the trace
+                reason: str | None = (
+                    f"the path that model {stored.model_name} stores does not match the "
+                    "frames of the trace"
+                )
+        else:
+            reason = stored.reason
+        self._trace_dock.clear_idealization()
+        return reason, stored.any_model
 
     def _follow_calibration_band_preference(self) -> None:
         """Show the calibration band as the preferences file says; store each click (#1958).
@@ -11858,14 +11998,11 @@ class TetherShell:
             dialog.show_finished(fit, result, skipped)
         if stored is not None:
             self._show_state_counts(stored)
-        row = self._molecule_list.currentRow()
-        key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
-        if stored is None or stored.idealized is None or key not in stored.molecule_keys:
-            return
-        try:
-            self._trace_dock.set_idealization(stored.idealized[stored.molecule_keys.index(key)])
-        except Exception as exc:  # noqa: BLE001 - a mismatched result must not crash
-            self._status(f"Idealize project: the step line of {key} cannot be drawn: {exc}")
+        # The shown molecule's path, read from the project as a selection reads it (#2132).
+        self._show_stored_path(self._molecule_list.currentRow())
+        said = self._with_no_path_note(self.status_message)
+        if said != self.status_message:
+            self._status(said)
 
     def _show_state_counts(self, stored: Any) -> None:
         """Fill the list's **States** column from the model a fit wrote (#1972).

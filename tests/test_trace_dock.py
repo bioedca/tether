@@ -1665,6 +1665,63 @@ def test_the_idealized_path_is_drawn_above_and_wider_than_e(qtbot) -> None:
 
 @pytest.mark.gui
 @_needs_qt
+def test_the_fret_panel_names_the_model_only_while_its_path_is_drawn(qtbot) -> None:
+    from tether.gui.trace_dock import IDEALIZATION_HIDDEN_TEXT, TraceDock
+
+    trace = TraceView(donor=np.ones(6), acceptor=np.ones(6), correction=(0.1, 1.0))
+    path = np.array([0.3, 0.3, 0.3, 0.7, 0.7, 0.7])
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(trace)
+        assert dock.fret_note is None
+        dock.set_idealization(path, "a<b> & c")  # an imported model can have any name
+        assert dock.fret_note == "Idealized path: a<b> & c"
+        assert dock._fret_note.isVisible()
+        assert dock._fret_note.item.toPlainText() == dock.fret_note
+        # A redraw keeps the label, and it goes and comes with the line.
+        dock.set_time_mode("frames")
+        assert dock.fret_note == "Idealized path: a<b> & c"
+        dock.set_idealization_shown(False)
+        assert dock.fret_note is None and not dock._fret_note.isVisible()
+        dock.set_idealization_shown(True)
+        assert dock.fret_note == "Idealized path: a<b> & c"
+        dock.set_corrected_refusal(None)
+        dock.set_efficiency("corrected")
+        assert dock.fret_note == IDEALIZATION_HIDDEN_TEXT
+        dock.set_efficiency("apparent")
+        assert dock.fret_note == "Idealized path: a<b> & c"
+        dock.set_idealization(np.full(6, np.nan), "empty")  # nothing drawn, nothing named
+        assert dock.fret_note is None
+        dock.set_idealization(path, "vbconhmm")
+        dock.set_trace(trace)  # the next molecule starts with no path and no label
+        assert dock.fret_note is None
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_model_label_keeps_the_no_correction_warning(qtbot) -> None:
+    from tether.gui.trace_dock import NO_CORRECTION_TEXT, TraceDock
+
+    trace = TraceView(donor=np.ones(6), acceptor=np.ones(6))  # no valid correction
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_corrected_refusal(None)
+        dock.set_efficiency("corrected")
+        dock.set_trace(trace)
+        assert dock.fret_note == NO_CORRECTION_TEXT
+        # The path was fitted on apparent E, which this molecule shows: both facts are said.
+        dock.set_idealization(np.full(6, 0.5), "vbconhmm")
+        assert dock.idealization_curve.isVisible()
+        assert dock.fret_note == f"{NO_CORRECTION_TEXT}\nIdealized path: vbconhmm"
+        assert dock._fret_note.item.toPlainText() == dock.fret_note
+        dock.set_time_mode("frames")  # a redraw does not repeat a line
+        assert dock.fret_note == f"{NO_CORRECTION_TEXT}\nIdealized path: vbconhmm"
+        dock.set_idealization_shown(False)
+        assert dock.fret_note == NO_CORRECTION_TEXT
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_e_histogram_marks_each_state_of_the_fit(qtbot) -> None:
     from pyqtgraph.Qt import QtGui
 
@@ -1931,3 +1988,36 @@ def test_a_part_shown_again_takes_the_theme_chosen_while_it_was_hidden(qtbot) ->
         for plot in (dock.crosscorr_plot, dock.fret_histogram):
             axis = plot.getAxis("bottom")
             assert QtGui.QPen(axis.pen()).color() == QtGui.QColor(second.color("plot-axis"))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_every_grid_is_drawn_behind_what_its_plot_shows(qtbot) -> None:
+    # #2135: the axes draw the grid, and pyqtgraph puts them over the curves, so a grid line
+    # cut a trace into dashes. The scene lists its items in drawing order, topmost first.
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(trace_from_smd(read_smd(FIXTURE).raw, 0, frame_time=0.1))
+
+        def check(grid_colour: str) -> None:
+            order = {item: i for i, item in enumerate(dock.graphics.scene().items())}
+            for plot in (dock.intensity_plot, dock.fret_plot, dock.crosscorr_plot):
+                axes = [plot.getAxis(name) for name in ("left", "bottom", "top", "right")]
+                assert plot.items
+                assert max(order[i] for i in plot.items) < min(order[a] for a in axes)
+                for axis in axes[:2]:
+                    assert axis.grid is not False
+                    assert QtGui.QPen(axis.tickPen()).color() == QtGui.QColor(grid_colour)
+
+        check(theme.current().color("plot-grid"))
+        for name in theme.THEME_NAMES:
+            dock.apply_theme(theme.theme(name))
+            dock.toggle_grid()
+            assert dock.crosscorr_plot.getAxis("left").grid is False
+            dock.toggle_grid()
+            check(theme.theme(name).color("plot-grid"))

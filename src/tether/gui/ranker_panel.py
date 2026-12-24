@@ -100,9 +100,50 @@ def flag_text(values: Sequence[FeatureValue]) -> str:
     return f"Flags: {second}; acceptor-then-donor bleach: {BLEACH_DETECTOR_TEXT}"
 
 
+#: The mark after which Qt may break a line. It draws nothing.
+_BREAK = "\u200b"
+
+
+def _breakable(text: str) -> str:
+    """Return ``text`` with a break allowed after each backslash (#1954).
+
+    Qt never breaks a line at a backslash, so a Windows path is one long word, and the dock
+    could not be narrower than the path of the model file.
+    """
+    return text.replace("\\", f"\\{_BREAK}")
+
+
 def table_rows(values: Sequence[FeatureValue]) -> list[tuple[str, str, str]]:
     """``(feature, value, unit)`` for each feature, in the order of the cache."""
     return [(v.label, format_value(v.value, v.unit), v.unit) for v in values]
+
+
+def _scrolled(content: Any) -> Any:
+    """Return a scroll area around ``content``, for a dock lower than its wrapped text (#1954).
+
+    The area is never smaller than ``content`` asks for before its text wraps, and it keeps the
+    width of the scroll bar free, so nothing scrolls sideways.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class Area(QtWidgets.QScrollArea):
+        def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return self._beside_bar(self.widget().sizeHint())
+
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return self._beside_bar(self.widget().minimumSizeHint())
+
+        def _beside_bar(self, size: QtCore.QSize) -> QtCore.QSize:
+            return size + QtCore.QSize(self.verticalScrollBar().sizeHint().width(), 0)
+
+    area = Area()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    # The keyboard reaches the area to scroll it; a click on its text leaves the focus alone.
+    area.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+    area.setWidget(content)
+    return area
 
 
 class RankerPanel:
@@ -111,9 +152,19 @@ class RankerPanel:
     def __init__(self) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
-        self._widget = QtWidgets.QWidget()
-        self._widget.setAccessibleName("Ranker")
-        layout = QtWidgets.QVBoxLayout(self._widget)
+        class Content(QtWidgets.QWidget):
+            def heightForWidth(self, width: int) -> int:  # noqa: N802 - the Qt name
+                # The table shrinks before the panel scrolls, and the text never does.
+                return self.layout().minimumHeightForWidth(width)
+
+            def event(self, event: QtCore.QEvent) -> bool:
+                if event.type() == QtCore.QEvent.Type.LayoutRequest and self.parentWidget():
+                    # Qt does not tell the dock that what is inside a scroll area grew.
+                    self.parentWidget().parentWidget().updateGeometry()
+                return super().event(event)
+
+        content = Content()
+        layout = QtWidgets.QVBoxLayout(content)
         self._model = QtWidgets.QLabel("No project is open.")
         self._model.setAccessibleName("Ranker model")
         self._score = QtWidgets.QLabel("")
@@ -164,16 +215,18 @@ class RankerPanel:
         self._table.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self._table, stretch=1)
+        self._widget = _scrolled(content)
+        self._widget.setAccessibleName("Ranker")
 
     @property
     def widget(self) -> Any:
-        """The ``QWidget`` the shell puts in the Ranker dock."""
+        """The ``QWidget`` the shell puts in the Ranker dock: a scroll area around its content."""
         return self._widget
 
     @property
     def model_text(self) -> str:
         """The model line, as shown."""
-        return self._model.text()
+        return self._model.text().replace(_BREAK, "")
 
     @property
     def score_text(self) -> str:
@@ -188,12 +241,12 @@ class RankerPanel:
     @property
     def condition_model_text(self) -> str:
         """The "Ranker model" area for the current condition, as shown (#640)."""
-        return self._condition_model.text()
+        return self._condition_model.text().replace(_BREAK, "")
 
     @property
     def offer_text(self) -> str:
         """The retrain line: the offer at a movie's end, a retrain's progress or outcome."""
-        return self._offer.text()
+        return self._offer.text().replace(_BREAK, "")
 
     @property
     def missing_text(self) -> str | None:
@@ -217,11 +270,11 @@ class RankerPanel:
 
     def set_condition_model(self, text: str) -> None:
         """Show ``text`` in the "Ranker model" area."""
-        self._condition_model.setText(text)
+        self._condition_model.setText(_breakable(text))
 
     def set_offer(self, text: str) -> None:
         """Show ``text`` on the retrain line."""
-        self._offer.setText(text)
+        self._offer.setText(_breakable(text))
 
     def set_actions(self, unavailable: dict[str, str | None]) -> None:
         """Turn each action on (``None``) or off with the reason as its tooltip."""
@@ -240,7 +293,7 @@ class RankerPanel:
 
     def set_model(self, text: str) -> None:
         """Show ``text`` as the state of the ranker."""
-        self._model.setText(text)
+        self._model.setText(_breakable(text))
 
     def show_molecule(self, score: float | None, values: Sequence[FeatureValue] | None) -> None:
         """Show one molecule: its score, its flags and its feature values.
