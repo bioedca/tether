@@ -63,6 +63,7 @@ __all__ = [
     "bead_image",
     "channel_rectangles",
     "current_names",
+    "is_accepted",
     "map_summary",
     "pair_names",
     "report_paths",
@@ -376,6 +377,22 @@ def current_names(
     )
     lost = names - found.keys()
     return tuple(sorted(lost | {now[index] for index in found.values()})), tuple(sorted(lost))
+
+
+def is_accepted(project: str | os.PathLike[str], map_path: str | os.PathLike[str]) -> bool:
+    """Return whether ``project`` records the map in the file ``map_path`` as accepted (#917).
+
+    ``False`` too when there is no map in that file or the project cannot be read.
+    """
+    from tether.imaging.calibrate import MapFileError  # noqa: PLC0415
+    from tether.imaging.map_asset import load_map_asset  # noqa: PLC0415
+    from tether.project.approvals import find_approval  # noqa: PLC0415
+
+    try:
+        map_id = load_map_asset(Path(map_path)).map_id
+        return find_approval(Path(project), MAP_ACCEPT, map_id) is not None
+    except (MapFileError, OSError):
+        return False
 
 
 def accept_map(

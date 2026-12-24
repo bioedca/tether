@@ -29,6 +29,7 @@ import numpy as np  # noqa: E402
 from tether.gui import mapping_page as mp  # noqa: E402
 from tether.gui.registration_dialog import OverGateChoice  # noqa: E402
 from tether.project.approvals import read_approvals  # noqa: E402
+from tether.services import maps  # noqa: E402
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 pytestmark = [
@@ -287,7 +288,7 @@ def test_a_file_that_cannot_be_written_is_asked_for_again(bench) -> None:
     bench.answer = (str(folder), True)
     bench.fit()
     assert page.message.startswith("No map: ") and page.message.endswith(
-        "The next fit asks for the map file again."
+        ". map.npz still holds the last map. The next fit asks for the map file again."
     )
     bench.answer = (str(bench.folder / "second.npz"), True)
     bench.fit()
@@ -586,9 +587,10 @@ def test_an_accepted_map_is_not_replaced_by_a_later_fit(bench, name) -> None:
     bench.answer = (str(bench.folder / name), True)  # the person said "replace" in the dialog
     assert page.fit() is False
     assert page.message == (
-        f"Nothing was fitted: {name} belongs to a map that you accepted or gave to the "
-        "extraction page. Click Fit again and choose another file name."
+        f"Nothing was fitted: {name} belongs to a map that exp.tether records as accepted. "
+        "Click Fit again and choose another file name."
     )
+    assert bench.messages[-1] == page.message  # the status bar says it too
     assert [file.read_bytes() for file in files] == accepted
     bench.answer = (str(bench.folder / "second.npz"), True)
     bench.fit()  # it asks again
@@ -603,7 +605,11 @@ def test_a_fit_does_not_replace_the_map_that_extraction_uses(bench) -> None:
     used = (bench.folder / "map.npz").read_bytes()
     page.select_pairs([page._index(0)])
     page.remove_selected()
-    assert page.fit() is False and "gave to the extraction page" in page.message
+    assert page.fit() is False
+    assert page.message == (
+        "Nothing was fitted: map.npz belongs to a map that you gave to the extraction page. "
+        "Click Fit again and choose another file name."
+    )
     bench.answer = (str(bench.folder / "second.npz"), True)
     bench.fit()
     assert (bench.folder / "map.npz").read_bytes() == used
@@ -611,6 +617,99 @@ def test_a_fit_does_not_replace_the_map_that_extraction_uses(bench) -> None:
     # The new file is the page's own: a fit again replaces it without a question.
     bench.fit()
     assert len(bench.asked) == 3
+
+
+def test_a_map_accepted_before_a_restart_is_not_replaced(bench, qtbot) -> None:
+    bench.load()
+    bench.fit()
+    project = bench.open_project()
+    assert bench.page.accept() is True
+    bench.actions.close()
+    files = [bench.folder / f"map{suffix}" for suffix in (".npz", ".json", ".png")]
+    accepted = [file.read_bytes() for file in files]
+
+    later = _Bench(qtbot, bench.folder)
+    try:
+        later.project = project
+        later.load()
+        assert later.page.fit() is False
+        assert later.page.message == (
+            "Nothing was fitted: map.npz belongs to a map that exp.tether records as accepted. "
+            "Click Fit and choose another file name."
+        )
+        assert [file.read_bytes() for file in files] == accepted
+        # Another project, one that is not there, or none does not know the map: the question
+        # of the save dialog decides.
+        later.project = None
+        assert later.page._why_kept(bench.folder / "other.npz") is None
+        for name in ("none.tether", "other.tether"):
+            if name == "other.tether":
+                later.open_project(name)
+            else:
+                later.project = bench.folder / name
+            assert not maps.is_accepted(later.project, files[0])
+        assert maps.is_accepted(project, files[0])
+        assert not maps.is_accepted(project, files[1])  # no map file
+    finally:
+        later.actions.close()
+
+
+def test_the_save_dialog_is_the_page_s_own_and_leaves_the_page_in_front(
+    qapp, qtbot, tmp_path, monkeypatch
+) -> None:
+    """On macOS the main window came to the front and covered the message (live check)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.calibration import ChannelMapActions
+
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    used: list[Path] = []
+    actions = ChannelMapActions(
+        status=lambda _text: None,
+        open_project=lambda path: path,
+        window=window,
+        use_map=lambda _source, path: used.append(path),
+    )
+    asked: list[tuple[object, str]] = []
+    answers = ["", str(tmp_path / "beads.npz"), str(tmp_path / "beads.npz"), ""]
+
+    def save(parent, _title, suggested, _filters):
+        asked.append((parent, Path(suggested).name))
+        window.activateWindow()  # what macOS does when the dialog closes
+        return answers[len(asked) - 1], ""
+
+    def choose(parent, *_args):
+        assert parent is page.dialog
+        window.activateWindow()
+        return "", ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", staticmethod(save))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", staticmethod(choose))
+    page = actions.open_mapping()
+
+    def in_front() -> bool:
+        qapp.processEvents()
+        return qapp.activeWindow() is page.dialog
+
+    try:
+        page.choose_bead_file()
+        assert in_front()
+        page.set_bead_file(_write_beads(tmp_path / "beads.tif"))
+        qtbot.waitUntil(lambda: not page.busy, timeout=60_000)
+        assert page.fit() is False and in_front()  # cancelled
+        assert page.fit() is True and in_front()
+        qtbot.waitUntil(lambda: not page.busy and not actions.busy, timeout=60_000)
+        assert page.use_in_extraction() is True
+        assert page.fit() is False and "gave to the extraction page" in page.message
+        assert in_front()
+        assert page.fit() is False and in_front()
+        assert [parent for parent, _name in asked] == [page.dialog] * 4
+        # A name that would be refused is not offered.
+        assert [name for _parent, name in asked] == ["beads.npz"] * 2 + ["beads-2.npz"] * 2
+    finally:
+        actions.close()
 
 
 def test_a_map_over_its_gate_asks_before_it_is_accepted(bench, monkeypatch) -> None:
@@ -625,7 +724,10 @@ def test_a_map_over_its_gate_asks_before_it_is_accepted(bench, monkeypatch) -> N
     dialog = page.gate_dialog
     assert dialog is not None and dialog.dialog.isModal() and dialog.mapping_button is None
     assert page.accept() is False and page.gate_dialog is dialog  # it is asked once
+    shown: list[bool] = []
+    monkeypatch.setattr(page, "show", lambda: shown.append(True))
     dialog.buttons[OverGateChoice.ABORT].click()
+    assert shown == [True]  # the page is in front, with what was done
     assert page.gate_dialog is None and page.message.startswith("Not accepted.")
     assert read_approvals(project) == [] and bench.used == []
 
@@ -702,6 +804,8 @@ def test_accept_waits_for_a_write_that_replaces_the_project(
         assert read_approvals(project.path) == []
         assert page.accept() is True
         assert [row.step for row in read_approvals(project.path)] == ["map.accept"]
+        # The page reads the record while the window has the project open for writing.
+        assert maps.is_accepted(project.path, tmp_path / "map.npz")
     finally:
         shell.close()
 

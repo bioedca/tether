@@ -110,7 +110,7 @@ def failure_text(error: BaseException | None) -> str:
     """Return why a fit gave no map, and what to change when its spots or pairs are too few."""
     evidence: BeadEvidence | None = getattr(getattr(error, "__cause__", None), "evidence", None)
     if evidence is None:
-        return f"No map: {error}"
+        return f"No map: {str(error).removesuffix('.')}."
     n_pairs, n_used = len(evidence.used), int(evidence.used.sum())
     if n_pairs >= 2 > n_used:
         return (
@@ -123,6 +123,11 @@ def failure_text(error: BaseException | None) -> str:
         f"{MIN_SPOTS} spots in each channel and 2 pairs. Check Channels first. Then "
         "try another detection method, or a lower threshold to find more spots."
     )
+
+
+def _accepted_text(project: Path) -> str:
+    """Return how the page names a map that ``project`` records as accepted."""
+    return f"a map that {project.name} records as accepted"
 
 
 def _lost_text(count: int) -> str:
@@ -145,7 +150,8 @@ class MappingPage:
     ``fit`` starts a [`MapCreateRequest`][tether.services.maps.MapCreateRequest] and returns
     whether it started; the caller gives its outcome to [`fit_finished`][
     tether.gui.mapping_page.MappingPage.fit_finished]. ``choose_output`` asks for the map file of
-    a bead file and returns its path and whether an existing file may be replaced, or ``None``.
+    a bead file, named after the path it gets, and returns its path and whether an existing file
+    may be replaced, or ``None``.
     ``status`` shows one line in the main window, ``window`` is that window.
 
     ``project_path`` returns the open project, or ``None``, and ``run_write(label, work, done,
@@ -191,7 +197,8 @@ class MappingPage:
         self._removed: set[str] = set()  # the names the next fit leaves out
         self._lost = 0  # how many removed pairs have no spot in the fit on show
         self._accepted_in: set[Path] = set()  # the projects that accepted the map on show
-        self._kept: list[Path] = []  # the map files that no fit of this page may replace
+        #: The map files that no fit of this page may replace, each with the reason.
+        self._kept: dict[Path, str] = {}
         self._gate_dialog: OverGateDialog | None = None
         self._build()
 
@@ -463,6 +470,7 @@ class MappingPage:
             "",
             "Bead image or video (*.tif *.tiff);;All files (*)",
         )
+        self.show()  # macOS brings the main window to the front when a file dialog closes
         if path:
             self.set_bead_file(path)
 
@@ -574,7 +582,8 @@ class MappingPage:
 
         The first fit of a bead file asks for the map file. A fit again replaces that file and
         its report, until the map is accepted or given to the extraction page. That map stays as
-        it is: the next fit asks for a file, and refuses the one of such a map.
+        it is: the next fit asks for a file, and refuses the one of such a map. It also refuses
+        the file of a map that the open project records as accepted.
         """
         if self._refuse_while_running():
             return False
@@ -583,16 +592,19 @@ class MappingPage:
             self._say(refusal)
             return False
         if self._mapfile is None:
-            chosen = self._choose_output(self._source)
+            chosen = self._choose_output(self._output_name())
+            self.show()  # the page says what comes next, and macOS can cover it
             if chosen is None:
                 self._say("Nothing was fitted: the map needs a file name.")
                 return False
-            if self._is_kept(Path(chosen[0])):
+            why = self._why_kept(Path(chosen[0]))
+            if why is not None:
+                button = self._fit_button.text().replace("&", "")
                 self._say(
-                    f"Nothing was fitted: {Path(chosen[0]).name} belongs to a map that you "
-                    "accepted or gave to the extraction page. Click Fit again and choose another "
-                    "file name."
+                    f"Nothing was fitted: {Path(chosen[0]).name} belongs to {why}. Click {button} "
+                    "and choose another file name."
                 )
+                self._status(self.message)
                 return False
             self._mapfile = _Mapfile(*chosen)
         request = self.request()
@@ -604,21 +616,34 @@ class MappingPage:
         self._busy.start("Fitting the channel map")
         return True
 
-    def _keep(self, path: Path) -> None:
+    def _output_name(self) -> str:
+        """Return the bead file's path, with a number when its map file has a kept name."""
+        source = Path(self._source)
+        kept = {path.stem.lower() for path in self._kept}
+        name, number = source.stem, 1
+        while name.lower() in kept:
+            number += 1
+            name = f"{source.stem}-{number}"
+        return str(source.with_stem(name))
+
+    def _keep(self, path: Path, why: str) -> None:
         """Let no later fit replace the map file ``path``: the next one asks for a file."""
         self._mapfile = None
-        if not self._is_kept(path):
-            self._kept.append(path)
+        self._kept[path] = why
 
-    def _is_kept(self, path: Path) -> bool:
-        """Whether a map saved at ``path`` would replace a kept map or its report."""
+    def _why_kept(self, path: Path) -> str | None:
+        """Return whose map a map saved at ``path`` would replace, or ``None`` for no kept map."""
         report, _png = map_service.report_paths(path)
-        for kept in self._kept:
+        for kept, why in self._kept.items():
             other, _png = map_service.report_paths(kept)
             # Two spellings can be one file, on a disk that ignores case or through a link.
             if report == other or (report.exists() and other.exists() and report.samefile(other)):
-                return True
-        return False
+                return why
+        project = self._project_path()
+        if project is not None and map_service.is_accepted(project, path):
+            self._keep(path, _accepted_text(project))  # accepted before Tether started
+            return self._kept[path]
+        return None
 
     def fit_finished(self, outcome: TaskOutcome) -> None:
         """Show the outcome of the fit that the page started; ignore any other command's."""
@@ -899,6 +924,7 @@ class MappingPage:
     def _answer_gate(self, choice: OverGateChoice, tmap: str | None, asked: Path) -> None:
         """Carry out the answer on a map over its gate, asked with the project ``asked`` open."""
         self._gate_dialog = None
+        self.show()  # the main window can be in front after the dialog
         if choice is OverGateChoice.ACCEPT and self._result is not None:
             project = self._project_path()  # an extraction that ends opens its own project
             if project is None:
@@ -933,13 +959,12 @@ class MappingPage:
 
     def _recorded(self, approval: Any) -> None:
         assert self._result is not None
-        self._keep(self._result.path)  # the evidence of the record
         project = self._project_path()
-        if project is not None:
-            self._accepted_in.add(project)
-        where = "the project" if project is None else project.name
+        assert project is not None  # the write that ends here was in it
+        self._keep(self._result.path, _accepted_text(project))  # the evidence of the record
+        self._accepted_in.add(project)
         when = approval.timestamp[:16].replace("T", " ")
-        text = f"Accepted by {approval.actor} on {when} UTC, recorded in {where}."
+        text = f"Accepted by {approval.actor} on {when} UTC, recorded in {project.name}."
         if self._use_map is not None:
             self._use_map("map-file", self._result.path)
             text += " The extraction page uses this map."
@@ -952,7 +977,10 @@ class MappingPage:
         if result is None or self._use_map is None:
             return False
         self._use_map("map-file", result.path)
-        self._keep(result.path)
+        self._keep(
+            result.path,
+            self._kept.get(result.path, "a map that you gave to the extraction page"),
+        )
         self._say(f"The extraction page uses {result.path.name}.")
         return True
 

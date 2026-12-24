@@ -498,8 +498,13 @@ yellow lines near each other point the same way, the map does not fit well.
   threshold.
 - Click **Fit again** to see the new quality record. The new map replaces the file of the
   last one. After you accept the map or give it to the extraction page, the next fit asks for
-  another file name. It refuses the file of such a map until you close Tether. After that, only
-  the save dialog asks before it replaces the file.
+  another file name.
+
+A fit refuses to replace two kinds of map file:
+
+- The file of a map that the open project records as accepted. For a map accepted only in
+  another project, the save dialog alone asks before it replaces the file.
+- The file of a map that you gave to the extraction page, until you close Tether.
 
 A map needs at least 6 spots in each channel and 2 pairs. When a fit finds fewer, the window
 shows the spots that it did find and says what to change. No file is written.

@@ -381,11 +381,19 @@ class ChannelMapActions:
         self.open_mapping()
 
     def _ask_map_file(self, source: str) -> tuple[str, bool] | None:
-        """Ask for the map file of the bead file ``source``; ``None`` when none is given.
+        """Ask for the map file, named after ``source``; ``None`` when none is given.
 
-        The second value is whether an existing file may be replaced.
+        The second value is whether an existing file may be replaced. The dialog is the
+        mapping page's own, so that the page and not the main window is behind it.
         """
-        output = self._save_name("channel_map", "Save channel map", source, ".npz", _MAP_FILTER)
+        output = self._save_name(
+            "channel_map",
+            "Save channel map",
+            source,
+            ".npz",
+            _MAP_FILTER,
+            parent=None if self._page is None else self._page.dialog,
+        )
         if not output:
             return None
         # The dialog asked before replacing the name it returned; a name the suffix
@@ -426,18 +434,24 @@ class ChannelMapActions:
             output += ".tether"
         self.extract_with_map(movie, output)
 
-    def _save_name(self, kind: str, title: str, source: str, suffix: str, filters: str) -> str:
+    def _save_name(
+        self, kind: str, title: str, source: str, suffix: str, filters: str, parent: Any = None
+    ) -> str:
         """Ask for the file to save, named after ``source``, in the folder of ``folders``.
 
         The dialog starts in the open project's folder, else the last folder of ``kind``,
         else the work folder (#1945), never in the folder of ``source`` unless it is one of
-        those. A chosen file's folder is remembered for the next dialog of ``kind``.
+        those. A chosen file's folder is remembered for the next dialog of ``kind``. ``parent``
+        is the window that asks, the main window by default.
         """
         from pyqtgraph.Qt import QtWidgets
 
         name = Path(source).with_suffix(suffix).name
         output, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._window, title, self._folders.suggest(kind, name), filters
+            self._window if parent is None else parent,
+            title,
+            self._folders.suggest(kind, name),
+            filters,
         )
         if output:
             self._folders.remember(kind, output)
