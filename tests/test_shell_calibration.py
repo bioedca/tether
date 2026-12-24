@@ -353,10 +353,10 @@ def test_a_bead_video_in_separate_pages_makes_a_map_that_add_movies_refuses(
         actions.close()
 
 
-def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
+def test_the_map_file_dialog_starts_in_the_projects_folder_not_the_beads(
     tmp_path, qapp, qtbot, monkeypatch
 ) -> None:
-    """Make channel map… saves in the open project's folder, else the last map folder (#1945)."""
+    """The mapping page saves in the open project's folder, else the last map folder (#1945)."""
     import sys
 
     from pyqtgraph.Qt import QtWidgets
@@ -373,10 +373,7 @@ def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
     project, _keys = build_store_with_channels(
         lab, rng.uniform(400, 800, (2, 8)), rng.uniform(200, 600, (2, 8)), name="run.tether"
     )
-    beads = str(raw / "beads.tif")
-    monkeypatch.setattr(
-        QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *_a: (beads, ""))
-    )
+    beads = _write(raw / "beads.tif", _frame(_BEADS))
     asked: list[str] = []
     answer = {"path": ""}
 
@@ -387,19 +384,22 @@ def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", staticmethod(save))
     shell = TetherShell(preferences_file=tmp_path / "cfg" / "preferences.json")
     qtbot.addWidget(shell.window)
-    made: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        shell.channel_map, "make_map", lambda source, output, **_k: made.append((source, output))
-    )
+    actions = shell.channel_map
     try:
         assert shell.load_project(project.path) is not None
-        shell.channel_map.make_map_dialog()
+        actions.make_map_dialog()
+        page = actions.mapping_page
+        assert page is not None and page.dialog.isVisible()
+        page.set_bead_file(beads)
+        assert page.fit() is False
         assert asked == [str(lab / "beads.npz")]
         shell.close_project()
-        answer["path"] = str(maps / "setup.npz")
-        shell.channel_map.make_map_dialog()
-        assert made == [(beads, str(maps / "setup.npz"))]
-        shell.channel_map.make_map_dialog()  # no project: where the last map was chosen
+        answer["path"] = str(maps / "setup")  # the page adds the suffix
+        assert page.fit() is True
+        qtbot.waitUntil(lambda: not actions.busy and not page.busy, timeout=60_000)
+        assert actions.map_path == maps / "setup.npz"
+        page.set_bead_file(beads)
+        assert page.fit() is True  # no project: where the last map was chosen
         assert asked[-1] == str(maps / "beads.npz")
         assert all(not start.startswith(str(raw)) for start in asked)
     finally:

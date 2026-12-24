@@ -15,7 +15,9 @@ and ``<name>.png`` for ``<name>.npz``, the evidence an acceptance of the map rec
 With ``accept`` a person accepts the map in ``project``; in a recipe run a ``map.accept``
 policy accepts it (ADR-0102). Either way one ``map.accept`` row of
 ``/settings/approvals`` records it, with the map id as its subject
-([`tether.project.approvals`][]), as an acceptance in the application does.
+([`tether.project.approvals`][]), as an acceptance in the application does. The mapping
+page of the application runs this same command for each fit, with the same report, and
+[`accept_map`][] for an acceptance in the open project (#917).
 
 [`MapCheckRequest`][] (``tether map check``) runs the reuse check of #916 on a map and a
 movie, as extraction runs it; [`MapShowRequest`][] (``tether map show``) reads a map's
@@ -37,22 +39,31 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     import numpy as np
 
+    from tether.imaging.beadmap import BeadEvidence
     from tether.imaging.map_asset import MapAsset
+    from tether.project.approvals import Approval
+    from tether.project.core import Project
     from tether.services.recipe import ApprovalGate
 
 __all__ = [
+    "EVIDENCE_COLORS",
     "MAP_ACCEPT",
+    "RESIDUAL_SCALE",
     "MapCheckRequest",
     "MapCheckResult",
     "MapCreateRequest",
     "MapCreateResult",
     "MapShowRequest",
     "MapShowResult",
+    "accept_map",
+    "bead_image",
+    "channel_rectangles",
     "map_summary",
+    "pair_names",
     "report_paths",
     "run",
     "run_check",
@@ -61,6 +72,17 @@ __all__ = [
 
 #: The approval step of a map (ADR-0102 §1).
 MAP_ACCEPT = "map.accept"
+
+#: The colors of the bead evidence on the bead image, in the report and on the mapping page:
+#: they differ for a reader with a color vision deficiency too (the Okabe-Ito colors, #917).
+EVIDENCE_COLORS: dict[str, str] = {
+    "donor": "#56b4e9",
+    "acceptor": "#e69f00",
+    "residual": "#f0e442",
+    "removed": "#d55e00",
+}
+#: How many times its length the residual of a pair is drawn, in the report and on the page.
+RESIDUAL_SCALE = 20.0
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -76,6 +98,12 @@ class MapCreateRequest(Request):
     micrometres (``None`` = not known); both go into the map file, and the reuse check
     compares them with a later movie's (#916). ``frame_steps`` is the map's default frame
     steps in their text form (#1435), such as ``"rotate 90"``, or ``None`` for no default.
+    ``donor_side`` is the donor half: ``"left"`` or ``"right"`` of a side-by-side frame,
+    ``"top"`` or ``"bottom"`` of a stacked one. ``detection_mode`` and
+    ``detection_threshold`` are those of ``tether extract``. ``removed_pairs`` names each
+    bead pair that a person left out of the fit by its donor position, ``"X,Y"`` in pixels
+    of the donor channel ([`pair_key`][tether.imaging.beadmap.pair_key]); a name that is no
+    matched pair changes nothing (#917).
 
     ``project`` is the ``.tether`` project that records the map's acceptance. With
     ``accept`` the person ``by`` accepts the map there (``None`` reads the name as
@@ -102,6 +130,9 @@ class MapCreateRequest(Request):
     optics: str = ""
     pixel_size_um: float | None = None
     frame_steps: str | None = None
+    detection_mode: str = "wavelet"
+    detection_threshold: float | None = None
+    removed_pairs: tuple[str, ...] = ()
     project: str | None = None
     accept: bool = False
     by: str | None = None
@@ -112,7 +143,9 @@ class MapCreateResult:
     """The outcome of a ``map`` command: the files written and the map's quality record.
 
     ``report`` and ``report_png`` are the map's report; ``accepted_by`` is ``"person"``
-    or ``"policy"`` when an acceptance was recorded, else ``""``.
+    or ``"policy"`` when an acceptance was recorded, else ``""``. ``evidence`` holds the
+    spots, the pairs and their residuals of the fit (#917); it is ``None`` when a resumed
+    recipe run went on with the map that was there and fitted nothing.
     """
 
     path: Path
@@ -125,6 +158,7 @@ class MapCreateResult:
     report: Path | None = None
     report_png: Path | None = None
     accepted_by: str = ""
+    evidence: BeadEvidence | None = None
 
 
 def report_paths(output: str | os.PathLike[str]) -> tuple[Path, Path]:
@@ -162,9 +196,8 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     from uuid import uuid4
 
     import tether
-    from tether.imaging.beadmap import BeadMapError, bead_map_from_file
+    from tether.imaging.beadmap import BeadMapError, bead_channel_layout, bead_map_from_file
     from tether.imaging.calibrate import MapFileError, OverGateRegistrationWarning
-    from tether.imaging.layout import LAYOUT_SIDE_BY_SIDE, ChannelLayout
     from tether.imaging.map_asset import MapAsset, load_map_asset, save_map_asset
     from tether.imaging.recipe import ChannelRecipe, ChannelRecipeError
     from tether.project.lock import LockError, publish_lock
@@ -232,14 +265,17 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
                 frames=frames,
                 projection=request.projection,
                 donor_side=request.donor_side,
+                detection_mode=request.detection_mode,
+                detection_threshold=request.detection_threshold,
+                removed_pairs=request.removed_pairs,
                 gate_px=request.rms_gate,
                 on_over_gate="warn",
                 app_version=tether.__version__,
             )
-        # The bead map splits the frame side by side (#915); the layout goes with it.
+        # The layout that the bead map split the frame with goes with it (#915, #917).
         asset = MapAsset.from_registration_map(
             result.registration_map,
-            channel_layout=ChannelLayout(kind=LAYOUT_SIDE_BY_SIDE, donor=request.donor_side),
+            channel_layout=bead_channel_layout(request.donor_side),
             optics=request.optics,
             pixel_size_um=request.pixel_size_um,
             app_version=tether.__version__,
@@ -247,7 +283,7 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
         )
         written = save_map_asset(asset, tmp)
         digest = _sha256(written)
-        _write_report(asset, digest, output.name, result.image, tmp_report, tmp_png)
+        _write_report(asset, digest, output.name, result.evidence, tmp_report, tmp_png)
         if request.overwrite:
             # One writer lock over the map and its report, so two replacing sessions
             # cannot leave one session's map beside the other's report.
@@ -272,7 +308,98 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
         for path in (tmp, tmp_report, tmp_png):
             path.unlink(missing_ok=True)
     accepted = _accept(request, asset, report, gate=gate, actor=actor, map_sha256=digest)
-    return _result(asset, output, report, png, accepted)
+    made = _result(asset, output, report, png, accepted)
+    return dataclasses.replace(made, evidence=result.evidence)
+
+
+def bead_image(source: str | os.PathLike[str]) -> np.ndarray:
+    """Return the image that a map of the bead file ``source`` is made on, before any fit (#917).
+
+    It is read as [`run`][] reads it with the defaults of [`MapCreateRequest`][]. Raises
+    [`CommandFailed`][tether.services.base.CommandFailed] for a file that gives no map.
+    """
+    from tether.imaging.beadmap import BeadMapError, bead_image_from_file  # noqa: PLC0415
+
+    try:
+        return bead_image_from_file(source)
+    except (BeadMapError, OSError, ValueError) as exc:
+        raise CommandFailed(str(exc)) from exc
+
+
+def channel_rectangles(
+    donor_side: str, height: int, width: int
+) -> dict[str, tuple[int, ...]] | None:
+    """Return where a map puts the donor and the acceptor channel in a bead frame (#917).
+
+    Each is ``(y1, x1, y2, x2)`` with 1-based inclusive bounds; ``None`` when the frame is too
+    small to cut in two.
+    """
+    from tether.imaging.beadmap import bead_channel_layout  # noqa: PLC0415
+    from tether.imaging.layout import ChannelLayoutError  # noqa: PLC0415
+
+    try:
+        donor, acceptor = bead_channel_layout(donor_side).rectangles(height, width)
+    except ChannelLayoutError:
+        return None
+    return {"donor": donor, "acceptor": acceptor}
+
+
+def pair_names(evidence: BeadEvidence) -> list[str]:
+    """Return the name of each pair, as ``removed_pairs`` of a request takes it (#917)."""
+    from tether.imaging.beadmap import pair_key  # noqa: PLC0415
+
+    return [pair_key(position) for position in evidence.donor_pairs]
+
+
+def accept_map(
+    project: Project,
+    map_path: str | os.PathLike[str],
+    *,
+    map_id: str,
+    by: str | None = None,
+    write_guard: Callable[[], None] | None = None,
+) -> Approval:
+    """Record that a person accepts the map file ``map_path`` in ``project``, and return it.
+
+    For a caller that holds the writer lock of ``project``, as the application does for the
+    open one (#917). The ``map.accept`` row is the one that ``accept`` of
+    [`MapCreateRequest`][] writes: its subject is the map id, its evidence is the report
+    beside the map, and the file and the report must still be one generation. ``map_id`` is
+    the map that the person looked at: another map at ``map_path`` is refused. ``by`` is the
+    person (``None`` reads the name as
+    [`default_labeler`][tether.project.labels.default_labeler] does), and ``write_guard`` is
+    the caller's check of its lock, run just before the write. Raises
+    [`CommandFailed`][tether.services.base.CommandFailed] when nothing was recorded.
+    """
+    from tether.imaging.calibrate import MapFileError  # noqa: PLC0415
+    from tether.imaging.map_asset import load_map_asset  # noqa: PLC0415
+    from tether.project.approvals import record_approval  # noqa: PLC0415
+    from tether.project.labels import default_labeler  # noqa: PLC0415
+    from tether.project.lock import LockError  # noqa: PLC0415
+
+    path = Path(map_path)
+    report = report_paths(path)[0]
+    try:
+        content = path.read_bytes()
+        found = load_map_asset(path, content=content).map_id
+    except (MapFileError, OSError) as exc:
+        raise CommandFailed(f"cannot read the map {path}: {exc}") from exc
+    if found != map_id:
+        raise CommandFailed(f"the map at {path} is {found}, not {map_id}; it was replaced")
+    with _bound(path, report, hashlib.sha256(content).hexdigest()):
+        try:
+            if write_guard is not None:
+                write_guard()
+            return record_approval(
+                project,
+                step=MAP_ACCEPT,
+                subject=map_id,
+                by="person",
+                actor=default_labeler() if by is None else by,
+                report=report,
+            )
+        except (LockError, OSError, ValueError) as exc:
+            raise CommandFailed(f"cannot record the acceptance in {project.path}: {exc}") from exc
 
 
 def _resumes_stop(
@@ -468,9 +595,10 @@ def _differs(asset: MapAsset, request: MapCreateRequest, output: Path, report: P
     """Name what makes the map at ``output`` not the one ``request`` makes, or ``""``.
 
     The map must come from the same bead file (its sha256), with the same frames,
-    projection, donor side, RMS gate, optics, pixel size and frame steps, and its
-    report must name that very map file.
+    projection, donor side, detection, removed pairs, RMS gate, optics, pixel size and
+    frame steps, and its report must name that very map file.
     """
+    from tether.imaging.beadmap import BeadMapError, pair_key  # noqa: PLC0415
     from tether.imaging.recipe import ChannelRecipe, ChannelRecipeError  # noqa: PLC0415
 
     try:
@@ -481,6 +609,13 @@ def _differs(asset: MapAsset, request: MapCreateRequest, output: Path, report: P
         steps = None if request.frame_steps is None else ChannelRecipe.parse(request.frame_steps)
     except ChannelRecipeError:
         return "the frame steps differ"
+    try:
+        removed = sorted({pair_key(name) for name in request.removed_pairs})
+    except BeadMapError as exc:
+        return str(exc)
+    settings = asset.registration_map.provenance.get("bead_settings")
+    settings = settings if isinstance(settings, dict) else {}
+    detection = (settings.get("detection_mode"), settings.get("detection_threshold"))
     prov = asset.registration_map.provenance.get("bead_source")
     bead = prov if isinstance(prov, dict) else {}
     if bead.get("kind") == "video":
@@ -495,6 +630,12 @@ def _differs(asset: MapAsset, request: MapCreateRequest, output: Path, report: P
         (source_id not in asset.source_ids, "the bead file differs"),
         (frames_differ, "the frames or the projection differ"),
         (layout is None or layout.donor != request.donor_side, "the donor side differs"),
+        (
+            detection != (request.detection_mode, request.detection_threshold),
+            "the detection method or threshold differs",
+        ),
+        # A map from before #917 names no removed pairs, and none were.
+        ((settings.get("removed_pairs") or []) != removed, "the removed pairs differ"),
         (float(asset.registration_map.gate_px) != request.rms_gate, "the RMS gate differs"),
         (asset.optics != request.optics, "the optics differ"),
         (asset.pixel_size_um != request.pixel_size_um, "the pixel size differs"),
@@ -593,21 +734,63 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _write_report(
-    asset: MapAsset, map_sha256: str, name: str, image: np.ndarray, json_path: Path, png_path: Path
-) -> None:
-    """Write the map's JSON report and its PNG: the bead image and the pair residuals."""
+def _draw_evidence(axes: Any, evidence: BeadEvidence) -> None:
+    """Draw the bead image with the spots, the pairs and the residuals, as the page shows them."""
     import numpy as np  # noqa: PLC0415
+    from matplotlib.collections import LineCollection  # noqa: PLC0415
+
+    frame = np.asarray(evidence.image, dtype=np.float64)
+    low, high = np.percentile(frame, [1, 99.5]) if frame.size else (0.0, 1.0)
+    axes.imshow(frame, cmap="gray", vmin=low, vmax=max(high, low + 1e-9), origin="upper")
+    axes.set_axis_off()
+    for channel, spots, pairs in (
+        ("donor", evidence.donor_spots, evidence.donor_pairs),
+        ("acceptor", evidence.acceptor_spots, evidence.acceptor_pairs),
+    ):
+        color = EVIDENCE_COLORS[channel]
+        x, y = evidence.in_frame(channel, spots).T
+        axes.scatter(x, y, s=8, marker=".", color=color, linewidths=0, label=f"{channel} spot")
+        x, y = evidence.in_frame(channel, pairs[evidence.used]).T
+        ring = {"facecolors": "none", "edgecolors": color, "linewidths": 0.5}
+        axes.scatter(x, y, s=16, **ring, label=f"{channel} spot of a pair")
+        if not evidence.used.all():
+            x, y = evidence.in_frame(channel, pairs[~evidence.used]).T
+            label = "removed pair" if channel == "acceptor" else None
+            removed = EVIDENCE_COLORS["removed"]
+            axes.scatter(x, y, s=16, marker="x", color=removed, linewidths=0.6, label=label)
+    start, end = evidence.residual_lines(RESIDUAL_SCALE)
+    lines = np.stack([start, end], axis=1)[evidence.used]
+    label = f"pair residual, {RESIDUAL_SCALE:g} times as long"
+    axes.add_collection(
+        LineCollection(lines, colors=EVIDENCE_COLORS["residual"], linewidths=0.7, label=label)
+    )
+    axes.legend(
+        fontsize=5.5,
+        ncols=3,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.0),
+        facecolor="black",
+        framealpha=1.0,
+        labelcolor="white",
+    )
+
+
+def _write_report(
+    asset: MapAsset,
+    map_sha256: str,
+    name: str,
+    evidence: BeadEvidence,
+    json_path: Path,
+    png_path: Path,
+) -> None:
+    """Write the map's JSON report and its PNG: the pairs on the bead image, and residuals."""
     from matplotlib.figure import Figure  # noqa: PLC0415
 
     summary = map_summary(asset)
 
-    figure = Figure(figsize=(9.0, 3.6), dpi=100)
+    figure = Figure(figsize=(9.0, 4.2), dpi=150)
     left, right = figure.subplots(1, 2, width_ratios=(2, 1))
-    frame = np.asarray(image, dtype=np.float64)
-    low, high = np.percentile(frame, [1, 99.5]) if frame.size else (0.0, 1.0)
-    left.imshow(frame, cmap="gray", vmin=low, vmax=max(high, low + 1e-9), origin="upper")
-    left.set_axis_off()
+    _draw_evidence(left, evidence)
     left.set_title(f"{name}: {asset.map_id}", fontsize=8)
     residuals = [r for r in (asset.quality or {}).get("pair_residuals") or [] if math.isfinite(r)]
     gate = summary["gate_px"]

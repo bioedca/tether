@@ -20,6 +20,10 @@ stages and changes none of them:
 3. **Quality record** ([`MapQuality`][]) -- the RMS residual, the number of
    pairs, the residual of each pair, and how much of the field the pairs cover.
 
+The result also carries the evidence a person reviews ([`BeadEvidence`][]): the spots of both
+channels, every pair and its residual. A person can then leave pairs out of the fit
+(``removed_pairs``, #917), and the map's records name them.
+
 The source record ([`BeadMapSource`][]: source id, frame range, projection),
 the quality record and the bead settings go into the map's ``provenance``. The map
 file ([`tether.imaging.calibrate.save_map`][]) and the project's
@@ -45,7 +49,7 @@ from __future__ import annotations
 import hashlib
 import operator
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -59,6 +63,12 @@ from tether.imaging.calibrate import (
     fit_registration_map,
 )
 from tether.imaging.detect import detect_spots_by_mode, detection_image
+from tether.imaging.layout import (
+    LAYOUT_SIDE_BY_SIDE,
+    LAYOUT_TOP_BOTTOM,
+    ChannelLayout,
+    ChannelLayoutError,
+)
 from tether.imaging.register import (
     estimate_similarity_prealign,
     estimate_translation_prealign,
@@ -71,16 +81,21 @@ if TYPE_CHECKING:
     from tether.project.lock import FileIdentity
 
 __all__ = [
+    "BEAD_DONOR_SIDES",
     "BEAD_PROJECTIONS",
     "DEFAULT_MIN_BEAD_SPOTS",
+    "BeadEvidence",
     "BeadMapError",
     "BeadMapResult",
     "BeadMapSource",
     "MapQuality",
+    "bead_channel_layout",
+    "bead_image_from_file",
     "bead_map",
     "bead_map_from_file",
     "bead_map_pair_from_files",
     "map_quality",
+    "pair_key",
     "project_frames",
 ]
 
@@ -92,6 +107,10 @@ DEFAULT_MIN_BEAD_SPOTS = 6
 
 #: The projections a bead video can be reduced with.
 BEAD_PROJECTIONS: tuple[str, ...] = ("max", "mean")
+
+#: The donor halves a bead frame can be split with: left and right halves lie side by side,
+#: top and bottom halves lie one above the other (#917).
+BEAD_DONOR_SIDES: tuple[str, ...] = ("left", "right", "top", "bottom")
 
 #: The donor half is the registration reference (channel 0), the acceptor half
 #: the moving channel (1) -- the same convention as ``tether.project.extract``.
@@ -112,7 +131,15 @@ _VIDEO_AXES: tuple[str, ...] = ("IYX", "TYX", "QYX")
 
 
 class BeadMapError(ValueError):
-    """A bead source that cannot give a map (bad frames, too few spots or pairs)."""
+    """A bead source that cannot give a map (bad frames, too few spots or pairs).
+
+    ``evidence`` is the [`BeadEvidence`][] found before the map failed, for a source whose
+    spots were detected, else ``None``.
+    """
+
+    def __init__(self, message: str, *, evidence: BeadEvidence | None = None) -> None:
+        super().__init__(message)
+        self.evidence = evidence
 
 
 @dataclass(frozen=True)
@@ -183,12 +210,15 @@ class MapQuality:
       that hull and an extrapolation outside it, so a low value warns that much of
       the field is mapped with no bead near it. Fewer than three pairs, or pairs on
       one line, enclose no area and give 0.
+    * ``removed_pairs`` -- the donor position ``(x, y)`` of each matched pair that a person
+      left out of the fit (#917). The other fields do not count these pairs.
     """
 
     rms_residual: float
     n_pairs: int
     pair_residuals: tuple[float, ...]
     coverage: float
+    removed_pairs: tuple[tuple[float, float], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-serialisable record stored in the map's provenance."""
@@ -197,7 +227,56 @@ class MapQuality:
             "n_pairs": int(self.n_pairs),
             "pair_residuals": [float(r) for r in self.pair_residuals],
             "coverage": float(self.coverage),
+            "removed_pairs": [[float(x), float(y)] for x, y in self.removed_pairs],
         }
+
+
+@dataclass(frozen=True, eq=False)
+class BeadEvidence:
+    """The spots and the pairs a bead map was fitted on, as a person reviews them (#917).
+
+    Every position is ``[x, y]`` in pixels of its own channel image; [`in_frame`][
+    tether.imaging.beadmap.BeadEvidence.in_frame] moves it to the camera frame of ``image``.
+    The arrays of the pairs are in one order, the order of the fit.
+
+    * ``image`` -- the image the stages ran on.
+    * ``donor_geometry``, ``acceptor_geometry`` -- where the two channels are in ``image``.
+    * ``donor_spots``, ``acceptor_spots`` -- every spot found in each channel.
+    * ``donor_pairs``, ``acceptor_pairs`` -- the two positions of each matched pair.
+    * ``used`` -- whether the fit used the pair; ``False`` for a removed pair.
+    * ``mapped`` -- where the map puts the donor position in the acceptor channel, for every
+      pair, a removed one too. Not a number when no map was fitted.
+    """
+
+    image: np.ndarray
+    donor_geometry: ChannelGeometry
+    acceptor_geometry: ChannelGeometry
+    donor_spots: np.ndarray
+    acceptor_spots: np.ndarray
+    donor_pairs: np.ndarray
+    acceptor_pairs: np.ndarray
+    used: np.ndarray
+    mapped: np.ndarray
+
+    @property
+    def residuals(self) -> np.ndarray:
+        """The residual of each pair in px: from the mapped donor to the acceptor position."""
+        return np.hypot(*(self.acceptor_pairs - self.mapped).T)
+
+    def in_frame(self, channel: Literal["donor", "acceptor"], points: np.ndarray) -> np.ndarray:
+        """Return ``points`` of one channel image as ``[x, y]`` in the camera frame."""
+        geometry = self.donor_geometry if channel == "donor" else self.acceptor_geometry
+        y1, x1 = geometry.crop[:2]  # 1-based inclusive
+        return np.asarray(points, dtype=np.float64) + (x1 - 1, y1 - 1)
+
+    def residual_lines(self, scale: float) -> tuple[np.ndarray, np.ndarray]:
+        """Return the start and the end of each pair's residual, drawn ``scale`` times as long.
+
+        A line starts at the mapped donor position in the acceptor channel and points to the
+        acceptor spot of the pair. Both arrays are ``[x, y]`` in the camera frame.
+        """
+        start = self.in_frame("acceptor", self.mapped)
+        return start, start + scale * (self.acceptor_pairs - self.mapped)
 
 
 @dataclass(frozen=True, eq=False)
@@ -209,6 +288,8 @@ class BeadMapResult:
     source: BeadMapSource
     #: The image the stages ran on: the supplied image, or the video projection.
     image: np.ndarray
+    #: The spots and the pairs of the map, with the residual of each pair (#917).
+    evidence: BeadEvidence
     #: The acceptor file's source record of a bead file pair (#909); ``None`` for one file.
     acceptor_source: BeadMapSource | None = None
 
@@ -323,20 +404,56 @@ def _frame_range(frames: tuple[int, int] | None, n_frames: int) -> tuple[int, in
 def _half_split(
     width: int, height: int, donor_side: str
 ) -> tuple[ChannelGeometry, ChannelGeometry]:
-    """Donor/acceptor geometry for a vertical left/right split of the frame.
+    """Donor/acceptor geometry of a frame cut into two halves, ``donor_side`` the donor's.
 
-    The same split ``tether.project.extract`` makes for a movie: both halves are
-    ``width // 2`` wide (a trailing odd column is dropped) so the two detection
-    images share a shape, which the phase-correlation prealign needs.
+    The same split ``tether.project.extract`` makes for a movie of that layout: both halves
+    have one size (a trailing odd column or row is dropped), so the two detection images
+    share a shape, which the phase-correlation prealign needs.
     """
-    if donor_side not in ("left", "right"):
-        raise BeadMapError(f"donor_side must be 'left' or 'right', got {donor_side!r}")
-    half = width // 2
-    if half < 1:
-        raise BeadMapError(f"image too narrow ({width} px) to split into two channels")
-    left = ChannelGeometry(crop=(1, 1, height, half))
-    right = ChannelGeometry(crop=(1, half + 1, height, 2 * half))
-    return (left, right) if donor_side == "left" else (right, left)
+    try:
+        return bead_channel_layout(donor_side).geometries(height, width)
+    except ChannelLayoutError as exc:
+        raise BeadMapError(str(exc)) from exc
+
+
+def bead_channel_layout(donor_side: str) -> ChannelLayout:
+    """Return the channel layout of a bead frame whose donor half is ``donor_side``.
+
+    ``donor_side`` is one of [`BEAD_DONOR_SIDES`][]; another value raises
+    [`BeadMapError`][].
+
+    Examples
+    --------
+    >>> bead_channel_layout("top").kind
+    'top-bottom'
+    """
+    if donor_side not in BEAD_DONOR_SIDES:
+        raise BeadMapError(f"donor_side must be one of {BEAD_DONOR_SIDES}, got {donor_side!r}")
+    kind = LAYOUT_SIDE_BY_SIDE if donor_side in ("left", "right") else LAYOUT_TOP_BOTTOM
+    return ChannelLayout(kind=kind, donor=donor_side)
+
+
+def pair_key(position: str | Sequence[float]) -> str:
+    """Return the name of a bead pair: its donor position as ``"X,Y"``, to 0.01 px.
+
+    ``position`` is ``[x, y]`` in pixels of the donor channel, or that text. It is how
+    ``removed_pairs`` names a pair (#917). Raises [`BeadMapError`][] for anything else.
+
+    Examples
+    --------
+    >>> pair_key([12.0, 7.5]), pair_key("12, 7.50")
+    ('12,7.5', '12,7.5')
+    """
+    parts = position.split(",") if isinstance(position, str) else position
+    try:
+        x, y = (round(float(v), 2) + 0.0 for v in parts)
+        if not np.isfinite([x, y]).all():
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise BeadMapError(
+            f"a removed pair is named by its donor position 'X,Y' in pixels, got {position!r}"
+        ) from exc
+    return f"{x:.12g},{y:.12g}"
 
 
 def map_quality(
@@ -435,6 +552,7 @@ def bead_map(
     prealign_high_sigma: float = 20.0,
     pair_tol: float = 2.0,
     min_bead_spots: int = DEFAULT_MIN_BEAD_SPOTS,
+    removed_pairs: Sequence[str] = (),
     gate_px: float = DEFAULT_RMS_GATE_PX,
     on_over_gate: Literal["warn", "fail"] = "warn",
     app_version: str | None = None,
@@ -449,8 +567,8 @@ def bead_map(
     data : numpy.ndarray
         One image ``(H, W)`` (used as supplied) or a bead video ``(T, H, W)``
         (reduced by [`project_frames`][] with ``frames`` and ``projection``), in
-        camera counts. The full camera frame: it is split left/right into the
-        two channels.
+        camera counts. The full camera frame: it is split into the two channels
+        as ``donor_side`` says.
     source_id : str
         The identity of the source, stored with the map (for a file,
         [`bead_map_from_file`][] uses ``"sha256:<hex>"`` of its bytes).
@@ -461,8 +579,10 @@ def bead_map(
     projection : {"max", "mean"}, optional
         For a video only: the projection (default ``"max"``). Passing
         ``"mean"`` with an image is an error.
-    donor_side : {"left", "right"}, optional
-        Which half of the frame is the donor (default ``"left"``).
+    donor_side : {"left", "right", "top", "bottom"}, optional
+        Which half of the frame is the donor (default ``"left"``). ``"left"`` and
+        ``"right"`` cut the frame side by side, ``"top"`` and ``"bottom"`` one above
+        the other.
     detection_mode : str, optional
         The spot detector, as in ``tether extract`` (PRD §11.2; default
         ``"wavelet"``).
@@ -493,6 +613,10 @@ def bead_map(
     min_bead_spots : int, optional
         The least number of bead spots each half must have (PRD §11.2, default
         [`DEFAULT_MIN_BEAD_SPOTS`][]). Under it the source is refused.
+    removed_pairs : sequence of str, optional
+        The pairs that a person left out of the fit, each named by its donor position
+        ([`pair_key`][]; default none). They are found, paired and kept in the evidence
+        as the others are. A name that is no matched pair changes nothing.
     gate_px : float, optional
         The RMS gate on the fit residual, in pixels (default
         [`DEFAULT_RMS_GATE_PX`][tether.imaging.calibrate.DEFAULT_RMS_GATE_PX];
@@ -518,14 +642,15 @@ def bead_map(
     BeadMapResult
         The [`RegistrationMap`][] (``source="native"``; its ``provenance``
         holds ``bead_source``, ``map_quality`` and ``bead_settings``), the
-        [`MapQuality`][], the [`BeadMapSource`][] and the image used.
+        [`MapQuality`][], the [`BeadMapSource`][], the image used and the
+        [`BeadEvidence`][].
 
     Raises
     ------
     BeadMapError
         A bad shape, frame range or projection; fewer than ``min_bead_spots``
         spots in either half (the message gives both counts and the limit); or
-        fewer than two matched pairs.
+        fewer than two matched pairs, or fewer than two left after ``removed_pairs``.
 
     Examples
     --------
@@ -541,6 +666,7 @@ def bead_map(
         raise BeadMapError(f"min_bead_spots must be a positive integer, got {min_bead_spots}")
     if prealign not in ("translation", "similarity"):
         raise BeadMapError(f"prealign must be 'translation' or 'similarity', got {prealign!r}")
+    removed = {pair_key(name) for name in removed_pairs}
     image, source = _bead_image(data, source_id, frames, projection)
     acceptor_source = None
     if acceptor_data is not None:
@@ -580,12 +706,27 @@ def bead_map(
     donor_spots = detect_spots_by_mode(donor_det, **detect_kw)
     acceptor_spots = detect_spots_by_mode(acceptor_det, **detect_kw)
 
+    def evidence(donor: Any = (), acceptor: Any = (), used: Any = (), mapped: Any = None) -> Any:
+        donor = np.asarray(donor, dtype=np.float64).reshape(-1, 2)
+        return BeadEvidence(
+            image=image,
+            donor_geometry=donor_geom,
+            acceptor_geometry=acceptor_geom,
+            donor_spots=donor_spots,
+            acceptor_spots=acceptor_spots,
+            donor_pairs=donor,
+            acceptor_pairs=np.asarray(acceptor, dtype=np.float64).reshape(-1, 2),
+            used=np.asarray(used, dtype=bool),
+            mapped=np.full_like(donor, np.nan) if mapped is None else mapped,
+        )
+
     n_donor, n_acceptor = len(donor_spots), len(acceptor_spots)
     if n_donor < min_bead_spots or n_acceptor < min_bead_spots:
         raise BeadMapError(
             f"too few bead spots: {n_donor} in the donor half and {n_acceptor} in the "
             f"acceptor half; the limit is {int(min_bead_spots)} in each half "
-            "(min_bead_spots, PRD §11.2)"
+            "(min_bead_spots, PRD §11.2)",
+            evidence=evidence(),
         )
 
     if prealign == "similarity":
@@ -601,16 +742,25 @@ def bead_map(
             donor_det, acceptor_det, upsample_factor=prealign_upsample
         )
     paired = pair_control_points(donor_spots, acceptor_spots, tol=pair_tol, prealign=prealign_tf)
+    used = np.array([pair_key(p) not in removed for p in paired.reference], dtype=bool)
+    donor_used, acceptor_used = paired.reference[used], paired.moving[used]
     if len(paired.reference) < 2:
         raise BeadMapError(
             f"only {len(paired.reference)} bead pair(s) matched (need >= 2) from "
             f"{n_donor} donor and {n_acceptor} acceptor spots; check donor_side, the "
-            "detection settings or pair_tol"
+            "detection settings or pair_tol",
+            evidence=evidence(paired.reference, paired.moving, used),
+        )
+    if len(donor_used) < 2:
+        raise BeadMapError(
+            f"only {len(donor_used)} bead pair(s) left (need >= 2): {int((~used).sum())} of "
+            f"{len(used)} are removed",
+            evidence=evidence(paired.reference, paired.moving, used),
         )
 
     reg_map = fit_registration_map(
-        paired.reference,
-        paired.moving,
+        donor_used,
+        acceptor_used,
         reference_channel=_DONOR_CHANNEL,
         moving_channel=_ACCEPTOR_CHANNEL,
         reference_geometry=donor_geom,
@@ -622,7 +772,10 @@ def bead_map(
     )
 
     # --- quality record + provenance ---------------------------------------------
-    quality = map_quality(reg_map, paired.reference, paired.moving, field_shape=donor_det.shape)
+    quality = replace(
+        map_quality(reg_map, donor_used, acceptor_used, field_shape=donor_det.shape),
+        removed_pairs=tuple((float(x), float(y)) for x, y in paired.reference[~used]),
+    )
     provenance = dict(reg_map.provenance)
     provenance["bead_source"] = source.to_dict()
     if acceptor_source is not None:
@@ -642,12 +795,19 @@ def bead_map(
         "min_bead_spots": int(min_bead_spots),
         "n_donor_spots": int(n_donor),
         "n_acceptor_spots": int(n_acceptor),
+        "removed_pairs": sorted(removed),
     }
     return BeadMapResult(
         registration_map=replace(reg_map, provenance=provenance),
         quality=quality,
         source=source,
         image=image,
+        evidence=evidence(
+            paired.reference,
+            paired.moving,
+            used,
+            reg_map.apply_reference_to_moving(paired.reference),
+        ),
         acceptor_source=acceptor_source,
     )
 
@@ -689,6 +849,21 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def bead_image_from_file(
+    path: str | os.PathLike[str],
+    *,
+    frames: tuple[int, int] | None = None,
+    projection: str = "max",
+) -> np.ndarray:
+    """Return the image [`bead_map_from_file`][] makes a map on, with no detection (#917).
+
+    ``path``, ``frames`` and ``projection`` are read by the same rules, so a file that this
+    refuses with [`BeadMapError`][] gives no map either.
+    """
+    with _open_bead_file(Path(path), frames, projection) as (data, source_id):
+        return _bead_image(data, source_id, frames, projection)[0]
 
 
 def bead_map_from_file(

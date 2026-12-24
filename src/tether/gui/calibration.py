@@ -16,8 +16,12 @@ input. The two long commands run on a background worker of their own
 ([`TaskService`][tether.gui.task_service.TaskService], #343), so the window, its lock
 refresh and its other timers stay live while a map is made or a movie extracted; the
 result is applied on the main thread when the command finishes. One such command runs
-at a time, and the menu refuses another until it has finished. The mapping page with
-the spots, the pairs and the residual overlay is #917.
+at a time, and the menu refuses another until it has finished.
+
+**Make channel map…** opens the mapping page
+([`MappingPage`][tether.gui.mapping_page.MappingPage], #917): the bead image, the spots, the
+pairs and their residuals, and the quality record, where the map is revised and accepted. Its
+fits run here, as any other map does.
 
 A bead video whose frames are compressed or in separate pages makes a map, because the map
 reads its frames one at a time, while **Add movies…** refuses such a movie, which it reads in
@@ -35,6 +39,7 @@ from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.mapping_page import MappingPage
 from tether.gui.preferences import DialogFolders
 from tether.gui.registration_dialog import (
     WAITING_TEXT,
@@ -60,7 +65,6 @@ if TYPE_CHECKING:
 
 __all__ = ["ChannelMapActions"]
 
-_BEAD_FILTER = "Bead image or video (*.tif *.tiff);;All files (*)"
 _MAP_FILTER = "Channel map (*.npz)"
 _TETHER_FILTER = "Tether project (*.tether)"
 
@@ -86,7 +90,10 @@ class ChannelMapActions:
     object with ``start(name)`` and ``stop()``, default none).
     ``warning`` shows extraction warnings and defaults to ``status``. ``folders`` is the
     [`DialogFolders`][tether.gui.preferences.DialogFolders] the save dialogs start in
-    (#1945), one that remembers nothing by default.
+    (#1945), one that remembers nothing by default. ``project_path``, ``run_write``,
+    ``curator`` and ``use_map`` are what the mapping page needs of the shell to accept a map
+    and to give it to the extraction page
+    ([`MappingPage`][tether.gui.mapping_page.MappingPage]).
 
     [`make_map`][tether.gui.calibration.ChannelMapActions.make_map] and
     [`extract_with_map`][tether.gui.calibration.ChannelMapActions.extract_with_map]
@@ -105,6 +112,10 @@ class ChannelMapActions:
         indicator: Any = None,
         warning: Callable[[str], None] | None = None,
         folders: DialogFolders | None = None,
+        project_path: Callable[[], Path | None] = lambda: None,
+        run_write: Callable[..., bool] | None = None,
+        curator: Callable[[], str | None] = lambda: None,
+        use_map: Callable[[str, Path], object] | None = None,
     ) -> None:
         self._status = status
         self._folders = folders if folders is not None else DialogFolders()
@@ -116,6 +127,18 @@ class ChannelMapActions:
         self._last_result: MapCreateResult | ExtractResult | None = None
         # The dialog that waits for the answer on an over-gate map (#351), or None.
         self._over_gate_dialog: OverGateDialog | None = None
+        self._page: MappingPage | None = None  # made when it is first opened (#917)
+        self._page_needs = {
+            "project_path": project_path,
+            "run_write": run_write,
+            "curator": curator,
+            "use_map": use_map,
+        }
+
+    @property
+    def mapping_page(self) -> MappingPage | None:
+        """The mapping page (#917), ``None`` until it is first opened."""
+        return self._page
 
     @property
     def map_path(self) -> Path | None:
@@ -159,11 +182,16 @@ class ChannelMapActions:
         map over the RMS gate is still kept, and the status line says it is
         low-confidence.
         """
+        return self.run_map(
+            MapCreateRequest(source=str(source), output=str(output), overwrite=overwrite)
+        )
+
+    def run_map(self, request: MapCreateRequest) -> bool:
+        """Start ``request`` as [`make_map`][] does; the mapping page fits with it (#917)."""
         if self._refuse_while_busy("Channel map"):
             return False
-        request = MapCreateRequest(source=str(source), output=str(output), overwrite=overwrite)
-        self._status(f"Making channel map {Path(output).name}…")
-        return self._start(request, None, "Making channel map", self._finish_make_map)
+        self._status(f"Making channel map {Path(request.output).name}…")
+        return self._start(request, request, "Making channel map", self._finish_make_map)
 
     def choose_map(self, path: str | PathLike[str]) -> Path | None:
         """Keep an existing ``.npz`` map file as the session's map.
@@ -226,6 +254,9 @@ class ChannelMapActions:
         if self._over_gate_dialog is not None:
             self._over_gate_dialog.dismiss()  # nothing was written, and nothing is
             self._over_gate_dialog = None
+        if self._page is not None:
+            self._page.close()
+            self._page = None
         self._tasks.abandon()
         self._tasks.shutdown()
 
@@ -254,6 +285,11 @@ class ChannelMapActions:
         return task is not None
 
     def _finish_make_map(self, outcome: TaskOutcome) -> None:
+        self._show_made_map(outcome)
+        if self._page is not None:
+            self._page.fit_finished(outcome)
+
+    def _show_made_map(self, outcome: TaskOutcome) -> None:
         from tether.gui.tasks import TaskState
 
         if outcome.state is not TaskState.DONE:
@@ -302,6 +338,7 @@ class ChannelMapActions:
             refused,
             request.movie,
             on_choice=partial(self._answer_over_gate, request, refused),
+            open_mapping=self.open_mapping,
             parent=self._window,
         )
         dialog.open()
@@ -326,26 +363,35 @@ class ChannelMapActions:
 
     # --- dialogs ----------------------------------------------------------------
 
-    def make_map_dialog(self) -> None:
-        """Menu entry: pick a bead file and a map file name, then make the map."""
-        from pyqtgraph.Qt import QtWidgets
+    def open_mapping(self) -> MappingPage:
+        """Open the mapping page, as it was left, and return it (#917)."""
+        if self._page is None:
+            self._page = MappingPage(
+                fit=self.run_map,
+                choose_output=self._ask_map_file,
+                status=self._status,
+                window=self._window,
+                **self._page_needs,
+            )
+        self._page.show()
+        return self._page
 
-        source, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self._window, "Bead image or video", "", _BEAD_FILTER
-        )
-        if not source:
-            self._status("Channel map cancelled")
-            return
+    def make_map_dialog(self) -> None:
+        """Menu entry: open the mapping page, which asks for the bead file and the map file."""
+        self.open_mapping()
+
+    def _ask_map_file(self, source: str) -> tuple[str, bool] | None:
+        """Ask for the map file of the bead file ``source``; ``None`` when none is given.
+
+        The second value is whether an existing file may be replaced.
+        """
         output = self._save_name("channel_map", "Save channel map", source, ".npz", _MAP_FILTER)
         if not output:
-            self._status("Channel map cancelled")
-            return
+            return None
         # The dialog asked before replacing the name it returned; a name the suffix
         # changes was never asked about, so an existing file there is refused.
         asked = output.lower().endswith(".npz")
-        if not asked:
-            output += ".npz"
-        self.make_map(source, output, overwrite=asked)
+        return (output if asked else f"{output}.npz"), asked
 
     def choose_map_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Menu entry: pick an existing map file."""
