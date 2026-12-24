@@ -992,10 +992,11 @@ Undo does not take back a correction pass, an idealization, an import or a chang
 Sometimes Tether cannot read a molecule's state around an action, or a write fails part way.
 Then Tether keeps what was stored and removes that molecule's actions from both lists.
 
-One undo or redo can write several molecules, for example after a threshold reject. It can
-fail part way too. Then the status bar gives the molecules that were written back and those
-that were not. It names at most ten of each. The **Messages** panel names them all under the
-message. The action leaves the lists, so correct the other molecules by hand.
+The undo or redo of a threshold reject writes several molecules, and it can fail part way. So
+can that of **Mark photobleach for all molecules**. Then the status bar gives the molecules
+that were written back and those that were not. It names at most ten of each. The **Messages**
+panel names them all under the message. The action leaves the lists, so correct the other
+molecules by hand.
 
 An import or a bulk reject can also change a molecule after an action on the list. Then the
 undo of that action does not run. The status bar says so, and the molecule's actions leave
