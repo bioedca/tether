@@ -300,6 +300,7 @@ def run_preview(
     map_path: str | PathLike[str] | None = None,
     map_optics: str | None = None,
     confirm_optics: bool = False,
+    cancel: Any = None,
 ) -> tuple[PreviewMovie, ExtractionPreview]:
     """Open ``movie`` and run the stage preview on it, with the registration source given.
 
@@ -314,6 +315,9 @@ def run_preview(
     ``confirm_optics``, which mean what they mean for ``extract_movie``: a map the check
     refuses raises ``ExtractionError`` with the message extraction gives, before any
     stage runs.
+    ``cancel`` is a token with ``raise_if_cancelled()``, such as the window's background-task
+    token. It is asked between the stages, so a cancelled preview runs no later stage, closes
+    the movie and raises what the token raises (#2054).
     Returns the open [`PreviewMovie`][] (the caller closes it) and the preview. Raises
     ``ExtractionError`` or an ``OSError`` when the inputs cannot be read; a stage that
     fails is a result, not an error.
@@ -347,7 +351,9 @@ def run_preview(
                 map_optics=map_optics,
                 confirm_optics=confirm_optics,
             )
-        preview = preview_extraction(source.data, options=options, registration=registration)
+        preview = preview_extraction(
+            source.data, options=options, registration=registration, cancel=cancel
+        )
     except BaseException:
         source.close()
         raise

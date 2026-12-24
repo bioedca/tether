@@ -811,7 +811,7 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 | `--donor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the donor rectangle of every movie. |
 | `--acceptor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the acceptor rectangle of every movie. |
 | `--no-idealize` | off | Skip the idealization stage, so the run only extracts and corrects. |
-| `--overwrite` | off | Extract an incomplete output again, or a completed extraction that the current `fail` policy rejects. You cannot give it with `--into` (note 6). |
+| `--overwrite` | off | Extract an incomplete output again, or a completed extraction that the current `fail` policy rejects. Tether does not replace an incomplete output that holds labels, tags or an audit log (note 6). You cannot give it with `--into`. |
 | `--log PATH` | `<out-dir>/batch-log.jsonl`, or `<project>-batch-log.jsonl` beside the `--into` project | Write a JSONL structured log to this path. |
 | `--max-restarts N` | `3` | Restart the idealization of a movie up to N times after a transient sidecar failure, a crash or a time-out. `0` disables restarts. |
 | `--sidecar-timeout SECONDS` | `1800` | The sidecar time-out of each idealization call, in seconds. |
@@ -834,7 +834,9 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 5. Under `fail`, Tether still writes the project file, so you can inspect it. On a resumed run,
    Tether evaluates the saved residual again. See
    [How policy `fail` behaves on resume](#how-policy-fail-behaves-on-resume).
-6. An accepted completed checkpoint is still skipped.
+6. An accepted completed checkpoint is still skipped. An incomplete output can hold curation, for
+   example a Deep-LASI import that has the name of the output. Its movie then fails, and Tether
+   does not change the project. Choose another `--out-dir`, or move the project.
 7. Idealization runs in the isolated tMAVEN sidecar, not in the application environment. Without
    `--sidecar-python`, Tether uses `$TETHER_SIDECAR_PYTHON`. An installed build also falls back
    to the `envs/sidecar` interpreter that comes with the application. So a normal install needs
@@ -1122,6 +1124,8 @@ read-only:
 | `exists, complete: will be skipped` | holds every stage the run asks for |
 | `exists: will resume at` a stage | holds some stages, and the run does the others |
 | `exists, incomplete:` | holds no finished extraction, and only `--overwrite` replaces it |
+| `exists, incomplete: will fail; it holds curation` | holds no finished extraction, but holds labels, tags or an audit log, and `--overwrite` does not replace it |
+| `exists, incomplete: will fail; it cannot be checked for curation` | is an HDF5 file that Tether cannot read, and `--overwrite` does not replace it |
 | `exists, over the gate:` | holds an extraction that `--policy fail` rejects |
 | `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, also when `--policy fail` rejects it |
 | `will fail:` and a reader | is not read: `--adapter` names another reader than the one that opens the movie |
@@ -3011,7 +3015,7 @@ out/movie_010.tether
     curation: in progress (120 accepted, 30 rejected, 64 undecided)
     corrections: not started (correction state APPARENT_REVIEW)
   Analyze
-    analysis sets: not available in this version (#934)
+    analysis sets: not available in this version (#935)
     fits: stale (1 model)
     results: not available in this version (#943)
   Deposit

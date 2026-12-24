@@ -12,7 +12,8 @@ user:
   A file
   that is not added is one line of the message under the page, with what to do when the
   file only stores its frames in a way the in-place reader cannot read (#1940), and the
-  reader's own words under **Details**;
+  reader's own words under **Details**. The page scrolls to that message and puts a frame
+  around it, which stays until the next message (#2151);
 * **pairs two movies** as the donor and the acceptor files of one acquisition (#909). The
   pair is refused when the frame count, the frame time, the pixel type or the frame size
   differ;
@@ -23,7 +24,8 @@ user:
   no layout of its own shows the layout last applied, marked as not applied yet. The frame
   view fits the frame when a movie is shown, sets its contrast from the frame, and has a
   black and a white level to change the contrast and a slider to show any frame (#1944),
-  which a worker of its own reads, so the window stays live meanwhile (#2041).
+  which a worker of its own reads, so the window stays live meanwhile (#2041) and the
+  label beside the slider names the frame being read (#2205).
   The **Halves** row gives the mean intensity of each half of the frame on show, as the
   layout sets them now, as plain numbers that describe the frame and are no verdict on which
   half is the donor (#1952);
@@ -333,7 +335,7 @@ class ImportPage:
         outer.setAccessibleName("Import")
         outer_layout = QtWidgets.QVBoxLayout(outer)
         outer_layout.setContentsMargins(0, 0, 0, 0)
-        scroll = QtWidgets.QScrollArea()
+        scroll = self._scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         outer_layout.addWidget(scroll)
@@ -505,6 +507,8 @@ class ImportPage:
         # File names and reader errors are never read as markup (#1528).
         self._message.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._message.setAccessibleName("Import message")
+        self._message.setLineWidth(2)  # of the frame that marks refused movies (#2151)
+        self._message.setMargin(4)
         self._message.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._message)
         from tether.gui import about
@@ -688,18 +692,31 @@ class ImportPage:
         if refused:
             status += f" Not added: {len(refused)} file(s), listed on the Import panel."
         self._say(refusal_text(len(found), refused), status=status.strip() or None, refused=refused)
-        if not found:  # keep the list and the draft as they are (#1528)
-            return
-        current = None
-        for description, frame in found:
-            self._frames[description.path] = frame
-            # A file read again may be another movie: a frame time typed for the old one
-            # must not go with it into a project.
-            self._typed.pop(description.path, None)
-            current = self._place(description)
-        # A file read again may have changed: the view starts again at its first frame.
-        self._frame_path = None
-        self._refresh_list(current)
+        if found:  # else keep the list and the draft as they are (#1528)
+            current = None
+            for description, frame in found:
+                self._frames[description.path] = frame
+                # A file read again may be another movie: a frame time typed for the old one
+                # must not go with it into a project.
+                self._typed.pop(description.path, None)
+                current = self._place(description)
+            # A file read again may have changed: the view starts again at its first frame.
+            self._frame_path = None
+            self._refresh_list(current)
+        if refused:  # last, since a movie shown above the message moves it
+            self._scroll_to_message()
+
+    def _scroll_to_message(self) -> None:
+        """Put the first line of the message in view, at the top when there is room (#2151)."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        # The new text has not been laid out yet, so give the page its new height now.
+        self._scroll.widget().layout().activate()
+        QtWidgets.QApplication.sendEvent(
+            self._scroll, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest)
+        )
+        self._scroll.horizontalScrollBar().setValue(0)  # where each line and file name starts
+        self._scroll.verticalScrollBar().setValue(self._message.y())
 
     def _place(self, movie: mi.MovieDescription) -> int:
         """Add ``movie``, or replace the entry that already holds its file; return its row.
@@ -1061,11 +1078,13 @@ class ImportPage:
             return
         self._wanted = None  # a read for an earlier position of the slider is not shown
         if index == self._frame_index:  # moved back to the frame on show
+            self._label_frame()
             return
         if index == 0:  # in memory since the movie was added
             self._show_frame(None, 0)
             return
         self._wanted = _WantedFrame(entry.donor.path, index)
+        self._label_frame()
         self._read_wanted()
 
     def _read_wanted(self) -> None:
@@ -1099,11 +1118,34 @@ class ImportPage:
         self._frame_slider.blockSignals(True)
         self._frame_slider.setValue(self._frame_index)
         self._frame_slider.blockSignals(False)
+        self._label_frame()
+
+    def _label_frame(self) -> None:
+        """Name the frame that the view waits for, or else the frame on show (#2205)."""
+        frames = self._frame_slider.maximum() + 1
+        if self._wanted is not None:
+            self._frame_label.setText(_reading_text(self._wanted.index + 1))
+        else:
+            self._frame_label.setText(_frame_text(self._frame_index + 1, frames))
+
+    def _reserve_label(self, frames: int) -> None:
+        """Make the label as wide as its longest text for a movie of ``frames`` frames.
+
+        The slider beside it then keeps its width. If the slider widened while its handle is
+        dragged, the same mouse position would select another frame (#2205).
+        """
+        widest = 0
+        for digit in "0123456789" if frames else "":  # digits differ in width in some fonts
+            number = digit * len(str(frames))
+            for text in (_reading_text(number), _frame_text(number, frames)):
+                self._frame_label.setText(text)
+                widest = max(widest, self._frame_label.sizeHint().width())
+        self._frame_label.setMinimumWidth(widest)
 
     def _show_frame(self, frame: np.ndarray | None, index: int) -> None:
         """Show ``frame``, frame ``index`` of the movie; ``None`` is its first frame."""
         self._other_frame, self._frame_index = frame, index
-        self._frame_label.setText(f"Frame {index + 1} of {self._frame_slider.maximum() + 1}")
+        self._label_frame()
         self._draft_changed()
 
     def _reset_frame(self, entry: ImportEntry | None) -> None:
@@ -1119,7 +1161,8 @@ class ImportPage:
         self._frame_slider.setValue(0)
         self._frame_slider.blockSignals(False)
         self._frame_slider.setEnabled(frames > 1)
-        self._frame_label.setText(f"Frame 1 of {frames}" if frames else "")
+        self._reserve_label(frames)
+        self._frame_label.setText(_frame_text(1, frames) if frames else "")
 
     def _show_entry(self, *_args: object) -> None:
         entry = self._current()
@@ -1320,13 +1363,20 @@ class ImportPage:
         """Show the project at ``path``; ``project`` is its writable session, or ``None``.
 
         Without a writable session the lists show, and the repair and frame-time actions
-        are refused.
+        are refused. The selected source and movie stay selected while the same project is
+        shown again; another project opens with neither selected.
         """
+        shown = self._project_path
         self._project_path = None if path is None else Path(path)
+        if self._project_path != shown:
+            _select_row(self._source_table, None)
+            _select_row(self._time_table, None)
         self._project = project
         self._show_project()
 
     def _show_project(self) -> None:
+        # A row can hold another source once the project is read again (#2200).
+        source_id, movie_id = self._selected_source(), self._selected_time()
         self._sources, self._frame_times, self._movie_names = (), (), {}
         if self._project_path is not None:
             try:
@@ -1357,6 +1407,8 @@ class ImportPage:
                 for t in self._frame_times
             ],
         )
+        _select_row(self._source_table, _row_of(source_id, [s.source_id for s in self._sources]))
+        _select_row(self._time_table, _row_of(movie_id, [t.movie_id for t in self._frame_times]))
         self._show_movie_ids()
 
     def set_detail_level(self, level: str) -> None:
@@ -1441,6 +1493,10 @@ class ImportPage:
         self._say(f"Frame time of {record.movie_id}: {record.seconds:g} s, {record.state}")
         return True
 
+    def _selected_source(self) -> str | None:
+        row = self._source_table.currentRow()
+        return self._sources[row].source_id if 0 <= row < len(self._sources) else None
+
     def _selected_time(self) -> str | None:
         row = self._time_table.currentRow()
         return self._frame_times[row].movie_id if 0 <= row < len(self._frame_times) else None
@@ -1516,10 +1572,13 @@ class ImportPage:
     ) -> None:
         """Show ``text`` under the page and ``status`` (default ``text``) in the status bar.
 
-        The guide link and **Details** show only with the message of the files ``refused``.
+        The guide link and **Details** show only with the message of the files ``refused``,
+        and so does the frame around the message, which marks it without colour (#2151).
         In the window's Messages panel, each refused file, and each of ``entries`` (one per
         affected movie), is an entry of its own under the status line (#1925).
         """
+        shape = type(self._message).Shape
+        self._message.setFrameShape(shape.Box if refused else shape.NoFrame)
         if isinstance(text, RefusalMessage):
             show_refusal(text, Place.INLINE, self._message)
             text = text.text
@@ -1559,6 +1618,16 @@ def _auto_levels(frame: np.ndarray) -> tuple[float, float]:
         return 0.0, 1.0
     low, high = (float(v) for v in np.percentile(values, _CONTRAST_PERCENTILES))
     return (low, high) if high > low else (low, low + 1.0)
+
+
+def _frame_text(number: int | str, frames: int) -> str:
+    """Return the label of the frame on show, counted from 1."""
+    return f"Frame {number} of {frames}"
+
+
+def _reading_text(number: int | str) -> str:
+    """Return the label while frame ``number`` is read; short, to leave the slider its width."""
+    return f"Reading frame {number}…"
 
 
 def _read_frame(path: Path, index: int) -> np.ndarray:
@@ -1605,6 +1674,23 @@ def _table(headers: Sequence[str], name: str) -> Any:
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
     return table
+
+
+def _row_of(chosen: str | None, ids: Sequence[str]) -> int | None:
+    """Return the row of the id ``chosen`` in ``ids``, or ``None`` when it is not there."""
+    return ids.index(chosen) if chosen in ids else None
+
+
+def _select_row(table: Any, row: int | None) -> None:
+    """Make ``row`` the selected and the current row of ``table``; ``None``: no row."""
+    from pyqtgraph.Qt import QtCore
+
+    if row is None:
+        table.selectionModel().clear()
+        return
+    # The command is explicit: the default one depends on the keys held down at the time.
+    flag = QtCore.QItemSelectionModel.SelectionFlag
+    table.setCurrentCell(row, max(table.currentColumn(), 0), flag.ClearAndSelect | flag.Rows)
 
 
 def _fill(table: Any, rows: Sequence[tuple[str, ...]]) -> None:

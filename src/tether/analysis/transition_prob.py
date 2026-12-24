@@ -45,7 +45,7 @@ References
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -113,6 +113,7 @@ class TransitionProbHistogram:
     n_molecules: int  # molecules occupying init_state with an observed successor
     kde_x: np.ndarray | None  # (kde_points,) float64 — KDE abscissa, or None
     kde_y: np.ndarray | None  # (kde_points,) float64 — KDE density, or None
+    model_type: str | None = None  # the stored type of the fit, None for the pure core
 
     @property
     def n_bins(self) -> int:
@@ -340,12 +341,16 @@ def population_transition_prob_histogram(
     KeyError
         No ``/idealization/{model_name}`` in the store.
     ValueError
-        ``init_state`` or ``final_state`` is not a valid state index of the model.
+        ``init_state`` or ``final_state`` is not a valid state index of the model, or the
+        model has no ordered state path (a mixture model;
+        [`tether.analysis.capabilities`][]).
     """
     from tether.analysis._store import fresh_selection, windowed_states
+    from tether.analysis.capabilities import require_output
     from tether.project.idealize import read_idealization
 
     stored = read_idealization(project, model_name)
+    require_output(stored.model_type, model_name, "transition_density")
     nstates = int(stored.nstates)
     for label, state in (("init_state", int(init_state)), ("final_state", int(final_state))):
         if not 0 <= state < nstates:
@@ -357,7 +362,7 @@ def population_transition_prob_histogram(
     keys = fresh_selection(project, model_name, molecule_keys, include_stale)
 
     states = windowed_states(project, model_name, keys, include_rejected)
-    return transition_prob_histogram(
+    histogram = transition_prob_histogram(
         states,
         init_state=int(init_state),
         final_state=int(final_state),
@@ -368,3 +373,4 @@ def population_transition_prob_histogram(
         kde_bandwidth=kde_bandwidth,
         kde_points=kde_points,
     )
+    return replace(histogram, model_type=stored.model_type)

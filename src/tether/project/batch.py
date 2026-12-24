@@ -834,6 +834,38 @@ def _checkpoint_has_review_or_generation_history(path: Path) -> bool:
         return molecules is not None and bool(molecules["curation_label"].any())
 
 
+def _incomplete_output_curation(path: Path) -> str | None:
+    """Why ``overwrite`` must not replace an output with no finished extraction (#2199).
+
+    Such an output can be an analysis-only import, whose molecules a curator can label and
+    tag. ``None`` when it holds no label, tag or audit log, or is not an HDF5 file. The run
+    and the dry-run plan both use this answer. An HDF5 file that cannot be read is refused,
+    because it may hold curation.
+    """
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb"):  # is_hdf5 below reads a file it may not open as "not HDF5"
+            pass
+        import h5py  # noqa: PLC0415
+
+        if not h5py.is_hdf5(path):
+            return None
+        curated = _checkpoint_has_review_or_generation_history(path)
+        if not curated:
+            with h5py.File(path, "r") as f:
+                rekeys = f.get("settings/condition_audit")
+                curated = rekeys is not None and len(rekeys) > 0
+    except Exception as exc:
+        return f"it cannot be checked for curation: {exc} (move or delete the file first)"
+    if not curated:
+        return None
+    return (
+        "it holds curation (labels, tags or an audit log), which --overwrite would delete "
+        "(choose another destination, or move the existing project)"
+    )
+
+
 def _stored_donor_side_check(path: Path) -> dict[str, Any] | None:
     """Read the advisory donor-side check back from a saved extraction profile (#646).
 
@@ -1449,7 +1481,8 @@ def run_batch(
     overwrite
         Re-extract a movie whose ``output_path`` is incomplete, or whose completed
         extraction is rejected by ``policy="fail"``. Accepted completed extractions
-        remain skipped via checkpoint.
+        remain skipped via checkpoint. A movie whose incomplete output holds labels, tags
+        or an audit log fails instead, and that project does not change (#2199).
     stamp_provenance
         Write the additive ``/settings/batch`` provenance group into each project.
     log
@@ -1843,6 +1876,14 @@ def _do_extract(
             runner_kwargs: dict[str, Any] = {}
             if publish_guard is not None:
                 runner_kwargs["publish_guard"] = publish_guard
+            if overwrite and not rejected_checkpoint:
+                # Checked under the lock, so no writer adds curation after the check.
+                curation = _incomplete_output_curation(job.output_path)
+                if curation is not None:
+                    rec.canonical_write_safe = False  # the project stays as it is
+                    raise ValueError(
+                        f"{job.output_path} holds no finished extraction, and {curation}"
+                    )
             summary = runner(
                 job.movie_path,
                 job.output_path,
