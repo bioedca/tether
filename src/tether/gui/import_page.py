@@ -1621,8 +1621,10 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
     from pyqtgraph.Qt import QtWidgets
 
     class DropWidget(QtWidgets.QWidget):
-        def __init__(self) -> None:
+        def __init__(self, on_drop: Callable[[list[str]], object]) -> None:
             super().__init__()
+            # On the instance: a class whose closure reaches its instance is never freed (#2095).
+            self._on_drop = on_drop
             self.setAcceptDrops(True)
 
         @staticmethod
@@ -1644,6 +1646,6 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
             paths = self._paths(event)
             if paths:
                 event.acceptProposedAction()
-                on_drop(paths)
+                self._on_drop(paths)
 
-    return DropWidget()
+    return DropWidget(on_drop)

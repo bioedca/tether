@@ -28,9 +28,10 @@ The harness itself is ``tests/_gui_harness.py``.
 
 While a test runs, the garbage collector does not read the heap that earlier tests left, and
 a pass over the whole heap runs only between tests. A modal window that a test leaves open is
-hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below). Where the job asks,
-the pytest-xdist workers of a session work in shifts (``pytest_xdist_make_scheduler`` below),
-and each numeric library has one thread in a worker (``pytest_xdist_setupnodes`` below).
+hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below), and the widgets the
+test scheduled for deletion are deleted (#2095). Where the job asks, the pytest-xdist workers
+of a session work in shifts (``pytest_xdist_make_scheduler`` below), and each numeric library
+has one thread in a worker (``pytest_xdist_setupnodes`` below).
 
 Every pytest run loads this file, the isolated sidecar and deep environments included, so it
 imports only the standard library and pytest, and it loads the runner module only when a
@@ -223,11 +224,23 @@ def _take_the_focus_from_a_hidden_window() -> None:
         focus.clearFocus()
 
 
+def _delete_what_the_test_scheduled() -> None:
+    """Deliver the ``deleteLater`` calls that are still open when a test ends (#2095).
+
+    ``qtbot`` closes each widget of a test and schedules its deletion. Qt delivers that only
+    from a running event loop, which is the first wait of a later test. Until then each closed
+    window stays alive, and that wait spends its time on the windows of other tests.
+    """
+    core = sys.modules.get("PySide6.QtCore")
+    if core is not None and core.QCoreApplication.instance() is not None:
+        core.QCoreApplication.sendPostedEvents(None, core.QEvent.Type.DeferredDelete.value)
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     """Let the garbage collector read the heap of earlier tests only between tests (#2118).
 
-    A session keeps much of what its tests made, because a closed shell is not freed (#2095).
+    A session kept much of what its tests made, because a closed shell was not freed (#2095).
     Late in a Windows leg that three workers ran from start to end, each held 4 to 8 GiB,
     more than the runner has, so a large part was in the pagefile. A full pass of the cyclic
     collector reads all of it, and such passes took 12 s to 143 s for 5 to 8 s of computing. A
@@ -246,6 +259,7 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
 
     A modal window that the test left open is hidden first (``_hide_modal_windows_left_open``),
     and a hidden window does not keep the focus (``_take_the_focus_from_a_hidden_window``).
+    Then what the test scheduled for deletion is deleted (``_delete_what_the_test_scheduled``).
 
     The first test of a process has such a pass before it. A pytest-xdist worker of a later
     shift (``pytest_xdist_make_scheduler`` below) did nothing since it collected the tests, so
@@ -257,6 +271,7 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     yield
     _hide_modal_windows_left_open()
     _take_the_focus_from_a_hidden_window()
+    _delete_what_the_test_scheduled()
     gc.unfreeze()
     if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
         _read_the_whole_heap()
@@ -309,7 +324,7 @@ SHIFTS_ENV = "TETHER_TEST_SHIFTS"
 def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
     """Run the pytest-xdist workers of a session in shifts where ``$TETHER_TEST_SHIFTS`` asks.
 
-    A worker keeps much of what its tests made, because a closed shell is not freed (#2095).
+    A worker kept much of what its tests made, because a closed shell was not freed (#2095).
     Three workers that ran the whole Windows leg held 4 to 8 GiB each by its end, more than
     the 16 GiB of the runner, and whatever then read memory that was in the pagefile stood
     still: a test that takes 5 s to 18 s in most runs failed a ``qtbot`` wait of 60 s (#2118).
