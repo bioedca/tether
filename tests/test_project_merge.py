@@ -926,38 +926,96 @@ def test_rows_that_name_the_owners_file_are_refused_unless_it_holds_them(tmp_pat
     assert owner.read_bytes() == before
 
 
-def test_a_merge_enters_the_callers_guard_last_and_writes_only_inside_it(tmp_path) -> None:
-    """An adoption rewrites whole /molecules rows, so it excludes the window and tag writes."""
-    from concurrent.futures import ThreadPoolExecutor
-    from contextlib import contextmanager
-
-    from tether.project.features import WINDOW_WRITE_GUARD
-
+def _a_split_with_one_new_label(tmp_path):
     owner, split = tmp_path / "owner.tether", tmp_path / "split.tether"
     keys = _store(owner, n=3)
     _store(split, n=3)
     accept(split, keys[0], labeler="bob")
+    return owner, split
+
+
+def _another_writer():
+    from tether.project import lock
+
+    return lock.LockIdentity(host="other-machine", user="someone-else", pid=4242)
+
+
+@pytest.mark.parametrize("name", ["holding", "writing"])
+def test_a_merge_proves_the_lock_last_and_writes_only_inside_it(
+    tmp_path, monkeypatch, name
+) -> None:
+    """An adoption rewrites whole /molecules rows, so it excludes the window and tag writes."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+
+    from tether.project import lock
+    from tether.project.features import WINDOW_WRITE_GUARD
+
+    owner, split = _a_split_with_one_new_label(tmp_path)
     before = owner.read_bytes()
     seen = []
+    real = getattr(lock, name)
 
     @contextmanager
-    def guard():
-        with ThreadPoolExecutor(1) as other:  # reentrant, so another thread asks for it
-            free = other.submit(WINDOW_WRITE_GUARD.acquire, blocking=False).result()
-        seen.append((free, owner.read_bytes() == before))
-        yield
-        seen.append(_n_rows(owner))
+    def watched(*args, **kwargs):
+        with real(*args, **kwargs):
+            with ThreadPoolExecutor(1) as other:  # reentrant, so another thread asks for it
+                free = other.submit(WINDOW_WRITE_GUARD.acquire, blocking=False).result()
+            seen.append((free, owner.read_bytes() == before))
+            yield
+            seen.append(_n_rows(owner))
 
-    @contextmanager
-    def refused():
-        raise RuntimeError("the lock is gone")
-        yield
-
-    with pytest.raises(RuntimeError, match="the lock is gone"):
-        merge_labels(owner, split, write_guard=refused)
-    assert owner.read_bytes() == before
-    assert merge_labels(owner, split, write_guard=guard).weights_recomputed == 1
+    monkeypatch.setattr(lock, name, watched)
+    held = lock.acquire(owner) if name == "holding" else None
+    assert merge_labels(owner, split, held=held).weights_recomputed == 1
     assert seen == [(False, True), 1]
+
+
+def test_a_merge_without_a_lock_is_refused_while_another_writer_holds_it(tmp_path) -> None:
+    from tether.project import lock
+
+    owner, split = _a_split_with_one_new_label(tmp_path)
+    before = owner.read_bytes()
+    theirs = lock.acquire(owner, identity=_another_writer())
+    with pytest.raises(lock.LockedError):
+        merge_labels(owner, split)
+    assert owner.read_bytes() == before
+    lock.release(owner, theirs)
+    assert merge_labels(owner, split).appended == 1
+    assert lock.read_lock(owner) is None  # an unlocked project stays unlocked
+
+
+def test_a_merge_is_refused_once_its_lock_was_taken_over_or_released(tmp_path) -> None:
+    from tether.project import lock
+
+    owner, split = _a_split_with_one_new_label(tmp_path)
+    before = owner.read_bytes()
+    held = lock.acquire(owner)
+    theirs, _ = lock.steal_lock(owner, identity=_another_writer())
+    with pytest.raises(lock.LockedError):
+        merge_labels(owner, split, held=held)
+    lock.release(owner, theirs)
+    with pytest.raises(lock.LockedError):
+        merge_labels(owner, split, held=held)
+    assert owner.read_bytes() == before
+
+
+def test_a_merge_is_refused_while_a_publish_of_this_process_reserves_the_file(tmp_path) -> None:
+    """A valid lock is not enough: another thread can be about to replace the file (§5.4)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tether.project import lock
+
+    owner, split = _a_split_with_one_new_label(tmp_path)
+    before = owner.read_bytes()
+    held = lock.acquire(owner)
+    with ThreadPoolExecutor(1) as other:
+        reservation = other.submit(lock.acquire_process_reservation, owner).result()
+        with pytest.raises(lock.LockedError):
+            merge_labels(owner, split, held=held)
+        assert owner.read_bytes() == before
+        other.submit(lock.release_process_reservation, owner, reservation).result()
+    assert merge_labels(owner, split, held=held).appended == 1
 
 
 def test_a_copy_for_sharing_is_refused_and_the_message_says_why(tmp_path) -> None:

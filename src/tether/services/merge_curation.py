@@ -36,7 +36,6 @@ A file that is not a split of the open project is refused with the message of
 from __future__ import annotations
 
 import re
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -45,9 +44,8 @@ from uuid import uuid4
 from tether.services.base import CommandFailed, RequestRefused
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Iterable, Sequence
 
-    from tether.project.lock import LockInfo
     from tether.project.merge import MergePreview, MergeReport, SplitSnapshot
 
 __all__ = [
@@ -309,20 +307,6 @@ def _conditions_with_model(path: Path, conditions: Iterable[str]) -> tuple[str, 
     return tuple(sorted({c for c in conditions if c in referenced}))
 
 
-@contextmanager
-def _held_write(project: Any, held: LockInfo) -> Iterator[None]:
-    """Hold ``held``, the session's lock record, through the writes of one file (#1891).
-
-    A takeover waits for the block to end, and a block that starts after a takeover is
-    refused ([`holding`][tether.project.lock.holding]), as for a tag write (#1871).
-    """
-    from tether.project import lock  # noqa: PLC0415
-
-    with lock.holding(project.path, held):
-        project._assert_writable()  # a reservation or a hard link's lock (§5.4)
-        yield
-
-
 def merge_held(
     project: Any,
     sources: Sequence[str | Path],
@@ -375,9 +359,7 @@ def merge_held(
     reports: list[MergeReport] = []
     for snapshot in snapshots:
         try:
-            reports.append(
-                merge_labels(path, snapshot, write_guard=lambda: _held_write(project, held))
-            )
+            reports.append(merge_labels(path, snapshot, held=held))
         except (LockError, OSError, KeyError, ValueError, RuntimeError) as exc:
             raise _stopped(path, snapshots, exc, before, reports) from exc
     _, retrain = _added(path, before, None)
