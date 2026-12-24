@@ -258,8 +258,9 @@ wheel over an image, a hint near it tells you this.
    preview runs, a busy mark and **Cancel** show beside the buttons. **Preview** and
    **Extract…** stay disabled until the preview ends, so a second click starts nothing.
    **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
-   nothing of that preview is shown. Its work still runs to its end in the background. A
-   preview or an extraction that you start next waits for it.
+   nothing of that preview is shown. In the background, the stage that runs goes to its end,
+   and no later stage runs. A preview or an extraction that you start next waits only for
+   that stage.
 5. Look at the movie viewer. **Detected spots** shows the spots of each half (donor green,
    acceptor red). **Control-point residuals** shows the control points in the acceptor half.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.

@@ -70,6 +70,7 @@ from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 
 from tether.analysis.anticorrelation import PopulationAnticorrelation
+from tether.analysis.capabilities import parity_statement
 from tether.analysis.cloud import AlphaShape, RawFretCloud, StateNumberElbow
 from tether.analysis.crosscorr import CrossCorrelation
 from tether.analysis.dwell import DwellTimeAnalysis
@@ -375,6 +376,41 @@ def _records_plotted(render: Callable[..., Figure]) -> Callable[..., Figure]:
     return wrapper
 
 
+def _model_types(plotted: object) -> list[str]:
+    """The stored types of the fits a figure was drawn from, sorted, each named once.
+
+    ``plotted`` is what the ``render_*`` helper recorded. A result names its fit in
+    ``model_type``; one that wraps another (a smoothed TDP) is followed to its source.
+    """
+    if isinstance(plotted, PlottedData):
+        parts: list[object] = [plotted.data, *plotted.companions.values()]
+    elif isinstance(plotted, SmoothedTransitionDensity):
+        parts = [plotted.source]
+    elif isinstance(plotted, Sequence) and not isinstance(plotted, str | bytes):
+        parts = list(plotted)
+    else:
+        found = getattr(plotted, "model_type", None)
+        return [] if found is None else [found]
+    return sorted({found for part in parts for found in _model_types(part)})
+
+
+def _with_parity_evidence(parameters: dict[str, object], plotted: object) -> dict[str, object]:
+    """``parameters`` with the parity check, or the mark, of each fit drawn (#938).
+
+    A figure drawn from no stored fit gets no such key. A caller's own value is refused
+    unless it is what the record of the figure gives. A figure that no ``render_*`` helper
+    drew has no record (``plotted`` is `None`), so its parameters are returned as they are.
+    """
+    if plotted is None:
+        return parameters
+    evidence = {name: parity_statement(name) for name in _model_types(plotted)}
+    if parameters.get("parity_evidence", evidence) != evidence:
+        raise ValueError(
+            "parameters['parity_evidence'] contradicts the fits the figure was drawn from"
+        )
+    return {**parameters, "parity_evidence": evidence} if evidence else parameters
+
+
 def _resolve_created(created_utc: str | None) -> tuple[str, datetime]:
     """Return ``(iso_string, datetime)`` for the stamp, from a caller-supplied ISO
     timestamp or *now* (offset-aware UTC). The datetime feeds the PDF/SVG document
@@ -549,6 +585,9 @@ def export_figure(
         A figure drawn from a bare result that carries its own analysis provenance (the
         successive-frame cloud) adds it under ``"analysis"``; a ``parameters["analysis"]``
         given here may repeat it but not contradict it.
+        A figure drawn from a stored fit adds ``"parity_evidence"``: for each model type,
+        the check that its family cites or the mark ``"no parity evidence"``
+        ([`tether.analysis.capabilities`][]). Each data table shows it too.
     title : str or None, optional
         The title in the document metadata. The default ``None`` uses
         ``tether_export``.
@@ -589,7 +628,8 @@ def export_figure(
         agree with the figure. For a named-series figure, ``parameters["series"]``
         must be ``None`` or a list or tuple with one dict per drawn series.
         Each dict must agree with that series as drawn. A ``parameters["analysis"]``
-        must agree with the analysis provenance the figure records.
+        must agree with the analysis provenance the figure records, and a
+        ``parameters["parity_evidence"]`` with the fits it was drawn from.
         ``data_csv=True`` needs a figure drawn by a ``render_*`` function.
         ``tether_export`` may not name a project export kind.
 
@@ -647,6 +687,7 @@ def export_figure(
                 "parameters['analysis'] contradicts the analysis provenance of the result drawn"
             )
         parameters = {**parameters, "analysis": copy.deepcopy(analysis)}
+    parameters = _with_parity_evidence(parameters, plotted)
 
     stem = Path(out_stem)
     version = _app_version()
@@ -744,6 +785,8 @@ def _write_figure_data(
         if "selection" in record:
             entry["selection"] = record["selection"]
         header.append((f"series {k + 1}", entry))
+    if "parity_evidence" in parameters:
+        header.append(("parity_evidence", parameters["parity_evidence"]))
     return write_data_tables(stem, data_tables(plotted), header=header)
 
 
