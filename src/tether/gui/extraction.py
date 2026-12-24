@@ -44,15 +44,19 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   run writes as the condition's row so it is never *dangling*, and the **Frame time**, filled
   from the movie's file or from the Import dock with its origin, typed otherwise, and allowed
   empty; the result line says what stays unavailable without one.
+* A registration over its gate stops **Extract…** before anything is written. The blocking
+  [`OverGateDialog`][tether.gui.registration_dialog.OverGateDialog] then asks what to do with
+  the movie: import a ``.tmap``, accept it with a flag, or abort it (PRD §7.1, #351). The page
+  is busy until the user answers.
 * The **Apertures and background** view
   ([`ApertureSection`][tether.gui.apertures.ApertureSection], #922) draws the signal aperture
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
   and shows the preview traces of the molecules the user selects, before the run.
 * While a preview runs, the action bar shows a busy mark with **Cancel**, and **Preview**
   and **Extract…** are disabled, so a second click starts no second run (#1948). **Cancel**
-  frees the page at once and nothing of that preview is shown. Its work still runs to its
-  end on the worker and then closes its movie, so a preview or an extraction started
-  meanwhile waits for it.
+  frees the page at once and nothing of that preview is shown. Its work ends with the stage
+  it is in, runs no later stage and closes its movie (#2054), so a preview or an extraction
+  started meanwhile waits for that stage only.
   The **Preview result** panel then gives the spots of each channel, the control-point pairs
   and the molecule count of both colocalization rules, the rule in use named, each with one
   line of explanation ([`preview_result_lines`][]), then the mean intensity of each half of
@@ -99,6 +103,16 @@ from typing import TYPE_CHECKING, Any
 
 from tether.gui.messages import EmptyState
 from tether.gui.preferences import DialogFolders
+from tether.gui.registration_dialog import (
+    OVER_GATE_MEANING,
+    WAITING_TEXT,
+    OverGateChoice,
+    OverGateDialog,
+    aborted_text,
+    answered_request,
+    waiting_text,
+    without_layout,
+)
 from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
@@ -106,7 +120,8 @@ if TYPE_CHECKING:
     from tether.gui.tasks import CancelToken, JobLog, TaskOutcome
     from tether.project.extract import ExtractionSummary, ExtractOptions
     from tether.project.preview import ExtractionPreview
-    from tether.services import ExtractResult
+    from tether.services import ExtractRequest, ExtractResult
+    from tether.services.extract import OverGateRefused
     from tether.services.movie_import import MovieDescription
     from tether.services.preview import PreviewMovie
     from tether.services.profile import ExtractionProfile
@@ -241,11 +256,11 @@ RULE_TEXTS = {
 }
 #: What an over-gate registration means, and the two choices the user has.
 OVER_GATE_TEXTS = (
-    "The two halves may not line up, so an acceptor may be read beside its spot.",
+    OVER_GATE_MEANING,
     "Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or continue "
     "with Extract….",
-    "Extract… keeps every molecule and tags each one low-confidence-registration. Nothing "
-    "later in Tether removes a tagged molecule.",
+    "Extract… asks you again before it writes. If you accept, it keeps every molecule and tags "
+    "each one low-confidence-registration. Nothing later in Tether removes a tagged molecule.",
 )
 
 # The two halves of the previewed frames (#1952). The extraction guide quotes each text.
@@ -415,8 +430,8 @@ OPTION_TEXTS: dict[str, OptionText] = {
     "rms_gate": OptionText(
         "Registration gate",
         "px",
-        "The largest RMS residual of the channel map that passes; over it, every molecule is "
-        "tagged low-confidence-registration.",
+        "The largest RMS residual of the channel map that passes; over it, Extract… asks you "
+        "first and tags every molecule it keeps low-confidence-registration.",
         _REGISTRATION,
     ),
     "coloc_distance": OptionText(
@@ -786,7 +801,8 @@ class ExtractionSection:
     is the shell's [`DetailLevel`][tether.gui.preferences.DetailLevel]: the options form
     shows its level and follows a change (#1946); without one it shows the Simple level.
     ``open_in_curate`` opens a ``.tether`` and shows it in Curate: **Open in Curate** calls
-    it, else ``open_project`` (#1950).
+    it, else ``open_project`` (#1950). ``open_mapping`` opens the mapping page: with it, the
+    dialog of an over-gate registration offers that page too (#917).
     Create this on the main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
@@ -808,6 +824,7 @@ class ExtractionSection:
         section: str | None = None,
         detail: Any = None,
         open_in_curate: Callable[[Path], object] | None = None,
+        open_mapping: Callable[[], object] | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -817,6 +834,9 @@ class ExtractionSection:
         self._status = status
         self._open_project = open_project
         self._open_in_curate = open_in_curate
+        self._open_mapping = open_mapping
+        # The dialog that waits for the answer on an over-gate registration (#351), or None.
+        self._over_gate_dialog: OverGateDialog | None = None
         self._window = window
         self._folders = folders if folders is not None else DialogFolders()
         self._panel_factory = panel_factory or _napari_panel
@@ -1472,8 +1492,19 @@ class ExtractionSection:
 
     @property
     def busy(self) -> bool:
-        """Whether a preview or an extraction runs, its outcome not yet applied."""
-        return self._tasks.busy
+        """Whether a preview or an extraction runs, its outcome not yet applied.
+
+        An extraction that waits for the answer on its over-gate registration counts (#351).
+        """
+        return self._tasks.busy or self._over_gate_dialog is not None
+
+    @property
+    def over_gate_dialog(self) -> OverGateDialog | None:
+        """The dialog that asks about an over-gate registration, ``None`` when none waits.
+
+        An [`OverGateDialog`][tether.gui.registration_dialog.OverGateDialog] (#351).
+        """
+        return self._over_gate_dialog
 
     # --- inputs -------------------------------------------------------------------
 
@@ -1499,12 +1530,15 @@ class ExtractionSection:
 
         The movie is opened once and no pixel is read. A movie that no reader opens shows
         the reader's refusal on the same line. A read for a movie the chooser no longer
-        holds is not shown.
+        holds is not shown, and one that has not started is dropped (#2022).
         """
         self._summary_timer.stop()
         movie = self._movie_field.text().strip()
-        if self._summary_tasks.busy:
-            self._summary_tasks.abandon()
+        last_read = self._summary_tasks.abandon()
+        if last_read is not None:
+            # The worker runs one read at a time. A read still in its queue is taken out, so
+            # the new one waits at most for the read that runs, which this does not stop.
+            last_read.future.cancel()
         if not movie:
             self._summary_label.setText(_NO_MOVIE)
             return
@@ -1688,9 +1722,9 @@ class ExtractionSection:
         """Cancel the running preview, as its **Cancel** does; return whether one ran (#1948).
 
         The page is free at once: its buttons come back and nothing of the preview is shown.
-        The service runs the preview's stages with no cancel token, so the work runs to its
-        end on the worker and then closes its movie; a preview or an extraction started
-        meanwhile waits for it on the page's one worker.
+        The service asks the task's token between the stages, so the work ends with the stage
+        it is in and closes its movie (#2054); a preview or an extraction started meanwhile
+        waits for that stage only on the page's one worker.
         """
         task = self._tasks.active
         if task is None or not task.cancellable:  # only a preview is cancellable
@@ -1913,7 +1947,9 @@ class ExtractionSection:
         The ``extract`` service command runs on a background worker; an existing ``output``
         is refused, never replaced. When it finishes, the result panel shows the summary, the
         registration, the donor-side check and the tags applied, and **Open in Curate**
-        opens the project in Curate (#1950).
+        opens the project in Curate (#1950). A registration over its gate writes nothing and
+        asks the user first (#351):
+        [`over_gate_dialog`][tether.gui.extraction.ExtractionSection.over_gate_dialog].
         """
         from tether.services import ExtractRequest
 
@@ -1928,10 +1964,15 @@ class ExtractionSection:
         request = ExtractRequest(
             movie=inputs.movie,
             output=str(output),
+            refuse_over_gate=True,
             **_source_kwargs(inputs),
             **inputs.profile.extraction_values(),
             **project,
         )
+        return self._run_extraction(inputs, request)
+
+    def _run_extraction(self, inputs: _Inputs, request: ExtractRequest) -> bool:
+        """Clear the result panel and run ``request`` on the worker; return whether it started."""
         self._result = None
         self._open_button.setHidden(True)
         self._extract_box.setHidden(True)
@@ -1945,20 +1986,70 @@ class ExtractionSection:
         self._status(f"Extracting {Path(inputs.movie).name}…")
         from tether.services import run as run_service
 
-        opened = None if self._open_project is None else partial(self._open_project, Path(output))
+        output = Path(request.output)
+        opened = None if self._open_project is None else partial(self._open_project, output)
         task = self._tasks.start(
             run_service,
             request,
-            context=inputs,
+            context=(inputs, request),
             label=f"Extraction of {Path(inputs.movie).name}",
             on_finished=self._finish_extract,
             go_to=opened,
         )
         return task is not None
 
+    def _ask_over_gate(
+        self, inputs: _Inputs, request: ExtractRequest, refused: OverGateRefused
+    ) -> None:
+        """Ask what to do with the movie, whose registration is over the gate (#351)."""
+        self._status(waiting_text(inputs.movie))
+        dialog = self._over_gate_dialog = OverGateDialog(
+            refused,
+            inputs.movie,
+            on_choice=partial(self._answer_over_gate, inputs, request, refused),
+            open_mapping=self._open_mapping,
+            parent=self._window if self._window is not None else self._widget,
+        )
+        dialog.open()
+
+    def _answer_over_gate(
+        self,
+        inputs: _Inputs,
+        request: ExtractRequest,
+        refused: OverGateRefused,
+        choice: OverGateChoice,
+        tmap: str | None,
+    ) -> None:
+        """Carry out the user's choice: run the changed request, or say why nothing ran."""
+        self._over_gate_dialog = None
+        answered = answered_request(request, choice, tmap)
+        if answered is None:
+            self._plan_label.setText("")
+            text = aborted_text(inputs.movie, refused)
+            self._extract_box.setHidden(False)
+            self._result_label.setText(text)
+            self._status(text)
+            return
+        if choice is OverGateChoice.IMPORT_TMAP:
+            profile = without_layout(inputs.profile)
+            inputs = _Inputs(inputs.movie, "tmap", answered.tmap, profile)
+            if self._movie_field.text().strip() == inputs.movie:
+                # The page shows what the run applies, so a later preview does the same. A
+                # movie chosen while the refused run went keeps its own settings.
+                self.set_registration("tmap", answered.tmap)
+                self.set_field("channel_layout", "")
+            options = profile.extract_options()
+            self._plan_label.setText(plan_text(inputs.movie, "tmap", answered.tmap, options))
+        self._run_extraction(inputs, answered)
+
     def _finish_extract(self, outcome: TaskOutcome) -> None:
         from tether.gui.tasks import TaskState
+        from tether.services.extract import OverGateRefused
 
+        inputs, request = outcome.context
+        if isinstance(outcome.error, OverGateRefused):
+            self._ask_over_gate(inputs, request, outcome.error)
+            return
         self._extract_box.setHidden(False)
         self._plan_label.setText("")  # the result panel now says what was made
         if outcome.state is not TaskState.DONE:
@@ -1967,7 +2058,6 @@ class ExtractionSection:
             self._status(f"Extraction failed: {outcome.error}")
             return
         result: ExtractResult = outcome.value
-        inputs: _Inputs = outcome.context
         self._result = result
         summary = result.summary
         assert summary is not None  # noqa: S101 - the page never asks for count_only
@@ -2087,8 +2177,11 @@ class ExtractionSection:
     # --- lifecycle ----------------------------------------------------------------
 
     def _refuse_while_busy(self, feature: str) -> bool:
-        if not self._tasks.busy:
+        if not self.busy:
             return False
+        if self._over_gate_dialog is not None:
+            self._status(f"{feature} unavailable: {WAITING_TEXT}")
+            return True
         self._status(f"{feature} unavailable: wait for the running preview or extraction")
         return True
 
@@ -2105,7 +2198,10 @@ class ExtractionSection:
             # The shell's level outlives the page: it no longer reaches a closed form.
             self._detail.changed.disconnect(self.set_detail_level)
             self._detail = None
-        self._tasks.cancel()  # a preview then closes its movie when its work returns
+        if self._over_gate_dialog is not None:
+            self._over_gate_dialog.dismiss()  # nothing was written, and nothing is
+            self._over_gate_dialog = None
+        self._tasks.cancel()  # a preview then stops after its stage and closes its movie
         self._tasks.abandon()
         self._tasks.shutdown()
         self._summary_timer.stop()
@@ -2221,13 +2317,14 @@ def _preview_task(
 ) -> Callable[..., Any]:
     """Return the preview work as one cancellable call, for the background worker.
 
-    A preview cancelled while it ran closes the movie it opened and stops as cancelled, so
-    a page that no longer waits for it keeps no movie open (#1948).
+    ``fn`` gets the task's token as ``cancel`` and stops between two stages on a cancel
+    (#2054). A cancel that comes after its last check closes the movie here, so a page that
+    no longer waits for the preview keeps no movie open (#1948).
     """
     from tether.gui.tasks import TaskCancelled
 
     def work(*, cancel: CancelToken | None = None) -> Any:
-        reader, preview = fn(movie, options, **kwargs)
+        reader, preview = fn(movie, options, cancel=cancel, **kwargs)
         if cancel is not None and cancel.cancelled:
             reader.close()
             raise TaskCancelled

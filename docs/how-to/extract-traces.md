@@ -258,8 +258,9 @@ wheel over an image, a hint near it tells you this.
    preview runs, a busy mark and **Cancel** show beside the buttons. **Preview** and
    **Extract…** stay disabled until the preview ends, so a second click starts nothing.
    **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
-   nothing of that preview is shown. Its work still runs to its end in the background. A
-   preview or an extraction that you start next waits for it.
+   nothing of that preview is shown. In the background, the stage that runs goes to its end,
+   and no later stage runs. A preview or an extraction that you start next waits only for
+   that stage.
 5. Look at the movie viewer. **Detected spots** shows the spots of each half (donor green,
    acceptor red). **Control-point residuals** shows the control points in the acceptor half.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
@@ -273,7 +274,8 @@ wheel over an image, a hint near it tells you this.
    proposes the folder you chose for your last new project. Else it proposes the default work folder of
    **Preferences**. That is your documents folder unless you set another. It proposes the
    movie's folder only when it is one of these folders. Tether refuses a name that already
-   exists.
+   exists. If the registration is over its gate, a dialog asks what to do before anything is
+   written. See [When the registration is over the gate](#when-the-registration-is-over-the-gate).
 7. Read the **Extraction result** panel. It gives:
     - The molecule count, the condition and the frame time.
     - The registration in plain words: where the channel map came from, its residual and its
@@ -287,12 +289,45 @@ wheel over an image, a hint near it tells you this.
    Tether then computes the feature values that the ranker and **Find similar traces** read.
    **Open in Curate** waits for them.
 
-An extraction applies one tag, and only when the registration is over the gate. The panel lists
-it with this line:
+An extraction applies one tag, and only when the registration is over the gate and you accept
+it. The panel lists it with this line:
 
 - `low-confidence-registration`: The registration was over the gate, so an acceptor may be
   read beside its spot. Check a few of these molecules in Curate. Nothing later in Tether
   removes a tagged molecule.
+
+### When the registration is over the gate
+
+Tether measures how well the channel map fits: the RMS residual, in pixels. The gate is the
+option **Registration gate** (`rms_gate`), 0.5 px by default. A saved channel map file keeps
+the gate it was made with. When the residual is over the gate, the extraction stops before it
+writes anything. The dialog **Low-confidence registration** then gives the RMS residual, the
+gate and the number of control-point pairs. It says what they mean:
+
+`The two halves may not line up, so an acceptor may be read beside its spot.`
+
+Choose one of three:
+
+- **Import a .tmap…**: `Tether extracts the movie with a Deep-LASI channel map that you choose.
+  The .tmap also sets where the two channels are, so a channel layout that you set is not
+  used.` This is the default, so the Enter key chooses it. The page then shows the `.tmap` in
+  **Registration**. Tether cannot measure the residual of a `.tmap`, so check a few traces in
+  Curate.
+- **Accept with a flag**: `Tether keeps every molecule and tags each one
+  low-confidence-registration. Curate shows the tag. Nothing later in Tether removes a tagged
+  molecule.` The movie is then read again and extracted.
+- **Abort this movie**: `Tether writes nothing. The Esc key does the same.` The close button
+  of the dialog aborts too. The page then says why the movie was not extracted, with the
+  residual.
+
+To use a saved channel map file (`.npz`) instead, abort the movie. Then choose **Channel map
+file (.npz)** in **Registration** and click **Extract…** again.
+
+Your answer counts for this movie only. The next movie over the gate asks again. **Extract a
+movie with the channel map…** in the **Calibration** menu shows the same dialog. The command
+line never asks: `tether extract` keeps the movie, tags its molecules and prints a warning. For
+`tether batch`, `--policy` decides
+([Registration was flagged low-confidence](../troubleshooting.md#registration-was-flagged-low-confidence)).
 
 ### The options and their code names
 
@@ -360,10 +395,10 @@ Extract….`
 1. To use a channel map, click **Use a channel map file**. **Registration** becomes
    **Channel map file (.npz)**. Choose the file in **Map file**, or choose **Deep-LASI .tmap**
    in **Registration** instead. Then click **Preview** again.
-2. To continue, click **Extract…**. The note says what follows: `Extract… keeps every
-   molecule and tags each one low-confidence-registration. Nothing later in Tether removes a
-   tagged molecule.` See
-   [Registration was flagged low-confidence](../troubleshooting.md#registration-was-flagged-low-confidence).
+2. To continue, click **Extract…**. The note says what follows: `Extract… asks you again before
+   it writes. If you accept, it keeps every molecule and tags each one
+   low-confidence-registration. Nothing later in Tether removes a tagged molecule.` See
+   [When the registration is over the gate](#when-the-registration-is-over-the-gate).
 
 Click a spot in the movie viewer to read it. A line under the panel names the nearest
 detected spot and its channel. It gives the position of the spot in the frame, in pixels. It

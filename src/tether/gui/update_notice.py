@@ -908,11 +908,15 @@ def install_update_notice(window: Any, *, help_menu: Any | None = None, **kwargs
     """Build the notice and start it once the event loop runs; return the notice.
 
     The start is queued with a zero-delay timer, so building the window and showing it are
-    never held up by the consent read, let alone by the network. The timer is bound to the
-    notice, so a window deleted before the event loop runs takes the queued start with it.
+    never held up by the consent read, let alone by the network. The timer is a child of the
+    notice, so a window deleted before the event loop runs takes the queued start with it;
+    ``QTimer.singleShot`` would keep the start, and the window, for good (#2095).
     """
     from pyqtgraph.Qt import QtCore
 
     notice = UpdateNotice(window, help_menu=help_menu, **kwargs)
-    QtCore.QTimer.singleShot(0, notice, notice.start)
+    starter = QtCore.QTimer(notice)
+    starter.setSingleShot(True)
+    starter.timeout.connect(notice.start)
+    starter.start(0)
     return notice

@@ -719,6 +719,35 @@ def test_a_running_preview_is_busy_and_a_second_click_starts_no_second_run(
     assert page.preview_button.isEnabled() and page.extract_button.isEnabled()
 
 
+def _waiting_stage(monkeypatch, name: str):
+    """Make the first run of stage ``name`` wait; return its start, its release and the events.
+
+    The events are the name of each stage that starts and ``"close"`` for each movie closed.
+    """
+    import threading
+
+    import tether.project.preview as preview_module
+
+    entered, release, events = threading.Event(), threading.Event(), []
+    real_run, real_close = preview_module._run, sp.PreviewMovie.close
+
+    def run(stage, params, body):
+        events.append(stage)
+        if stage == name and not entered.is_set():
+            entered.set()
+            release.wait(30)
+        return real_run(stage, params, body)
+
+    def close(self):
+        if not self.closed:
+            events.append("close")
+        real_close(self)
+
+    monkeypatch.setattr(preview_module, "_run", run)
+    monkeypatch.setattr(sp.PreviewMovie, "close", close)
+    return entered, release, events
+
+
 @pytest.mark.gui
 @needs_qt
 def test_cancel_frees_the_page_at_once_and_the_preview_closes_its_movie(
@@ -726,23 +755,62 @@ def test_cancel_frees_the_page_at_once_and_the_preview_closes_its_movie(
 ) -> None:
     from pyqtgraph.Qt import QtCore
 
-    release, _calls, readers = _blocking_preview(monkeypatch)
+    entered, release, events = _waiting_stage(monkeypatch, "detect")
     page.set_movie(_write_movie(tmp_path / "movie.tif"))
     assert page.preview() is True
     future = page._tasks.future
-    qtbot.mouseClick(page.preview_busy.cancel_button, QtCore.Qt.MouseButton.LeftButton)
-    assert not page.busy and not page.preview_busy.is_running()
-    assert page.preview_button.isEnabled()
-    assert page.messages[-1] == "Preview cancelled"
-    assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
-    release.set()
+    try:
+        qtbot.waitUntil(entered.is_set, timeout=60_000)
+        qtbot.mouseClick(page.preview_busy.cancel_button, QtCore.Qt.MouseButton.LeftButton)
+        assert not page.busy and not page.preview_busy.is_running()
+        assert page.preview_button.isEnabled()
+        assert page.messages[-1] == "Preview cancelled"
+        assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
+    finally:
+        release.set()
     qtbot.waitUntil(future.done, timeout=60_000)
     qtbot.wait(4 * ex._POLL_MS)
-    (reader,) = readers
-    assert reader.closed  # the cancelled preview kept no movie open
+    # No later stage ran, and the cancelled preview kept no movie open (#2054).
+    assert events == ["split", "detect", "close"]
     assert page.panels == [] and page.last_preview is None
     assert page.result_box.isHidden()
     assert page.cancel_preview() is False  # nothing runs now
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_preview_after_a_cancel_waits_only_for_the_stage_that_runs(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    entered, release, events = _waiting_stage(monkeypatch, "detect")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    try:
+        qtbot.waitUntil(entered.is_set, timeout=60_000)
+        assert page.cancel_preview() is True
+        assert page.preview() is True
+    finally:
+        release.set()
+    _wait(qtbot, page)
+    assert page.last_preview.completed
+    assert events == ["split", "detect", "close", *STAGES]
+
+
+def test_a_cancel_after_the_last_check_still_closes_the_movie(tmp_path) -> None:
+    from tether.gui.tasks import CancelToken, TaskCancelled
+
+    token, readers = CancelToken(), []
+
+    def fn(movie, options, *, cancel):
+        reader, preview = sp.run_preview(movie, options, cancel=cancel)
+        readers.append(reader)
+        cancel.cancel()
+        return reader, preview
+
+    work = ex._preview_task(fn, _write_movie(tmp_path / "movie.tif"), ExtractOptions(), {})
+    with pytest.raises(TaskCancelled):
+        work(cancel=token)
+    assert readers[0].closed
 
 
 @pytest.mark.gui
@@ -893,6 +961,7 @@ def test_the_extraction_guide_quotes_every_text_of_the_result_panel() -> None:
         "Use a channel map file",
         "No detected spot within",
         "Preview cancelled",
+        "no later stage runs",
     ]
     missing = [text for text in texts if text not in page]
     assert not missing, missing
@@ -1332,6 +1401,41 @@ def test_the_summary_is_of_the_movie_the_chooser_holds(page, qtbot, tmp_path) ->
         lambda: page.summary_label.text().startswith("Cannot read this movie: other.tif:"),
         timeout=60_000,
     )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_change_of_movie_drops_the_summary_reads_that_have_not_started(
+    page, qtbot, monkeypatch
+) -> None:
+    # A slow reader (#2022): each read holds the one worker until the test lets it go.
+    import threading
+    from pathlib import Path
+
+    started: list[str] = []
+    let_go = threading.Semaphore(0)
+
+    def slow_read(movie: str):
+        started.append(movie)
+        let_go.acquire(timeout=30)
+        return _description(path=Path(movie))
+
+    monkeypatch.setattr(ex, "_describe_movie", slow_read)
+    try:
+        page.set_movie("first.tif")
+        qtbot.waitUntil(lambda: started == ["first.tif"], timeout=60_000)
+        for name in ("second.tif", "third.tif", "fourth.tif"):
+            page.set_movie(name)
+        # The end of the running read lets the worker take the next one.
+        let_go.release()
+        qtbot.waitUntil(lambda: len(started) > 1, timeout=60_000)
+        assert started == ["first.tif", "fourth.tif"]
+        assert page.summary_label.text() == "Reading fourth.tif…"
+        let_go.release()
+        assert _wait_summary(qtbot, page).startswith("fourth.tif: ")
+        assert started == ["first.tif", "fourth.tif"]
+    finally:
+        let_go.release(4)  # a failed check leaves no read waiting on the worker
 
 
 @pytest.mark.gui

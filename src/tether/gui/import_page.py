@@ -12,7 +12,8 @@ user:
   A file
   that is not added is one line of the message under the page, with what to do when the
   file only stores its frames in a way the in-place reader cannot read (#1940), and the
-  reader's own words under **Details**;
+  reader's own words under **Details**. The page scrolls to that message and puts a frame
+  around it, which stays until the next message (#2151);
 * **pairs two movies** as the donor and the acceptor files of one acquisition (#909). The
   pair is refused when the frame count, the frame time, the pixel type or the frame size
   differ;
@@ -22,7 +23,8 @@ user:
   selected movie and names the count and each movie that refused it (#1942). A movie with
   no layout of its own shows the layout last applied, marked as not applied yet. The frame
   view fits the frame when a movie is shown, sets its contrast from the frame, and has a
-  black and a white level to change the contrast and a slider to show any frame (#1944).
+  black and a white level to change the contrast and a slider to show any frame (#1944),
+  which a worker of its own reads, so the window stays live meanwhile (#2041).
   The **Halves** row gives the mean intensity of each half of the frame on show, as the
   layout sets them now, as plain numbers that describe the frame and are no verdict on which
   half is the donor (#1952);
@@ -137,6 +139,18 @@ class ImportEntry:
         if self.acceptor is None:
             return self.donor.name
         return f"{self.donor.name} + {self.acceptor.name}"
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class _WantedFrame:
+    """One move of the frame slider: the frame it selects, compared by identity.
+
+    A file added again keeps its path, so an equal path and index can still name a frame of
+    the old file; only the read started for this very move is shown (#2041).
+    """
+
+    path: Path
+    index: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -278,6 +292,10 @@ class ImportPage:
         self._on_relinked = relinked
         self._relinking = False
         self._tasks = TaskService(poll_ms=_POLL_MS)
+        # The frame slider reads on a worker of its own, so a slider move never holds
+        # **Add movies** or **Link again** back, nor they the slider (#2041).
+        self._frame_tasks = TaskService(poll_ms=_POLL_MS)
+        self._wanted: _WantedFrame | None = None
         self._entries: list[ImportEntry] = []
         self._frames: dict[Path, np.ndarray] = {}
         self._view: mi.FrameView | None = None
@@ -316,7 +334,7 @@ class ImportPage:
         outer.setAccessibleName("Import")
         outer_layout = QtWidgets.QVBoxLayout(outer)
         outer_layout.setContentsMargins(0, 0, 0, 0)
-        scroll = QtWidgets.QScrollArea()
+        scroll = self._scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         outer_layout.addWidget(scroll)
@@ -488,6 +506,8 @@ class ImportPage:
         # File names and reader errors are never read as markup (#1528).
         self._message.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._message.setAccessibleName("Import message")
+        self._message.setLineWidth(2)  # of the frame that marks refused movies (#2151)
+        self._message.setMargin(4)
         self._message.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._message)
         from tether.gui import about
@@ -591,6 +611,11 @@ class ImportPage:
         return self._frame_slider
 
     @property
+    def reading_frame(self) -> bool:
+        """Whether the view still waits for the frame that the slider selects (#2041)."""
+        return self._wanted is not None
+
+    @property
     def levels(self) -> tuple[float, float] | None:
         """The black and white levels of the frame view, or ``None`` with no frame."""
         return self._levels
@@ -666,18 +691,31 @@ class ImportPage:
         if refused:
             status += f" Not added: {len(refused)} file(s), listed on the Import panel."
         self._say(refusal_text(len(found), refused), status=status.strip() or None, refused=refused)
-        if not found:  # keep the list and the draft as they are (#1528)
-            return
-        current = None
-        for description, frame in found:
-            self._frames[description.path] = frame
-            # A file read again may be another movie: a frame time typed for the old one
-            # must not go with it into a project.
-            self._typed.pop(description.path, None)
-            current = self._place(description)
-        # A file read again may have changed: the view starts again at its first frame.
-        self._frame_path = None
-        self._refresh_list(current)
+        if found:  # else keep the list and the draft as they are (#1528)
+            current = None
+            for description, frame in found:
+                self._frames[description.path] = frame
+                # A file read again may be another movie: a frame time typed for the old one
+                # must not go with it into a project.
+                self._typed.pop(description.path, None)
+                current = self._place(description)
+            # A file read again may have changed: the view starts again at its first frame.
+            self._frame_path = None
+            self._refresh_list(current)
+        if refused:  # last, since a movie shown above the message moves it
+            self._scroll_to_message()
+
+    def _scroll_to_message(self) -> None:
+        """Put the first line of the message in view, at the top when there is room (#2151)."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        # The new text has not been laid out yet, so give the page its new height now.
+        self._scroll.widget().layout().activate()
+        QtWidgets.QApplication.sendEvent(
+            self._scroll, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest)
+        )
+        self._scroll.horizontalScrollBar().setValue(0)  # where each line and file name starts
+        self._scroll.verticalScrollBar().setValue(self._message.y())
 
     def _place(self, movie: mi.MovieDescription) -> int:
         """Add ``movie``, or replace the entry that already holds its file; return its row.
@@ -1019,7 +1057,11 @@ class ImportPage:
             field.blockSignals(False)
 
     def set_frame(self, index: int) -> None:
-        """Show frame ``index`` (from 0) of the movie shown, as the frame slider does."""
+        """Show frame ``index`` (from 0) of the movie shown, as the frame slider does.
+
+        A frame other than the first is read on a worker; [`reading_frame`][] is true until
+        the view shows it or the page says why it cannot.
+        """
         self._frame_slider.setValue(index)
 
     def _frame_of(self, entry: ImportEntry) -> np.ndarray:
@@ -1029,23 +1071,55 @@ class ImportPage:
         return self._frames[entry.donor.path]
 
     def _frame_changed(self, index: int) -> None:
+        """Show frame ``index``: the first at once, any other when the worker has read it."""
         entry = self._current()
         if entry is None or self._loading:
             return
-        frame = None
-        if index > 0:
-            try:
-                frame = _read_frame(entry.donor.path, index)
-            # A file that left the disk, a reader that refuses it, or a runner that stops.
-            # The frame on show stays, with the slider back on it.
-            except (OSError, ValueError, IndexError, RuntimeError) as exc:
-                self._say(f"Frame {index + 1} not shown: {exc}")
-                self._frame_slider.blockSignals(True)
-                self._frame_slider.setValue(self._frame_index)
-                self._frame_slider.blockSignals(False)
-                return
+        self._wanted = None  # a read for an earlier position of the slider is not shown
+        if index == self._frame_index:  # moved back to the frame on show
+            return
+        if index == 0:  # in memory since the movie was added
+            self._show_frame(None, 0)
+            return
+        self._wanted = _WantedFrame(entry.donor.path, index)
+        self._read_wanted()
+
+    def _read_wanted(self) -> None:
+        """Read the wanted frame on the worker, unless a read runs: its end starts this one."""
+        wanted = self._wanted
+        if wanted is None or self._frame_tasks.busy:
+            return
+        self._frame_tasks.start(
+            _read_frame,
+            wanted.path,
+            wanted.index,
+            context=wanted,
+            on_finished=self._frame_read,
+        )
+
+    def _frame_read(self, outcome: TaskOutcome) -> None:
+        """Show the frame read, if the slider still selects it; say why if it failed."""
+        from tether.gui.tasks import TaskState
+
+        wanted = self._wanted
+        if wanted is None or outcome.context is not wanted:
+            self._read_wanted()
+            return
+        self._wanted = None
+        if outcome.state is TaskState.DONE:
+            self._show_frame(outcome.value, wanted.index)
+            return
+        # A file that left the disk, a reader that refuses it, or a runner that stops.
+        # The frame on show stays, with the slider back on it.
+        self._say(f"Frame {wanted.index + 1} not shown: {outcome.error}")
+        self._frame_slider.blockSignals(True)
+        self._frame_slider.setValue(self._frame_index)
+        self._frame_slider.blockSignals(False)
+
+    def _show_frame(self, frame: np.ndarray | None, index: int) -> None:
+        """Show ``frame``, frame ``index`` of the movie; ``None`` is its first frame."""
         self._other_frame, self._frame_index = frame, index
-        self._frame_label.setText(f"Frame {index + 1} of {entry.donor.shape[0]}")
+        self._frame_label.setText(f"Frame {index + 1} of {self._frame_slider.maximum() + 1}")
         self._draft_changed()
 
     def _reset_frame(self, entry: ImportEntry | None) -> None:
@@ -1054,6 +1128,7 @@ class ImportPage:
         if path == self._frame_path:
             return
         self._frame_path, self._frame_index, self._other_frame = path, 0, None
+        self._wanted = None  # a read of the movie shown before is not shown
         frames = 0 if entry is None else entry.donor.shape[0]
         self._frame_slider.blockSignals(True)
         self._frame_slider.setRange(0, max(frames - 1, 0))
@@ -1457,10 +1532,13 @@ class ImportPage:
     ) -> None:
         """Show ``text`` under the page and ``status`` (default ``text``) in the status bar.
 
-        The guide link and **Details** show only with the message of the files ``refused``.
+        The guide link and **Details** show only with the message of the files ``refused``,
+        and so does the frame around the message, which marks it without colour (#2151).
         In the window's Messages panel, each refused file, and each of ``entries`` (one per
         affected movie), is an entry of its own under the status line (#1925).
         """
+        shape = type(self._message).Shape
+        self._message.setFrameShape(shape.Box if refused else shape.NoFrame)
         if isinstance(text, RefusalMessage):
             show_refusal(text, Place.INLINE, self._message)
             text = text.text
@@ -1483,9 +1561,11 @@ class ImportPage:
             self._status(shown)
 
     def close(self) -> None:
-        """Forget a running read or link without applying it, and stop the worker."""
-        self._tasks.abandon()
-        self._tasks.shutdown()
+        """Forget a running read or link without applying it, and stop the workers."""
+        self._wanted = None
+        for tasks in (self._tasks, self._frame_tasks):
+            tasks.abandon()
+            tasks.shutdown()
 
 
 def _auto_levels(frame: np.ndarray) -> tuple[float, float]:
@@ -1519,13 +1599,12 @@ def _read_frame(path: Path, index: int) -> np.ndarray:
 
 def _movie_names(project_path: Path) -> dict[str, str]:
     """Map each movie id of the project to the file name the page shows for it."""
-    from tether.services.movies import read_project_movies
+    from tether.services.movies import read_movie_names
 
     try:
-        movies = read_project_movies(project_path).movies
+        return read_movie_names(project_path)
     except (OSError, KeyError, ValueError):
         return {}
-    return {m.movie_id: m.name for m in movies}
 
 
 def _has_layout(entry: ImportEntry) -> bool:
@@ -1561,8 +1640,10 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
     from pyqtgraph.Qt import QtWidgets
 
     class DropWidget(QtWidgets.QWidget):
-        def __init__(self) -> None:
+        def __init__(self, on_drop: Callable[[list[str]], object]) -> None:
             super().__init__()
+            # On the instance: a class whose closure reaches its instance is never freed (#2095).
+            self._on_drop = on_drop
             self.setAcceptDrops(True)
 
         @staticmethod
@@ -1584,6 +1665,6 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
             paths = self._paths(event)
             if paths:
                 event.acceptProposedAction()
-                on_drop(paths)
+                self._on_drop(paths)
 
-    return DropWidget()
+    return DropWidget(on_drop)

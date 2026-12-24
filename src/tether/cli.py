@@ -2498,8 +2498,17 @@ def _windows_word(word: str) -> str:
     return "".join(quoted)
 
 
-def _command_line(*words: str, windows: bool | None = None) -> str:
+def _command_line(
+    *words: str,
+    path: str | None = None,
+    options: Sequence[str] = (),
+    windows: bool | None = None,
+) -> str:
     """Write ``words`` as one command that a person can copy and run as printed (#1310).
+
+    ``path`` is a path argument of the command, and ``options`` are the options that go with
+    it. They follow ``words`` in that order. A path that starts with ``-`` reads as an option,
+    and quotes do not change that. So it comes last, after the options and a ``--`` (#1882).
 
     A path or a subject with a space stays one word: in quotes for ``cmd.exe`` on Windows,
     the shell the install guide gives there, and in POSIX shell quotes on macOS and Linux.
@@ -2507,9 +2516,18 @@ def _command_line(*words: str, windows: bool | None = None) -> str:
     """
     if windows is None:
         windows = os.name == "nt"
+    if path is not None and path.startswith("-"):
+        words = (*words, *options, "--", path)
+    else:
+        words = (*words, *(() if path is None else (path,)), *options)
     if windows:
         return " ".join(_windows_word(word) for word in words)
     return shlex.join(words)
+
+
+def _resume_line(args: argparse.Namespace) -> str:
+    """The command that continues the recipe of ``tether run``."""
+    return _command_line("tether", "run", path=args.recipe, options=("--resume",))
 
 
 def _print_stop(args: argparse.Namespace, stop: object) -> None:
@@ -2522,7 +2540,7 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     report = stop.report or "REPORT.json"
     approve = ("tether", "approve", stop.project, stop.step, "--subject", stop.subject)
     print(f"  approve:  {_command_line(*approve, '--report', report)}", file=sys.stderr)
-    print(f"  continue: {_command_line('tether', 'run', args.recipe, '--resume')}", file=sys.stderr)
+    print(f"  continue: {_resume_line(args)}", file=sys.stderr)
 
 
 def _step_idealized(outcome: StepOutcome) -> bool:
@@ -2582,7 +2600,7 @@ def _run_recipe(args: argparse.Namespace) -> int:
         print(f"tether run: {exc}", file=sys.stderr)
         return 2
     if result.failed:
-        resume = _command_line("tether", "run", args.recipe, "--resume")
+        resume = _resume_line(args)
         print(f"tether run: a step failed; fix it and continue with {resume}", file=sys.stderr)
         return 1
     if result.stop is not None:

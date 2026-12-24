@@ -42,7 +42,8 @@ If the file does not record the frame time, you can give it before you extract:
 The origin then reads *from you*. To remove the value, delete the text and press Enter.
 
 A file that no reader opens stays out of
-the list. The message under the panel lists each such file on its own line, with the reason.
+the list. The message at the foot of the panel lists each such file on its own line, with
+the reason. The panel scrolls to this message and puts a frame around it.
 Select **Details** to see the words of the reader for each file.
 
 ### If a movie is not added

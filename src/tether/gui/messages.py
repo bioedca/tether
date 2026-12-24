@@ -971,6 +971,13 @@ def _status_bar_filter(center: MessageCenter) -> Any:
     """Build the status-bar filter: elide again on a resize, reveal on a click."""
     from pyqtgraph.Qt import QtCore
 
+    # Weak: a class that reaches its own object is never freed (#2095). A timer of the bar, and
+    # not ``QTimer.singleShot``: a single shot whose bar is deleted first keeps its slot for good.
+    held = weakref.ref(center)
+    refit = QtCore.QTimer(center._status_bar)
+    refit.setSingleShot(True)
+    refit.timeout.connect(center._refit)
+
     class _Filter(QtCore.QObject):
         def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
             kind = event.type()
@@ -982,14 +989,16 @@ def _status_bar_filter(center: MessageCenter) -> Any:
                 # A permanent widget that grows (a busy indicator that starts to show its
                 # progress) asks for a layout without resizing the bar; the widgets take
                 # their places in that layout pass, so the line is refitted after it.
-                QtCore.QTimer.singleShot(0, watched, center._refit)
+                refit.start()
             elif (
                 kind == QtCore.QEvent.Type.MouseButtonRelease
                 and event.button() == QtCore.Qt.MouseButton.LeftButton
                 and watched.childAt(event.position().toPoint()) is None
                 and watched.currentMessage()
             ):
-                center.reveal()
+                shown = held()
+                if shown is not None:
+                    shown.reveal()
             return False
 
     return _Filter(center._status_bar)

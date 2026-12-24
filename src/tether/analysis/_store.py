@@ -36,6 +36,7 @@ __all__ = [
     "fresh_selection",
     "record_reads",
     "resolve_quantity",
+    "stored_model_type",
     "windowed_channels",
     "windowed_channels_with_factors",
     "windowed_channels_with_keys",
@@ -92,6 +93,18 @@ def resolve_quantity(quantity: str) -> tuple[str, str]:
         raise ValueError(
             f"intensity_quantity must be one of {sorted(QUANTITY_KEYS)}, got {quantity!r}"
         ) from None
+
+
+def stored_model_type(project: ProjectRef, model_name: str) -> str:
+    """Return the stored type of ``/idealization/{model_name}``, or raise ``KeyError``."""
+    import h5py
+
+    from tether.project.core import Project as _Project
+    from tether.project.idealize import _model_group
+
+    path = project.path if isinstance(project, _Project) else project
+    with h5py.File(path, "r") as f:
+        return _to_str(_model_group(f, model_name, path).attrs.get("type", ""))
 
 
 def fresh_selection(

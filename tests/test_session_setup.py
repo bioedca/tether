@@ -3,9 +3,9 @@
 """What ``tests/conftest.py`` does between two tests of a session (#2118).
 
 It lets the garbage collector read the session's heap only there, it hides a modal window that
-a test left open, and it takes the keyboard focus from a hidden window. It also runs the
-pytest-xdist workers of a session in shifts where the job asks, and it gives each numeric
-library one thread in those workers.
+a test left open, it takes the keyboard focus from a hidden window, and it deletes what the
+test scheduled for deletion (#2095). It also runs the pytest-xdist workers of a session in
+shifts where the job asks, and it gives each numeric library one thread in those workers.
 
 Each test here runs pytest on a small directory that holds a copy of that file, so the hook
 is the one every session loads, and the checks do not depend on what this session holds. In
@@ -180,6 +180,25 @@ def test_3_no_modal_window_is_active_again():
     assert all(shiboken6.isValid(kept) for kept in KEPT)
 """
 
+_A_WIDGET_SCHEDULED_FOR_DELETION = """
+import shiboken6
+from PySide6 import QtWidgets
+
+APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+KEPT = []
+
+
+def test_1_schedules_one_of_two_widgets_for_deletion():
+    KEPT.extend([QtWidgets.QWidget(), QtWidgets.QWidget()])
+    KEPT[0].deleteLater()
+    APP.processEvents()
+    assert shiboken6.isValid(KEPT[0])  # no event loop has run, so Qt has not deleted it
+
+
+def test_2_only_that_widget_is_gone():
+    assert [shiboken6.isValid(kept) for kept in KEPT] == [False, True]
+"""
+
 _A_HIDDEN_WINDOW_WITH_THE_FOCUS = """
 import shiboken6
 from PySide6 import QtWidgets
@@ -290,6 +309,13 @@ def test_a_hidden_window_does_not_keep_the_focus_for_the_next_test(tmp_path) -> 
     proc = _run(tmp_path, _A_HIDDEN_WINDOW_WITH_THE_FOCUS)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "3 passed" in proc.stdout
+
+
+@pytest.mark.gui
+def test_a_widget_that_a_test_scheduled_for_deletion_is_gone_for_the_next_test(tmp_path) -> None:
+    proc = _run(tmp_path, _A_WIDGET_SCHEDULED_FOR_DELETION)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "2 passed" in proc.stdout
 
 
 def _ran(tmp_path: Path) -> dict[str, set[str]]:

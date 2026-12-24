@@ -15,6 +15,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.analysis.anticorrelation
 
+::: tether.analysis.capabilities
+
 ::: tether.analysis.cloud
 
 ::: tether.analysis.crosscorr
