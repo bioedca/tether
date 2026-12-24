@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # THROWAWAY (#1914), never merged: on one macOS runner, tests/test_shell_reopen_last.py alone
-# (three processes) and inside its part of the leg (`--process-part 3/6`, the third of the six
-# processes that ci.yml runs). Nothing under tests/ differs from main at b7ee931a.
+# in three pairs of processes: as it is, and with matplotlib's font list saved outside the HOME
+# that tests/conftest.py gives each test. Nothing under tests/ differs from main at b7ee931a.
 name: test-parallel-audit
 
 on:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   measure:
-    name: reopen-last alone and in its part (macos-latest)
+    name: reopen-last alone, with and without a saved font list (macos-latest)
     timeout-minutes: 45
     runs-on: macos-latest
     defaults:
@@ -54,16 +54,33 @@ jobs:
           out="$RUNNER_TEMP/reopen"; mkdir -p "$out"
           sysctl hw.model hw.ncpu hw.memsize machdep.cpu.brand_string | tee "$out/machine.txt" || true
           status=0
+          echo "::group::system_profiler and the matplotlib font list, three times"
+          for run in 1 2 3; do
+            python - <<'PY' | tee -a "$out/fonts.txt"
+          import os, subprocess, tempfile, time
+          t = time.perf_counter()
+          subprocess.run(["system_profiler", "-xml", "SPFontsDataType"], capture_output=True, check=True)
+          print(f"system_profiler {time.perf_counter() - t:.1f} s")
+          env = {**os.environ, "MPLCONFIGDIR": tempfile.mkdtemp()}
+          for label in ("no saved font list", "saved font list"):
+              t = time.perf_counter()
+              subprocess.run(["python", "-c", "import matplotlib.font_manager"], env=env, check=True)
+              print(f"import matplotlib.font_manager, {label}: {time.perf_counter() - t:.1f} s")
+          PY
+          done
+          echo "::endgroup::"
+          export SAVED="$RUNNER_TEMP/mpl"; mkdir -p "$SAVED"
+          MPLCONFIGDIR="$SAVED" python -c "import matplotlib.font_manager"
           for run in 1 2 3; do
             pytest -v -m "$MARKERS" --junitxml="$out/alone-$run.xml" tests/test_shell_reopen_last.py || status=1
+            MPLCONFIGDIR="$SAVED" pytest -v -m "$MARKERS" --junitxml="$out/saved-$run.xml" tests/test_shell_reopen_last.py || status=1
           done
-          pytest -v -m "$MARKERS" --process-part 3/6 --junitxml="$out/part-3of6.xml" $TEST_OS_SCOPE_OPTIONS || status=1
           [ "$status" -eq 0 ]
       - name: Upload the reports
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reopen-last-macos
+          name: reopen-last-macos-fonts
           path: ${{ runner.temp }}/reopen/
           if-no-files-found: error
           retention-days: 30
