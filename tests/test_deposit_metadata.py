@@ -98,10 +98,23 @@ def test_a_restricted_record_may_have_no_licence() -> None:
 
 @pytest.mark.parametrize(
     ("licence", "ok"),
-    [("cc0-1.0", True), ("odc-by-1.0", True), ("CC-BY-4.0", False), ("cc by", False)],
+    [
+        ("cc0-1.0", True),
+        ("odc-by-1.0", True),
+        ("CC-BY-4.0", False),
+        ("cc by", False),
+        ("not-a-real-licence", False),  # the right form, but not in the vocabulary (#1995)
+    ],
 )
 def test_the_licence_is_a_zenodo_licence_id(licence: str, ok: bool) -> None:
     assert ("licence" not in _fields(_with(licence=licence))) is ok
+
+
+def test_the_licence_list_is_the_dated_copy_of_the_vocabulary() -> None:
+    date.fromisoformat(M.LICENCES_READ_ON)
+    ids = M._LICENCE_IDS.split()
+    assert ids == sorted(set(ids)) and len(ids) == 444
+    assert any(f"licenses ({len(ids)} licence ids)" in source for source in M.RULES_SOURCES)
 
 
 def test_an_embargo_needs_a_future_end_date_and_shows_the_notice() -> None:
@@ -164,6 +177,65 @@ def test_each_list_error_names_its_item() -> None:
         "related[1].relation",
     ]
     assert str(check_metadata(record, today=_TODAY).errors[1]).startswith("funding[0].funder: ")
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "10.1234/paper.5678",
+        "doi:10.1234/paper.5678",
+        "https://doi.org/10.1234/paper.5678",
+        "20.500.12345/678",  # Handle
+        "hdl:2027/mdp.39015",
+        "ark:/12148/btv1b8449691v",
+        "http://purl.org/dc/terms/",
+        "0317-8471",  # ISSN
+        "1050-124X",
+        "978-3-16-148410-0",  # ISBN-13
+        "ISBN 0-306-40615-2",  # ISBN-10
+        "0-8044-2957-X",
+        "12345678",  # PubMed ID
+        "pmid:12345678",
+        "PMC2631623",
+        "1998ApJ...500..525S",  # ADS bibliographic code
+        "2101.00001",  # arXiv
+        "arXiv:2101.00001v2",
+        "arXiv:hep-th/9901001",
+        "urn:lsid:ubio.org:namebank:11815",
+        "4006381333931",  # EAN-13
+        "A02-2009-000004BE-A",  # ISTC
+        "urn:nbn:de:101:1-201102033592",
+        "https://example.org/data?id=1",
+    ],
+)
+def test_an_identifier_of_each_listed_kind_passes(identifier: str) -> None:
+    assert _fields(_with(related=(RelatedRecord(identifier, "cites"),))) == []
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "not an identifier",
+        "paper",
+        "10.1234",  # a DOI prefix with no name
+        "www.example.org",  # no scheme, so no URL
+        "https://",
+        "https://example.org/a b",
+        "see Fig. 3/4",
+        "0317-8472",  # the check digit of the ISSN is wrong
+        "978-3-16-148410-1",  # the check digit of the ISBN-13 is wrong
+        "0-306-40615-3",  # the check digit of the ISBN-10 is wrong
+        "A02-2009-000004BE-B",  # the check digit of the ISTC is wrong
+        "0000-0002-1825-0097",  # an ORCID iD is not a kind that the deposit API lists
+    ],
+)
+def test_an_identifier_of_no_listed_kind_is_refused(identifier: str) -> None:
+    record = _with(related=(RelatedRecord("10.1/x", "cites"), RelatedRecord(identifier, "cites")))
+    (error,) = check_metadata(record, today=_TODAY).errors
+    assert error.field == "related[1].identifier"
+    assert "DOI, Handle, ARK" in error.message
+    with pytest.raises(InvalidMetadata, match="identifier: give an identifier"):
+        to_zenodo(record, today=_TODAY)
 
 
 def test_the_funders_and_relations_have_the_documented_form() -> None:

@@ -612,7 +612,7 @@ class FactorReviewDock:
         return _NO_PROJECT if evidence is None else None
 
     def _confirm_rule(self) -> str | None:
-        from tether.services.correction_evidence import confirm_refusal
+        from tether.services.correction_evidence import confirm_refusal, frozen_refusal
 
         if self._bleedthrough is None:
             return _NO_PROJECT
@@ -620,8 +620,13 @@ class FactorReviewDock:
         if reason is None and self._bt_condition.currentIndex() < 0:
             reason = "the project has no condition"
         if reason is None:
-            reason = confirm_refusal(
-                self._bt_alpha.text(), self._bt_source.currentText(), self._bt_reference.text()
+            values = (
+                self._bt_alpha.text(),
+                self._bt_source.currentText(),
+                self._bt_reference.text(),
+            )
+            reason = confirm_refusal(*values) or frozen_refusal(
+                self._bleedthrough, self._bt_condition.currentData(), *values
             )
         return reason
 

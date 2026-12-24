@@ -49,9 +49,10 @@ FR-WORKFLOW-7). [`choosable_reject_reasons`][] names the codes it accepts.
 Five functions write a free tag (#634): [`add_molecule_tag`][] and [`remove_molecule_tag`][]
 for the trace dock's tag field, [`restore_molecule_tags`][] for the undo and redo of those two
 (#1939), [`add_condition_tag`][] and [`remove_condition_tag`][] for the
-Conditions dialog. Each takes the open [`Project`][tether.project.core.Project] handle,
-refuses the write when another writer holds the project, as the ``Project`` setters do,
-and raises [`RequestRefused`][] for a tag the store cannot hold, before any write. They are
+Conditions dialog. Each takes the open [`Project`][tether.project.core.Project] handle and
+holds the writer lock's guard from its check to the end of the write, so it refuses the write
+when another writer holds the project or took it meanwhile (#1871).
+Each raises [`RequestRefused`][] for a tag the store cannot hold, before any write. They are
 plain functions, not registered service commands: their command-line route is a later issue.
 A tag is not a training label: none of them touches the curation label, the category or
 the ranker.
@@ -59,6 +60,7 @@ the ranker.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -66,7 +68,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
     import numpy as np
 
@@ -1086,24 +1088,51 @@ def project_tags(project_path: str | Path) -> tuple[str, ...]:
     return tuple(sorted(found - PIPELINE_TAGS, key=lambda t: (t.casefold(), t)))
 
 
+@contextmanager
+def _tag_write_locks(project: Any) -> Iterator[None]:
+    """Hold what a tag write needs, from its writer check to its last byte (#1871).
+
+    First ``WINDOW_WRITE_GUARD``, which every ``/settings/tag_audit`` append of this process
+    holds; the setter takes it again, and it is reentrant. Then the lock's own guard, so a
+    takeover waits for the write to end, and one that came first refuses it: a project that
+    holds the lock must still hold it
+    ([`holding`][tether.project.lock.holding]), and one that holds none must find no other
+    writer (``tether.project.lock.writing``). The lock's guard comes second because it
+    must be held only briefly, and the first wait can be long.
+    """
+    from tether.project import lock  # noqa: PLC0415
+    from tether.project.features import WINDOW_WRITE_GUARD  # noqa: PLC0415
+
+    with WINDOW_WRITE_GUARD:
+        identity = project._acting_identity()  # first: it drops a lock inherited by a fork
+        held = project._held_lock
+        if held is None:
+            with lock.writing(project.path, identity=identity):
+                yield
+        else:
+            with lock.holding(project.path, held):
+                project._assert_writable()  # a reservation or a hard link's lock (§5.4)
+                yield
+
+
 def _write_tag(project: Any, write: Callable[[], np.ndarray], target: str) -> bool:
-    """Run one tag ``write`` on ``project`` after its writer check; return whether it wrote.
+    """Run one tag ``write`` on ``project`` under its writer lock; return whether it wrote.
 
     A tag or a provenance value the store cannot hold and an unknown target raise
-    [`RequestRefused`][] (the setters check them before any write); a failed write
-    raises [`CommandFailed`][].
+    [`RequestRefused`][] (the setters check them before any write). A project that another
+    writer holds, or whose lock was taken since this handle got it, and a failed write
+    raise [`CommandFailed`][].
     """
+    from tether.project.lock import LockError  # noqa: PLC0415
+
     try:
-        project._assert_writable()  # the Project setters' single-writer check (§5.4)
-    except (OSError, RuntimeError) as exc:
-        raise CommandFailed(f"cannot write {Path(project.path).name}: {exc}") from exc
-    try:
-        rows = write()
+        with _tag_write_locks(project):
+            rows = write()
     except KeyError:
         raise RequestRefused(f"no {target} in {Path(project.path).name}") from None
     except (TypeError, ValueError) as exc:
         raise RequestRefused(str(exc)) from None
-    except OSError as exc:
+    except (OSError, LockError) as exc:
         raise CommandFailed(f"cannot write {Path(project.path).name}: {exc}") from exc
     return len(rows) > 0
 

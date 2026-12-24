@@ -617,6 +617,88 @@ def test_a_lost_upload_answer_keeps_the_whole_copy(tmp_path: Path, token: str) -
     assert not replay.exchanges
 
 
+_BROKEN = (
+    "https://sandbox.zenodo.org/api/deposit/depositions/1021/files/"
+    "0f1e2d3c-0003-4000-8000-00000000000c"
+)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "deletions"),
+    [("delete-answer-lost", 1), ("delete-answer-lost-file-still-listed", 2)],
+)
+def test_a_lost_delete_answer_continues_when_the_file_is_gone(
+    tmp_path: Path, token: str, scenario: str, deletions: int
+) -> None:
+    """The draft is read after the lost answer; a deletion is sent again only for a listed file.
+
+    In the second scenario Zenodo deletes the file after that read, so the second request
+    gets 404 for a file that is gone (#1921).
+    """
+    package = _package(tmp_path)
+    client, replay, waits = _client(scenario, package)
+
+    state = client.upload(_draft(package), package)
+
+    assert state.whole
+    assert waits == [1.0]
+    assert [u for m, u in replay.sent if m == "DELETE"] == [_BROKEN] * deletions
+    assert _puts(replay) == ["movies/abcdefabcdef/run%2001.tif"]
+    assert not replay.exchanges
+
+
+@pytest.mark.parametrize(
+    ("scenario", "reason"),
+    [
+        # No earlier try can have deleted the file, so the 404 is a refusal.
+        ("delete-file-not-found", "Deposition file does not exist"),
+        ("delete-answer-lost-deposit-gone", "Deposition does not exist"),
+    ],
+)
+def test_a_404_that_is_not_of_a_deleted_file_stops_the_upload(
+    tmp_path: Path, token: str, scenario: str, reason: str
+) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client(scenario, package)
+    with pytest.raises(DepositError, match=reason) as caught:
+        client.upload(_draft(package), package)
+    assert caught.value.status == 404
+    assert _puts(replay) == []
+    assert not replay.exchanges
+
+
+def test_a_404_for_a_file_that_is_still_listed_stops_the_upload(tmp_path: Path, token: str) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("delete-answer-lost-file-still-listed", package)
+    replay.exchanges[5] = replay.exchanges[3]  # the read after the 404 lists the file too
+    with pytest.raises(DepositError, match="Deposition file does not exist"):
+        client.upload(_draft(package), package)
+    assert _puts(replay) == []
+
+
+def test_a_file_that_is_not_deleted_in_the_last_try_stops_the_upload(
+    tmp_path: Path, token: str
+) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client("delete-answer-lost-file-still-listed", package, attempts=1)
+    with pytest.raises(DepositError, match=r"run 01\.tif .* 1 tries.*TimeoutError.*draft is kept"):
+        client.upload(_draft(package), package)
+    assert [m for m, _ in replay.sent] == ["GET", "GET", "DELETE", "GET"]
+
+
+@pytest.mark.parametrize("scenario", ["delete-answer-lost", "delete-answer-lost-file-still-listed"])
+def test_a_cancel_after_a_lost_delete_answer_changes_nothing_more(
+    tmp_path: Path, token: str, scenario: str
+) -> None:
+    package = _package(tmp_path)
+    client, replay, _ = _client(scenario, package)
+    cancel = CancelToken()
+    client._sleep = lambda seconds: cancel.cancel()  # the wait after the lost answer
+    with pytest.raises(JobCancelled):
+        client.upload(_draft(package), package, cancel=cancel)
+    assert [m for m, _ in replay.sent] == ["GET", "GET", "DELETE", "GET"]
+
+
 def test_an_upload_sends_no_byte_before_each_file_is_checked(tmp_path: Path, token: str) -> None:
     """A file that changed after the package was written stops the upload before any PUT."""
     package = _package(tmp_path)
