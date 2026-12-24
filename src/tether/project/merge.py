@@ -301,7 +301,7 @@ class SplitSnapshot:
     label_rows: np.ndarray
     #: Its ``/labels/reject_log`` rows, or ``None`` without that log.
     reject_log: np.ndarray | None
-    #: Whether it is a subset whose curator names were replaced (**Copy for sharing**, #620).
+    #: Whether it is a subset whose curator names were replaced (**Replace curator names**, #620).
     names_aliased: bool = False
 
     @property
@@ -420,7 +420,7 @@ class _Plan:
         takes such a row for the owner's
         ([`curators_disagree`][tether.services.merge_curation.curators_disagree]). A row
         the owner holds already is its own, copied into the split, and is skipped as before.
-        A copy for sharing replaces the curator names, so the rows it took from the owner
+        A subset exported with **Replace curator names** has other names, so its owner's rows
         cannot be told from new ones, and the message then says so.
         """
         claims = sum(_to_str(row["source_file"]) == owner_path.name for row in self.matched_new)
@@ -428,7 +428,7 @@ class _Plan:
             return
         if snapshot.names_aliased:
             raise SplitSourceError(
-                f"{snapshot.path.name} is a copy for sharing, which replaces the curator names: "
+                f"{snapshot.path.name} was exported with 'Replace curator names': "
                 f"{claims} of its label(s) come from {owner_path.name}, but under other names, "
                 "so they would be added again as this project's own decisions; to merge "
                 "labels back, curate in a personal copy instead"
