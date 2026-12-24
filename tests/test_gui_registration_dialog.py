@@ -347,6 +347,39 @@ def test_import_extracts_the_movie_with_the_tmap_and_the_page_shows_it(
     assert kwargs == {"tmap": str(tmap), "map_path": None}
 
 
+def _broken_tmap(monkeypatch, tmp_path: Path) -> None:
+    """Make the file dialog of **Import a .tmap…** return a text file."""
+    from pyqtgraph.Qt import QtWidgets
+
+    broken = tmp_path / "broken.tmap"
+    broken.write_text("not a map")
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *_a: (str(broken), ""))
+    )
+
+
+#: The message of an imported file that is no ``.tmap``.
+_BROKEN = (
+    "Extraction failed: could not use the Deep-LASI .tmap broken.tmap: "
+    "the file is damaged or not a Deep-LASI .tmap"
+)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_importing_a_broken_tmap_names_the_file_and_no_option(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    """The window has no ``--tmap``, so its message does not name one (#2198)."""
+    _broken_tmap(monkeypatch, tmp_path)
+    output = tmp_path / "broken.tether"
+    assert page.extract(output) is True
+    _asked(qtbot, page).buttons[OverGateChoice.IMPORT_TMAP].click()
+    _done(qtbot, page)
+    assert page.result_label.text() == page.messages[-1] == _BROKEN
+    assert not output.exists()
+
+
 @pytest.mark.gui
 @needs_qt
 def test_a_page_that_closes_dismisses_the_dialog_and_writes_nothing(page, qtbot, tmp_path) -> None:
@@ -427,6 +460,20 @@ def test_the_menu_imports_a_tmap_for_this_movie_only(
     assert actions.last_result.summary.registration_source == "imported"
     assert "with channel map beads.tmap -> menu.tether" in actions.messages[-1]
     assert actions.map_path == tmp_path / "strict.npz"  # the session's map stays
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_broken_tmap_from_the_menu_names_the_file_and_no_option(
+    actions, qtbot, movie, tmp_path, monkeypatch
+) -> None:
+    _broken_tmap(monkeypatch, tmp_path)
+    output = tmp_path / "menu.tether"
+    assert actions.extract_with_map(movie, output) is True
+    _asked(qtbot, actions).buttons[OverGateChoice.IMPORT_TMAP].click()
+    _done(qtbot, actions)
+    assert actions.messages[-1] == _BROKEN
+    assert not output.exists()
 
 
 @pytest.mark.gui
