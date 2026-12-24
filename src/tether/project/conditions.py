@@ -1516,10 +1516,13 @@ def _write_condition_tag(
     import h5py  # noqa: PLC0415
 
     from tether.project import molecule_edits as me  # noqa: PLC0415
+    from tether.project.features import WINDOW_WRITE_GUARD  # noqa: PLC0415
 
     name = me._check_curator_tag(tag, "add" if add else "remove")
     labeler, timestamp = me._resolve_provenance(labeler, timestamp, reason)
-    with h5py.File(Path(path), "r+") as f:
+    # The molecule tag setters append to the same log under this guard, so two appends of
+    # one process never start from the same length (#1871).
+    with WINDOW_WRITE_GUARD, h5py.File(Path(path), "r+") as f:
         table = f[_CONDITIONS][TABLE]
         i = _find_condition_index(table, condition_id)
         if i is None:
