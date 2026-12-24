@@ -77,6 +77,9 @@ because each label or window edit changes it. A movie that is added later does n
 identity. The checksum is checked each time a linked project is read, so another file at the old
 path is refused too.
 
+Two references never name one file. A link to a file that has a reference returns that reference, and
+a moved project is not linked to a file that has another one.
+
 Two copies of one project have the same identity. That is accepted: a version compares its frozen
 content with the file before it is used (below), so a copy that differs is found there.
 
@@ -85,6 +88,12 @@ content with the file before it is used (below), so a copy that differs is found
 The molecule filter is applied at the freeze. The default takes each molecule that is not rejected,
 without the undecided ones that a finished curation leaves out (ADR-0171). The version stores how
 many members the filter left out.
+
+The filter reads the label and the movie of each molecule, not of each key. A `molecule_key` is not
+unique (PRD §7.10), and a selection names keys (ADR-0109). So an analysis takes each molecule of a
+key that is not rejected. A version must be exactly what an analysis takes, and two rules follow. A
+freeze is refused when the filter takes one molecule of a key and leaves out an undecided one. A
+series is refused as a selection when a molecule of another series has one of its keys.
 
 A version holds the trace id, the key, the condition, the group and the analyzed frames of each
 molecule. It holds the trace generation, the frame time and the replicates of each movie, and the
@@ -97,6 +106,8 @@ A set has one mode. A freeze is refused, with the names, for:
 - a kinetic set whose movies have more than one frame time. An unknown frame time differs from a
   known one, as in the plot builder (ADR-0124). A set is kinetic unless the user says that no time
   or rate is read from it;
+- a filter that takes one molecule of a key and leaves out an undecided one. The user accepts or
+  rejects each of them;
 - a project that is missing, offline or not the linked one, a member that its project does not
   hold, or a set with no molecule.
 
@@ -114,7 +125,8 @@ The new version sets the stale marks of ADR-0103 on each fit and each result mad
 version (edges 23 and 24). They stay readable. The version is one instance of the node
 `analysis_set_version`, `<set_id>/v<n>`. The readiness of a project reads a later version of a set
 as the replacement of an earlier one, so the marks of the earlier one stop counting when the fit or
-the result is made again.
+the result is made again from the later version. One more record made from the earlier version
+replaces nothing.
 
 The mark is only a cache, as ADR-0103 says. An edit in another project cannot write to the owner.
 So a version compares its frozen content with each project when it is used. The population

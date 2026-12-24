@@ -1807,7 +1807,7 @@ The keys of a `definition`:
 |---|---|
 | `mode` | `apparent` or `corrected`: the E that the set is analyzed in. |
 | `members` | The `molecule_key` of each member, by project reference. |
-| `molecule_filter` | `not_rejected` (the default) or `accepted`. |
+| `molecule_filter` | `not_rejected` (the default) or `accepted` (note 2). |
 | `scope` | `pooled` or `per_movie`. |
 | `kinetic` | `true` when a time or a rate is read from the set. Its movies then need one frame time. |
 | `groups` | The `[project reference, condition_id]` pairs of each named condition group. |
@@ -1826,6 +1826,9 @@ The keys of a `document`:
 
 1. Each movie is one technical replicate, named by its SHA-256. So a movie that is in two projects
    is one replicate. Traces that were imported with no movie have `null`.
+2. The filter reads the label of each molecule. A `molecule_key` is not unique, and an analysis
+   selects by key. So a freeze is refused when the filter takes one molecule of a key and leaves out
+   an undecided one.
 
 Each dataset of `/settings/analysis_set_projects` holds the ids of the movies of the linked
 project. A project with no movie has the ids of its molecules there. Its attributes are:
@@ -1837,7 +1840,8 @@ project. A project with no movie has the ids of its molecules there. Its attribu
 | `identity_sha256` | `str` | The SHA-256 of a JSON list of `[movie_id, sha256]` pairs, or of `[molecule_id, molecule_key]` pairs, sorted. |
 | `linked_utc` | `str` | When the project was linked, or linked again (ISO-8601 UTC). |
 
-- **A moved project.** Tether links the file again only when its `identity_sha256` is the same.
+- **A moved project.** Tether links the file again only when its `identity_sha256` is the same and
+  no other reference names the file.
 - **What a version records in the dependency graph.** A version is the instance
   `<set_id>/v<version>` of the node `analysis_set_version`, and its identity is
   `<version>:<document_sha256>`. Its [recorded inputs](#jobs-recorded-inputs-and-stale-marks) are

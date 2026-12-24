@@ -570,9 +570,9 @@ def _outstanding(marks: list[Any], recorded: list[Any]) -> list[Any]:
         up = (mark.upstream_node, mark.upstream_instance)
         direct = up == (mark.edited_node, mark.edited_instance)
         deeper = seen | {(node, instance)}
-        in_place = {up[1]} if direct else replacements(*up, deeper)
-        if up[0] == _SET_VERSION:
-            in_place |= later_versions(up[1])
+        # A version never changes, so a record made from it again replaces nothing.
+        edited_in_place = direct and up[0] != _SET_VERSION
+        in_place = {up[1]} if edited_in_place else replacements(*up, deeper)
         # A marked input must itself be replaced before a dependent record is current.
         others = [
             (n, replacements(n, i, deeper) if (n, i) in first else {i})

@@ -13,10 +13,13 @@ test-only builders; nothing here is a scientific oracle.
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -242,6 +245,40 @@ def test_the_filters_read_the_labels_and_the_finished_curation_at_the_freeze(own
     assert [m.molecule_key for m in _frozen(project, accepted).molecules] == keys[:1]
 
 
+def _shared_key(project: Project, keys: list[str]) -> None:
+    """Put the last molecule in a movie of its own, with the key of the first one."""
+    movies = ["mov-one"] * 3 + ["mov-b"]
+    _edit(project.path, "molecules", movie_id=movies, molecule_key=[*keys[:3], keys[0]])
+
+
+def test_the_filters_read_each_molecule_and_not_its_key(owner) -> None:
+    project, keys = owner
+    _shared_key(project, keys)
+    with h5py.File(project.path, "r") as f:
+        ids = [i.decode() for i in f["molecules"][TABLE]["molecule_id"]]
+    members = keys[:3]
+    _edit(project.path, "molecules", curation_label=[1, 1, 1, 0])
+    accepted = _definition(members, molecule_filter=sets.MoleculeFilter.ACCEPTED)
+    # A selection names keys, so it cannot take one of the two molecules without the other.
+    (problem,) = sets.check_analysis_set(project.path, accepted).problems
+    assert ids[3] in problem
+    assert "accept or reject" in problem
+    assert sets.check_analysis_set(project.path, _definition(members)).problems == ()
+    cf.finish_curation(project, "mov-b", cf.Undecided.LEAVE_OUT, ME)
+    (problem,) = sets.check_analysis_set(project.path, _definition(members)).problems
+    assert ids[3] in problem
+
+    # Left out in one movie, open in the other one.
+    _edit(project.path, "molecules", curation_label=[0])
+    (problem,) = sets.check_analysis_set(project.path, _definition(members)).problems
+    assert ids[3] in problem
+
+    _edit(project.path, "molecules", curation_label=[1, 1, 1, -1])
+    version = _frozen(project, accepted)
+    assert [m.molecule_id for m in version.molecules] == ids[:3]
+    assert histogram(project, molecule_keys=version).n_molecules == 3
+
+
 def test_a_corrected_set_needs_analysis_ready_and_names_the_members(tmp_path) -> None:
     from tether.project.review_snapshots import finish_review
 
@@ -362,6 +399,11 @@ def test_a_new_version_marks_the_records_of_the_old_one(owner) -> None:
     assert len(sets.read_analysis_set_versions(project.path, first.set_id)[0].molecules) == 4
     assert {s.stage for s in rd.read_project_readiness(project.path).stale} == {"fits", "results"}
 
+    # A record made from the old version again does not replace the marked one.
+    for node in ("fit", "result_snapshot"):
+        _record_made_from(project, node, f"{node}-old", first)
+    assert {s.stage for s in rd.read_project_readiness(project.path).stale} == {"fits", "results"}
+
     for node in ("fit", "result_snapshot"):
         _record_made_from(project, node, f"{node}-2", second)
     assert rd.read_project_readiness(project.path).stale == ()
@@ -430,6 +472,18 @@ def test_the_series_never_pool_projects_the_user_did_not_group(owner, tmp_path) 
     assert labels == [f"WT / {OWNER} / mov-one", f"WT / {ref} / mov-two"]
 
 
+def test_a_series_that_shares_a_key_with_another_one_is_refused(owner) -> None:
+    project, keys = owner
+    _shared_key(project, keys)
+    members = keys[:3]
+    version = _frozen(project, _definition(members, scope=sets.SetScope.PER_MOVIE))
+    assert [len(s.molecules) for s in version.series()] == [3, 1]
+    assert histogram(project, molecule_keys=version).n_molecules == 4
+    for series in version.series():
+        with pytest.raises(ValueError, match="the same key"):
+            histogram(project, molecule_keys=series)
+
+
 # --- links --------------------------------------------------------------------------------------
 
 
@@ -467,6 +521,79 @@ def test_a_moved_project_is_linked_again_by_its_checksum(owner, tmp_path) -> Non
     shutil.copy(stranger.path, moved)  # another project now has the path
     (problem,) = version.changes()
     assert "is not the project that was linked" in problem
+
+
+def test_two_references_never_name_one_file(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    copy = tmp_path / "copy.tether"
+    shutil.copy(other.path, copy)
+    first, second = (sets.link_project(project, p) for p in (other.path, copy))
+    assert first != second
+    members = {first: (theirs[0],), second: tuple(theirs[1:])}
+    version = _frozen(project, _definition(keys, members=members))
+    with pytest.raises(ValueError, match="already linked"):
+        sets.relink_project(project, second, other.path)
+    with pytest.raises(ValueError, match="is this project"):
+        sets.relink_project(project, second, project.path)
+
+    # A link on the disk can still make the two paths one file: no molecule is lost.
+    copy.unlink()
+    os.link(other.path, copy)
+    assert sorted(version.molecule_keys_in(other)) == sorted(theirs)
+
+
+def test_a_project_at_the_old_path_of_another_one_is_read_as_itself(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    third, others = _store(tmp_path / "day3", "three")
+    moved, stays = (sets.link_project(project, p.path) for p in (other, third))
+    members = {moved: tuple(theirs), stays: tuple(others)}
+    version = _frozen(project, _definition(keys, members=members))
+    shutil.move(other.path, tmp_path / "two.tether")
+    shutil.move(third.path, other.path)
+    sets.relink_project(project, stays, other.path)
+    assert version.molecule_keys_in(Project.open(other.path)) == tuple(others)
+
+
+def test_a_linked_project_that_is_missing_or_offline_is_not_linked_again(
+    owner, tmp_path, monkeypatch
+) -> None:
+    from tether.project import condition_model
+
+    project, _ = owner
+    other, _ = _store(tmp_path / "day2", "two")
+    sets.link_project(project, other.path)
+
+    def offline(path: Path) -> None:
+        raise condition_model.SourceProjectUnavailableError(path, "offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(condition_model, "_check_available", offline)
+        patch.setattr(sets, "_identity_rows", lambda *_: pytest.fail("the file was opened"))
+        with pytest.raises(ValueError, match="is offline"):
+            sets.link_project(project, other.path)
+    other.path.unlink()
+    with pytest.raises(ValueError, match="is not at its stored path"):
+        sets.link_project(project, other.path)
+
+
+def test_two_threads_that_link_one_project_get_one_reference(owner, tmp_path, monkeypatch) -> None:
+    project, _ = owner
+    other, _ = _store(tmp_path / "day2", "two")
+    both = threading.Barrier(2)
+    read = sets.read_project_links
+
+    def slow(path):
+        links = read(path)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both.wait(timeout=0.3)  # the other thread reads too, unless a lock stops it
+        return links
+
+    monkeypatch.setattr(sets, "read_project_links", slow)
+    with ThreadPoolExecutor(2) as pool:
+        refs = list(pool.map(lambda _: sets.link_project(project, other.path), range(2)))
+    assert len(set(refs)) == 1 == len(read(project.path))
 
 
 def test_a_copy_for_sharing_keeps_no_folder_of_a_linked_project(owner, tmp_path) -> None:

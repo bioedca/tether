@@ -296,7 +296,11 @@ class VersionSeries:
     molecules: tuple[FrozenMolecule, ...] = field(repr=False)
 
     def molecule_keys_in(self, project: Project) -> tuple[str, ...]:
-        """Return the keys of the series in ``project``, as the version does."""
+        """Return the keys of the series in ``project``, as the version does.
+
+        Also raises ``ValueError`` when a molecule of another series has one of the keys: an
+        analysis selects by key, so it would read that molecule too.
+        """
         return self.version._keys_in(project, self.molecules)
 
 
@@ -409,14 +413,28 @@ class AnalysisSetVersion:
     def _keys_in(self, project: Project, molecules: Iterable[FrozenMolecule]) -> tuple[str, ...]:
         label = f"version {self.version} of the analysis set {self.definition.name!r}"
         links = read_project_links(self.owner_path)
-        for ref in self.projects:
-            path = self.owner_path if ref == OWNER else links[ref].path
-            if _same_file(path, project.path):
-                changes = self._changes_in(ref, links)
-                if changes:
-                    raise AnalysisSetOutdated(label, changes)
-                keys = (m.molecule_key for m in molecules if m.project == ref)
-                return tuple(dict.fromkeys(keys))
+        paths = {r: self.owner_path if r == OWNER else links[r].path for r in self.projects}
+        here = [ref for ref, path in paths.items() if _same_file(path, project.path)]
+        # A project can be at the stored path of one that moved: read it as itself.
+        here = [r for r in here if r == OWNER or _is_linked(project.path, links[r])] or here
+        if here:
+            changes = [c for ref in here for c in self._changes_in(ref, links)]
+            if changes:
+                raise AnalysisSetOutdated(label, changes)
+            chosen = {m.molecule_id: m.molecule_key for m in molecules if m.project in here}
+            keys = dict.fromkeys(chosen.values())
+            both = {
+                m.molecule_id
+                for m in self.molecules
+                if m.project in here and m.molecule_key in keys and m.molecule_id not in chosen
+            }
+            if both:
+                raise ValueError(
+                    f"a series of {label} cannot be selected: {len(both)} molecule(s) of another "
+                    f"series have the same key as one of its molecules ({_named(sorted(both))}), "
+                    "and an analysis selects by key"
+                )
+            return tuple(keys)
         for ref in self.projects:
             if ref != OWNER and _is_linked(project.path, links[ref]):
                 raise ProjectMismatch(
@@ -604,21 +622,35 @@ def link_project(
     tether.project.lock.LockedError
         If ``project`` does not hold the writer lock.
     """
-    import h5py  # noqa: PLC0415
-
-    from tether.project.sources import _stored_path  # noqa: PLC0415
+    from tether.project.correction_states import _transition_lock  # noqa: PLC0415
 
     other = Path(other)
     if _same_file(project.path, other):
         return OWNER
-    for link in read_project_links(project.path).values():
-        if _same_file(link.path, other):
-            if other.exists() and not _is_linked(other, link):
-                continue  # another project now has the path of one that moved
-            return link.ref
     why = _unavailable(other)
     if why is not None:
         raise ValueError(f"the project {other.name} {why}")
+    with _transition_lock(project.path):  # no other thread links between the read and the row
+        return _reference_at(project.path, other) or _link(project, other, write_guard)
+
+
+def _reference_at(owner: Path, path: Path) -> str | None:
+    """Return the reference of the available project at ``path``, or ``None``.
+
+    Another project can now have the path of one that moved, so the checksum decides too.
+    """
+    for link in read_project_links(owner).values():
+        if _same_file(link.path, path) and _is_linked(path, link):
+            return link.ref
+    return None
+
+
+def _link(project: Project, other: Path, write_guard: Callable[[], None] | None) -> str:
+    """Store a new reference to the project file ``other``."""
+    import h5py  # noqa: PLC0415
+
+    from tether.project.sources import _stored_path  # noqa: PLC0415
+
     anchor = "movies"
     try:
         rows = _identity_rows(other, anchor)
@@ -659,14 +691,18 @@ def relink_project(
     ProjectMismatch
         The checksum says that ``path`` is another project: nothing is written.
     ValueError
-        ``path`` is missing or offline.
+        ``path`` is missing or offline, is the owner itself, or has another reference: two
+        references never name one file.
     tether.project.lock.LockedError
         If ``project`` does not hold the writer lock.
     """
+    from tether.project.correction_states import _transition_lock  # noqa: PLC0415
     from tether.project.sources import _stored_path  # noqa: PLC0415
 
     path = Path(path)
     link = read_project_links(project.path)[ref]
+    if _same_file(project.path, path):
+        raise ValueError(f"{path.name} is this project, not a linked one")
     why = _unavailable(path)
     if why is not None:
         raise ValueError(f"the project {path.name} {why}")
@@ -675,11 +711,14 @@ def relink_project(
             f"{path.name} is not the linked project {link.path.name}: its {link.anchor} have "
             "another checksum"
         )
-    with _writing(project, write_guard) as f:
-        attrs = f[_SETTINGS][_LINKS][ref].attrs
-        attrs["artifact_path"] = _stored_path(project.path, path)
-        attrs["linked_utc"] = _now()
-    return read_project_links(project.path)[ref]
+    with _transition_lock(project.path):
+        if _reference_at(project.path, path) not in (None, ref):
+            raise ValueError(f"{path.name} is already linked with another reference")
+        with _writing(project, write_guard) as f:
+            attrs = f[_SETTINGS][_LINKS][ref].attrs
+            attrs["artifact_path"] = _stored_path(project.path, path)
+            attrs["linked_utc"] = _now()
+        return read_project_links(project.path)[ref]
 
 
 # --- sets ---------------------------------------------------------------------------------------
@@ -821,7 +860,7 @@ def _read_part(part: _Part, path: Path, ref: str, definition: AnalysisSetDefinit
         applied_correction_version,
         read_correction_version,
     )
-    from tether.project.curation_finishes import undecided_rule_of  # noqa: PLC0415
+    from tether.project.curation_finishes import Undecided, finishes_in_force  # noqa: PLC0415
     from tether.project.movie_metadata import read_movie_metadata  # noqa: PLC0415
     from tether.project.review_snapshots import review_snapshot_in_force  # noqa: PLC0415
 
@@ -835,12 +874,12 @@ def _read_part(part: _Part, path: Path, ref: str, definition: AnalysisSetDefinit
     if missing:
         part.problems.append(f"{part.name} does not hold {len(missing)} member(s) of the set")
     labels = [int(v) for v in table["curation_label"]]
-    left_out = undecided_rule_of(path, wanted).left_out
-    if definition.molecule_filter is MoleculeFilter.ACCEPTED:
-        # A selection by key takes each row of the key, so a key follows its accepted row.
-        left_out = frozenset(wanted - {k for k, v in zip(keys, labels, strict=True) if v > 0})
+    accepted_only = definition.molecule_filter is MoleculeFilter.ACCEPTED
+    finishes = finishes_in_force(path)
+    finished = {m for m, f in finishes.items() if f.undecided is Undecided.LEAVE_OUT}
+    left_out: dict[str, str] = {}  # the key of each undecided molecule the filter leaves out
     group_of = {pair: name for name, pairs in definition.groups.items() for pair in pairs}
-    n_rejected = n_undecided = 0
+    n_rejected = 0
     apparent = []
     for row, key, label in zip(table, keys, labels, strict=True):
         if key not in wanted:
@@ -848,8 +887,8 @@ def _read_part(part: _Part, path: Path, ref: str, definition: AnalysisSetDefinit
         if label < 0:
             n_rejected += 1
             continue
-        if key in left_out:
-            n_undecided += 1
+        if label == 0 and (accepted_only or _text(row["movie_id"]) in finished):
+            left_out[_text(row["molecule_id"])] = key
             continue
         first, last = (int(v) for v in row["analysis_window"])
         if last <= first:  # no window set: the frames of the trace, as the analyses read it
@@ -868,6 +907,14 @@ def _read_part(part: _Part, path: Path, ref: str, definition: AnalysisSetDefinit
         )
         if _apparent(_text(row["correction_method"])):
             apparent.append(part.molecules[-1].molecule_id)
+    taken = {m.molecule_key for m in part.molecules}
+    shared = [i for i, key in left_out.items() if key in taken]
+    if shared:
+        part.problems.append(
+            f"the filter leaves out {len(shared)} undecided molecule(s) of {part.name} that have "
+            f"the same key as a molecule it takes ({_named(shared)}): accept or reject each, "
+            "because an analysis selects by key"
+        )
     metadata = read_movie_metadata(path)
     replicates = definition.biological_replicates.get(ref, {})
     for movie in dict.fromkeys(m.movie_id for m in part.molecules):
@@ -893,7 +940,7 @@ def _read_part(part: _Part, path: Path, ref: str, definition: AnalysisSetDefinit
         "review_snapshot": None if snapshot is None else snapshot.snapshot,
         "review_snapshot_sha256": None if snapshot is None else snapshot.snapshot_sha256,
         "n_rejected": n_rejected,
-        "n_undecided": n_undecided,
+        "n_undecided": len(left_out),
     }
     if definition.mode is not AnalysisMode.CORRECTED:
         return
@@ -1009,7 +1056,8 @@ def freeze_analysis_set(
     AnalysisSetRefused
         A corrected set with a project that is not ANALYSIS_READY or a molecule with only
         apparent E, a kinetic set with more than one frame time, a project that cannot be
-        read, a member that is not in its project, or no molecule at all.
+        read, a member that is not in its project, a molecule that the filter takes and an
+        undecided one with the same key that it leaves out, or no molecule at all.
     KeyError
         The project has no set ``set_id``.
     tether.project.lock.LockedError
