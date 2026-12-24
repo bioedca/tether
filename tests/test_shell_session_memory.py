@@ -416,24 +416,49 @@ def test_a_read_only_window_keeps_its_width_and_shows_its_reason_whole(
         assert table.viewport().height() >= 3 * table.verticalHeader().defaultSectionSize()
 
 
-def test_find_similar_keeps_the_window_width_and_shows_its_text_whole(
-    launch, qtbot, tmp_path, qapp, screen_size
-) -> None:
-    """The dock that Find similar adds asked for the width of its longest line (#2144)."""
-    from test_services_ranking import ranked_store
+#: The header of a search in a live check, where many features had one value (#2144).
+_SIMILAR_HEADER = (
+    "Traces like mol-9 in its movie, the nearest first: 9 molecules.\n"
+    "The distance reads these features, each scaled to the same spread: Total intensity, "
+    "mean(D + A), Signal-to-noise, mean(D + A) / std(D + A), Mean apparent E, Variance of "
+    "apparent E, Donor-acceptor correlation at lag 0, |Cross-correlation| at lag 1, Distance "
+    "to the nearest spot.\n"
+    "These have one value for every molecule, so they add nothing: Analysis window, Second "
+    "molecule in the aperture, Lifetime of the acceptor in frames."
+)
 
-    screen_size(1920, 1040)
+
+@pytest.mark.parametrize("screen", [(2560, 1480), (1366, 728)])
+def test_find_similar_keeps_the_window_width_and_shows_its_text_whole(
+    launch, qtbot, tmp_path, qapp, screen_size, monkeypatch, screen
+) -> None:
+    """The dock that Find similar adds asked for the width of its longest line, and in a window
+    that kept its width its text was cut and its table showed one row (#2144)."""
+    from test_services_ranking import ranked_store
+    from tether.gui import similar_panel
+
+    monkeypatch.setattr(similar_panel, "header_text", lambda *_args, **_options: _SIMILAR_HEADER)
+    screen_size(*screen)
     shell = launch()
     shell.show()
     _settle(qapp)
     first = shell.window.width()
     _open_ranked(shell, ranked_store(tmp_path)[0].path, qtbot, qapp)
+    _attach_wide_movie_dock(shell)
+    # As high as the controls of the movie viewer.
+    shell._movie_dock_widget.widget().setMinimumHeight(145)
     shell.molecule_list.setCurrentRow(0)
     assert shell.find_similar().results
     _settle(qapp)
-    assert shell._similar_dock.isVisible()
+    dock, panel = shell._similar_dock, shell._similar_panel
+    assert dock.isVisible()
     assert shell.window.width() == first
-    assert _cut_labels(shell._similar_dock) == []
+    assert _cut_labels(dock) == []
+    assert panel.table.viewport().height() >= 2 * panel.table.rowHeight(0)
+    assert panel.table.horizontalScrollBar().maximum() == 0
+    if screen[0] == 2560:
+        # The lower screen has no height for all of it, and there the panel scrolls.
+        assert panel.widget.verticalScrollBar().maximum() == 0
 
 
 def test_a_long_computer_name_does_not_widen_a_dock(qapp) -> None:

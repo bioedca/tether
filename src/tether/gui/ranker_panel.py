@@ -52,6 +52,7 @@ __all__ = [
     "flag_text",
     "path_label",
     "score_text",
+    "scrolled_panel",
     "table_rows",
     "values_refusal",
 ]
@@ -152,32 +153,51 @@ def table_rows(values: Sequence[FeatureValue]) -> list[tuple[str, str, str]]:
     return [(v.label, format_value(v.value, v.unit), v.unit) for v in values]
 
 
-def _scrolled(content: Any) -> Any:
-    """Return a scroll area around ``content``, for a dock lower than its wrapped text (#1954).
+#: The least height of a dock that scrolls, in lines of its text (#2144).
+_LEAST_LINES = 8
 
-    The area is never smaller than ``content`` asks for before its text wraps, and it keeps the
-    width of the scroll bar free, so nothing scrolls sideways.
+
+def scrolled_panel() -> tuple[Any, Any]:
+    """Return a scroll area and its content, for a dock lower than its wrapped text (#1954).
+
+    The caller gives the content its layout. The area is never narrower than the content asks
+    for before its text wraps, and it keeps the width of the scroll bar free, so nothing scrolls
+    sideways. It can be lower than the content, down to a few lines (#2144).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class Content(QtWidgets.QWidget):
+        def heightForWidth(self, width: int) -> int:  # noqa: N802 - the Qt name
+            # A table shrinks before the panel scrolls, and the text never does.
+            return self.layout().minimumHeightForWidth(width)
+
+        def event(self, event: QtCore.QEvent) -> bool:
+            if event.type() == QtCore.QEvent.Type.LayoutRequest and self.parentWidget():
+                # Qt does not tell the dock that what is inside a scroll area grew.
+                self.parentWidget().parentWidget().updateGeometry()
+            return super().event(event)
 
     class Area(QtWidgets.QScrollArea):
         def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
             return self._beside_bar(self.widget().sizeHint())
 
         def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
-            return self._beside_bar(self.widget().minimumSizeHint())
+            least = self._beside_bar(self.widget().minimumSizeHint())
+            lines = _LEAST_LINES * self.fontMetrics().lineSpacing()
+            return QtCore.QSize(least.width(), min(least.height(), lines))
 
         def _beside_bar(self, size: QtCore.QSize) -> QtCore.QSize:
             return size + QtCore.QSize(self.verticalScrollBar().sizeHint().width(), 0)
 
     area = Area()
+    content = Content()
     area.setWidgetResizable(True)
     area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
     area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     # The keyboard reaches the area to scroll it; a click on its text leaves the focus alone.
     area.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
     area.setWidget(content)
-    return area
+    return area, content
 
 
 class RankerPanel:
@@ -186,18 +206,7 @@ class RankerPanel:
     def __init__(self) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
-        class Content(QtWidgets.QWidget):
-            def heightForWidth(self, width: int) -> int:  # noqa: N802 - the Qt name
-                # The table shrinks before the panel scrolls, and the text never does.
-                return self.layout().minimumHeightForWidth(width)
-
-            def event(self, event: QtCore.QEvent) -> bool:
-                if event.type() == QtCore.QEvent.Type.LayoutRequest and self.parentWidget():
-                    # Qt does not tell the dock that what is inside a scroll area grew.
-                    self.parentWidget().parentWidget().updateGeometry()
-                return super().event(event)
-
-        content = Content()
+        self._widget, content = scrolled_panel()
         layout = QtWidgets.QVBoxLayout(content)
         self._model = QtWidgets.QLabel("No project is open.")
         self._model.setAccessibleName("Ranker model")
@@ -249,7 +258,6 @@ class RankerPanel:
         self._table.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self._table, stretch=1)
-        self._widget = _scrolled(content)
         self._widget.setAccessibleName("Ranker")
 
     @property
