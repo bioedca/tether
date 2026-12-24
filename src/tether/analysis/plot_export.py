@@ -69,6 +69,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
+from matplotlib.text import Text
 
 from tether.analysis.anticorrelation import PopulationAnticorrelation
 from tether.analysis.capabilities import parity_statement
@@ -119,6 +120,7 @@ __all__ = [
     "render_transition_prob",
     "render_transition_sync_histogram2d",
     "series_style",
+    "set_figure_footer",
 ]
 
 #: Raster (PNG) resolution in dots-per-inch. Vector formats are resolution-independent;
@@ -216,6 +218,19 @@ _SERIES_MARKERS: tuple[str, ...] = ("o", "s", "^", "D")
 #: `molecule_identity` gives the count and the digest alone. It is a constant of the file
 #: format, which ``tether-provenance-schema.json`` states too, and not a §11.2 tunable.
 MOLECULE_LIST_LIMIT = 1000
+
+#: The size of the footer text of a figure, in points (#946): the smallest that journals
+#: commonly take. A cosmetic output choice, not a §11.2 tunable.
+_FOOTER_FONTSIZE = 7
+#: The ``gid`` of the footer text: its id in an SVG file, and how the preview finds it.
+_FOOTER_GID = "figure-footer"
+#: The margin on each side of the footer text, as a share of the width of the figure.
+_FOOTER_MARGIN = 0.01
+
+#: Figure attribute `set_figure_footer` sets: the ``default`` footer text and the text
+#: ``shown`` on the figure (`None` for a hidden footer). `export_figure` writes both to
+#: ``parameters.footer``.
+_FOOTER_ATTR = "_tether_footer"
 
 #: Figure attribute a ``render_*`` helper sets when it was given a sequence of series:
 #: one record per series, which `export_figure` writes to ``parameters.series``.
@@ -466,8 +481,85 @@ def _embedded_metadata(
     return {}
 
 
+class _FooterText(Text):
+    """A wrapped text that keeps the same margin on the right as on the left (#946).
+
+    Matplotlib wraps a text at the very edge of the figure and has no public setting for a
+    margin. A Matplotlib that no longer calls this method wraps at the edge again.
+    """
+
+    def _get_wrap_line_width(self) -> float:
+        width: float = super()._get_wrap_line_width()
+        return width * (1 - 2 * _FOOTER_MARGIN) / (1 - _FOOTER_MARGIN)
+
+
+def set_figure_footer(figure: Figure, default: str, shown: str | None = None) -> None:
+    """Draw the footer of ``figure`` under its panels, and record its text (#946).
+
+    The text wraps at the width of the figure and the layout keeps room for it, so it stays
+    clear of the panels at each size of the figure. A second call replaces the footer of the
+    first. [`export_figure`][] writes both texts to the provenance file, and the default text
+    to each data table.
+
+    Parameters
+    ----------
+    figure : matplotlib.figure.Figure
+        The figure to change.
+    default : str
+        The full default text ([`tether.analysis.footer.figure_footer`][]).
+    shown : str or None, optional
+        The text to draw in place of the default. ``""`` hides the footer. The default
+        ``None`` draws the default text.
+
+    Returns
+    -------
+    None
+        The figure is changed in place.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from tether.analysis.histogram import apparent_e_histogram
+    >>> from tether.analysis.plot_export import render_histogram1d, set_figure_footer
+    >>> fig = render_histogram1d(apparent_e_histogram(np.array([0.2, 0.3, 0.7, 0.8])))
+    >>> set_figure_footer(fig, "The plot shows apparent E.")
+    >>> fig.get_supxlabel()
+    'The plot shows apparent E.'
+    """
+    text = default if shown is None else shown
+    setattr(figure, _FOOTER_ATTR, {"default": default, "shown": text or None})
+    if text or figure.get_supxlabel():
+        _draw_footer(figure, text)
+
+
+def _draw_footer(figure: Figure, text: str) -> None:
+    """Draw ``text`` as the figure's one label under the panels, which the layout makes room for."""
+    label = figure.supxlabel(
+        text,
+        x=_FOOTER_MARGIN,
+        ha="left",
+        fontsize=_FOOTER_FONTSIZE,
+        fontweight="normal",
+        wrap=True,
+        parse_math=False,
+    )
+    label.__class__ = _FooterText
+    label.set_gid(_FOOTER_GID)
+
+
 def _add_footer(figure: Figure, *, version: str, created_iso: str, kind: str) -> None:
-    """Draw the visible provenance stamp in the figure's bottom margin."""
+    """Draw the visible provenance stamp in the figure's bottom margin.
+
+    A figure that shows a footer (`set_figure_footer`) gets the stamp as its last line, so
+    the two never overlap. The version is left out of the stamp when the footer names it.
+    """
+    footer = (getattr(figure, _FOOTER_ATTR, None) or {}).get("shown")
+    if footer:
+        stamp = f"{kind} · {created_iso}"
+        if f"Tether {version}" not in footer:
+            stamp = f"Tether {version} · {stamp}"
+        _draw_footer(figure, f"{footer}\n{stamp}")
+        return
     figure.text(
         0.01,
         0.005,
@@ -632,6 +724,9 @@ def export_figure(
         A figure drawn from a bare result that carries its own analysis provenance (the
         successive-frame cloud) adds it under ``"analysis"``; a ``parameters["analysis"]``
         given here may repeat it but not contradict it.
+        A figure with a footer ([`set_figure_footer`][]) adds ``"footer"``: the ``default``
+        text and the text ``shown``, which is ``None`` for a hidden footer. Each data table
+        shows the default text.
         A figure drawn from a stored fit adds ``"parity_evidence"``: for each model type,
         the check that its family cites or the mark ``"no parity evidence"``
         ([`tether.analysis.capabilities`][]). Each data table shows it too.
@@ -645,13 +740,14 @@ def export_figure(
         The resolution in dots per inch for PNG and rasterized content within PDF or SVG.
         The default is [`DEFAULT_EXPORT_DPI`][] (200 dots per inch).
     stamp : bool, optional
-        Whether to draw the visible provenance footer on the figure. The default is
-        ``True``.
+        Whether to draw the visible provenance stamp on the figure: the Tether version, the
+        export kind and the time. The default is ``True``. On a figure with a footer
+        ([`set_figure_footer`][]) the stamp is the last line of the footer.
     created_utc : str or None, optional
         A fixed ISO-8601 UTC timestamp for the stamp. With it, the export of a freshly
         rendered, equal figure gives the same files again. Export each figure once: with
-        ``stamp=True`` every call draws one more footer on the figure, so a second
-        export of the same figure differs. The default ``None`` uses the current time.
+        ``stamp=True`` a figure with no footer gets one more stamp from each call, so a
+        second export of the same figure differs. The default ``None`` uses the current time.
     data_csv : bool, optional
         Whether to also write the numbers behind the figure (#661): the main table to
         ``<stem>.csv`` and each further table (a model curve, fit parameters, a density
@@ -735,6 +831,11 @@ def export_figure(
             )
         parameters = {**parameters, "analysis": copy.deepcopy(analysis)}
     parameters = _with_parity_evidence(parameters, plotted)
+    footer = getattr(figure, _FOOTER_ATTR, None)
+    if footer is not None:
+        if parameters.get("footer", footer) != footer:
+            raise ValueError("parameters['footer'] contradicts the footer of the figure")
+        parameters = {**parameters, "footer": dict(footer)}
 
     stem = Path(out_stem)
     version = _app_version()
@@ -777,6 +878,7 @@ def export_figure(
             source=source,
             parameters=parameters,
             series=series,
+            footer=None if footer is None else footer["default"],
         )
 
     provenance = write_provenance_sidecar(
@@ -813,6 +915,7 @@ def _write_figure_data(
     source: str,
     parameters: dict[str, object],
     series: list[dict[str, object]] | None,
+    footer: str | None,
 ) -> dict[str, Path]:
     """Write the data tables of a figure, each headed so that a file found alone traces back.
 
@@ -834,6 +937,8 @@ def _write_figure_data(
         header.append((f"series {k + 1}", entry))
     if "parity_evidence" in parameters:
         header.append(("parity_evidence", parameters["parity_evidence"]))
+    if footer is not None:
+        header.append(("footer", footer))
     return write_data_tables(stem, data_tables(plotted), header=header)
 
 

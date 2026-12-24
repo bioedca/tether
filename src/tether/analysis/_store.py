@@ -51,11 +51,13 @@ class ReadCohort:
 
     ``uncorrected_ids`` are those that ``windowed_channels_with_factors`` returned with no
     valid correction, which a histogram of corrected E leaves out. They are not in
-    ``molecule_ids``.
+    ``molecule_ids``. ``movie_ids`` is the ``movie_id`` of each molecule read, by
+    ``molecule_id``: ``""`` for one with no linked movie (#946).
     """
 
     molecule_ids: set[str] = field(default_factory=set)
     uncorrected_ids: set[str] = field(default_factory=set)
+    movie_ids: dict[str, str] = field(default_factory=dict)
 
 
 # The cohort that the readers add to. A ContextVar, not a module global, so two threads that
@@ -79,10 +81,13 @@ def record_reads() -> Iterator[ReadCohort]:
         _COHORT.reset(token)
 
 
-def _note_read(molecule_id: object) -> None:
+def _note_read(record: np.void) -> None:
+    """Add the ``/molecules`` row ``record`` to the cohort that is being recorded, if any."""
     cohort = _COHORT.get()
     if cohort is not None:
-        cohort.molecule_ids.add(_to_str(molecule_id))
+        molecule = _to_str(record["molecule_id"])
+        cohort.molecule_ids.add(molecule)
+        cohort.movie_ids[molecule] = _to_str(record["movie_id"])
 
 
 def resolve_quantity(quantity: str) -> tuple[str, str]:
@@ -251,7 +256,7 @@ def _windowed_rows(
         donor = np.asarray(donor_all[i, lo:hi], dtype=np.float64)
         acceptor = np.asarray(acceptor_all[i, lo:hi], dtype=np.float64)
         out.append((molecules[i], donor, acceptor))
-        _note_read(molecules["molecule_id"][i])
+        _note_read(molecules[i])
     return out
 
 
@@ -394,7 +399,7 @@ def windowed_state_and_channels(
         donor_win = np.asarray(donor_all[j, lo:hi], dtype=np.float64)
         acceptor_win = np.asarray(acceptor_all[j, lo:hi], dtype=np.float64)
         out.append((state_win, donor_win, acceptor_win))
-        _note_read(mid)
+        _note_read(molecules[j])
     return out
 
 
@@ -480,5 +485,5 @@ def windowed_states(
             continue
         lo, hi = int(valid[0]), int(valid[-1]) + 1
         out.append(np.asarray(state_full[lo:hi], dtype=np.int64))
-        _note_read(mid)
+        _note_read(molecules[j])
     return out

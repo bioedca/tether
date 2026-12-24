@@ -355,6 +355,28 @@
                   "minLength": 1
                 }
               },
+              "footer": {
+                "description": "Written only for a figure with a footer: the full default text, and the text on the figure (tether.analysis.footer).",
+                "type": "object",
+                "required": [
+                  "default",
+                  "shown"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "default": {
+                    "type": "string",
+                    "description": "The default footer of the figure, also when the user edited or hid it."
+                  },
+                  "shown": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The footer on the figure, without the export stamp. null for a hidden footer."
+                  }
+                }
+              },
               "data_tables": {
                 "description": "Written only with data_csv=True: each data table's name and the basename of its CSV file (tether.analysis.plot_data).",
                 "type": "object",

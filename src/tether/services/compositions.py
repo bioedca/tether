@@ -32,6 +32,8 @@ Version 4 (#1975) keeps the display settings of the plot, ``settings`` (bins, ax
 smoothing: [`setting_defaults`][tether.services.plots.setting_defaults]), among the
 parameters and each series' ``color``; a save writes it only for a composition that has one
 of them, and a file of an older version reads as the defaults.
+Version 5 (#946) adds the setting ``footer``, the text under the plot; a save writes it only
+for a composition whose footer the user edited or hid.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
 ([`OpenCompositionResult.efficiency_refusal`][]), and the application refuses to open it.
 A file of any other format version is refused. This module imports no Qt module, and the
@@ -81,18 +83,19 @@ __all__ = [
 COMPOSITION_FORMAT = "tether-plot-composition"
 #: The newest format version of a composition file this Tether writes. Version 2 (#1482)
 #: adds each series' ``include_stale``, version 3 (#1765) the parameter ``efficiency``, and
-#: version 4 (#1975) the parameter ``settings`` and each series' ``color``;
-#: [`PlotComposition.from_dict`][] reads 1 to 4. A save writes the lowest version that holds
-#: the composition (#1649).
-COMPOSITION_VERSION = 4
+#: version 4 (#1975) the parameter ``settings`` and each series' ``color``, and version 5
+#: (#946) the setting ``footer``; [`PlotComposition.from_dict`][] reads 1 to 5. A save writes
+#: the lowest version that holds the composition (#1649).
+COMPOSITION_VERSION = 5
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2, 3, 4)
+_READ_VERSIONS = (1, 2, 3, 4, 5)
 #: The keys of one series entry, by format version.
 _SERIES_KEYS = {
     1: frozenset({"label", "selection"}),
     2: frozenset({"label", "selection", "include_stale"}),
     3: frozenset({"label", "selection", "include_stale"}),
     4: frozenset({"label", "selection", "include_stale", "color"}),
+    5: frozenset({"label", "selection", "include_stale", "color"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
@@ -102,6 +105,7 @@ _PARAMETER_KEYS = {
     2: frozenset({"model_name", "states"}),
     3: frozenset({"model_name", "states", "efficiency"}),
     4: frozenset({"model_name", "states", "efficiency", "settings"}),
+    5: frozenset({"model_name", "states", "efficiency", "settings"}),
 }
 _PRESET_BYS = ("condition", "movie", "source_file")
 #: The prefix of a preset series that includes its stale fits (``stale:all``, #1482).
@@ -171,14 +175,17 @@ class PlotComposition:
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 4,
-        with the parameter ``settings`` and the ``color`` of each series, when the plot has a
-        setting or a series a color (#1975); otherwise version 3, with the parameter
+        The form is of the lowest format version that holds the record (#1649): version 5 when
+        the footer is not the default one (#946); otherwise version 4, with the parameter
+        ``settings`` and the ``color`` of each series, when the plot has a setting or a
+        series a color (#1975); otherwise version 3, with the parameter
         ``efficiency``, for a plot drawn in corrected E (#1765); otherwise version 2 when a
         series includes its stale fits, and version 1, with no ``include_stale`` in any
         series entry, when none does.
         """
-        if self.settings or any(s.color is not None for s in self.series):
+        if "footer" in dict(self.settings):
+            version = 5
+        elif self.settings or any(s.color is not None for s in self.series):
             version = 4
         elif self.efficiency != "apparent":
             version = 3
@@ -241,6 +248,8 @@ class PlotComposition:
             settings = parameters["settings"] if version >= 4 else {}
             if not isinstance(settings, Mapping):
                 raise ValueError("the parameter 'settings' must be an object")
+            if version < 5 and "footer" in settings:
+                raise ValueError(f"a version {version} composition has no setting 'footer'")
             states = parameters.get("states") or {}
             if not isinstance(states, Mapping) or not all(type(v) is int for v in states.values()):
                 raise ValueError("the parameter 'states' must map each option to an integer")

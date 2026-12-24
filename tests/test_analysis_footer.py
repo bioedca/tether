@@ -1,0 +1,376 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The default footer of a figure (#946, PRD §7.7 and §7.9).
+
+The first part checks the one template, ``tether.analysis.footer.figure_footer``. The second
+part checks what ``compose_plot`` gives it: every plot type has the footer, the replicate
+level comes from the molecules that were read, and the edited or hidden footer never changes
+the text that the provenance file and the data tables hold.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+pytest.importorskip("matplotlib")
+h5py = pytest.importorskip("h5py")
+
+from _analysis_store import build_store_with_model  # noqa: E402
+from test_review_snapshots import corrected_review_project  # noqa: E402, PLC2701
+from tether import __version__  # noqa: E402
+from tether.analysis import footer as ft  # noqa: E402
+from tether.analysis.capabilities import FAMILIES, NO_PARITY_EVIDENCE  # noqa: E402
+from tether.analysis.plot_export import export_figure, set_figure_footer  # noqa: E402
+from tether.io.schema import TABLE  # noqa: E402
+from tether.project import analysis_sets as sets  # noqa: E402
+from tether.project.correction_states import Actor, AnalysisMode  # noqa: E402
+from tether.services.plots import (  # noqa: E402
+    APPARENT_E_PLOTS,
+    FOOTER_LIMIT,
+    PLOTS,
+    PlotSeries,
+    check_settings,
+    compose_plot,
+    plot_spec,
+)
+
+MODEL = "vbgmm_vbhmm"
+HISTOGRAM = "population_apparent_e_histogram"
+TDP = "population_transition_density"
+ME = Actor.person("A. Curator")
+TWO = {"m1": "a", "m2": "a", "m3": "b"}
+
+
+def _facts(*series: ft.SeriesReplicates, **changes: object) -> ft.FigureFacts:
+    return replace(ft.FigureFacts("apparent", series, "1.0.0"), **changes)
+
+
+# --- the template -------------------------------------------------------------------------------
+
+
+def test_the_two_replicate_levels_never_read_as_each_other() -> None:
+    technical = ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO)))
+    nested = ft.figure_footer(
+        _facts(ft.SeriesReplicates("WT", TWO, {"a": "prep 1", "b": "prep 2"}))
+    )
+    assert "Technical replicates only: 2 movies, 3 molecules." in technical
+    assert "biological" not in technical.lower()
+    assert (
+        "Nested in biological replicates: 2 biological replicates, 2 movies, 3 molecules." in nested
+    )
+    assert "technical" not in nested.lower()
+
+
+def test_a_series_is_nested_only_when_every_movie_has_a_biological_replicate() -> None:
+    partly = ft.SeriesReplicates("WT", TWO, {"a": "prep 1"})
+    assert not partly.nested
+    text = ft.figure_footer(_facts(partly))
+    assert f"{ft.TECHNICAL_ONLY}: 2 movies, 3 molecules (1 of the movies has no" in text
+    assert ft.NESTED not in text
+
+
+@pytest.mark.parametrize(
+    ("movies", "text"),
+    [
+        ({"m1": ""}, "No linked movie, so the replicates are not known: 1 molecule."),
+        ({"m1": "a", "m2": ""}, "only: 1 movie, 2 molecules (1 with no linked movie)."),
+        ({}, "No replicates: 0 molecules."),
+    ],
+)
+def test_molecules_with_no_linked_movie_are_not_called_a_replicate(movies, text) -> None:
+    footer = ft.figure_footer(_facts(ft.SeriesReplicates("WT", movies, {"": "no such movie"})))
+    assert text in footer
+    assert ft.NESTED not in footer
+
+
+def test_the_footer_says_how_many_of_the_molecules_the_plot_counts() -> None:
+    text = ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO, drawn=2)))
+    assert "3 molecules (2 of them in the plot)." in text
+    assert "in the plot" not in ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO, drawn=3)))
+
+
+def test_the_correction_version_is_named_or_said_to_be_missing() -> None:
+    one = ft.SeriesReplicates("WT", TWO)
+    assert "corrected E (correction version 3)." in ft.figure_footer(
+        _facts(one, efficiency="corrected", correction_version=3)
+    )
+    assert "corrected E (no approved correction version)." in ft.figure_footer(
+        _facts(one, efficiency="corrected")
+    )
+    assert "shows no FRET efficiency." in ft.figure_footer(_facts(one, efficiency=None))
+
+
+def test_a_fit_names_its_family_its_states_and_the_mark() -> None:
+    one = ft.SeriesReplicates("WT", TWO)
+    for family in FAMILIES:
+        for name in (*family.keys, family.tmaven_type):
+            text = ft.figure_footer(_facts(one, model_type=name, n_states=3))
+            assert f"State model: {family.title} (3 states" in text
+            unchecked = family.parity_evidence is None or (
+                name == family.tmaven_type and not family.covers_import
+            )
+            assert (NO_PARITY_EVIDENCE in text) is unchecked, name
+    own = ft.figure_footer(_facts(one, model_type="someone's own"))
+    assert "State model: someone's own (each trace has its own states; no parity evidence)." in own
+    assert "State model" not in ft.figure_footer(_facts(one))
+
+
+def test_several_series_are_named_and_many_are_totaled_for_each_level() -> None:
+    series = [
+        ft.SeriesReplicates(f"s{k}", {f"m{k}": f"movie {k}"}, analysis_set="WT, version 2")
+        for k in range(ft.SERIES_LISTED + 1)
+    ]
+    few = ft.figure_footer(_facts(*series[:2]))
+    assert "s0: Technical replicates only: 1 movie, 1 molecule. s1: Technical" in few
+    assert "Analysis set: WT, version 2." in few
+
+    series[0] = ft.SeriesReplicates("s0", {"m0": "movie 0"}, {"movie 0": "prep 1"})
+    many = ft.figure_footer(_facts(*series))
+    assert "6 of the 7 series: Technical replicates only: 6 movies, 6 molecules." in many
+    assert "1 of the 7 series: Nested in biological replicates: 1 biological replicate, 1" in many
+    assert "Analysis set: WT, version 2 (for 6 of the 7 series)." in many
+
+
+def test_a_set_that_only_some_series_draw_names_them() -> None:
+    text = ft.figure_footer(
+        _facts(
+            ft.SeriesReplicates("a", TWO, analysis_set="WT, version 1"),
+            ft.SeriesReplicates("b", TWO, analysis_set="Mutant, version 4"),
+            ft.SeriesReplicates("c", TWO),
+        )
+    )
+    assert "Analysis sets: WT, version 1 (for a); Mutant, version 4 (for b)." in text
+
+
+def test_the_footer_is_one_line_whatever_a_label_holds() -> None:
+    series = [ft.SeriesReplicates("a\n# b", TWO), ft.SeriesReplicates("c", TWO)]
+    assert "\n" not in ft.figure_footer(_facts(*series))
+
+
+# --- the figures of compose_plot ----------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def store(tmp_path_factory):
+    """Six molecules of two movies (four and two), with a two-state model; no transition in m5."""
+    states = np.array([[(j // (5 + i)) % 2 for j in range(40)] for i in range(6)])
+    states[5] = 0
+    project, keys = build_store_with_model(
+        tmp_path_factory.mktemp("footer"), states, np.array([0.2, 0.8]), model_name=MODEL
+    )
+    with h5py.File(project.path, "r+") as f:
+        rows = np.concatenate([f["movies"][TABLE][()]] * 2)
+        rows["movie_id"][1], rows["sha256"][1] = b"mov-2", b"b" * 64
+        del f["movies"][TABLE]
+        f["movies"].create_dataset(TABLE, data=rows, maxshape=(None,))
+        table = f["molecules"][TABLE][()]
+        table["movie_id"][4:] = b"mov-2"
+        f["molecules"][TABLE][()] = table
+    return project, keys
+
+
+def _version(project, keys, name: str, **changes: object) -> sets.AnalysisSetVersion:
+    definition = replace(
+        sets.AnalysisSetDefinition(name, AnalysisMode.APPARENT, {sets.OWNER: tuple(keys)}),
+        kinetic=False,
+        **changes,
+    )
+    project.acquire_lock()
+    try:
+        saved = sets.save_analysis_set(project, definition, ME)
+        return sets.freeze_analysis_set(project, saved.set_id, ME)
+    finally:
+        project.release_lock()
+
+
+def _export(outcome, stem, **changes):
+    result = export_figure(
+        outcome.figure,
+        stem,
+        tether_export="plot:test",
+        source="exp.tether",
+        parameters=outcome.export_parameters(),
+        formats=("svg",),
+        data_csv=True,
+        **changes,
+    )
+    sidecar = json.loads(result.provenance_path.read_text(encoding="utf-8"))
+    return sidecar["parameters"], result.data_paths["data"].read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_every_plot_type_has_the_footer_of_the_one_template(store, plot_id) -> None:
+    project, _keys = store
+    outcome = compose_plot(project.path, plot_id, [PlotSeries("all")], model_name=MODEL)
+    assert outcome.drawn, outcome.missing
+    text = outcome.footer
+    assert outcome.figure.get_supxlabel() == text
+    e = "apparent E" if plot_id in APPARENT_E_PLOTS else "no FRET efficiency"
+    assert text.startswith(f"The plot shows {e}. {ft.TECHNICAL_ONLY}: 2 movies, 6 molecules")
+    assert text.endswith(f"Tether {__version__}.")
+    assert ("State model: VB-HMM of each trace" in text) is plot_spec(plot_id).needs_model
+    assert (ft.NO_INTERVAL in text) is not plot_id.endswith("_ci")
+    # The same composition gives the same footer again.
+    again = compose_plot(project.path, plot_id, [PlotSeries("all")], model_name=MODEL)
+    assert again.footer == text
+
+
+def test_the_bootstrap_band_is_named_with_its_unit_and_its_parameters(store) -> None:
+    project, _keys = store
+    outcome = compose_plot(project.path, f"{HISTOGRAM}_ci", [PlotSeries("all")])
+    ((_, result),) = outcome.results
+    assert (
+        f"The band is the pointwise 95% percentile interval of {result.n_resamples} bootstrap "
+        f"resamples of the molecules, not of the replicates (seed {result.seed}). "
+    ) in outcome.footer
+    # A resample cannot fill an empty bin, so its band has no width (PR 2270).
+    assert (result.counts == 0).any()
+    assert 'An empty bin means "not observed", not "demonstrated absent".' in outcome.footer
+    full = replace(result, histogram=replace(result.histogram, counts=result.counts + 1))
+    assert "empty bin" not in ft.interval_sentence(full)
+
+
+def test_a_plot_that_counts_fewer_molecules_than_it_read_says_so(store) -> None:
+    project, _keys = store
+    text = compose_plot(project.path, TDP, [PlotSeries("all")], model_name=MODEL).footer
+    assert "2 movies, 6 molecules (5 of them in the plot)." in text
+
+
+def test_a_set_version_gives_the_replicates_and_its_name(store) -> None:
+    project, keys = store
+    replicates = {sets.OWNER: {"mov-1": "prep 1", "mov-2": "prep 2"}}
+    nested = _version(project, keys, "nested", biological_replicates=replicates)
+    assert set(nested.movies_in(project)) == {"mov-1", "mov-2"}
+    text = compose_plot(project.path, HISTOGRAM, [PlotSeries("all", nested)]).footer
+    assert f"{ft.NESTED}: 2 biological replicates, 2 movies, 6 molecules." in text
+    assert ft.TECHNICAL_ONLY not in text
+    assert "Analysis set: nested, version 1." in text
+
+    per_movie = _version(
+        project,
+        keys,
+        "per movie",
+        biological_replicates=replicates,
+        scope=sets.SetScope.PER_MOVIE,
+    )
+    series = [PlotSeries(s.label, s) for s in per_movie.series()]
+    text = compose_plot(project.path, HISTOGRAM, series).footer
+    assert "1 biological replicate, 1 movie, 4 molecules." in text
+    assert "1 biological replicate, 1 movie, 2 molecules." in text
+    assert text.count("per movie, version 1") == 1
+
+    partly = _version(
+        project, keys, "partly", biological_replicates={sets.OWNER: {"mov-1": "prep 1"}}
+    )
+    text = compose_plot(project.path, HISTOGRAM, [PlotSeries("all", partly)]).footer
+    assert ft.TECHNICAL_ONLY in text and ft.NESTED not in text
+
+
+def test_two_movies_of_one_file_are_one_technical_replicate(store, monkeypatch) -> None:
+    project, keys = store
+    version = _version(project, keys, "one file")
+    same = tuple(replace(m, technical_replicate="c" * 64) for m in version.movies)
+    monkeypatch.setattr(sets.AnalysisSetVersion, "molecule_keys_in", lambda *_: tuple(keys))
+    text = compose_plot(
+        project.path, HISTOGRAM, [PlotSeries("all", replace(version, movies=same))]
+    ).footer
+    assert f"{ft.TECHNICAL_ONLY}: 1 movie, 6 molecules." in text
+
+
+def test_a_corrected_histogram_names_the_applied_correction_version(tmp_path) -> None:
+    project = corrected_review_project(tmp_path)
+    project.release_lock()
+    text = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")], efficiency="corrected").footer
+    assert text.startswith("The plot shows corrected E (correction version 1).")
+    assert "apparent E" not in text
+
+
+# --- the edited and the hidden footer -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("own", [None, "My own words, cost $5 and $6.", ""])
+def test_the_files_keep_the_default_text_whatever_the_figure_shows(store, tmp_path, own) -> None:
+    project, _keys = store
+    settings = {} if own is None else {"footer": own}
+    outcome = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")], settings=settings)
+    default = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")]).footer
+    assert outcome.footer == default
+    shown = default if own is None else own
+    assert outcome.figure.get_supxlabel() == shown
+
+    parameters, table = _export(outcome, tmp_path / "figure")
+    assert parameters["footer"] == {"default": default, "shown": shown or None}
+    assert f"# footer: {default}\n" in table
+
+
+def test_the_stamp_is_the_last_line_of_the_footer_and_is_drawn_one_time(store, tmp_path) -> None:
+    project, _keys = store
+    outcome = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")])
+    for name in ("first", "second"):
+        _export(outcome, tmp_path / name, created_utc="2026-01-01T00:00:00+00:00")
+        assert outcome.figure.get_supxlabel() == (
+            f"{outcome.footer}\nplot:test · 2026-01-01T00:00:00+00:00"
+        )
+        assert len(outcome.figure.texts) == 1
+
+    own = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")], settings={"footer": "Mine"})
+    _export(own, tmp_path / "own", created_utc="2026-01-01T00:00:00+00:00")
+    assert own.figure.get_supxlabel().startswith(f"Mine\nTether {__version__} · plot:test")
+    _export(own, tmp_path / "clean", stamp=False)
+
+
+def test_the_caller_cannot_give_another_footer_than_the_figure_has(store, tmp_path) -> None:
+    project, _keys = store
+    outcome = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")])
+    with pytest.raises(ValueError, match="contradicts the footer"):
+        export_figure(
+            outcome.figure,
+            tmp_path / "figure",
+            tether_export="plot:test",
+            source="exp.tether",
+            parameters={"footer": {"default": "other", "shown": None}},
+        )
+
+
+@pytest.mark.parametrize("size", [(6.4, 4.8), (4.0, 3.0), (12.0, 5.0)])
+def test_the_footer_stays_inside_the_figure_and_clear_of_the_panels(store, size) -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    project, _keys = store
+    outcome = compose_plot(project.path, TDP, [PlotSeries("all")], model_name=MODEL)
+    figure = outcome.figure
+    figure.set_size_inches(size)
+    canvas = FigureCanvasAgg(figure)
+    canvas.draw()
+    renderer = canvas.get_renderer()
+    footer = figure.texts[-1].get_window_extent(renderer)
+    width, _height = figure.get_size_inches() * figure.dpi
+    assert footer.x0 >= 0 and footer.y0 >= 0
+    assert footer.x1 <= width * 0.995  # a margin on the right, as on the left
+    assert all(ax.get_tightbbox(renderer).y0 >= footer.y1 for ax in figure.axes)
+
+
+def test_a_second_footer_replaces_the_first() -> None:
+    from matplotlib.figure import Figure
+
+    figure = Figure(layout="constrained")
+    figure.add_subplot()
+    set_figure_footer(figure, "default", "")
+    assert figure.texts == []
+    set_figure_footer(figure, "default")
+    set_figure_footer(figure, "default", "other")
+    assert [t.get_text() for t in figure.texts] == ["other"]
+    set_figure_footer(figure, "default", "")
+    assert figure.get_supxlabel() == ""
+    figure.draw_without_rendering()
+
+
+@pytest.mark.parametrize("value", [3, None, "x" * (FOOTER_LIMIT + 1)])
+def test_a_footer_that_is_not_a_short_text_is_refused(value) -> None:
+    with pytest.raises(ValueError, match="'footer' is a text of at most"):
+        check_settings(HISTOGRAM, {"footer": value})
+    assert check_settings(HISTOGRAM, {"footer": "  \n"}) == {"footer": ""}

@@ -286,3 +286,20 @@ def test_the_digest_of_a_molecule_identity_is_the_documented_one() -> None:
         "sha256": "31d228788077f2797d8c489768beb775fcecf0aa8f64e66734cda4490c29ec5a",
         "molecule_ids": ["mol-a", "mol-b"],
     }
+
+
+@pytest.mark.parametrize("shown", [None, "Wild type, 25 °C.", ""])
+def test_a_figure_with_a_footer_validates(validator, tmp_path: Path, shown: str | None) -> None:
+    """#946: the default text and the text on the figure are both in the file."""
+    rng = np.random.default_rng(0)
+    figure = plot_export.render_histogram1d(apparent_e_histogram(rng.uniform(0.0, 1.0, 50)))
+    plot_export.set_figure_footer(figure, "The plot shows apparent E.", shown)
+    result = plot_export.export_figure(
+        figure, tmp_path / "fig", tether_export="plot:a1", source="x", parameters={}
+    )
+    sidecar = json.loads(result.provenance_path.read_text(encoding="utf-8"))
+    assert _errors(validator, sidecar) == []
+    for bad in ({"default": "x"}, {"default": None, "shown": "x"}, "x"):
+        changed = copy.deepcopy(sidecar)
+        changed["parameters"]["footer"] = bad
+        assert _errors(validator, changed), bad
