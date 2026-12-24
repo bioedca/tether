@@ -155,7 +155,8 @@ The settings are under **Layers**. Each change draws the plot again:
 
 At the Expert detail level there are three more. **Bin width** sets the bins by their width.
 **Draw a density** changes between a probability density and counts. **Smoothing (bins)** smooths
-the transition-density plot. A setting you changed also shows at the Simple level.
+the transition-density plot. If you change the density or the smoothing, that setting also shows
+at the Simple level.
 
 The transition-density plot is smoothed when you open it, because a few hundred transitions fill
 only a few pixels. The plot says so, for example `Smoothed for display (σ = 2 bins)`. This is a
@@ -169,6 +170,7 @@ of the signal. Select **Full length** to see every frame. All the series of one 
 same time range, so you can compare conditions.
 
 N counts each molecule that has a signal, and only those molecules set where the heatmap stops.
+A heatmap with nothing to count says `No data` and has no colors.
 
 To change how a series looks, select it in **Layers**:
 

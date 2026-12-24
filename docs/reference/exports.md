@@ -699,7 +699,7 @@ Tether stamps a plot export in **three** ways:
     - `display`, for a figure that records how it was drawn (below).
 2. **A visible footer on the figure**, when `stamp=True` (the default). It is two 6-point texts at
    55 % opacity at the bottom of the figure. `Tether <version> · <kind>` is on the left, and the ISO
-   timestamp is on the right.
+   timestamp is on the right. The panels and their axis labels stay above it.
 3. **Embedded document metadata**, for each backend:
     - PDF: `Title`, `Author`, `Subject`, `Creator` and `CreationDate`.
     - SVG: the Dublin Core `Title`, `Description` and `Date`.
@@ -766,7 +766,7 @@ with `any` for `-1`.
 
 `render_alpha_shape` draws the boundary segments and nothing else of the shape. When there is no
 boundary, it draws no line, and the note tells you why. The cloud spans no 2-D region, or the alpha
-was too small to keep a triangle. Pass `cloud=` to draw the points underneath and to take the axis
+was too small to keep a triangle. The note is between the title and the axes. Pass `cloud=` to draw the points underneath and to take the axis
 limits and the time unit from the cloud. Without a cloud, pass `time_dt=` for a time axis in
 seconds.
 
