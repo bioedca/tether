@@ -486,10 +486,10 @@ class ImportPage:
         self._relink_button.clicked.connect(self._relink_dialog)
         project_layout.addWidget(self._relink_button)
         # Names the source while its file dialog is open: on macOS that dialog has no title (#2232).
+        # It has no accessible name, which a screen reader would read in place of the text.
         self._relink_note = QtWidgets.QLabel()
         self._relink_note.setWordWrap(True)
         self._relink_note.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        self._relink_note.setAccessibleName("Source to link again")
         self._relink_note.setVisible(False)
         project_layout.addWidget(self._relink_note)
         self._time_table = _table(("Movie", "Frame time (s)", "Origin"), "Frame times")
@@ -1559,9 +1559,9 @@ class ImportPage:
             self._say("Not linked: select a source of the project")
             return
         source = self._sources[row]
-        # Neither line may read as a warning: a cancel is the user's choice, and a file name can
-        # hold any word (``messages.classify``).
-        asked = f"To link {source.name} again, choose the file at its new place"
+        # Neither line may read as a warning: a cancel is the user's choice. A file name can hold
+        # any text, so it comes after the first colon (``messages.classify``).
+        asked = f"Link again: choose {source.name} at its new place"
         self._relink_note.setText(asked)
         self._relink_note.setVisible(True)
         self._lay_out_page()
