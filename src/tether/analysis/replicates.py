@@ -106,9 +106,10 @@ class ReplicateAssignment:
 class ReplicateInterval:
     """The interval of one statistic, or the reason that there is none.
 
-    ``low`` and ``high`` are ``None`` with a ``reason``. An element that a resample leaves
-    undefined, such as the mean E of a state that one replicate never visits, is ``NaN`` in
-    both.
+    An interval is pointwise: each value has its own, and together they are not a statement about
+    all values at once. ``low`` and ``high`` are ``None`` with a ``reason``. An element that a
+    resample leaves undefined, such as the mean E of a state that one replicate never visits,
+    is ``NaN`` in both.
     """
 
     #: What the interval is of, for example ``"survival"``.
@@ -134,11 +135,23 @@ class ReplicateInterval:
     #: The statistic of each replicate alone, ``(n_replicates, q)``.
     replicate_values: np.ndarray
     reason: str | None = None
+    #: Whether the values are shares, or densities and counts made of shares. The coverage of
+    #: the interval is unreliable for a share near 0 or 1 (ADR-0180).
+    is_share: bool = False
 
     @property
     def drawn(self) -> bool:
         """Whether there is an interval."""
         return self.low is not None
+
+    @property
+    def not_observed(self) -> np.ndarray:
+        """Which values these data hold no observation of: an empty bin, or an unvisited state.
+
+        The interval of an empty bin has no width. That does not show that its share in the
+        sample is 0.
+        """
+        return np.isnan(self.estimate) | (self.is_share & (self.estimate == 0))
 
     @property
     def label(self) -> str:
@@ -149,7 +162,7 @@ class ReplicateInterval:
             what = f"{self.n_replicates} biological replicates (nested)"
         else:
             what = f"{self.n_replicates} movies (technical variation only)"
-        return f"{self.ci_level:.0%} CI, {what}"
+        return f"Pointwise {self.ci_level:.0%} CI, {what}"
 
     def record(self) -> dict[str, Any]:
         """Return the settings and the counts of the interval, for a provenance file."""
@@ -165,6 +178,9 @@ class ReplicateInterval:
             "n_movies": self.n_movies,
             "n_molecules": self.n_molecules,
             "replicates": list(self.replicates),
+            "pointwise": True,
+            "is_share": self.is_share,
+            "n_not_observed": int(self.not_observed.sum()),
             "drawn": self.drawn,
             "reason": self.reason,
         }
@@ -211,7 +227,8 @@ def replicate_interval(
     n_molecules
         How many molecules the rows hold, when they are not one each.
     limits
-        The range that the statistic cannot leave. The interval is cut to it.
+        The range that the statistic cannot leave. The interval is cut to it. A range from 0 to
+        a finite value marks a share, whose interval is unreliable near 0.
     ci_level, n_resamples, seed
         The level of the interval, the number of resamples, and the seed of their draw.
     min_replicates
@@ -284,6 +301,7 @@ def replicate_interval(
         replicates=labels,
         replicate_values=_values(statistic, sums),
         reason=reason,
+        is_share=limits[0] == 0 and math.isfinite(limits[1]),
     )
 
 

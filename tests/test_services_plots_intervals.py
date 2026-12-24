@@ -25,8 +25,8 @@ from tether.analysis.replicates import ReplicateAssignment  # noqa: E402
 MODEL = "vbconhmm"
 BAND = "population_apparent_e_histogram_ci"
 HISTOGRAM = "population_apparent_e_histogram"
-NESTED = "95% CI, 3 biological replicates (nested)"
-TECHNICAL = "95% CI, 6 movies (technical variation only)"
+NESTED = "Pointwise 95% CI, 3 biological replicates (nested)"
+TECHNICAL = "Pointwise 95% CI, 6 movies (technical variation only)"
 
 
 @pytest.fixture(scope="module")
@@ -74,7 +74,9 @@ def test_each_plot_draws_its_intervals_and_names_the_level(store, halves, plot_i
     technical = compose_plot(path, plot_id, halves, **options)
     assert technical.drawn, technical.missing
     for label in ("first", "last"):
-        assert f"{label}: 95% CI, 3 movies (technical variation only)" in _words(technical.figure)
+        assert f"{label}: Pointwise 95% CI, 3 movies (technical variation only)" in _words(
+            technical.figure
+        )
     technical.figure.canvas.draw()
 
 
@@ -92,7 +94,7 @@ def test_the_molecule_band_is_not_drawn_on_biological_replicates(store) -> None:
     """Its molecules are not one independent sample, so the nested interval takes its place."""
     path, days = store
     band = compose_plot(path, BAND, _all())
-    assert "95% CI of molecules (technical variation only)" in _words(band.figure)
+    assert "Pointwise 95% CI of molecules (technical variation only)" in _words(band.figure)
     legend = band.figure.axes[0].get_legend()  # short: a long label would cover the low-E peak
     assert [t.get_text() for t in legend.get_texts()] == ["All molecules", "95% CI"]
     assert band.intervals == ()
@@ -227,6 +229,68 @@ def test_an_export_records_the_intervals_and_writes_their_numbers(store, halves,
         if (r["series"], r["statistic"], r["replicate"]) == ("last", "survival", "m4")
     ]
     assert single == interval.replicate_values[1].tolist()
+
+
+def test_a_rare_state_and_an_empty_bin_are_labelled_in_the_export(tmp_path) -> None:
+    """An empty bin was not observed, which its interval of zero width does not say (ADR-0180)."""
+    from _analysis_store import build_replicate_store
+    from tether.analysis import export_figure
+
+    project, movies = build_replicate_store(tmp_path, rare=True)
+    outcome = compose_plot(
+        project.path,
+        "population_model_gaussian_overlay",
+        _all(),
+        model_name=MODEL,
+        intervals=True,
+        replicates=ReplicateAssignment({m: f"day {i // 2}" for i, m in enumerate(movies)}),
+    )
+    words = _words(outcome.figure)
+    assert "Pointwise 95% CI" in words
+    rare = outcome.intervals[0][1].estimate[2]
+    assert 0.015 < rare < 0.025
+    assert f"state 2: {100 * rare:.2g}% [0%, " in words and "state 3: not observed" in words
+
+    written = export_figure(
+        outcome.figure,
+        tmp_path / "rare",
+        tether_export="population_model_gaussian_overlay",
+        source="exp.tether",
+        parameters=outcome.export_parameters(),
+        formats=("svg",),
+        data_csv=True,
+    )
+    lines = written.data_paths["intervals"].read_text(encoding="utf-8").splitlines()
+    rows = list(csv.DictReader(line for line in lines if not line.startswith("#")))
+    shares = [r for r in rows if r["statistic"] == "state share"]
+    assert [r["observed"] for r in shares] == ["1", "1", "1", "0"]
+    assert float(shares[2]["ci_low"]) < 0.02 < float(shares[2]["ci_high"])
+    bins = [r for r in rows if r["statistic"] == "histogram"]
+    assert {r["observed"] for r in bins if float(r["value"]) == 0} == {"0"}
+    assert {r["observed"] for r in bins if float(r["value"]) > 0} == {"1"}
+    record = json.loads(written.provenance_path.read_text(encoding="utf-8"))["parameters"]
+    histogram, share, _mean = record["series"][0]["intervals"]
+    assert histogram["pointwise"] and histogram["is_share"]
+    assert histogram["n_not_observed"] == sum(r["observed"] == "0" for r in bins)
+    assert share["n_not_observed"] == 1
+
+
+def test_a_very_rare_share_is_not_written_as_zero() -> None:
+    from tether.analysis.interval_plot import _percent
+
+    written = [_percent(share) for share in (0.0, 0.0034, 0.0186, 0.0994, 0.0996, 0.5, 1.0)]
+    assert written == ["0%", "0.34%", "1.9%", "9.9%", "10%", "50%", "100%"]
+
+
+def test_an_empty_bar_has_no_error_bar(store) -> None:
+    path, days = store
+    outcome = compose_plot(
+        path, "population_state_number", _all(), model_name=MODEL, intervals=True, replicates=days
+    )
+    (counted,) = outcome.intervals[0]
+    assert counted.not_observed.tolist() == [True, False]  # every molecule visits both states
+    (bars,) = outcome.figure.axes[0].containers[-1:]
+    assert [segment.size > 0 for segment in bars[2][0].get_segments()] == [False, True]
 
 
 def test_the_tables_hold_the_intervals_as_they_were_drawn(store) -> None:

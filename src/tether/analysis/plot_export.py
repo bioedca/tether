@@ -1352,7 +1352,7 @@ def _note_molecule_bands(ax: Any, hists: Iterable[Histogram1D | HistogramBootstr
     levels = dict.fromkeys(h.ci_level for h in hists if isinstance(h, HistogramBootstrapCI))
     if levels:
         said = ", ".join(f"{level:.0%}" for level in levels)
-        _note_under_title(ax, [f"{said} CI of molecules (technical variation only)"])
+        _note_under_title(ax, [f"Pointwise {said} CI of molecules (technical variation only)"])
 
 
 def _overlay_records(overlays: Sequence[ModelGaussianOverlay | None]) -> list[dict[str, object]]:

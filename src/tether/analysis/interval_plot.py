@@ -129,7 +129,9 @@ def _draw_series(
     share, mean = by.get("state share"), by.get("state mean E")
     if share is not None and mean is not None and share.drawn:
         lines += [
-            f"state {i}: {_with_interval(share, i, percent=True)} of frames, "
+            f"state {i}: not observed"
+            if share.not_observed[i]
+            else f"state {i}: {_with_interval(share, i, percent=True)} of frames, "
             f"apparent E {_with_interval(mean, i)}"
             for i in _each(share)
         ]
@@ -148,8 +150,13 @@ def _with_interval(interval: ReplicateInterval, i: int, *, percent: bool = False
     if not np.isfinite([value, low, high]).all():
         return f"{value:.3g} (no interval)" if np.isfinite(value) else "undefined"
     if percent:
-        return f"{value:.0%} [{low:.0%}, {high:.0%}]"
+        return f"{_percent(value)} [{_percent(low)}, {_percent(high)}]"
     return f"{value:.3g} [{low:.3g}, {high:.3g}]"
+
+
+def _percent(share: float) -> str:
+    """Write a share in percent. A rare one keeps two digits, so it never reads as 0%."""
+    return f"{100 * share:.2g}%" if 0 < share < 0.0995 else f"{share:.0%}"
 
 
 def _draw_survival(
@@ -173,7 +180,8 @@ def _draw_bars(ax: Any, x: np.ndarray, interval: ReplicateInterval, width: float
         shift = width * 0.5 * ((i + 0.5) / n - 0.5)
         ax.plot(x + shift, values, "o", ms=3, mfc="white", mec="k", mew=0.6, ls="none")
     if interval.low is not None and interval.high is not None:
-        value = interval.estimate
+        # An empty bar gets no error bar: one of zero width would read as "shown to be absent".
+        value = np.where(interval.not_observed, np.nan, interval.estimate)
         ax.errorbar(
             x,
             value,

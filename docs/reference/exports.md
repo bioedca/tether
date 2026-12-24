@@ -927,6 +927,10 @@ series. The record has the `statistic`, the `level` (`technical` or `nested`), t
 `n_movies` and `n_molecules`, and the names of the `replicates`. `drawn` is `false` when there is no
 interval, and `reason` then says why. ADR-0180 has the method.
 
+Each interval is `pointwise`: it belongs to one value, not to all values together. `is_share` is
+`true` for a value whose interval is unreliable near zero. `n_not_observed` counts the values that no
+replicate has data for, such as an empty bin.
+
 A parameter that is NaN or infinite is recorded
 as `null`, so the file stays strict JSON. An example is the `alpha` of an empty alpha shape. So is
 one in a key that you add.
@@ -1116,6 +1120,7 @@ frame time of the result, as the `units` line says.
 | | | `x_is`, `x` | as `x_is` says | What `x` is, and the position of the value: a bin center, a dwell time, a number of states, or the number of a state or rate from 0. |
 | | | `value` | the unit of the statistic | The plotted value. |
 | | | `ci_low`, `ci_high` | the unit of the statistic | The interval. Both are blank when there is none. |
+| | | `observed` | 1 or 0 | 0 when no replicate has data for the value, such as an empty bin. Its interval of zero width does not show that the value is 0 in the sample. |
 | | `replicates` | `statistic`, `level`, `x_is`, `x` | as in `intervals` | The same as in `intervals`. |
 | | | `replicate` | — | The name of the biological replicate, or the `movie_id` of the movie. |
 | | | `value` | the unit of the statistic | The value from this replicate alone. |

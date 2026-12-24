@@ -545,13 +545,17 @@ def _intervals(result: object, intervals: Sequence[ReplicateInterval]) -> dict[s
                     "ci_high": float(interval.high[i]),
                 }
             )
-            rows.append({**at, "value": float(interval.estimate[i]), **limits})
+            seen = not interval.not_observed[i]
+            rows.append({**at, "value": float(interval.estimate[i]), **limits, "observed": seen})
             single += [
                 {**at, "replicate": name, "value": float(values[i])}
                 for name, values in zip(interval.replicates, interval.replicate_values, strict=True)
             ]
     return {
-        "intervals": ({**units, "value": value, "ci_low": value, "ci_high": value}, rows),
+        "intervals": (
+            {**units, "value": value, "ci_low": value, "ci_high": value, "observed": "1 or 0"},
+            rows,
+        ),
         "replicates": ({**units, "replicate": "", "value": value}, single),
     }
 

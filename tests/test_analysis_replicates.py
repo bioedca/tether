@@ -119,6 +119,9 @@ def test_an_interval_is_stamped_and_repeats_from_its_seed() -> None:
         "n_movies": 3,
         "n_molecules": 12,
         "replicates": ["0.0", "1.0", "2.0"],
+        "pointwise": True,
+        "is_share": False,
+        "n_not_observed": 0,
         "drawn": True,
         "reason": None,
     }
@@ -196,8 +199,22 @@ def test_the_label_says_which_level_it_is() -> None:
     technical = replicate_interval(rows, _mean, movies=names)
     by_name = replicate_interval(rows, _mean, movies=names, assignment=assignment.biological)
     nested = replicate_interval(rows, _mean, movies=names, assignment=assignment)
-    assert technical.label == "95% CI, 6 movies (technical variation only)"
-    assert nested.label == by_name.label == "95% CI, 3 biological replicates (nested)"
+    assert technical.label == "Pointwise 95% CI, 6 movies (technical variation only)"
+    assert nested.label == by_name.label == "Pointwise 95% CI, 3 biological replicates (nested)"
+
+
+def test_only_a_share_of_zero_or_no_value_at_all_is_not_observed() -> None:
+    counts = np.array([[3.0, 0.0], [2.0, 0.0], [4.0, 0.0]])
+    movies = ["a", "b", "c"]
+
+    def share(sums: np.ndarray) -> np.ndarray:
+        return sums / sums.sum(axis=1, keepdims=True)
+
+    found = replicate_interval(counts, share, movies=movies, limits=(0.0, 1.0))
+    assert found.is_share and found.not_observed.tolist() == [False, True]
+    mean = replicate_interval(_rows([-1.0, 0.0, 1.0]), _mean, movies=movies)
+    assert mean.estimate.tolist() == [0.0]
+    assert not mean.is_share and mean.not_observed.tolist() == [False]
 
 
 @pytest.mark.parametrize(

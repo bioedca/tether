@@ -536,12 +536,13 @@ export_figure(
 )
 ```
 
-The figure has a band around the plotted values, which is a 95% confidence interval. One thin line
-for each replicate shows how the replicates differ. A line under the title says what the interval
-is:
+The figure has a band around the plotted values, which is a pointwise 95% confidence interval.
+Each value has its own interval, so the band is not a statement about all values together. One thin
+line for each replicate shows how the replicates differ. A line under the title says what the
+interval is:
 
-- `95% CI, 3 biological replicates (nested)`: The interval counts the biological replicates.
-- `95% CI, 6 movies (technical variation only)`: No movie has a biological replicate, so the
+- `Pointwise 95% CI, 3 biological replicates (nested)`: The interval counts the biological replicates.
+- `Pointwise 95% CI, 6 movies (technical variation only)`: No movie has a biological replicate, so the
   interval counts the movies. It does not show how a new preparation would differ.
 - `No error bars: 2 biological replicates, and 3 are needed`: There are too few replicates for an
   interval.
@@ -552,8 +553,14 @@ You can also give `population_intervals` a FRET-efficiency histogram, a state-nu
 a transition-probability histogram. From the model Gaussians it gives the share of the frames and
 the mean E of each state. Pass the same `molecule_keys` that made the result.
 
-Each interval resamples whole replicates, not molecules. It is less reliable for a value near zero,
-such as the edge of a histogram.
+Each interval resamples whole replicates, not molecules. Two limits matter for a rare FRET state:
+
+- The interval of a share near zero is too narrow, and so is one near 100%. In a test, the true
+  share was 2%. The 95% interval held it in only 81% to 86% of the data sets.
+- An empty bin has an interval of zero width. It means "not observed" in these data. It does not
+  show that the state is absent. The table `intervals` of the export marks such a value with
+  `observed` = 0.
+
 [ADR-0180](../adr/0180-an-interval-resamples-whole-replicates-and-uses-student-s-t.md) has the
 method, its literature and its measured coverage.
 
