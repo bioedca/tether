@@ -145,6 +145,46 @@ def test_3_a_pass_followed_test_2():
 """
 )
 
+_WHEN_ENOUGH_IS_LEFT = (
+    _HEAD
+    + """
+import time
+
+
+def _waited(times_its_length, kept):
+    # The last pass took 10 s, ended that many times as long ago and kept that many objects.
+    conftest._FullPass.took = 10.0
+    conftest._FullPass.ended = time.monotonic() - 10.0 * times_its_length
+    conftest._FullPass.kept, conftest._FullPass.left = kept, 0
+    SEEN.append(len(FULL_PASSES))
+
+
+def test_1_leaves_little_beside_what_the_last_pass_kept():
+    _waited(10, kept=10**9)
+
+
+def test_2_no_pass_followed_and_this_test_leaves_a_quarter():
+    assert len(FULL_PASSES) == SEEN[-1]
+    _waited(10, kept=4000)
+    KEPT.extend(Thing() for _ in range(1000))
+
+
+def test_3_a_pass_followed_and_this_test_leaves_a_quarter_too_early():
+    assert len(FULL_PASSES) == SEEN[-1] + 1
+    _waited(3, kept=4000)
+    KEPT.extend(Thing() for _ in range(1000))
+
+
+def test_4_no_pass_followed_and_this_test_leaves_little_after_a_long_wait():
+    assert len(FULL_PASSES) == SEEN[-1]
+    _waited(100, kept=10**9)
+
+
+def test_5_a_pass_followed():
+    assert len(FULL_PASSES) == SEEN[-1] + 1
+"""
+)
+
 _A_MODAL_WINDOW_LEFT_OPEN = """
 import shiboken6
 from PySide6 import QtWidgets
@@ -296,6 +336,12 @@ def test_the_collector_reads_the_whole_heap_only_between_tests(tmp_path, source)
     proc = _run(tmp_path, source)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "3 passed" in proc.stdout
+
+
+def test_a_pass_waits_until_the_tests_have_left_enough_objects(tmp_path) -> None:
+    proc = _run(tmp_path, _WHEN_ENOUGH_IS_LEFT)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "5 passed" in proc.stdout
 
 
 @pytest.mark.gui
