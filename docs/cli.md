@@ -2973,6 +2973,9 @@ the Zenodo sandbox is a test: its line says "not a publication", and `--json` gi
 citation. A new version of a record has its own deposit id and its own line, and the earlier
 lines stay.
 
+A deposit line shows a character that cannot be printed as text, for example the escape
+character as `\x1b`. So the values of a project from another person cannot act on the terminal.
+
 **How the next step is chosen.** Tether looks for these, in this order:
 
 1. a failed or interrupted job to try again, unless a job of the same command finished
