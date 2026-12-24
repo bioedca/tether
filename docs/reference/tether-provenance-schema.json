@@ -337,7 +337,7 @@
                   "properties": {
                     "molecule_identity": {
                       "$ref": "#/$defs/molecule_identity",
-                      "description": "The molecules that the series was drawn from. Absent in a file made before Tether recorded them, and in a figure whose caller did not give them."
+                      "description": "The read cohort of the series: the molecules that Tether read for it. Absent in a file made before Tether recorded them, and in a figure whose caller did not give them."
                     },
                     "uncorrected_identity": {
                       "$ref": "#/$defs/molecule_identity",
@@ -368,7 +368,7 @@
   "$defs": {
     "molecule_identity": {
       "type": "object",
-      "description": "Which molecules a series was drawn from. Two series have the same sha256 only when they were drawn from the same molecules. molecule_ids is present for at most 1000 molecules; that limit is a constant of this file format.",
+      "description": "A set of molecules. Equal sha256 values identify the same read cohort, not necessarily the same event contributors or figure data. molecule_ids is present for at most 1000 molecules; that limit is a constant of this file format.",
       "required": [
         "count",
         "sha256"

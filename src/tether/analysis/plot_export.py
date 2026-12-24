@@ -512,10 +512,11 @@ def _merged_series(figure: Figure, parameters: dict[str, object]) -> list[dict[s
 
 
 def molecule_identity(molecule_ids: Iterable[str]) -> dict[str, object]:
-    """Say which molecules a series was drawn from, as the provenance file records it (#2121).
+    """Identify the molecules that a series was read from, as a provenance file does (#2121).
 
-    Two sets of molecules have the same record only when they hold the same molecules, and
-    the order of ``molecule_ids`` does not matter.
+    Equal records identify the same read cohort, not necessarily the same event contributors
+    or figure data. A plot can count only the molecules that add to it, and which ones do can
+    change with the fit. The order of ``molecule_ids`` does not matter.
 
     Parameters
     ----------

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Each series of a composed plot records which molecules it was drawn from (#2121).
+"""Each series of a composed plot records which molecules were read for it (#2121).
 
 The store has one molecule for each way a molecule can stay out of a plot: a stale fit, a
 rejection, no condition, and no idealized window in the model. Every other molecule adds to
@@ -152,6 +152,43 @@ def test_the_identity_tells_two_selections_of_one_size_apart_and_ignores_order(
     assert identities["first"] == identities["reversed"]
     assert identities["first"]["count"] == identities["other"]["count"]
     assert identities["first"]["sha256"] != identities["other"]["sha256"]
+
+
+def test_equal_identities_do_not_mean_the_same_event_contributors(tmp_path) -> None:
+    """The identity names the read cohort, not the molecules that make up the plotted N.
+
+    In one fit A has the transition and B is flat. In the other fit it is the reverse. The two
+    transition-density plots have the same N, bins and identity, from a different molecule each.
+    """
+    import shutil
+
+    from _analysis_store import build_store_with_model
+
+    tdp = "population_transition_density"
+    moves, flat = [0] * 10 + [1] * 10, [0] * 20
+    project, (a, b) = build_store_with_model(
+        tmp_path, np.array([moves, flat]), np.array([0.2, 0.8]), model_name=MODEL
+    )
+    refit = tmp_path / "refit.tether"
+    shutil.copy(project.path, refit)
+    with h5py.File(refit, "r+") as f:
+        f["idealization"][MODEL]["state_path"][...] = np.array([flat, moves])
+
+    def draw(path, selection):
+        outcome = compose_plot(path, tdp, [PlotSeries("s", selection)], model_name=MODEL)
+        assert outcome.drawn, outcome.missing
+        (record,) = outcome.export_parameters()["series"]
+        return outcome.results[0][1], record["molecule_identity"]
+
+    (first, first_id), (second, second_id) = draw(project.path, None), draw(refit, None)
+    assert first.n_molecules == second.n_molecules == 1
+    np.testing.assert_array_equal(first.counts, second.counts)
+    assert first_id == second_id
+    assert first_id["count"] == 2
+
+    # Each molecule alone shows which one made the transition.
+    assert [draw(project.path, [k])[0].n_molecules for k in (a, b)] == [1, 0]
+    assert [draw(refit, [k])[0].n_molecules for k in (a, b)] == [0, 1]
 
 
 @pytest.mark.parametrize("plot_id", sorted(EFFICIENCY_PLOTS))

@@ -72,8 +72,9 @@ model does not have — is not drawn: [`compose_plot`][] returns a [`PlotOutcome
 never draws a placeholder result (PRD §7.7).
 
 **Molecule identities** (#2121). Each drawn series also records which molecules its population
-function read ([`SeriesMolecules`][]), so an export's provenance file tells two selections of
-the same size apart.
+function read ([`SeriesMolecules`][]), so an export's provenance file tells two cohorts of
+the same size apart. Equal identities mean the same read cohort, not necessarily the same
+event contributors or figure data.
 
 Like a status read ([`tether.services.status`][]), drawing a plot writes nothing, so it is a
 plain function here and not a registered service command. It imports no Qt module, and it
@@ -308,14 +309,16 @@ class SeriesFrameTime:
 
 @dataclass(frozen=True)
 class SeriesMolecules:
-    """The molecules that one series of a plot was drawn from (#2121, ADR-0132).
+    """The read cohort of one series of a plot: the molecules read for it (#2121, ADR-0132).
 
     ``molecule_ids`` are the ``molecule_id`` values of the molecules that the population
     function read: those the series selects, less the ones that curation, a stale fit or the
     model leaves out. A molecule that was read but has nothing to show in this plot, such as
     one with no transition in a transition-density plot, is one of them, so the count can be
-    above the ``N`` on the figure. ``uncorrected_ids`` are the molecules that a histogram of
-    corrected E left out for want of a valid correction, and ``None`` for any other plot.
+    above the ``N`` on the figure. Two series with the same cohort can therefore differ in
+    the molecules that add to the plot, and in the data drawn. ``uncorrected_ids`` are the
+    molecules that a histogram of corrected E left out for want of a valid correction, and
+    ``None`` for any other plot.
     """
 
     label: str
@@ -369,7 +372,7 @@ class PlotOutcome:
         """Return the ``parameters`` an export of this figure records (PRD §7.9, ADR-0124).
 
         Under ``series`` there is one record per drawn series, in figure order. It says which
-        molecules the series was drawn from ([`SeriesMolecules.record`][], #2121). For a plot
+        molecules were read for the series ([`SeriesMolecules.record`][], #2121). For a plot
         that reads a model, the record also has its ``include_stale`` choice and how many
         stale molecules it left out and drew ([`SeriesStaleness.record`][]), so a figure
         drawn over stale fits says so in its provenance file, and ``model_name`` is beside
