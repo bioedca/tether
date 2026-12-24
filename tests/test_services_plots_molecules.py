@@ -191,6 +191,33 @@ def test_equal_identities_do_not_mean_the_same_event_contributors(tmp_path) -> N
     assert [draw(refit, [k])[0].n_molecules for k in (a, b)] == [0, 1]
 
 
+@pytest.mark.parametrize("namesake", [0, REJECTED])
+def test_a_per_condition_plot_records_an_unconditioned_molecule_it_reads(
+    store, namesake, tmp_path
+) -> None:
+    """The plot selects by ``molecule_key``, which two molecules can share (PRD §7.10).
+
+    A molecule with no condition is then read with its namesake that has one. That is so also
+    when curation rejected the namesake, because the condition query reads no curation label.
+    """
+    import shutil
+
+    path, keys, ids = store
+    copy = tmp_path / "shared.tether"
+    shutil.copy(path, copy)
+    with h5py.File(copy, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["molecule_key"][NO_CONDITION] = keys[namesake].encode()
+        f["molecules"]["table"][:] = table
+
+    outcome = compose_plot(copy, PER_CONDITION, [PlotSeries("all")])
+    assert outcome.drawn, outcome.missing
+    (record,) = outcome.export_parameters()["series"]
+    read = set(ids) - {ids[REJECTED]}
+    assert _stated_n(outcome.results[0][1]) == len(read)
+    assert record["molecule_identity"]["molecule_ids"] == sorted(read)
+
+
 @pytest.mark.parametrize("plot_id", sorted(EFFICIENCY_PLOTS))
 def test_a_corrected_histogram_records_the_molecules_it_left_out(
     store, plot_id, monkeypatch, tmp_path

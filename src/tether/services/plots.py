@@ -1247,11 +1247,12 @@ def _series_molecules(
     ``include_rejected``. With a ``model_name``, a molecule whose fit is stale counts only
     when the series includes it (ADR-0109), and a molecule that the model holds no state path
     for does not count, except in the model-Gaussian overlay, whose histogram reads the traces
-    of molecules that were not fitted too. The per-condition overlay reads no molecule without
-    a condition.
+    of molecules that were not fitted too. The per-condition overlay reads each molecule whose
+    ``molecule_key`` a molecule with a condition has, because it selects by that key.
     """
     import numpy as np  # noqa: PLC0415
 
+    from tether.analysis.query import query_molecules  # noqa: PLC0415
     from tether.analysis.selection import resolve_selection  # noqa: PLC0415
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
     from tether.project.core import Project  # noqa: PLC0415
@@ -1265,7 +1266,8 @@ def _series_molecules(
     keys = [_text(k) for k in table["molecule_key"]]
     keep = np.ones(len(ids), dtype=bool)
     if plot_id == _PER_CONDITION:
-        keep &= np.array([bool(_text(c)) for c in table["condition_id"]], dtype=bool)
+        conditioned = set(query_molecules(proj).molecule_keys)
+        keep &= np.array([k in conditioned for k in keys], dtype=bool)
     if model_name is not None and plot_id != _OVERLAY:
         idealized = _idealized_ids(proj, plot_id, model_name)
         keep &= np.array([m in idealized for m in ids], dtype=bool)
