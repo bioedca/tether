@@ -141,9 +141,9 @@ plot draws the nested interval in place of the band.
 
 Each interval carries its level, method, confidence level, number of resamples, seed and minimum, the
 counts of replicates, movies and molecules, and the names of the replicates. An export writes them to
-the provenance file and writes the interval and the replicate values as a table. The legend and the
-footer of [#946](https://github.com/bioedca/tether/issues/946) say "nested" or "technical variation
-only".
+the provenance file and writes the interval and the replicate values as a table. A line under the
+title and the footer of [#946](https://github.com/bioedca/tether/issues/946) say "nested" or
+"technical variation only".
 
 ### The tolerance of the coverage test
 
