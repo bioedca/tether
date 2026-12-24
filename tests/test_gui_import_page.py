@@ -711,6 +711,35 @@ def test_the_storage_remedy_names_only_the_files_it_fixes(page, qtbot, tmp_path)
     assert not page.guide_link.isHidden()
 
 
+@needs_qt
+@pytest.mark.parametrize("count", [1, 60])
+def test_the_page_scrolls_to_a_refused_movie_and_frames_its_message(
+    page, qtbot, tmp_path, count
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    page.widget.resize(480, 400)  # shorter than its contents
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    [area] = page.widget.findChildren(QtWidgets.QScrollArea)
+    bar, message = area.verticalScrollBar(), page._message
+    assert bar.maximum() > 0 and bar.value() == 0
+    refused = [tmp_path / f"junk_{i}.tif" for i in range(count)]
+    for path in refused:
+        path.write_bytes(b"not a movie")
+    # A movie is added beside them: its details and its frame show above the message.
+    _add(page, qtbot, _write_movie(tmp_path / "good.tif"), *refused)
+    qtbot.wait(50)  # a late layout must not move the message away
+    assert message.text().splitlines()[2].startswith("• junk_0.tif: ")
+    seen = message.visibleRegion().boundingRect()
+    assert seen.top() == 0  # its first line, also when it is taller than the panel
+    assert seen.height() >= min(message.height(), area.viewport().height() - 1)
+    # A frame marks it, so not colour alone, and the next message has none.
+    assert message.frameWidth() > 0
+    _add(page, qtbot, tmp_path / "good.tif")
+    assert message.text() == "Added 1 movie(s)." and message.frameWidth() == 0
+
+
 # --- Apply on several movies, and the last layout as the start of a new one (#1942) ---------
 
 
