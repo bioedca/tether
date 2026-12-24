@@ -239,7 +239,8 @@ class BeadEvidence:
     tether.imaging.beadmap.BeadEvidence.in_frame] moves it to the camera frame of ``image``.
     The arrays of the pairs are in one order, the order of the fit.
 
-    * ``image`` -- the image the stages ran on.
+    * ``image`` -- the image the stages ran on; of a bead file pair (#909), the donor file's,
+      and the acceptor positions are then in the other file's frame.
     * ``donor_geometry``, ``acceptor_geometry`` -- where the two channels are in ``image``.
     * ``donor_spots``, ``acceptor_spots`` -- every spot found in each channel.
     * ``donor_pairs``, ``acceptor_pairs`` -- the two positions of each matched pair.
