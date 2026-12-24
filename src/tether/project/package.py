@@ -339,7 +339,7 @@ def plan_package(
     unverified: list[str] = []
     missing_sources: list[MissingSource] = []
     placeholders: list[str] = []
-    source_placeholders: dict[Path, str] = {}
+    source_placeholders: dict[str, str] = {}
     found_at = {
         (Path(project).absolute(), source_id): Path(value).absolute()
         for (project, source_id), value in (located or {}).items()
@@ -405,12 +405,14 @@ def plan_package(
                 missing_sources.append(relink)
                 unverified_sources.append(local)
                 continue
-            if not download and local not in source_placeholders and is_placeholder(local):
+            # Two projects can record one file by other paths, such as ``../movies/a.tif``.
+            real = os.path.realpath(local)
+            if not download and real not in source_placeholders and is_placeholder(local):
                 text = placeholder_text(label, local)
                 offline = [frame.name for frame, _ in frames if is_placeholder(frame)]
                 if offline:
                     text += f" (frame files not on this disk: {', '.join(offline)})"
-                source_placeholders[local] = text
+                source_placeholders[real] = text
             if not _SHA256.fullmatch(identity):
                 # The checksum names a folder of the package, so it must be one (CWE-22).
                 why = "records a checksum that is not a SHA-256"

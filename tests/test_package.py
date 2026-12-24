@@ -550,18 +550,27 @@ def test_a_plan_without_the_download_names_each_source_placeholder_once(
     """#2204: a source of two projects, and one with no recorded checksum; no byte is read."""
     from tether.services import movie_locations
 
-    first = _project(tmp_path / "work")
-    second = _project(tmp_path / "work", name="second.tether")
+    shared = tmp_path / "movies" / "movie.tif"
+    shared.parent.mkdir()
+    shared.write_bytes(_MOVIE)
+    # Each records ``../movies/movie.tif``, so the paths differ and the file is one (PR 2280).
+    first = _project(tmp_path / "run1", name="first.tether")
+    second = _project(tmp_path / "run2", name="second.tether")
+    for project in (first, second):
+        with h5py.File(project.path, "r+") as f:
+            table = f["movies"]["table"][:]
+            table["uri"][0] = "../movies/movie.tif"
+            f["movies"]["table"][:] = table
     unknown = _project(tmp_path / "unknown", name="unknown.tether", sha="")
     projects = [first.path, second.path, unknown.path]
-    movies = {tmp_path / "work" / "movie.tif", tmp_path / "unknown" / "movie.tif"}
+    movies = {shared.resolve(), (tmp_path / "unknown" / "movie.tif").resolve()}
     assert P.plan_package(projects, download=False).source_placeholders == ()
-    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p) in movies)
+    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p).resolve() in movies)
     plan = P.plan_package(projects, download=False)
     assert plan.placeholders == () and not plan.complete
     assert len(plan.source_placeholders) == 2
-    for movie in movies:
-        (line,) = [p for p in plan.source_placeholders if str(movie) in p]
+    for name in ("first.tether", "unknown.tether"):
+        (line,) = [p for p in plan.source_placeholders if p.startswith(name)]
         assert f"downloads {len(_MOVIE)} bytes" in line and "movie:mov-1" in line
     whole = P.plan_package(projects[:2], download=False)
     with pytest.raises(P.PackageError, match="not complete") as caught:
