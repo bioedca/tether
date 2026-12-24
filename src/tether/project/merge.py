@@ -584,7 +584,7 @@ def merge_labels(
         guard of the lock, so a takeover waits for the merge to end, and a merge that
         starts after a takeover is refused. ``None`` (default) is for a caller that holds
         no lock: the merge is refused while another writer holds one, and nobody can
-        acquire one until the merge ends ([`writing`][tether.project.lock.writing]).
+        acquire one until the merge ends (``tether.project.lock.writing``).
 
     Returns
     -------
