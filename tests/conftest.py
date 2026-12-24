@@ -329,7 +329,16 @@ def pytest_xdist_setupnodes(config: pytest.Config, specs: object) -> None:
     with it the BLAS library, before this file loads there. The processes that a test starts
     inherit the variables too. A value that is already set stays. A session without workers
     sets nothing, because its one process has the cores to itself.
+
+    A wrong number of shifts (``pytest_xdist_make_scheduler`` below) stops the session here,
+    because pytest-xdist asks for the scheduler only after it has started the workers. A
+    session that ends then interrupts them, and a worker that is interrupted while it imports
+    Qt can leave a crash dump (#2231).
     """
+    asked = os.environ.get(SHIFTS_ENV, "")
+    wrong = asked and (not asked.isdecimal() or int(asked) < 1)
+    if wrong and config.getoption("dist", "no") == "load":
+        raise pytest.UsageError(f"{SHIFTS_ENV} must be a whole number of shifts: {asked!r}")
     for name in THREAD_COUNT_ENVS:
         os.environ.setdefault(name, "1")
 
@@ -355,13 +364,12 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
     run the rest, so no more than three workers run tests at a time.
     Each shift is the ``load`` distribution of pytest-xdist, unchanged. It is one
     session with one report, and which tests run does not change. Other distributions, and a
-    session without the variable, keep the scheduler of pytest-xdist.
+    session without the variable, keep the scheduler of pytest-xdist. A value that is no whole
+    number of shifts does not come this far (``pytest_xdist_setupnodes`` above).
     """
     asked = os.environ.get(SHIFTS_ENV, "")
     if not asked or config.getoption("dist", "no") != "load":
         return None
-    if not asked.isdecimal() or int(asked) < 1:
-        raise pytest.UsageError(f"{SHIFTS_ENV} must be a whole number of shifts: {asked!r}")
     from xdist.scheduler import LoadScheduling
 
     class LoadInShifts(LoadScheduling):

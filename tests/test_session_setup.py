@@ -278,13 +278,21 @@ def test_3_a_window_that_is_still_shown_has_kept_it():
     assert APP.focusWidget() is KEPT[1][1]
 """
 
-#: A plugin of the controller: it writes the name of each worker that has ended.
+#: A plugin of the controller: it writes the name of each worker that it starts, and of each
+#: one that has ended.
 _WORKERS_THAT_ENDED = """
 from pathlib import Path
 
 import pytest
 
+STARTED = Path(__file__).with_name("started.txt")
 ENDED = Path(__file__).with_name("ended.txt")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_newgateway(gateway):
+    with STARTED.open("a", encoding="utf-8") as out:
+        out.write(gateway.id + "\\n")
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -374,6 +382,12 @@ def _ran(tmp_path: Path) -> dict[str, set[str]]:
     return ran
 
 
+def _started(tmp_path: Path) -> list[str]:
+    """The workers that the controller of the inner session started."""
+    path = tmp_path / "started.txt"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
 #: The same for nine workers in three shifts: the second shift is gw3 to gw5 (#2122).
 _A_MODULE_IN_THREE_SHIFTS = _A_MODULE_IN_SHIFTS.replace(
     '("gw2", "gw3")', '("gw3", "gw4", "gw5")'
@@ -381,7 +395,12 @@ _A_MODULE_IN_THREE_SHIFTS = _A_MODULE_IN_SHIFTS.replace(
 
 
 def _run_in_workers(
-    tmp_path: Path, shifts: str, workers: int = 4, modules: str = "abcd", source: str = ""
+    tmp_path: Path,
+    shifts: str,
+    workers: int = 4,
+    modules: str = "abcd",
+    source: str = "",
+    dist: str = "load",
 ) -> subprocess.CompletedProcess:
     (tmp_path / "conftest.py").write_bytes(_CONFTEST.read_bytes())
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
@@ -390,7 +409,7 @@ def _run_in_workers(
         path = tmp_path / f"test_{name}.py"
         path.write_text(source or _A_MODULE_IN_SHIFTS, encoding="utf-8")
     cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "ended_workers", "-v"]
-    cmd += ["-n", str(workers), "--dist", "load", "--max-worker-restart", "0", str(tmp_path)]
+    cmd += ["-n", str(workers), "--dist", dist, "--max-worker-restart", "0", str(tmp_path)]
     env = {**os.environ, "TETHER_TEST_SHIFTS": shifts}
     return subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
 
@@ -445,6 +464,16 @@ def test_a_number_of_shifts_that_is_no_number_stops_the_session(tmp_path) -> Non
     proc = _run_in_workers(tmp_path, "two")
     assert proc.returncode != pytest.ExitCode.OK
     assert "TETHER_TEST_SHIFTS must be a whole number of shifts" in proc.stdout + proc.stderr
+    # A worker that is interrupted while it imports Qt can leave a crash dump (#2231).
+    assert _started(tmp_path) == []
+
+
+def test_another_distribution_ignores_a_number_of_shifts_that_is_no_number(tmp_path) -> None:
+    pytest.importorskip("xdist")
+    proc = _run_in_workers(tmp_path, "two", workers=2, modules="a", dist="loadscope")
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "12 passed" in proc.stdout
+    assert _started(tmp_path) == ["gw0", "gw1"]
 
 
 #: The variables that give each numeric library its number of threads.
