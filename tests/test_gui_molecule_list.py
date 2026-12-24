@@ -761,6 +761,9 @@ def test_an_empty_cell_sorts_last_and_ties_keep_the_stored_order(qapp) -> None:
         assert view.shown_order() == [3, 1, 2, 0]  # mol-2 before mol-10
     finally:
         view.close()
+        # With no parent the bar is a window, and its button would keep the focus (#2190).
+        view.order_bar.close()
+        view.order_bar.deleteLater()
         view.table.deleteLater()
 
 
