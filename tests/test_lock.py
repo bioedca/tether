@@ -1826,6 +1826,27 @@ def test_a_renewed_claim_after_an_alias_steal_still_releases_the_other_name(
         guard()
 
 
+@pytest.mark.parametrize("damaged", [b"{not json", b"\xff\xfe"], ids=["not_json", "not_utf8"])
+def test_a_renewed_claim_leaves_a_corrupt_lock_of_the_other_name(
+    tmp_path: Path, damaged: bytes
+) -> None:
+    """Only a steal replaces a lock that names no owner; a renewal does not (#2195)."""
+    first, second = _hard_link_pair(tmp_path)
+    lock.acquire(first, identity=LockIdentity(host="OTHER", user="bob", pid=999))
+    lock.steal_lock(second)
+    lock.lock_path(first).write_bytes(damaged)
+
+    renewed = lock.acquire(second)
+
+    assert lock.read_lock(second) == renewed
+    assert lock.lock_path(first).read_bytes() == damaged
+    assert lock.release(second, renewed)
+    assert lock.lock_path(first).read_bytes() == damaged
+
+    stolen, _prior = lock.steal_lock(second)
+    assert lock.release(second, stolen)
+
+
 def _replace_with_a_copy(path: Path) -> None:
     """Give ``path`` a new inode, as a staged publish does."""
     stage = path.with_name(path.name + ".stage")
