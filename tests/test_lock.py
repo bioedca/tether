@@ -1184,6 +1184,29 @@ def test_corrupt_lock_is_surfaced_not_ignored(tmp_path: Path) -> None:
     assert lock.read_lock(path) == info
 
 
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        (lock.read_lock, CorruptLockError),
+        (lambda path: lock.assert_writable(path, identity=HOST_A), LockedError),
+        (lambda path: lock.acquire(path, identity=HOST_A), LockedError),
+    ],
+    ids=["read_lock", "assert_writable", "acquire"],
+)
+def test_a_lock_that_is_not_utf8_is_corrupt(tmp_path: Path, call, error) -> None:
+    """Undecodable bytes read as a corrupt lock and are left as they are (#2195)."""
+    path = _seed(tmp_path, [("k0", "c0")])
+    lp = lock.lock_path(path)
+    lp.write_bytes(b"\xff\xfe")
+
+    with pytest.raises(error) as refused:
+        call(path)
+
+    if error is LockedError:
+        assert refused.value.corrupt is True
+    assert lp.read_bytes() == b"\xff\xfe"
+
+
 def test_missing_field_lock_is_corrupt(tmp_path: Path) -> None:
     path = _seed(tmp_path, [("k0", "c0")])
     lock.lock_path(path).write_text(json.dumps({"host": "h"}), encoding="utf-8")

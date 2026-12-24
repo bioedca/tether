@@ -756,7 +756,7 @@ def _read_tolerant(lp: Path) -> tuple[LockInfo | None, bool]:
         text = lp.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None, False
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # unreadable, or bytes that are not text
         return None, True
     try:
         return LockInfo.from_dict(json.loads(text)), False
