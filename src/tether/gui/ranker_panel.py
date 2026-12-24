@@ -32,6 +32,7 @@ no Qt.
 from __future__ import annotations
 
 import math
+import re
 from typing import TYPE_CHECKING, Any
 
 from tether.gui.messages import EmptyState, RefusalMessage
@@ -45,7 +46,15 @@ from tether.services.ranking import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["COMPUTE_NOW", "RankerPanel", "flag_text", "score_text", "table_rows", "values_refusal"]
+__all__ = [
+    "COMPUTE_NOW",
+    "RankerPanel",
+    "flag_text",
+    "path_label",
+    "score_text",
+    "table_rows",
+    "values_refusal",
+]
 
 #: The text of the button that computes the feature values (#1967).
 COMPUTE_NOW = "Compute now"
@@ -104,13 +113,38 @@ def flag_text(values: Sequence[FeatureValue]) -> str:
 _BREAK = "\u200b"
 
 
+#: Where a path, a file name or the name of a computer may break: Qt never breaks there itself.
+_BREAK_AFTER = re.compile(r"[\\@_]|\.(?=[A-Za-z])")
+
+
 def _breakable(text: str) -> str:
-    """Return ``text`` with a break allowed after each backslash (#1954).
+    """Return ``text`` with a break allowed inside its paths and names (#1954, #2144).
 
     Qt never breaks a line at a backslash, so a Windows path is one long word, and the dock
-    could not be narrower than the path of the model file.
+    could not be narrower than the path of the model file. The user and computer that hold a
+    project's lock are one long word in the same way. A number keeps its decimal point.
     """
-    return text.replace("\\", f"\\{_BREAK}")
+    return _BREAK_AFTER.sub(rf"\g<0>{_BREAK}", text)
+
+
+def path_label() -> Any:
+    """Return a ``QLabel`` that wraps its text inside paths and names too (#2144).
+
+    Its ``text()`` is the text it was given, without the marks that allow a break.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class PathLabel(QtWidgets.QLabel):
+        def setText(self, text: str) -> None:  # noqa: N802 - the Qt name
+            super().setText(_breakable(text))
+
+        def text(self) -> str:
+            return super().text().replace(_BREAK, "")
+
+    label = PathLabel()
+    label.setWordWrap(True)
+    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    return label
 
 
 def table_rows(values: Sequence[FeatureValue]) -> list[tuple[str, str, str]]:

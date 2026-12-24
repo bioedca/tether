@@ -277,6 +277,9 @@ _LAYOUT_VERSION = 1
 #: in each direction, and at most this width and height in logical pixels.
 _FIRST_SCREEN_SHARE = 0.8
 _FIRST_SIZE_CAP = (1600, 1000)
+#: The rows of the molecule list that the fit of the docks keeps in view, beside the one that
+#: the list always shows (#2144).
+_LIST_ROWS = 3
 #: The room, in logical pixels, that the title bar and the borders of a window take beside its
 #: size (#2144). Qt knows them only once the window shows. Windows takes the most: 8 px on the
 #: left, on the right and at the bottom, and 31 px at the top.
@@ -1038,6 +1041,7 @@ class TetherShell:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
         from tether.gui import theme
+        from tether.gui.ranker_panel import path_label
         from tether.gui.trace_dock import TraceDock
 
         # Fusion style, palette, style sheet and heading font for the whole
@@ -1431,19 +1435,17 @@ class TetherShell:
         )
         self._exclude_rejected_box.setChecked(True)
         self._exclude_rejected_box.toggled.connect(self.set_exclude_rejected)
-        self._read_only_banner = QtWidgets.QLabel()
+        # Its text names a path and a computer, which must not hold the window wide (#2144).
+        self._read_only_banner = path_label()
         self._read_only_banner.setAccessibleName("Read-only project warning")
-        self._read_only_banner.setWordWrap(True)
         # The theme's style sheet draws it in the "caution" state token.
         self._read_only_banner.setProperty("tetherRole", "caution")
         self._read_only_banner.hide()
         # OneDrive/SharePoint sync-conflict siblings of the open project (PRD §5.4,
         # detect-and-surface): a non-blocking warning, never a dialog or a refusal.
-        self._conflict_copy_banner = QtWidgets.QLabel()
-        self._conflict_copy_banner.setAccessibleName("Sync-conflict copy warning")
-        self._conflict_copy_banner.setWordWrap(True)
         # File names are shown as written: a name holding "<b>" must not become markup.
-        self._conflict_copy_banner.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._conflict_copy_banner = path_label()
+        self._conflict_copy_banner.setAccessibleName("Sync-conflict copy warning")
         self._conflict_copy_banner.setProperty("tetherRole", "caution")
         self._conflict_copy_banner.hide()
         # The total-correction-failure banner (#361, PRD §7.2): a non-blocking warning with
@@ -6720,24 +6722,49 @@ class TetherShell:
         """Return the height to ask for each dock of ``stack``, an area ``width`` px wide.
 
         Beside an image, which is drawn at any height, the other docks get the height their
-        wrapped text needs at that width, and the images share the rest (#1954).
+        wrapped text needs at that width, and the images share the rest (#1954). Where that
+        leaves a dock less than its least, the docks with height to spare give it (#2144): the
+        least is the whole wrapped text, with a few rows of the molecule list, or, for a dock
+        that scrolls and for an image, what Qt lets it shrink to.
         """
+        from pyqtgraph.Qt import QtWidgets
+
         images = {self._movie_dock_widget, self._overlap_dock_widget}
-        n_images = sum(dock in images for dock in stack)
-        if not n_images:
-            return [dock.sizeHint().height() for dock in stack]
+        # Qt counts the tabs of a group in its height, and `height` does not.
+        tabs = {dock: sum(bar.height() for bar in self._tab_bars(dock)) for dock in stack}
+        total = sum(dock.height() + tabs[dock] for dock in stack)
         needs = {}
+        least = {}
         for dock in stack:
-            if dock not in images:
-                content = self._dock_content(dock)
-                layout = content.layout()
-                # The width a scroll area keeps free for its bar is not the text's.
-                bar = dock.widget().minimumSizeHint().width() - content.minimumSizeHint().width()
-                text = 0 if layout is None else layout.minimumHeightForWidth(width - bar)
-                title = dock.sizeHint().height() - dock.widget().sizeHint().height()
-                needs[dock] = title + max(text, content.minimumSizeHint().height())
-        rest = sum(dock.height() for dock in stack) - sum(needs.values())
-        return [needs.get(dock, max(1, rest // n_images)) for dock in stack]
+            least[dock] = tabs[dock] + dock.minimumSizeHint().height()
+            if dock in images:
+                continue
+            content = self._dock_content(dock)
+            layout = content.layout()
+            # The width a scroll area keeps free for its bar is not the text's.
+            bar = dock.widget().minimumSizeHint().width() - content.minimumSizeHint().width()
+            text = 0 if layout is None else layout.minimumHeightForWidth(width - bar)
+            title = dock.sizeHint().height() - dock.widget().sizeHint().height()
+            needs[dock] = tabs[dock] + title + max(text, content.minimumSizeHint().height())
+            if not isinstance(dock.widget(), QtWidgets.QScrollArea):
+                least[dock] = needs[dock]
+            if dock is self._browser_dock:
+                row = self._molecule_list.verticalHeader().defaultSectionSize()
+                least[dock] += _LIST_ROWS * row
+        n_images = len(stack) - len(needs)
+        if n_images:
+            rest = max(0, total - sum(needs.values())) // n_images
+            asked = {dock: needs.get(dock, rest) for dock in stack}
+        else:
+            hints = {dock: tabs[dock] + dock.sizeHint().height() for dock in stack}
+            asked = {dock: hint * total // sum(hints.values()) for dock, hint in hints.items()}
+        short = sum(max(0, least[dock] - asked[dock]) for dock in stack)
+        for dock in stack:
+            spare = asked[dock] - least[dock]
+            given = max(0, min(spare, short))
+            short -= given
+            asked[dock] = max(asked[dock] - given, least[dock])
+        return [asked[dock] for dock in stack]
 
     def _narrowed(
         self, widths: dict[Any, int], stacks: dict[Any, list[Any]], room: int
@@ -6913,7 +6940,7 @@ class TetherShell:
         width, so what the images of the Movie and Overlap docks ask for is no need: the Movie
         dock needs its bars, and the Overlap dock its text (#1954).
         """
-        from pyqtgraph.Qt import QtCore, QtWidgets
+        from pyqtgraph.Qt import QtWidgets
 
         need = dock.sizeHint().width()
         if dock is self._browser_dock:
@@ -6927,15 +6954,21 @@ class TetherShell:
             need = dock.minimumSizeHint().width()
         elif dock is self._overlap_dock_widget:
             need = max(label.sizeHint().width() for label in dock.findChildren(QtWidgets.QLabel))
+        return max([need, *(bar.sizeHint().width() for bar in self._tab_bars(dock))])
+
+    def _tab_bars(self, dock: Any) -> list[Any]:
+        """Return the shown tab bar of the group ``dock`` is in, or nothing for a dock alone."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
         bars = self._window.findChildren(
             QtWidgets.QTabBar, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
         )
-        for bar in bars:
-            if bar.isVisible() and dock.windowTitle() in {
-                bar.tabText(i) for i in range(bar.count())
-            }:
-                need = max(need, bar.sizeHint().width())
-        return need
+        return [
+            bar
+            for bar in bars
+            if bar.isVisible()
+            and dock.windowTitle() in {bar.tabText(i) for i in range(bar.count())}
+        ]
 
     @property
     def reset_layout_action(self) -> Any:

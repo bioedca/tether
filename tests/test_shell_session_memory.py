@@ -351,6 +351,107 @@ def test_the_docks_do_not_widen_a_window_the_user_made_narrower(
     assert 2 * shell.section_stack.width() >= width
 
 
+#: Why a project is read-only, with the long path and computer name of a live check (#2144).
+_LOCK_REASON = (
+    "write lock unavailable: /private/tmp/user-501/s/622935351474/scratchpad/tmp.XGq1/"
+    "m.tether.lock is locked: held by curator@dhcp-10-0-0-130.wireless.university.example.private "
+    "(pid 38925, acquired 2026-12-24T13:48:46.115651+00:00); a running Tether process on this "
+    "computer holds it (pid 38925); close that window to write here"
+)
+
+
+def _cut_labels(dock) -> list[str]:
+    """The wrapped texts of ``dock`` that get less height than they need."""
+    from pyqtgraph.Qt import QtWidgets
+
+    return [
+        label.text()
+        for label in dock.findChildren(QtWidgets.QLabel)
+        if label.isVisible()
+        and label.wordWrap()
+        and label.text()
+        and label.height() < label.heightForWidth(label.width())
+    ]
+
+
+def _open_ranked(shell, path, qtbot, qapp) -> None:
+    assert shell.load_project(path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    _settle(qapp)
+
+
+@pytest.mark.parametrize("screen", [(1920, 1040), (1366, 728)])
+def test_a_read_only_window_keeps_its_width_and_shows_its_reason_whole(
+    launch, qtbot, tmp_path, qapp, screen_size, monkeypatch, screen
+) -> None:
+    """The names of the user and the computer that hold the lock were one long word, which held
+    the docks wide: the window grew, or the list and the banner were cut (#2144)."""
+    from test_services_ranking import ranked_store
+    from tether.gui.shell import TetherShell
+
+    screen_size(*screen)
+    path = ranked_store(tmp_path)[0].path
+    writable = launch()
+    writable.show()
+    _open_ranked(writable, path, qtbot, qapp)
+
+    set_reason = TetherShell._set_read_only_reason
+    monkeypatch.setattr(
+        TetherShell,
+        "_set_read_only_reason",
+        lambda shell, reason: set_reason(shell, reason and _LOCK_REASON),
+    )
+    second = launch(tmp_path / "second" / "preferences.json")
+    second.show()
+    _settle(qapp)
+    first = second.window.width()
+    _open_ranked(second, path, qtbot, qapp)
+    assert second.read_only_banner.text() == f"Read-only project: {_LOCK_REASON}"
+    assert second.window.width() == first
+    assert second.browser_dock.width() == writable.browser_dock.width()
+    if screen[0] == 1920:
+        # The lower screen has no height for all of it.
+        assert _cut_labels(second.browser_dock) == []
+        table = second.molecule_list
+        assert table.viewport().height() >= 3 * table.verticalHeader().defaultSectionSize()
+
+
+def test_find_similar_keeps_the_window_width_and_shows_its_text_whole(
+    launch, qtbot, tmp_path, qapp, screen_size
+) -> None:
+    """The dock that Find similar adds asked for the width of its longest line (#2144)."""
+    from test_services_ranking import ranked_store
+
+    screen_size(1920, 1040)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    first = shell.window.width()
+    _open_ranked(shell, ranked_store(tmp_path)[0].path, qtbot, qapp)
+    shell.molecule_list.setCurrentRow(0)
+    assert shell.find_similar().results
+    _settle(qapp)
+    assert shell._similar_dock.isVisible()
+    assert shell.window.width() == first
+    assert _cut_labels(shell._similar_dock) == []
+
+
+def test_a_long_computer_name_does_not_widen_a_dock(qapp) -> None:
+    from tether.gui.ranker_panel import RankerPanel, _breakable, path_label
+
+    panel = RankerPanel()
+    least = panel.widget.minimumSizeHint().width()
+    panel.set_offer(_LOCK_REASON)
+    assert panel.widget.minimumSizeHint().width() == least
+    assert panel.offer_text == _LOCK_REASON
+    label = path_label()
+    label.setText(_LOCK_REASON)
+    assert label.minimumSizeHint().width() < least
+    assert label.text() == _LOCK_REASON
+    # A number stays on one line.
+    assert _breakable("Score 0.870") == "Score 0.870"
+
+
 def test_the_first_window_shows_the_start_page_whole_on_a_desktop_screen(
     launch, qapp, screen_size
 ) -> None:
