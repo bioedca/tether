@@ -11,9 +11,15 @@
   [`check_relocated`][tether.services.movie_locations.check_relocated]. A source that is
   not at its path is listed with what that step needs to find it
   ([`MissingSource`][tether.project.package.MissingSource]); a file found again is given
-  back in ``located`` and checked the same way.
+  back in ``located``, for that project only, and checked the same way. A project, a source
+  or a map file that cannot be read is listed too (#1899).
+* **Cloud placeholders.** Reading a file that a cloud provider keeps as a placeholder
+  downloads it. The check reads none unless the caller asks for the download (the
+  maintainer's decision of 2026-12-23, the rule of PRD §5.4 and #638): it lists each one
+  with its size, and the result is not a pass while one is listed.
 * **Limits.** The package is compared with the limits of one Zenodo record,
-  [`ZENODO_RECORD_LIMITS`][], which carry their source and the date they were read. The
+  [`ZENODO_RECORD_LIMITS`][], which carry their source and the date they were read. They
+  are not the storage of the draft that the upload will use, so this is an estimate. The
   size counts every file of the package, ``manifest.json`` and ``README.txt`` included.
 * **Above a limit.** The check never divides a package into several records: Zenodo asks
   its users not to divide one data set only to get around its limit (the maintainer's
@@ -40,7 +46,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
     from tether.project.jobs import CancelToken
-    from tether.project.package import MissingSource, PlannedFile
+    from tether.project.package import MissingSource, PackagePlan, PlannedFile
 
 __all__ = [
     "QUOTA_GUIDE",
@@ -140,15 +146,18 @@ class Advice:
 class PackageCheck:
     """The result of [`check_package`][]: what stops the package, its size and the limits.
 
-    ``missing`` names each source or map file that is not found or cannot be read, with
-    ``relink`` holding what the link-again step needs for each missing source.
+    ``missing`` names each project, source or map file that is not found or cannot be read,
+    with ``relink`` holding what the link-again step needs for each missing source.
     ``unverified`` names each source whose project records no checksum, and
-    ``wrong_checksum`` each file that is not the one its project records. ``size`` and
+    ``wrong_checksum`` each file that is not the one its project records or that changed
+    during the check. ``placeholders`` names each file that was not read because a cloud
+    provider keeps its data, with the bytes that its read downloads. ``size`` and
     ``files`` count the files that were found, ``manifest.json`` and ``README.txt``
-    included. ``inputs`` holds each file of the plan that the check found: the projects, the
-    sources (a source that shares its entry with another one, and a source with no recorded
-    checksum with its frame files, included) and the map files. It is not in the report; a
-    writer of the report uses it to refuse to replace an input.
+    included; a project or a map file that was not read is not counted. ``inputs`` holds the
+    projects and map files that were given and each source that was found (a source that
+    shares its entry with another one, and a source with no recorded checksum with its frame
+    files, included). It is not in the report; a writer of the report uses it to refuse to
+    replace an input.
     """
 
     checked_utc: str
@@ -160,11 +169,12 @@ class PackageCheck:
     files: int
     limits: RecordLimits
     inputs: tuple[Path, ...] = ()
+    placeholders: tuple[str, ...] = ()
 
     @property
     def sources_ok(self) -> bool:
-        """Whether every source is present and has the checksum its project records."""
-        return not (self.missing or self.unverified or self.wrong_checksum)
+        """Whether every source was read and has the checksum its project records."""
+        return not (self.missing or self.unverified or self.wrong_checksum or self.placeholders)
 
     @property
     def within_limits(self) -> bool:
@@ -244,6 +254,7 @@ class PackageCheck:
             "missing": list(self.missing),
             "unverified": list(self.unverified),
             "wrong_checksum": list(self.wrong_checksum),
+            "placeholders": list(self.placeholders),
             "relink": relink,
             "size": self.size,
             "files": self.files,
@@ -269,19 +280,23 @@ def _label(planned: PlannedFile) -> str:
     return "; ".join(named) or planned.source.name
 
 
-def _parent(planned: PlannedFile) -> str:
-    """Return the path of the ``.vsi`` file that a frame file belongs to, or ``""``."""
-    for link in planned.links:
-        if link.get("rel") == "part_of":
-            return str(link.get("entry", ""))
-    return ""
+def _read_size(planned: PlannedFile, plan: PackagePlan) -> int:
+    """Return the planned bytes that the read of a source takes: its own and its frames'."""
+    from tether.io.movie_identity import frame_folder  # noqa: PLC0415
+
+    folder = frame_folder(planned.source)
+    if folder is None:
+        return planned.size
+    frames = {f.source: f.size for f in (*plan.files, *plan.duplicates) if f.kind == "movie_frame"}
+    return planned.size + sum(size for f, size in frames.items() if folder in f.parents)
 
 
 def check_package(
     projects: Iterable[str | os.PathLike[str]],
     *,
     map_files: Iterable[str | os.PathLike[str]] = (),
-    located: Mapping[str, str | os.PathLike[str]] | None = None,
+    located: Mapping[tuple[str | os.PathLike[str], str], str | os.PathLike[str]] | None = None,
+    download: bool = False,
     limits: RecordLimits = ZENODO_RECORD_LIMITS,
     checked_utc: str | None = None,
     cancel: CancelToken | None = None,
@@ -290,17 +305,29 @@ def check_package(
     """Check the package of ``projects`` before it is written or uploaded (FR-DEPOSIT-2).
 
     The plan is [`plan_package`][tether.project.package.plan_package] with ``map_files``
-    and ``located`` (a source id and the file found again for it). Each source of the plan
-    is then read once with the link-again step of #638,
+    and ``located`` (the project and the source id of a
+    [`MissingSource`][tether.project.package.MissingSource], and the file found again for
+    it). Each source of the plan is then read once with the link-again step of #638,
     [`check_relocated`][tether.services.movie_locations.check_relocated], against the
     checksum that its project records; a source that shares its entry with another one
-    (``PackagePlan.duplicates``) is read too. The size and the number of files are compared with
-    ``limits``. Nothing is written, and the package is never divided.
+    (``PackagePlan.duplicates``) is read too. A source whose read gives another number of bytes
+    than the plan is listed as changed, so the size of a result with no such source is the
+    size of the bytes that were verified. Nothing is written, and the package is never
+    divided.
+
+    A project, a source or a map file that cannot be read is listed in ``missing``. A cloud
+    placeholder is listed in ``placeholders`` and not read, unless ``download`` is true: the
+    read then downloads it, so a front end asks the user first (PRD §5.4).
+
+    The size and the number of files are compared with ``limits``. That result is an estimate
+    under the limits it was given: the default holds the limits that Zenodo documented on
+    ``ZENODO_RECORD_LIMITS.read_on``, and nothing here reads the storage of the draft that
+    the upload will use. Give the storage of that draft in ``limits`` when it is known.
 
     ``cancel`` is asked before the plan and between the blocks of every read, the plan's
     reads of the projects and map files included; ``progress(read, total)`` counts the bytes
-    of the sources read, the frame files of a ``.vsi`` included. ``checked_utc`` defaults to
-    now.
+    of the sources read, the frame files of a ``.vsi`` included, and ``total`` leaves out each
+    placeholder once the check has passed it. ``checked_utc`` defaults to now.
 
     Raises
     ------
@@ -309,32 +336,41 @@ def check_package(
     JobCancelled
         If ``cancel`` is cancelled.
     """
-    from tether.project.package import plan_package, shared_bytes  # noqa: PLC0415
+    from tether.project.package import (  # noqa: PLC0415
+        placeholder_text,
+        plan_package,
+        shared_bytes,
+    )
     from tether.project.sources import RelinkRefused, SourceReplaced  # noqa: PLC0415
-    from tether.services.movie_locations import check_relocated  # noqa: PLC0415
+    from tether.services.movie_locations import check_relocated, is_placeholder  # noqa: PLC0415
 
     if cancel is not None:
         cancel.raise_if_cancelled()
-    plan = plan_package(projects, map_files=map_files, located=located, cancel=cancel)
-    sources = [f for f in plan.files if f.kind in _SOURCE_KINDS]
-    # The bytes that the read of each source takes: a .vsi file and its frame files.
-    read_size = {f.path: f.size for f in sources}
-    for planned in plan.files:
-        parent = _parent(planned)
-        if parent in read_size:
-            read_size[parent] += planned.size
+    projects, map_files = tuple(projects), tuple(map_files)
+    plan = plan_package(
+        projects, map_files=map_files, located=located, download=download, cancel=cancel
+    )
     # A source with the recorded checksum and the name of another enters the package once,
     # but each of them is read: an intact copy never hides a changed one (#958).
-    reads = [(f, read_size[f.path]) for f in sources]
-    reads += [(f, f.size) for f in plan.duplicates if f.kind in _SOURCE_KINDS]
+    sources = [f for f in (*plan.files, *plan.duplicates) if f.kind in _SOURCE_KINDS]
+    reads = [(f, _read_size(f, plan)) for f in sources]
     total = sum(size for _, size in reads)
     done = 0
     missing = list(plan.missing)
     wrong: list[str] = []
+    placeholders = list(plan.placeholders)
     for planned, size in reads:
+        # Asked just before the read: a provider can free a file while the check runs.
+        if not download and is_placeholder(planned.source):
+            placeholders.append(placeholder_text(_label(planned), planned.source))
+            total -= size
+            continue
         base = done
+        verified = 0
 
-        def report(read: int, _size: int, base: int = base) -> None:
+        def report(read: int, _size: int, base: int = base, total: int = total) -> None:
+            nonlocal verified
+            verified = read  # every byte read so far, the frame files' included
             if progress is not None:
                 progress(base + read, total)
 
@@ -346,6 +382,12 @@ def check_package(
             wrong.append(f"{_label(planned)}: {planned.source} changed while it was read")
         except OSError as exc:
             missing.append(f"{_label(planned)}: {planned.source} cannot be read ({exc})")
+        else:
+            if verified != size:
+                wrong.append(
+                    f"{_label(planned)}: {planned.source} changed during the check: it had "
+                    f"{size} bytes in the plan and {verified} bytes when it was read"
+                )
         done = base + size
     if cancel is not None:
         cancel.raise_if_cancelled()
@@ -359,7 +401,9 @@ def check_package(
         files=len(plan.files) + _SHARED_FILES,
         limits=limits,
         inputs=(
+            *(Path(p).absolute() for p in (*projects, *map_files)),
             *(f.source for f in (*plan.files, *plan.duplicates)),
             *plan.unverified_sources,
         ),
+        placeholders=tuple(placeholders),
     )

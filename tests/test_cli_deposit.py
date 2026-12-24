@@ -350,3 +350,23 @@ def test_package_check_exits_3_for_a_missing_source(
     assert main(["package", "create", str(project.path), "-o", str(tmp_path / "pkg")]) == 2
     assert "the package is not complete, so nothing was written" in capsys.readouterr().err
     assert not (tmp_path / "pkg").exists()
+
+
+def test_package_check_reads_a_placeholder_only_with_the_download_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#1899: exit 3 while a cloud placeholder is listed; ``--download`` permits the read."""
+    from tether.services import movie_locations  # noqa: PLC0415
+
+    project = _project(tmp_path / "work")
+    movie = tmp_path / "work" / "movie.tif"
+    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p) == movie)
+    assert main(["package", "check", str(project.path)]) == 3
+    out = capsys.readouterr().out
+    assert "  not on this disk: chan.tether: movie.tif" in out and "give --download" in out
+    assert f"downloads {movie.stat().st_size} bytes" in out
+    assert main(["package", "check", str(project.path), "--download"]) == 0
+    out = capsys.readouterr().out
+    assert "not on this disk" not in out
+    # Item 5: the size is compared with documented limits, not with the draft's storage.
+    assert "An estimate under the limits read on 2026-12-11" in out
