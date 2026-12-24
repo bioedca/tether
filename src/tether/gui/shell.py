@@ -281,6 +281,10 @@ _FIRST_SIZE_CAP = (1600, 1000)
 #: is put there after the window has its size ([`tether.gui.update_notice`][]).
 _QUESTION_ROOM = 80
 
+#: How many molecules of each group the status line names when an action on several molecules
+#: failed part way; the message's details name every one (#1895).
+_NAMES_SHOWN = 10
+
 #: The docks built on first use, after the stored layout was restored (#628). A stored
 #: layout that places a dock the window lacks and that is not one of these names a dock
 #: this version no longer has (#1933).
@@ -9990,6 +9994,7 @@ class TetherShell:
         keys = [c.molecule_key for c in candidates]
         before = {k: _read_or_none(lambda k=k: curation_snapshot(project.path, k)) for k in keys}
         failure: Exception | None = None
+        logged: tuple[str, ...] = ()
         try:
             self._guard_session_write(project, nonce)
             written: tuple[str, ...] = threshold_reject_held(
@@ -10003,16 +10008,23 @@ class TetherShell:
             self._status(f"{verb} refused: {exc}")
             return 0
         except ThresholdRejectIncomplete as exc:
-            written, failure = exc.written, exc
+            written, logged, failure = exc.written, exc.logged, exc
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             written, failure = (), exc
+        unchanged: list[str] = []
+        unclear: list[str] = []
         if failure is not None:
-            # A reject that failed part way can have changed its molecule.
+            # A reject that failed part way can have changed its molecule: one that is not
+            # known to be as before loses its entries, as in _keep_history_if_unchanged.
             for key in keys:
-                if key not in written:
-                    self._keep_history_if_unchanged(
-                        key, before[key], lambda key=key: curation_snapshot(project.path, key)
-                    )
+                if key in written:
+                    continue
+                now = _read_or_none(lambda key=key: curation_snapshot(project.path, key))
+                if now is not None and now == before[key]:
+                    unchanged.append(key)
+                else:
+                    unclear.append(key)
+                    self._forget_undo(key)
         rows = {c.molecule_key: c.row for c in candidates}
         self._record_bulk_undo(
             project,
@@ -10031,7 +10043,21 @@ class TetherShell:
             self._queue_readiness_refresh()
             self._after_states_changed()
         if failure is not None:
-            self._status(f"{verb} failed after {len(written)} of {len(keys)}: {failure}")
+            self._post_part_way(
+                f"{verb} of movie {name}",
+                (
+                    ("rejected", logged),
+                    (
+                        "rejected without a stored reason",
+                        [key for key in written if key not in logged],
+                    ),
+                    ("not rejected", unchanged),
+                    ("in a state that is not known", unclear),
+                ),
+                failure.__cause__ or failure,
+                "Edit > Undo takes the rejects back" if self._undo_holds(written) else "",
+                rows=rows,
+            )
         else:
             self._status(
                 f"Threshold-rejected {len(written)} undecided molecule"
@@ -10039,6 +10065,46 @@ class TetherShell:
                 "Edit > Undo takes them back"
             )
         return len(written)
+
+    def _undo_holds(self, keys: Sequence[str]) -> bool:
+        """Whether the next undo is the bulk step that changed exactly ``keys`` (#1895)."""
+        entry = self._undo.undo_entry
+        return bool(keys) and entry is not None and entry.keys == tuple(keys)
+
+    def _post_part_way(
+        self,
+        action: str,
+        groups: Iterable[tuple[str, Sequence[str]]],
+        cause: BaseException,
+        after: str = "",
+        *,
+        rows: Mapping[str, int] | None = None,
+    ) -> None:
+        """Say what a failed action on several molecules did to each of them (#1895).
+
+        Each of ``groups`` is what became of some molecules and their keys; an empty one is
+        left out. The status line gives each count with the first names, and the details
+        that the Messages panel shows under it name every molecule with its key. ``rows``
+        are the ``/molecules`` rows that name the molecules, where the caller knows them.
+        """
+        from tether.gui.messages import Level
+
+        counts: list[str] = []
+        details: list[str] = []
+        for what, keys in groups:
+            if not keys:
+                continue
+            names = [
+                self.molecule_name(key, self._list_row(rows[key]) if rows and key in rows else None)
+                for key in keys
+            ]
+            details += [f"{n}: {what} (key {key})" for n, key in zip(names, keys, strict=True)]
+            shown = ", ".join(names[:_NAMES_SHOWN])
+            if len(names) > _NAMES_SHOWN:
+                shown += f" and {len(names) - _NAMES_SHOWN} more"
+            counts.append(f"{len(names)} {what} ({shown})")
+        text = f"{action} failed: {'; '.join(counts)}. Cause: {str(cause).rstrip('.')}"
+        self._messages.post(f"{text}. {after}" if after else text, Level.ERROR, details=details)
 
     def _record_bulk_undo(
         self,
@@ -10549,9 +10615,10 @@ class TetherShell:
                 self._undo.discard(redo=redo)
             self._sync_undo_actions()
             self._refresh_undo_rows(project, entry)
-            self._status(
-                f"{verb} {entry.description} failed: {exc}; it is no longer on the {verb} list"
-            )
+            if not self._report_part_way_step(project, entry, verb, exc):
+                self._status(
+                    f"{verb} {entry.description} failed: {exc}; it is no longer on the {verb} list"
+                )
             return False
         if redo:
             self._undo.redone()
@@ -10562,6 +10629,54 @@ class TetherShell:
         self._select_undo_row(entry)
         self._after_states_changed()
         self._status(f"{verb} {entry.description}")
+        return True
+
+    def _report_part_way_step(
+        self, project: Project, entry: UndoEntry, verb: str, cause: Exception
+    ) -> bool:
+        """Name what a failed ``verb`` of a bulk step wrote and what it did not (#1895).
+
+        The stored state of each molecule is read again, so a molecule whose own write failed
+        part way is not counted as untouched. Returns ``False``, with nothing said, for an
+        action on one molecule and when no molecule of the step changed.
+        """
+        if entry.kind not in (CURATION_BULK, WINDOW_BULK):
+            return False
+        old, new = (entry.before, entry.after) if verb == "Redo" else (entry.after, entry.before)
+        origin, target = dict(old), dict(new)
+        now = dict(_read_or_none(lambda: self._read_entry_state(project, entry)) or ())
+        if now == origin:
+            return False
+        written: list[str] = []
+        bare: list[str] = []
+        kept: list[str] = []
+        other: list[str] = []
+        for key in entry.keys:
+            state = now.get(key)
+            if state is not None and state == target[key]:
+                written.append(key)
+            elif state is not None and state == origin[key]:
+                kept.append(key)
+            elif (
+                entry.kind == CURATION_BULK
+                and state is not None
+                and state.label == target[key].label
+            ):
+                bare.append(key)  # the label is stored, its reason row is not
+            else:
+                other.append(key)
+        self._after_states_changed()
+        self._post_part_way(
+            f"{verb} {entry.description}",
+            (
+                ("written back", written),
+                ("written back without a stored reason", bare),
+                ("not written back", kept),
+                ("in another state" if now else "in a state that is not known", other),
+            ),
+            cause,
+            f"The step is no longer on the {verb} list",
+        )
         return True
 
     def _read_entry_state(self, project: Project, entry: UndoEntry) -> object:
@@ -10596,13 +10711,15 @@ class TetherShell:
         ``/settings/tag_audit`` for a tag, whose ``reason`` column then reads ``undo`` or
         ``redo``. A category list has no log: it is written whole, and only the molecules a
         rename wrote gain rows. ``write_guard``, when given, runs before each molecule's write
-        of a photobleach mark or a rename, so a lock lost part way stops the writes.
+        of a bulk step or a rename, so a lock lost part way stops the writes.
         """
         key = entry.molecule_key
         labeler = self._labeler_kwargs()
         if entry.kind == CURATION_BULK:
             # One step for every molecule of a threshold reject (#643), each by new rows.
             for each, snap in state:
+                if write_guard is not None:
+                    write_guard()
                 project.restore_curation(
                     each,
                     snap.label,
