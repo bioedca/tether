@@ -411,8 +411,10 @@ EXPORT_FIGURE_TIP = (
 #: The title of the dialogs of *Export figure…* (#377).
 EXPORT_FIGURE_TITLE = "Export figure: PDF, SVG, PNG and provenance file"
 
-#: The file filter of *Export figure…*: one name, and each file adds its ending to it.
-_FIGURE_FILTER = "Figure (*.pdf *.svg *.png)"
+#: The file filter of *Export figure…*: one name, and each file adds its ending to it. With a
+#: pattern such as ``*.pdf``, the save panel of macOS adds that ending and asks its own question
+#: about that one file, whatever ``DontConfirmOverwrite`` says. ``*`` adds no ending.
+_FIGURE_FILTER = "One name for the PDF, SVG and PNG files (*)"
 
 #: The value line under the figure while the pointer is on no value (#1975).
 HOVER_IDLE = "Point to the figure to read a value."

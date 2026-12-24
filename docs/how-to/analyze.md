@@ -277,7 +277,8 @@ The better fix is to [fit the stale molecules again](idealize.md#after-you-chang
    section shows no figure, and its tooltip gives the reason.
 2. Choose a folder and a name. Tether proposes a name from the project and the plot. It starts in
    the folder of the project, or of your last figure.
-3. If files with that name exist, Tether names them and asks once before it replaces them.
+3. If files with that name exist, Tether names them all and asks before it replaces them. On
+   macOS, the save dialog also asks if the name that you give has an ending.
 
 A name such as `movie-dwell-time-survival` gives four files:
 

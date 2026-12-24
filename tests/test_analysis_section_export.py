@@ -71,10 +71,13 @@ def dialogs(monkeypatch):
     from pyqtgraph.Qt import QtWidgets
 
     buttons = QtWidgets.QMessageBox.StandardButton
-    seen = SimpleNamespace(path="", answer=buttons.No, proposed=[], asked=[], buttons=buttons)
+    seen = SimpleNamespace(
+        path="", answer=buttons.No, proposed=[], filters=[], asked=[], buttons=buttons
+    )
 
-    def save(_parent, _title, start, _filter, **_options):
+    def save(_parent, _title, start, name_filter, **_options):
         seen.proposed.append(start)
+        seen.filters.append(name_filter)
         return str(seen.path), ""
 
     def question(_parent, _title, text, *_buttons):
@@ -165,10 +168,12 @@ def test_one_question_covers_every_file_that_is_replaced(section, store, tmp_pat
     section.export_button.click()  # the dialog is cancelled
     assert dialogs.proposed == [str(store.with_name(f"{store.stem}-fret-efficiency-histogram"))]
     assert section.notice_text == ""
+    # With an ending in the filter, the macOS panel adds it and asks its own question first.
+    assert [f.rpartition("(")[2] for f in dialogs.filters] == ["*)"]
 
     figures = tmp_path / "figures"
     figures.mkdir()
-    dialogs.path = figures / "fig.pdf"  # the ending that a dialog adds is taken off
+    dialogs.path = figures / "fig.pdf"  # an ending that a person types is taken off
     section.export_button.click()
     assert dialogs.asked == [] and all(p.is_file() for p in figure_files(figures / "fig"))
 
