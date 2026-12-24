@@ -759,6 +759,11 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
+def _not_drawn_message(outcome: PlotOutcome) -> str:
+    """Return the status line of a plot that could not be drawn; the page has the reason (#2210)."""
+    return f"{plot_spec(outcome.plot_id).title} — not drawn, and the page says why"
+
+
 def _selected_keys(selection: Any, project: Path) -> set[str] | None:
     """Return the keys a series selects in ``project``, or ``None`` for every molecule.
 
@@ -2245,8 +2250,11 @@ class AnalysisSection:
         self._sync_state_choice()
         self._sync_layer_texts()
         self._sync_buttons()
-        if announce and self._status is not None and outcome.drawn:
-            self._status(_drawn_message(outcome))
+        if announce and self._status is not None:
+            if outcome.drawn:
+                self._status(_drawn_message(outcome))
+            elif self._project is not None:
+                self._status(_not_drawn_message(outcome))
 
     def _on_hover(self, event: Any) -> None:
         """Write the value under the pointer in the value line; off the axes, how to read one."""
