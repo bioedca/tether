@@ -623,7 +623,8 @@ disabled, its tooltip and the status bar say what it needs. They also say where 
 corrections are and what to do next. That table is `STATE_REQUIREMENTS` in the same module.
 
 In a read-only project, **Process → Conditions…** and **Process → Import return leg…** are
-disabled. The tooltip and the status bar say why the project is read-only.
+disabled. The banner **Read-only project** gives the reason on every system. On Windows and
+Linux, the tooltip of the menu command gives it too. The macOS menu bar shows no tooltip.
 
 The menu commands use your operating system's standard keys. Each key includes a modifier
 key or is a function key, so no menu command replaces a curation key. On macOS, use Cmd
