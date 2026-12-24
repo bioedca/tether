@@ -36,10 +36,16 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   applied with what it is for ([`tag_lines`][]); **Open in Curate** opens the project in
   Curate with its first molecule selected. Before the run, one line says what it will make
   ([`plan_text`][], #1950): the save dialog's title, and under **Extract…** while the dialog
-  asks and the run goes. Publishing into the open project is #352. With **Compute the
+  asks and the run goes. With **Compute the
   feature values after the extraction** on (the default), the page then runs the
   ``compute-feature-values`` command on the new project, so the ranker and **Find similar
-  traces** can read it at once (#1967). The **New project** group asks once for the two
+  traces** can read it at once (#1967).
+* With a writable project open, **Add to the open project** is chosen and **Extract…** puts
+  the movie into that project, with no save dialog (#352). The window runs that write under
+  its session lock (``publish``), and the molecule list and the plots then show the grown
+  project. A movie that the project holds already gets a new trace generation there, and the
+  window opens the reconciliation of #923. **New project** keeps the run described above.
+* The **Project** group also asks once for the two
   values the project needs from the user (#1951): the **Condition** name, required, which the
   run writes as the condition's row so it is never *dangling*, and the **Frame time**, filled
   from the movie's file or from the Import dock with its origin, typed otherwise, and allowed
@@ -121,7 +127,7 @@ if TYPE_CHECKING:
     from tether.project.extract import ExtractionSummary, ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractRequest, ExtractResult
-    from tether.services.extract import OverGateRefused
+    from tether.services.extract import OverGateRefused, PublishResult
     from tether.services.movie_import import MovieDescription
     from tether.services.preview import PreviewMovie
     from tether.services.profile import ExtractionProfile
@@ -158,6 +164,7 @@ __all__ = [
     "preview_overlays",
     "plan_text",
     "preview_result_lines",
+    "publish_text",
     "registration_text",
     "tag_lines",
     "unused_options",
@@ -280,7 +287,7 @@ INCONCLUSIVE_VERDICTS = ("insufficient", "mixed", "not-run")
 #: Only a whole bleach sequence settles it: a FRET change can also move the two traces
 #: apart, but it is not followed by both traces at background (side_check's rule).
 NEXT_CHECK_TEXT = (
-    "Next check: open the new project in Curate. Look at a few molecules whose two traces "
+    "Next check: open the project in Curate. Look at a few molecules whose two traces "
     "both end at background. See which channel falls first. When the acceptor bleaches "
     "first, the acceptor trace falls and stays at background, and the donor trace rises "
     "before it falls too. When the donor bleaches first, both traces fall together."
@@ -670,8 +677,18 @@ def tag_lines(tags: tuple[str, ...]) -> list[str]:
     return [f"{tag}: {TAG_TEXTS.get(tag, _OTHER_TAG)}" for tag in tags]
 
 
-def plan_text(movie: str, source: str, source_path: str | None, options: ExtractOptions) -> str:
+def plan_text(
+    movie: str,
+    source: str,
+    source_path: str | None,
+    options: ExtractOptions,
+    *,
+    into: str | None = None,
+) -> str:
     """Return the one line that says what **Extract…** will make (#1950).
+
+    ``into`` is the file name of the open project that the movie goes into (#352), or
+    ``None`` for a new project.
 
     ``movie`` and ``source_path`` are paths, ``source`` is one of [`REGISTRATION_SOURCES`][]
     and ``options`` are the options the run is given. The line names the movie, the channel
@@ -680,12 +697,13 @@ def plan_text(movie: str, source: str, source_path: str | None, options: Extract
     when that is ``None``; a map file or a ``.tmap`` splits by its own stored geometry and
     ignores both, so the line says so rather than name a layout the run does not use.
     """
+    makes = "A new project from" if into is None else f"Into {into} from"
     if source == "native":
         layout = _layout_words(options)
-        return f"A new project from {Path(movie).name}: {layout}; a native fit"
+        return f"{makes} {Path(movie).name}: {layout}; a native fit"
     name = Path(source_path).name if source_path else "not chosen"
     kind = "channel map" if source == "map-file" else ".tmap"
-    return f"A new project from {Path(movie).name}: the layout of the {kind} {name}"
+    return f"{makes} {Path(movie).name}: the layout of the {kind} {name}"
 
 
 def _layout_words(options: ExtractOptions) -> str:
@@ -784,6 +802,8 @@ class _Inputs:
     source: str
     source_path: str | None
     profile: ExtractionProfile
+    #: The open project that the movie goes into (#352), or ``None`` for a new project.
+    into: Path | None = None
 
 
 class ExtractionSection:
@@ -801,8 +821,12 @@ class ExtractionSection:
     is the shell's [`DetailLevel`][tether.gui.preferences.DetailLevel]: the options form
     shows its level and follows a change (#1946); without one it shows the Simple level.
     ``open_in_curate`` opens a ``.tether`` and shows it in Curate: **Open in Curate** calls
-    it, else ``open_project`` (#1950). ``open_mapping`` opens the mapping page: with it, the
-    dialog of an over-gate registration offers that page too (#917).
+    it, else ``open_project`` (#1950). ``publish(label, work, done)`` runs a write into the
+    open project (#352): it calls ``work(guard)`` on the window's worker with the check of the
+    session lock, then ``done(outcome)`` on the main thread, which returns the result line; it
+    returns whether the write started, after a status message when it did not. Without it the
+    page makes new projects only. ``open_mapping`` opens the mapping
+    page: with it, the dialog of an over-gate registration offers that page too (#917).
     Create this on the main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
@@ -824,6 +848,7 @@ class ExtractionSection:
         section: str | None = None,
         detail: Any = None,
         open_in_curate: Callable[[Path], object] | None = None,
+        publish: Callable[..., bool] | None = None,
         open_mapping: Callable[[], object] | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
@@ -834,6 +859,14 @@ class ExtractionSection:
         self._status = status
         self._open_project = open_project
         self._open_in_curate = open_in_curate
+        # The open project as the window last gave it (#352): its path, whether this window
+        # can write it, and why nothing can be added to it now.
+        self._publish = publish
+        self._publishing = False
+        self._open_path: Path | None = None
+        self._open_writable = False
+        self._open_refusal: str | None = None
+        self._destination_gate: Any = None
         self._open_mapping = open_mapping
         # The dialog that waits for the answer on an over-gate registration (#351), or None.
         self._over_gate_dialog: OverGateDialog | None = None
@@ -845,7 +878,7 @@ class ExtractionSection:
         self._panel: Any = None
         self._reader: PreviewMovie | None = None
         self._preview: ExtractionPreview | None = None
-        self._result: ExtractResult | None = None
+        self._result: ExtractResult | PublishResult | None = None
         self._overlay_views: tuple[str, ...] = ()
         self._inputs: dict[str, Any] = {}
         self._build()
@@ -883,8 +916,8 @@ class ExtractionSection:
         heading.setFont(theme.heading_font())
         intro = QtWidgets.QLabel(
             "Choose a movie and its options, preview each extraction stage, then extract the "
-            "movie into a new project. To make a project from a folder of Deep-LASI files, "
-            "choose Import → Deep-LASI bundle…."
+            "movie into the open project or a new one. To make a project from a folder of "
+            "Deep-LASI files, choose Import → Deep-LASI bundle…."
         )
         intro.setWordWrap(True)
         outer.addWidget(heading)
@@ -1093,11 +1126,25 @@ class ExtractionSection:
         self._show_stages(None)
 
     def _build_project_box(self) -> Any:
-        """Build the **New project** group: the condition name and the frame time (#1951)."""
-        from pyqtgraph.Qt import QtWidgets
+        """Build the **Project** group: where the movie goes and what the project needs.
 
-        box = QtWidgets.QGroupBox("New project")
+        The two choices of the destination (#352), then the condition name and the frame
+        time (#1951).
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        box = QtWidgets.QGroupBox("Project")
         form = QtWidgets.QFormLayout(box)
+        self._add_choice = QtWidgets.QRadioButton("Add to the open project")
+        self._new_choice = QtWidgets.QRadioButton("New project")
+        self._new_choice.setChecked(True)
+        self._add_choice.toggled.connect(self._show_destination)
+        self._destination_note = QtWidgets.QLabel()
+        self._destination_note.setWordWrap(True)
+        self._destination_note.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._destination_note.setAccessibleName("Where the movie goes")
+        for widget in (self._add_choice, self._new_choice, self._destination_note):
+            form.addRow(widget)
         self._condition_combo = QtWidgets.QComboBox()
         self._condition_combo.setEditable(True)
         self._condition_combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
@@ -1117,7 +1164,76 @@ class ExtractionSection:
         self._frame_time_movie: str | None = None
         self._frame_time_typed_by_user = False
         self._show_frame_time(None, None)
+        self._sync_destination()
         return box
+
+    def gate_destination(self, require: Callable[..., Any]) -> None:
+        """Hand **Add to the open project** to the window's requirement gates (#898).
+
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]: the
+        choice needs an open project, then one that this window can write now.
+        """
+        from tether.gui.requirements import PROJECT_OPEN
+
+        # The gate keeps the texts it finds as those of the enabled control.
+        self._add_choice.setToolTip("")
+        self._add_choice.setAccessibleDescription("")
+        self._destination_gate = require(
+            self._add_choice, PROJECT_OPEN, rule=self._destination_refusal
+        )
+
+    def _destination_refusal(self) -> str | None:
+        """Why the open project takes no movie now, or ``None``."""
+        if self._publish is None:
+            return "Not available: this window adds no movie to a project."
+        return None if self._open_refusal is None else f"Not available: {self._open_refusal}"
+
+    def set_project(
+        self, path: str | PathLike[str] | None, *, writable: bool, refusal: str | None = None
+    ) -> None:
+        """Take the project that is open in the window (#352).
+
+        ``path`` is ``None`` with no project open. ``writable`` says whether this window can
+        write it. ``refusal`` is why no movie can be added to it now: the read-only reason, or
+        that a background task runs; ``None`` when one can. A project that opens writable
+        chooses **Add to the open project**; without one, **New project** is chosen. A
+        task that runs changes no choice.
+        """
+        path = None if path is None else Path(path)
+        changed = (path, writable) != (self._open_path, self._open_writable)
+        self._open_path, self._open_writable, self._open_refusal = path, writable, refusal
+        if changed:
+            into = path is not None and writable and self._publish is not None
+            (self._add_choice if into else self._new_choice).setChecked(True)
+        self._sync_destination()
+
+    def _sync_destination(self) -> None:
+        """Enable **Add to the open project** when it can act, and say where the movie goes."""
+        if self._destination_gate is not None:
+            self._destination_gate.recheck()
+        else:
+            from tether.gui.requirements import NO_PROJECT_TEXT
+
+            reason = NO_PROJECT_TEXT if self._open_path is None else self._destination_refusal()
+            self._add_choice.setEnabled(reason is None)
+            self._add_choice.setToolTip(reason or "")
+            self._add_choice.setAccessibleDescription(reason or "")
+        self._show_destination()
+
+    def _show_destination(self, *_args: object) -> None:
+        """Say under the two choices where the movie goes, or why not into the open project."""
+        name = None if self._open_path is None else self._open_path.name
+        if self.adds_to_open_project:
+            text = (
+                f"The movie goes into {name}. If {name} holds it already, it gets a new trace "
+                "generation, and the molecules that did not move keep their labels."
+            )
+        elif name is not None and not self._open_writable and self._open_refusal is not None:
+            text = f"Not into {name}: {self._open_refusal}"
+        else:
+            text = ""
+        self._destination_note.setText(text)
+        self._destination_note.setHidden(not text)
 
     def _build_options(self) -> Any:
         """Build the options form: one group per [`OPTION_GROUPS`][], one row per option (#1946).
@@ -1217,7 +1333,7 @@ class ExtractionSection:
         """Set every option back to its registered default, as **Reset to defaults** does.
 
         The defaults are those of the extraction profile, the defaults of the command line.
-        The movie, the registration and the **New project** group are not options and stay.
+        The movie, the registration and the **Project** group are not options and stay.
         The Apertures and background view is told once, as an edit of an option tells it:
         a line edit set here emits no ``editingFinished``, so a review on show is redone.
         """
@@ -1403,6 +1519,26 @@ class ExtractionSection:
         return self._open_button
 
     @property
+    def add_choice(self) -> Any:
+        """**Add to the open project** (a ``QRadioButton``, #352)."""
+        return self._add_choice
+
+    @property
+    def new_choice(self) -> Any:
+        """**New project** (a ``QRadioButton``)."""
+        return self._new_choice
+
+    @property
+    def destination_note(self) -> Any:
+        """The label under the two choices: where the movie goes (#352)."""
+        return self._destination_note
+
+    @property
+    def adds_to_open_project(self) -> bool:
+        """Whether **Extract…** puts the movie into the open project (#352)."""
+        return self._open_path is not None and self._add_choice.isChecked()
+
+    @property
     def condition_combo(self) -> Any:
         """The **Condition** name of the new project: an editable list of names (#1951)."""
         return self._condition_combo
@@ -1486,7 +1622,7 @@ class ExtractionSection:
         return self._preview
 
     @property
-    def last_result(self) -> ExtractResult | None:
+    def last_result(self) -> ExtractResult | PublishResult | None:
         """The result of the last extraction that finished, ``None`` when it failed."""
         return self._result
 
@@ -1496,7 +1632,8 @@ class ExtractionSection:
 
         An extraction that waits for the answer on its over-gate registration counts (#351).
         """
-        return self._tasks.busy or self._over_gate_dialog is not None
+        waits = self._over_gate_dialog is not None
+        return self._tasks.busy or self._publishing or waits
 
     @property
     def over_gate_dialog(self) -> OverGateDialog | None:
@@ -1560,7 +1697,7 @@ class ExtractionSection:
             self._show_frame_time(None, outcome.context)
 
     def set_condition(self, name: str) -> None:
-        """Type ``name`` as the **Condition** of the new project (#1951)."""
+        """Type ``name`` as the **Condition** of the movie (#1951)."""
         self._condition_combo.setEditText(name)
 
     def set_frame_time(self, text: str) -> None:
@@ -1604,12 +1741,12 @@ class ExtractionSection:
         )
 
     def _project_values(self) -> dict[str, Any] | None:
-        """Read the **New project** group into request fields, or say why not (#1951)."""
+        """Read the **Project** group into request fields, or say why not (#1951)."""
         import math
 
         name = self._condition_combo.currentText().strip()
         if not name:
-            self._error_label.setText("Not extracted: name the condition under New project first")
+            self._error_label.setText("Not extracted: name the condition under Project first")
             return None
         # The field counts only for the movie it was filled or typed for: one chosen since
         # then, its summary not yet read, takes the Import dock's value, else none.
@@ -1972,8 +2109,42 @@ class ExtractionSection:
         )
         return self._run_extraction(inputs, request)
 
+    def add_to_project(self) -> bool:
+        """Start extracting the movie into the open project; return whether it started (#352).
+
+        [`publish_into_project`][tether.services.extract.publish_into_project] runs on the
+        window's worker under its session lock, so it is refused while the project is
+        read-only or a background task runs. When it finishes, the result panel shows the
+        summary as [`extract`][] does, and the window shows the grown project.
+        """
+        from tether.services import ExtractRequest
+
+        if self._refuse_while_busy("Extract"):
+            return False
+        into = self._open_path
+        if into is None or self._publish is None or self._open_refusal is not None:
+            why = self._open_refusal or "no project is open"
+            self._status(f"Extract into the open project unavailable: {why}")
+            return False
+        inputs = self._read_inputs()
+        if inputs is None:
+            return False
+        project = self._project_values()
+        if project is None:
+            return False
+        inputs.into = into
+        request = ExtractRequest(
+            movie=inputs.movie,
+            output=str(into),
+            refuse_over_gate=True,
+            **_source_kwargs(inputs),
+            **inputs.profile.extraction_values(),
+            **project,
+        )
+        return self._run_extraction(inputs, request)
+
     def _run_extraction(self, inputs: _Inputs, request: ExtractRequest) -> bool:
-        """Clear the result panel and run ``request`` on the worker; return whether it started."""
+        """Clear the result panel and start ``request``; return whether it started."""
         self._result = None
         self._open_button.setHidden(True)
         self._extract_box.setHidden(True)
@@ -1985,6 +2156,8 @@ class ExtractionSection:
         ):
             label.setText("")
         self._status(f"Extracting {Path(inputs.movie).name}…")
+        if inputs.into is not None:
+            return self._start_publish(inputs, request)
         from tether.services import run as run_service
 
         output = Path(request.output)
@@ -1998,6 +2171,62 @@ class ExtractionSection:
             go_to=opened,
         )
         return task is not None
+
+    def _start_publish(self, inputs: _Inputs, request: ExtractRequest) -> bool:
+        """Start the write of ``request`` into the open project through the window (#352)."""
+        from tether.services.extract import publish_into_project
+
+        assert self._publish is not None  # noqa: S101 - add_to_project checked it
+        if self._open_path != inputs.into:
+            # The answer on an over-gate registration can come after a change of project.
+            self._plan_label.setText("")
+            self._status(f"Extraction not started: {Path(request.output).name} is not open now")
+            return False
+        work = partial(_publish_work, publish_into_project, request, self._features_box.isChecked())
+        # Set first: the window reports the state of the project while the write starts.
+        self._publishing = True
+        try:
+            started = self._publish(
+                f"Extraction of {Path(inputs.movie).name}",
+                work,
+                partial(self._finish_publish, inputs, request),
+            )
+        except BaseException:
+            self._publishing = False
+            raise
+        self._publishing = started
+        if not started:
+            self._plan_label.setText("")
+        return started
+
+    def _finish_publish(
+        self, inputs: _Inputs, request: ExtractRequest, outcome: TaskOutcome
+    ) -> str:
+        """Show the outcome of a write into the open project; return its result line (#352).
+
+        A registration over its gate wrote nothing: it asks the user first, as a new project
+        does (#351).
+        """
+        from tether.services.extract import OverGateRefused
+
+        self._publishing = False
+        assert inputs.into is not None  # noqa: S101 - set by add_to_project
+        if isinstance(outcome.error, OverGateRefused):
+            self._ask_over_gate(inputs, request, outcome.error)
+            return waiting_text(inputs.movie)
+        self._extract_box.setHidden(False)
+        self._plan_label.setText("")
+        from tether.gui.tasks import TaskState
+
+        if outcome.state is not TaskState.DONE:
+            line = f"Extraction failed: {outcome.error} ({inputs.into.name} is as it was)"
+            self._result_label.setText(line)
+            self._status(line)
+            return line
+        result: PublishResult = outcome.value
+        line = publish_text(Path(inputs.movie).name, result)
+        self._show_extraction(result, inputs, line)
+        return line
 
     def _ask_over_gate(
         self, inputs: _Inputs, request: ExtractRequest, refused: OverGateRefused
@@ -2033,14 +2262,16 @@ class ExtractionSection:
             return
         if choice is OverGateChoice.IMPORT_TMAP:
             profile = without_layout(inputs.profile)
-            inputs = _Inputs(inputs.movie, "tmap", answered.tmap, profile)
+            inputs = _Inputs(inputs.movie, "tmap", answered.tmap, profile, into=inputs.into)
             if self._movie_field.text().strip() == inputs.movie:
                 # The page shows what the run applies, so a later preview does the same. A
                 # movie chosen while the refused run went keeps its own settings.
                 self.set_registration("tmap", answered.tmap)
                 self.set_field("channel_layout", "")
             options = profile.extract_options()
-            self._plan_label.setText(plan_text(inputs.movie, "tmap", answered.tmap, options))
+            into = None if inputs.into is None else inputs.into.name
+            plan = plan_text(inputs.movie, "tmap", answered.tmap, options, into=into)
+            self._plan_label.setText(plan)
         self._run_extraction(inputs, answered)
 
     def _finish_extract(self, outcome: TaskOutcome) -> None:
@@ -2060,15 +2291,24 @@ class ExtractionSection:
             self._status(f"Extraction failed: {error}")
             return
         result: ExtractResult = outcome.value
-        self._result = result
         summary = result.summary
         assert summary is not None  # noqa: S101 - the page never asks for count_only
         text = (
             f"Extracted {summary.n_molecules} molecule(s) into {summary.output_path.name}. "
             f"{_project_note(summary)}"
         )
-        if self._condition_combo.findText(summary.condition_name or "") < 0:
-            self._condition_combo.addItem(summary.condition_name or "")
+        self._show_extraction(result, inputs, text)
+        self._after_extract(result)
+
+    def _show_extraction(
+        self, result: ExtractResult | PublishResult, inputs: _Inputs, text: str
+    ) -> None:
+        """Fill the result panel for ``result``, ``text`` its first line, and offer to open it."""
+        self._result = result
+        summary = result.summary
+        assert summary is not None  # noqa: S101 - the page never asks for count_only
+        if summary.condition_name and self._condition_combo.findText(summary.condition_name) < 0:
+            self._condition_combo.addItem(summary.condition_name)
         self._result_label.setText(text)
         self._registration_label.setText(registration_text(summary))
         lines = tag_lines(summary.molecule_tags)
@@ -2086,7 +2326,6 @@ class ExtractionSection:
             self._show_donor_side(f"{_donor_side_prefix(level, summary)}{sentence}.", summary)
         self._open_button.setHidden(self._opener() is None)
         self._status(text)
-        self._after_extract(result)
 
     def _build_feature_option(self, layout: Any) -> None:
         """Add the check box that computes the feature values after an extraction (#1967)."""
@@ -2174,7 +2413,8 @@ class ExtractionSection:
         if inputs is None:
             return None
         options = inputs.profile.extract_options()
-        return plan_text(inputs.movie, inputs.source, inputs.source_path, options)
+        into = self._open_path.name if self.adds_to_open_project and self._open_path else None
+        return plan_text(inputs.movie, inputs.source, inputs.source_path, options, into=into)
 
     # --- lifecycle ----------------------------------------------------------------
 
@@ -2240,7 +2480,10 @@ class ExtractionSection:
             self._source_field.setText(path)
 
     def _extract_dialog(self) -> None:
-        """**Extract…**: name the new project, in the folder of ``folders`` (#1945).
+        """**Extract…**: add the movie to the open project, or name the new one.
+
+        With **Add to the open project** chosen the run starts at once (#352). Else the dialog
+        names the new project, in the folder of ``folders`` (#1945).
 
         The line of [`plan_text`][] (the movie, the layout and the map) is the dialog's title
         and shows under **Extract…** while the dialog asks and the run goes, since a native
@@ -2257,6 +2500,10 @@ class ExtractionSection:
         name = Path(movie).with_suffix(".tether").name if movie else ""
         self._status(plan)
         self._plan_label.setText(plan)
+        if self.adds_to_open_project:
+            if not self.add_to_project():
+                self._plan_label.setText("")
+            return
         output, _ = QtWidgets.QFileDialog.getSaveFileName(
             self._window, plan, self._folders.suggest("project", name), _TETHER_FILTER
         )
@@ -2305,6 +2552,49 @@ def _project_note(summary: ExtractionSummary) -> str:
         )
     name = summary.condition_name or summary.condition_id
     return time[0].upper() + time[1:] if name is None else f"Condition {name}; {time}"
+
+
+def publish_text(movie: str, result: PublishResult) -> str:
+    """Return the result line of a write of ``movie`` into the open project (#352).
+
+    A new movie gives its molecules, its condition and its frame time. A movie that the
+    project held gives the counts of its reconciliation (#923), and says that its condition
+    and frame time are the ones it had. A last sentence says how the feature values went.
+    """
+    summary = result.summary
+    project = summary.output_path.name
+    if result.appended:
+        text = (
+            f"Added {movie} to {project}: {summary.n_molecules} molecule(s). "
+            f"{_project_note(summary)}"
+        )
+    else:
+        text = f"Extracted {movie} again in {project}"
+        if result.reconciliation is not None:
+            counts = result.reconciliation.counts
+            text += (
+                f": {counts.carried} molecule(s) carried with their labels, {counts.new} new, "
+                f"{counts.lost} lost"
+            )
+        text += ". Its condition and frame time are kept"
+    if result.n_feature_values is not None:
+        return f"{text}. Computed the feature values of {result.n_feature_values} molecule(s)"
+    if result.feature_error:
+        return (
+            f"{text}. Feature values not computed: {result.feature_error}. Compute now in "
+            "Curate and correct computes them"
+        )
+    return text
+
+
+def _publish_work(
+    publish: Callable[..., PublishResult],
+    request: ExtractRequest,
+    compute_features: bool,
+    guard: Callable[[], None],
+) -> PublishResult:
+    """Run one write into the open project under ``guard`` (worker thread, #352)."""
+    return publish(request, publish_guard=guard, compute_features=compute_features)
 
 
 def _describe_movie(movie: str) -> MovieDescription:

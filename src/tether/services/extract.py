@@ -1,11 +1,17 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The ``extract`` service command: one movie to a new ``.tether`` project.
+"""The ``extract`` service command, and the publish of an extraction into an open project.
 
 [`ExtractRequest`][] holds what ``tether extract`` takes on its command line, with the
 same defaults, and every extraction option of an extraction profile
 ([`tether.services.profile`][], #349); [`run`][] passes it to
 [`tether.project.extract.extract_movie`][].
+
+[`publish_into_project`][] puts the same extraction into a project that a session already
+holds open for writing (#352). It takes no lock of its own: the caller passes the check of
+the lock that it holds, and each write is published under that check. The ``import`` command
+([`tether.services.import_movies`][]) appends to a project that no session holds, and the
+``reextract`` command ([`tether.services.reextract`][]) makes the new generation there.
 The imaging and HDF5 stack is imported when the command runs, not when this module is
 imported (ADR-0100).
 """
@@ -13,16 +19,28 @@ imported (ADR-0100).
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, ClassVar
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from tether.services.base import CommandFailed, Request
+from tether.services.base import CommandFailed, Request, RequestRefused
 from tether.services.profile import ExtractionFields, frame_steps_from_text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tether.project.extract import ExtractionSummary
+    from tether.project.generation_reconcile import GenerationReconciliation
 
-__all__ = ["ExtractRequest", "ExtractResult", "OverGateRefused", "check_adapter", "run"]
+__all__ = [
+    "ExtractRequest",
+    "ExtractResult",
+    "OverGateRefused",
+    "PublishResult",
+    "check_adapter",
+    "held_movie_id",
+    "publish_into_project",
+    "run",
+]
 
 
 class OverGateRefused(CommandFailed):  # noqa: N818 - a refusal the user answers
@@ -192,6 +210,36 @@ class ExtractResult:
     rule_counts: Mapping[str, int] = dataclasses.field(default_factory=dict)
 
 
+@dataclasses.dataclass(frozen=True)
+class PublishResult:
+    """The outcome of [`publish_into_project`][].
+
+    Attributes
+    ----------
+    summary
+        The core's extraction summary of the movie.
+    appended
+        ``True`` for a movie that is new in the project, ``False`` for a movie that the
+        project held: it got a new trace generation. That movie keeps its condition and its
+        frame time, so those of the request are not used.
+    reconciliation
+        The carried, new and lost molecules of the new trace generation (#923), or ``None``
+        for an appended movie and when the lists could not be read back.
+    n_feature_values
+        The molecules of the project whose feature values were computed after the publish, or
+        ``None`` when they were not asked for or not computed.
+    feature_error
+        Why the feature values were not computed, or empty. The extraction is in the project
+        all the same.
+    """
+
+    summary: ExtractionSummary
+    appended: bool = True
+    reconciliation: GenerationReconciliation | None = None
+    n_feature_values: int | None = None
+    feature_error: str = ""
+
+
 def check_adapter(name: str, movies: tuple[str, ...]) -> None:
     """Refuse each of ``movies`` that the reader called ``name`` does not open (#914).
 
@@ -203,8 +251,6 @@ def check_adapter(name: str, movies: tuple[str, ...]) -> None:
     readers, an unknown ``name`` with the names of the registered readers, and a file no
     reader opens with the reader's message.
     """
-    from pathlib import Path
-
     from tether.io.adapters import (
         UnsupportedContainerError,
         registered_adapters,
@@ -228,6 +274,45 @@ def check_adapter(name: str, movies: tuple[str, ...]) -> None:
             )
 
 
+def _core_settings(request: ExtractRequest) -> dict[str, Any]:
+    """Return the arguments that each extraction function of the core takes from *request*.
+
+    Raises the core's [`ExtractionError`][tether.project.extract.ExtractionError] for values
+    that cannot be used together, and [`CommandFailed`][tether.services.base.CommandFailed]
+    for a movie that the ``adapter`` reader does not open.
+    """
+    from tether.project.extract import ExtractionError
+
+    # The detection mode and threshold, and a .tdat, are two ways to set the same
+    # detection settings; combining them is ambiguous (which wins?), so refuse it
+    # rather than silently letting one override the other.
+    if request.tdat is not None and request.sets_detection():
+        raise ExtractionError(
+            "--detection-mode/--detection-threshold cannot be combined with --tdat "
+            "(the .tdat supplies the detection mode); pass one or the other"
+        )
+    if request.adapter is not None:
+        movies = (request.movie,)
+        if request.acceptor_movie is not None:
+            movies += (request.acceptor_movie,)
+        check_adapter(request.adapter, movies)
+    return {
+        # None tells "no explicit choice" from a choice; extract_options resolves it to
+        # the library default. With a .tdat, the core overrides it with the decoded mode.
+        "options": request.extract_options(),
+        "tmap": request.tmap,
+        "tdat": request.tdat,
+        "map_path": request.map_path,
+        "map_optics": request.map_optics,
+        "confirm_optics": request.confirm_optics,
+        "acceptor_movie": request.acceptor_movie,
+        "frame_steps": frame_steps_from_text(request.frame_steps),
+        "map_frame_steps": frame_steps_from_text(request.map_frame_steps, "map_frame_steps"),
+        "donor_recipe": frame_steps_from_text(request.donor_recipe, "donor_recipe"),
+        "acceptor_recipe": frame_steps_from_text(request.acceptor_recipe, "acceptor_recipe"),
+    }
+
+
 def run(request: ExtractRequest) -> ExtractResult:
     """Run *request*; raise [`CommandFailed`][tether.services.base.CommandFailed] on a user error.
 
@@ -249,40 +334,9 @@ def run(request: ExtractRequest) -> ExtractResult:
     from tether.project.lock import LockError, publish_lock
 
     try:
-        # The detection mode and threshold, and a .tdat, are two ways to set the same
-        # detection settings; combining them is ambiguous (which wins?), so refuse it
-        # rather than silently letting one override the other.
-        if request.tdat is not None and request.sets_detection():
-            raise ExtractionError(
-                "--detection-mode/--detection-threshold cannot be combined with --tdat "
-                "(the .tdat supplies the detection mode); pass one or the other"
-            )
-        if request.adapter is not None:
-            movies = (request.movie,)
-            if request.acceptor_movie is not None:
-                movies += (request.acceptor_movie,)
-            check_adapter(request.adapter, movies)
-        # None tells "no explicit choice" from a choice; extract_options resolves it to
-        # the library default. With a .tdat, extract_movie overrides it with the decoded mode.
-        options = request.extract_options()
-        steps = {
-            "frame_steps": frame_steps_from_text(request.frame_steps),
-            "map_frame_steps": frame_steps_from_text(request.map_frame_steps, "map_frame_steps"),
-            "donor_recipe": frame_steps_from_text(request.donor_recipe, "donor_recipe"),
-            "acceptor_recipe": frame_steps_from_text(request.acceptor_recipe, "acceptor_recipe"),
-        }
+        settings = _core_settings(request)
         if request.count_only:
-            counts = count_molecules_by_rule(
-                request.movie,
-                options=options,
-                tmap=request.tmap,
-                tdat=request.tdat,
-                map_path=request.map_path,
-                map_optics=request.map_optics,
-                confirm_optics=request.confirm_optics,
-                acceptor_movie=request.acceptor_movie,
-                **steps,
-            )
+            counts = count_molecules_by_rule(request.movie, **settings)
             return ExtractResult(summary=None, rule_counts=counts)
         # An overwrite replaces a project another writer may hold open, so it holds the
         # destination's writer lock across the run and publishes under it (#346).
@@ -290,19 +344,12 @@ def run(request: ExtractRequest) -> ExtractResult:
             summary = extract_movie(
                 request.movie,
                 request.output,
-                options=options,
-                tmap=request.tmap,
-                tdat=request.tdat,
-                map_path=request.map_path,
                 overwrite=request.overwrite,
-                map_optics=request.map_optics,
-                confirm_optics=request.confirm_optics,
                 publish_guard=guard,
-                acceptor_movie=request.acceptor_movie,
                 condition=request.condition,
                 frame_time=request.frame_time,
                 refuse_over_gate=request.refuse_over_gate,
-                **steps,
+                **settings,
             )
     except OverGateError as exc:
         raise OverGateRefused(exc.rms_residual, exc.gate_px, exc.n_control_points) from exc
@@ -311,3 +358,142 @@ def run(request: ExtractRequest) -> ExtractResult:
         # extract_movie runs, so a missing or unwritable directory fails there.
         raise CommandFailed(str(exc)) from exc
     return ExtractResult(summary=summary, rule_counts=dict(summary.rule_counts))
+
+
+def held_movie_id(
+    project: str | Path, movie: str | Path, acceptor_movie: str | Path | None = None
+) -> str | None:
+    """Return the ``movie_id`` of the project's movie with ``movie``'s content, or ``None``.
+
+    The content is what the core's duplicate check compares (the ``/movies.sha256`` of the
+    movie, or of the pair, #909). A movie is hashed only when the project holds a movie of
+    its file size, as ``tether batch --into`` does (#1151). A project that does not exist,
+    or has no ``/movies`` table, holds no movie, so this is ``None``.
+    """
+    import os
+
+    import h5py
+
+    from tether.io.pair import pair_sha256
+    from tether.io.schema import TABLE
+
+    # The core's own content identity, which tether.project.batch_inputs also reads.
+    from tether.project.extract import _hash_movie  # noqa: PLC2701
+
+    if not os.path.lexists(project):
+        return None
+    with h5py.File(project, "r") as f:
+        movies = f.get("movies")
+        if not isinstance(movies, h5py.Group) or not isinstance(movies.get(TABLE), h5py.Dataset):
+            return None
+        table = movies[TABLE][:]
+    size = Path(movie).stat().st_size
+    rows = [row for row in table if int(row["file_size"]) in (size, 0)]
+    if not rows:
+        return None
+    sha256 = _hash_movie(Path(movie))[0]
+    if acceptor_movie is not None:
+        sha256 = pair_sha256(sha256, _hash_movie(Path(acceptor_movie))[0])
+
+    def text(value: object) -> str:
+        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+    for row in rows:
+        if text(row["sha256"]).lower() == sha256.lower():
+            return text(row["movie_id"])
+    return None
+
+
+def publish_into_project(
+    request: ExtractRequest,
+    *,
+    publish_guard: Callable[[], None],
+    compute_features: bool = False,
+) -> PublishResult:
+    """Extract the movie of *request* into ``request.output``, a project the caller holds (#352).
+
+    ``publish_guard`` raises [`LockError`][tether.project.lock.LockError] once the caller no
+    longer holds the writer lock that it had when it asked, so it is bound to that lock's
+    nonce. This function takes and releases no lock. The core works on a copy of the project
+    and replaces the file in one step under the guard (ADR-0112). A failure, a lost lock
+    included, leaves the project as it was. The caller writes nothing else to the project
+    while this runs, because the copy would not hold that write.
+
+    A movie that the project does not hold is appended
+    ([`add_movie_to_project`][tether.project.extract.add_movie_to_project]) with the condition
+    and the frame time of *request*. A movie that it holds already, found by its content,
+    gets a new trace generation
+    ([`reextract_movie`][tether.project.extract.reextract_movie], ADR-0136): the generation
+    before it stays readable, and the result has the reconciliation of the two.
+
+    With ``compute_features`` the feature values of the project are computed next, under the
+    same guard. If that fails, the extraction stays in the project and the result says why.
+
+    Raises [`RequestRefused`][tether.services.base.RequestRefused] for a request that is not a
+    publish (``overwrite`` or ``count_only``), [`OverGateRefused`][] as [`run`][] does, and
+    [`CommandFailed`][tether.services.base.CommandFailed] with the core's message otherwise.
+    """
+    from tether.project.extract import (
+        ExtractionError,
+        OverGateError,
+        add_movie_to_project,
+        reextract_movie,
+    )
+    from tether.project.generation_reconcile import reconcile_generation
+    from tether.project.lock import LockError
+
+    if request.overwrite or request.count_only:
+        raise RequestRefused("a publish into an open project takes no overwrite and no count_only")
+    project = Path(request.output)
+    try:
+        publish_guard()  # a lock that is gone already refuses before the long work
+        settings = _core_settings(request)
+        appended = held_movie_id(project, request.movie, request.acceptor_movie) is None
+        if appended:
+            summary = add_movie_to_project(
+                project,
+                request.movie,
+                publish_guard=publish_guard,
+                condition=request.condition,
+                frame_time=request.frame_time,
+                refuse_over_gate=request.refuse_over_gate,
+                **settings,
+            )
+        else:
+            generation = reextract_movie(
+                project,
+                request.movie,
+                publish_guard=publish_guard,
+                refuse_over_gate=request.refuse_over_gate,
+                **settings,
+            )
+            summary = generation.extraction
+    except OverGateError as exc:
+        raise OverGateRefused(exc.rms_residual, exc.gate_px, exc.n_control_points) from exc
+    except (ExtractionError, LockError, OSError) as exc:
+        raise CommandFailed(str(exc)) from exc
+    # The extraction is in the project from here on: nothing after this fails the publish.
+    reconciliation = None
+    if not appended:
+        with suppress(OSError, KeyError, ValueError):
+            reconciliation = reconcile_generation(project, summary.movie_id)
+    n_features, error = None, ""
+    if compute_features:
+        n_features, error = _feature_values(project, publish_guard)
+    return PublishResult(
+        summary=summary,
+        appended=appended,
+        reconciliation=reconciliation,
+        n_feature_values=n_features,
+        feature_error=error,
+    )
+
+
+def _feature_values(project: Path, guard: Callable[[], None]) -> tuple[int | None, str]:
+    """Compute the feature values of ``project`` under ``guard``; return the count or why not."""
+    from tether.services.feature_values import compute_feature_values
+
+    try:
+        return compute_feature_values(project, write_guard=guard).n_computed, ""
+    except Exception as exc:  # noqa: BLE001 - the extraction is in the project all the same
+        return None, str(exc)

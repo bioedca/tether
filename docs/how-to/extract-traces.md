@@ -234,8 +234,14 @@ wheel over an image, a hint near it tells you this.
    A dot before a label marks an option that differs from its default. **Reset to defaults**
    sets every option back to its default.
 
-   Fill the **New project** group under **Movie**. It asks for the two values that the new
-   project needs from you:
+   Fill the **Project** group under **Movie**. It first asks where the movie goes:
+
+   - **Add to the open project** puts the movie into the project that is open. Tether chooses
+     it when a project that you can write is open. See
+     [Add a movie in the application](#add-a-movie-in-the-application).
+   - **New project** makes a project of this one movie.
+
+   The group then asks for two values:
 
    - **Condition** is the name of the movie's condition. **Extract…** does not start without
      one. The project then holds a row for that condition, so the **Conditions** window shows
@@ -266,7 +272,8 @@ wheel over an image, a hint near it tells you this.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
    The distance between the two is the residual of that pair. A map file or a `.tmap` has no
    fit, so it has no residual view.
-6. Click **Extract…** and give a name for the new project. One line says what it makes: the
+6. Click **Extract…**. With **Add to the open project** chosen, the extraction starts at once.
+   With **New project** chosen, give a name for the new project. One line says what it makes: the
    movie, the channel layout and the channel map. It is the title of the dialog, and it shows
    under **Extract…** until the run ends. For example, it reads
    `A new project from movie.tif: side-by-side layout, donor left; a native fit`. The dialog
@@ -284,7 +291,7 @@ wheel over an image, a hint near it tells you this.
       look swapped. A check that cannot decide reads `Donor side, inconclusive:` and names the
       next check. The check never changes the data.
     - Each tag that the extraction applied to the molecules, with what it is for.
-8. Click **Open in Curate**. Tether opens the new project in **Curate** with its first molecule
+8. Click **Open in Curate**. Tether opens the project in **Curate** with its first molecule
    selected. The option **Compute the feature values after the extraction** is on by default.
    Tether then computes the feature values that the ranker and **Find similar traces** read.
    **Open in Curate** waits for them.
@@ -437,7 +444,7 @@ After **Extract…**, the donor-side check can end without a decision:
 
 The note on the page then adds the next check, with a link to this section:
 
-`Next check: open the new project in Curate. Look at a few molecules whose two traces both
+`Next check: open the project in Curate. Look at a few molecules whose two traces both
 end at background. See which channel falls first. When the acceptor bleaches first, the
 acceptor trace falls and stays at background, and the donor trace rises before it falls too.
 When the donor bleaches first, both traces fall together.`
@@ -505,15 +512,51 @@ shows its layer list and its layer controls. There the layers can be edited as i
 ## Add another movie to a project
 
 A project can hold several movies of one experiment
-([`.tether` project](../glossary.md#tether-project)). `tether extract` writes a project of one
-movie. To add a second movie, give it to `tether batch --into`. That also corrects and
-idealizes the whole project again ([Many movies at once](#many-movies-at-once)):
+([`.tether` project](../glossary.md#tether-project)). You can add a movie in the application,
+from the command line or with a Python script.
+
+### Add a movie in the application
+
+1. Open the project.
+2. Open the **Prepare** section, and choose the movie and its options as in
+   [Extract in the application](#extract-in-the-application).
+3. In the **Project** group, keep **Add to the open project**.
+4. Type the **Condition** of the movie. Type its **Frame time (s)** if the file does not
+   record one.
+5. Click **Extract…**. You cannot change the project until the extraction ends.
+
+The **Extraction result** panel then gives the number of molecules added and their condition.
+The molecule list and the plots of **Analyze** show the larger project. The list of edits that
+you can undo starts again.
+
+If the project already holds the movie, Tether extracts it again into a new
+[trace generation](../glossary.md#trace-generation). The movie keeps its condition and its
+frame time. A molecule that did not move keeps its labels. The window **Reconcile trace
+generations** then opens and lists the carried, new and lost molecules.
+
+An extraction that fails leaves the project as it was. That includes an extraction during
+which another writer takes the project's lock.
+
+You cannot choose **Add to the open project** in these cases, and its tooltip gives the reason:
+
+- No project is open.
+- The project is read-only, for example because another computer has it open.
+- A background task runs, for example an idealization.
+
+### Add a movie from the command line
+
+`tether extract` writes a project of one movie. To add a second movie, give it to
+`tether batch --into`. That also corrects and idealizes the whole project again
+([Many movies at once](#many-movies-at-once)):
 
 ```bash
 tether batch movie_2.tif --into movie.tether
 ```
 
-To add the movie without correcting and idealizing again, run a short Python script instead.
+### Add a movie with a Python script
+
+To add the movie without correcting and idealizing again, use the application or run a short
+Python script.
 
 The project's correction and idealization stay as they were after an append. They no longer
 cover every movie, so the next `tether batch --into` run over the project does them again.

@@ -2848,8 +2848,65 @@ class TetherShell:
             detail=self._detail,
             # Open in Curate opens the new project in Curate (#1950).
             open_in_curate=self.open_in_curate,
+            # Add to the open project writes under the session lock (#352).
+            publish=self.publish_extraction,
         )
+        self._extraction.gate_destination(self.require)
         return self._extraction.widget
+
+    def _sync_extraction_project(self) -> None:
+        """Tell the extraction page which project is open and why it takes no movie now (#352)."""
+        extraction = getattr(self, "_extraction", None)
+        if extraction is None:
+            return
+        extraction.set_project(
+            self._project_path,
+            writable=self._curation_project is not None,
+            refusal=self._correction_write_unavailable(),
+        )
+
+    def publish_extraction(
+        self,
+        label: str,
+        work: Callable[[Callable[[], None]], Any],
+        done: Callable[[TaskOutcome], str],
+    ) -> bool:
+        """Run one write of the extraction page into the open project; return whether it started.
+
+        ``work(guard)`` runs on the background-task service (#343), so every other project
+        write is frozen until it ends, and ``guard`` asserts the exact nonce of the session
+        lock held now: a lock lost during the run refuses the publish (#352). ``done(outcome)``
+        then shows the outcome on the page and returns its line. After a write that succeeded
+        the project is read again, as [`load_project`][] reads it, so the molecule list and
+        the plots show the grown project; a movie extracted again also opens the
+        reconciliation of its new generation (#923). A refusal is a status message.
+        """
+        from tether.gui.tasks import TaskState
+
+        writable = self._writable_project(label)
+        if writable is None:
+            return False
+        project, nonce = writable
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        def finished(outcome: TaskOutcome) -> None:
+            line = done(outcome)
+            if outcome.state is not TaskState.DONE:
+                # A lost lock is one way to fail: the refresh turns the window read-only then.
+                self._refresh_project_lock()
+                return
+            quantity = self._intensity_quantity
+            if self.load_project(project.path, intensity_quantity=quantity) is None:
+                return
+            if outcome.value.reconciliation is not None:
+                self.show_generation_reconcile()
+            self._status(line)
+
+        return self._start_replacing_write(
+            label, project, lambda: work(guard), finished, go_to=CURATE_SECTION
+        )
 
     def open_in_curate(self, path: str | PathLike[str]) -> Project | None:
         """Open the ``.tether`` at ``path`` and show it in Curate, first molecule selected.
@@ -6975,6 +7032,7 @@ class TetherShell:
         for gate in (self._calibration_changed_gate, self._calculate_again_gate):
             if gate is not None:
                 gate.recheck()
+        self._sync_extraction_project()
 
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.
@@ -7250,6 +7308,7 @@ class TetherShell:
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
+        self._sync_extraction_project()
         self._jobs_panel.refresh()  # a Go to result of this project's section is offered (#2063)
         self._traces_layer = None
         self.refresh_readiness()
@@ -8062,6 +8121,7 @@ class TetherShell:
         self._pending_seeds = {}
         self._analysis_section.set_project(None)
         self._import_page.set_project(None, None)
+        self._sync_extraction_project()
         self._jobs_panel.refresh()  # no section result is offered with no project (#2063)
         self._readiness = None
         self._corrections_unread = False
@@ -8131,6 +8191,8 @@ class TetherShell:
         if not files:
             self._status("New project from a movie: no movie chosen")
             return False
+        # With a project open, the page would add the movie to it (#352).
+        self._extraction.new_choice.setChecked(True)
         return bool(self._import_page.add_movies(files))
 
     def _ask_new_project_movies(self) -> list[str]:  # pragma: no cover - interactive dialog
@@ -9469,13 +9531,36 @@ class TetherShell:
             settle(None, result)
             return True
 
+        def finished(outcome: TaskOutcome) -> None:
+            if outcome.state is not TaskState.DONE:
+                settle(outcome.error)
+            else:
+                settle(None, outcome.value)
+
+        return self._start_replacing_write(label, project, lambda: work(project, guard), finished)
+
+    def _start_replacing_write(
+        self,
+        label: str,
+        project: Project,
+        work: Callable[[], Any],
+        on_finished: Callable[[TaskOutcome], None],
+        *,
+        go_to: str | None = None,
+    ) -> bool:
+        """Start ``work()``, whose publish replaces the open project's file; return if it started.
+
+        The new file has no owner key until this window's claim moves to it, so the path is
+        held from now until then, and no other window of the process can claim it in between.
+        ``on_finished`` gets the outcome once the write controls are on again.
+        """
         claimed = self._claimed_project_key
         token = self._project_owner_token
         publishing = _hold_publishing_path(project.path, token)
 
         def task() -> Any:
             try:
-                return work(project, guard)
+                return work()
             finally:
                 rebound = _rebind_gui_project(claimed, project.path, token)
                 if rebound != claimed:
@@ -9486,13 +9571,12 @@ class TetherShell:
             self._sync_project_write_controls()
             if self._curation_project is None:
                 self._retry_session_release()
-            if outcome.state is not TaskState.DONE:
-                settle(outcome.error)
-            else:
-                settle(None, outcome.value)
+            on_finished(outcome)
 
         self._status(f"{label}…")
-        started = self._tasks.start(task, context=project.path, label=label, on_finished=finished)
+        started = self._tasks.start(
+            task, context=project.path, label=label, on_finished=finished, go_to=go_to
+        )
         if started is None:
             _drop_publishing_path(publishing, token)
         self._sync_project_write_controls()
