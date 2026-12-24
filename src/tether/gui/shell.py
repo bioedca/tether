@@ -1298,6 +1298,10 @@ class TetherShell:
         # A label edit can end a finish in force; an idle Idealize project dialog follows.
         self._readiness_refresh_timer.timeout.connect(self._refresh_idealize_rule)
         self._states_refresh_due = False
+        # Why the shown molecule has no idealized path, or None; and what the status bar says
+        # of it beside another message, None while the project stores no model (#2132).
+        self._no_path_reason: str | None = None
+        self._no_path_note: str | None = None
         # The state counts of each model a fit wrote this session (#1972): the project they
         # belong to, and per model name, oldest first, each fitted molecule key's count.
         self._fitted_state_counts: tuple[Any, dict[str, dict[str, int]]] = (None, {})
@@ -4854,6 +4858,8 @@ class TetherShell:
                 ]
             )
             self._after_states_changed()
+        # A return leg can bring a model, so the shown molecule's path is read again (#2132).
+        self._show_stored_path(self._molecule_list.currentRow())
 
     def _after_states_changed(self) -> None:
         """Count again, move the selection off a row that the filter now hides, show its reason."""
@@ -5355,13 +5361,17 @@ class TetherShell:
             self._current_index = row
             trace = self._traces[row]
             self._trace_dock.set_trace(trace)
+            no_path = self._show_stored_path(row)
             self._show_reject_reason()
             self._show_tags()
             # Navigation (via the ←/→/↑/↓ keys or a click) shows which molecule is
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
             # In a column sort the place is the row's place in the table, and the order is
             # named (#1928).
-            self._status(self._molecule_view.position_text(row, self._row_name(row, trace)))
+            place = self._molecule_view.position_text(row, self._row_name(row, trace))
+            # A molecule no stored fit holds shows no idealized path: say why (#2132).
+            shown = self._trace_dock.idealization_shown
+            self._status(f"{place}; {no_path}" if no_path and shown else place)
             # Refresh the overlap view last, so a seam failure surfaces (overwriting
             # the navigation status) rather than being clobbered by it; a successful
             # refresh sets no status, leaving the molecule message in place.
@@ -7291,7 +7301,7 @@ class TetherShell:
         # swallows a directory-listing failure, so this can never fail the open.
         self._set_conflict_copy_warning(conflict_copy_warning(proj_path))
         self._set_personal_copy(None)
-        self._status(f"Opened {name}{mode_suffix} — {detail}")
+        self._status(self._with_no_path_note(f"Opened {name}{mode_suffix} — {detail}"))
         if not analysis_only:
             self._report_damaged_frame_times(damaged_frame_times)
         return project
@@ -11641,7 +11651,61 @@ class TetherShell:
     def _set_idealized_shown(self, shown: bool) -> None:
         """Show or hide the idealized path and its state markers: a view, it writes nothing."""
         self._trace_dock.set_idealization_shown(shown)
+        dock = self._trace_dock
+        missing = dock.trace is not None and dock.idealized_path is None
+        if shown and missing and self._no_path_reason is not None:
+            self._status(f"Idealized path on, but not drawn: {self._no_path_reason}")
+            return
         self._status("Idealized path shown" if shown else "Idealized path hidden")
+
+    def _show_stored_path(self, row: int) -> str | None:
+        """Draw the stored idealized path of list row ``row``, the shown molecule (#2132).
+
+        The path is read from the project file each time, so it is the same after another
+        selection, a new fit and a reopen. Returns what the status bar says when the project
+        stores a model but no path is drawn, else ``None``. The reason is also kept for the
+        **Show idealized path** command, and for the messages of an open and of a fit.
+        """
+        self._no_path_reason, any_model = self._draw_stored_path(row)
+        reason = self._no_path_reason
+        self._no_path_note = f"no idealized path: {reason}" if reason and any_model else None
+        return self._no_path_note
+
+    def _with_no_path_note(self, text: str) -> str:
+        """``text``, and why the selected molecule shows no idealized path if it does not."""
+        dock = self._trace_dock
+        if self._no_path_note is None or dock.trace is None or not dock.idealization_shown:
+            return text
+        return f"{text}; the selected molecule has {self._no_path_note}"
+
+    def _draw_stored_path(self, row: int) -> tuple[str | None, bool]:
+        """Draw the stored path of list row ``row``; why none is drawn, and if a model exists."""
+        from tether.services.idealize import stored_path
+
+        key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
+        if self._project_path is None or key is None or self._trace_dock.trace is None:
+            return None, False
+        try:
+            stored = stored_path(self._project_path, self._store_row(row), key)
+        except Exception as exc:  # noqa: BLE001 - the trace still shows, without its path
+            self._trace_dock.clear_idealization()
+            return f"the stored path cannot be read: {exc}", True
+        if stored.path is not None:
+            # A path is stored as wide as the longest trace, on the frames of the movie.
+            trace = self._trace_dock.trace
+            own = stored.path[trace.frame_offset : trace.frame_offset + trace.n_frames]
+            try:
+                self._trace_dock.set_idealization(own, stored.model_name)
+                return None, True
+            except ValueError:  # not one level for each frame of the trace
+                reason: str | None = (
+                    f"the path that model {stored.model_name} stores does not match the "
+                    "frames of the trace"
+                )
+        else:
+            reason = stored.reason
+        self._trace_dock.clear_idealization()
+        return reason, stored.any_model
 
     def _follow_calibration_band_preference(self) -> None:
         """Show the calibration band as the preferences file says; store each click (#1958).
@@ -11934,14 +11998,11 @@ class TetherShell:
             dialog.show_finished(fit, result, skipped)
         if stored is not None:
             self._show_state_counts(stored)
-        row = self._molecule_list.currentRow()
-        key = self._traces[row].molecule_key if 0 <= row < len(self._traces) else None
-        if stored is None or stored.idealized is None or key not in stored.molecule_keys:
-            return
-        try:
-            self._trace_dock.set_idealization(stored.idealized[stored.molecule_keys.index(key)])
-        except Exception as exc:  # noqa: BLE001 - a mismatched result must not crash
-            self._status(f"Idealize project: the step line of {key} cannot be drawn: {exc}")
+        # The shown molecule's path, read from the project as a selection reads it (#2132).
+        self._show_stored_path(self._molecule_list.currentRow())
+        said = self._with_no_path_note(self.status_message)
+        if said != self.status_message:
+            self._status(said)
 
     def _show_state_counts(self, stored: Any) -> None:
         """Fill the list's **States** column from the model a fit wrote (#1972).
