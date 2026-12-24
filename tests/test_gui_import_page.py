@@ -19,6 +19,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import threading
 
 import pytest
 
@@ -294,6 +295,12 @@ def page(qtbot):
 def _add(page, qtbot, *paths) -> None:
     assert page.add_movies(paths)
     qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+
+
+def _show(page, qtbot, index: int) -> None:
+    """Move the frame slider to ``index`` and wait until its read ends."""
+    page.set_frame(index)
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
 
 
 @needs_qt
@@ -986,7 +993,7 @@ def test_the_frame_view_fits_sets_its_contrast_and_shows_any_frame(page, qtbot, 
     assert page.levels == (0.0, 50.0) and white.value() == 50.0
     assert "must be above black" in page.message
     assert tuple(page._image.levels) == (0.0, 50.0)
-    page.set_frame(3)
+    _show(page, qtbot, 3)
     assert page.frame_slider.value() == 3
     assert np.array_equal(page.view.frame, data[3])
     assert page.levels == (0.0, 50.0)  # a new frame keeps the contrast the user set
@@ -1037,14 +1044,14 @@ def test_a_frame_that_cannot_be_read_leaves_the_frame_on_show(
     movie = _write_movie(tmp_path / "a.tif")
     data = tifffile.imread(movie)
     _add(page, qtbot, movie)
-    page.set_frame(2)
+    _show(page, qtbot, 2)
     assert np.array_equal(page.view.frame, data[2])
 
     def refuse(_path, _index):
         raise OSError("the disk went away")
 
     monkeypatch.setattr(ip, "_read_frame", refuse)
-    page.set_frame(4)
+    _show(page, qtbot, 4)
     assert "Frame 5 not shown: the disk went away" in page.message
     assert page.frame_slider.value() == 2
     page.set_layout(mi.LayoutChoice(kind="top-bottom", donor="top"))  # a redraw
@@ -1062,12 +1069,221 @@ def test_auto_contrast_gives_the_fields_the_decimals_of_the_frame_on_show(
     data[3] = rng.uniform(0.0, 0.01, size=(_H, _W))
     tifffile.imwrite(movie, data, photometric="minisblack")
     _add(page, qtbot, movie)
-    page.set_frame(3)
+    _show(page, qtbot, 3)
     page.auto_contrast()
     black, white = page._level_fields
     low, high = page.levels
     assert 0.0 < low < high < 0.01
     assert (black.value(), white.value()) == pytest.approx((low, high), abs=(high - low) * 1e-3)
+
+
+# --- the frame slider reads on a worker of its own (#2041) --------------------------------
+
+
+class _SlowReader:
+    """``_read_frame`` that waits for ``gate`` before each read, as a slow disk does."""
+
+    def __init__(self, read) -> None:
+        self._read = read
+        self.gate = threading.Event()
+        self.started: list[int] = []
+        self.threads: set[int] = set()
+
+    def __call__(self, path, index):
+        self.started.append(index)
+        self.threads.add(threading.get_ident())
+        # The bound only ends a test that fails; each test opens the gate itself.
+        if not self.gate.wait(20):
+            raise OSError("the gate stayed closed")
+        return self._read(path, index)
+
+
+@pytest.fixture
+def slow(monkeypatch):
+    from tether.gui import import_page as ip
+
+    reader = _SlowReader(ip._read_frame)
+    monkeypatch.setattr(ip, "_read_frame", reader)
+    yield reader
+    reader.gate.set()  # leave no worker waiting
+
+
+@needs_qt
+def test_the_window_stays_live_while_the_slider_reads_its_frame(
+    page, qtbot, tmp_path, slow
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    movie = _write_movie(tmp_path / "a.tif")
+    data = tifffile.imread(movie)
+    _add(page, qtbot, movie)
+    ticks: list[int] = []
+    timer = QtCore.QTimer()
+    timer.timeout.connect(lambda: ticks.append(1))
+    timer.start(0)
+    page.set_frame(3)
+    qtbot.waitUntil(lambda: slow.started == [3] and len(ticks) >= 5, timeout=10_000)
+    timer.stop()
+    assert page.reading_frame  # the event loop ran while the read did not return
+    assert slow.threads.isdisjoint({threading.get_ident()})
+    assert np.array_equal(page.view.frame, data[0])  # the frame on show stays meanwhile
+    slow.gate.set()
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert np.array_equal(page.view.frame, data[3])
+    assert page._frame_label.text() == f"Frame 4 of {_FRAMES}"
+
+
+@needs_qt
+def test_only_the_frame_the_slider_ends_on_is_shown(
+    page, qtbot, tmp_path, slow, monkeypatch
+) -> None:
+    movie = _write_movie(tmp_path / "a.tif")
+    data = tifffile.imread(movie)
+    _add(page, qtbot, movie)
+    shown: list[int] = []
+    show = page._show_frame
+    monkeypatch.setattr(page, "_show_frame", lambda f, i: (shown.append(i), show(f, i)))
+    for index in (1, 4, 2):
+        page.set_frame(index)
+    slow.gate.set()
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert shown == [2]
+    assert np.array_equal(page.view.frame, data[2])
+    assert slow.started == [1, 2]  # a move passed over while a read runs is never read
+
+    slow.gate.clear()
+    page.set_frame(4)
+    page.set_frame(2)  # back to the frame on show: nothing to wait for
+    assert not page.reading_frame
+    page.set_frame(5)
+    page.set_frame(0)  # the first frame is in memory: at once, with the read still running
+    assert not page.reading_frame
+    assert np.array_equal(page.view.frame, data[0])
+    slow.gate.set()
+    qtbot.waitUntil(lambda: not page._frame_tasks.busy, timeout=10_000)
+    assert shown == [2, 0]
+    assert np.array_equal(page.view.frame, data[0]) and page.frame_slider.value() == 0
+
+
+@needs_qt
+def test_a_read_of_a_movie_no_longer_shown_is_dropped(page, qtbot, tmp_path, slow) -> None:
+    a, b = _write_movie(tmp_path / "a.tif"), _write_movie(tmp_path / "b.tif", seed=2)
+    _add(page, qtbot, a, b)
+    page.movie_list.setCurrentRow(0)
+    page.set_frame(3)
+    page.movie_list.setCurrentRow(1)
+    assert not page.reading_frame
+    slow.gate.set()
+    qtbot.waitUntil(lambda: not page._frame_tasks.busy, timeout=10_000)
+    assert np.array_equal(page.view.frame, tifffile.imread(b)[0])
+    assert page.frame_slider.value() == 0
+
+
+@needs_qt
+def test_a_read_of_a_file_since_added_again_is_dropped(page, qtbot, tmp_path, monkeypatch) -> None:
+    from tether.gui import import_page as ip
+
+    movie = _write_movie(tmp_path / "a.tif")
+    _add(page, qtbot, movie)
+    gate, reads = threading.Event(), []
+
+    def read(_path, index):
+        reads.append(index)
+        if len(reads) == 1:  # the read of the old file ends last
+            gate.wait(20)
+        return np.full((_H, _W), len(reads), dtype="uint16")
+
+    monkeypatch.setattr(ip, "_read_frame", read)
+    page.set_frame(3)
+    qtbot.waitUntil(lambda: reads == [3], timeout=10_000)
+    _add(page, qtbot, movie)
+    page.set_frame(3)  # the same path and frame, of the file added again
+    gate.set()
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert reads == [3, 3]
+    assert np.all(page.view.frame == 2)
+
+
+@needs_qt
+def test_a_failed_read_that_is_no_longer_wanted_says_nothing(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.gui import import_page as ip
+
+    movie = _write_movie(tmp_path / "a.tif")
+    data = tifffile.imread(movie)
+    _add(page, qtbot, movie)
+    read, gate = ip._read_frame, threading.Event()
+
+    def refuse_five(path, index):
+        gate.wait(20)
+        if index == 5:
+            raise OSError("the disk went away")
+        return read(path, index)
+
+    monkeypatch.setattr(ip, "_read_frame", refuse_five)
+    before = page.message
+    page.set_frame(5)
+    page.set_frame(1)
+    gate.set()
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert page.message == before
+    assert page.frame_slider.value() == 1
+    assert np.array_equal(page.view.frame, data[1])
+
+
+@needs_qt
+def test_a_slider_read_does_not_hold_add_movies_back(page, qtbot, tmp_path, slow) -> None:
+    a, b = _write_movie(tmp_path / "a.tif"), _write_movie(tmp_path / "b.tif", seed=2)
+    _add(page, qtbot, a)
+    page.set_frame(3)
+    qtbot.waitUntil(lambda: slow.started == [3], timeout=10_000)
+    _add(page, qtbot, b)  # starts and ends while the frame read runs
+    assert not slow.gate.is_set() and page._frame_tasks.busy
+    assert [e.name for e in page.entries] == ["a.tif", "b.tif"]
+    assert np.array_equal(page.view.frame, tifffile.imread(b)[0])
+
+
+@needs_qt
+def test_a_slider_move_does_not_drop_a_running_link_again(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    project, moved = _project_with_moved_movie(tmp_path)
+    movie = _write_movie(tmp_path / "a.tif")
+    _add(page, qtbot, movie)
+    gate, relink = threading.Event(), mi.relink_source
+
+    def slow_relink(*args, **kwargs):
+        gate.wait(20)
+        return relink(*args, **kwargs)
+
+    monkeypatch.setattr(mi, "relink_source", slow_relink)
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        (source,) = [s for s in page.sources if s.role == "movie"]
+        assert page.relink(source.source_id, moved)
+        _show(page, qtbot, 3)  # read and shown while the link again runs
+        assert page.writing
+        assert np.array_equal(page.view.frame, tifffile.imread(movie)[3])
+        gate.set()
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+    finally:
+        gate.set()
+        project.release_lock()
+    assert "Linked" in page.message
+    assert [s.missing for s in page.sources if s.role == "movie"] == [None]
+
+
+@needs_qt
+def test_closing_the_page_drops_a_running_frame_read(page, qtbot, tmp_path, slow) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"))
+    page.set_frame(3)
+    page.close()
+    assert not page.reading_frame and not page._frame_tasks.busy
+    assert QtWidgets.QApplication.overrideCursor() is None
 
 
 # --- the two halves of the frame on show (#1952) ----------------------------------------
@@ -1093,7 +1309,7 @@ def test_the_layout_shows_the_mean_of_each_half_as_set_and_no_verdict(page, qtbo
     assert page.halves_label.text().endswith(HALVES_NOTE)
     assert "300" in page.halves_label.text() and "100" in page.halves_label.text()
     assert page._layout_form.isRowVisible(page.halves_label)
-    page.set_frame(3)  # another frame on show
+    _show(page, qtbot, 3)  # another frame on show
     assert page.halves == (360.0, 100.0)
     assert page.swap_roles()  # the halves as set, not by position
     assert page.halves == (100.0, 360.0)
