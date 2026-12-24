@@ -1297,9 +1297,9 @@ def test_the_label_names_the_frame_being_read_and_then_the_frame_on_show(
     label = page._frame_label
     assert label.text() == f"Frame 1 of {_FRAMES}"
     page.set_frame(3)
-    assert label.text() == f"Reading frame 4 of {_FRAMES}…"
+    assert label.text() == "Reading frame 4…"
     page.set_frame(4)  # waits for the read of frame 4 to end: the label names the frame wanted
-    assert label.text() == f"Reading frame 5 of {_FRAMES}…"
+    assert label.text() == "Reading frame 5…"
     slow.gate.set()
     qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
     assert label.text() == f"Frame 5 of {_FRAMES}"
@@ -1319,7 +1319,7 @@ def test_the_label_names_the_frame_on_show_after_a_read_that_failed(
 
     monkeypatch.setattr(ip, "_read_frame", refuse)
     page.set_frame(4)
-    assert page._frame_label.text() == f"Reading frame 5 of {_FRAMES}…"
+    assert page._frame_label.text() == "Reading frame 5…"
     qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
     assert "Frame 5 not shown" in page.message
     assert page._frame_label.text() == f"Frame 3 of {_FRAMES}"
@@ -1336,12 +1336,66 @@ def test_the_label_drops_a_read_that_is_no_longer_wanted(page, qtbot, tmp_path, 
     page.set_frame(0)  # back to the frame on show, with the read still running
     assert label.text() == f"Frame 1 of {_FRAMES}"
     page.set_frame(3)
-    assert label.text() == f"Reading frame 4 of {_FRAMES}…"
+    assert label.text() == "Reading frame 4…"
     page.movie_list.setCurrentRow(1)
     assert label.text() == f"Frame 1 of {_FRAMES + 2}"
     slow.gate.set()
     qtbot.waitUntil(lambda: not page._frame_tasks.busy, timeout=10_000)
     assert label.text() == f"Frame 1 of {_FRAMES + 2}"  # the end of the old read says nothing
+
+
+@needs_qt
+def test_the_end_of_a_read_does_not_move_a_drag_of_the_slider(page, qtbot, tmp_path, slow) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    frames = 120
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif", frames=frames))
+    page.widget.resize(480, 700)
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    slider = page.frame_slider
+
+    def mouse(kind: str, x: int, button: str, buttons: str) -> None:
+        at, of = QtCore.QPointF(x, slider.height() / 2), QtCore.Qt.MouseButton
+        event = QtGui.QMouseEvent(
+            getattr(QtCore.QEvent.Type, kind),
+            at,
+            QtCore.QPointF(slider.mapToGlobal(at)),
+            getattr(of, button),
+            getattr(of, buttons),
+            QtCore.Qt.KeyboardModifier.NoModifier,
+        )
+        QtWidgets.QApplication.sendEvent(slider, event)
+
+    QtWidgets.QApplication.processEvents()
+    width = slider.width()
+    page.set_frame(30)
+    QtWidgets.QApplication.processEvents()  # lay the row out with the new text
+    assert slider.width() == width
+    option = QtWidgets.QStyleOptionSlider()
+    slider.initStyleOption(option)
+    style = QtWidgets.QStyle
+    handle = slider.style().subControlRect(
+        style.ComplexControl.CC_Slider, option, style.SubControl.SC_SliderHandle, slider
+    )
+    x = handle.center().x()
+    mouse("MouseButtonPress", x, "LeftButton", "LeftButton")
+    mouse("MouseMove", x + 20, "NoButton", "LeftButton")
+    held = slider.sliderPosition()
+    assert slider.isSliderDown() and held > 30
+
+    slow.gate.set()  # the read ends, and the label changes, during the drag
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    QtWidgets.QApplication.processEvents()
+    assert page._frame_label.text() == f"Frame 31 of {frames}"
+    assert slider.width() == width
+    mouse("MouseMove", x + 20, "NoButton", "LeftButton")
+    assert slider.sliderPosition() == held  # the same mouse position: the same frame
+    assert slow.started == [30]  # a drag reads nothing until the handle is released
+    mouse("MouseButtonRelease", x + 20, "LeftButton", "NoButton")
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert slow.started == [30, held]
+    assert page._frame_label.text() == f"Frame {held + 1} of {frames}"
 
 
 # --- the two halves of the frame on show (#1952) ----------------------------------------
