@@ -371,6 +371,8 @@ class AnalysisSetVersion:
             not the frozen ones, so an analysis now would not be one of this version.
         ProjectMismatch
             ``project`` is a linked project that moved: link it again first.
+        ValueError
+            ``project`` is missing or offline, so nobody can say whether it is in the version.
         """
         return self._keys_in(project, self.molecules)
 
@@ -415,8 +417,9 @@ class AnalysisSetVersion:
         links = read_project_links(self.owner_path)
         paths = {r: self.owner_path if r == OWNER else links[r].path for r in self.projects}
         here = [ref for ref, path in paths.items() if _same_file(path, project.path)]
-        # A project can be at the stored path of one that moved: read it as itself.
-        here = [r for r in here if r == OWNER or _is_linked(project.path, links[r])] or here
+        why = None if here == [OWNER] else _unavailable(project.path)
+        if why is None:  # a project can be at the stored path of one that moved
+            here = [r for r in here if r == OWNER or _is_linked(project.path, links[r])] or here
         if here:
             changes = [c for ref in here for c in self._changes_in(ref, links)]
             if changes:
@@ -435,8 +438,11 @@ class AnalysisSetVersion:
                     "and an analysis selects by key"
                 )
             return tuple(keys)
-        for ref in self.projects:
-            if ref != OWNER and _is_linked(project.path, links[ref]):
+        others = [ref for ref in self.projects if ref != OWNER]
+        if others and why is not None:
+            raise ValueError(f"the project {project.path.name} {why}")
+        for ref in others:
+            if _is_linked(project.path, links[ref]):
                 raise ProjectMismatch(
                     f"{project.path.name} is a member of {label} at another path; "
                     "link the project again"
@@ -877,18 +883,17 @@ def _read_part(part: _Part, path: Path, ref: str, definition: AnalysisSetDefinit
     accepted_only = definition.molecule_filter is MoleculeFilter.ACCEPTED
     finishes = finishes_in_force(path)
     finished = {m for m, f in finishes.items() if f.undecided is Undecided.LEAVE_OUT}
-    left_out: dict[str, str] = {}  # the key of each undecided molecule the filter leaves out
+    left_out: dict[str, str] = {}  # the key of each molecule the filter leaves out
     group_of = {pair: name for name, pairs in definition.groups.items() for pair in pairs}
     n_rejected = 0
     apparent = []
     for row, key, label in zip(table, keys, labels, strict=True):
         if key not in wanted:
             continue
-        if label < 0:
-            n_rejected += 1
-            continue
-        if label == 0 and (accepted_only or _text(row["movie_id"]) in finished):
+        undecided_out = label == 0 and (accepted_only or _text(row["movie_id"]) in finished)
+        if label < 0 or undecided_out:
             left_out[_text(row["molecule_id"])] = key
+            n_rejected += label < 0
             continue
         first, last = (int(v) for v in row["analysis_window"])
         if last <= first:  # no window set: the frames of the trace, as the analyses read it
@@ -911,9 +916,9 @@ def _read_part(part: _Part, path: Path, ref: str, definition: AnalysisSetDefinit
     shared = [i for i, key in left_out.items() if key in taken]
     if shared:
         part.problems.append(
-            f"the filter leaves out {len(shared)} undecided molecule(s) of {part.name} that have "
-            f"the same key as a molecule it takes ({_named(shared)}): accept or reject each, "
-            "because an analysis selects by key"
+            f"the filter leaves out {len(shared)} molecule(s) of {part.name} that have the same "
+            f"key as a molecule it takes ({_named(shared)}), and an analysis selects by key: for "
+            "each one, accept it, or take its key out of the set"
         )
     metadata = read_movie_metadata(path)
     replicates = definition.biological_replicates.get(ref, {})
@@ -940,7 +945,7 @@ def _read_part(part: _Part, path: Path, ref: str, definition: AnalysisSetDefinit
         "review_snapshot": None if snapshot is None else snapshot.snapshot,
         "review_snapshot_sha256": None if snapshot is None else snapshot.snapshot_sha256,
         "n_rejected": n_rejected,
-        "n_undecided": len(left_out),
+        "n_undecided": len(left_out) - n_rejected,
     }
     if definition.mode is not AnalysisMode.CORRECTED:
         return
@@ -1056,8 +1061,8 @@ def freeze_analysis_set(
     AnalysisSetRefused
         A corrected set with a project that is not ANALYSIS_READY or a molecule with only
         apparent E, a kinetic set with more than one frame time, a project that cannot be
-        read, a member that is not in its project, a molecule that the filter takes and an
-        undecided one with the same key that it leaves out, or no molecule at all.
+        read, a member that is not in its project, a molecule that the filter takes and one with
+        the same key that it leaves out, or no molecule at all.
     KeyError
         The project has no set ``set_id``.
     tether.project.lock.LockedError

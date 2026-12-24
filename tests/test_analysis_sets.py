@@ -262,7 +262,7 @@ def test_the_filters_read_each_molecule_and_not_its_key(owner) -> None:
     # A selection names keys, so it cannot take one of the two molecules without the other.
     (problem,) = sets.check_analysis_set(project.path, accepted).problems
     assert ids[3] in problem
-    assert "accept or reject" in problem
+    assert "accept it, or take its key out of the set" in problem
     assert sets.check_analysis_set(project.path, _definition(members)).problems == ()
     cf.finish_curation(project, "mov-b", cf.Undecided.LEAVE_OUT, ME)
     (problem,) = sets.check_analysis_set(project.path, _definition(members)).problems
@@ -273,10 +273,16 @@ def test_the_filters_read_each_molecule_and_not_its_key(owner) -> None:
     (problem,) = sets.check_analysis_set(project.path, _definition(members)).problems
     assert ids[3] in problem
 
+    # An analysis can also be told to take the rejected molecules.
     _edit(project.path, "molecules", curation_label=[1, 1, 1, -1])
-    version = _frozen(project, accepted)
-    assert [m.molecule_id for m in version.molecules] == ids[:3]
-    assert histogram(project, molecule_keys=version).n_molecules == 3
+    (problem,) = sets.check_analysis_set(project.path, accepted).problems
+    assert ids[3] in problem
+
+    version = _frozen(project, _definition(keys[1:3]))
+    assert [m.molecule_id for m in version.molecules] == ids[1:3]
+    for rejected in (False, True):
+        taken = histogram(project, molecule_keys=version, include_rejected=rejected)
+        assert taken.n_molecules == 2
 
 
 def test_a_corrected_set_needs_analysis_ready_and_names_the_members(tmp_path) -> None:
@@ -561,9 +567,11 @@ def test_a_linked_project_that_is_missing_or_offline_is_not_linked_again(
 ) -> None:
     from tether.project import condition_model
 
-    project, _ = owner
-    other, _ = _store(tmp_path / "day2", "two")
-    sets.link_project(project, other.path)
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    elsewhere, _ = _store(tmp_path / "day3", "three")
+    ref = sets.link_project(project, other.path)
+    version = _frozen(project, _definition(keys, members={ref: tuple(theirs)}))
 
     def offline(path: Path) -> None:
         raise condition_model.SourceProjectUnavailableError(path, "offline")
@@ -573,7 +581,14 @@ def test_a_linked_project_that_is_missing_or_offline_is_not_linked_again(
         patch.setattr(sets, "_identity_rows", lambda *_: pytest.fail("the file was opened"))
         with pytest.raises(ValueError, match="is offline"):
             sets.link_project(project, other.path)
+        with pytest.raises(sets.AnalysisSetOutdated, match="two.tether is offline"):
+            version.molecule_keys_in(other)
+        # Nobody can say whether it is the linked project at another path.
+        with pytest.raises(ValueError, match="three.tether is offline"):
+            version.molecule_keys_in(elsewhere)
     other.path.unlink()
+    with pytest.raises(sets.AnalysisSetOutdated, match="is not at its stored path"):
+        version.molecule_keys_in(other)
     with pytest.raises(ValueError, match="is not at its stored path"):
         sets.link_project(project, other.path)
 

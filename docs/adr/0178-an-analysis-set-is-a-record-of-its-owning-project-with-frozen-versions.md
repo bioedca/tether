@@ -91,9 +91,10 @@ many members the filter left out.
 
 The filter reads the label and the movie of each molecule, not of each key. A `molecule_key` is not
 unique (PRD §7.10), and a selection names keys (ADR-0109). So an analysis takes each molecule of a
-key that is not rejected. A version must be exactly what an analysis takes, and two rules follow. A
-freeze is refused when the filter takes one molecule of a key and leaves out an undecided one. A
-series is refused as a selection when a molecule of another series has one of its keys.
+key, the rejected ones too when the caller asks for them. A version must be exactly what an analysis
+takes, and two rules follow. A freeze is refused when the filter takes one molecule of a key and
+leaves out another one. A series is refused as a selection when a molecule of another series has one
+of its keys.
 
 A version holds the trace id, the key, the condition, the group and the analyzed frames of each
 molecule. It holds the trace generation, the frame time and the replicates of each movie, and the
@@ -106,8 +107,8 @@ A set has one mode. A freeze is refused, with the names, for:
 - a kinetic set whose movies have more than one frame time. An unknown frame time differs from a
   known one, as in the plot builder (ADR-0124). A set is kinetic unless the user says that no time
   or rate is read from it;
-- a filter that takes one molecule of a key and leaves out an undecided one. The user accepts or
-  rejects each of them;
+- a filter that takes one molecule of a key and leaves out another one. The user accepts that one, or
+  takes the key out of the set;
 - a project that is missing, offline or not the linked one, a member that its project does not
   hold, or a set with no molecule.
 

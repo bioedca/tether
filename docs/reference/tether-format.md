@@ -1828,7 +1828,7 @@ The keys of a `document`:
    is one replicate. Traces that were imported with no movie have `null`.
 2. The filter reads the label of each molecule. A `molecule_key` is not unique, and an analysis
    selects by key. So a freeze is refused when the filter takes one molecule of a key and leaves out
-   an undecided one.
+   another one.
 
 Each dataset of `/settings/analysis_set_projects` holds the ids of the movies of the linked
 project. A project with no movie has the ids of its molecules there. Its attributes are:
