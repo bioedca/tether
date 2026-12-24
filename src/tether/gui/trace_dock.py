@@ -1184,6 +1184,10 @@ class TraceDock:
         self._theme = theme.current()
         self.apply_theme(self._theme)
         theme.subscribe(self.apply_theme)
+        # The G key and the plot's own Grid menu both set these boxes (#2139).
+        for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
+            plot.ctrl.xGridCheck.toggled.connect(self._on_grid_toggled)
+            plot.ctrl.yGridCheck.toggled.connect(self._on_grid_toggled)
 
     def apply_theme(self, active: theme.Theme) -> None:
         """Colour the plots, the curves and the bars from ``active`` (a theme change)."""
@@ -1977,9 +1981,6 @@ class TraceDock:
         """Show or hide the grid of the intensity, FRET and cross-correlation plots (#364)."""
         self._grid = bool(visible)
         self._apply_grid()
-        # The pen that draws the grid draws the tick marks while it is hidden, so the
-        # theme colours it for the one now shown (#2139).
-        theme.style_graphics(self._graphics, self._theme)
 
     def toggle_grid(self) -> bool:
         """Flip the grid (the **G** key, #364) and return whether it now shows."""
@@ -2209,6 +2210,10 @@ class TraceDock:
             below = plot.getViewBox().zValue() - 1
             for name in ("left", "bottom", "top", "right"):
                 plot.getAxis(name).setZValue(below)
+
+    def _on_grid_toggled(self, _shown: bool) -> None:
+        """Colour the grid that now shows, or the tick marks its pen draws while it is hidden."""
+        theme.style_graphics(self._graphics, self._theme)
 
     def _apply_intensity_labels(self) -> None:
         label, units = _INTENSITY_LABELS[self._intensity_mode]

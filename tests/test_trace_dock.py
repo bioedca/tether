@@ -2087,3 +2087,25 @@ def test_a_grid_shown_again_takes_the_theme_chosen_while_it_was_hidden(qtbot) ->
             dock.apply_theme(active)
             _press_grid_key(qtbot, dock)
             assert _grid_pens(dock) == {(255, active.color("plot-grid"))}
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_plot_menu_brings_the_grid_back_as_the_theme_draws_it(qtbot) -> None:
+    # Greptile on PR 2233: the Grid boxes of a plot's own menu show the grid without the G key.
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        ctrl, left = dock.fret_plot.ctrl, dock.fret_plot.getAxis("left")
+        _press_grid_key(qtbot, dock)
+        for active in map(theme.theme, theme.THEME_NAMES):
+            ctrl.yGridCheck.setChecked(False)
+            dock.apply_theme(active)
+            ctrl.yGridCheck.setChecked(True)
+            assert left.grid == 255
+            assert QtGui.QPen(left.tickPen()).color().name() == active.color("plot-grid")
+            assert dock.fret_plot.getAxis("bottom").grid is False  # its box is not checked
