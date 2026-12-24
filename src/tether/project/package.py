@@ -11,10 +11,11 @@ or the calibration that used a map file. Tether adds no absolute path and no use
 it; a recipe is copied as the registry records it (ADR-0166).
 
 * **Plan, then write.** [`plan_package`][] reads the projects and lists the files of the
-  package with what is missing: a source that is not at its path, a source whose checksum
-  the project never recorded, a map file that the caller did not give. It copies nothing,
-  so a check (#952) can read the plan first. [`write_package`][] writes a complete plan
-  only. Each copy must have the checksum that its project records, or nothing is kept.
+  package with what is missing: a file that is not at its path or cannot be read, a source
+  whose checksum the project never recorded, a map file that the caller did not give. It
+  copies nothing, so a check (#952) can read the plan first. [`write_package`][] writes a
+  complete plan only. Each copy must have the checksum that its project records, or nothing
+  is kept.
 * **Fixed order.** Each file is at ``<folder>/<first 12 hex of its SHA-256>/<its name>``,
   the entries are in path order and the keys are sorted. Two packages of the same data
   have equal manifests apart from ``created_utc``.
@@ -89,6 +90,8 @@ _RELS = ("source", "part_of", "calibration")
 #: The kinds of a source registry file (#912); a ``.vsi`` one of each has frame files.
 _SOURCE_KINDS = ("movie", "bead_video", "map_image")
 _CHUNK = 1 << 20
+#: What the read of a file that is not a whole Tether project can raise.
+_PROJECT_ERRORS = (OSError, KeyError, RuntimeError, TypeError, ValueError)
 
 _README_FOLDERS = {
     "projects": "The Tether project files (.tether). Each is an HDF5 file: h5py or any HDF5 "
@@ -149,12 +152,15 @@ class MissingSource:
 class PackagePlan:
     """The files of a package and the reasons it cannot be written yet ([`plan_package`][]).
 
-    ``missing_sources`` holds one [`MissingSource`][] for each source in ``missing``.
+    ``missing`` names each file that is not there or cannot be read, with the reason, and
+    ``missing_sources`` holds one [`MissingSource`][] for each source in it.
     ``duplicates`` holds each other file whose entry in the package is a file of ``files``:
     two sources with one recorded checksum and one name enter the package once, and the
     check of [`tether.project.package_check`][] reads each of them all the same (#958).
     ``unverified_sources`` holds the file of each source in ``unverified``, with the frame
-    files of a ``.vsi`` source.
+    files of a ``.vsi`` source, and the file of each source that cannot be read.
+    ``placeholders`` names each project and map file that was not read because a cloud
+    provider keeps its data (``download=False`` only, #1899).
     """
 
     files: tuple[PlannedFile, ...]
@@ -163,11 +169,12 @@ class PackagePlan:
     missing_sources: tuple[MissingSource, ...] = ()
     duplicates: tuple[PlannedFile, ...] = ()
     unverified_sources: tuple[Path, ...] = ()
+    placeholders: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
-        """Whether every source was found and has a known checksum."""
-        return not self.missing and not self.unverified
+        """Whether every file was found and read and every source has a known checksum."""
+        return not (self.missing or self.unverified or self.placeholders)
 
 
 @dataclass(frozen=True)
@@ -243,6 +250,16 @@ def _place(kind: str, checksum: str, name: str) -> str:
     return f"{_FOLDERS[kind]}/{checksum[:12]}/{name}"
 
 
+def placeholder_text(label: str, path: Path) -> str:
+    """Name a cloud placeholder that was not read: its size and the reason (#1899)."""
+    from tether.services.movie_locations import download_size  # noqa: PLC0415
+
+    return (
+        f"{label}: {path} was not read, because a cloud provider keeps its data and the read "
+        f"downloads {download_size(path)} bytes"
+    )
+
+
 def _records(project_path: Path) -> list[tuple[SourceRecord, str]]:
     """Return each source record of a project with its identity checksum.
 
@@ -271,7 +288,8 @@ def plan_package(
     projects: Iterable[str | os.PathLike[str]],
     *,
     map_files: Iterable[str | os.PathLike[str]] = (),
-    located: Mapping[str, str | os.PathLike[str]] | None = None,
+    located: Mapping[tuple[str | os.PathLike[str], str], str | os.PathLike[str]] | None = None,
+    download: bool = True,
     cancel: CancelToken | None = None,
 ) -> PackagePlan:
     """Plan the package of ``projects``: each project, its sources and its map files.
@@ -282,20 +300,29 @@ def plan_package(
     A map file is given in ``map_files``, because a project records only its name and its
     checksum (ADR-0146). Each one must be the map file of a calibration of a project.
 
-    ``located`` maps a source id to the file to use in the place of the path that its
-    project records: a source found again on this computer (#952). The project is not
-    changed, and nothing here shows that the file is the source; the check of
+    ``located`` maps a project and a source id, the ``project`` and the ``source_id`` of a
+    [`MissingSource`][], to the file to use in the place of the path that the project
+    records: a source found again on this computer (#952). It is used for that project only,
+    because two projects can record the same source id (#1899). The project is not changed,
+    and nothing here shows that the file is the source; the check of
     [`tether.project.package_check`][] does, by its checksum.
+
+    A project, a source or a map file that cannot be read is listed in ``missing`` with the
+    reason. With ``download=False``, a project or a map file that a cloud provider keeps as a
+    placeholder ([`is_placeholder`][tether.services.movie_locations.is_placeholder]) is not
+    read and is listed in ``placeholders``. The plan never reads a source.
 
     ``cancel`` is asked between the blocks of each project and map file read.
 
     Raises
     ------
     PackageError
-        If no project is given, or a map file is the map of no calibration.
+        If no project is given, or a map file is the map of no calibration. The second is
+        not known, and not raised, while a project was not read.
     """
     from tether.imaging.map_asset import project_map_links  # noqa: PLC0415
     from tether.io.movie_identity import frame_files  # noqa: PLC0415
+    from tether.services.movie_locations import is_placeholder  # noqa: PLC0415
 
     paths = sorted({Path(p).absolute() for p in projects})
     if not paths:
@@ -304,7 +331,11 @@ def plan_package(
     missing: list[str] = []
     unverified: list[str] = []
     missing_sources: list[MissingSource] = []
-    found_at = {key: Path(value).absolute() for key, value in (located or {}).items()}
+    placeholders: list[str] = []
+    found_at = {
+        (Path(project).absolute(), source_id): Path(value).absolute()
+        for (project, source_id), value in (located or {}).items()
+    }
     duplicates: list[PlannedFile] = []
     unverified_sources: list[Path] = []
 
@@ -319,32 +350,60 @@ def plan_package(
             planned.source, planned.path, planned.kind, planned.size, planned.identity, links
         )
 
-    maps: dict[str, Path] = {}
+    maps: dict[str, tuple[Path, int]] = {}
+    maps_unread = False
     # In path order, so that of two map files with the same content the same one is kept.
     for map_path in sorted({Path(m).absolute() for m in map_files}):
-        maps.setdefault(_sha256(map_path, cancel)[1], map_path)
+        if not download and is_placeholder(map_path):
+            placeholders.append(placeholder_text("map file", map_path))
+            maps_unread = True
+            continue
+        try:
+            size, checksum = _sha256(map_path, cancel)
+        except (OSError, ValueError) as exc:
+            missing.append(f"map file: {map_path} cannot be read ({exc})")
+            maps_unread = True
+            continue
+        maps.setdefault(checksum, (map_path, size))
     used_maps: set[str] = set()
+    projects_unread = False
     for path in paths:
-        size, checksum = _sha256(path, cancel)
+        if not download and is_placeholder(path):
+            placeholders.append(placeholder_text(path.name, path))
+            projects_unread = True
+            continue
+        try:
+            size, checksum = _sha256(path, cancel)
+            records, map_links = _records(path), project_map_links(path)
+        except _PROJECT_ERRORS as exc:
+            missing.append(f"{path.name}: {path} cannot be read ({exc})")
+            projects_unread = True
+            continue
         project = _place("project", checksum, path.name)
         add(PlannedFile(path, project, "project", size, checksum))
-        for record, identity in _records(path):
-            local = found_at.get(record.source_id) or record.resolve(path)
+        for record, identity in records:
+            local = found_at.get((path, record.source_id)) or record.resolve(path)
             label = f"{path.name}: {record.original_name} ({record.source_id})"
-            if not local.is_file():
-                missing.append(f"{label} is not at {local}")
-                missing_sources.append(
-                    MissingSource(path, record.source_id, record.original_name, identity)
-                )
-                continue
-            if not identity:
-                unverified.append(f"{label} has no recorded checksum; calculate it first")
-                unverified_sources += (local, *frame_files(local))
+            relink = MissingSource(path, record.source_id, record.original_name, identity)
+            try:
+                if not local.is_file():
+                    missing.append(f"{label} is not at {local}")
+                    missing_sources.append(relink)
+                    continue
+                size = local.stat().st_size
+                frames = [(frame, frame.stat().st_size) for frame in frame_files(local)]
+            except OSError as exc:
+                missing.append(f"{label}: {local} cannot be read ({exc})")
+                missing_sources.append(relink)
+                unverified_sources.append(local)
                 continue
             if not _SHA256.fullmatch(identity):
                 # The checksum names a folder of the package, so it must be one (CWE-22).
-                unverified.append(f"{label} records a checksum that is not a SHA-256")
-                unverified_sources += (local, *frame_files(local))
+                why = "records a checksum that is not a SHA-256"
+                if not identity:
+                    why = "has no recorded checksum; calculate it first"
+                unverified.append(f"{label} {why}")
+                unverified_sources += (local, *(frame for frame, _ in frames))
                 continue
             link = {"rel": "source", "project": project, "source_id": record.source_id}
             if record.derived_from:
@@ -352,20 +411,22 @@ def plan_package(
             # The name of the file as it is now: a .vsi movie and its _<name>_ folder of
             # frame files must keep the same name (ADR-0153).
             movie = _place(record.role, identity, local.name)
-            add(PlannedFile(local, movie, record.role, local.stat().st_size, identity, (link,)))
-            for frame in frame_files(local):
+            add(PlannedFile(local, movie, record.role, size, identity, (link,)))
+            for frame, frame_size in frames:
                 inside = frame.relative_to(local.parent).as_posix()
                 part = f"{movie.rsplit('/', 1)[0]}/{inside}"
                 parent = {"rel": "part_of", "entry": movie}
-                add(PlannedFile(frame, part, "movie_frame", frame.stat().st_size, "", (parent,)))
-        for map_link in project_map_links(path):
-            map_path = maps.get(map_link.sha256.lower())
-            if map_path is None:
+                add(PlannedFile(frame, part, "movie_frame", frame_size, "", (parent,)))
+        for map_link in map_links:
+            held_map = maps.get(map_link.sha256.lower())
+            if held_map is None:
                 missing.append(
                     f"{path.name}: the map file {map_link.name} of calibration "
                     f"{map_link.calibration_id} was not given"
+                    + (", or is a map file that was not read" if maps_unread else "")
                 )
                 continue
+            map_path, size = held_map
             used_maps.add(map_link.sha256.lower())
             link = {
                 "rel": "calibration",
@@ -374,10 +435,9 @@ def plan_package(
                 "map_id": map_link.map_id,
             }
             place = _place("map", map_link.sha256.lower(), map_path.name)
-            size = map_path.stat().st_size
             add(PlannedFile(map_path, place, "map", size, map_link.sha256.lower(), (link,)))
-    unused = sorted(str(p) for sha, p in maps.items() if sha not in used_maps)
-    if unused:
+    unused = sorted(str(p) for sha, (p, _) in maps.items() if sha not in used_maps)
+    if unused and not projects_unread:
         raise PackageError("these map files are the map of no calibration:", unused)
     return PackagePlan(
         tuple(files[p] for p in sorted(files)),
@@ -386,6 +446,7 @@ def plan_package(
         tuple(missing_sources),
         tuple(duplicates),
         tuple(dict.fromkeys(unverified_sources)),
+        tuple(placeholders),
     )
 
 
@@ -455,7 +516,8 @@ def write_package(
     from tether.io.movie_identity import content_sha256  # noqa: PLC0415
 
     if not plan.complete:
-        raise PackageError("the package is not complete:", plan.missing + plan.unverified)
+        problems = plan.missing + plan.unverified + plan.placeholders
+        raise PackageError("the package is not complete:", problems)
     unsafe = [f.path for f in plan.files if not _safe_path(f.path)]
     if unsafe:
         raise PackageError("these paths are not paths inside a package:", unsafe)

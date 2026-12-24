@@ -35,7 +35,7 @@ from tether.services import package as service  # noqa: E402
 def test_each_request_has_one_text_form() -> None:
     requests = [
         PackageCreateRequest(projects=("a.tether", "b.tether"), output="pkg", map_files=("m",)),
-        PackageCheckRequest(projects=("a.tether",), report="r.json"),
+        PackageCheckRequest(projects=("a.tether",), report="r.json", download=True),
         PackageVerifyRequest(package="pkg"),
     ]
     for request in requests:
@@ -111,9 +111,42 @@ def test_the_report_never_replaces_a_file_that_is_not_an_earlier_report(tmp_path
     first = report.read_bytes()
     assert service.run_check(request).report == report  # an earlier report is written again
     gone = tmp_path / "gone.tether"  # an input that is not there is not the report
-    with pytest.raises(CommandFailed, match="gone.tether"):
-        service.run_check(PackageCheckRequest(projects=(str(gone),), report=str(report)))
-    assert json.loads(first)["format"] == json.loads(report.read_bytes())["format"]
+    listed = service.run_check(PackageCheckRequest(projects=(str(gone),), report=str(report)))
+    assert listed.problem().startswith("1 missing")
+    data = json.loads(report.read_bytes())
+    assert "gone.tether" in data["missing"][0] and data["format"] == json.loads(first)["format"]
+
+
+@pytest.mark.parametrize("target", ["report", "source"])
+def test_a_report_path_that_is_a_placeholder_is_not_read_without_the_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """An earlier report, or a source, that a provider keeps in the cloud (#1899, PR 2165)."""
+    from tether.services import movie_locations  # noqa: PLC0415
+
+    project = _project(tmp_path / "work")
+    report = tmp_path / "report.json"
+    request = PackageCheckRequest(projects=(str(project.path),), report=str(report))
+    service.run_check(request)
+    path = report if target == "report" else tmp_path / "work" / "movie.tif"
+    read: list[Path] = []
+    real = Path.read_bytes
+
+    def spy(self: Path) -> bytes:
+        read.append(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", spy)
+    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p) == path)
+    refused = PackageCheckRequest(projects=(str(project.path),), report=str(path))
+    with pytest.raises(RequestRefused, match="a cloud provider keeps its data"):
+        service.run_check(refused)
+    assert path not in read
+    if target == "report":
+        permitted = PackageCheckRequest(
+            projects=(str(project.path),), report=str(path), download=True
+        )
+        assert service.run_check(permitted).problem() == "" and path in read
 
 
 @pytest.mark.parametrize("recorded", ["*", ""], ids=["checksum", "no-checksum"])
@@ -197,7 +230,9 @@ def test_verify_refuses_a_folder_that_is_not_a_package(tmp_path: Path) -> None:
         service.run_verify(PackageVerifyRequest(package=str(tmp_path)))
 
 
-def test_a_map_of_no_calibration_is_refused_and_an_unreadable_project_fails(tmp_path: Path) -> None:
+def test_a_map_of_no_calibration_is_refused_and_an_unreadable_project_is_listed(
+    tmp_path: Path,
+) -> None:
     project = _project(tmp_path / "work")
     stray = tmp_path / "stray.map"
     stray.write_bytes(b"not the map of any calibration")
@@ -211,10 +246,10 @@ def test_a_map_of_no_calibration_is_refused_and_an_unreadable_project_fails(tmp_
     with pytest.raises(RequestRefused, match="the map of no calibration"):
         service.run_check(PackageCheckRequest(projects=projects, map_files=(str(stray),)))
     none = (str(tmp_path / "none.tether"),)
-    with pytest.raises(CommandFailed, match="the projects could not be read"):
+    with pytest.raises(RequestRefused, match="missing: none.tether: .* cannot be read"):
         service.run_create(PackageCreateRequest(projects=none, output=str(tmp_path / "pkg")))
-    with pytest.raises(CommandFailed, match="the projects could not be read"):
-        service.run_check(PackageCheckRequest(projects=none))
+    result = service.run_check(PackageCheckRequest(projects=none))
+    assert "cannot be read" in result.check.missing[0] and result.problem().startswith("1 missing")
     assert not (tmp_path / "pkg").exists()
 
 
