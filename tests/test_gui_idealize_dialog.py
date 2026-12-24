@@ -22,9 +22,6 @@ from tether.gui.idealize_project import check_sidecar  # noqa: E402
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
-_needs_symlinks = pytest.mark.skipif(
-    os.name == "nt", reason="an environment on Windows holds no symbolic link to its base Python"
-)
 
 
 def _base_python(folder: Path) -> Path:
@@ -45,15 +42,22 @@ def _hard_linked(folder: Path, base: Path) -> Path:
 
 
 def _virtual(folder: Path, base: Path) -> Path:
-    """A virtual environment whose Python is a symbolic link to *base*."""
+    """A virtual environment whose Python is a link to *base*.
+
+    The link is symbolic, as ``venv`` makes it. On Windows that needs a privilege, so it is a
+    hard link there.
+    """
     python = env_interpreter(folder)
     python.parent.mkdir(parents=True)
-    python.symlink_to(base)
+    if os.name == "nt":
+        os.link(base, python)
+    else:
+        python.symlink_to(base)
     (folder / "pyvenv.cfg").write_text(f"home = {base.parent}\n", encoding="utf-8")
     return python
 
 
-@pytest.mark.parametrize("make", [_hard_linked, pytest.param(_virtual, marks=_needs_symlinks)])
+@pytest.mark.parametrize("make", [_hard_linked, _virtual])
 def test_an_environment_that_shares_the_base_python_is_accepted(
     tmp_path, monkeypatch, make
 ) -> None:
@@ -70,17 +74,19 @@ def test_an_environment_that_shares_the_base_python_is_accepted(
     assert refused is None and reason.startswith("That is the Python Tether itself runs in.")
 
 
-@_needs_symlinks
 def test_tethers_own_python_is_refused_under_another_name(tmp_path, monkeypatch) -> None:
     """A second name in the environment, or a link from elsewhere, is still Tether's Python."""
     own = _base_python(tmp_path / "tether")
     monkeypatch.setattr(sys, "executable", str(own))
-    beside = own.with_name("python3")
-    beside.symlink_to(own.name)
-    elsewhere = tmp_path / "python"
-    elsewhere.symlink_to(own)
+    beside = own.with_name(f"python3{own.suffix}")
+    os.link(own, beside)
+    names = [beside]
+    if os.name != "nt":  # a symbolic link needs a privilege on Windows
+        elsewhere = tmp_path / "python"
+        elsewhere.symlink_to(own)
+        names.append(elsewhere)
 
-    for path in (beside, elsewhere):
+    for path in names:
         refused, reason = check_sidecar(path)
         assert refused is None and reason.startswith("That is the Python Tether itself runs in.")
 
