@@ -514,6 +514,11 @@ _MARKED_TAGS = {
     "\tindent": "'\tindent",
     "\rreturn": "'\rreturn",
     "''twice": "'''twice",
+    " =1+1": "' =1+1",
+    "  -1 state": "'  -1 state",
+    "\n=pilot": "'\n=pilot",
+    " 'quoted": " 'quoted",
+    " plain": " plain",
     "plain, a=b": "plain, a=b",
     "": "",
 }

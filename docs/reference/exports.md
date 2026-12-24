@@ -299,12 +299,14 @@ on the command line, chooses the second:
 | Stored text starts with | Default form | Spreadsheet-safe form |
 |---|---|---|
 | `=`, `+`, `-` or `@`, for example `=pilot` | As stored: `=pilot` | One `'` before it: `'=pilot` |
+| White space, then one of these four characters | As stored | One `'` before the white space |
 | A tab or a carriage return | As stored | One `'` before it |
 | `'`, for example `'quoted` | As stored: `'quoted` | One more `'`: `''quoted` |
 | Any other character | As stored | As stored |
 
 The rule applies to every column of CSV type *string* in the [column table](#molecule-table-columns).
-A number cell is the same in the two forms, so a negative number stays a number. The added `'` is
+White space counts because an import can remove it, for example with **Trim spaces** in LibreOffice
+Calc. A number cell is the same in the two forms, so a negative number stays a number. The added `'` is
 part of the cell, so the spreadsheet shows it. The provenance file records the form as
 `spreadsheet_safe`. The export dialog of the application writes the default form.
 

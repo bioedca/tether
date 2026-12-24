@@ -121,9 +121,9 @@ _TEXT_COLUMNS = frozenset(
     }
 )
 
-#: The first characters that make a spreadsheet read a text cell as a formula, and ``'``
-#: itself, so that removing one leading ``'`` always gives the stored text back.
-_SPREADSHEET_MARKED = ("=", "+", "-", "@", "\t", "\r", "'")
+#: The first characters that make a spreadsheet read a text cell as a formula. White space
+#: before them does not help: an import can trim it (Calc's **Trim spaces**).
+_FORMULA_STARTS = ("=", "+", "-", "@")
 
 _CURATION_TEXT = {
     int(CurationLabel.ACCEPT): "accept",
@@ -186,8 +186,13 @@ def _fmt_float(value: float | None) -> str:
 
 
 def _spreadsheet_safe(text: str) -> str:
-    """The spreadsheet-safe form of a text cell: one ``'`` before a marked first character."""
-    return f"'{text}" if text.startswith(_SPREADSHEET_MARKED) else text
+    """The spreadsheet-safe form of a text cell: one ``'`` before text that needs it.
+
+    Text that starts with ``'`` gets one too, so removing one leading ``'`` from each cell
+    that has one always gives the stored text back.
+    """
+    needs_mark = text.lstrip().startswith(_FORMULA_STARTS) or text.startswith(("\t", "\r", "'"))
+    return f"'{text}" if needs_mark else text
 
 
 def _layers(intensity_quantity: str) -> tuple[str, str]:
@@ -382,10 +387,11 @@ def export_molecule_table_csv(
 
     By default a text cell is written as it is stored, so a spreadsheet can read a tag such
     as ``=pilot`` or ``-1 state`` as a formula. ``spreadsheet_safe=True`` writes one ``'``
-    before each text cell that starts with ``=``, ``+``, ``-``, ``@``, a tab, a carriage
-    return or ``'``. Removing one leading ``'`` from each cell that has one gives the stored
-    text back exactly. A number cell is the same in the two forms. ``parameters`` records
-    the choice as ``spreadsheet_safe``.
+    before each text cell that starts with ``=``, ``+``, ``-`` or ``@``, also after white
+    space, and before one that starts with a tab, a carriage return or ``'``. Removing one
+    leading ``'`` from each cell that has one gives the stored text back exactly. A number
+    cell is the same in the two forms. ``parameters`` records the choice as
+    ``spreadsheet_safe``.
 
     Raises
     ------
