@@ -295,8 +295,8 @@ class MappingPage:
         for button in dialog.findChildren(QtWidgets.QPushButton):
             button.setAutoDefault(button is self._fit_button)
         # Wide enough for each column of the table; the image takes the rest.
-        splitter.setSizes([460, 680])
-        dialog.resize(1160, 680)
+        splitter.setSizes([485, 690])
+        dialog.resize(1190, 680)
         self.apply_theme(theme.current())
         theme.subscribe(self.apply_theme)
 
