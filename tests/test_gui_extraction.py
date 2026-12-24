@@ -1156,7 +1156,7 @@ def test_extract_needs_a_condition_name_and_starts_nothing_without_one(page, tmp
     output = tmp_path / "unnamed.tether"
     assert page.extract(output) is False
     assert not page.busy and not output.exists()
-    assert page.error_label.text() == "Not extracted: name the condition under New project first"
+    assert page.error_label.text() == "Not extracted: name the condition under Project first"
 
 
 @pytest.mark.gui
