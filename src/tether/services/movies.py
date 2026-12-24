@@ -12,6 +12,7 @@ like a command it imports the core only when it runs.
 once. It returns one [`ProjectMovie`][] per ``/movies`` row, in table order, and the aperture
 radius the spots are drawn at. The application's movie switcher lists the rows, and
 [`open_project_movie`][] opens each one that can be shown for its napari movie panel.
+[`read_movie_names`][] is the short read for a list that shows only the names.
 
 **Where the movie file is.** A row's ``uri`` is the path recorded at extraction. PRD §5.1
 calls it relative, so a relative ``uri`` is read against the folder of the project file;
@@ -83,6 +84,7 @@ __all__ = [
     "movie_file_suffixes",
     "movie_frames",
     "open_project_movie",
+    "read_movie_names",
     "read_project_movies",
     "subimage_to_frame",
 ]
@@ -400,6 +402,31 @@ def _pair_refusal(acceptor_name: str) -> str:
     """Return the ``unavailable`` reason of a movie pair, naming the acceptor file (#1405)."""
     pair = f"movie pair with {acceptor_name}" if acceptor_name else "movie pair"
     return f"{pair}: the view of a pair is not available yet"
+
+
+def read_movie_names(path: str | PathLike[str]) -> dict[str, str]:
+    """Return ``{movie_id: name}`` of every ``/movies`` row of the project, in table order.
+
+    Each name is the [`name`][tether.services.movies.ProjectMovie] that
+    [`read_project_movies`][] gives the row. This reads only the ids and the ``uri`` values
+    of ``/movies/table``: no molecule, no source record and no movie file, so its cost does
+    not grow with the molecules (#2055). A project with no ``/movies`` table gives no names.
+
+    Raises ``OSError`` when the project cannot be read.
+    """
+    import h5py
+
+    from tether.io.schema import TABLE
+
+    with h5py.File(Path(path), "r") as handle:
+        group = handle.get("movies")
+        if group is None or TABLE not in group:
+            return {}
+        rows = group[TABLE].fields(["movie_id", "uri"])[:]
+    return {
+        movie_id: _movie_name(uri) if uri else movie_id
+        for movie_id, uri in ((_to_str(row["movie_id"]), _to_str(row["uri"])) for row in rows)
+    }
 
 
 def read_project_movies(path: str | PathLike[str]) -> ProjectMovies:

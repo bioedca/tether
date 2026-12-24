@@ -11,6 +11,7 @@ page, the link again of a moved source and a frame time from you that stays not 
 confirmed, and the page as the Import dock of the shell's Prepare section. The last tests are the
 dock's usability (#1944): the outputs in view, a frame time typed before a project exists and
 carried into the extraction, the file names of the frame times, and the frame view's controls.
+The file names come with no read of a molecule (#2055).
 """
 
 from __future__ import annotations
@@ -914,6 +915,53 @@ def test_the_frame_times_name_each_movie_by_its_file_and_the_id_is_for_experts(
     assert page.time_table.item(0, 0).toolTip() == f"Movie id: {time.movie_id}"
     page.set_detail_level("simple")
     assert page.time_table.item(0, 0).toolTip() == ""
+
+
+@needs_qt
+def test_the_frame_time_table_names_the_movies_without_a_read_of_the_molecules(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.services import movies
+
+    project, movie = _project_with_moved_movie(tmp_path)
+    movie_reads, tables = [], []
+    read_movies, read_table = movies.read_project_movies, h5py.Dataset.__getitem__
+
+    def counted(path):
+        movie_reads.append(path)
+        return read_movies(path)
+
+    def recorded(dataset, *args, **kwargs):
+        tables.append(dataset.name)
+        return read_table(dataset, *args, **kwargs)
+
+    monkeypatch.setattr(movies, "read_project_movies", counted)
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", recorded)
+
+    def names_after(done: bool) -> str:
+        """Return the name on show; the step read the movie rows, and no molecule."""
+        assert done
+        assert movie_reads == []
+        assert "/movies/table" in tables
+        assert not [name for name in tables if name.startswith("/molecules")]
+        tables.clear()
+        assert page.time_table.rowCount() == 1
+        return page.time_table.item(0, 0).text()
+
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        assert names_after(True) == "moved.tif"
+        (time,) = page.frame_times
+        assert names_after(page.give_frame_time(time.movie_id, 0.1)) == "moved.tif"
+        assert names_after(page.confirm_frame_time(time.movie_id)) == "moved.tif"
+        assert page.frame_times[0].state == "from you, confirmed"
+        (source,) = [s for s in page.sources if s.role == "movie"]
+        assert page.relink(source.source_id, movie)
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+        assert names_after("Linked" in page.message) == "moved.tif"
+    finally:
+        project.release_lock()
 
 
 @needs_qt

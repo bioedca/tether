@@ -612,6 +612,15 @@ def _conditions_dialog(shell: Any) -> Any:
     return ConditionValidationDialog(shell._conditions, parent=shell.window)
 
 
+def _over_gate_dialog(parent: Any) -> Any:
+    from tether.gui.registration_dialog import OverGateDialog
+    from tether.services.extract import OverGateRefused
+
+    refused = OverGateRefused(0.75, 0.5, 65)
+    # Closing the dialog is the answer "abort", so the walk's close calls ``on_choice``.
+    return OverGateDialog(refused, "m1.tif", on_choice=lambda *_: None, parent=parent)
+
+
 #: How the walk builds each dialog, by the class that makes it (and a variant after a space).
 #: The first group is built on the window alone, the second by the shell.
 _ON_WINDOW = {
@@ -626,6 +635,7 @@ _ON_WINDOW = {
     "IdealizeProjectDialog": _idealize_dialog,
     "ManualFactorDialog": _manual_factor_dialog,
     "MergePreviewDialog": _merge_dialog,
+    "OverGateDialog": _over_gate_dialog,
     "OverflowCategoryPicker": _picker,
     "ReconcileDialog": _reconcile_dialog,
     "SeedDialog": _seed_dialog,
