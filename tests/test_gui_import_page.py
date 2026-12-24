@@ -1560,3 +1560,66 @@ def test_another_project_opens_with_no_source_and_no_movie_selected(page, tmp_pa
     page.set_project(second.path, None)
     assert _names(page.source_table) == ["a.tif", "b.tif"]
     assert _highlighted(page.source_table) == _highlighted(page.time_table) == []
+
+
+# --- the name of the source that Link again asks for (#2232) --------------------------------
+
+
+@needs_qt
+def test_link_again_names_the_source_on_the_page_while_its_dialog_is_open(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    """The macOS file dialog has no title, so the page and the status bar name the file."""
+    from pyqtgraph.Qt import QtWidgets
+
+    project, (_a, b) = _project_with_two_moved_movies(tmp_path)
+    page.widget.resize(480, 400)  # shorter than its contents
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    page.set_project(project.path, None)
+    page.source_table.selectRow(1)
+    [area] = page.widget.findChildren(QtWidgets.QScrollArea)
+
+    def on_screen() -> list[str]:
+        """The text of each label that is wholly in view."""
+        labels = page.widget.findChildren(QtWidgets.QLabel)
+        return [w.text() for w in labels if w.visibleRegion().boundingRect() == w.rect()]
+
+    def button_at_the_lower_edge() -> None:
+        button = page._relink_button
+        area.verticalScrollBar().setValue(
+            button.mapTo(area.widget(), button.rect().bottomLeft()).y()
+            + 1
+            - area.viewport().height()
+        )
+        assert button.visibleRegion().boundingRect() == button.rect()
+
+    titles, seen, answer = [], [], ""
+
+    def stand_in(_parent, title, *_args):
+        titles.append(title)
+        seen.append([text for text in on_screen() if "b.tif" in text] + page.lines[-1:])
+        return answer, ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", stand_in)
+    asked = "Linking b.tif again: choose the file at its new place"
+
+    button_at_the_lower_edge()
+    page._relink_button.click()  # cancelled
+    assert seen == [[asked, asked]]  # under the button, and in the status bar
+    assert page.message == page.lines[-1] == "Not linked: no file chosen for b.tif"
+    texts = [w.text() for w in page.widget.findChildren(QtWidgets.QLabel)]
+    assert not any("choose" in text for text in texts)
+
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        answer = str(b)
+        button_at_the_lower_edge()
+        page._relink_button.click()
+        assert seen[1] == [asked, asked] and page._relink_note.isHidden()
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+    finally:
+        project.release_lock()
+    assert "Linked b.tif again" in page.message
+    assert titles == ["Find b.tif"] * 2  # for the systems whose dialog shows it
