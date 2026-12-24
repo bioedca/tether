@@ -60,7 +60,8 @@ def draw_intervals(
         ``(label, result)`` series.
     intervals
         For each series, in figure order, what
-        [`population_intervals`][tether.analysis.replicates.population_intervals] gave.
+        [`population_intervals`][tether.analysis.replicates.population_intervals] gave. On a
+        histogram, those of its model Gaussians can come with its own or alone: they are text.
     colors
         The color of each series. ``None`` takes the color cycle of a figure of several series.
 
@@ -68,7 +69,7 @@ def draw_intervals(
     ------
     ValueError
         The figure has no series record, or ``intervals`` is not one entry for each series. Or
-        a series has the bootstrap band of its molecules, which is another interval: draw the
+        an interval is of a statistic that its series does not plot. Or a series has the bootstrap band of its molecules, which is another interval: draw the
         ``histogram`` of that result instead.
     """
     plotted = getattr(figure, _PLOTTED_ATTR, None)
@@ -83,6 +84,10 @@ def draw_intervals(
             "the figure already has a bootstrap band of molecules: draw its `histogram`, "
             "without the band, to add intervals over replicates"
         )
+    for (label, result), given in zip(series, intervals, strict=True):
+        for name in (interval.statistic for interval in given):
+            if name not in _statistics(result):
+                raise ValueError(f"{label!r} is a {type(result).__name__}, with no {name!r}")
     if colors is None:
         colors = [series_style(k).color for k in range(len(series))]
     ax = figure.axes[0]
@@ -102,19 +107,33 @@ def draw_intervals(
     setattr(figure, _SERIES_ATTR, stamped)
 
 
+def _statistics(result: Any) -> tuple[str, ...]:
+    """The statistics that ``result`` can have an interval of. The first one is its curve."""
+    if isinstance(result, DwellTimeAnalysis):
+        return ("survival", "rate")
+    if isinstance(result, StateNumberCounts):
+        return ("state number",)
+    if isinstance(result, Histogram1D):
+        return ("histogram", "state share", "state mean E")
+    return ("transition probability",)
+
+
 def _draw_series(
     ax: Any, result: Any, given: Sequence[ReplicateInterval], color: str, k: int, n_series: int
 ) -> list[str]:
     """Draw the intervals of one series, and return its lines of text."""
     by = {interval.statistic: interval for interval in given}
     lines = list(dict.fromkeys(interval.label for interval in given))
-    main = given[0]
+    main = by.get(_statistics(result)[0])
     if isinstance(result, DwellTimeAnalysis):
-        _draw_survival(ax, result, main, color)
+        if main is not None:
+            _draw_survival(ax, result, main, color)
         rate = by.get("rate")
         if rate is not None and rate.drawn:
             unit = "/s" if result.dt != 1.0 else "/frame"
             lines.append("k = " + ", ".join(_with_interval(rate, i) for i in _each(rate)) + unit)
+    elif main is None:
+        pass  # only the intervals of the model Gaussians, which are text
     elif isinstance(result, StateNumberCounts):
         width = 0.8 / n_series
         x = np.asarray(result.states) + (k - (n_series - 1) / 2) * width

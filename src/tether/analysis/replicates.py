@@ -214,7 +214,7 @@ def replicate_interval(
     ----------
     contributions
         ``(n, p)`` additive contributions. A row of zeros says nothing about the statistic, so
-        it counts as no replicate.
+        it counts as no replicate. Its movie still takes part in the choice of the level.
     statistic
         A function from ``(k, p)`` sums to ``(k, q)`` values.
     name
@@ -251,22 +251,24 @@ def replicate_interval(
     estimate = _values(statistic, rows.sum(axis=0, keepdims=True))[0]
     n_molecules = rows.shape[0] if n_molecules is None else int(n_molecules)
 
-    counted = rows.any(axis=1)
-    rows, movies = rows[counted], [m for m, use in zip(movies, counted, strict=True) if use]
     if not isinstance(assignment, ReplicateAssignment):
         assignment = ReplicateAssignment(assignment or {})
     technical = [assignment.technical.get(m, m) for m in movies]
     biological = [assignment.biological.get(m, "") for m in movies]
+    # The level comes from every movie of the series, also one that adds nothing to this
+    # statistic. Else one series could be nested in one plot and technical in another.
     nested = any(biological)
     units = biological if nested else technical
-    labels = tuple(dict.fromkeys(u for u in units if u))
-    sums = np.zeros((len(labels), rows.shape[1]))
-    for unit, row in zip(units, rows, strict=True):
-        if unit:
-            sums[labels.index(unit)] += row
-
     word = "biological replicate" if nested else "movie"
     unassigned = {t for t, u in zip(technical, units, strict=True) if not u}
+
+    counted = rows.any(axis=1)
+    labels = tuple(dict.fromkeys(u for u, use in zip(units, counted, strict=True) if u and use))
+    sums = np.zeros((len(labels), rows.shape[1]))
+    for unit, row, use in zip(units, rows, counted, strict=True):
+        if unit and use:
+            sums[labels.index(unit)] += row
+
     reason = None
     if unassigned and nested:
         reason = f"{_count(len(unassigned), 'movie')} with no biological replicate"
@@ -292,7 +294,7 @@ def replicate_interval(
         seed=int(seed),
         min_replicates=int(min_replicates),
         n_replicates=len(labels),
-        n_movies=len({t for t in technical if t}),
+        n_movies=len({t for t, use in zip(technical, counted, strict=True) if t and use}),
         n_molecules=n_molecules,
         estimate=estimate,
         low=low,
@@ -496,7 +498,11 @@ def _histogram_parts(
                 _to_str(record["correction_method"]),
             )
             if factors is None:
-                continue  # as the histogram does: apparent E never joins a corrected one
+                # The histogram leaves it out: apparent E never joins a corrected one. Its movie
+                # is a movie of the series, so it has a row that adds nothing.
+                movies.append(_to_str(record["movie_id"]))
+                rows.append(np.zeros(hist.nbins))
+                continue
             e = corrected_fret(donor, acceptor, alpha=factors[0], gamma=factors[1])
         else:
             e = apparent_fret(donor, acceptor)

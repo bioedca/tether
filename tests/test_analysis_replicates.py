@@ -193,6 +193,22 @@ def test_a_replicate_with_no_data_is_not_counted() -> None:
     assert found.reason == "2 movies, and 3 are needed"
 
 
+def test_a_movie_with_no_data_still_decides_the_level() -> None:
+    """Else its series would be technical in this plot, and nested in the next one (ADR-0180)."""
+    rows = np.vstack([np.zeros((1, 2)), _rows([1.0, 2.0, 3.0])])
+    movies = ["a", "b", "c", "d"]
+    mixed = replicate_interval(rows, _mean, movies=movies, assignment={"a": "day 1"})
+    assert (mixed.level, mixed.reason) == ("nested", "3 movies with no biological replicate")
+    # The reverse: the empty movie is the one with no replicate.
+    days = {"b": "day 1", "c": "day 2", "d": "day 3"}
+    bare = replicate_interval(rows, _mean, movies=movies, assignment=days)
+    assert (bare.level, bare.reason) == ("nested", "1 movie with no biological replicate")
+    # With a replicate on each movie, the empty one is only not counted.
+    full = replicate_interval(rows, _mean, movies=movies, assignment={"a": "day 0", **days})
+    assert full.drawn and (full.n_replicates, full.n_movies) == (3, 3)
+    assert full.replicates == ("day 1", "day 2", "day 3")
+
+
 def test_the_label_says_which_level_it_is() -> None:
     names, assignment = _names(3, 2, 2)
     rows = _rows(np.random.default_rng(4).normal(size=12))
@@ -316,6 +332,16 @@ def test_a_corrected_histogram_is_read_again_as_it_was_made(tmp_path) -> None:
     (found,) = population_intervals(project, hist)
     assert (found.n_molecules, hist.n_uncorrected) == (11, 1)
     assert found.n_replicates == 4
+
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["correction_method"][:3] = b""  # no molecule of movie m0 has a corrected E
+        f["molecules"]["table"][:] = table
+    hist = population_apparent_e_histogram(project, efficiency="corrected")
+    (technical,) = population_intervals(project, hist)
+    assert technical.drawn and technical.n_replicates == 3
+    (mixed,) = population_intervals(project, hist, assignment={"m0": "day 1"})
+    assert (mixed.level, mixed.reason) == ("nested", "3 movies with no biological replicate")
 
 
 def test_an_interval_of_other_molecules_than_the_plot_is_refused(store) -> None:

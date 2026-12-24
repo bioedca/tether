@@ -328,6 +328,39 @@ def test_replicate_intervals_do_not_join_a_band_of_molecules(store) -> None:
     assert NESTED in _words(figure)
 
 
+def test_the_intervals_of_the_model_gaussians_can_come_alone(store) -> None:
+    from tether.analysis import (
+        population_apparent_e_histogram,
+        population_dwell_times,
+        population_intervals,
+        population_model_gaussian_overlay,
+        render_histogram1d,
+    )
+    from tether.analysis.interval_plot import draw_intervals
+
+    path, days = store
+    hist = population_apparent_e_histogram(path)
+    overlay = population_model_gaussian_overlay(path, MODEL)
+    of_states = population_intervals(path, overlay, model_name=MODEL, assignment=days)
+    of_bins = population_intervals(path, hist, assignment=days)
+
+    def drawn(intervals):
+        figure = render_histogram1d([("sample", hist)], overlay=[overlay])
+        before = len(figure.axes[0].findobj())
+        draw_intervals(figure, [intervals])
+        return _words(figure), len(figure.axes[0].findobj()) - before
+
+    words, _ = drawn(of_states)
+    assert NESTED in words and "state 1: " in words and "of frames, apparent E" in words
+    # The order of the intervals does not matter.
+    assert drawn((*of_states, *of_bins)) == drawn((*of_bins, *of_states))
+
+    dwell = population_dwell_times(path, MODEL, state=0)[0]
+    of_dwell = population_intervals(path, dwell, model_name=MODEL, assignment=days)
+    with pytest.raises(ValueError, match="is a Histogram1D, with no 'survival'"):
+        drawn(of_dwell)
+
+
 def test_intervals_need_a_figure_of_series(store) -> None:
     from tether.analysis import population_apparent_e_histogram, render_histogram1d
     from tether.analysis.interval_plot import draw_intervals
