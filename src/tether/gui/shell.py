@@ -10126,7 +10126,8 @@ class TetherShell:
             return False
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             self._keep_history_if_unchanged(key, before, read)
-            self._status(f"{verb} failed: {exc}")
+            self._show_stored_tags(project.path, key)
+            self._status(f"{verb} failed: {exc}")  # last, so a moved selection leaves it shown
             return False
         if written:
             step = f"tag “{name}”" if add else f"removal of tag “{name}”"
@@ -10152,6 +10153,23 @@ class TetherShell:
         self._sync_tag_completions()
         self._after_states_changed()
         return written
+
+    def _show_stored_tags(self, path: str | Path, key: str) -> None:
+        """Show the tags the project holds on every list row of molecule ``key`` (#1870).
+
+        A tag write that failed can have changed some of the molecule's rows, so the list
+        reads them again. When they cannot be read now, the next read of the states shows them.
+        """
+        stored = _read_or_none(lambda: {m.row: m.tags for m in stored_rows(path, (key,))})
+        if stored is None:
+            self._queue_states_refresh()
+            return
+        for row in self._molecule_view.rows_of_key(key):
+            tags = stored.get(self._store_row(row))
+            if tags is not None:
+                self._molecule_view.update_rows((row,), tags=tags)
+        self._sync_tag_completions()
+        self._after_states_changed()
 
     def _on_tag_added(self, tag: str) -> None:
         """Write the tag typed in the trace dock; the field keeps the focus for the next one."""
