@@ -13,6 +13,7 @@ refuses before it writes. Headless; runs in the base CI matrix.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -22,6 +23,9 @@ import pytest
 
 pytest.importorskip("numpy")
 pytest.importorskip("h5py")
+
+import h5py  # noqa: E402
+import numpy as np  # noqa: E402
 
 from test_correction_versions import A, B, _conditions, _confirm_factors  # noqa: E402
 from test_leakage_factors import _store  # noqa: E402, PLC2701
@@ -369,6 +373,8 @@ def test_each_report_is_a_json_and_a_png_that_an_approval_accepts(
     report = json.loads(target.read_text(encoding="utf-8"))
     assert report == ce.report_dict(gamma_project.path, kind)
     assert (report["report"], report["project"]) == (kind, "g.tether")
+    assert report["report_version"] == 2
+    assert set(report["project_identity"]) == {"of", "sha256"}
     assert target.with_suffix(".png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert set(report_files(target)) == {f"{kind}.json", f"{kind}.png"}
     # No time and no name: the same project gives the same files, whoever writes them.
@@ -377,6 +383,67 @@ def test_each_report_is_a_json_and_a_png_that_an_approval_accepts(
     assert again.read_bytes() == target.read_bytes()
     assert again.with_suffix(".png").read_bytes() == target.with_suffix(".png").read_bytes()
     assert "Ana" not in target.read_text(encoding="utf-8")
+
+
+def test_a_report_names_the_decision_that_it_is_made_for(tmp_path: Path, report: Path) -> None:
+    """ADR-0179: the factor to confirm, the factors an approval would freeze, or nothing."""
+    path = tmp_path / "v.tether"
+    _gamma_store(path, n_mol=12, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12)
+    compute_gamma(path)
+    factor = ce.DecidedFactor(A, "0.1", "literature", " a paper ")
+    named = {"condition_id": A, "alpha": 0.1, "source": "literature", "reference": "a paper"}
+    assert ce.report_dict(path, ce.BLEEDTHROUGH, factor=factor)["decision"] == {
+        "step": "alpha.confirm",
+        "factors": [named],
+    }
+    # No factor given, a page with no decision, and a γ page that no approval may follow yet.
+    for kind in ce.REPORT_KINDS:
+        assert ce.report_dict(path, kind)["decision"] is None
+    with pytest.raises(ValueError, match="only a bleedthrough report names a factor"):
+        ce.report_dict(path, ce.GAMMA, factor=factor)
+
+    project = Project.open(path)
+    project.acquire_lock()
+    try:
+        _confirm_factors(project, report, A)
+        decision = ce.report_dict(path, ce.GAMMA)["decision"]
+        version = approve_corrections(project, by="Ana")
+    finally:
+        project.release_lock()
+    (frozen,) = version.conditions
+    names = ("condition_id", "alpha", "alpha_source", "alpha_manual")
+    names += ("gamma", "gamma_source", "gamma_manual")
+    assert decision == {
+        "step": "gamma.approve",
+        "factors": [{name: frozen[name] for name in names}],
+        "factors_sha256": version.factors_sha256,
+    }
+
+
+def test_the_identity_of_a_project_is_its_movies_or_else_its_molecules(tmp_path: Path) -> None:
+    def identity(path: Path) -> dict[str, str]:
+        return ce.report_dict(path, ce.BLOCKED)["project_identity"]  # type: ignore[return-value]
+
+    path = tmp_path / "i.tether"
+    _store(path, [A, A])
+    copy = tmp_path / "renamed.tether"
+    shutil.copyfile(path, copy)
+    assert identity(copy) == identity(path)  # a copy is the same project (ADR-0178)
+    seen = []
+    for movies in ([], [b"a"], [b"b"], [b"a", b"b"]):
+        with h5py.File(copy, "r+") as f:
+            table = f["movies"]["table"]
+            table.resize((len(movies),))
+            for i, name in enumerate(movies):
+                row = np.zeros(1, dtype=table.dtype)
+                for field in (n for n in table.dtype.names if table.dtype[n].kind == "O"):
+                    row[field] = b""
+                row["movie_id"], row["sha256"] = b"mov-" + name, name * 64
+                table[i : i + 1] = row
+        seen.append(identity(copy))
+    assert [i["of"] for i in seen] == ["molecules", "movies", "movies", "movies"]
+    assert len({i["sha256"] for i in seen}) == 4
 
 
 def test_an_unknown_report_is_refused_and_a_new_report_is_named_by_its_time(

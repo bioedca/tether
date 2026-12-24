@@ -24,6 +24,11 @@ A report holds no time and no person's name, so the same project gives the same 
 whoever writes them, the page or a command (the equality of #930 and #656). An exclusion
 says whether a person, a recipe policy or the estimator made it, not who.
 
+A report names its project and its decision (ADR-0179, #1879). ``project_identity`` is a
+checksum of the movies of the project, and ``decision`` holds the factors that a decision with
+this report as its evidence records, or ``null``. [`given_report_refusal`][] compares both, so
+``--report`` takes only a report of the same project, page and factors.
+
 [`set_gamma_contributor_held`][] is the service command behind the include and exclude of
 the γ page: [`set_gamma_contributor`][tether.project.gamma_contributors.set_gamma_contributor]
 on a [`Project`][tether.project.core.Project] handle that holds the lock, as
@@ -42,6 +47,7 @@ import json
 import math
 from collections import defaultdict
 from datetime import UTC, datetime
+from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -68,6 +74,7 @@ __all__ = [
     "ConditionGammaEstimate",
     "Contributor",
     "ContributorTrace",
+    "DecidedFactor",
     "GammaEvidence",
     "bleedthrough_evidence",
     "blocked_evidence",
@@ -76,6 +83,7 @@ __all__ = [
     "factor_sources",
     "frozen_refusal",
     "gamma_evidence",
+    "given_report_refusal",
     "pending_inclusion",
     "report_dict",
     "report_path",
@@ -90,8 +98,8 @@ GAMMA = "gamma"
 BLOCKED = "blocked"
 REPORT_KINDS: tuple[str, ...] = (BLEEDTHROUGH, GAMMA, BLOCKED)
 
-#: The version of the report's JSON layout.
-_REPORT_VERSION = 1
+#: The version of the report's JSON layout: 2 names the project and the decision (ADR-0179).
+_REPORT_VERSION = 2
 
 
 def _text(value: object) -> str:
@@ -607,12 +615,94 @@ def _evidence(path: str | PathLike[str], kind: str) -> object:
     raise ValueError(f"unknown report {kind!r} (known: {', '.join(REPORT_KINDS)})")
 
 
-def _as_dict(path: str | PathLike[str], kind: str, evidence: object) -> dict[str, object]:
+@dataclasses.dataclass(frozen=True)
+class DecidedFactor:
+    """The bleedthrough factor that a confirmation stores, as its report names it."""
+
+    condition_id: str
+    alpha: float | str
+    source: str
+    reference: str
+
+
+def _project_identity(path: str | PathLike[str]) -> dict[str, str]:
+    """Return the identity of the project: a checksum of its movies, and what it is made of.
+
+    It is the SHA-256 of the ``movie_id`` and the file checksum of each movie, or of the
+    ``molecule_id`` and the ``molecule_key`` of each molecule in a project with no movie: the
+    rule by which an analysis set knows a project (ADR-0178). A copy has the same identity.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project.correction_versions import _canonical, _sha256  # noqa: PLC0415
+
+    of, columns = "movies", ["movie_id", "sha256"]
+    with h5py.File(path, "r") as f:
+        if not f[of][TABLE].shape[0]:
+            of, columns = "molecules", ["molecule_id", "molecule_key"]
+        table = f[of][TABLE].fields(columns)[()]
+    rows = sorted([_text(row[name]) for name in columns] for row in table)
+    return {"of": of, "sha256": _sha256(_canonical(rows))}
+
+
+#: What the report of an approval says of each condition that the version freezes.
+_APPROVED_FIELDS = (
+    "condition_id",
+    "alpha",
+    "alpha_source",
+    "alpha_manual",
+    "gamma",
+    "gamma_source",
+    "gamma_manual",
+)
+
+
+def _decision(
+    path: str | PathLike[str], evidence: object, factor: DecidedFactor | None
+) -> dict[str, object] | None:
+    """Return the decision that the report of ``evidence`` is made for, or ``None``.
+
+    A bleedthrough report names the ``factor`` that its caller is to confirm. A gamma report
+    names the factors that an approval would freeze now, with the SHA-256 that the version
+    then holds (``factors_sha256``), and ``None`` while the factors cannot be approved.
+    """
+    if factor is not None:
+        if not isinstance(evidence, BleedthroughEvidence):
+            raise ValueError("only a bleedthrough report names a factor to confirm")
+        named = {
+            "condition_id": factor.condition_id,
+            "alpha": float(factor.alpha),
+            "source": factor.source,
+            "reference": factor.reference.strip(),  # as the store keeps it
+        }
+        return {"step": "alpha.confirm", "factors": [named]}
+    if not isinstance(evidence, GammaEvidence) or not evidence.valid:
+        return None
+    import h5py  # noqa: PLC0415
+
+    from tether.project import correction_versions as cv  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        frozen, _evidence_rows = cv._freeze(f, cv._applied(f))
+    conditions: Any = frozen["conditions"]
+    return {
+        "step": "gamma.approve",
+        "factors": [{name: c[name] for name in _APPROVED_FIELDS} for c in conditions],
+        "factors_sha256": cv._sha256(cv._canonical(frozen)),
+    }
+
+
+def _as_dict(
+    path: str | PathLike[str], kind: str, evidence: object, factor: DecidedFactor | None
+) -> dict[str, object]:
     """Return the JSON of the report of ``evidence``, the page ``kind`` of ``path``."""
     head: dict[str, object] = {
         "report": kind,
         "report_version": _REPORT_VERSION,
         "project": Path(path).name,
+        "project_identity": _project_identity(path),
+        "decision": _decision(path, evidence, factor),
     }
     if isinstance(evidence, BleedthroughEvidence):
         return {
@@ -661,12 +751,66 @@ def _as_dict(path: str | PathLike[str], kind: str, evidence: object) -> dict[str
     }
 
 
-def report_dict(path: str | PathLike[str], kind: str) -> dict[str, object]:
+def report_dict(
+    path: str | PathLike[str], kind: str, *, factor: DecidedFactor | None = None
+) -> dict[str, object]:
     """Return the report of the page ``kind`` (one of [`REPORT_KINDS`][]) for ``path``.
 
-    It is what [`write_report`][] writes as JSON. Raises ``ValueError`` for an unknown kind.
+    It is what [`write_report`][] writes as JSON. ``factor`` is the factor that a bleedthrough
+    report is the evidence of. Raises ``ValueError`` for an unknown kind, and for a ``factor``
+    with another page.
     """
-    return _as_dict(path, kind, _evidence(path, kind))
+    return _as_dict(path, kind, _evidence(path, kind), factor)
+
+
+def given_report_refusal(
+    path: str | PathLike[str],
+    kind: str,
+    report: str | PathLike[str],
+    *,
+    factor: DecidedFactor | None = None,
+) -> str | None:
+    """Return why the file ``report`` is not the evidence of the decision, else ``None``.
+
+    The decision is the confirmation of ``factor`` for the bleedthrough page, and the approval
+    of the factors as they are now for the gamma page. The report must have this version of the
+    layout and name the same project, page and factors, compared exactly (ADR-0179). The name
+    of the project file is not compared, so a project that was renamed keeps its reports.
+    """
+    try:
+        given = json.loads(Path(report).read_text(encoding="utf-8"))
+    except (OSError, RecursionError, ValueError) as exc:
+        return f"it cannot be read as JSON: {exc}"
+    if not isinstance(given, dict) or "report_version" not in given:
+        return "it is not a report of a correction page"
+    if given["report_version"] != _REPORT_VERSION:
+        return (
+            f"it has report version {given['report_version']!r}, and a decision needs version "
+            f"{_REPORT_VERSION}, which names the project and the factors; write it again"
+        )
+    decided = report_dict(path, kind, factor=factor)
+    if given.get("report") != kind:
+        return f"it is the report of the page {given.get('report')!r}, not {kind!r}"
+    if given.get("project_identity") != decided["project_identity"]:
+        named = given.get("project")
+        return f"it is of another project ({named!r}), or of other movies of this one"
+    if given.get("decision") is None:
+        return "it names no factors of a decision"
+    if given["decision"] != decided["decision"]:
+        return f"its factors are not those of the decision: {_difference(given, decided)}"
+    return None
+
+
+def _difference(given: dict[str, Any], decided: dict[str, Any]) -> str:
+    """Return the first condition whose factors differ between two reports, as text."""
+    named = given["decision"].get("factors") if isinstance(given["decision"], dict) else None
+    theirs = named if isinstance(named, list) else []
+    ours = [] if decided["decision"] is None else decided["decision"]["factors"]
+    for mine, other in zip_longest(ours, theirs):
+        if mine != other:
+            pair = (json.dumps(v, ensure_ascii=False) for v in (other, mine))
+            return "the report has {}, and the decision {}".format(*pair)
+    return "a molecule has another factor or method now, or a movie another trace generation"
 
 
 def _method_counts(path: str | PathLike[str]) -> dict[str, dict[str, int]]:
@@ -759,16 +903,22 @@ def _draw(report: dict[str, object], evidence: object, png: Path) -> None:
 
 
 def write_report(
-    path: str | PathLike[str], kind: str, json_path: str | PathLike[str]
+    path: str | PathLike[str],
+    kind: str,
+    json_path: str | PathLike[str],
+    *,
+    factor: DecidedFactor | None = None,
 ) -> list[Path]:
     """Write the report of the page ``kind`` for ``path``: the JSON and its PNG beside it.
 
     The PNG is ``<stem>.png`` beside ``json_path``. Returns the two paths written. The files
     are the same whoever calls this with the same project, so the page and ``tether
-    correct`` write equal reports. Raises ``ValueError`` for an unknown kind.
+    correct`` write equal reports. A caller that is to confirm a bleedthrough factor gives it
+    as ``factor``, so the report names it ([`report_dict`][]). Raises ``ValueError`` for an
+    unknown kind.
     """
     evidence = _evidence(path, kind)
-    report = _as_dict(path, kind, evidence)
+    report = _as_dict(path, kind, evidence, factor)
     target = Path(json_path)
     png = target.with_suffix(".png")
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -1978,6 +1978,12 @@ These rules apply to all the forms:
   their page first, as **Confirm factor** and **Approve** do. If the write is then refused or
   fails, Tether removes that report again. But Tether keeps a report that a stored approval
   names, because that decision stands.
+- **The evidence stays as it was recorded.** `tether correct report` never replaces a file that
+  is the evidence of a stored approval.
+- **A given report must name the same decision.** With `--report`, `bleedthrough` and `approve`
+  take only a report of the same project, the same page and the same factors. Its
+  `report_version` must be `2`. An approval that a project stored with an older report stays
+  valid.
 - **The reports go into one folder.** It is `<project>-reports` beside the project, for example
   `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
@@ -2100,7 +2106,9 @@ Write the report of one review page, as **Save report…** does. The report is a
 PNG image beside it, with the same stem. They are the same files that the page writes.
 
 ```text
-tether correct report [-h] [-o JSON]
+tether correct report [-h] [-o JSON] [--condition CONDITION] [--alpha ALPHA]
+                      [--source {donor-only-sample,estimated,literature,manual}]
+                      [--reference REFERENCE]
                       project {bleedthrough,gamma,blocked}
 ```
 
@@ -2109,22 +2117,53 @@ tether correct report [-h] [-o JSON]
 | `project` | required | The `.tether` project to read. |
 | `kind` | required | The page of the report: `bleedthrough`, `gamma` or `blocked`. |
 | `-o JSON`, `--output JSON` | a new file in the reports folder | The `.json` file to write. The PNG image goes beside it. |
+| `--condition CONDITION` | none | The `condition_id` of the factor that the report is the evidence of. Only for `bleedthrough`. |
+| `--alpha ALPHA` | none | The bleedthrough factor α of that condition, from 0 to 0.3. |
+| `--source {donor-only-sample,estimated,literature,manual}` | none | Where that α comes from. |
+| `--reference REFERENCE` | none | The reference of that source. |
 
 The command reads the project and writes no record into it. A report is evidence only when a
 decision records it: give it to `bleedthrough --report` or `approve --report`.
+
+Each report names its project and its decision:
+
+- `project_identity` is a SHA-256 checksum of the movies of the project. A project with no movie
+  uses its molecules. A renamed project and a copy keep the same checksum.
+- `decision` holds the factors of the decision that the report is made for, or `null`. A gamma
+  report holds the factors that `approve` would freeze now, or `null` while an approval is off. A
+  bleedthrough report holds the factor that `--condition`, `--alpha`, `--source` and
+  `--reference` give. Give all four together.
+
+If `-o` names an existing file, the command replaces it. But Tether refuses if the JSON file or the
+PNG image is the evidence of a stored approval. An approval stores the name and the SHA-256
+checksum of each evidence file, not its folder. So Tether also refuses for a copy of the evidence
+that has the same name in another folder. A file that has the name but other content is not
+evidence.
 
 **Exit codes:**
 
 - `0`: Tether wrote both files.
 - `1`: a file could not be written.
 - `2`: Tether refused before any write, for example because `-o` does not end in `.json`.
-  Tether also refuses a JSON or PNG file that is the project itself, by its path or by a link.
+  Tether also refuses a JSON or PNG file that is the project itself or the evidence of a stored
+  approval, by its path or by a link. An incomplete factor, or one that cannot be confirmed, is
+  refused too.
 
 ### Example — save the gamma report
 
 ```console
 $ tether correct report exp.tether gamma
 exp.tether: wrote the gamma report exp-reports/gamma-20261211T021201395217Z.json and gamma-20261211T021201395217Z.png
+```
+
+### Example — write a report first, and confirm the factor with it
+
+```console
+$ tether correct report exp.tether bleedthrough -o alpha.json --condition KJG_231027 --alpha 0.1 --source donor-only-sample --reference donly.tether
+exp.tether: wrote the bleedthrough report alpha.json and alpha.png
+$ tether correct bleedthrough exp.tether KJG_231027 --alpha 0.1 --source donor-only-sample --reference donly.tether --report alpha.json --by "A. Curator"
+exp.tether: bleedthrough factor of KJG_231027, version 1: α 0.1, donor-only-sample, confirmed by A. Curator; the correction state is GAMMA_REVIEW
+  evidence: alpha.json
 ```
 
 ## `tether correct bleedthrough`
@@ -2148,7 +2187,7 @@ tether correct bleedthrough [-h] --alpha ALPHA --source
 | `--alpha ALPHA` | required | The bleedthrough factor α, from 0 to 0.3. |
 | `--source {donor-only-sample,estimated,literature,manual}` | required | Where α comes from. |
 | `--reference REFERENCE` | none | The reference of the source, for example the donor-only project. A confirmation needs it. |
-| `--report JSON` | a new bleedthrough report | The report that is the evidence. Without it, Tether writes the bleedthrough report first. |
+| `--report JSON` | a new bleedthrough report | The report that is the evidence. It must be a [bleedthrough report](#tether-correct-report) of this project that names this factor. Without it, Tether writes the report first. |
 | `--no-confirm` | off | Store the value with no confirmation. A value, source and reference equal to the latest version store nothing. |
 | `--by NAME` | your login name | The name of the person who confirms. The default is the operating-system login name, as for `tether approve`. |
 
@@ -2172,7 +2211,8 @@ before it writes a report. Apply the version first with `tether correct apply`.
 - `1`: the write failed, for example because the project is locked or no molecule has the
   condition.
 - `2`: Tether refused before any write. The reasons are an α outside the range, a source with no
-  reference and a project that cannot be opened. A change of a frozen factor is refused too.
+  reference and a project that cannot be opened. A change of a frozen factor is refused too. So
+  is a `--report` of another project, page or factor, or of an earlier report version.
 
 ### Example — confirm α from a donor-only sample
 
@@ -2280,7 +2320,7 @@ tether correct approve [-h] [--report JSON] [--by NAME] project
 | Argument | Default | Meaning |
 |---|---|---|
 | `project` | required | The `.tether` project to approve. |
-| `--report JSON` | a new gamma report | The report that is the evidence. Without it, Tether writes the gamma report first. |
+| `--report JSON` | a new gamma report | The report that is the evidence. It must be a [gamma report](#tether-correct-report) of this project that names the factors as they are now. Without it, Tether writes the report first. |
 | `--by NAME` | your login name | The name of the person who approves. The default is the operating-system login name, as for `tether approve`. |
 
 An approval needs a confirmed α and a valid γ for each condition. The message of a refusal
@@ -2290,7 +2330,8 @@ names what is missing. After the approval, apply the version with `tether correc
 
 - `0`: Tether stored the correction version.
 - `1`: the write failed, for example because the project is locked.
-- `2`: Tether refused before any write. The message says what is missing.
+- `2`: Tether refused before any write. The message says what is missing. Or `--report` is of
+  another project, page or factors, or of an earlier report version.
 
 ### Example — approve the factors
 

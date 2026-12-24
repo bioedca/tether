@@ -65,7 +65,7 @@ _EXPECTED_OPTION_COUNTS = {
     "calculate-again": 1,
     "correct run": 2,
     "correct show": 1,
-    "correct report": 1,
+    "correct report": 5,
     "correct bleedthrough": 6,
     "correct contributor": 3,
     "correct override": 3,
