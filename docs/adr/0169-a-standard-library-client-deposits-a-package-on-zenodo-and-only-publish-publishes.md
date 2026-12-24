@@ -112,6 +112,12 @@ ones of Zenodo's answer. A reconcile reads each file whose copy has the right si
 same two checks. So a file is complete only when Zenodo's copy is the file that the manifest
 names.
 
+**Note, 2026-12-24 (#1922).** Since #958, an upload reads and checks each file before it sends
+the first byte of any file. It then checks the bytes again as it sends them. The client also
+checks, before the first request and each time it opens a file, that the file is a regular file
+inside the package and not a link. The manifest gives no SHA-256 for `README.txt`, but it holds
+its text. So the size and the SHA-256 of `README.txt` must be the ones of that text in UTF-8.
+
 ### Reconcile and retry
 
 `reconcile` lists each file as complete, not complete or missing, and each file of the draft that
@@ -144,6 +150,12 @@ answer is lost, the client reads the record in the same way, and `NotPublished` 
 can still publish it. A refusal of the request (any code that is not transient) raises
 `DepositError`, and the draft is kept. The result gives the DOI, the concept DOI, the record id
 and URL, the version text and the SHA-256 of the manifest, which #957 saves.
+
+**Note, 2026-12-24 (#1922).** The result also says whether the SHA-256 of the manifest was
+checked, in `manifest_checked`. It is true from `publish`, which compares the size and the MD5 of
+`manifest.json` in the draft just before its request. It is false from `read_publication`, which
+returns the SHA-256 that its caller gives. An upload sends each file to the bucket of the deposit
+that it read, not to the one that the caller's `Draft` holds.
 
 The check has a limit. The deposit API takes no condition with the publish request, and it has no
 lock, so Zenodo publishes the draft as it is when the request arrives. The check holds only if
