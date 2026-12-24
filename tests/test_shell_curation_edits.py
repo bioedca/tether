@@ -1209,10 +1209,14 @@ def test_a_key_no_row_shows_is_named_by_the_key(shell, tmp_path) -> None:
 
 
 def test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it(
-    shell, qtbot, tmp_path
+    shell, qtbot, tmp_path, monkeypatch
 ) -> None:
-    from tether.gui.messages import _HISTORY_LIMIT
+    from tether.gui import messages
 
+    # The panel lays its rows out for each message, so the 2000 messages of the real limit
+    # took 70 to 100 s on macOS (#2153). The line is dropped the same way at a small limit.
+    limit = 20
+    monkeypatch.setattr(messages, "_HISTORY_LIMIT", limit)
     project, keys = _loaded(shell, tmp_path)
     line = f"Molecule mol-0 has the key {keys[0]}"
 
@@ -1221,7 +1225,7 @@ def test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it(
     assert [m.text for m in shell.messages.history].count(line) == 1
 
     # A long session pushes the line out of the panel, which keeps its latest messages.
-    for i in range(_HISTORY_LIMIT):
+    for i in range(limit):
         shell.messages.post(f"Filler {i}")
     assert line not in [m.text for m in shell.messages.history]
 
