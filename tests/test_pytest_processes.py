@@ -11,6 +11,7 @@ they neither read nor depend on the tests of this repository.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -346,6 +347,65 @@ def test_a_test_that_two_processes_ran_is_an_error(tmp_path: Path) -> None:
     parts = [_report(tmp_path / "1.xml", "test_a"), _report(tmp_path / "2.xml", "test_a")]
     with pytest.raises(pytest.UsageError, match="two pytest processes ran checks.test_a::test_a"):
         processes.merge_reports(parts, [0, 0], tmp_path / "joined.xml")
+
+
+def _peaks(folder: Path) -> list[str]:
+    """The names of the processes that left their peak memory, each with a value in bytes."""
+    found = [json.loads(path.read_text(encoding="utf-8")) for path in folder.glob("peak-*.json")]
+    for entry in found:
+        assert 2**22 < entry["peak_bytes"] < 2**34, entry  # bytes: over 4 MiB, under 16 GiB
+    return sorted(entry["process"] for entry in found)
+
+
+#: A test that starts a pytest process of its own, as some tests of this repository do.
+_STARTS_PYTEST = (
+    "import os, subprocess, sys\n\n\ndef test_starts_pytest():\n"
+    "    assert 'TETHER_RUNNER_REPORT' not in os.environ\n"
+    "    command = [sys.executable, '-m', 'pytest', 'checks/test_alpha.py']\n"
+    "    assert subprocess.run(command, check=False).returncode == 0\n"
+)
+
+
+def test_each_process_of_a_split_run_reports_its_peak_memory(tmp_path: Path) -> None:
+    root = _tree(tmp_path, {"test_bad.py": _FAILING, "test_nested_run.py": _STARTS_PYTEST})
+    folder = tmp_path / "runner"
+    code, output, split = _run(root, count="3", **{processes.REPORT_ENV: str(folder)})
+    assert code == 1, output  # the failed test, and nothing else
+    assert _outcomes(split)[("checks.test_nested_run", "test_starts_pytest")] == "passed", output
+    expected = [f"process {index} of 3" for index in (1, 2, 3)]
+    assert _peaks(folder) == expected
+    for name in expected:
+        assert f"\n[{processes.REPORT_ENV}] {name}: peak resident memory" in output, output
+
+
+def test_each_worker_reports_its_peak_memory(tmp_path: Path) -> None:
+    pytest.importorskip("xdist")
+    folder = tmp_path / "runner"
+    workers = ("-p", "xdist", "-n", "2", "--dist", "load", "--max-worker-restart", "0")
+    code, output, _ = _run(_tree(tmp_path), *workers, **{processes.REPORT_ENV: str(folder)})
+    assert code == 0, output
+    assert _peaks(folder) == ["controller of the workers", "worker gw0", "worker gw1"]
+
+
+def test_an_ordinary_run_reports_one_process_and_none_without_the_folder(tmp_path: Path) -> None:
+    root, folder = _tree(tmp_path), tmp_path / "runner"
+    code, output, _ = _run(root, **{processes.REPORT_ENV: str(folder)})
+    assert code == 0, output
+    assert _peaks(folder) == ["the one process"]
+    code, output, _ = _run(root, **{processes.REPORT_ENV: ""})
+    assert code == 0 and processes.REPORT_ENV not in output, output
+
+
+@pytest.mark.parametrize(("extra", "status"), [({}, 0), ({"test_bad.py": _FAILING}, 1)])
+def test_a_report_that_cannot_be_written_changes_no_status(
+    tmp_path: Path, extra: dict[str, str], status: int
+) -> None:
+    root = _tree(tmp_path, extra)
+    in_the_way = tmp_path / "file"
+    in_the_way.write_text("", encoding="utf-8")
+    code, output, _ = _run(root, **{processes.REPORT_ENV: str(in_the_way)})
+    assert code == status, output
+    assert f"[{processes.REPORT_ENV}] no peak memory: " in output, output
 
 
 def _config(*arguments: str, maxfail: int = 0) -> types.SimpleNamespace:

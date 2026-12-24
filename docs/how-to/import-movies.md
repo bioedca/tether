@@ -95,6 +95,8 @@ frame values. These controls are below the frame view:
 - **Black** and **White** set the contrast. Values at or below **Black** show as black, and
   values at or above **White** show as white.
 - The frame slider shows a different frame of the movie. The contrast stays as you set it.
+  While Tether reads the frame, the text beside the slider names it, for example *Reading
+  frame 4…*.
 
 For a movie pair, each file is one channel, so the page hides **Layout**, **Donor** and the
 rectangles. Skip steps 1 to 3. The frame steps and **Apply** stay.
