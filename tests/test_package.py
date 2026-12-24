@@ -542,3 +542,31 @@ def test_verify_reads_no_frame_file_that_is_not_a_whole_listed_copy(tmp_path, mo
     problems = P.verify_package(out)
     assert any("extra.ets is in the package but not in the manifest" in p for p in problems)
     assert calls == []
+
+
+def test_a_plan_without_the_download_names_each_source_placeholder_once(
+    tmp_path, monkeypatch
+) -> None:
+    """#2204: a source of two projects, and one with no recorded checksum; no byte is read."""
+    from tether.services import movie_locations
+
+    first = _project(tmp_path / "work")
+    second = _project(tmp_path / "work", name="second.tether")
+    unknown = _project(tmp_path / "unknown", name="unknown.tether", sha="")
+    projects = [first.path, second.path, unknown.path]
+    movies = {tmp_path / "work" / "movie.tif", tmp_path / "unknown" / "movie.tif"}
+    assert P.plan_package(projects, download=False).source_placeholders == ()
+    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p) in movies)
+    plan = P.plan_package(projects, download=False)
+    assert plan.placeholders == () and not plan.complete
+    assert len(plan.source_placeholders) == 2
+    for movie in movies:
+        (line,) = [p for p in plan.source_placeholders if str(movie) in p]
+        assert f"downloads {len(_MOVIE)} bytes" in line and "movie:mov-1" in line
+    whole = P.plan_package(projects[:2], download=False)
+    with pytest.raises(P.PackageError, match="not complete") as caught:
+        P.write_package(whole, tmp_path / "pkg")
+    assert caught.value.problems == whole.source_placeholders
+    assert not (tmp_path / "pkg").exists()
+    permitted = P.plan_package(projects[:2])
+    assert permitted.complete and permitted.source_placeholders == ()

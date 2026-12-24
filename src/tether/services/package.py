@@ -8,7 +8,8 @@ command line, and a recipe step can name each:
 * ``package create`` plans the package of one or more projects and writes it into a new
   folder ([`plan_package`][tether.project.package.plan_package],
   [`write_package`][tether.project.package.write_package]). A plan that is not complete is
-  refused before anything is written.
+  refused before anything is written, and so is one with a cloud placeholder that the
+  request does not permit it to download (#2204).
 * ``package check`` is the check of #952 before a package is written or uploaded
   ([`check_package`][tether.project.package_check.check_package]), with its JSON report.
 * ``package verify`` reads a written package again and lists each problem
@@ -62,7 +63,9 @@ class PackageCreateRequest(Request):
     """Write the package of ``projects`` into the new folder ``output``.
 
     ``map_files`` are the map files that the calibrations of the projects used: a project
-    records only the name and the checksum of a map file (ADR-0146).
+    records only the name and the checksum of a map file (ADR-0146). ``download`` permits the
+    command to read a file that a cloud provider keeps as a placeholder, which downloads it.
+    Without it, a package with a placeholder is refused and none is read (#2204).
     """
 
     COMMAND: ClassVar[str] = PACKAGE_CREATE
@@ -71,6 +74,7 @@ class PackageCreateRequest(Request):
     projects: tuple[str, ...]
     output: str
     map_files: tuple[str, ...] = ()
+    download: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -169,10 +173,14 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
     if output.exists():
         raise RequestRefused(f"{output} exists; a package is written into a new folder")
     try:
-        plan = plan_package(request.projects, map_files=request.map_files)
+        plan = plan_package(
+            request.projects, map_files=request.map_files, download=request.download
+        )
     except PackageError as exc:
         raise RequestRefused(str(exc)) from exc
     if not plan.complete:
+        placeholders = plan.placeholders + plan.source_placeholders
+        permit = "  To download the files not on this disk and write the package, give --download."
         raise RequestRefused(
             "\n".join(
                 [
@@ -180,6 +188,8 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
                     "(tether package check gives the report):",
                     *(f"  missing: {m}" for m in plan.missing),
                     *(f"  no recorded checksum: {u}" for u in plan.unverified),
+                    *(f"  not on this disk: {p}" for p in placeholders),
+                    *([permit] if placeholders else []),
                 ]
             )
         )
