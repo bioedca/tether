@@ -776,6 +776,9 @@ class CurationEventFilter:
     focus widget (which stays the text field throughout propagation) keeps the
     category field fully exempt, so editing text never fires a curation action.
 
+    A focused table with the property [`ROW_KEYS_PROPERTY`][] keeps the plain ``↑`` and ``↓``,
+    which choose its row (#2140). ``←`` and ``→`` still change the molecule there.
+
     A focused push button keeps the keys it owns natively — ``Space``, ``Enter``
     and ``Return`` (#832) — so the start-page buttons and **Un-reject selected**
     activate from the keyboard. ``Space`` is passed through to the button. A
@@ -784,9 +787,6 @@ class CurationEventFilter:
     the key, as a dialog's auto-default button does. Every other curation key
     (``←``/``→``, ``Backspace``, the category digits …) still curates with a button
     focused.
-
-    A focused table with the property [`ROW_KEYS_PROPERTY`][] keeps the plain ``↑`` and ``↓``,
-    which choose its row (#2140). ``←`` and ``→`` still change the molecule there.
 
     Install with [`install`][] (defaults to the running ``QApplication``) and
     tear down with [`remove`][] — important under pytest-qt, whose
