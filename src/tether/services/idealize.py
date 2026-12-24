@@ -667,10 +667,12 @@ def stored_path(project_path: str | Path, row: int, molecule_key: str) -> Stored
     column of the molecule list does. The join is on the row's unique ``molecule_id``, since
     two rows can share a ``molecule_key``; ``molecule_key`` only checks that the row is still
     the molecule the list shows. Only the one row of the path is read, so a selection stays
-    quick in a project with many molecules.
+    quick in a project with many molecules. An ebFRET path stored before #2133 has an extra
+    last axis of length 1, which is dropped; any other extra axis gives a reason.
     """
     import h5py
 
+    from tether.idealize.driver import path_by_frame
     from tether.io.schema import TABLE
     from tether.project.idealize import IDEALIZATION_GROUP, list_idealizations
 
@@ -700,4 +702,9 @@ def stored_path(project_path: str | Path, row: int, molecule_key: str) -> Stored
         group = f[IDEALIZATION_GROUP][name]
         if "idealized" not in group:
             return StoredPath(model_name=name, reason=f"model {name} stores no path")
-        return StoredPath(path=group["idealized"][index], model_name=name)
+        try:
+            path = path_by_frame(group["idealized"][index : index + 1], "idealized", name)[0]
+        except ValueError:
+            why = f"the path that model {name} stores does not have one value for each frame"
+            return StoredPath(model_name=name, reason=why)
+        return StoredPath(path=path, model_name=name)

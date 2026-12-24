@@ -969,19 +969,46 @@ def test_a_trace_shorter_than_the_stored_paths_shows_its_own_frames(shell, tmp_p
         assert shell.trace_dock.fret_note == "Idealized path: vbconhmm"
 
 
-def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path) -> None:
+def _reshape_paths(path, reshape) -> None:
+    """Store the model's paths again as ``reshape`` returns them."""
     import h5py
 
-    path = _stored_fit(tmp_path, [0.3, 0.6])
-    with h5py.File(path, "r+") as f:  # the shape an ebFRET fit stores today (#2133)
+    with h5py.File(path, "r+") as f:
         group = f["idealization/vbconhmm"]
-        paths = group["idealized"][()]
-        del group["idealized"]
-        group["idealized"] = paths[:, :, None]
+        for member in ("idealized", "state_path"):
+            stored = group[member][()]
+            del group[member]
+            group[member] = reshape(stored)
+
+
+def test_a_path_with_the_extra_axis_of_an_old_ebfret_fit_is_drawn(shell, tmp_path) -> None:
+    path = _stored_fit(tmp_path, [0.3, 0.6])
+    _reshape_paths(path, lambda paths: paths[:, :, None])  # as stored before #2133 (#2155)
+    assert shell.load_project(path) is not None
+    assert _drawn(shell) == pytest.approx(0.3)
+    shell.molecule_list.setCurrentRow(1)
+    assert _drawn(shell) == pytest.approx(0.6)
+    assert shell.trace_dock.idealized_path.shape == (10,)
+    assert shell.status_message == "Molecule mol-1 (2/2)"
+
+
+@pytest.mark.parametrize(
+    ("reshape", "why"),
+    [
+        (lambda paths: paths[:, :-1], "does not match the frames of the trace"),
+        (
+            lambda paths: np.repeat(paths[:, :, None], 2, axis=2),
+            "does not have one value for each frame",
+        ),
+    ],
+    ids=["one frame short", "two values for each frame"],
+)
+def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path, reshape, why) -> None:
+    path = _stored_fit(tmp_path, [0.3, 0.6])
+    _reshape_paths(path, reshape)
     assert shell.load_project(path) is not None
     shell.molecule_list.setCurrentRow(1)
     assert _drawn(shell) is None
     assert shell.status_message == (
-        "Molecule mol-1 (2/2); no idealized path: the path that model vbconhmm stores does "
-        "not match the frames of the trace"
+        f"Molecule mol-1 (2/2); no idealized path: the path that model vbconhmm stores {why}"
     )
