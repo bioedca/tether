@@ -147,7 +147,6 @@ def test_a_file_made_during_the_copy_is_kept(tmp_path, monkeypatch) -> None:
     assert target.read_bytes() == b"keep"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
 def test_a_personal_copy_has_the_permissions_of_a_new_file(tmp_path) -> None:
     """The project's owner must be able to read the copy to merge it."""
     from tether.services.merge_curation import create_personal_copy
