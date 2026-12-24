@@ -97,6 +97,24 @@ def test_a_pipeline_tag_is_shown_with_its_button_off(panel) -> None:
 
 @pytest.mark.gui
 @_needs_qt
+def test_an_ampersand_in_a_tag_is_shown_and_the_click_removes_the_whole_tag(panel, qtbot) -> None:
+    """Qt reads a lone ``&`` of a button's text as a shortcut mark and hides it (#1870)."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    removed: list[str] = []
+    panel.connect_remove(removed.append)
+    panel.show_tags(("R&D",))
+    button = panel.tag_button("R&D")
+    assert button.text() == "R&&D ×"  # drawn as "R&D ×"
+    assert QtGui.QKeySequence.mnemonic(button.text()).isEmpty()
+    assert button.accessibleName() == "Tag R&D"
+
+    qtbot.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+    assert removed == ["R&D"]
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_row_is_off_while_nothing_is_shown_or_the_project_is_read_only(panel) -> None:
     from tether.gui.tags import NO_TAGS_TEXT, NOTHING_SHOWN_TEXT
 
