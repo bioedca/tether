@@ -158,11 +158,12 @@ _LEAST_LINES = 8
 
 
 def scrolled_panel() -> tuple[Any, Any]:
-    """Return a scroll area and its content, for a dock lower than its wrapped text (#1954).
+    """Return a scroll area and the layout in it, for a dock lower than its wrapped text (#1954).
 
-    The caller gives the content its layout. The area is never narrower than the content asks
-    for before its text wraps, and it keeps the width of the scroll bar free, so nothing scrolls
-    sideways. It can be lower than the content, down to a few lines (#2144).
+    The caller fills the layout, a ``QVBoxLayout``. Qt asks for it before ``setWidget``, so it is
+    made here. The area is never narrower than the content asks for before its text wraps, and it
+    keeps the width of the scroll bar free, so nothing scrolls sideways. It can be lower than the
+    content, down to a few lines (#2144).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -191,13 +192,14 @@ def scrolled_panel() -> tuple[Any, Any]:
 
     area = Area()
     content = Content()
+    layout = QtWidgets.QVBoxLayout(content)
     area.setWidgetResizable(True)
     area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
     area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     # The keyboard reaches the area to scroll it; a click on its text leaves the focus alone.
     area.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
     area.setWidget(content)
-    return area, content
+    return area, layout
 
 
 class RankerPanel:
@@ -206,8 +208,7 @@ class RankerPanel:
     def __init__(self) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
-        self._widget, content = scrolled_panel()
-        layout = QtWidgets.QVBoxLayout(content)
+        self._widget, layout = scrolled_panel()
         self._model = QtWidgets.QLabel("No project is open.")
         self._model.setAccessibleName("Ranker model")
         self._score = QtWidgets.QLabel("")

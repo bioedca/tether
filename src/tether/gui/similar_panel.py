@@ -142,9 +142,8 @@ class SimilarPanel:
         self._change_scope = change_scope
         self._assign = assign
         # The panel scrolls where the dock is lower than its text and a few results (#2144).
-        self._widget, content = scrolled_panel()
+        self._widget, layout = scrolled_panel()
         self._widget.setAccessibleName("Similar traces")
-        layout = QtWidgets.QVBoxLayout(content)
 
         scope_row = QtWidgets.QHBoxLayout()
         scope_row.addWidget(QtWidgets.QLabel("Search in"))
