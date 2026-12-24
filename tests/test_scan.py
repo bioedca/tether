@@ -285,6 +285,48 @@ def test_a_cancel_keeps_the_stored_candidates_and_the_rest_can_run_again(frozen,
     assert len(store.read_scan_candidates(path)) == 3
 
 
+def test_a_scan_that_loses_the_lock_stops_and_stores_nothing_more(frozen, sidecar) -> None:
+    path, _ = frozen
+    thief = Project.open(path)
+
+    def steal() -> None:
+        if len(sidecar.calls) == 2:
+            thief.steal_lock()  # while the second fit runs
+
+    sidecar.after = steal
+    with pytest.raises(CommandFailed, match="the scan stopped"):
+        service.run(_request(path))
+    thief.release_lock()
+    assert len(sidecar.calls) == 2
+    assert [c.name for c in store.read_scan_candidates(path)] == ["all_vbconhmm_K1"]
+    assert service.scan_table(path)[-1].values["score_type"] == "fit queued"
+
+    sidecar.after = lambda: None
+    seen = []
+    with _locked(Project.open(path)) as project:
+        again = service.retry_held(
+            service.ScanRetryRequest(project=str(path)),
+            project,
+            on_fit=lambda done, total: seen.append((done, total)),
+        )
+    assert [f.state for f in again.fits] == ["done", "done"]
+    assert seen == [(0, 2), (1, 2)]
+    assert len(store.read_scan_candidates(path)) == 3
+
+
+def test_a_fit_with_no_state_path_is_a_failed_fit(frozen, sidecar, monkeypatch) -> None:
+    path, _ = frozen
+
+    def no_path(*args, **options):
+        return replace(sidecar(*args, **options), state_paths={})
+
+    monkeypatch.setattr(service, "_runner", no_path)
+    (fit,) = service.run(_request(path, families=("vbfret",), nstates=(2,))).fits
+    assert fit.state == "failed"
+    assert "no state path" in fit.error
+    assert not store.read_scan_candidates(path)
+
+
 def test_a_retry_makes_no_second_fit_of_a_stored_candidate(frozen, sidecar) -> None:
     # A process can end between the write of the candidate and the write of its job.
     path, _ = frozen
@@ -347,6 +389,24 @@ def _person():
     from tether.project.correction_states import Actor
 
     return Actor.person("A. Curator")
+
+
+def test_an_interpreter_that_does_not_start_stops_a_scan_and_a_retry(
+    frozen, sidecar, monkeypatch, tmp_path
+) -> None:
+    path, _ = frozen
+    sidecar.broken = {2}
+    service.run(_request(path, nstates=(2,)))
+    before = _bytes(path)
+    monkeypatch.undo()  # the real probe
+    given = {"project": str(path), "sidecar_python": str(tmp_path / "no-python")}
+    for start, request in (
+        (service.run, _request(path, **given)),
+        (service.retry, service.ScanRetryRequest(**given)),
+    ):
+        with pytest.raises(SidecarUnavailable, match="not available"):
+            start(request)
+    assert _bytes(path) == before
 
 
 def test_a_scan_needs_the_sidecar_and_the_lock(frozen, sidecar, monkeypatch) -> None:
@@ -593,6 +653,10 @@ def test_a_candidate_of_a_project_that_cannot_be_read_is_stale(tmp_path, sidecar
     other.path.rename(other.path.with_suffix(".away"))
     ((why,),) = store.stale_reasons(project.path, candidates).values()
     assert why.startswith("two.tether")
+    third, _ = _store(tmp_path / "c", "three")
+    third.path.rename(other.path)
+    ((why,),) = store.stale_reasons(project.path, candidates).values()
+    assert "is not the project that was linked" in why
 
 
 def test_the_readiness_counts_the_candidates_when_there_is_no_model(frozen, sidecar) -> None:
