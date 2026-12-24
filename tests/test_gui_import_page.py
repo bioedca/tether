@@ -1467,3 +1467,96 @@ def test_a_movie_pair_has_no_halves_row(page, qtbot, tmp_path) -> None:
     assert page.entries[0].is_pair
     assert page.halves is None and page.halves_label.text() == ""
     assert not page._layout_form.isRowVisible(page.halves_label)
+
+
+# --- the selection of the project's tables (#2200) -----------------------------------------
+
+
+def _project_with_two_moved_movies(tmp_path, name: str = "two.tether"):
+    """A project whose movies ``a.tif`` and ``b.tif`` have no stored record and are elsewhere."""
+    project = build_project(tmp_path, name=name)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(exist_ok=True)
+    files = [_write_movie(elsewhere / f"{stem}.tif", seed=ord(stem)) for stem in "ab"]
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies/table"]
+        table.resize((2,))
+        rows = [table[0], table[0]]
+        for file, row in zip(files, rows, strict=True):
+            row["movie_id"] = file.stem.encode()
+            row["uri"] = file.name.encode()
+            row["sha256"] = hashlib.sha256(file.read_bytes()).hexdigest().encode()
+        for index, row in enumerate(rows):
+            table[index] = row
+    return project, files
+
+
+def _names(table) -> list[str]:
+    return [table.item(row, 0).text() for row in range(table.rowCount())]
+
+
+def _highlighted(table) -> list[str]:
+    """The first cell of each highlighted row, which is also the row the buttons act on."""
+    rows = sorted({index.row() for index in table.selectedIndexes()})
+    assert rows == ([table.currentRow()] if table.currentRow() >= 0 else [])
+    return [table.item(row, 0).text() for row in rows]
+
+
+@needs_qt
+def test_a_source_linked_again_stays_selected_when_its_row_changes(page, qtbot, tmp_path) -> None:
+    project, (_a, b) = _project_with_two_moved_movies(tmp_path)
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        assert _names(page.source_table) == ["a.tif", "b.tif"]
+        page.source_table.selectRow(1)
+        assert page.relink(page.sources[1].source_id, b)
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+    finally:
+        project.release_lock()
+    assert "Linked b.tif again" in page.message
+    # The source linked again has a stored record now, and those come first.
+    assert _names(page.source_table) == ["b.tif", "a.tif"]
+    assert _highlighted(page.source_table) == ["b.tif"]
+
+
+@needs_qt
+def test_the_selected_source_and_movie_stay_selected_after_a_refresh(page, qtbot, tmp_path) -> None:
+    project, (_a, b) = _project_with_two_moved_movies(tmp_path)
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        assert _highlighted(page.source_table) == _highlighted(page.time_table) == []
+        page.source_table.selectRow(0)
+        page.time_table.selectRow(1)
+
+        def kept() -> bool:
+            return (_highlighted(page.source_table), _highlighted(page.time_table)) == (
+                ["a.tif"],
+                ["b.tif"],
+            )
+
+        movie_id = page.frame_times[1].movie_id
+        assert page.give_frame_time(movie_id, 0.1) and kept()
+        assert page.confirm_frame_time(movie_id) and kept()
+        # The link of the other source moves the selected one down a row.
+        assert page.relink(page.sources[1].source_id, b)
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+        assert _names(page.source_table) == ["b.tif", "a.tif"] and kept()
+        page.set_project(project.path, None)  # the same project, read-only
+        assert kept()
+    finally:
+        project.release_lock()
+
+
+@needs_qt
+def test_another_project_opens_with_no_source_and_no_movie_selected(page, tmp_path) -> None:
+    first, _files = _project_with_two_moved_movies(tmp_path, "first.tether")
+    # The second project holds the same ids, as a copy of a project does.
+    second, _files = _project_with_two_moved_movies(tmp_path, "second.tether")
+    page.set_project(first.path, None)
+    page.source_table.selectRow(1)
+    page.time_table.selectRow(1)
+    page.set_project(second.path, None)
+    assert _names(page.source_table) == ["a.tif", "b.tif"]
+    assert _highlighted(page.source_table) == _highlighted(page.time_table) == []
