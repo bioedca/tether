@@ -1198,6 +1198,7 @@ computer:
 - Whether the application opens your last project when it starts.
 - The theme, whether accept and reject show the next trace, and the detail level.
 - The default work folder, and the folder you last chose to save each kind of file in.
+- The columns that the molecule list shows, and their widths.
 - Which first-use hints have shown.
 
 **Edit → Preferences…** shows these settings in one window, with the trace colors and the
