@@ -527,6 +527,32 @@ def _windows_shown(qapp):
         qapp.removeEventFilter(watcher)
 
 
+def test_no_part_of_the_main_window_opens_as_its_own_window(qapp, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    with _windows_shown(qapp) as shown:
+        shell = TetherShell()
+        qtbot.addWidget(shell.window)
+        try:
+            assert shown == []
+            shell.show()
+            for section in shell.sections.visible_sections():
+                shell.set_section(section.id)
+            assert shown == [f"QMainWindow: {shell.window.windowTitle()}"]
+
+            shell.set_section("prepare")
+            buttons = shell.import_page.widget.findChildren(QtWidgets.QPushButton)
+            (use,) = [b for b in buttons if b.text() == "Use in &extraction"]
+            assert use.isVisible()
+            # The warning that holds the other button is hidden until a plot needs it.
+            go_to = shell.analysis_section.go_to_corrections_button
+            assert go_to.isVisibleTo(go_to.parentWidget())
+        finally:
+            shell.close()
+
+
 @pytest.mark.parametrize("drifted", [True, False])
 def test_no_part_of_the_seed_dialog_opens_as_its_own_window(qapp, qtbot, drifted) -> None:
     from pyqtgraph.Qt import QtWidgets

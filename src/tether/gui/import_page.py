@@ -540,9 +540,10 @@ class ImportPage:
         out_row.addWidget(self._recipe_button)
         self._use_button = QtWidgets.QPushButton("Use in &extraction")
         self._use_button.clicked.connect(self.use_in_extraction)
-        self._use_button.setHidden(self._use_movie is None)
         out_row.addWidget(self._use_button)
         outer_layout.addLayout(out_row)
+        # Once the button is on the page: with no parent it would show as a window (#2190).
+        self._use_button.setHidden(self._use_movie is None)
         self._kind_changed()
         self._show_project()
 
