@@ -190,6 +190,115 @@ def test_a_refusal_of_the_store_names_the_variable_and_never_the_token(
     assert read_token("sandbox") == _SANDBOX
 
 
+# --- a store that does not report a failure -----------------------------------------------------
+
+
+class _SilentStore(_MemoryStore):
+    """A store that drops a write or a delete and reports nothing, as KDE Wallet can."""
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        if self.refuse != "set":
+            super().set_password(service, username, password)
+
+    def delete_password(self, service: str, username: str) -> None:
+        if self.refuse != "delete":
+            super().delete_password(service, username)
+
+
+def test_kde_wallet_is_read_back_after_a_write_and_a_delete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`DBusKeyring` of ``keyring`` 25.7.0 drops the return codes of both calls (#1993)."""
+    (wallet,) = (name for _, cls, name in _REAL_STORES if cls == "DBusKeyring")
+    memory = _SilentStore()
+    monkeypatch.setattr(token_store, "_os_store", lambda: (wallet, memory))
+    memory.refuse = "set"
+    with pytest.raises(CredentialStoreError, match=TOKEN_VARIABLE) as caught:
+        store_token("sandbox", _SANDBOX)
+    assert str(caught.value).startswith(f"{wallet} did not keep the sandbox token")
+    memory.refuse = None
+    assert store_token("sandbox", _SANDBOX) == wallet
+    memory.refuse = "set"
+    with pytest.raises(CredentialStoreError) as caught:
+        store_token("sandbox", _PRODUCTION)
+    _holds_no_token(str(caught.value))
+    assert read_token("sandbox") == _SANDBOX, "the entry still holds the old token"
+    memory.refuse = "delete"
+    with pytest.raises(CredentialStoreError, match=TOKEN_VARIABLE) as caught:
+        delete_token("sandbox")
+    assert str(caught.value).startswith(f"{wallet} did not remove the sandbox token")
+    _holds_no_token(str(caught.value))
+    memory.refuse = None
+    assert delete_token("sandbox") is True
+    assert memory.entries == {}
+
+
+# --- two stores on this computer ----------------------------------------------------------------
+
+
+class _RankedStore(_MemoryStore):
+    """A store in memory with a priority. A call returns the store itself, as a class would
+    return a new object that reads the same entries."""
+
+    def __init__(self, priority: float) -> None:
+        super().__init__()
+        self.priority = priority
+
+    def __call__(self) -> _RankedStore:
+        return self
+
+
+@pytest.fixture
+def two_stores(monkeypatch: pytest.MonkeyPatch) -> tuple[_RankedStore, _RankedStore]:
+    """Two stores that can both run here; the first has the higher priority."""
+    stores = (_RankedStore(5.0), _RankedStore(4.9))
+    here = sys.modules[__name__]
+    monkeypatch.setattr(here, "_First", stores[0], raising=False)
+    monkeypatch.setattr(here, "_Second", stores[1], raising=False)
+    monkeypatch.setattr(
+        token_store,
+        "_STORES",
+        ((__name__, "_First", "the first store"), (__name__, "_Second", "the second store")),
+    )
+    return stores
+
+
+def test_delete_token_removes_the_token_from_each_store_that_can_run(
+    two_stores: tuple[_RankedStore, _RankedStore],
+) -> None:
+    first, second = two_stores
+    assert store_token("sandbox", _SANDBOX) == "the first store"
+    store_token("production", _PRODUCTION)
+    first.priority = 4.8
+    assert store_token("sandbox", _PRODUCTION) == "the second store"
+    assert delete_token("sandbox") is True
+    first.priority = 5.0
+    with pytest.raises(TokenMissing, match="the first store holds none"):
+        read_token("sandbox")
+    assert delete_token("sandbox") is False
+    assert first.entries == {(SERVICES["production"], ACCOUNT): _PRODUCTION}
+    assert second.entries == {}
+    first.priority = 4.8
+    assert delete_token("production") is True, "only the store of lower priority held it"
+    assert first.entries == {}
+
+
+@pytest.mark.parametrize("locked", [0, 1])
+def test_a_store_that_refuses_a_delete_does_not_stop_the_other_store(
+    two_stores: tuple[_RankedStore, _RankedStore], locked: int
+) -> None:
+    for each in two_stores:
+        each.entries[(SERVICES["sandbox"], ACCOUNT)] = _SANDBOX
+    two_stores[locked].refuse = "get"
+    name = ("The first store", "The second store")[locked]
+    with pytest.raises(CredentialStoreError, match=f"^{name} did not remove the sandbox token"):
+        delete_token("sandbox")
+    assert two_stores[1 - locked].entries == {}
+    two_stores[locked].refuse = None
+    assert delete_token("sandbox") is True
+    assert two_stores[locked].entries == {}
+
+
 # --- no store on this computer ------------------------------------------------------------------
 
 

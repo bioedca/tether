@@ -728,8 +728,8 @@ tether reextract [-h] [--acceptor-movie PATH] [--map PATH] [--tmap PATH] [--tdat
 
 **What moves to the new generation.** A molecule of the new extraction *did not move* when it is
 within `--match-px` of a molecule of the previous extraction. Each must also be the closest to
-the other. It then keeps the key of that molecule. Its label, its category and its analysis window
-move to it, with the mark **carried**.
+the other. It then keeps the key of that molecule. Its label, its category, its analysis window
+and its curator tags move to it, with the mark **carried**.
 
 - A carried label does not train the ranker until a person confirms it in the application
   (Curation → Reconcile trace generation…). Accepting or rejecting the molecule again also
@@ -1708,6 +1708,22 @@ the first unfinished step again. It then runs every later step again, because th
 depend on its results. When no step is complete, as for a changed recipe, `--resume` starts from
 the first step.
 
+**A correction step that a person repaired.** A `correct run` step that failed can then never run
+again, because the pass refuses a project with manual or approved factors. So `--resume` counts
+the step as completed, and does not run the pass again, when both of these are true:
+
+- the project records no correction failure,
+- a person stored a manual α and γ ([`tether correct override`](#tether-correct-override)) or an
+  approval of the factors ([`tether correct approve`](#tether-correct-approve)) after that failed
+  attempt.
+
+In each other case the step runs again. A run without `--resume` always runs the step. The output,
+and the plan of `--dry-run`, name the record, its person and its time:
+
+```text
+step 1/3 correct run: skipped: not run again: the manual α and γ (source: 'calibration of 2026-11-30'), stored by curator at 2026-12-23T18:04:11.120394+00:00
+```
+
 A `deeplasi-import` step that is the first unfinished step keeps what its earlier attempt
 imported. Tether keeps each reconstruction whose movie the project holds, and each analysis-only
 project written from its own SMD or `.txt`. It imports only the other acquisitions, even with
@@ -1967,7 +1983,8 @@ These rules apply to all the forms:
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
   `correct run` or `correct report`. The other five forms record a decision of a person, so a
   recipe step cannot name them. A `correct run` step that corrects no molecule fails, for the
-  reason that `tether correct run` exits `5`.
+  reason that `tether correct run` exits `5`. After an override or an approval,
+  [`tether run --resume`](#tether-run) goes on with the next step.
 
 **Exit codes:** `tether correct run` has codes `3` and `5` of its own. Its codes are in
 [its section](#tether-correct-run). The other forms exit `0`, `1` or `2`, with the meanings
@@ -2060,7 +2077,8 @@ The JSON object has the keys `project`, `state` and `refusals`, and one key for 
 **Exit codes:**
 
 - `0`: Tether printed the state.
-- `2`: the project cannot be read.
+- `2`: the project cannot be read, or a later version of Tether wrote it with a newer schema
+  version. The other forms refuse such a project too.
 
 ### Example — what is available now
 
@@ -2141,13 +2159,20 @@ the output names the conditions that still miss one.
 Confirm the α that the molecules of the condition carry. `tether correct approve` refuses while
 a confirmed α differs from the α of its molecules.
 
+If the latest version has the same α, source and reference and is confirmed, the command stores
+nothing and writes no report. The output says so, and names the evidence files of the stored
+confirmation. Tether ignores `--report` then.
+
+An approval freezes the factors. In `CALIBRATION_APPROVED`, Tether refuses a change of a factor
+before it writes a report. Apply the version first with `tether correct apply`.
+
 **Exit codes:**
 
-- `0`: Tether stored the factor.
+- `0`: Tether stored the factor, or the factor had these values already.
 - `1`: the write failed, for example because the project is locked or no molecule has the
   condition.
 - `2`: Tether refused before any write. The reasons are an α outside the range, a source with no
-  reference and a project that cannot be opened.
+  reference and a project that cannot be opened. A change of a frozen factor is refused too.
 
 ### Example — confirm α from a donor-only sample
 
@@ -2180,6 +2205,10 @@ tether correct contributor [-h] (--exclude REASON | --include)
 Tether stores the choice by molecule key. Two rows of the gamma table can share a key. The
 choice then holds for both, and the output names the number of rows. Too many exclusions
 withhold γ, and the project moves to `CALIBRATION_BLOCKED`.
+
+An `--include` that makes γ valid again moves the project back to `GAMMA_REVIEW`. If Tether stored
+the choice but that move failed, give the same `--include` again. Tether then only makes the move,
+and the output says so.
 
 **Exit codes:**
 
@@ -2217,7 +2246,8 @@ tether correct override [-h] --gamma GAMMA [--alpha ALPHA] --source
 The command offers only a condition that stays at apparent E for want of a factor. In the
 correction state `BLEEDTHROUGH_REQUIRED`, `--alpha` is required even then. The project records
 the values, their source and your user name with its correction state. Then the command prints
-the result of the pass, as `tether correct run` does.
+the result of the pass, as `tether correct run` does. While another condition has still failed, a
+line on stderr names it. The exit code stays `0`.
 
 To replace the factors of a condition that did not fail, use the script of
 [Apply corrections, step 3](how-to/apply-corrections.md#3-if-a-factor-was-withheld-or-you-measured-it-elsewhere).
@@ -3837,7 +3867,9 @@ Published the draft 1021: 10.5072/zenodo.1021, https://sandbox.zenodo.org/record
 Remove the writer lock of a path when a Tether process of yours held it on this computer and that
 process no longer runs. A process that is killed while it writes leaves such a lock. The lock then
 refuses the next writer, for example `tether extract --overwrite` or
-`tether export subset --overwrite`. The refusal of these two commands names this command.
+`tether export subset --overwrite`. The refusal of these two commands names this command. For a
+path that starts with `-`, write `--` before the path, as the refusal does:
+`tether lock recover -- -result.tether`.
 
 ```text
 tether lock recover [-h] path
@@ -3856,9 +3888,19 @@ of the application does. Then it releases the lock, so the file `<path>.lock` is
 `Project.read_lock_takeovers()` reads the record
 ([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
 
+> **Note.** The record is part of the project. A retry of `tether extract` or
+> `tether export subset` with `--overwrite` replaces the project together with its takeover
+> record. After that, only the `WARNING` line of the log shows the takeover. To keep the record,
+> copy the project before the retry.
+
 When `path` holds no project, Tether only removes `<path>.lock`. This is the case for an output
 that the stopped command did not write, and for a map file. The output line then says why
 Tether wrote no takeover record. The file `<path>.lock.guard` stays. Tether never removes it.
+
+Sometimes Tether cannot read the file at `path`, for example because of its permissions or a
+damaged disk. Or the file is a project that this Tether cannot write, such as one of a newer
+version. Tether then still releases the lock. It names the holder that it removed, says that it
+wrote no takeover record, and exits with code `1`.
 
 Tether refuses these locks, and it writes nothing:
 
@@ -3877,7 +3919,7 @@ log is set up, Python writes that line to stderr.
 
 **Exit codes:**
 
-- `0`: Tether removed the lock. For a project, it also recorded the takeover.
+- `0`: Tether removed the lock. It also recorded the takeover, or `path` is not a project.
 - `1`: the command failed. Tether could not read, take or release the lock, or another writer
   took the lock after the recovery. Or it could not write the takeover record. Tether then
   still releases the lock. The message names the step that failed.
@@ -3894,6 +3936,7 @@ $ tether lock recover movie.tether
 lock recover on movie.tether: took it from ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00) for ana@LAB-PC (pid 41377)
 movie.tether: removed the lock of ana@LAB-PC (pid 41213, acquired 2026-12-11T09:14:02.511870+00:00), a Tether process of yours on this computer that no longer runs
   recorded the takeover in movie.tether
+  a retry with --overwrite replaces the project together with this record; the WARNING line of the tether.project.lock log stays
   released the lock: movie.tether.lock is gone
 ```
 
@@ -4046,7 +4089,7 @@ A break between two parts of JSON does not change it:
 "map_optics":null,"map_path":null,
 "min_separation":null,"movie":"movie.tif","output":"movie.tether","overwrite":false,
 "pair_tol":2.0,"prealign":"translation","prealign_high_sigma":20.0,
-"prealign_low_sigma":1.0,"prealign_upsample":10,"ring_inner":6.0,"ring_outer":8.0,
+"prealign_low_sigma":1.0,"prealign_upsample":10,"refuse_over_gate":false,"ring_inner":6.0,"ring_outer":8.0,
 "rms_gate":0.5,"tdat":null,"tmap":null,"window":21},"version":1}
 ```
 

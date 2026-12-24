@@ -209,7 +209,9 @@ def _print_pass(command: str, result: CorrectPassResult) -> int:
             f"{c.n_corrected} corrected, {c.n_manual} manual, {c.n_apparent} at apparent E"
         )
     code = pass_exit_code(result)
-    if code:
+    # An override exits 0, and its counts hold the molecules of other conditions too, also those
+    # kept at apparent E by choice. So it names a withheld factor only for a recorded failure.
+    if code if command == CORRECT_RUN else result.failure is not None:
         failed = result.failure.conditions if result.failure is not None else ()
         what = ", ".join(_label(c) for c in failed) or "some molecules"
         print(
@@ -261,10 +263,12 @@ def add_correct_show_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _show_json(path: str) -> dict[str, object]:
+    from tether.project.core import Project  # noqa: PLC0415
     from tether.services.correction_commands import control_refusals  # noqa: PLC0415
     from tether.services.correction_evidence import report_dict  # noqa: PLC0415
     from tether.services.corrections import correction_state_name  # noqa: PLC0415
 
+    Project.open(path)  # refuses what the other forms refuse, such as a newer schema version
     return {
         "project": path,
         "state": correction_state_name(path),
@@ -416,6 +420,10 @@ def run_correct_bleedthrough(args: argparse.Namespace) -> int:
         )
         if result.report is not None:
             print(f"  evidence: {result.report}")
+        elif not result.changed:
+            print("  nothing stored: this version has these values already")
+            if result.recorded:
+                print(f"  evidence of its confirmation: {', '.join(result.recorded)}")
         if result.missing:
             print(f"  still missing: {', '.join(_label(c) for c in result.missing)}")
     return code
@@ -457,7 +465,12 @@ def run_correct_contributor(args: argparse.Namespace) -> int:
     code, result = _call(CORRECT_CONTRIBUTOR, correct_contributor_request(args))
     if result is not None:
         word = "included" if result.include else "excluded"
-        done = "the estimate is computed again" if result.changed else "nothing changed"
+        if result.changed:
+            done = "the estimate is computed again"
+        elif result.resumed:
+            done = "the choice was stored already, and its pending event is sent now"
+        else:
+            done = "nothing changed"
         print(
             f"{result.project}: γ contributor {result.molecule} {word}; {done}; the correction "
             f"state is {result.state}"

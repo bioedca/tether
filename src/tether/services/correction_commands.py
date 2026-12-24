@@ -29,7 +29,9 @@ step may not name them ([`PERSON_ONLY`][], ADR-0102 §4). A confirmation and an 
 the report of their page as the evidence of ``alpha.confirm`` and ``gamma.approve``. With no
 report given, the command writes the page's report beside the project first
 ([`report_path`][tether.services.correction_evidence.report_path]), as the application does,
-and removes it again when the write is refused or fails. [`control_refusals`][] reads, with no
+and removes it again when the write is refused or fails. A confirmation of the values that are
+confirmed already stores nothing, so it writes no report. Each result is read in the hold of the
+lock that wrote it, so it never joins two states (#1878). [`control_refusals`][] reads, with no
 lock, why each action is not available now. The core is imported only when a command runs.
 """
 
@@ -52,6 +54,7 @@ if TYPE_CHECKING:
     from tether.project.correct import CorrectionSummary
     from tether.project.correction_versions import AppliedVersion, CorrectionVersion
     from tether.project.leakage_factors import LeakageFactor
+    from tether.services.correction_evidence import BleedthroughEvidence, Contributor
     from tether.services.corrections import CorrectionFailure
 
 __all__ = [
@@ -203,13 +206,21 @@ class CorrectBleedthroughRequest(Request):
 
 @dataclasses.dataclass(frozen=True)
 class CorrectBleedthroughResult:
-    """The factor after the write, the state, the factors still missing, and the report used."""
+    """The factor after the write, the state, the factors still missing, and the evidence.
+
+    ``changed`` is ``False`` when the call stored nothing. ``report`` is the report that a
+    confirmation stored by this call records, else ``None``. ``recorded`` names the evidence
+    files of the approval stored before, when the factor was confirmed already with the same
+    values; the approval keeps their names and checksums, not their folder.
+    """
 
     project: Path
     factor: LeakageFactor
     state: str
     missing: tuple[str, ...]
     report: Path | None
+    changed: bool = True
+    recorded: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -231,7 +242,8 @@ class CorrectContributorRequest(Request):
 class CorrectContributorResult:
     """The decision written: the rows that share the key, and the state after it.
 
-    ``changed`` is ``False`` when the decision changed nothing.
+    ``changed`` is ``False`` when the decision changed nothing. ``resumed`` is then ``True``
+    when the call sent the event that the stored decision waited for, so the state moved.
     """
 
     project: Path
@@ -240,6 +252,7 @@ class CorrectContributorResult:
     rows: int
     changed: bool
     state: str
+    resumed: bool = False
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -318,18 +331,37 @@ def contributor_refusal(
 
     A read with no lock, with the rule of the γ page's Include and Exclude: the first row of
     the γ evidence table with the key decides, an exclusion by the estimator's gate is not a
-    person's to undo, and an exclusion needs a reason.
+    person's to undo, and an exclusion needs a reason. An inclusion of an included row is
+    refused, except when its stored inclusion still waits for its event
+    ([`pending_inclusion`][tether.services.correction_evidence.pending_inclusion]): the
+    repeated inclusion then sends it.
     """
     from tether.services.correction_evidence import gamma_evidence  # noqa: PLC0415
 
-    rows = [c for c in gamma_evidence(path).contributors if c.molecule_key == molecule]
+    contributors = gamma_evidence(path).contributors
+    return _contributor_refusal(path, contributors, molecule, include=include, reason=reason)
+
+
+def _contributor_refusal(
+    path: str | PathLike[str],
+    contributors: tuple[Contributor, ...],
+    molecule: str,
+    *,
+    include: bool,
+    reason: str,
+) -> str | None:
+    """Return [`contributor_refusal`][] for the ``contributors`` already read from ``path``."""
+    from tether.services.correction_evidence import pending_inclusion  # noqa: PLC0415
+
+    rows = [c for c in contributors if c.molecule_key == molecule]
     if not rows:
         return f"{molecule!r} is not a row of the γ evidence table"
     chosen = rows[0]
     if not chosen.included and chosen.decided_by == "estimator":
         return f"the estimator's gate excludes it ({chosen.reason})"
     if include:
-        return "the contributor is included" if chosen.included else None
+        waits = not chosen.included or pending_inclusion(path, molecule)
+        return None if waits else "the contributor is included"
     if not chosen.included:
         return "the contributor is excluded"
     return None if reason.strip() else "an exclusion needs a reason"
@@ -527,13 +559,13 @@ def run_correct(request: CorrectRunRequest) -> CorrectPassResult:
     refusal = pass_refusal(project.path)
     if refusal is not None:
         raise RequestRefused(f"the correction pass is not available: {refusal}")
-    result = _locked(
+    return _locked(
         project,
-        lambda p, guard: run_correction_pass(
-            p.path, apparent_e_only=request.apparent_e_only, write_guard=guard
+        lambda p, guard: _outcome(
+            p.path,
+            run_correction_pass(p.path, apparent_e_only=request.apparent_e_only, write_guard=guard),
         ),
     )
-    return _outcome(project.path, result)
 
 
 def run_report(request: CorrectReportRequest) -> CorrectReportResult:
@@ -569,20 +601,44 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
 
     The report is written and the factor set in one hold of the writer lock, so no other
     writer can change the evidence between the two. If the write fails, the report is removed
-    again, unless a stored approval names it.
+    again, unless a stored approval names it. A change of a factor that an approval froze is
+    refused before the report. A confirmation of the values that are confirmed already stores
+    nothing, so no report is written for it; it still sends *confirm bleedthrough factor* when
+    an earlier send of it failed.
     """
-    from tether.services.correction_evidence import BLEEDTHROUGH, confirm_refusal  # noqa: PLC0415
+    from tether.services.correction_evidence import (  # noqa: PLC0415
+        BLEEDTHROUGH,
+        bleedthrough_evidence,
+        confirm_refusal,
+        frozen_refusal,
+        stored_confirmation,
+    )
     from tether.services.correction_factors import set_bleedthrough_factor_held  # noqa: PLC0415
 
     _person(request.by)
     project = _open(request.project)
+    values = (request.condition, request.alpha, request.source, request.reference)
     if request.confirm:
         refusal = confirm_refusal(str(request.alpha), request.source, request.reference)
         if refusal is not None:
             raise RequestRefused(f"the bleedthrough factor cannot be confirmed: {refusal}")
+
+    def checked() -> BleedthroughEvidence:
+        """Refuse a change of a frozen factor, or return the evidence of the page."""
+        evidence = bleedthrough_evidence(project.path)
+        refusal = frozen_refusal(evidence, *values)
+        if refusal is not None:
+            raise RequestRefused(f"the bleedthrough factor cannot be changed: {refusal}")
+        return evidence
+
+    checked()
     written: list[Path] = []
 
-    def confirm(held: Project, _guard: Callable[[], None]) -> tuple[Any, Path | None]:
+    def confirm(held: Project, _guard: Callable[[], None]) -> CorrectBleedthroughResult:
+        evidence = checked()  # again: another writer may have changed the project since
+        stored = stored_confirmation(evidence, *values)
+        if stored is not None and request.confirm and request.report is None:
+            return _confirmed_before(held, stored, request.by)
         if request.confirm:
             report = _evidence(held, BLEEDTHROUGH, request.report, written)
         else:
@@ -597,24 +653,82 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
             confirm=request.confirm,
             by=request.by,
         )
-        return result, report
+        factor = result.factor
+        latest = {c.condition_id: c.factor for c in evidence.conditions}
+        changed = factor != latest.get(request.condition)
+        return CorrectBleedthroughResult(
+            project=result.project,
+            factor=factor,
+            state=result.state,
+            missing=result.missing,
+            report=report if changed and request.confirm else None,
+            changed=changed,
+            recorded=() if changed else _recorded_evidence(held.path, factor),
+        )
 
     try:
-        result, report = _locked(project, confirm)
+        return _locked(project, confirm)
     except BaseException:
         _remove_unrecorded(project.path, written)
         raise
+
+
+def _recorded_evidence(path: Path, factor: LeakageFactor) -> tuple[str, ...]:
+    """Return the evidence files of the stored confirmation of ``factor``, the JSON first.
+
+    Empty when the factor is not confirmed, or no stored approval pairs with its confirmation.
+    """
+    from tether.project.approvals import find_approval  # noqa: PLC0415
+    from tether.project.leakage_factors import approval_subject  # noqa: PLC0415
+
+    if not factor.confirmed:
+        return ()
+    approval = find_approval(path, "alpha.confirm", approval_subject(factor.condition_id))
+    names = () if approval is None else approval.report
+    return tuple(sorted(names, key=lambda name: (not name.endswith(".json"), name)))
+
+
+def _confirmed_before(
+    held: Project, factor: LeakageFactor, by: str | None
+) -> CorrectBleedthroughResult:
+    """Confirm ``factor``, which is confirmed already: store nothing and write no report.
+
+    [`confirm_leakage_factor`][tether.project.leakage_factors.confirm_leakage_factor] writes
+    nothing for a confirmed version and reads no report, and it sends *confirm bleedthrough
+    factor* when an earlier send of it failed.
+    """
+    from tether.project.correction_states import Actor  # noqa: PLC0415
+    from tether.project.leakage_factors import (  # noqa: PLC0415
+        confirm_leakage_factor,
+        missing_leakage_factors,
+    )
+    from tether.services.corrections import correction_state_name  # noqa: PLC0415
+
+    recorded = _recorded_evidence(held.path, factor)
+    kept = confirm_leakage_factor(
+        held,
+        factor.condition_id,
+        version=factor.version,
+        actor=Actor.person(by),
+        report=recorded[0] if recorded else "",
+    )
     return CorrectBleedthroughResult(
-        project=result.project,
-        factor=result.factor,
-        state=result.state,
-        missing=result.missing,
-        report=report,
+        project=held.path,
+        factor=kept,
+        state=correction_state_name(held.path),
+        missing=tuple(missing_leakage_factors(held.path)),
+        report=None,
+        changed=False,
+        recorded=recorded,
     )
 
 
 def run_contributor(request: CorrectContributorRequest) -> CorrectContributorResult:
-    """Exclude or include a γ contributor under the writer lock; refuse before any write."""
+    """Exclude or include a γ contributor under the writer lock; refuse before any write.
+
+    A repeated inclusion is refused, unless the stored one still waits for its event, which
+    this call then sends ([`contributor_refusal`][]).
+    """
     from tether.services.correction_evidence import (  # noqa: PLC0415
         gamma_evidence,
         set_gamma_contributor_held,
@@ -623,30 +737,43 @@ def run_contributor(request: CorrectContributorRequest) -> CorrectContributorRes
 
     _person(request.by)
     project = _open(request.project)
-    refusal = contributor_refusal(
-        project.path, request.molecule, include=request.include, reason=request.reason
-    )
     word = "included" if request.include else "excluded"
-    if refusal is not None:
-        raise RequestRefused(f"the contributor cannot be {word}: {refusal}")
-    contributors = gamma_evidence(project.path).contributors
-    rows = sum(1 for c in contributors if c.molecule_key == request.molecule)
 
-    def decide(held: Project, guard: Callable[[], None]) -> object:
+    def checked() -> int:
+        """Refuse the decision, or return the number of rows that it holds for."""
+        contributors = gamma_evidence(project.path).contributors
+        refusal = _contributor_refusal(
+            project.path,
+            contributors,
+            request.molecule,
+            include=request.include,
+            reason=request.reason,
+        )
+        if refusal is not None:
+            raise RequestRefused(f"the contributor cannot be {word}: {refusal}")
+        return sum(1 for c in contributors if c.molecule_key == request.molecule)
+
+    checked()
+
+    def decide(held: Project, guard: Callable[[], None]) -> CorrectContributorResult:
         guard()
-        return set_gamma_contributor_held(
+        rows = checked()  # again: another writer may have changed the project since
+        before = correction_state_name(held.path)
+        summary = set_gamma_contributor_held(
             held, request.molecule, include=request.include, reason=request.reason, by=request.by
         )
+        state = correction_state_name(held.path)
+        return CorrectContributorResult(
+            project=held.path,
+            molecule=request.molecule,
+            include=request.include,
+            rows=rows,
+            changed=summary is not None,
+            state=state,
+            resumed=summary is None and state != before,
+        )
 
-    summary = _locked(project, decide)
-    return CorrectContributorResult(
-        project=project.path,
-        molecule=request.molecule,
-        include=request.include,
-        rows=rows,
-        changed=summary is not None,
-        state=correction_state_name(project.path),
-    )
+    return _locked(project, decide)
 
 
 def run_override(request: CorrectOverrideRequest) -> CorrectPassResult:
@@ -663,18 +790,20 @@ def run_override(request: CorrectOverrideRequest) -> CorrectPassResult:
     )
     if refusal is not None:
         raise RequestRefused(f"the manual α and γ are not available: {refusal}")
-    result = _locked(
+    return _locked(
         project,
-        lambda p, guard: apply_override(
-            p,
-            condition_id=request.condition,
-            alpha=request.alpha,
-            gamma=request.gamma,
-            source=request.source,
-            write_guard=guard,
+        lambda p, guard: _outcome(
+            p.path,
+            apply_override(
+                p,
+                condition_id=request.condition,
+                alpha=request.alpha,
+                gamma=request.gamma,
+                source=request.source,
+                write_guard=guard,
+            ),
         ),
     )
-    return _outcome(project.path, result)
 
 
 def run_approve(request: CorrectApproveRequest) -> CorrectApproveResult:
@@ -725,10 +854,11 @@ def run_apply(request: CorrectApplyRequest) -> CorrectApplyResult:
         refusal = f"version {expected} is not the approved one, {approved}"
     if refusal is not None:
         raise RequestRefused(f"the correction version cannot be applied: {refusal}")
-    applied = _locked(
-        project,
-        lambda p, guard: apply_correction(p, version=expected, by=request.by, write_guard=guard),
-    )
-    return CorrectApplyResult(
-        project=project.path, applied=applied, state=correction_state_name(project.path)
-    )
+
+    def work(held: Project, guard: Callable[[], None]) -> CorrectApplyResult:
+        applied = apply_correction(held, version=expected, by=request.by, write_guard=guard)
+        return CorrectApplyResult(
+            project=held.path, applied=applied, state=correction_state_name(held.path)
+        )
+
+    return _locked(project, work)

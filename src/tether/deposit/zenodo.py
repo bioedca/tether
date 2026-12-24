@@ -663,7 +663,7 @@ class ZenodoClient:
             if cancel is not None:
                 cancel.raise_if_cancelled()
             if local.key in remote:
-                self._delete(draft, remote[local.key])
+                self._delete(draft, remote[local.key], cancel)
             base = sent
 
             def advance(n: int, base: int = base) -> None:
@@ -674,10 +674,41 @@ class ZenodoClient:
             sent = base + local.size
         return self._compare(draft.deposit_id, files, cancel)[0]
 
-    def _delete(self, draft: Draft, copy: RemoteFile) -> None:
-        """Delete one file of the draft: the copy of a file that is not complete."""
+    def _delete(self, draft: Draft, copy: RemoteFile, cancel: CancelToken | None) -> None:
+        """Delete one file of the draft: the copy of a file that is not complete.
+
+        After a lost answer Zenodo can have deleted the file all the same, so the draft is
+        read before anything else: a file that is gone is deleted, and only a file that is
+        still listed under the same file id is deleted again. A 404 to a request after a
+        lost answer is checked in the same way; any other refusal stops at once (#1921).
+        ``cancel`` is asked after each such read.
+        """
         path = f"{_DEPOSITIONS}/{draft.deposit_id}/files/{urllib.parse.quote(copy.file_id)}"
-        self._send("DELETE", path, ok=(204,))
+        last = ""
+        for attempt in range(1, self._attempts + 1):
+            refused: DepositError | None = None
+            try:
+                self._send("DELETE", path, ok=(204,), attempts=1)
+                return
+            except _Transient as exc:
+                last = exc.failure
+                self._sleep(float(2 ** (attempt - 1)) if exc.wait is None else exc.wait)
+            except DepositError as exc:
+                if attempt == 1 or exc.status != 404:
+                    raise
+                refused = exc
+            listed = {f.file_id for f in self._remote(draft.deposit_id).values()}
+            if cancel is not None:
+                cancel.raise_if_cancelled()
+            if copy.file_id not in listed:
+                _log.info("%s: the answer was lost, but Zenodo deleted the file", copy.key)
+                return
+            if refused is not None:
+                raise refused
+        raise DepositError(
+            f"Zenodo did not delete its copy of {copy.key} in {self._attempts} tries; the last "
+            f"failure: {last}. The draft is kept: upload again."
+        )
 
     def _drop(self, draft: Draft, key: str, cancel: CancelToken | None) -> None:
         """Delete the copy of ``key`` in the draft, if there is one, before it is sent again.
@@ -688,7 +719,7 @@ class ZenodoClient:
         if copy is not None:
             if cancel is not None:
                 cancel.raise_if_cancelled()
-            self._delete(draft, copy)
+            self._delete(draft, copy, cancel)
 
     def _put(
         self,
@@ -735,7 +766,7 @@ class ZenodoClient:
                 if copy is not None:
                     if cancel is not None:
                         cancel.raise_if_cancelled()
-                    self._delete(draft, copy)
+                    self._delete(draft, copy, cancel)
                 continue
             if read.get("size") != str(local.size):
                 raise DepositError(f"{local.key} changed while it was sent")

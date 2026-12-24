@@ -34,12 +34,43 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "ExtractRequest",
     "ExtractResult",
+    "OverGateRefused",
     "PublishResult",
     "check_adapter",
     "held_movie_id",
     "publish_into_project",
     "run",
 ]
+
+
+class OverGateRefused(CommandFailed):  # noqa: N818 - a refusal the user answers
+    """An ``extract`` with ``refuse_over_gate`` whose registration is over the gate (#351).
+
+    Nothing was written. The application asks the user what to do with the movie and shows
+    these numbers; the message gives them too.
+
+    Attributes
+    ----------
+    rms_residual : float
+        The RMS residual of the registration, in pixels.
+    gate_px : float
+        The gate it was judged against, in pixels: ``rms_gate``, or a map file's own gate.
+    n_control_points : int
+        The control-point pairs the residual was measured on.
+    """
+
+    def __init__(self, rms_residual: float, gate_px: float, n_control_points: int) -> None:
+        super().__init__(rms_residual, gate_px, n_control_points)
+        self.rms_residual = rms_residual
+        self.gate_px = gate_px
+        self.n_control_points = n_control_points
+
+    def __str__(self) -> str:
+        """Return the residual, the gate and the number of pairs in one line."""
+        return (
+            f"registration over the gate: RMS {self.rms_residual:.3f} px, larger than the "
+            f"{self.gate_px:g} px gate, on {self.n_control_points} control-point pair(s)"
+        )
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -122,6 +153,12 @@ class ExtractRequest(ExtractionFields, Request):
         Seconds per frame for a movie whose file records no frame time (``--frame-time``,
         #1951), recorded with origin ``user`` and not verified (#911); a frame time the
         file records is kept. ``None`` leaves an unrecorded frame time unknown.
+    refuse_over_gate
+        Write nothing when the registration is over its gate, and raise
+        [`OverGateRefused`][tether.services.extract.OverGateRefused] (#351). The desktop
+        application sets it, so that the user chooses what to do. It has no flag: ``tether
+        extract`` keeps the default, which writes the movie with every molecule tagged
+        ``low-confidence-registration`` and warns. Not used with ``count_only``.
     """
 
     COMMAND: ClassVar[str] = "extract"
@@ -153,6 +190,7 @@ class ExtractRequest(ExtractionFields, Request):
     acceptor_recipe: str | None = None
     condition: str | None = None
     frame_time: float | None = None
+    refuse_over_gate: bool = False
 
     def writes_project(self) -> bool:
         """Whether the request writes ``output``: not with ``count_only`` (#1755)."""
@@ -280,11 +318,19 @@ def run(request: ExtractRequest) -> ExtractResult:
 
     The message of the error is the message of the core's
     [`ExtractionError`][tether.project.extract.ExtractionError], of a
-    [`LockError`][tether.project.lock.LockError] or of an `OSError`, unchanged.
+    [`LockError`][tether.project.lock.LockError] or of an `OSError`, unchanged. An over-gate
+    registration under ``refuse_over_gate`` raises
+    [`OverGateRefused`][tether.services.extract.OverGateRefused], whose message gives the
+    residual and the gate.
     """
     from contextlib import nullcontext
 
-    from tether.project.extract import ExtractionError, count_molecules_by_rule, extract_movie
+    from tether.project.extract import (
+        ExtractionError,
+        OverGateError,
+        count_molecules_by_rule,
+        extract_movie,
+    )
     from tether.project.lock import LockError, publish_lock
 
     try:
@@ -302,8 +348,11 @@ def run(request: ExtractRequest) -> ExtractResult:
                 publish_guard=guard,
                 condition=request.condition,
                 frame_time=request.frame_time,
+                refuse_over_gate=request.refuse_over_gate,
                 **settings,
             )
+    except OverGateError as exc:
+        raise OverGateRefused(exc.rms_residual, exc.gate_px, exc.n_control_points) from exc
     except (ExtractionError, LockError, OSError) as exc:
         # OSError: publish_lock opens the destination's guard file before
         # extract_movie runs, so a missing or unwritable directory fails there.
@@ -381,10 +430,15 @@ def publish_into_project(
     same guard. If that fails, the extraction stays in the project and the result says why.
 
     Raises [`RequestRefused`][tether.services.base.RequestRefused] for a request that is not a
-    publish (``overwrite`` or ``count_only``), and
+    publish (``overwrite`` or ``count_only``), [`OverGateRefused`][] as [`run`][] does, and
     [`CommandFailed`][tether.services.base.CommandFailed] with the core's message otherwise.
     """
-    from tether.project.extract import ExtractionError, add_movie_to_project, reextract_movie
+    from tether.project.extract import (
+        ExtractionError,
+        OverGateError,
+        add_movie_to_project,
+        reextract_movie,
+    )
     from tether.project.generation_reconcile import reconcile_generation
     from tether.project.lock import LockError
 
@@ -402,13 +456,20 @@ def publish_into_project(
                 publish_guard=publish_guard,
                 condition=request.condition,
                 frame_time=request.frame_time,
+                refuse_over_gate=request.refuse_over_gate,
                 **settings,
             )
         else:
             generation = reextract_movie(
-                project, request.movie, publish_guard=publish_guard, **settings
+                project,
+                request.movie,
+                publish_guard=publish_guard,
+                refuse_over_gate=request.refuse_over_gate,
+                **settings,
             )
             summary = generation.extraction
+    except OverGateError as exc:
+        raise OverGateRefused(exc.rms_residual, exc.gate_px, exc.n_control_points) from exc
     except (ExtractionError, LockError, OSError) as exc:
         raise CommandFailed(str(exc)) from exc
     # The extraction is in the project from here on: nothing after this fails the publish.
