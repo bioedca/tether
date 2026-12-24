@@ -221,12 +221,18 @@ def screen_size(monkeypatch):
     return _set
 
 
-@pytest.mark.parametrize(
-    ("screen", "width"), [((1280, 720), 1024), ((1920, 1040), 1536), ((3840, 2120), 1600)]
-)
-def test_the_first_window_is_sized_from_the_screen(
-    launch, qapp, screen_size, screen, width
-) -> None:
+def _first_width(shell, screen_width: int) -> int:
+    """The width of a first start: 80 % of the screen, at most the cap, and as much more as the
+    section bar and the docks of Curate need, as far as the screen allows (#1930, #2144)."""
+    from tether.gui.shell import _FIRST_SIZE_CAP, _FRAME_ROOM
+
+    share = min(int(0.8 * screen_width), _FIRST_SIZE_CAP[0])
+    need = max(share, shell.section_bar.sizeHint().width(), shell._curate_need)
+    return max(min(need, screen_width - _FRAME_ROOM[0]), shell.window.minimumSizeHint().width())
+
+
+@pytest.mark.parametrize("screen", [(1280, 720), (1920, 1040), (3840, 2120)])
+def test_the_first_window_is_sized_from_the_screen(launch, qapp, screen_size, screen) -> None:
     from tether.gui.shell import _FIRST_SIZE_CAP
 
     assert _FIRST_SIZE_CAP == (1600, 1000)
@@ -234,10 +240,7 @@ def test_the_first_window_is_sized_from_the_screen(
     shell = launch()
     shell.show()
     _settle(qapp)
-    # 80 % of the screen, at most the cap; the section bar (as far as the screen allows) and
-    # the docks can ask for more on a wide font.
-    bar_width = min(shell.section_bar.sizeHint().width(), screen[0])
-    assert shell.window.width() == max(width, bar_width, shell.window.minimumSizeHint().width())
+    assert shell.window.width() == _first_width(shell, screen[0])
     assert shell.window.height() >= int(min(0.8 * screen[1], _FIRST_SIZE_CAP[1]))
     assert shell.window.height() <= max(screen[1], shell.window.minimumSizeHint().height())
     # Every section button shows whole, none in the overflow menu of the bar.
@@ -256,14 +259,96 @@ def test_reset_layout_sizes_the_window_for_the_screen_it_is_on_now(
     shell = launch()
     shell.show()
     _settle(qapp)
-    assert shell.window.width() == 1600
+    first = shell.window.width()
+    assert first == _first_width(shell, 3840)
     # The window goes to a smaller screen, then back to the first one.
     screen_size(1280, 720)
     shell.reset_layout_action.trigger()
-    assert shell.window.width() == max(1024, shell.window.minimumSizeHint().width())
+    assert shell.window.width() == _first_width(shell, 1280)
     screen_size(3840, 2120)
     shell.reset_layout_action.trigger()
-    assert shell.window.width() == 1600
+    assert shell.window.width() == first
+
+
+@pytest.fixture
+def usable_area(monkeypatch):
+    """A screen whose usable area starts below and right of its corner, as beside a taskbar."""
+    from types import SimpleNamespace
+
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    area = QtCore.QRect(60, 57, 1920, 1023)
+    screen = SimpleNamespace(availableGeometry=lambda: QtCore.QRect(area))
+    monkeypatch.setattr(QtWidgets.QMainWindow, "screen", lambda _window: screen)
+    return area
+
+
+def test_the_first_geometry_has_a_place_before_the_window_shows(launch, usable_area) -> None:
+    """With no place given, Windows chose one, scaled the size for another screen and put the
+    top of the window above the usable area (#2144)."""
+    from pyqtgraph.Qt import QtCore
+
+    window = launch().window
+    assert not window.isVisible()
+    assert window.testAttribute(QtCore.Qt.WidgetAttribute.WA_Moved)
+
+    from tether.gui.shell import _FRAME_ROOM
+
+    frame = QtCore.QRect(window.pos(), window.size() + QtCore.QSize(*_FRAME_ROOM))
+    assert usable_area.contains(frame), (usable_area, frame)
+    # In the middle, to a pixel.
+    assert abs((frame.center() - usable_area.center()).x()) <= 1
+    assert abs((frame.center() - usable_area.center()).y()) <= 1
+
+
+def test_reset_layout_returns_the_window_to_its_first_place(launch, qapp, usable_area) -> None:
+    window = (shell := launch()).window
+    first = window.pos()
+    shell.show()
+    _settle(qapp)
+    window.move(usable_area.left() + 200, usable_area.top() - 57)
+    _settle(qapp)
+    assert window.pos() != first
+    shell.reset_layout_action.trigger()
+    _settle(qapp)
+    assert window.pos() == first
+
+
+@pytest.mark.parametrize("through", ["curate", "prepare", "analyze"])
+@pytest.mark.parametrize("screen", [(1920, 1040), (1366, 728)])
+def test_showing_the_curate_docks_keeps_the_window_width(
+    launch, tmp_path, qapp, screen_size, screen, through
+) -> None:
+    """The fit of the docks widened the first window as a project opened (#2144)."""
+    screen_size(*screen)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    first = shell.window.width()
+    shell.set_section(through)
+    shell.load_project(_store(tmp_path))
+    _settle(qapp)
+    shell.set_section("curate")
+    _settle(qapp)
+    assert {"curate-browser", "curate-ranker"} <= {d.objectName() for d in _shown_docks(shell)}
+    assert shell.window.width() == first
+
+
+def test_the_docks_do_not_widen_a_window_the_user_made_narrower(
+    launch, tmp_path, qapp, screen_size
+) -> None:
+    screen_size(1920, 1040)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    # Narrower than the docks ask for, and wider than the least they take.
+    width = int(0.85 * shell.window.width())
+    shell.window.resize(width, shell.window.height())
+    shell.load_project(_store(tmp_path))
+    _settle(qapp)
+    assert shell.window.minimumSizeHint().width() < width
+    assert shell.window.width() == width
+    assert 2 * shell.section_stack.width() >= width
 
 
 def test_the_first_window_shows_the_start_page_whole_on_a_desktop_screen(
@@ -292,7 +377,7 @@ def test_a_stored_size_wins_over_the_size_from_the_screen(launch, qapp, screen_s
     _settle(qapp)
     assert second.window.size() == stored
     second.reset_layout_action.trigger()
-    assert second.window.width() == 1536
+    assert second.window.width() == _first_width(second, 1920)
 
 
 def test_reset_layout_returns_a_dock_built_later_to_its_default_place(launch) -> None:

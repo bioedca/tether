@@ -277,6 +277,10 @@ _LAYOUT_VERSION = 1
 #: in each direction, and at most this width and height in logical pixels.
 _FIRST_SCREEN_SHARE = 0.8
 _FIRST_SIZE_CAP = (1600, 1000)
+#: The room, in logical pixels, that the title bar and the borders of a window take beside its
+#: size (#2144). Qt knows them only once the window shows. Windows takes the most: 8 px on the
+#: left, on the right and at the bottom, and 31 px at the top.
+_FRAME_ROOM = (16, 40)
 #: The height kept above the start page for the update question of a first start, whose bar
 #: is put there after the window has its size ([`tether.gui.update_notice`][]).
 _QUESTION_ROOM = 80
@@ -2046,7 +2050,8 @@ class TetherShell:
         # start page need is read once, now, so View -> Reset layout gives the same size later
         # on the same screen, whatever is open.
         self._first_need = self._read_first_need()
-        self._window.resize(self._first_size())
+        self._curate_need = self._read_curate_need()
+        self._give_first_geometry()
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
 
@@ -6665,7 +6670,7 @@ class TetherShell:
         # must not hold the window larger than a first start shows it.
         self._window.layout().activate()
         # For the screen the window is on now, which need not be the one it started on.
-        self._window.resize(self._first_size())
+        self._give_first_geometry()
         self._fit_section_docks(self._section)
 
     def _fit_section_docks(self, section_id: str) -> None:
@@ -6673,14 +6678,14 @@ class TetherShell:
 
         It runs while the default layout shows, once for each section, when the section
         first shows in a shown window: before that, Qt has no sizes for the docks. Each side
-        dock area takes its widest dock's need, and the window widens, as far as its screen
-        allows, until the section's page keeps its own minimum beside them. The docks
+        dock area takes its widest dock's need, as far as the window has the room: the window
+        keeps its size, which `_first_size` chose for these docks (#2144). The docks
         stacked in one area share its height as their controls ask. A dock the user floated
         keeps its size. In Curate the page holds the traces, so it also keeps at least half
         of the window (#1954). A section whose docks wait for a project is fitted once they
         show (#1931).
         """
-        from pyqtgraph.Qt import QtCore, QtWidgets
+        from pyqtgraph.Qt import QtCore
 
         if self._fitted_sections is None or not self._window.isVisible():
             return
@@ -6691,26 +6696,9 @@ class TetherShell:
             area: max(self._dock_width_need(dock) for dock in stack)
             for area, stack in stacks.items()
         }
-        # What the window needs across: the areas, the page's minimum and the separator Qt
-        # draws between each area and the page. Read from the sizes the docks ask for, not
-        # from the widths they show with, which Qt has not settled yet.
-        separator = self._window.style().pixelMetric(
-            QtWidgets.QStyle.PixelMetric.PM_DockWidgetSeparatorExtent, None, self._window
-        )
-        beside = sum(widths.values()) + separator * len(widths)
-        page = self._section_stack.minimumSizeHint().width()
-        if section_id == CURATE_SECTION:
-            page = max(page, beside)
-        needed = beside + page
-        room = self._available_size().width() - (
-            self._window.frameGeometry().width() - self._window.width()
-        )
-        wanted = min(needed, room)
-        if wanted > self._window.width():
-            self._window.resize(wanted, self._window.height())
         if section_id == CURATE_SECTION:
             # The page takes the odd pixel, so it never has less than half.
-            room = self._window.width() // 2 - separator * len(widths)
+            room = self._window.width() // 2 - self._separator_width() * len(widths)
             widths = self._narrowed(widths, stacks, room)
         self._set_side_widths(section_id, widths)
         for area, stack in stacks.items():
@@ -6852,26 +6840,68 @@ class TetherShell:
             + sum(bar.sizeHint().height() for bar in bars),
         )
 
+    def _separator_width(self) -> int:
+        """Return the width Qt draws between a side dock area and the page."""
+        from pyqtgraph.Qt import QtWidgets
+
+        return self._window.style().pixelMetric(
+            QtWidgets.QStyle.PixelMetric.PM_DockWidgetSeparatorExtent, None, self._window
+        )
+
+    def _read_curate_need(self) -> int:
+        """Return the width the window needs in Curate to show its docks whole (#2144).
+
+        The docks are hidden now, and those of the right side are built as a project opens. The
+        Ranker is the widest of these, so one that is never shown is measured in their place.
+        """
+        from tether.gui.ranker_panel import RankerPanel
+
+        ranker = RankerPanel().widget
+        left = max(self._dock_width_need(dock) for dock in self._section_docks[CURATE_SECTION])
+        beside = left + ranker.sizeHint().width() + 2 * self._separator_width()
+        # The traces keep half of the window (#1954).
+        return beside + max(self._section_stack.minimumSizeHint().width(), beside)
+
+    def _give_first_geometry(self) -> None:
+        """Give the window its first size, and the middle of its screen as its place (#2144).
+
+        With no place given, Windows chooses one after it has the size. On screens of different
+        scaling it then scales the size for another screen than the one it was chosen for, and
+        the top of the window can lie above the usable area.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        size = self._first_size()
+        self._window.resize(size)
+        screen = self._window.screen()
+        if screen is None:
+            return
+        spare = self._available_size() - size - QtCore.QSize(*_FRAME_ROOM)
+        # `move` places the frame. A window larger than the screen starts at its top left.
+        self._window.move(
+            screen.availableGeometry().topLeft()
+            + QtCore.QPoint(max(0, spare.width() // 2), max(0, spare.height() // 2))
+        )
+
     def _first_size(self) -> QtCore.QSize:
         """Return the size of the window on its screen when no layout is stored (#1930).
 
         It is ``_FIRST_SCREEN_SHARE`` of the available screen, at most ``_FIRST_SIZE_CAP``.
         Where that would cut the section bar or the start page, the window is as large as
-        they need, as far as the screen allows.
+        they need, as far as the screen allows. The docks of Curate count too: they show later,
+        and never widen the window then (#2144).
         """
-        from pyqtgraph.Qt import QtCore, QtWidgets
+        from pyqtgraph.Qt import QtCore
 
         screen = self._available_size()
         share = QtCore.QSize(
             int(screen.width() * _FIRST_SCREEN_SHARE), int(screen.height() * _FIRST_SCREEN_SHARE)
         )
-        title = self._window.style().pixelMetric(
-            QtWidgets.QStyle.PixelMetric.PM_TitleBarHeight, None, self._window
-        )
-        room = screen - QtCore.QSize(0, title)
+        room = screen - QtCore.QSize(*_FRAME_ROOM)
         return (
             share.boundedTo(QtCore.QSize(*_FIRST_SIZE_CAP))
             .expandedTo(self._first_need)
+            .expandedTo(QtCore.QSize(self._curate_need, 0))
             .boundedTo(room)
             .expandedTo(self._window.minimumSizeHint())
         )
