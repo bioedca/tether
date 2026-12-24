@@ -1,21 +1,10 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Parallel-worker audit (#1903). The default tier has always run in one process, in one order.
-# Before it runs in pytest-xdist workers (#1904), this audit finds each test that depends on
-# another test or on shared state: on each operating system it runs the default tier once
-# serially and several times in pinned workers, on the same commit and runner image, and compares
-# each workers report with the serial one (scripts/compare_test_reports.py, #1902).
-#
-# It starts by hand only and is not a required check: it gates nothing and no branch protection
-# names it. Every `uses:` is pinned to a 40-char commit SHA with a `# vX` comment, permissions
-# stay read-only, and the checkout keeps no token (the header of ci.yml).
-#
-# What it keeps equal to the `test` job of ci.yml: the marker expression, the environment
-# variables, xvfb on Linux and the fetched main the Linux ratchet tests read. What it leaves out:
-# coverage (#1904 decides how coverage meets workers), the skip budget (the comparison is
-# stricter: every outcome and skip reason must match the serial run of the same commit), and
-# the 90-minute limit (three runs share one job).
+# THROWAWAY (#2089), never merged: the macOS jobs of this workflow as they are on main, one job
+# at a time, with the probe of theme-probe/theme_probe.py added. No file under tests/ or src/
+# differs from main b7ee931a. A last step of the serial job keeps closed windows on purpose, to
+# show what a change of the theme cost before #2095 was fixed.
 name: test-parallel-audit
 
 on:
@@ -41,16 +30,13 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
+      max-parallel: 1  # one macOS runner at a time: the sprints share five
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        mode: [serial, workers]
+        os: [macos-latest]
+        mode: [workers, serial]
         # One worker per core of the standard runner (4 on Linux and Windows, 3 on the arm64
         # macOS runner), the counts the lane C plan gives #1904.
         include:
-          - os: ubuntu-latest
-            workers: 4
-          - os: windows-latest
-            workers: 4
           - os: macos-latest
             workers: 3
     runs-on: ${{ matrix.os }}
@@ -65,6 +51,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The tests read the workflow files, so they get this one back as it is on main.
+      - name: Put this workflow back as it is on main
+        shell: bash -e {0}
+        run: |
+          git fetch --no-tags --depth=1 origin b7ee931a2c1caca5ed2363d9d9e6619f16e6b9a4
+          git checkout FETCH_HEAD -- .github/workflows/test-parallel-audit.yml
+          git diff --stat FETCH_HEAD
       - name: Restore env + install tether
         uses: ./.github/actions/setup-env
       - name: Install xvfb (Linux headless GL for napari)
@@ -100,6 +93,8 @@ jobs:
           if [ "${RUNNER_OS}" = "Linux" ]; then XVFB="xvfb-run -a"; fi
           if [ "$MODE" = "serial" ]; then RUNS=1; fi
           mkdir -p "$RUNNER_TEMP/audit"
+          sysctl hw.model hw.ncpu hw.memsize machdep.cpu.brand_string | tee "$RUNNER_TEMP/audit/machine.txt" || true
+          export PYTHONPATH="$PWD/theme-probe"
           status=0
           for run in $(seq 1 "$RUNS"); do
             report="$RUNNER_TEMP/audit/$MODE-$run.xml"
@@ -162,22 +157,43 @@ jobs:
           )
           PY
             sampler=$!
+            export TETHER_THEME_PROBE_DIR="$RUNNER_TEMP/audit/probe-$MODE-$run"
+            mkdir -p "$TETHER_THEME_PROBE_DIR"
+            vm_stat > "$TETHER_THEME_PROBE_DIR/vm_stat-before.txt"
             started=$(date +%s)
             rc=0
             if [ "$MODE" = "serial" ]; then
-              $XVFB pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$report" || rc=$?
+              $XVFB pytest -p theme_probe -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" --junitxml="$report" || rc=$?
             else
-              $XVFB pytest -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n "$WORKERS" --dist load --max-worker-restart 0 --junitxml="$report" || rc=$?
+              $XVFB pytest -p theme_probe -v -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n "$WORKERS" --dist load --max-worker-restart 0 --junitxml="$report" || rc=$?
             fi
             echo "$(( $(date +%s) - started ))" > "$report.seconds"
             if [ "$rc" -ne 0 ]; then status=1; fi
             touch "$report.done"
+            vm_stat > "$TETHER_THEME_PROBE_DIR/vm_stat-after.txt"
             wait "$sampler" || true
             echo "::notice title=audit $MODE run $run (${RUNNER_OS})::pytest exit $rc, $(cat "$report.seconds") s; $(cat "$report.memory.txt")"
           done
           # The status is the last command's, not an `exit`: under `bash -el` on the Linux runner an
           # explicit `exit 0` ended the step with 1 (audit run 49064673055, job 150924082308).
           [ "$status" -eq 0 ]
+      - name: Keep closed windows (as before issue 2095 was fixed)
+        if: ${{ !cancelled() && matrix.mode == 'serial' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          export PYTHONPATH="$PWD/theme-probe" TETHER_PYTEST_FAST_EXIT=1
+          for case in one-0 one-20 one-40 three-0 three-20 three-40; do
+            export TETHER_THEME_HOLD="${case#*-}" TETHER_THEME_PROBE_DIR="$RUNNER_TEMP/audit/hold-$case"
+            mkdir -p "$TETHER_THEME_PROBE_DIR"
+            workers=""
+            if [ "${case%-*}" = "three" ]; then workers="-n 3 --dist each"; fi
+            pytest -p theme_probe -v $workers tests/test_gui_theme.py -k "view_theme or state_roles or follows_a_change" || true
+          done
+      - name: Print the records of the probe
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python theme-probe/table.py "$RUNNER_TEMP/audit"
       - name: Summarize the test times
         if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
         continue-on-error: true
@@ -221,7 +237,7 @@ jobs:
           RUNS: ${{ inputs.runs || 3 }}
         run: |
           status=0
-          for os in ubuntu-latest macos-latest windows-latest; do
+          for os in macos-latest; do
             serial="reports/audit-$os-serial/serial-1.xml"
             for run in $(seq 1 "$RUNS"); do
               echo "::group::$os workers run $run against serial"
