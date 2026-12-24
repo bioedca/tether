@@ -179,8 +179,9 @@ hide or show the path and its lines. This changes the view only. The path stays 
 2. Press **Left arrow** or **Up arrow** for the previous one.
 3. Or click a name in the list.
 
-While a table of the **Factor review** dock has the focus, **Up arrow** and **Down arrow**
-choose a row of that table. **Left arrow** and **Right arrow** still change the molecule.
+A table of the **Factor review** dock is different while it has the focus. There,
+**Up arrow** and **Down arrow** choose a row of the table. **Left arrow** and
+**Right arrow** still change the molecule.
 
 ### See the state of each molecule
 
