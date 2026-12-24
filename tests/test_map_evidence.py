@@ -134,8 +134,18 @@ def test_a_removed_pair_stays_removed_when_another_method_moves_its_spot() -> No
 
 def test_a_name_takes_the_nearest_pair_and_no_pair_out_of_its_reach() -> None:
     pairs = np.array([[10.0, 10.0], [12.0, 10.0], [30.0, 30.0]])
-    assert named_pairs(["11.2,10", "30,31.5", "30,31.51"], pairs) == {"11.2,10": 1, "30,31.5": 2}
-    assert named_pairs(["1,2"], np.empty((0, 2))) == {}
+    names = ["11.2,10", "30,32", "30,32.01"]
+    assert named_pairs(names, pairs, tol=2.0) == {"11.2,10": 1, "30,32": 2}
+    assert named_pairs(["1,2"], np.empty((0, 2)), tol=2.0) == {}
+
+
+def test_the_pairing_tolerance_is_how_far_a_removed_pair_is_found() -> None:
+    """No distance of its own: the map's records name the one that decided it (PRD §11.2)."""
+    image, (x, y) = _image(), _DONOR[_OFF]
+    for tol, removed in ((2.0, 1), (1.0, 0)):
+        result = bead_map(image, source_id="p", pair_tol=tol, removed_pairs=[f"{x + 1.5},{y}"])
+        assert int((~result.evidence.used).sum()) == removed
+        assert result.registration_map.provenance["bead_settings"]["pair_tol"] == tol
 
 
 def test_a_map_needs_two_pairs_that_are_not_removed() -> None:

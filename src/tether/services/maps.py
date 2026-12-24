@@ -108,7 +108,8 @@ class MapCreateRequest(Request):
     ``detection_threshold`` are those of ``tether extract``. ``removed_pairs`` names each
     bead pair that a person left out of the fit by its donor position, ``"X,Y"`` in pixels
     of the donor channel ([`pair_key`][tether.imaging.beadmap.pair_key]). The name means the
-    nearest matched pair, at most 1.5 px away; one with no pair there changes nothing (#917).
+    nearest matched pair within the pairing tolerance (2 px, PRD §11.2); one with no pair
+    there changes nothing (#917).
 
     ``project`` is the ``.tether`` project that records the map's acceptance. With
     ``accept`` the person ``by`` accepts the map there (``None`` reads the name as
@@ -368,7 +369,10 @@ def current_names(
     from tether.imaging.beadmap import named_pairs  # noqa: PLC0415
 
     names = set(names)
-    found, now = named_pairs(names, evidence.donor_pairs), pair_names(evidence)
+    found, now = (
+        named_pairs(names, evidence.donor_pairs, tol=evidence.pair_tol),
+        pair_names(evidence),
+    )
     lost = names - found.keys()
     return tuple(sorted(lost | {now[index] for index in found.values()})), tuple(sorted(lost))
 

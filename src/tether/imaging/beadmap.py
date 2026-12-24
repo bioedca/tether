@@ -120,11 +120,6 @@ _ACCEPTOR_CHANNEL = 1
 
 _HASH_CHUNK = 1 << 20  # 1 MiB streaming read for the source content hash.
 
-#: How far from its name a removed pair is still found, in px (#917). Half of 3 px, the least
-#: distance between two spots of any detection method (ADR-0022), so a name inside it cannot
-#: belong to the next bead. It identifies a bead; it is no setting of the fit.
-_NAME_REACH_PX = 1.5
-
 #: Frames reduced at a time by `project_frames` (bounds its working memory).
 _PROJECTION_BLOCK = 32
 
@@ -253,6 +248,8 @@ class BeadEvidence:
     * ``used`` -- whether the fit used the pair; ``False`` for a removed pair.
     * ``mapped`` -- where the map puts the donor position in the acceptor channel, for every
       pair, a removed one too. Not a number when no map was fitted.
+    * ``pair_tol`` -- the pairing tolerance of the fit in px, which also finds a removed pair
+      by its name ([`named_pairs`][]).
     """
 
     image: np.ndarray
@@ -264,6 +261,7 @@ class BeadEvidence:
     acceptor_pairs: np.ndarray
     used: np.ndarray
     mapped: np.ndarray
+    pair_tol: float
 
     @property
     def residuals(self) -> np.ndarray:
@@ -463,17 +461,18 @@ def pair_key(position: str | Sequence[float]) -> str:
     return f"{x:.12g},{y:.12g}"
 
 
-def named_pairs(names: Iterable[str], donor_pairs: np.ndarray) -> dict[str, int]:
+def named_pairs(names: Iterable[str], donor_pairs: np.ndarray, *, tol: float) -> dict[str, int]:
     """Return the row in ``donor_pairs`` of the pair that each of ``names`` means (#917).
 
-    A name ([`pair_key`][]) means the nearest donor position ``[x, y]``, no more than 1.5 px
-    away. The position itself can change a little between two fits: a spot near the edge of
-    the image keeps its centroid, and each detection method has its own. A name with no
-    position in reach is left out.
+    A name ([`pair_key`][]) means the nearest donor position ``[x, y]``, no more than ``tol``
+    px away. The position itself can change a little between two fits: a spot near the edge of
+    the image keeps its centroid, and each detection method has its own. ``tol`` is the pairing
+    tolerance of the fit (PRD §11.2), the distance within which a fit takes two positions for
+    one bead. A name with no position in reach is left out.
 
     Examples
     --------
-    >>> named_pairs(["12,7.5", "40,40"], np.array([[30.0, 9.0], [12.4, 7.5]]))
+    >>> named_pairs(["12,7.5", "40,40"], np.array([[30.0, 9.0], [12.4, 7.5]]), tol=2.0)
     {'12,7.5': 1}
     """
     found: dict[str, int] = {}
@@ -481,7 +480,7 @@ def named_pairs(names: Iterable[str], donor_pairs: np.ndarray) -> dict[str, int]
         return found
     for name in names:
         away = np.hypot(*(donor_pairs - [float(v) for v in pair_key(name).split(",")]).T)
-        if away.min() <= _NAME_REACH_PX:
+        if away.min() <= tol:
             found[name] = int(away.argmin())
     return found
 
@@ -646,7 +645,7 @@ def bead_map(
     removed_pairs : sequence of str, optional
         The pairs that a person left out of the fit, each named by its donor position
         ([`pair_key`][]; default none). They are found, paired and kept in the evidence
-        as the others are. A name means the nearest matched pair, at most 1.5 px away
+        as the others are. A name means the nearest matched pair, at most ``pair_tol`` away
         ([`named_pairs`][]); one with no pair there changes nothing.
     gate_px : float, optional
         The RMS gate on the fit residual, in pixels (default
@@ -749,6 +748,7 @@ def bead_map(
             acceptor_pairs=np.asarray(acceptor, dtype=np.float64).reshape(-1, 2),
             used=np.asarray(used, dtype=bool),
             mapped=np.full_like(donor, np.nan) if mapped is None else mapped,
+            pair_tol=float(pair_tol),
         )
 
     n_donor, n_acceptor = len(donor_spots), len(acceptor_spots)
@@ -774,7 +774,7 @@ def bead_map(
         )
     paired = pair_control_points(donor_spots, acceptor_spots, tol=pair_tol, prealign=prealign_tf)
     used = np.ones(len(paired.reference), dtype=bool)
-    used[list(named_pairs(removed, paired.reference).values())] = False
+    used[list(named_pairs(removed, paired.reference, tol=pair_tol).values())] = False
     donor_used, acceptor_used = paired.reference[used], paired.moving[used]
     if len(paired.reference) < 2:
         raise BeadMapError(
