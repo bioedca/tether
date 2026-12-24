@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import UserList
 from pathlib import Path
 
 import pytest
@@ -57,8 +58,10 @@ AVAILABLE = {
     "ml GMM": ALL[:2],
     "kmeans": ALL[:2],
 }
-#: The model types whose family no committed check compares with a reference.
+#: The model types whose fits no committed check compares with a reference. "vb GMM" is a fit
+#: of tMAVEN's own loop, which fails the check that the "vbgmm" key passes (ADR-0138).
 MARKED = {
+    "vb GMM",
     "vbgmm_vbhmm",
     "vb GMM + vb HMM",
     "kmeans_vbhmm",
@@ -115,7 +118,7 @@ def test_an_unknown_output_is_an_error() -> None:
 
 
 @pytest.mark.parametrize("model_type", AVAILABLE)
-def test_the_mark_is_on_each_family_with_no_parity_check(model_type) -> None:
+def test_the_mark_is_on_each_model_type_with_no_parity_check(model_type) -> None:
     marked = model_type in MARKED
     assert parity_mark(model_type) == (NO_PARITY_EVIDENCE if marked else None)
     assert (parity_statement(model_type) == NO_PARITY_EVIDENCE) is marked
@@ -245,10 +248,12 @@ def test_a_bare_or_smoothed_result_and_two_fits_on_one_figure_are_marked(stores,
         result = _export(plot_export.render_transition_density(drawn), tmp_path / str(k))
         shown = json.loads(_tables(result)["data"]["parity_evidence"])
         assert shown == {"vbgmm_vbhmm": NO_PARITY_EVIDENCE}
-    both = _export(plot_export.render_transition_density(list(tdps.items())), tmp_path / "both")
-    assert json.loads(_tables(both)["data"]["parity_evidence"]) == {
-        name: parity_statement(name) for name in tdps
-    }
+    # A renderer takes any sequence of series, not only a list or a tuple.
+    for k, series in enumerate((list(tdps.items()), UserList(tdps.items()))):
+        both = _export(plot_export.render_transition_density(series), tmp_path / f"both{k}")
+        assert json.loads(_tables(both)["data"]["parity_evidence"]) == {
+            name: parity_statement(name) for name in tdps
+        }
 
 
 def test_a_figure_from_no_fit_names_no_parity_evidence(stores, tmp_path) -> None:

@@ -829,7 +829,7 @@ only from a tMAVEN file that you import.
 | VB-HMM of each trace, then a VB Gaussian mixture of the idealized levels | `vbgmm_vbhmm`, `vb GMM + vb HMM` | Yes | Yes | ELBO of the mixture of the idealized levels | No | **no parity evidence** |
 | VB-HMM of each trace, then k-means of the idealized levels | `kmeans_vbhmm`, `kmeans + vb HMM` | Yes | Yes | none | No | **no parity evidence** |
 | vbFRET (VB-HMM of each trace) | `vbfret`, `vb HMM_model selection` | Yes | No | ELBO of each trace | Yes | **no parity evidence** |
-| VB Gaussian mixture | `vbgmm`, `vb GMM` | No | No | ELBO | Yes | independent scikit-learn fit (ADR-0138, ADR-0139) |
+| VB Gaussian mixture | `vbgmm`, `vb GMM` | No | No | ELBO | Yes | independent scikit-learn fit (ADR-0138, ADR-0139); `vb GMM`: **no parity evidence** |
 | Maximum-likelihood Gaussian mixture | `ml GMM` | No | No | log-likelihood | Yes | **no parity evidence** |
 | K-means | `kmeans` | No | No | none | Yes | **no parity evidence** |
 
@@ -839,9 +839,12 @@ if the state variances come from a fit to the data. The two composite families f
 levels, not the data, so theirs do not.
 
 **Parity evidence** is the committed check that compares the family with a reference. A family that
-has no such check has the mark **no parity evidence**. A figure drawn from a stored fit records the
-check or the mark in two places. They are `parameters.parity_evidence` in the provenance file and
-the `parity_evidence` line of each data table. Each is a JSON object with the model type as its key:
+has no such check has the mark **no parity evidence**. An imported `vb GMM` fit has the mark too. It
+comes from the loop of tMAVEN, which fails the check. The `vbgmm` key runs a corrected loop.
+
+A figure drawn from a stored fit records the check or the mark in two places. They are
+`parameters.parity_evidence` in the provenance file and the `parity_evidence` line of each data
+table. Each is a JSON object with the model type as its key:
 
 ```text
 # parity_evidence: {"vbgmm_vbhmm": "no parity evidence"}

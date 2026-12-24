@@ -386,7 +386,7 @@ def _model_types(plotted: object) -> list[str]:
         parts: list[object] = [plotted.data, *plotted.companions.values()]
     elif isinstance(plotted, SmoothedTransitionDensity):
         parts = [plotted.source]
-    elif isinstance(plotted, list | tuple):
+    elif isinstance(plotted, Sequence) and not isinstance(plotted, str | bytes):
         parts = list(plotted)
     else:
         found = getattr(plotted, "model_type", None)

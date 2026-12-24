@@ -84,6 +84,9 @@ class ModelFamily:
         Whether the state variances come from a direct fit to the data.
     parity_evidence
         The committed check that compares the family with a reference, or ``None``.
+    covers_import
+        Whether that check also covers an imported fit, which tMAVEN itself made. It does
+        not when the sidecar key runs code of Tether in place of tMAVEN's.
     """
 
     title: str
@@ -94,6 +97,7 @@ class ModelFamily:
     score: str
     direct_variances: bool
     parity_evidence: str | None
+    covers_import: bool = True
 
 
 #: The record of each model family: the one table that every rule and page reads.
@@ -158,6 +162,8 @@ FAMILIES: tuple[ModelFamily, ...] = (
         score="ELBO",
         direct_variances=True,
         parity_evidence="independent scikit-learn fit (ADR-0138, ADR-0139)",
+        # The key runs the corrected loop of Tether. tMAVEN's own loop fails the check.
+        covers_import=False,
     ),
     ModelFamily(
         title="Maximum-likelihood Gaussian mixture",
@@ -248,12 +254,16 @@ def require_output(model_type: str, model_name: str, output: str) -> None:
 
 
 def parity_mark(model_type: str) -> str | None:
-    """Return [`NO_PARITY_EVIDENCE`][] for a fit whose family has no parity check, else ``None``.
+    """Return [`NO_PARITY_EVIDENCE`][] for a fit that no parity check covers, else ``None``.
 
-    A type that has no record has the mark too.
+    A type that has no record has the mark. So does an imported fit when the check of its
+    family covers only the fits that Tether makes.
     """
     family = model_family(model_type)
-    return NO_PARITY_EVIDENCE if family is None or family.parity_evidence is None else None
+    if family is None or family.parity_evidence is None:
+        return NO_PARITY_EVIDENCE
+    imported = model_type == family.tmaven_type
+    return NO_PARITY_EVIDENCE if imported and not family.covers_import else None
 
 
 def parity_statement(model_type: str) -> str:
@@ -276,6 +286,9 @@ def capability_table() -> str:
     ]
     for family in FAMILIES:
         types = ", ".join(f"`{name}`" for name in (*family.keys, family.tmaven_type))
+        evidence = family.parity_evidence or f"**{NO_PARITY_EVIDENCE}**"
+        if not family.covers_import:
+            evidence += f"; `{family.tmaven_type}`: **{NO_PARITY_EVIDENCE}**"
         cells = (
             family.title,
             types,
@@ -283,7 +296,7 @@ def capability_table() -> str:
             yes(family.transition_output),
             family.score,
             yes(family.direct_variances),
-            family.parity_evidence or f"**{NO_PARITY_EVIDENCE}**",
+            evidence,
         )
         lines.append(f"| {' | '.join(cells)} |")
     return "\n".join(lines)
