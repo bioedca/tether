@@ -10,7 +10,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 - **Deciders:** bioedca (issue #634, approved in the Sprint A3 charter #1850; the ADR question
   settled in grooming on 2026-12-11; desk card `a3-fence-634-adr`, option "allow"); decision 8
   changed on 2026-12-23 (issue #1869, approved in the Sprint A4 charter #2160; desk card
-  `a4-approve-charter`)
+  `a4-approve-charter`); decision 9 changed on 2026-12-24 (issue #2199, approved in the same
+  charter; desk card `a4-2199-overwrite-curation`, option "refuse")
 - **PRD anchor:** §5.1 (`/molecules.tags`, `/conditions.tags`, `/settings`), §7.6 (FR-ANNOTATE,
   free tags)
 - **Milestone:** M16
@@ -104,11 +105,15 @@ Option 1.
    archived generation and in the log. This is the rule since issue
    [#1869](https://github.com/bioedca/tether/issues/1869). Before it, a new generation started
    with the pipeline's tags only.
-9. **A tag edit is history for the strict batch retry.** With `--policy fail --overwrite`, a
+9. **A tag edit is history for `tether batch --overwrite`.** With `--policy fail --overwrite`, a
    batch run extracts a movie again when its saved extraction is over the registration gate. It
    does not replace that project when its `/settings/tag_audit` has a row, as it does not when
-   its `/settings/molecule_audit` has one (issue #1869). The check covers only this retry. A
-   project with no saved extraction, such as an analysis-only import, does not reach it.
+   its `/settings/molecule_audit` has one (issue #1869). The same is true, under each policy, for
+   an output with no saved extraction, such as an analysis-only import. When that output holds
+   labels, tags or an audit log, the movie fails and the project does not change. An output that
+   Tether cannot check fails too. An output with no curation is replaced. This is the rule since
+   issue [#2199](https://github.com/bioedca/tether/issues/2199). Before it, `--overwrite`
+   replaced an output with no saved extraction, and did not look at its curation.
 
 ## Consequences
 
