@@ -89,7 +89,7 @@ The third column names the largest parts of the test. "Its own steps" is the tim
 | Test | Time | Main cost |
 | --- | ---: | --- |
 | `test_shell_curation_edits.py::test_the_key_line_comes_back_once_the_messages_panel_has_dropped_it` | 81.1 s | posts messages: row heights and log writes |
-| `test_analysis_section.py::test_two_selections_are_two_named_removable_series` | 18.1 s | first import of Matplotlib, which lists the fonts |
+| `test_analysis_section.py::test_two_selections_are_two_named_removable_series` | 18.1 s | waits until Matplotlib has built its list of fonts |
 | `test_gui_help_links.py::test_every_dialog_of_the_gui_has_a_guide` | 14.0 s | walks the same syntax trees again and again |
 | `test_shell_session_memory.py::test_hiding_the_project_docks_does_not_change_the_stored_layout[open]` | 3.7 s | main windows 2.1 s, its own steps 1.0 s |
 | `test_gui_identity.py::test_identity_is_set_before_the_splash_and_loads_no_scientific_library` | 3.6 s | starts a Python process |
@@ -143,6 +143,7 @@ Each row is a saving of more than 30 s on at least one leg.
 | Run fewer collector passes between tests | 277 s of the Linux leg, 272 s of the macOS leg and 576 worker seconds on Windows go to them | [#2094](https://github.com/bioedca/tether/issues/2094) |
 | Build the pages of Prepare when the user opens it | At most 30 % of the time of each window: 80 s on Linux, 120 s on macOS and 180 worker seconds on Windows | [#2260](https://github.com/bioedca/tether/issues/2260) |
 | Do not draw the Analyze preview while it is hidden | At most 90 s on Linux, 89 s on macOS and 183 worker seconds on Windows | [#2259](https://github.com/bioedca/tether/issues/2259) |
+| Build the list of fonts of Matplotlib once on macOS | Four tests wait for it, 67 s together. Only one of them is a GUI test | [#2264](https://github.com/bioedca/tether/issues/2264) |
 | Post the messages of the key-line test faster | 18 s on Linux, 81 s on macOS and 57 s on Windows | [#2153](https://github.com/bioedca/tether/issues/2153) |
 | Walk each syntax tree once in the dialog-guide test | 24 s and 43 s in two runs on Linux | [#2258](https://github.com/bioedca/tether/issues/2258) |
 
