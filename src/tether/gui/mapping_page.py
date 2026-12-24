@@ -475,6 +475,7 @@ class MappingPage:
         self._source_label.setText(Path(path).name)
         self._source_label.setToolTip(self._source)
         self._mapfile = None
+        self._fit_button.setText("&Fit")
         self._image = None
         self._forget_pairs()
         self._say(f"Reading {Path(path).name}…")
@@ -693,6 +694,7 @@ class MappingPage:
                     table.setItem(row, col, QtWidgets.QTableWidgetItem(text))
                 table.item(row, 0).setData(QtCore.Qt.ItemDataRole.UserRole, index)
             table.resizeColumnsToContents()
+        table.scrollToTop()  # the largest residuals, also after a fit again
         table.blockSignals(False)
 
     def _index(self, row: int) -> int:

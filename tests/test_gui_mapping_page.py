@@ -410,6 +410,20 @@ def test_a_removed_pair_stays_removed_under_another_detection_method(bench) -> N
     assert page._evidence.used.all()
 
 
+def test_each_fit_shows_the_worst_pairs_at_the_top_of_the_table(bench) -> None:
+    page = bench.page
+    page.dialog.resize(700, 430)
+    bench.load(off=True)
+    bench.fit()
+    page.select_pairs([page._index(0), page._index(1)])
+    page.remove_selected()
+    page.table.scrollToBottom()
+    bar = page.table.verticalScrollBar()
+    assert bar.value() > 0  # not every row fits, so the first rows are out of sight
+    bench.fit()
+    assert bar.value() == 0 and bench.cells(4)[:2] == ["Removed", "Removed"]
+
+
 def test_too_many_removed_pairs_say_to_put_some_back(bench) -> None:
     page = bench.page
     bench.load()
@@ -436,6 +450,8 @@ def test_a_new_layout_or_bead_file_forgets_the_pairs(bench) -> None:
     page.set_bead_file(_write_beads(bench.folder / "other.tif"))
     assert page.table.rowCount() == 0
     bench.settle()
+    # The button has the name that the message gives it.
+    assert page.message.endswith("Then click Fit.") and page.fit_button.text() == "&Fit"
     bench.fit()
     assert len(bench.asked) == 2  # another bead file gets a map file of its own
 
