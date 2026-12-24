@@ -221,6 +221,8 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
     (approval,) = approvals.read_approvals(path)
     (report,) = sorted((tmp_path / "b-reports").glob("bleedthrough-*.json"))
     assert set(approval.report) == {report.name, report.with_suffix(".png").name}
+    named = {"condition_id": A, "alpha": 0.08, "source": "literature", "reference": "Lee 2005"}
+    assert json.loads(report.read_text(encoding="utf-8"))["decision"]["factors"] == [named]
     assert _state(path) == "BLEEDTHROUGH_REQUIRED"  # cond-b still has no factor
     assert "Lee 2005" in [review._bt_table.item(0, c).text() for c in range(7)]
 

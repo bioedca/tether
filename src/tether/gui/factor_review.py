@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from tether.services.correction_evidence import (
         BleedthroughEvidence,
         BlockedEvidence,
+        DecidedFactor,
         GammaEvidence,
     )
 
@@ -810,7 +811,7 @@ class FactorReviewDock:
         """The Blocked page."""
         return self._tabs["blocked"]
 
-    def _new_report(self, kind: str) -> Path | None:
+    def _new_report(self, kind: str, factor: DecidedFactor | None = None) -> Path | None:
         """Write a new report of ``kind`` beside the project; return its JSON, or ``None``."""
         from tether.services.correction_evidence import report_path, write_report
 
@@ -819,7 +820,7 @@ class FactorReviewDock:
             return None
         target = report_path(path, kind)
         try:
-            write_report(path, kind, target)
+            write_report(path, kind, target, factor=factor)
         except (OSError, ValueError) as exc:
             self._status(f"The {kind} report could not be written: {exc}")
             return None
@@ -860,7 +861,7 @@ class FactorReviewDock:
         The report of the page is written beside the project first and recorded as the
         confirmation's evidence.
         """
-        from tether.services.correction_evidence import BLEEDTHROUGH
+        from tether.services.correction_evidence import BLEEDTHROUGH, DecidedFactor
         from tether.services.correction_factors import set_bleedthrough_factor_held
 
         self._sync_bleedthrough_controls()
@@ -872,7 +873,8 @@ class FactorReviewDock:
         alpha = float(self._bt_alpha.text())
         source = self._bt_source.currentText()
         reference = self._bt_reference.text()
-        report = self._new_report(BLEEDTHROUGH)
+        factor = DecidedFactor(condition, alpha, source, reference)
+        report = self._new_report(BLEEDTHROUGH, factor)
         if report is None:
             return False
 
