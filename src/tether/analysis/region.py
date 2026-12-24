@@ -299,8 +299,16 @@ def _runs(frames: np.ndarray) -> list[tuple[int, int]]:
     return [(int(run[0]), int(run[-1]) + 1) for run in np.split(frames, breaks)]
 
 
-def _check_counts(counts: np.ndarray, shown: np.ndarray, area: float, *, density: bool) -> None:
-    """Raise unless ``counts`` are what the plot shows, as a density over bins of ``area``."""
+def _check_counts(
+    counts: np.ndarray, shown: np.ndarray, area: float, *, density: bool, same_total: bool
+) -> None:
+    """Raise unless ``counts`` are what the plot shows, as a density over bins of ``area``.
+
+    ``same_total`` says whether as many values were read as for the plot. A density alone
+    cannot tell: it stays the same when each bin loses the same share of its counts.
+    """
+    if not same_total:
+        raise PlotChangedError
     total = counts.sum()
     expected = counts / (total * area) if density and total > 0 else counts
     if not np.allclose(expected, np.nan_to_num(shown), rtol=1e-9, atol=1e-9):
@@ -320,13 +328,17 @@ def _histogram1d(
     bins, x = _touched(edges, region.x)
     counts = np.zeros(hist.nbins)
     parts: list[_Part] = []
+    read = 0
     for e in traces:
         frames = np.flatnonzero(np.isfinite(e))
+        read += frames.size
         at = _bin_of(edges, e[frames])
         counts += np.bincount(at[at >= 0], minlength=hist.nbins)
         frames = frames[_inside(at, bins)]
         parts.append((int(frames.size), _runs(frames)))
-    _check_counts(counts, hist.counts, (edges[-1] - edges[0]) / hist.nbins, density=hist.density)
+    width = (edges[-1] - edges[0]) / hist.nbins
+    same_total = read == hist.n_samples
+    _check_counts(counts, hist.counts, width, density=hist.density, same_total=same_total)
     return PlotRegion(x), "frame", parts
 
 
@@ -346,7 +358,8 @@ def _histogram2d(
         frames = frames[_inside(frames, columns) & _inside(at, bins)]
         parts.append((int(frames.size), _runs(frames)))
     area = hist.time_dt * (hist.signal_range[1] - hist.signal_range[0]) / hist.signal_bins
-    _check_counts(counts, hist.counts, area, density=hist.density)
+    same_total = counts.sum() == hist.n_samples
+    _check_counts(counts, hist.counts, area, density=hist.density, same_total=same_total)
     return PlotRegion(x, y), "frame", parts
 
 
@@ -363,6 +376,7 @@ def _transitions(
     after, y = _touched(tdp.signal_edges, _need_y(region))
     counts = np.zeros_like(tdp.counts)
     parts: list[_Part] = []
+    read = 0
     for path in states:
         level = _levels_from_states(path, means, NO_STATE)
         changes = np.flatnonzero(np.abs(np.diff(level)) > 0)
@@ -370,13 +384,15 @@ def _transitions(
         initial, final = level[changes], level[changes + tdp.nskip]
         finite = np.isfinite(initial) & np.isfinite(final)
         changes = changes[finite]
+        read += changes.size
         i, j = (_bin_of(tdp.signal_edges, v[finite]) for v in (initial, final))
         binned = (i >= 0) & (j >= 0)
         np.add.at(counts, (i[binned], j[binned]), 1)
         at = changes[_inside(i, before) & _inside(j, after)]
         parts.append((int(at.size), [(int(t), int(t) + 2) for t in at]))
     side = (tdp.signal_range[1] - tdp.signal_range[0]) / tdp.signal_bins
-    _check_counts(counts, tdp.counts, side**2, density=tdp.density)
+    same_total = read == tdp.n_transitions
+    _check_counts(counts, tdp.counts, side**2, density=tdp.density, same_total=same_total)
     return PlotRegion(x, y), "transition", parts
 
 

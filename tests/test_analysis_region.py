@@ -283,6 +283,32 @@ def test_a_project_that_changed_is_refused(tmp_path) -> None:
         molecules_in_region(project, now, everywhere, molecule_ids=ids[:2])
 
 
+def test_a_density_that_stays_the_same_over_fewer_values_is_refused(tmp_path) -> None:
+    """Two molecules with the same trace have the density of one of them."""
+    from _analysis_store import build_store_with_model
+
+    states = np.array([[0, 1] * 20] * 2)
+    project, keys = build_store_with_model(tmp_path, states, np.array([0.2, 0.8]), model_name=MODEL)
+    everywhere = PlotRegion((-9, 99), (-9, 99))
+
+    def draw():
+        return [
+            population_apparent_e_histogram(project, density=True),
+            population_time_signal_histogram2d(project, density=True),
+            population_transition_density(project, MODEL, density=True),
+        ]
+
+    before = draw()
+    for result in before:
+        found = molecules_in_region(project, result, everywhere, model_name=MODEL)
+        assert len(found.molecules) == 2
+    project.reject(keys[1])
+    for old, now in zip(before, draw(), strict=True):
+        np.testing.assert_allclose(old.counts, now.counts)
+        with pytest.raises(PlotChangedError):
+            molecules_in_region(project, old, everywhere, model_name=MODEL)
+
+
 def test_a_region_or_a_result_that_cannot_be_read_is_refused(noisy, fitted) -> None:
     path, _ = noisy
     with pytest.raises(ValueError, match="two finite numbers"):
