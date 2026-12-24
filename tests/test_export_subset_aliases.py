@@ -32,6 +32,7 @@ from tether.project import correction_states as CS  # noqa: E402
 from tether.project import export as E  # noqa: E402
 from tether.project.export import (  # noqa: E402
     JSON_USER_KEYS,
+    OMITTED_WITH_ALIAS,
     PATH_ATTRS,
     export_subset_tether,
 )
@@ -53,6 +54,7 @@ _PATH_ATTR = re.compile(r"path|dir|folder|home")
 
 #: A folder name that a byte search cannot match by chance.
 _HOME = "dana-pq9-home"
+AUTHOR = "Erin-tn6, Jane"
 CAROL = "carol-vb2-curator"
 DAVE = "dave-mw3-curator"
 
@@ -341,11 +343,14 @@ def test_every_field_that_names_a_person_is_aliased(tmp_path):
     _record_takeovers(project.path)  # written lazily, so the scan must see one
     _record_jobs(project)  # likewise
     _record_correction_transitions(project)
+    _record_deposit_metadata(project)
     dtypes = [getattr(schema, n) for n in dir(schema) if n.endswith("_DTYPE") and n.isupper()] + [
         C._audit_dtype()
     ]
 
     def collect(_name, obj) -> None:
+        if obj.name in OMITTED_WITH_ALIAS:
+            return
         if isinstance(obj, h5py.Dataset) and obj.dtype.names:
             dtypes.append(obj.dtype)
 
@@ -362,12 +367,14 @@ def test_every_json_key_that_names_a_person_is_aliased(tmp_path):
 
     Scans every string field of every compound dataset of a populated store (with a run
     job, whose owner is written lazily) for a JSON object with a person-like key, so a
-    later JSON record of a person fails here until JSON_USER_KEYS covers it.
+    later JSON record of a person fails here until JSON_USER_KEYS covers it or
+    OMITTED_WITH_ALIAS leaves its dataset out.
     """
     project, _ = _source(tmp_path)
     _record_takeovers(project.path)
     _record_jobs(project)
-    found: set[tuple[str, str]] = set()
+    _record_deposit_metadata(project)
+    found: dict[str, set[tuple[str, str]]] = {}
 
     def visit(_name, obj) -> None:
         if not (isinstance(obj, h5py.Dataset) and obj.dtype.names):
@@ -380,12 +387,16 @@ def test_every_json_key_that_names_a_person_is_aliased(tmp_path):
                 except ValueError:
                     continue
                 if isinstance(parsed, dict):
-                    found.update((field, k) for k in parsed if _PERSON_FIELD.search(k))
+                    keys = {(field, k) for k in parsed if _PERSON_FIELD.search(k)}
+                    found.setdefault(obj.name, set()).update(keys)
 
     with h5py.File(project.path, "r") as f:
         f.visititems(visit)
-    assert ("owner", "user") in found  # the scan sees the job owner, so it is looking
-    assert found <= set(JSON_USER_KEYS.items())
+    # The scan sees the job owner and the authors of the deposit, so it is looking.
+    assert ("owner", "user") in found["/settings/jobs"]
+    assert ("record", "authors") in found["/settings/deposit_metadata"]
+    copied = [keys for name, keys in found.items() if name not in OMITTED_WITH_ALIAS]
+    assert set().union(*copied) <= set(JSON_USER_KEYS.items())
 
 
 def _record_model(project_path, artifact_path: str) -> str:
@@ -484,6 +495,41 @@ def _record_jobs(project) -> None:
         project.release_lock()
     owner = {"host": "lab-pc", "nonce": "n", "pid": 7, "user": DAVE}
     jobs._write_job(project.path, other.job_id, owner=json.dumps(owner, sort_keys=True))
+
+
+def _record_deposit_metadata(project) -> None:
+    """Keep a deposit metadata record with one author in the project."""
+    from tether.deposit.metadata import Author, DepositMetadata
+    from tether.project.deposit_metadata import save_deposit_metadata
+
+    author = Author(AUTHOR, affiliation="A University", orcid="0000-0002-1825-0097")
+    project.acquire_lock()
+    try:
+        save_deposit_metadata(project, DepositMetadata(title="T", authors=(author,)))
+    finally:
+        project.release_lock()
+
+
+def test_an_aliased_copy_leaves_out_the_deposit_metadata_record(tmp_path):
+    """The authors of a deposit are real names; a copy without the option keeps them (#1989)."""
+    from tether.project.deposit_metadata import read_deposit_metadata
+
+    project, _ = _source(tmp_path)
+    _record_deposit_metadata(project)
+    plain = tmp_path / "plain.tether"
+    shared = tmp_path / "shared.tether"
+
+    export_subset_tether(project, plain, include_rejected=True)
+    result = export_subset_tether(project, shared, include_rejected=True, curator_alias="curator")
+
+    record = read_deposit_metadata(project.path)
+    assert record.record.authors[0].name == AUTHOR
+    assert read_deposit_metadata(plain) == record
+    assert AUTHOR.encode() in plain.read_bytes()  # the search can see the name
+    assert AUTHOR.encode() not in shared.read_bytes()
+    assert AUTHOR.encode() not in result.provenance_path.read_bytes()
+    with h5py.File(shared, "r") as f, h5py.File(project.path, "r") as src:
+        assert set(src["settings"]) - set(f["settings"]) == {"deposit_metadata"}
 
 
 def _record_correction_transitions(project) -> None:

@@ -321,6 +321,7 @@ def test_no_name_is_taken_from_the_operating_system_account(tmp_path, monkeypatc
 # --- the record in the project ----------------------------------------------------------
 
 h5py = pytest.importorskip("h5py")
+np = pytest.importorskip("numpy")
 
 
 @pytest.fixture
@@ -355,16 +356,102 @@ def test_the_record_is_kept_in_the_project_for_the_next_deposit(project) -> None
         assert f.attrs["schema_version"] == before["schema_version"]
 
 
-def test_a_save_of_the_same_record_adds_no_row_and_a_change_adds_one(project) -> None:
+def test_a_save_of_the_same_record_writes_nothing_and_a_change_replaces_it(project) -> None:
     from tether.project.deposit_metadata import read_deposit_metadata, save_deposit_metadata
 
     first = save_deposit_metadata(project, _RECORD)
+    before = project.path.read_bytes()
     assert save_deposit_metadata(project, _RECORD) == first
-    assert _rows(project.path) == 1
+    assert project.path.read_bytes() == before
     draft = DepositMetadata(title="Only a title")  # a record with errors can be saved
     save_deposit_metadata(project, draft)
-    assert _rows(project.path) == 2
+    assert _rows(project.path) == 1
     assert read_deposit_metadata(project.path).record == draft
+
+
+def _by(tag: str, n_authors: int) -> DepositMetadata:
+    """A record whose each author has ``tag`` in the name (with a letter outside ASCII)."""
+    authors = tuple(
+        Author(f"{tag}-Müller, Ana {i}", affiliation="A University", orcid="0000-0002-1825-0097")
+        for i in range(n_authors)
+    )
+    return DepositMetadata(title="T", authors=authors)
+
+
+def _append_as_before_1989(path: Path, record: DepositMetadata) -> None:
+    """Add ``record`` as a new row, as a save did when the dataset was append-only."""
+    string = h5py.string_dtype(encoding="utf-8")
+    dtype = [(name, string) for name in ("record", "saved_utc", "app_version")]
+    text = json.dumps(record.to_dict(), sort_keys=True, ensure_ascii=False)
+    with h5py.File(path, "r+") as f:
+        settings = f["settings"]
+        if "deposit_metadata" not in settings:
+            settings.create_dataset("deposit_metadata", (0,), maxshape=(None,), dtype=dtype)
+        ds = settings["deposit_metadata"]
+        ds.resize((ds.shape[0] + 1,))
+        row = [(text, "2026-12-12T10:00:00.000000+00:00", "0.1.0")]
+        ds[-1:] = np.array(row, dtype=ds.dtype)
+
+
+# HDF5 keeps strings in blocks of 4096 bytes or more: a record that is short, one that fills
+# most of a block, one that fills a block, and one that needs a larger block.
+@pytest.mark.parametrize("n_new", [0, 40])
+@pytest.mark.parametrize("n_old", [1, 25, 38, 39, 40, 41, 500])
+def test_a_replaced_record_leaves_no_author_in_the_bytes_of_the_file(project, n_old, n_new) -> None:
+    from tether.project.deposit_metadata import read_deposit_metadata, save_deposit_metadata
+
+    save_deposit_metadata(project, _by("zq7old", n_old))
+    assert b"zq7old" in project.path.read_bytes()  # the search can see a name
+    for tag in ("xk4mid", "vb2new"):  # the second save has the space of the first to use
+        save_deposit_metadata(project, _by(tag, n_new))
+    data = project.path.read_bytes()
+    assert b"zq7old" not in data and b"xk4mid" not in data
+    assert read_deposit_metadata(project.path).record == _by("vb2new", n_new)
+
+
+@pytest.mark.parametrize("sizes", [(1, 1), (30, 2, 45, 1, 500, 12)])
+@pytest.mark.parametrize("change", [True, False], ids=["new-record", "same-record"])
+def test_the_earlier_rows_of_an_older_project_go_at_the_next_save(project, sizes, change) -> None:
+    from tether.project.deposit_metadata import read_deposit_metadata, save_deposit_metadata
+
+    records = [_by(f"row{i}zq7", n) for i, n in enumerate(sizes)]
+    for record in records:
+        _append_as_before_1989(project.path, record)
+    last = read_deposit_metadata(project.path)
+    assert last.record == records[-1] and _rows(project.path) == len(sizes)
+
+    saved = save_deposit_metadata(project, _RECORD if change else records[-1])
+
+    assert _rows(project.path) == 1
+    assert read_deposit_metadata(project.path) == saved
+    assert saved.record == _RECORD if change else saved == last
+    data = project.path.read_bytes()
+    gone = range(len(sizes) if change else len(sizes) - 1)
+    assert [i for i in gone if f"row{i}zq7".encode() in data] == []
+
+
+def test_a_failed_save_puts_the_last_record_back(project, monkeypatch) -> None:
+    from tether.project import deposit_metadata as D
+
+    saved = D.save_deposit_metadata(project, _RECORD)
+
+    def fail(*_args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(D, "_write_only_row", fail)
+    with pytest.raises(OSError, match="disk full"):
+        D.save_deposit_metadata(project, DepositMetadata(title="new"))
+    assert D.read_deposit_metadata(project.path) == saved
+
+
+def test_a_save_that_was_killed_part_way_leaves_no_record(project) -> None:
+    from tether.project import deposit_metadata as D
+
+    D.save_deposit_metadata(project, _RECORD)
+    D._write_over(project.path, 0)
+    assert D.read_deposit_metadata(project.path) is None
+    assert D.save_deposit_metadata(project, _RECORD).record == _RECORD
+    assert _rows(project.path) == 1
 
 
 def test_a_save_needs_the_writer_lock(project) -> None:
