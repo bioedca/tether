@@ -30,11 +30,20 @@ the ``pytest-qt`` tests drive.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from tether.gui.preferences import DialogFolders
+from tether.gui.registration_dialog import (
+    WAITING_TEXT,
+    OverGateChoice,
+    OverGateDialog,
+    aborted_text,
+    answered_request,
+    waiting_text,
+)
 from tether.gui.task_service import TaskService
 from tether.services import (
     ExtractRequest,
@@ -43,6 +52,7 @@ from tether.services import (
     MapCreateResult,
 )
 from tether.services import run as run_service
+from tether.services.extract import OverGateRefused
 
 if TYPE_CHECKING:
     from tether.gui.tasks import TaskOutcome
@@ -104,6 +114,8 @@ class ChannelMapActions:
         self._map_path: Path | None = None
         self._tasks = TaskService(poll_ms=_POLL_MS, indicator=indicator)
         self._last_result: MapCreateResult | ExtractResult | None = None
+        # The dialog that waits for the answer on an over-gate map (#351), or None.
+        self._over_gate_dialog: OverGateDialog | None = None
 
     @property
     def map_path(self) -> Path | None:
@@ -112,8 +124,19 @@ class ChannelMapActions:
 
     @property
     def busy(self) -> bool:
-        """Whether a map or extract command runs, its outcome not yet applied."""
-        return self._tasks.busy
+        """Whether a map or extract command runs, its outcome not yet applied.
+
+        An extraction that waits for the answer on its over-gate map counts (#351).
+        """
+        return self._tasks.busy or self._over_gate_dialog is not None
+
+    @property
+    def over_gate_dialog(self) -> OverGateDialog | None:
+        """The dialog that asks about an over-gate map, ``None`` when none waits.
+
+        An [`OverGateDialog`][tether.gui.registration_dialog.OverGateDialog] (#351).
+        """
+        return self._over_gate_dialog
 
     @property
     def last_result(self) -> MapCreateResult | ExtractResult | None:
@@ -167,21 +190,32 @@ class ChannelMapActions:
         then (an idealization is running, say), the status line says the project is
         saved but not opened. An existing ``output`` is refused, never replaced.
 
-        The status line carries the extraction's warnings: a map over its RMS gate
-        (the molecules are tagged ``low-confidence-registration``) and halves that look
-        swapped (the advisory donor-side check, ADR-0070). The blocking over-gate dialog
-        of PRD §7.1 is #351.
+        A map over its RMS gate writes nothing and asks the user first (PRD §7.1, #351):
+        import a ``.tmap`` in its place, accept the movie with a flag, or abort it
+        ([`over_gate_dialog`][tether.gui.calibration.ChannelMapActions.over_gate_dialog]).
+
+        The status line carries the extraction's warnings: a map over its RMS gate that the
+        user accepted (the molecules are tagged ``low-confidence-registration``) and halves
+        that look swapped (the advisory donor-side check, ADR-0070).
         """
         if self._refuse_while_busy("Extract"):
             return False
         if self._map_path is None:
             self._status("Extract: make or choose a channel map first")
             return False
-        request = ExtractRequest(movie=str(movie), output=str(output), map_path=str(self._map_path))
-        self._status(f"Extracting {Path(movie).name} with channel map {self._map_path.name}…")
-        return self._start(
-            request, self._map_path, f"Extracting {Path(movie).name}", self._finish_extract
+        request = ExtractRequest(
+            movie=str(movie),
+            output=str(output),
+            map_path=str(self._map_path),
+            refuse_over_gate=True,
         )
+        return self._run_extraction(request)
+
+    def _run_extraction(self, request: ExtractRequest) -> bool:
+        """Start ``request``, which applies a map file or a ``.tmap``."""
+        name = Path(request.movie).name
+        self._status(f"Extracting {name} with channel map {_map_of(request).name}…")
+        return self._start(request, request, f"Extracting {name}", self._finish_extract)
 
     def close(self) -> None:
         """Forget a running command without applying its outcome, and stop the worker.
@@ -189,14 +223,20 @@ class ChannelMapActions:
         The command itself keeps running until it ends; a map or project it was writing
         is published whole or not at all.
         """
+        if self._over_gate_dialog is not None:
+            self._over_gate_dialog.dismiss()  # nothing was written, and nothing is
+            self._over_gate_dialog = None
         self._tasks.abandon()
         self._tasks.shutdown()
 
     # --- the background command -------------------------------------------------
 
     def _refuse_while_busy(self, feature: str) -> bool:
-        if not self._tasks.busy:
+        if not self.busy:
             return False
+        if self._over_gate_dialog is not None:
+            self._status(f"{feature} unavailable: {WAITING_TEXT}")
+            return True
         self._status(f"{feature} unavailable: wait for the running channel-map command to finish")
         return True
 
@@ -232,7 +272,11 @@ class ChannelMapActions:
     def _finish_extract(self, outcome: TaskOutcome) -> None:
         from tether.gui.tasks import TaskState
 
-        map_path: Path = outcome.context
+        request: ExtractRequest = outcome.context
+        if isinstance(outcome.error, OverGateRefused):
+            self._last_result = None
+            self._ask_over_gate(request, outcome.error)
+            return
         if outcome.state is not TaskState.DONE:
             self._last_result = None
             self._status(f"Extraction failed: {outcome.error}")
@@ -248,8 +292,37 @@ class ChannelMapActions:
         post = self._warning if warnings else self._status
         post(
             f"Extracted {summary.n_molecules} molecule(s) with channel map "
-            f"{map_path.name} -> {where}{warnings}"
+            f"{_map_of(request).name} -> {where}{warnings}"
         )
+
+    def _ask_over_gate(self, request: ExtractRequest, refused: OverGateRefused) -> None:
+        """Ask what to do with the movie, whose channel map is over its gate (#351)."""
+        self._status(waiting_text(request.movie))
+        dialog = self._over_gate_dialog = OverGateDialog(
+            refused,
+            request.movie,
+            on_choice=partial(self._answer_over_gate, request, refused),
+            parent=self._window,
+        )
+        dialog.open()
+
+    def _answer_over_gate(
+        self,
+        request: ExtractRequest,
+        refused: OverGateRefused,
+        choice: OverGateChoice,
+        tmap: str | None,
+    ) -> None:
+        """Carry out the user's choice: run the changed request, or say why nothing ran.
+
+        The session's channel map does not change: the answer counts for this movie only.
+        """
+        self._over_gate_dialog = None
+        answered = answered_request(request, choice, tmap)
+        if answered is None:
+            self._status(aborted_text(request.movie, refused))
+            return
+        self._run_extraction(answered)
 
     # --- dialogs ----------------------------------------------------------------
 
@@ -323,6 +396,11 @@ class ChannelMapActions:
         if output:
             self._folders.remember(kind, output)
         return output
+
+
+def _map_of(request: ExtractRequest) -> Path:
+    """Return the channel map that ``request`` applies: its ``.tmap``, else its map file."""
+    return Path(request.tmap or request.map_path or "")
 
 
 def _extraction_warnings(summary: ExtractionSummary) -> str:

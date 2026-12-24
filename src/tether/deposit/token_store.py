@@ -10,7 +10,7 @@ and the production site have separate tokens. [`read_token`][] is the one functi
 gives a deposit its token: the variable
 [`TOKEN_VARIABLE`][tether.deposit.zenodo.TOKEN_VARIABLE] when it is set, else the entry of
 the site. [`ZenodoClient`][tether.deposit.zenodo.ZenodoClient] calls it.
-[`delete_token`][] removes an entry.
+[`delete_token`][] removes the entry from each store that can run on the computer.
 
 * **No file holds the token.** The module uses only the stores above, through the package
   ``keyring``. It ignores a backend that a keyring setting or another package adds, since
@@ -57,6 +57,9 @@ _STORES = (
     ("keyring.backends.libsecret", "Keyring", "the Secret Service"),
     ("keyring.backends.kwallet", "DBusKeyring", "KDE Wallet"),
 )
+#: The stores whose ``keyring`` backend reports no failed write or delete. ``DBusKeyring`` of
+#: ``keyring`` 25.7.0 drops the return codes of KDE Wallet, so the entry is read back (#1993).
+_UNREPORTED = frozenset({"KDE Wallet"})
 _NAMES = "the Windows Credential Manager, the macOS Keychain or the Secret Service on Linux"
 
 
@@ -91,19 +94,14 @@ def _check_site(site: str) -> str:
     return SERVICES[site]
 
 
-def _os_store() -> tuple[str, Any]:
-    """Return the name and the ``keyring`` backend of the credential store of this computer.
+def _found_stores() -> list[tuple[str, Any]]:
+    """Return the name and the ``keyring`` backend class of each store that can run here.
 
-    Of the stores in ``_STORES`` that can run here, the one with the highest priority is
-    used, as ``keyring`` would choose it. A keyring setting (``PYTHON_KEYRING_BACKEND`` or
-    ``keyringrc.cfg``) and the backends of other packages are not read.
-
-    Raises
-    ------
-    NoCredentialStore
-        If none of the stores can run on this computer.
+    The store with the highest priority is first, as ``keyring`` would choose it. A keyring
+    setting (``PYTHON_KEYRING_BACKEND`` or ``keyringrc.cfg``) and the backends of other
+    packages are not read.
     """
-    found: list[tuple[float, str, type]] = []
+    found: list[tuple[float, str, Any]] = []
     for module_name, class_name, name in _STORES:
         try:
             backend = getattr(importlib.import_module(module_name), class_name)
@@ -112,15 +110,30 @@ def _os_store() -> tuple[str, Any]:
             continue
         if priority >= 1:
             found.append((priority, name, backend))
+    found.sort(key=lambda entry: entry[0], reverse=True)
+    return [(name, backend) for _, name, backend in found]
+
+
+def _os_store() -> tuple[str, Any]:
+    """Return the name and the ``keyring`` backend of the credential store of this computer.
+
+    It is the first store of [`_found_stores`][].
+
+    Raises
+    ------
+    NoCredentialStore
+        If none of the stores can run on this computer.
+    """
+    found = _found_stores()
     if not found:
         raise NoCredentialStore(_no_store_text())
-    _, name, backend = max(found, key=lambda entry: entry[0])
+    name, backend = found[0]
     return name, backend()
 
 
-def _refused(name: str, action: str, exc: Exception, token: str = "") -> CredentialStoreError:
+def _refused(name: str, action: str, why: Exception | str, token: str = "") -> CredentialStoreError:
     """Return the error of a refused request; its text never holds ``token``."""
-    detail = f"{type(exc).__name__}: {exc}"
+    detail = why if isinstance(why, str) else f"{type(why).__name__}: {why}"
     if token:
         detail = detail.replace(token, "<token>")
     return CredentialStoreError(
@@ -149,7 +162,8 @@ def store_token(site: str, token: str) -> str:
     NoCredentialStore
         If this computer has no credential store that Tether can use. Nothing is written.
     CredentialStoreError
-        If the store refused to keep the token.
+        If the store refused to keep the token, or if KDE Wallet does not hold it after
+        the write.
     """
     service = _check_site(site)
     value = token.strip()
@@ -162,8 +176,11 @@ def store_token(site: str, token: str) -> str:
     name, store = _os_store()
     try:
         store.set_password(service, ACCOUNT, value)
+        kept = name not in _UNREPORTED or store.get_password(service, ACCOUNT) == value
     except Exception as exc:
         raise _refused(name, f"keep the {site} token", exc, value) from None
+    if not kept:
+        raise _refused(name, f"keep the {site} token", "no error, but it does not hold it")
     return name
 
 
@@ -219,16 +236,32 @@ def read_token(site: str) -> str:
     return stored
 
 
+def _delete_entry(name: str, store: Any, site: str) -> bool:
+    """Remove the token of ``site`` from one store; return whether the store held it."""
+    service = SERVICES[site]
+    try:
+        if store.get_password(service, ACCOUNT) is None:
+            return False
+        store.delete_password(service, ACCOUNT)
+        removed = name not in _UNREPORTED or store.get_password(service, ACCOUNT) is None
+    except Exception as exc:
+        raise _refused(name, f"remove the {site} token", exc) from None
+    if not removed:
+        raise _refused(name, f"remove the {site} token", "no error, but it still holds it")
+    return True
+
+
 def delete_token(site: str) -> bool:
     """Remove the token of ``site`` from the credential store.
 
-    The variable [`TOKEN_VARIABLE`][tether.deposit.zenodo.TOKEN_VARIABLE] does not
-    change.
+    If more than one store can run on this computer, the token is removed from each, so a
+    token that [`store_token`][] kept in another store does not come back into use. The
+    variable [`TOKEN_VARIABLE`][tether.deposit.zenodo.TOKEN_VARIABLE] does not change.
 
     Returns
     -------
     bool
-        ``True`` if the store held a token for ``site``, ``False`` if it held none.
+        ``True`` if a store held a token for ``site``, ``False`` if none did.
 
     Raises
     ------
@@ -237,14 +270,18 @@ def delete_token(site: str) -> bool:
     NoCredentialStore
         If this computer has no credential store that Tether can use.
     CredentialStoreError
-        If the store refused to read or remove the token.
+        If a store refused to read or remove the token, or if KDE Wallet still holds it
+        after the removal. The token is still removed from each other store.
     """
-    service = _check_site(site)
-    name, store = _os_store()
-    try:
-        if store.get_password(service, ACCOUNT) is None:
-            return False
-        store.delete_password(service, ACCOUNT)
-    except Exception as exc:
-        raise _refused(name, f"remove the {site} token", exc) from None
-    return True
+    _check_site(site)
+    stores = [_os_store(), *((name, backend()) for name, backend in _found_stores()[1:])]
+    held = False
+    refused: CredentialStoreError | None = None
+    for name, store in stores:
+        try:
+            held = _delete_entry(name, store, site) or held
+        except CredentialStoreError as exc:
+            refused = refused or exc
+    if refused is not None:
+        raise refused
+    return held
