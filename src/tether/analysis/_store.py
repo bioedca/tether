@@ -14,7 +14,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -33,6 +33,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "QUANTITY_KEYS",
     "ReadCohort",
+    "ReadRow",
     "fresh_selection",
     "record_reads",
     "resolve_quantity",
@@ -45,17 +46,31 @@ __all__ = [
 ]
 
 
+class ReadRow(NamedTuple):
+    """Which molecule one returned array is of, and the stored frame it starts at (#662).
+
+    ``row`` is its row in ``/molecules``.
+    """
+
+    row: int
+    molecule_id: str
+    molecule_key: str
+    first_frame: int
+
+
 @dataclass
 class ReadCohort:
     """The ``molecule_id`` values that the readers of this module returned (#2121).
 
     ``uncorrected_ids`` are those that ``windowed_channels_with_factors`` returned with no
     valid correction, which a histogram of corrected E leaves out. They are not in
-    ``molecule_ids``.
+    ``molecule_ids``. ``rows`` has one [`ReadRow`][] for each returned array, in the same
+    order, so a caller can tell which molecule an array is of (#662).
     """
 
     molecule_ids: set[str] = field(default_factory=set)
     uncorrected_ids: set[str] = field(default_factory=set)
+    rows: list[ReadRow] = field(default_factory=list)
 
 
 # The cohort that the readers add to. A ContextVar, not a module global, so two threads that
@@ -79,10 +94,13 @@ def record_reads() -> Iterator[ReadCohort]:
         _COHORT.reset(token)
 
 
-def _note_read(molecule_id: object) -> None:
+def _note_read(molecules: np.ndarray, row: int, first_frame: int) -> None:
     cohort = _COHORT.get()
     if cohort is not None:
-        cohort.molecule_ids.add(_to_str(molecule_id))
+        molecule_id = _to_str(molecules["molecule_id"][row])
+        cohort.molecule_ids.add(molecule_id)
+        key = _to_str(molecules["molecule_key"][row])
+        cohort.rows.append(ReadRow(int(row), molecule_id, key, first_frame))
 
 
 def resolve_quantity(quantity: str) -> tuple[str, str]:
@@ -251,7 +269,7 @@ def _windowed_rows(
         donor = np.asarray(donor_all[i, lo:hi], dtype=np.float64)
         acceptor = np.asarray(acceptor_all[i, lo:hi], dtype=np.float64)
         out.append((molecules[i], donor, acceptor))
-        _note_read(molecules["molecule_id"][i])
+        _note_read(molecules, i, lo)
     return out
 
 
@@ -394,7 +412,7 @@ def windowed_state_and_channels(
         donor_win = np.asarray(donor_all[j, lo:hi], dtype=np.float64)
         acceptor_win = np.asarray(acceptor_all[j, lo:hi], dtype=np.float64)
         out.append((state_win, donor_win, acceptor_win))
-        _note_read(mid)
+        _note_read(molecules, j, lo)
     return out
 
 
@@ -480,5 +498,5 @@ def windowed_states(
             continue
         lo, hi = int(valid[0]), int(valid[-1]) + 1
         out.append(np.asarray(state_full[lo:hi], dtype=np.int64))
-        _note_read(mid)
+        _note_read(molecules, j, lo)
     return out

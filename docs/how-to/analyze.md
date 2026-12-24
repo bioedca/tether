@@ -183,6 +183,54 @@ other settings do. A different number of bins counts the same values again. The 
 heatmap that the plot leaves out are also not in an exported data table. An export records every
 setting.
 
+### See the molecules behind a part of a plot
+
+You can select a part of a plot, see which molecules it comes from, and look at their traces:
+
+1. Drag over the figure to select a part of it. Or type its limits in the fields under the
+   figure.
+2. Choose **Show molecules**. The list shows each molecule with data in that part, the
+   molecule with the most data first.
+3. Double-click a molecule, or select it and choose **Open trace**. **Curate and correct** opens
+   on that molecule. The frames of the selected part are marked on its trace.
+4. Choose **Back to the plot** above the trace. The same part is still selected.
+
+The line above the list gives the total of the part. It is the sum of the counts in the list:
+
+```text
+E 0.3957 to 0.7036, All molecules: 2631 frames from 28 molecules.
+```
+
+What you select, and what the list counts, depends on the plot:
+
+- On a FRET-efficiency histogram, a range of E. The list counts frames. This is also true of the
+  histogram with the bootstrap band and of the histogram with model Gaussians.
+- On the time-vs-signal heatmap, a range of time and a range of E. The list counts frames.
+- On the transition-density plot, a range of E before the change of state and a range of E
+  after it. The list counts transitions. The trace has a mark on the frame before and the
+  frame after each one.
+- On the dwell-time plot, a range of dwell times. The list counts the dwells of the state that
+  the plot shows. Dwells that start or end outside the trace are not in the plot, so they are
+  not in the list.
+
+The other plots have no parts to select. A part always holds whole bins, so its limits can move
+a little when the list shows. The counts are those before smoothing. If you select no part,
+**Show molecules** lists the molecules of all that the axes show.
+
+The list is of one series. Select the series in **Layers** first. When a plot has one panel for
+each series, a drag over a panel selects its series. **Clear** removes the selection. The selected part is
+never in an exported figure.
+
+The list can become a series of its own:
+
+- **Add as layer** adds a series of the molecules in the list.
+- **Add layer without them** adds a series of the other molecules that the plot reads from the
+  same series.
+
+A [composition](#save-the-composition-and-open-it-again) saves such a series with its molecules.
+Tether does not add the series when a molecule in it shares its key with a molecule outside it.
+A message then says so.
+
 ### Undecided molecules after a finished curation
 
 Undecided molecules are drawn, as accepted ones are, until you
