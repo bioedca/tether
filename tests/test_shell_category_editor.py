@@ -614,8 +614,8 @@ def test_without_a_start_callable_the_buttons_stay_disabled(qapp, qtbot) -> None
 def _show(qtbot, dialog):
     """Show ``dialog`` without its modal loop, so it picks its default button as a user sees it."""
     qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitExposed(dialog)
+    with qtbot.waitExposed(dialog):
+        dialog.show()
 
 
 def _enter(qtbot, dialog, field, text: str) -> list[str]:
@@ -737,3 +737,114 @@ def test_enter_in_an_editors_text_field_presses_no_button(qapp, qtbot, tmp_path,
     assert dialog.isVisible()
     assert written() == ["pilot"]
     del owner
+
+
+# --- Enter on a focused button presses it (#2020) -------------------------------------
+
+
+def _press_enter(qtbot, dialog, widget, key_name: str = "Key_Return") -> list[str]:
+    """Focus ``widget``, press Enter on it, and return what the dialog's buttons did."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    pressed: list[str] = []
+    for button in dialog.findChildren(QtWidgets.QAbstractButton):
+        button.clicked.connect(lambda _checked=False, b=button: pressed.append(b.text()))
+    widget.setFocus()
+    assert dialog.focusWidget() is widget
+    qtbot.keyClick(widget, getattr(QtCore.Qt.Key, key_name))
+    return pressed
+
+
+def _close_button(dialog):
+    """The **Close** button of ``dialog``'s button box."""
+    from pyqtgraph.Qt import QtWidgets
+
+    (box,) = dialog.findChildren(QtWidgets.QDialogButtonBox)
+    return box.button(QtWidgets.QDialogButtonBox.StandardButton.Close)
+
+
+@pytest.mark.parametrize("key_name", ["Key_Return", "Key_Enter"])
+@pytest.mark.parametrize("build", [_categories, _conditions], ids=lambda b: b.__name__[1:])
+def test_enter_on_close_closes_the_dialog(qapp, qtbot, tmp_path, build, key_name) -> None:
+    owner, dialog, _field, written = build(tmp_path)
+    _show(qtbot, dialog)
+    close = _close_button(dialog)
+
+    assert _press_enter(qtbot, dialog, close, key_name) == [close.text()]
+
+    assert not dialog.isVisible()
+    assert written() == []
+    del owner
+
+
+def test_enter_on_a_category_button_presses_only_that_button(qapp, qtbot, tmp_path) -> None:
+    editor, dialog, field, written = _categories(tmp_path)
+    _show(qtbot, dialog)
+    field.setText("pilot")
+
+    assert _press_enter(qtbot, dialog, editor.button("add")) == ["&Add"]
+
+    assert written() == ["pilot"]
+    assert dialog.isVisible()
+
+
+@pytest.mark.parametrize("which", ["materialize", "correct"])
+def test_enter_on_a_naming_button_of_conditions_presses_it(
+    qapp, qtbot, tmp_path, monkeypatch, which
+) -> None:
+    from tether.gui.conditions import ConditionValidationDialog
+
+    # Stand-ins: the real actions write to the project or open a second dialog.
+    ran: list[str] = []
+    monkeypatch.setattr(
+        ConditionValidationDialog, "_on_materialize", lambda self: ran.append("materialize")
+    )
+    monkeypatch.setattr(
+        ConditionValidationDialog, "_prompt_correction", lambda self: ran.append("correct")
+    )
+    owner, dialog, _field, _written = _conditions(tmp_path)
+    _show(qtbot, dialog)
+    button = {"materialize": owner.name_from_files_button, "correct": owner.name_this_button}[which]
+
+    assert _press_enter(qtbot, dialog, button) == [button.text()]
+
+    assert ran == [which]
+    assert dialog.isVisible()
+
+
+def test_a_held_enter_presses_a_focused_button_once(qapp, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    editor, dialog, field, written = _categories(tmp_path)
+    _show(qtbot, dialog)
+    field.setText("pilot")
+    button = editor.button("add")
+    button.setFocus()
+    for repeat in (False, True, True):
+        press = QtGui.QKeyEvent(
+            QtCore.QEvent.Type.KeyPress,
+            int(QtCore.Qt.Key.Key_Return),
+            QtCore.Qt.KeyboardModifier(0),
+            "\r",
+            repeat,
+        )
+        QtWidgets.QApplication.sendEvent(button, press)
+        # The added name cleared the field, which turned the button off and moved the focus.
+        # Put both back, so a second press would add this name too.
+        field.setText("second")
+        button.setFocus()
+        assert button.isEnabled() and dialog.focusWidget() is button
+
+    assert written() == ["pilot"]
+
+
+@pytest.mark.parametrize("build", [_categories, _conditions], ids=lambda b: b.__name__[1:])
+def test_enter_on_the_list_or_the_table_presses_no_button(qapp, qtbot, tmp_path, build) -> None:
+    owner, dialog, _field, written = build(tmp_path)
+    _show(qtbot, dialog)
+    view = owner.list_widget if build is _categories else owner.table
+
+    assert _press_enter(qtbot, dialog, view) == []
+
+    assert dialog.isVisible()
+    assert written() == []
