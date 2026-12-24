@@ -153,7 +153,8 @@ def _two_conditions(folder: Path, rows: str = "AAAB", *, shared: bool = True) ->
     with _locked(project):
         for name in sorted(set(rows)):
             parsed = parse_filename(f"Bla_{name}-construct_T-box_35pM_tRNA_600nM_010.tif")
-            key = replace(parsed.key, construct_variant=f"{name}-construct")
+            variant = {"construct_variant": f"{name}-construct"}
+            key = replace(parsed.key, **variant)
             register_condition(project.path, key)
             ids[name] = key.condition_id()
     changes = {"condition_id": [ids[r] for r in rows]}
