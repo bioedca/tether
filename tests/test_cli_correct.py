@@ -31,7 +31,7 @@ from test_project_gamma import _gamma_store  # noqa: E402
 from tether import cli  # noqa: E402
 from tether.cli_correct import EXIT_TOTAL_FAILURE, EXIT_WITHHELD  # noqa: E402
 from tether.project import lock  # noqa: E402
-from tether.project.approvals import find_approval  # noqa: E402
+from tether.project.approvals import find_approval, read_approvals  # noqa: E402
 from tether.project.correct import METHOD_MANUAL  # noqa: E402
 from tether.project.gamma import compute_gamma  # noqa: E402
 from tether.project.leakage_factors import SOURCES  # noqa: E402
@@ -996,6 +996,29 @@ def test_a_link_to_evidence_in_another_folder_is_refused(tmp_path, capsys) -> No
         assert _main(*report, target) == 2
         assert "a report may not replace the evidence of an approval" in capsys.readouterr().err
     assert _files(given.parent) == kept
+
+
+def test_evidence_given_through_a_symbolic_link_is_the_file_it_leads_to(tmp_path, capsys) -> None:
+    """The approval names the real file, so no write to that file or to the link changes it."""
+    path = _gamma_review(tmp_path)
+    actual = tmp_path / "actual" / "original.json"
+    report = ("correct", "report", path, "bleedthrough", "-o")
+    assert _main(*report, actual, "--condition", A, *BT) == 0
+    alias = tmp_path / "external" / "approved.json"
+    alias.parent.mkdir()
+    try:
+        alias.symlink_to(actual)
+    except OSError:
+        pytest.skip("this account may not make a symbolic link")
+    kept = _files(actual.parent)
+    assert _main("correct", "bleedthrough", path, A, *BT, "--report", alias) == 0
+    (approval,) = read_approvals(path)
+    assert dict(approval.report) == kept
+    for target in (actual, alias):
+        capsys.readouterr()
+        assert _main(*report, target) == 2
+        assert "a report may not replace the evidence of an approval" in capsys.readouterr().err
+    assert _files(actual.parent) == kept
 
 
 def test_a_report_refuses_evidence_whose_json_is_gone_but_whose_image_is_there(
