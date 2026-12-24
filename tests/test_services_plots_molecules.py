@@ -218,6 +218,38 @@ def test_a_per_condition_plot_records_an_unconditioned_molecule_it_reads(
     assert record["molecule_identity"]["molecule_ids"] == sorted(read)
 
 
+@pytest.mark.parametrize("plot_id", [spec.id for spec in PLOTS])
+def test_the_record_is_of_the_read_that_was_drawn_and_not_of_a_later_store(
+    store, plot_id, monkeypatch, tmp_path
+) -> None:
+    """A re-extraction that lands after the compute gives every molecule a new id.
+
+    The figure shows the old traces, so the record must name the old molecules.
+    """
+    import shutil
+
+    from tether.services import plots
+
+    path, _keys, ids = store
+    copy = tmp_path / "live.tether"
+    shutil.copy(path, copy)
+    finish = plots._name_and_color
+
+    def replaced(*args):
+        with h5py.File(copy, "r+") as f:
+            table = f["molecules"]["table"][:]
+            table["molecule_id"] = [f"new-{i}".encode() for i in range(N)]
+            f["molecules"]["table"][:] = table
+        finish(*args)
+
+    monkeypatch.setattr(plots, "_name_and_color", replaced)
+    outcome = compose_plot(copy, plot_id, [PlotSeries("all")], model_name=MODEL)
+    assert outcome.drawn, outcome.missing
+    (record,) = outcome.export_parameters()["series"]
+    wanted = sorted(ids[i] for i in range(N) if i not in _left_out(plot_id))
+    assert record["molecule_identity"]["molecule_ids"] == wanted
+
+
 @pytest.mark.parametrize("plot_id", sorted(EFFICIENCY_PLOTS))
 def test_a_corrected_histogram_records_the_molecules_it_left_out(
     store, plot_id, monkeypatch, tmp_path

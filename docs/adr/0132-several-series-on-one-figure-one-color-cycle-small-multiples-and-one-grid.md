@@ -207,6 +207,11 @@ selection, less what curation, a stale fit or the model leaves out. A plot can s
 because some results count only the molecules that add to them. One example is a molecule with no
 transition in a transition-density plot.
 
+**Where the IDs come from.** The store readers of `tether.analysis._store` note each molecule that
+they return, and `compose_plot` collects these notes while it computes a series. So the IDs come from
+the read that the figure was drawn from. A second read afterwards could find a project that a
+re-extraction had replaced, and it would also need its own copy of the rules of each plot.
+
 **What equal identities mean.** Equal fingerprints identify the same read cohort, not necessarily the
 same event contributors or figure data. Two fits of the same two molecules can each put one
 transition in the same bin, from a different molecule each time. The N, the counts and the

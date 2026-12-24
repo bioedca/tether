@@ -313,12 +313,13 @@ class SeriesMolecules:
 
     ``molecule_ids`` are the ``molecule_id`` values of the molecules that the population
     function read: those the series selects, less the ones that curation, a stale fit or the
-    model leaves out. A molecule that was read but has nothing to show in this plot, such as
-    one with no transition in a transition-density plot, is one of them, so the count can be
-    above the ``N`` on the figure. Two series with the same cohort can therefore differ in
-    the molecules that add to the plot, and in the data drawn. ``uncorrected_ids`` are the
-    molecules that a histogram of corrected E left out for want of a valid correction, and
-    ``None`` for any other plot.
+    model leaves out. They come from the read that the figure was drawn from, so a change of
+    the store after it does not change them. A molecule that was read but has nothing to show
+    in this plot, such as one with no transition in a transition-density plot, is one of them,
+    so the count can be above the ``N`` on the figure. Two series with the same cohort can
+    therefore differ in the molecules that add to the plot, and in the data drawn.
+    ``uncorrected_ids`` are the molecules that a histogram of corrected E left out for want of
+    a valid correction, and ``None`` for any other plot.
     """
 
     label: str
@@ -573,18 +574,23 @@ def _gaussian_overlay(
     keywords: Mapping[str, Any] | None = None,
     **_: Any,
 ) -> Any:
+    from tether.analysis._store import record_reads  # noqa: PLC0415
+
     analysis = _analysis()
     keys = selection if include_stale else _without_stale(project, model_name, selection)
     histogram = analysis.population_apparent_e_histogram(
         project, molecule_keys=keys, include_rejected=include_rejected, **(keywords or {})
     )
-    overlay = analysis.population_model_gaussian_overlay(
-        project,
-        model_name,
-        molecule_keys=selection,
-        include_stale=include_stale,
-        include_rejected=include_rejected,
-    )
+    # The curves are the model's own: this read only checks that the model describes the
+    # selection, so it is not part of the cohort of the figure.
+    with record_reads():
+        overlay = analysis.population_model_gaussian_overlay(
+            project,
+            model_name,
+            molecule_keys=selection,
+            include_stale=include_stale,
+            include_rejected=include_rejected,
+        )
     return histogram, overlay
 
 
@@ -779,8 +785,6 @@ _DENSITY_PLOTS = frozenset(_BIN_KEYWORDS) - {
 _HEATMAP = "population_time_signal_histogram2d"
 _TDP = "population_transition_density"
 _OVERLAY = "population_model_gaussian_overlay"
-_PER_CONDITION = "per_condition_apparent_e_histograms"
-_SYNC = "population_transition_sync_histogram2d"
 
 # The color that the figure of one series draws it in, for each plot that draws a series in
 # one color. Several series take the colors of ``plot_export.series_style``.
@@ -1207,93 +1211,6 @@ def _series_movies(
     return out
 
 
-def _idealized_ids(project: Any, plot_id: str, model_name: str) -> set[str]:
-    """Return the ``molecule_id`` values whose state path a model-derived plot reads.
-
-    A molecule with no idealized frame is not read, as in ``windowed_states``. The
-    transition-synchronized heatmap also reads the traces, and skips a state path that ends
-    after them (``windowed_state_and_channels``).
-    """
-    import h5py  # noqa: PLC0415
-    import numpy as np  # noqa: PLC0415
-
-    from tether.idealize import NO_STATE  # noqa: PLC0415
-    from tether.project.idealize import read_idealization  # noqa: PLC0415
-
-    stored = read_idealization(project, model_name)
-    states = np.asarray(stored.state_paths)
-    if states.ndim != 2 or states.shape[0] == 0:
-        return set()
-    read = (states != NO_STATE).any(axis=1)
-    if plot_id == _SYNC:
-        with h5py.File(project.path, "r") as f:
-            frames = int(f["traces"]["donor_corrected"].shape[1])
-        read &= ~(states[:, frames:] != NO_STATE).any(axis=1)
-    return {_text(m) for m, own in zip(stored.molecule_ids, read, strict=True) if own}
-
-
-def _series_molecules(
-    project: str | PathLike[str],
-    plot_id: str,
-    series: Sequence[PlotSeries],
-    model_name: str | None,
-    *,
-    efficiency: str,
-    include_rejected: bool,
-) -> tuple[SeriesMolecules, ...]:
-    """Return the molecules that the population function of ``plot_id`` read for each series.
-
-    A molecule counts when the series selects it and curation does not reject it, or with
-    ``include_rejected``. With a ``model_name``, a molecule whose fit is stale counts only
-    when the series includes it (ADR-0109), and a molecule that the model holds no state path
-    for does not count, except in the model-Gaussian overlay, whose histogram reads the traces
-    of molecules that were not fitted too. The per-condition overlay reads each molecule whose
-    ``molecule_key`` a molecule with a condition has, because it selects by that key.
-    """
-    import numpy as np  # noqa: PLC0415
-
-    from tether.analysis.query import query_molecules  # noqa: PLC0415
-    from tether.analysis.selection import resolve_selection  # noqa: PLC0415
-    from tether.imaging.extract import read_molecules  # noqa: PLC0415
-    from tether.project.core import Project  # noqa: PLC0415
-    from tether.project.correct import applied_factors  # noqa: PLC0415
-    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
-
-    proj = Project.open(project)
-    table = read_molecules(proj.path)
-    table = table[curation_filter_mask(table, include_rejected=include_rejected)]
-    ids = np.array([_text(m) for m in table["molecule_id"]], dtype=object)
-    keys = [_text(k) for k in table["molecule_key"]]
-    keep = np.ones(len(ids), dtype=bool)
-    if plot_id == _PER_CONDITION:
-        conditioned = set(query_molecules(proj).molecule_keys)
-        keep &= np.array([k in conditioned for k in keys], dtype=bool)
-    if model_name is not None and plot_id != _OVERLAY:
-        idealized = _idealized_ids(proj, plot_id, model_name)
-        keep &= np.array([m in idealized for m in ids], dtype=bool)
-    stale: set[str] = set()
-    if model_name is not None and not all(entry.include_stale for entry in series):
-        stale = set(proj.stale_idealization_keys(model_name))
-    fresh = np.array([k not in stale for k in keys], dtype=bool)
-    corrected = np.ones(len(ids), dtype=bool)
-    if efficiency == "corrected":
-        factors = zip(table["alpha"], table["gamma"], table["correction_method"], strict=True)
-        corrected = np.array(
-            [applied_factors(float(a), float(g), _text(m)) is not None for a, g, m in factors],
-            dtype=bool,
-        )
-    out: list[SeriesMolecules] = []
-    for entry in series:
-        read = keep if entry.include_stale else keep & fresh
-        chosen = resolve_selection(entry.selection, proj)
-        if chosen is not None:
-            wanted = set(chosen)
-            read = read & np.array([k in wanted for k in keys], dtype=bool)
-        left_out = tuple(ids[read & ~corrected]) if efficiency == "corrected" else None
-        out.append(SeriesMolecules(entry.label, tuple(ids[read & corrected]), left_out))
-    return tuple(out)
-
-
 def _trace_lengths(
     project: str | PathLike[str], series: Sequence[PlotSeries], *, include_rejected: bool
 ) -> list[list[int]]:
@@ -1714,7 +1631,10 @@ def compose_plot(
         for name, value in given.items()
         if name in ("bins", "time_bins", "density")
     }
+    from tether.analysis._store import record_reads  # noqa: PLC0415
+
     results: list[tuple[str, Any]] = []
+    molecules: list[SeriesMolecules] = []
     for entry in series:
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
         if dt is not None:
@@ -1722,9 +1642,8 @@ def compose_plot(
         if include_rejected:
             extra["include_rejected"] = True
         try:
-            results.append(
-                (entry.label, spec.compute(project, entry.selection, **options, **extra))
-            )
+            with record_reads() as cohort:
+                result = spec.compute(project, entry.selection, **options, **extra)
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(
@@ -1732,6 +1651,9 @@ def compose_plot(
                 missing=f"{spec.title} cannot be drawn for {entry.label!r}: {reason}",
                 staleness=staleness,
             )
+        results.append((entry.label, result))
+        left_out = tuple(sorted(cohort.uncorrected_ids)) if efficiency == "corrected" else None
+        molecules.append(SeriesMolecules(entry.label, tuple(sorted(cohort.molecule_ids)), left_out))
     try:
         figure = spec.render(results, **({"dt": dt} if spec.time_keyword else {}))
         if drawn_with.get("smooth"):
@@ -1747,14 +1669,6 @@ def compose_plot(
         )
     if dt == 1.0:
         _label_seconds(figure)
-    molecules = _series_molecules(
-        project,
-        plot_id,
-        series,
-        model_name if spec.needs_model else None,
-        efficiency=efficiency,
-        include_rejected=include_rejected,
-    )
     _plot_export()._set_display(
         figure,
         settings={k: list(v) if isinstance(v, tuple) else v for k, v in drawn_with.items()},
@@ -1766,7 +1680,7 @@ def compose_plot(
         staleness=staleness,
         warnings=warnings,
         frame_times=resolved,
-        molecules=molecules,
+        molecules=tuple(molecules),
         include_rejected=include_rejected,
         settings=drawn_with,
     )
