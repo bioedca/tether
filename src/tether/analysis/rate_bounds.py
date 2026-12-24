@@ -223,13 +223,16 @@ def model_rate_bounds(
     KeyError
         When the project has no such model.
     ValueError
-        When the model stores no count matrix (for example a threshold or k-means
-        model), or for the reasons of [`dirichlet_rate_bounds`][].
+        When the model has no supported transition output
+        ([`tether.analysis.capabilities`][]) or stores no count matrix, or for the reasons
+        of [`dirichlet_rate_bounds`][].
     """
+    from tether.analysis.capabilities import require_output
     from tether.project.core import Project as _Project
     from tether.project.idealize import read_idealization
 
     model = read_idealization(project, model_name)
+    require_output(model.model_type, model_name, "rates")
     if model.tmatrix is None:
         raise ValueError(
             f"the model {model_name!r} (type {model.model_type!r}) stores no transition "
