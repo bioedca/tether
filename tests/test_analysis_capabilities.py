@@ -259,6 +259,15 @@ def test_a_figure_from_no_fit_names_no_parity_evidence(stores, tmp_path) -> None
     assert "parity_evidence" not in _tables(result)["data"]
 
 
+def test_a_figure_from_no_fit_refuses_a_parity_claim(stores, tmp_path) -> None:
+    figure = plot_export.render_histogram1d(
+        analysis.population_apparent_e_histogram(stores["vbgmm"])
+    )
+    with pytest.raises(ValueError, match="parity_evidence"):
+        _export(figure, tmp_path / "a1", parity_evidence={"vbconhmm": "checked"})
+    assert not list(tmp_path.iterdir())
+
+
 def test_a_caller_cannot_contradict_the_parity_evidence(stores, tmp_path) -> None:
     figure = plot_export.render_state_number(
         analysis.population_state_number(stores["vbgmm_vbhmm"], "vbgmm_vbhmm")

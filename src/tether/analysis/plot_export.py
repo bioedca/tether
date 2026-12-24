@@ -397,16 +397,18 @@ def _model_types(plotted: object) -> list[str]:
 def _with_parity_evidence(parameters: dict[str, object], plotted: object) -> dict[str, object]:
     """``parameters`` with the parity check, or the mark, of each fit drawn (#938).
 
-    A figure drawn from no stored fit is returned as it is.
+    A figure drawn from no stored fit gets no such key. A caller's own value is refused
+    unless it is what the record of the figure gives. A figure that no ``render_*`` helper
+    drew has no record (``plotted`` is `None`), so its parameters are returned as they are.
     """
-    evidence = {name: parity_statement(name) for name in _model_types(plotted)}
-    if not evidence:
+    if plotted is None:
         return parameters
+    evidence = {name: parity_statement(name) for name in _model_types(plotted)}
     if parameters.get("parity_evidence", evidence) != evidence:
         raise ValueError(
             "parameters['parity_evidence'] contradicts the fits the figure was drawn from"
         )
-    return {**parameters, "parity_evidence": evidence}
+    return {**parameters, "parity_evidence": evidence} if evidence else parameters
 
 
 def _resolve_created(created_utc: str | None) -> tuple[str, datetime]:
