@@ -1095,9 +1095,17 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
 
         list_closed = QtCore.Signal()
 
-        def hidePopup(self) -> None:  # noqa: N802 - Qt override
-            super().hidePopup()
-            self.list_closed.emit()
+        def showPopup(self) -> None:  # noqa: N802 - Qt override
+            # Esc hides the list without a call to hidePopup, so watch the list itself (#2146).
+            self.view().window().installEventFilter(self)
+            # After Esc, Qt opens the list again at the entry it pointed at last.
+            self.view().setCurrentIndex(self.model().index(self.currentIndex(), self.modelColumn()))
+            super().showPopup()
+
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+            if event.type() == QtCore.QEvent.Type.Hide and watched is self.view().window():
+                self.list_closed.emit()
+            return super().eventFilter(watched, event)
 
     def combo(name: str, items: tuple[tuple[str, str], ...], box: Any | None = None) -> Any:
         box = QtWidgets.QComboBox() if box is None else box
@@ -1168,6 +1176,11 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             )
             self.theme.highlighted.connect(self._show_theme_preview)
             self.theme.list_closed.connect(self._show_theme_preview)
+            # The open list covers the space above and below its box, as wide as the box, so
+            # the picture stands beside the box (#2146).
+            theme_row = QtWidgets.QHBoxLayout()
+            theme_row.addWidget(self.theme, 1, QtCore.Qt.AlignmentFlag.AlignTop)
+            theme_row.addWidget(self.theme_preview)
 
             self.trace_colors = combo("preferences-trace-colors", _TRACE_LABELS)
             self.trace_colors.setAccessibleName("Trace colors")
@@ -1244,11 +1257,9 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             ):
                 label = QtWidgets.QLabel(text)
                 label.setBuddy(field)
-                form.addRow(label, field)
+                form.addRow(label, theme_row if field is self.theme else field)
                 if field is self.curator:
                     form.addRow("", self.curator_error)
-                elif field is self.theme:
-                    form.addRow("", self.theme_preview)
                 elif field is self.detail:
                     form.addRow("", detail_help)
             work_label = QtWidgets.QLabel("Default &work folder:")
