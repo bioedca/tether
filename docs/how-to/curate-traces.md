@@ -1125,8 +1125,8 @@ A new map, channel geometry or extraction option can make you extract a movie ag
 [`tether reextract`](../cli.md#tether-reextract) or a recipe step for it. That writes a new
 *trace generation* and keeps the one you curated
 ([ADR-0136](../adr/0136-a-new-extraction-of-a-movie-is-a-new-trace-generation.md)). A molecule
-that did not move keeps its key. Its label, category and analysis window move to it with the
-mark **carried**. Every fit and correction of the movie becomes stale.
+that did not move keeps its key. Its label, category, analysis window and your tags move to it
+with the mark **carried**. Every fit and correction of the movie becomes stale.
 
 To see what moved, open the project and choose **Curation → Reconcile trace generations…**.
 The page lists each movie extracted again, in three groups:

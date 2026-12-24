@@ -2440,9 +2440,9 @@ def reextract_movie(
     readable ([`tether.io.generations.read_generation`][]), and the new one becomes
     active. Molecules within ``match_px`` of a previous molecule
     ([`GENERATION_MATCH_PX`][tether.io.generations.GENERATION_MATCH_PX] by default) keep
-    its ``molecule_key``, curation label, category and analysis window, marked carried;
-    fits and corrections of the movie are marked stale through the ``trace_generation``
-    node of ADR-0103 ([`tether.project.jobs.mark_stale_in`][]).
+    its ``molecule_key``, curation label, category, analysis window and curator tags
+    (ADR-0165), marked carried; fits and corrections of the movie are marked stale through
+    the ``trace_generation`` node of ADR-0103 ([`tether.project.jobs.mark_stale_in`][]).
     [`mark_traces_replaced_in`][tether.project.correction_states.mark_traces_replaced_in]
     then moves an ANALYSIS_READY or CORRECTED_REVIEW correction state to
     CALIBRATION_STALE, and in CALIBRATION_APPROVED, where the state does not change, marks

@@ -826,7 +826,7 @@ def _checkpoint_has_review_or_generation_history(path: Path) -> bool:
         generations = f.get("generations/table")
         if generations is not None and (generations["generation"] > 1).any():
             return True
-        for name in ("labels/table", "settings/molecule_audit"):
+        for name in ("labels/table", "settings/molecule_audit", "settings/tag_audit"):
             events = f.get(name)
             if events is not None and len(events):
                 return True

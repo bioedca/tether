@@ -57,6 +57,11 @@ from tether.project.extract import (  # noqa: E402
     reextract_movie,
 )
 from tether.project.jobs import read_stale_marks, record_inputs  # noqa: E402
+from tether.project.molecule_edits import (  # noqa: E402
+    add_molecule_tag,
+    read_molecule_audit,
+    read_tag_audit,
+)
 
 _BG = 80.0
 _AMP = 400.0
@@ -838,16 +843,22 @@ def test_strict_batch_reads_the_active_registration_gate(tmp_path: Path, active_
     assert lock.read_lock(project) is None
 
 
-@pytest.mark.parametrize("reviewed", [False, True], ids=["generation-history", "review-history"])
+@pytest.mark.parametrize("history", ["generation", "review", "tag"])
 def test_strict_batch_refuses_each_kind_of_protected_over_gate_checkpoint(
-    tmp_path: Path, reviewed: bool
+    tmp_path: Path, history: str
 ) -> None:
     project = tmp_path / "strict.tether"
     movie = _movie_a(tmp_path)
     extract_movie(movie, project, options=_options())
     movie_id = _movie_ids(project)[0]
-    if reviewed:
-        labels.accept(project, _text(read_molecules(project)["molecule_key"][0]), labeler="review")
+    first_key = _text(read_molecules(project)["molecule_key"][0])
+    if history == "review":
+        labels.accept(project, first_key, labeler="review")
+    elif history == "tag":  # /settings/tag_audit is the project's only history (#1869)
+        add_molecule_tag(project, first_key, "revisit", labeler="review")
+        assert len(labels.read_labels(project)) == 0
+        assert read_molecule_audit(project).shape == (0,)
+        assert read_tag_audit(project).shape == (1,)
     else:
         _reextract(project, movie)
         assert len(labels.read_labels(project)) == 0
