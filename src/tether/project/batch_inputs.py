@@ -524,10 +524,11 @@ def describe_checkpoint(
     except Exception as exc:
         return f"exists, will fail: {exc}"
     if not batch._is_extracted(output):
+        # Asked without --overwrite too, so the plan never advises an --overwrite that fails.
+        curation = batch._incomplete_output_curation(output)
+        if curation is not None:
+            return f"exists, incomplete: will fail; {curation}"
         if overwrite:
-            curation = batch._incomplete_output_curation(output)
-            if curation is not None:
-                return f"exists, incomplete: will fail; {curation}"
             return "exists, incomplete: will be overwritten (--overwrite)"
         return "exists, incomplete: will fail; pass --overwrite to replace it"
     if movie is not None:

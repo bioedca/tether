@@ -87,12 +87,12 @@ def _run(job: MovieJob, policy: str) -> BatchSummary:
     )
 
 
-def _planned_action(job: MovieJob, policy: str) -> str:
+def _planned_action(job: MovieJob, policy: str, *, overwrite: bool = True) -> str:
     request = services.BatchRequest(
         movies=(str(job.movie_path),),
         out_dir=str(job.output_path.parent),
         policy=policy,
-        overwrite=True,
+        overwrite=overwrite,
         idealize=False,
     )
     (planned,) = services.batch.plan(request).movies
@@ -113,6 +113,8 @@ def _assert_refused(job: MovieJob, policy: str, reason: str, remedy: str) -> Non
     action = _planned_action(job, policy)
     assert action.startswith("exists, incomplete: will fail; ")
     assert reason in action and remedy in action
+    # Without --overwrite the movie fails too, and the plan must not advise --overwrite.
+    assert _planned_action(job, policy, overwrite=False) == action
 
 
 @pytest.mark.parametrize("policy", POLICIES)
