@@ -161,7 +161,7 @@ def test_a_bad_map_file_fails_the_extraction_with_its_reason(shell, qtbot, tmp_p
     _finished(qtbot, shell.channel_map)
     assert shell.channel_map.last_result is None
     message = shell.window.statusBar().currentMessage()
-    assert message.startswith("Extraction failed: could not use --map junk.npz")
+    assert message.startswith("Extraction failed: could not use the channel map file junk.npz: ")
     assert not (tmp_path / "o.tether").exists()
 
 

@@ -245,6 +245,50 @@ class OverGateError(ExtractionError):
         return OVER_GATE_ERROR
 
 
+#: What the application's window calls the file of each option of a [`MapUseError`][].
+_MAP_WORDS = {"--tmap": "the Deep-LASI .tmap", "--map": "the channel map file"}
+
+
+class MapUseError(ExtractionError):
+    """A ``.tmap`` or a channel map file that the extraction cannot use (#2198).
+
+    The message names the command-line option that gave the file. The window has no such
+    option, so it shows [`window_text`][tether.project.extract.MapUseError.window_text].
+
+    Parameters
+    ----------
+    option : str
+        ``--tmap`` or ``--map``.
+    name : str
+        The file name of the map.
+    reason : str
+        Why the map cannot be used.
+    movie : str, optional
+        The file name of the movie that the map does not fit. The default is ``""``, for a
+        map that no movie can use.
+    """
+
+    def __init__(self, option: str, name: str, reason: str, movie: str = "") -> None:
+        super().__init__(option, name, reason, movie)
+        self.option = option
+        self.name = name
+        self.reason = reason
+        self.movie = movie
+
+    def __str__(self) -> str:
+        """Return the message of the command line."""
+        return self._text(self.option)
+
+    @property
+    def window_text(self) -> str:
+        """The same message with the window's words in place of the option."""
+        return self._text(_MAP_WORDS[self.option])
+
+    def _text(self, what: str) -> str:
+        prefix = f"{self.movie}: " if self.movie else ""
+        return f"{prefix}could not use {what} {self.name}: {self.reason}"
+
+
 @dataclass(frozen=True)
 class ExtractOptions:
     """Tunables for [`extract_movie`][] (PRD §11.2; defaults mirror the library).
@@ -847,7 +891,7 @@ def _imported_registration_map(
             source_file=Path(tmap_path).name,
         )
     except Exception as exc:  # bad/foreign .tmap, ambiguous channels, bad rotation/flip, ...
-        raise ExtractionError(f"could not use --tmap {Path(tmap_path).name}: {exc}") from exc
+        raise MapUseError("--tmap", Path(tmap_path).name, str(exc)) from exc
     if map_frame_steps is None:
         return reg_map
     # A .tmap holds no frame steps; the default given with it is kept with the map's
@@ -877,12 +921,13 @@ def _map_file_registration_map(map_path: str | os.PathLike[str]) -> Registration
         digest = hashlib.sha256(content).hexdigest()
         asset = load_map_asset(path, content=content)
     except Exception as exc:  # unreadable, not a map file, newer version, pickled data
-        raise ExtractionError(f"could not use --map {path.name}: {exc}") from exc
+        raise MapUseError("--map", path.name, str(exc)) from exc
     reg_map = asset.registration_map
     if reg_map.reference_geometry is None or reg_map.moving_geometry is None:
-        raise ExtractionError(
-            f"could not use --map {path.name}: the map has no channel geometry for both "
-            "halves, so the movie cannot be split with it"
+        raise MapUseError(
+            "--map",
+            path.name,
+            "the map has no channel geometry for both halves, so the movie cannot be split with it",
         )
     provenance = dict(reg_map.provenance)
     provenance["map_file"] = {"name": path.name, "sha256": digest, **asset.record()}
@@ -925,14 +970,10 @@ def _check_map_reuse(
     try:
         check = require_map_reuse(map_facts, movie, confirm_optics=confirm_optics)
     except OpticsConfirmationNeeded as exc:
-        raise ExtractionError(
-            f"{movie_path.name}: could not use --map {record.get('name')}: {exc} "
-            "(--confirm-optics, or confirm_optics=True)"
-        ) from exc
+        reason = f"{exc} (--confirm-optics, or confirm_optics=True)"
+        raise MapUseError("--map", str(record.get("name")), reason, movie_path.name) from exc
     except MapReuseError as exc:
-        raise ExtractionError(
-            f"{movie_path.name}: could not use --map {record.get('name')}: {exc}"
-        ) from exc
+        raise MapUseError("--map", str(record.get("name")), str(exc), movie_path.name) from exc
     provenance = dict(reg_map.provenance)
     provenance["map_file"] = {
         **record,

@@ -1751,8 +1751,9 @@ class ExtractionSection:
         if outcome.state is not TaskState.DONE:
             # The last preview's movie and residuals belong to other inputs: clear them.
             self._clear_preview()
-            self._error_label.setText(f"Preview failed: {outcome.error}")
-            self._status(f"Preview failed: {outcome.error}")
+            error = preview_service.window_error(outcome.error)
+            self._error_label.setText(f"Preview failed: {error}")
+            self._status(f"Preview failed: {error}")
             return
         reader, preview, self._half_means = outcome.value
         self._preview = preview
@@ -2051,8 +2052,9 @@ class ExtractionSection:
         self._plan_label.setText("")  # the result panel now says what was made
         if outcome.state is not TaskState.DONE:
             self._result = None
-            self._result_label.setText(f"Extraction failed: {outcome.error}")
-            self._status(f"Extraction failed: {outcome.error}")
+            error = preview_service.window_error(outcome.error)
+            self._result_label.setText(f"Extraction failed: {error}")
+            self._status(f"Extraction failed: {error}")
             return
         result: ExtractResult = outcome.value
         self._result = result

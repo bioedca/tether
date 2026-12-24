@@ -300,10 +300,14 @@ it. The panel lists it with this line:
 Tether measures how well the channel map fits: the RMS residual, in pixels. The gate is the
 option **Registration gate** (`rms_gate`), 0.5 px by default. A saved channel map file keeps
 the gate it was made with. When the residual is over the gate, the extraction stops before it
-writes anything. The dialog **Low-confidence registration** then gives the RMS residual, the
-gate and the number of control-point pairs. It says what they mean:
+writes anything. A dialog then gives the RMS residual, the gate and the number of
+control-point pairs. It says what they mean:
 
 `The two halves may not line up, so an acceptor may be read beside its spot.`
+
+On Windows and Linux, the title of the dialog is **Low-confidence registration**. On macOS, the
+dialog is a sheet on the window of Tether. A sheet has no title bar, so it shows no title and
+no close button.
 
 Choose one of three:
 
@@ -315,9 +319,9 @@ Choose one of three:
 - **Accept with a flag**: `Tether keeps every molecule and tags each one
   low-confidence-registration. Curate shows the tag. Nothing later in Tether removes a tagged
   molecule.` The movie is then read again and extracted.
-- **Abort this movie**: `Tether writes nothing. The Esc key does the same.` The close button
-  of the dialog aborts too. The page then says why the movie was not extracted, with the
-  residual.
+- **Abort this movie**: `Tether writes nothing. The Esc key does the same.` Where the
+  dialog has a title bar, its close button aborts too. The page then says why the movie was
+  not extracted, with the residual.
 
 To use a saved channel map file (`.npz`) instead, abort the movie. Then choose **Channel map
 file (.npz)** in **Registration** and click **Extract…** again.
