@@ -11,7 +11,8 @@ page, the link again of a moved source and a frame time from you that stays not 
 confirmed, and the page as the Import dock of the shell's Prepare section. The last tests are the
 dock's usability (#1944): the outputs in view, a frame time typed before a project exists and
 carried into the extraction, the file names of the frame times, and the frame view's controls.
-The file names come with no read of a molecule (#2055).
+The file names come with no read of a molecule (#2055). Tab passes through the page's tables, and
+the arrow keys move inside them (#2229).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import sys
 import threading
 
 import pytest
@@ -1560,3 +1562,134 @@ def test_another_project_opens_with_no_source_and_no_movie_selected(page, tmp_pa
     page.set_project(second.path, None)
     assert _names(page.source_table) == ["a.tif", "b.tif"]
     assert _highlighted(page.source_table) == _highlighted(page.time_table) == []
+
+
+# --- the keyboard on the page's tables (#2229) ---------------------------------------------
+
+
+def _activate_page(page, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    page.widget.show()
+    page.widget.activateWindow()
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.activeWindow() is page.widget, timeout=5_000)
+
+
+def _page_with_a_current_cell_in_each_table(page, qtbot, tmp_path) -> tuple:
+    """Show the page with rows and a current cell in its three tables; return the tables.
+
+    A table with no current cell lets Tab go in any case.
+    """
+    project, _files = _project_with_two_moved_movies(tmp_path)
+    page.set_project(project.path, None)
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"))
+    _activate_page(page, qtbot)
+    tables = (page.details_table, page.source_table, page.time_table)
+    for table in tables:
+        table.setCurrentCell(0, 0)
+        assert table.rowCount() > 1 and table.currentRow() == 0
+    return tables
+
+
+@needs_qt
+def test_tab_and_shift_tab_pass_through_each_table_of_the_page(page, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    tables = _page_with_a_current_cell_in_each_table(page, qtbot, tmp_path)
+    buttons = {b.text(): b for b in page.widget.findChildren(QtWidgets.QPushButton)}
+
+    def stops(start, end, key) -> list:
+        """The controls that ``key`` goes to from ``start`` until it reaches ``end``."""
+        start.setFocus()
+        seen = [QtWidgets.QApplication.focusWidget()]
+        while seen[-1] is not end:
+            qtbot.keyClick(seen[-1], key)
+            focus = QtWidgets.QApplication.focusWidget()
+            assert focus not in seen, f"the focus went back to {focus.accessibleName()!r}"
+            seen.append(focus)
+        return seen
+
+    first, last = page.movie_list, buttons["Use in &extraction"]
+    forward = stops(first, last, QtCore.Qt.Key.Key_Tab)
+    assert forward[0] is first
+    for control in (*tables, page.frame_slider):
+        assert control in forward, control.accessibleName()
+    assert stops(last, first, QtCore.Qt.Key.Key_Backtab) == forward[::-1]
+
+
+@needs_qt
+def test_the_arrow_keys_move_in_each_table_and_a_frame_time_is_typed_with_the_keyboard(
+    page, qtbot, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    key = QtCore.Qt.Key
+    tables = _page_with_a_current_cell_in_each_table(page, qtbot, tmp_path)
+    for table in tables:
+        table.setFocus()
+        for arrow, cell in (
+            (key.Key_Down, (1, 0)),
+            (key.Key_Right, (1, 1)),
+            (key.Key_Up, (0, 1)),
+            (key.Key_Left, (0, 0)),
+        ):
+            qtbot.keyClick(table, arrow)
+            assert (table.currentRow(), table.currentColumn()) == cell, table.accessibleName()
+
+    table = page.details_table
+    table.setFocus()
+    qtbot.keyClick(table, key.Key_Right)
+    while table.item(table.currentRow(), 0).text() != "Frame time (s)":
+        row = table.currentRow()
+        qtbot.keyClick(table, key.Key_Down)
+        assert table.currentRow() == row + 1
+    # The key that Qt starts an edit with.
+    qtbot.keyClick(table, key.Key_Return if sys.platform == "darwin" else key.Key_F2)
+    editor = QtWidgets.QApplication.focusWidget()
+    assert isinstance(editor, QtWidgets.QLineEdit)
+    qtbot.keyClicks(editor, "0.05")
+    qtbot.keyClick(editor, key.Key_Return)
+    # Qt stores the text of the editor once the key event has ended.
+    qtbot.waitUntil(
+        lambda: ("Frame time (s)", "0.05", "from you") in page.details,
+        timeout=5_000,
+    )
+    # The edit gives the focus back to the table, and Tab leaves it from there too.
+    assert QtWidgets.QApplication.focusWidget() is table
+    qtbot.keyClick(table, key.Key_Tab)
+    assert QtWidgets.QApplication.focusWidget() is not table
+
+
+@needs_qt
+def test_tab_past_the_frame_times_chooses_no_movie_for_the_buttons(page, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    key = QtCore.Qt.Key
+    project, _files = _project_with_two_moved_movies(tmp_path)
+    buttons = {b.text(): b for b in page.widget.findChildren(QtWidgets.QPushButton)}
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        before = page.frame_times
+        _activate_page(page, qtbot)
+        for table in (page.source_table, page.time_table):
+            table.setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+            qtbot.keyClick(table, key.Key_Tab)
+            assert QtWidgets.QApplication.focusWidget() is not table
+        for name in ("&Give frame time", "&Confirm frame time"):
+            qtbot.keyClick(buttons[name], key.Key_Space)
+            assert page.message == "Frame time not changed: select a movie of the project"
+        assert page.frame_times == before
+        page.set_project(project.path, project)
+        assert page.source_table.selectedIndexes() == page.time_table.selectedIndexes() == []
+
+        # Space highlights the current movie and an arrow key the next one: the button takes it.
+        page.time_table.setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+        for press, name in ((key.Key_Space, "a.tif"), (key.Key_Down, "b.tif")):
+            qtbot.keyClick(page.time_table, press)
+            assert _highlighted(page.time_table) == [name]
+        page._time_field.setValue(0.1)
+        qtbot.keyClick(buttons["&Give frame time"], key.Key_Space)
+        assert [time.seconds for time in page.frame_times] == [before[0].seconds, 0.1]
+    finally:
+        project.release_lock()
