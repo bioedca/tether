@@ -684,12 +684,12 @@ def test_a_stage_that_has_not_landed_reads_not_available_in_this_version(
     path = _store(tmp_path)
     r = rd.read_project_readiness(path)
     later = {s.key: s.issue for s in r.stages if s.state is rd.StageState.NOT_AVAILABLE}
-    assert later == {"analysis_sets": 935, "results": 943, "deposit": 956}
+    assert later == {"analysis_sets": 935, "results": 944, "deposit": 956}
     assert rd.StageState.NOT_AVAILABLE.text == "not available in this version"
     assert main(["status", str(path)]) == 0
     out = capsys.readouterr().out
     assert "    analysis sets: not available in this version (#935)\n" in out
-    assert "    results: not available in this version (#943)\n" in out
+    assert "    results: not available in this version (#944)\n" in out
     assert "    deposit: not available in this version (#956)\n" in out
     # The next step never points at a stage that is not available.
     assert r.next_step.stage not in later

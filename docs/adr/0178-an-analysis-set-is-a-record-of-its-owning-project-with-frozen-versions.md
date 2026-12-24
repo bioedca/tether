@@ -163,7 +163,54 @@ stored only when the user gave it, and it is never taken from a file name or a d
   records. The stage "analysis sets" of `tether status` stays "not available" until #935 gives the
   user a way to make a set.
 
+## Amendment, 2026-12-24 — result snapshots (#943)
+
+PRD §7.7 also asks for a snapshot of each exported result. This amendment says how it is stored. It
+changes no rule above.
+
+**Where it is stored.** The project that owns the analysis set gets two more children of
+`/settings`, each created on first use. `SCHEMA_VERSION` does not change. `result_snapshots` is
+append-only. Each row is one snapshot: a JSON document and its SHA-256, which a read checks.
+`result_snapshot_tables` holds the data tables of each snapshot, compressed. No service function
+changes or removes a snapshot.
+
+**What it holds.** The version of the analysis set, with its SHA-256. The molecules that were read
+for each series. Each fit that the figure drew, by its model name and the hash of its inputs. The
+plot recipe, the display settings and the footer. The name, the size and the SHA-256 of each file.
+The person, the time and the Tether version. The snapshot does not hold the folder of the files,
+because that path is private and changes when the files move.
+
+**The fits are a list.** A figure draws one fit today. A later figure can draw one fit for each
+condition, and the list then has more entries with no change of the format.
+
+**Id and version.** The version is a counter of the project that is never reused (ADR-0103). The id
+is made from the id of the set and the plot recipe. So a second export of the same recipe on the
+same set has the same id and the next version, and a reader can find the later version of a result.
+
+**A result needs a frozen version.** The export with a snapshot is refused when a series is not from
+a frozen version, or when the series are from two versions. It is also refused when the figure draws
+another E than the set is analyzed in. The plain figure export stays as it was, and it writes no
+snapshot.
+
+**The files and the snapshot go together.** When the snapshot cannot be stored, the export puts back
+the files that were there before.
+
+**The stale rule.** A snapshot records the set version and its fits as its inputs. A new version of
+the set marks it (edge 24 of ADR-0103), and it stays readable. A snapshot that is made from an
+earlier version is marked when it is made. The readiness of a project reads only a later version of
+the same id as the replacement of a stale snapshot. So one new figure never hides that another
+figure is out of date.
+
+**Consequences.**
+
+- Good: a result stays readable, with its numbers, when its files are gone.
+- Bad: each export copies the owner once and adds its tables to it, so the project grows with each
+  export.
+- Neutral: the command line (#944) gives the user the list of the snapshots. The stage "results" of
+  `tether status` stays "not available" until then.
+
 ## More information
 
 - `src/tether/project/analysis_sets.py` and `tests/test_analysis_sets.py`.
+- `src/tether/project/snapshots.py`, `src/tether/services/snapshots.py` and `tests/test_snapshots.py`.
 - [`docs/reference/tether-format.md`](../reference/tether-format.md#analysis-sets) lists the fields.

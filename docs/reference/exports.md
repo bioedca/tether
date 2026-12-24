@@ -1108,6 +1108,47 @@ interval method. Each adds its part when it lands.
 
 <a id="provenance-sidecar"></a>
 
+### A figure with its result snapshot
+
+`tether.services.snapshots.export_result` exports a figure of a frozen version of an analysis set.
+It calls `export_figure` with `data_csv=True`, and it stores a **result snapshot** in the project
+that owns the set ([#943](https://github.com/bioedca/tether/issues/943)). The files and the
+snapshot are written together, or not at all. The caller holds the writer lock of that project.
+
+`composition` is a `tether.services.compositions.PlotComposition`. The selection of each of its
+series is a frozen version, or one series of it. `actor` is a
+`tether.project.correction_states.Actor`: the person who exports.
+
+```python
+from tether.project.core import Project
+from tether.project.snapshots import read_result_snapshots
+from tether.services.snapshots import export_result
+
+project = Project.open("experiment.tether")
+project.acquire_lock()
+try:
+    result = export_result(project, composition, "figures/histogram", actor)
+finally:
+    project.release_lock()
+
+for snapshot in read_result_snapshots("experiment.tether"):
+    print(snapshot.version, snapshot.recipe["plot"], snapshot.stale)
+```
+
+- **What a snapshot holds.** It names the version of the analysis set, the molecules that were read
+  and each fit that was drawn. It also holds the plot recipe, the footer, the data tables, and the
+  name, the size and the SHA-256 of each file ([fields](tether-format.md#result-snapshots)).
+- **What it gives back.** `snapshot.molecules()` gives the trace ids and the analysis windows.
+  `snapshot.analysis_set()` gives the correction version of each project, and
+  `snapshot.table("data")` gives a data table.
+- **A second export.** A snapshot is never changed. The same recipe on the same set makes a snapshot
+  with the same `snapshot_id` and the next `version`.
+- **A stale result.** When the set gets a new version, `snapshot.stale` says why the result is out
+  of date. The snapshot stays readable.
+- **Refusals.** A composition whose series are not from one frozen version is refused, because
+  nothing could say what the result was made from. A composition that draws another E than the set
+  is analyzed in is refused too.
+
 ## Provenance file
 
 > **Keep the provenance file with the data file when you move or share the export.** For the CSV

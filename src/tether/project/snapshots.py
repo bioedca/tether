@@ -1,0 +1,406 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Result snapshots: what was exported, from which data and which fit (#943, PRD §7.7).
+
+A result snapshot is the record of one exported figure. The project that owns the analysis
+set stores it (ADR-0178). [`tether.services.snapshots.export_result`][] writes the files and
+the snapshot together, and it is the one caller of [`save_result_snapshot`][].
+
+* **Lineage.** A [`ResultSnapshot`][] names the version of the analysis set, the molecules
+  read for each series, and each fit that the figure drew ([`DrawnFit`][]). So
+  [`ResultSnapshot.molecules`][] gives the trace ids and the analysis windows, and
+  [`ResultSnapshot.analysis_set`][] the correction version of each project.
+* **Content.** It holds the plot recipe, the footer text, the data tables, and the name, the
+  size and the SHA-256 of each file. The tables are in the project, so a result stays
+  readable when its files are gone.
+* **Versions.** The version is a counter of the project that is never reused (ADR-0103). A
+  second export of the same recipe on the same set has the same ``snapshot_id`` and the next
+  version.
+* **Stale.** A snapshot records its analysis-set version and its fits as inputs
+  ([`tether.project.jobs`][]). A new version of the set marks the snapshot stale (edge 24 of
+  ADR-0103). It stays readable, and [`ResultSnapshot.stale`][] has the mark.
+
+**Stored, never changed.** ``/settings/result_snapshots`` is an append-only compound dataset,
+and ``/settings/result_snapshot_tables`` has one group of tables for each snapshot. Both are
+created on first use, so ``SCHEMA_VERSION`` does not change. A read checks each SHA-256.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from tether.project.analysis_sets import (
+    OWNER,
+    AnalysisSetVersion,
+    FrozenMolecule,
+    _append,
+    _canonical,
+    _identity,
+    _instance,
+    _rows,
+    _sha256,
+    _text,
+    read_analysis_set_version,
+    read_analysis_set_versions,
+)
+from tether.project.correction_states import Actor
+
+if TYPE_CHECKING:
+    from tether.project.core import Project
+    from tether.project.jobs import StaleMark
+
+__all__ = [
+    "DrawnFit",
+    "ResultSnapshot",
+    "SnapshotFile",
+    "SnapshotSeries",
+    "read_drawn_fit",
+    "read_result_snapshot",
+    "read_result_snapshots",
+    "save_result_snapshot",
+]
+
+_NODE = "result_snapshot"
+_SET_NODE = "analysis_set_version"
+_SETTINGS = "settings"
+_SNAPSHOTS = "result_snapshots"
+_TABLES = "result_snapshot_tables"
+
+
+def _dtype() -> np.dtype:
+    import h5py  # noqa: PLC0415
+
+    text = h5py.string_dtype(encoding="utf-8")
+    texts = ("snapshot_id", "document", "document_sha256", "by", "actor", "timestamp")
+    return np.dtype([("version", "<i8"), *((name, text) for name in (*texts, "app_version"))])
+
+
+#: The row layout of ``/settings/result_snapshots``: one row for each snapshot.
+SNAPSHOTS_DTYPE = _dtype()
+
+
+@dataclass(frozen=True)
+class DrawnFit:
+    """A fit that a figure drew, as it was then."""
+
+    #: The project that holds the fit, by its reference in the analysis set.
+    project: str
+    model_name: str
+    model_type: str
+    nstates: int
+    intensity_quantity: str
+    #: When the fit was made. A new fit with the same model name has another time.
+    created_utc: str
+    app_version: str
+    #: SHA-256 of the ``[molecule_id, input_provenance_hash]`` pairs of the fit, sorted.
+    inputs_sha256: str
+    #: The identity of the ``fit`` node of ADR-0103: the inputs, the family, the number of
+    #: states and how it was selected.
+    sha256: str
+
+    @property
+    def instance(self) -> str:
+        """The instance id of the fit in the dependency graph (ADR-0103)."""
+        return self.model_name if self.project == OWNER else f"{self.project}/{self.model_name}"
+
+
+@dataclass(frozen=True)
+class SnapshotFile:
+    """A file that the export wrote. ``file`` is its name, with no folder."""
+
+    file: str
+    size: int
+    sha256: str
+
+    @classmethod
+    def of(cls, path: Path) -> SnapshotFile:
+        """Describe the file at ``path``."""
+        data = path.read_bytes()
+        return cls(path.name, len(data), hashlib.sha256(data).hexdigest())
+
+
+@dataclass(frozen=True)
+class SnapshotSeries:
+    """One series of the figure: its label and the ``molecule_id`` of each molecule read."""
+
+    label: str
+    molecule_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ResultSnapshot:
+    """One stored result snapshot."""
+
+    snapshot_id: str
+    version: int
+    set_id: str
+    set_version: int
+    set_sha256: str
+    #: Each fit that the figure drew. Empty when the plot reads no fit.
+    fits: tuple[DrawnFit, ...]
+    #: What to draw: the plot, the project (by its reference in the analysis set), the series,
+    #: the model, the states, the E and the settings that are not the defaults.
+    recipe: Mapping[str, Any]
+    #: The display settings that the figure was drawn with, the defaults included.
+    settings: Mapping[str, Any]
+    series: tuple[SnapshotSeries, ...]
+    #: The data tables by name. [`table`][] returns the content of one.
+    tables: Mapping[str, SnapshotFile]
+    #: The figure files by format.
+    figures: Mapping[str, SnapshotFile]
+    #: The provenance file of the export.
+    provenance: SnapshotFile
+    footer: str
+    #: The time that the figure and its files carry.
+    created_utc: str
+    sha256: str
+    saved_by: Actor
+    saved_at: str
+    app_version: str
+    #: Why the snapshot is stale, or ``None``.
+    stale: StaleMark | None
+    owner_path: Path = field(repr=False)
+
+    @property
+    def instance(self) -> str:
+        """The instance id of the snapshot in the dependency graph (ADR-0103)."""
+        return _instance(self.snapshot_id, self.version)
+
+    @property
+    def identity(self) -> str:
+        """The identity of the snapshot in the dependency graph: its version and SHA-256."""
+        return _identity(self.version, self.sha256)
+
+    def analysis_set(self) -> AnalysisSetVersion:
+        """Return the version of the analysis set that the figure was made from (a read)."""
+        return read_analysis_set_version(self.owner_path, self.set_id, self.set_version)
+
+    def molecules(self) -> tuple[FrozenMolecule, ...]:
+        """Return each molecule read for the figure, with its analysis window (a read)."""
+        read = {i for s in self.series for i in s.molecule_ids}
+        return tuple(
+            m
+            for m in self.analysis_set().molecules
+            if m.project == self.recipe["project"] and m.molecule_id in read
+        )
+
+    def table(self, name: str) -> str:
+        """Return the content of the data table ``name``, as the CSV file has it (a read).
+
+        Raises
+        ------
+        KeyError
+            The snapshot has no table ``name``.
+        ValueError
+            The stored table does not match its SHA-256.
+        """
+        import h5py  # noqa: PLC0415
+
+        expected = self.tables[name].sha256
+        with h5py.File(self.owner_path, "r") as f:
+            data = f[_SETTINGS][_TABLES][f"v{self.version}"][name][()].tobytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(
+                f"the table {name!r} of result snapshot {self.version} does not match its "
+                "SHA-256: the stored table was changed"
+            )
+        return data.decode("utf-8")
+
+
+def read_drawn_fit(path: str | Path, model_name: str, *, project: str = OWNER) -> DrawnFit:
+    """Describe the fit ``model_name`` of the project at ``path`` as it is now (a read).
+
+    ``project`` is the reference of that project in the analysis set. Raises ``KeyError``
+    when the project has no such fit.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.project.idealize import _model_group, _read_stamp  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        group = _model_group(f, model_name, path)
+        stamp = _read_stamp(group)
+        attrs = {k: _text(group.attrs.get(k, "")) for k in ("type", "created_utc", "app_version")}
+        selected_by = _text(group.attrs.get("nstates_selected_by", "fixed"))
+        nstates = int(group.attrs["nstates"])
+    pairs = sorted([i, h] for i, h in zip(stamp.molecule_ids, stamp.input_hashes, strict=True))
+    inputs = _sha256(_canonical(pairs))
+    identity = {
+        "type": attrs["type"],
+        "nstates": nstates,
+        "nstates_selected_by": selected_by,
+        "intensity_quantity": stamp.intensity_quantity,
+        "inputs_sha256": inputs,
+    }
+    return DrawnFit(
+        project=project,
+        model_name=model_name,
+        model_type=attrs["type"],
+        nstates=nstates,
+        intensity_quantity=stamp.intensity_quantity,
+        created_utc=attrs["created_utc"],
+        app_version=attrs["app_version"],
+        inputs_sha256=inputs,
+        sha256=_sha256(_canonical(identity)),
+    )
+
+
+def _snapshot(row: np.void, path: Path, marks: Mapping[str, StaleMark]) -> ResultSnapshot:
+    text, sha256 = _text(row["document"]), _text(row["document_sha256"])
+    snapshot_id, number = _text(row["snapshot_id"]), int(row["version"])
+    if _sha256(text) != sha256:
+        raise ValueError(
+            f"result snapshot {number} does not match its SHA-256: the stored snapshot was changed"
+        )
+    doc = json.loads(text)
+    return ResultSnapshot(
+        snapshot_id=snapshot_id,
+        version=number,
+        set_id=doc["analysis_set"]["set_id"],
+        set_version=doc["analysis_set"]["version"],
+        set_sha256=doc["analysis_set"]["sha256"],
+        fits=tuple(DrawnFit(**fit) for fit in doc["fits"]),
+        recipe=doc["recipe"],
+        settings=doc["settings"],
+        series=tuple(SnapshotSeries(s["label"], tuple(s["molecule_ids"])) for s in doc["series"]),
+        tables={name: SnapshotFile(**file) for name, file in doc["tables"].items()},
+        figures={fmt: SnapshotFile(**file) for fmt, file in doc["figures"].items()},
+        provenance=SnapshotFile(**doc["provenance"]),
+        footer=doc["footer"],
+        created_utc=doc["created_utc"],
+        sha256=sha256,
+        saved_by=Actor(_text(row["by"]), _text(row["actor"])),
+        saved_at=_text(row["timestamp"]),
+        app_version=_text(row["app_version"]),
+        stale=marks.get(_instance(snapshot_id, number)),
+        owner_path=path,
+    )
+
+
+def read_result_snapshots(path: str | Path) -> list[ResultSnapshot]:
+    """Return each result snapshot of the project at ``path``, oldest first (a read).
+
+    A stale snapshot is in the list too, with its mark. Raises ``ValueError`` when a snapshot
+    does not match its stored SHA-256.
+    """
+    from tether.project.jobs import read_stale_marks  # noqa: PLC0415
+
+    rows = _rows(path, _SNAPSHOTS, SNAPSHOTS_DTYPE)
+    if not len(rows):
+        return []
+    marks: dict[str, StaleMark] = {}
+    for mark in read_stale_marks(path):
+        if mark.node == _NODE:
+            marks.setdefault(mark.instance, mark)
+    return [_snapshot(row, Path(path), marks) for row in rows]
+
+
+def read_result_snapshot(path: str | Path, version: int) -> ResultSnapshot:
+    """Return the result snapshot ``version``; raise ``KeyError`` when there is none (a read)."""
+    for snapshot in read_result_snapshots(path):
+        if snapshot.version == version:
+            return snapshot
+    raise KeyError(f"the project has no result snapshot {version}")
+
+
+def save_result_snapshot(
+    project: Project,
+    version: AnalysisSetVersion,
+    actor: Actor,
+    *,
+    fits: Sequence[DrawnFit],
+    recipe: Mapping[str, Any],
+    settings: Mapping[str, Any],
+    series: Sequence[SnapshotSeries],
+    tables: Mapping[str, Path],
+    figures: Mapping[str, Path],
+    provenance: Path,
+    footer: str,
+    created_utc: str,
+    write_guard: Callable[[], None] | None = None,
+) -> ResultSnapshot:
+    """Store the next result snapshot of ``project``, the owner of ``version``.
+
+    ``recipe`` names the drawn project under ``"project"``, by its reference. ``tables`` and
+    ``figures`` are the files of the export, and the tables are copied into the project. The
+    snapshot, its tables and its recorded inputs are published in one staged copy of the
+    project, or not at all. A snapshot that is made from an earlier version of the set is
+    stale from the start.
+
+    Raises
+    ------
+    KeyError, ValueError
+        ``project`` does not hold ``version``, or holds another version with its number.
+    tether.project.lock.LockedError
+        If ``project`` does not hold the writer lock.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.project import jobs  # noqa: PLC0415
+    from tether.project._guarded_publish import guarded_project_write  # noqa: PLC0415
+    from tether.project.correction_states import _transition_lock  # noqa: PLC0415
+    from tether.project.correction_versions import _epoch_guard  # noqa: PLC0415
+
+    content = {name: path.read_bytes() for name, path in tables.items()}
+    recipe = json.loads(_canonical(recipe))
+    snapshot_id = f"res-{_sha256(_canonical([version.set_id, recipe]))[:32]}"
+    document = {
+        "analysis_set": {
+            "set_id": version.set_id,
+            "version": version.version,
+            "sha256": version.sha256,
+        },
+        "fits": [vars(fit) for fit in fits],
+        "recipe": recipe,
+        "settings": dict(settings),
+        "series": [vars(s) for s in series],
+        "tables": {name: vars(SnapshotFile.of(path)) for name, path in tables.items()},
+        "figures": {fmt: vars(SnapshotFile.of(path)) for fmt, path in figures.items()},
+        "provenance": vars(SnapshotFile.of(provenance)),
+        "footer": footer,
+        "created_utc": created_utc,
+    }
+    text = _canonical(document)
+    inputs = {
+        (_SET_NODE, version.instance): version.identity,
+        **{("fit", fit.instance): fit.sha256 for fit in fits},
+    }
+    with _transition_lock(project.path):
+        guard = _epoch_guard(project, write_guard)
+        stored = read_analysis_set_version(project.path, version.set_id, version.version)
+        if stored.sha256 != version.sha256:
+            raise ValueError(f"{project.path.name} holds another version {version.instance}")
+        latest = read_analysis_set_versions(project.path, version.set_id)[-1]
+        number = len(_rows(project.path, _SNAPSHOTS, SNAPSHOTS_DTYPE)) + 1
+        with guarded_project_write(project.path, write_guard=guard, label="snapshot") as staged:
+            with h5py.File(staged, "r+") as f:
+                group = f[_SETTINGS].require_group(_TABLES).create_group(f"v{number}")
+                for name, data in content.items():
+                    group.create_dataset(
+                        name, data=np.frombuffer(data, dtype=np.uint8), compression="gzip"
+                    )
+                _append(
+                    f,
+                    _SNAPSHOTS,
+                    SNAPSHOTS_DTYPE,
+                    actor,
+                    version=number,
+                    snapshot_id=snapshot_id,
+                    document=text,
+                    document_sha256=_sha256(text),
+                )
+            instance = _instance(snapshot_id, number)
+            jobs.record_inputs_in(staged, _NODE, instance, inputs, write_guard=guard)
+            if latest.version != version.version:
+                jobs.mark_stale_in(
+                    staged, _SET_NODE, version.instance, latest.identity, write_guard=guard
+                )
+            saved = read_result_snapshot(staged, number)
+    return replace(saved, owner_path=project.path)
