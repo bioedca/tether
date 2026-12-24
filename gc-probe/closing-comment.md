@@ -1,11 +1,11 @@
-<!-- Draft of the closing comment of #1886. Runs 2 and 3 are still to be measured. -->
+<!-- Draft of the closing comment of #1886. Run 3 is still to be measured. -->
 
 **Measured: no full collector pass over 2 s lands inside a test any more, so no file changes.** The probe recorded every pass of the garbage collector in three full runs of the macOS leg, as `ci.yml` runs it on `main` at d919b3c (six pytest processes).
 
 | run | tests | passes over 2 s inside a test | longest pass inside a test | full passes between tests | their total time | longest between tests |
 | --- | --- | --- | --- | --- | --- | --- |
 | [1](https://github.com/bioedca/tether/actions/runs/51434075345/job/158934248578) | 14,123 | 0 | 0.34 s | 874 | 376 s | 9.3 s |
-| 2 | | | | | | |
+| [2](https://github.com/bioedca/tether/actions/runs/51466886540/job/159045969376) | 14,123 | 0 | 0.39 s | 846 | 376 s | 9.9 s |
 | 3 | | | | | | |
 
 Before #2118 and ADR-0176, the probe of PR 1856 found 129 passes over 1 s in one run, 382 s in all, and the longest took 39.7 s in the setup of a test.
