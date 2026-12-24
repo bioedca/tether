@@ -409,6 +409,20 @@ def iter_extraction_stages(
             return
 
 
-def preview_extraction(movie: np.ndarray, **kwargs: Any) -> ExtractionPreview:
-    """Run [`iter_extraction_stages`][] to its end and collect the results."""
-    return ExtractionPreview(tuple(iter_extraction_stages(movie, **kwargs)))
+def preview_extraction(
+    movie: np.ndarray, *, cancel: Any = None, **kwargs: Any
+) -> ExtractionPreview:
+    """Run [`iter_extraction_stages`][] to its end and collect the results.
+
+    ``cancel`` is a token with ``raise_if_cancelled()``, such as the window's background-task
+    token. It is asked before the first stage and after each one, so a cancelled preview ends
+    with the stage it is in, runs no later one and raises what the token raises (#2054).
+    """
+    stages: list[StageResult] = []
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+    for stage in iter_extraction_stages(movie, **kwargs):
+        stages.append(stage)
+        if cancel is not None:
+            cancel.raise_if_cancelled()
+    return ExtractionPreview(tuple(stages))

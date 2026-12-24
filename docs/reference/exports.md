@@ -697,7 +697,9 @@ Tether stamps a plot export in **three** ways:
     - `outputs`, as `{format: basename}` with base names and not paths,
     - `data_tables`, with `data_csv=True` ([below](#the-numbers-behind-a-figure)),
     - `series`, for a figure drawn from several series (below),
-    - `display`, for a figure that records how it was drawn (below).
+    - `display`, for a figure that records how it was drawn (below),
+    - `parity_evidence`, for a figure drawn from a stored fit
+      ([below](#what-each-fit-can-be-used-for)).
 2. **A visible footer on the figure**, when `stamp=True` (the default). It is two 6-point texts at
    55 % opacity at the bottom of the figure. `Tether <version> · <kind>` is on the left, and the ISO
    timestamp is on the right.
@@ -800,6 +802,57 @@ bandwidth.
 
 `n_out_of_range` is the excluded count. The annotation on the figure reports only `n_samples` and
 `n_molecules`, so read `n_out_of_range` from the dataclass.
+
+### What each fit can be used for
+
+A fit does not support every plot only because it finished. A Gaussian mixture or k-means gives the
+population of each state. But it assigns each frame on its own, so it has no ordered state path.
+
+| Output | What it needs |
+|---|---|
+| Population and signal plots | No fit. The histogram with model Gaussians and the state-number distribution read a fit, and they accept a fit of any family. |
+| Dwell times, the transition-density plot, the transition-probability histogram and the transition-synchronized heatmap | A fit with an ordered state path. |
+| Rates and their bounds from the transition matrix of a fit (`model_rate_bounds`) | A fit with a supported transition output. |
+
+When a fit does not have what the output needs, the function raises `ValueError`. The Analyze
+section shows the same reason in place of the plot. For example: `a dwell-time analysis needs an
+ordered state path, and a fit of type 'vbgmm' has none`.
+
+The table shows what the fits of each model family supply. `tether.analysis.capabilities` holds the
+records, and `capability_table()` makes this table from them. "Model type" lists the sidecar keys of
+the family, then the type name that tMAVEN writes. The two families without a sidecar key can come
+only from a tMAVEN file that you import.
+
+| Family | Model type | Ordered state path | Transition output | Score | Variances from a direct fit | Parity evidence |
+|---|---|---|---|---|---|---|
+| Consensus VB-HMM | `vbconhmm`, `vbconhmm_modelselection`, `vb Consensus HMM` | Yes | Yes | ELBO | Yes | schema/parity_tolerance.json $.tolerance (ADR-0009, ADR-0110) |
+| ebFRET | `ebhmm`, `ebhmm_modelselection`, `eb HMM` | Yes | Yes | ELBO | Yes | schema/parity_tolerance.json $.tolerance_by_method.ebhmm (ADR-0043) |
+| VB-HMM of each trace, then a VB Gaussian mixture of the idealized levels | `vbgmm_vbhmm`, `vb GMM + vb HMM` | Yes | Yes | ELBO of the mixture of the idealized levels | No | **no parity evidence** |
+| VB-HMM of each trace, then k-means of the idealized levels | `kmeans_vbhmm`, `kmeans + vb HMM` | Yes | Yes | none | No | **no parity evidence** |
+| vbFRET (VB-HMM of each trace) | `vbfret`, `vb HMM_model selection` | Yes | No | ELBO of each trace | Yes | **no parity evidence** |
+| VB Gaussian mixture | `vbgmm`, `vb GMM` | No | No | ELBO | Yes | independent scikit-learn fit (ADR-0138, ADR-0139); `vb GMM`: **no parity evidence** |
+| Maximum-likelihood Gaussian mixture | `ml GMM` | No | No | log-likelihood | Yes | **no parity evidence** |
+| K-means | `kmeans` | No | No | none | Yes | **no parity evidence** |
+
+"Transition output" is a matrix of the transitions between states that all molecules share. A vbFRET
+fit gives each trace states of its own, so it has no such matrix. "Variances from a direct fit" says
+if the state variances come from a fit to the data. The two composite families fit the idealized
+levels, not the data, so theirs do not.
+
+**Parity evidence** is the committed check that compares the family with a reference. A family that
+has no such check has the mark **no parity evidence**. An imported `vb GMM` fit has the mark too. It
+comes from the loop of tMAVEN, which fails the check. The `vbgmm` key runs a corrected loop.
+
+A figure drawn from a stored fit records the check or the mark in two places. They are
+`parameters.parity_evidence` in the provenance file and the `parity_evidence` line of each data
+table. Each is a JSON object with the model type as its key:
+
+```text
+# parity_evidence: {"vbgmm_vbhmm": "no parity evidence"}
+```
+
+A model type that is not in the table is not refused, because Tether does not know what it lacks. It
+has the mark.
 
 ### Several series on one figure
 
@@ -933,7 +986,8 @@ bin_left,bin_right,value
 
 `selection` is the `selection` key of your `parameters`, as JSON (`null` when you gave none). A
 figure of several series adds one `# series N:` line for each series. The line is a JSON object with
-the series `label` and the `selection` that you gave in `parameters["series"]`.
+the series `label` and the `selection` that you gave in `parameters["series"]`. A figure drawn from
+a stored fit adds the `# parity_evidence:` line ([above](#what-each-fit-can-be-used-for)).
 
 `units` names the unit of each column. A time axis is in seconds when the result has a frame time
 other than `1.0`, and in frames otherwise, as on the figure. Read a table with
