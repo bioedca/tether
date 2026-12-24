@@ -1541,7 +1541,7 @@ class ImportPage:
     def _relink_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         from pyqtgraph.Qt import QtWidgets
 
-        row = self._source_table.currentRow()
+        row = _selected_row(self._source_table)
         if not 0 <= row < len(self._sources):
             self._say("Not linked: select a source of the project")
             return

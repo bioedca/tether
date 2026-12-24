@@ -1698,3 +1698,34 @@ def test_tab_past_the_frame_times_chooses_no_movie_for_the_buttons(page, qtbot, 
         assert [time.verified for time in page.frame_times] == [before[0].verified, True]
     finally:
         project.release_lock()
+
+
+@needs_qt
+def test_link_again_asks_only_for_the_file_of_a_highlighted_source(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    asked: list[str] = []
+
+    def cancelled(_parent, title, *_args) -> tuple[str, str]:
+        asked.append(title)
+        return "", ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", cancelled)
+    key = QtCore.Qt.Key
+    project, _files = _project_with_two_moved_movies(tmp_path)
+    page.set_project(project.path, None)
+    _activate_page(page, qtbot)
+    table = page.source_table
+    table.setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+    qtbot.keyClick(table, key.Key_Tab)
+    link = QtWidgets.QApplication.focusWidget()
+    assert link.text() == "&Link again…"
+    qtbot.keyClick(link, key.Key_Space)
+    assert asked == [] and page.message == "Not linked: select a source of the project"
+
+    table.setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+    qtbot.keyClick(table, key.Key_Down)
+    qtbot.keyClick(link, key.Key_Space)
+    assert asked == ["Find b.tif"]
