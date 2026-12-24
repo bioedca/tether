@@ -23,6 +23,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.analysis.dwell
 
+::: tether.analysis.footer
+
 ::: tether.analysis.gaussian_fit
 
 ::: tether.analysis.histogram

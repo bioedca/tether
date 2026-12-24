@@ -231,6 +231,11 @@ above does not fix. It is this:
   record a default it was drawn with. A setting the plot does not take, or a value out of its
   range, refuses the file. The command line has no option for a setting or a color; it opens and
   lists such a file.
+- **Version 5 (amended 2026-12-24, #946)** keeps the footer of the figure: `settings` gains
+  `footer`, the text that the user put under the plot, or `""` for a hidden footer. A save writes
+  version 5 only for a composition whose footer is not the default one, and the lower version as
+  above otherwise. The default text is never in the file: the reader makes it again from the
+  project. A file of version 1 to 4 with a `footer` setting is refused.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a

@@ -41,6 +41,7 @@ from __future__ import annotations
 import importlib.util
 import threading
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1300,7 +1301,7 @@ def _choices(combo) -> list[tuple[str, int]]:
 
 def test_the_dwell_state_chooser_lists_e_levels_in_ascending_order(section, three_levels) -> None:
     from tether.analysis.dwell import population_dwell_times
-    from tether.analysis.plot_export import render_dwell_survival
+    from tether.analysis.plot_export import render_dwell_survival, set_figure_footer
 
     path, _keys = three_levels
     section.set_project(path)
@@ -1325,6 +1326,7 @@ def test_the_dwell_state_chooser_lists_e_levels_in_ascending_order(section, thre
     np.testing.assert_array_equal(drawn.tau, expected.tau)
     np.testing.assert_array_equal(drawn.survival, expected.survival)
     reference = render_dwell_survival([(label, expected)])
+    set_figure_footer(reference, section.outcome.footer)  # each plot has one (#946)
     # The legend names the layer where the renderer says "survival" (#1975).
     named = _all_texts(reference).replace("survival single exp", f"{label} single exp")
     assert _all_texts(section.figure) == named
@@ -1391,8 +1393,6 @@ def test_the_dwell_plot_shows_the_counts_of_the_analysis_function(section, three
 
 
 def test_the_dwell_counts_name_r_squared_only_where_a_fit_is_drawn() -> None:
-    from types import SimpleNamespace
-
     from tether.gui.analysis_section import _dwell_counts
     from tether.services.plots import PlotOutcome
 
@@ -1887,6 +1887,7 @@ def test_an_export_records_the_settings_the_color_and_the_name(
         "density": True,
         "x_range": [0.0, 1.0],
         "y_range": None,
+        "footer": None,
     }
     (series,) = record["series"]
     assert (series["label"], series["display"]["color"]) == ("Wild type", "#aa00aa")
@@ -2130,6 +2131,92 @@ def test_with_no_layer_selected_the_name_and_color_say_to_select_one(
     section.label_edit.editingFinished.emit()
     assert section.label_edit.text() == ""
     assert section.series_labels == [ALL_MOLECULES]
+
+
+# --- the footer of the figure (#946) ------------------------------------------------------
+
+
+def _footer_actions(section) -> dict[str, object]:
+    return {action.text(): action for action in section.footer_button.menu().actions()}
+
+
+@pytest.fixture
+def footer_dialog(monkeypatch):
+    """Stand in for the dialog of *Edit footer…*: it records its text and gives ``answer``."""
+    from pyqtgraph.Qt import QtWidgets
+
+    dialog = SimpleNamespace(opened=[], answer=("", True))
+
+    def ask(_parent, _title, _label, text):
+        dialog.opened.append(text)
+        return dialog.answer
+
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getMultiLineText", ask)
+    return dialog
+
+
+def test_the_footer_can_be_edited_hidden_and_restored(section, dynamic_path, footer_dialog) -> None:
+    section.set_project(dynamic_path)
+    default = section.outcome.footer
+    assert "apparent E" in default and section.figure.get_supxlabel() == default
+    button, actions = section.footer_button, _footer_actions(section)
+    assert (button.text(), actions["Show footer"].isChecked()) == ("Default", True)
+
+    footer_dialog.answer = ("Wild type at 25 °C.\n", True)
+    actions["Edit footer…"].trigger()
+    assert section.figure.get_supxlabel() == "Wild type at 25 °C."
+    assert section.outcome.footer == default  # the exports keep it
+    assert button.text() == "Your text"
+
+    actions["Show footer"].trigger()
+    assert section.figure.get_supxlabel() == "" and section.settings == {"footer": ""}
+    assert (button.text(), actions["Show footer"].isChecked()) == ("Hidden", False)
+    actions["Show footer"].trigger()  # the user's own text comes back
+    assert section.figure.get_supxlabel() == "Wild type at 25 °C."
+
+    actions["Default footer"].trigger()
+    assert section.figure.get_supxlabel() == default and section.settings == {}
+    assert footer_dialog.opened == [default]
+
+
+def test_the_footer_dialog_starts_from_the_text_and_can_be_cancelled(
+    section, dynamic_path, footer_dialog
+) -> None:
+    section.set_project(dynamic_path)
+    default = section.outcome.footer
+    section.set_setting("footer", "Mine.")
+    section.show_footer(False)
+    footer_dialog.answer = ("Not this.", False)
+    assert section.edit_footer() is None and section.settings == {"footer": ""}
+    assert footer_dialog.opened == ["Mine."]
+    # A text that is too long is refused with its reason.
+    footer_dialog.answer = ("x" * 2001, True)
+    assert section.edit_footer() is None and section.settings == {"footer": ""}
+    assert "at most 2000 characters" in section.notice_text
+    # An empty text hides the footer; the default text is the default again, not a copy of it.
+    footer_dialog.answer = (" ", True)
+    assert section.edit_footer().figure.get_supxlabel() == ""
+    footer_dialog.answer = (default, True)
+    assert section.edit_footer().drawn and section.settings == {}
+    # A reset forgets the hidden text too.
+    section.set_setting("footer", "Mine.")
+    section.show_footer(False)
+    section.reset_settings()
+    section.show_footer(False)
+    assert section.show_footer(True).figure.get_supxlabel() == default
+
+
+def test_a_composition_keeps_the_edited_footer(section, dynamic_path, tmp_path) -> None:
+    import json
+
+    section.set_project(dynamic_path)
+    section.set_setting("footer", "Mine.")
+    out = tmp_path / "c.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 5
+    section.show_footer(False)
+    assert section.open_composition(out) is not None, section.notice_text
+    assert section.figure.get_supxlabel() == "Mine."
 
 
 # --- the plot chooser's groups, lines and reasons (#1974) ---------------------------------

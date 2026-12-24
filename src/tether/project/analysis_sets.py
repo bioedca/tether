@@ -376,6 +376,17 @@ class AnalysisSetVersion:
         """
         return self._keys_in(project, self.molecules)
 
+    def movies_in(self, project: Project) -> dict[str, FrozenMovie]:
+        """Return the movies of the version in ``project``, by ``movie_id``.
+
+        Empty for a project that is not in the version. Unlike [`molecule_keys_in`][], this
+        does not check that the project is as it was at the freeze.
+        """
+        links = read_project_links(self.owner_path)
+        paths = {r: self.owner_path if r == OWNER else links[r].path for r in self.projects}
+        here = {ref for ref, path in paths.items() if _same_file(path, project.path)}
+        return {m.movie_id: m for m in self.movies if m.project in here}
+
     def changes(self) -> tuple[str, ...]:
         """Return what changed since the freeze, in each project, or an empty tuple (a read).
 

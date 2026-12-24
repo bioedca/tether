@@ -331,6 +331,21 @@
                   "type": "string"
                 }
               },
+              "series": {
+                "description": "One record for each drawn series, in figure order. A record holds what the figure drew and what the caller added.",
+                "items": {
+                  "properties": {
+                    "molecule_identity": {
+                      "$ref": "#/$defs/molecule_identity",
+                      "description": "The read cohort of the series: the molecules that Tether read for it. Absent in a file made before Tether recorded them, and in a figure whose caller did not give them."
+                    },
+                    "uncorrected_identity": {
+                      "$ref": "#/$defs/molecule_identity",
+                      "description": "The molecules that a histogram of corrected E left out, because they carry no valid correction. Present only for such a histogram."
+                    }
+                  }
+                }
+              },
               "parity_evidence": {
                 "description": "Written only for a figure drawn from a stored fit: each model type, and the parity check of its family or 'no parity evidence' (tether.analysis.capabilities).",
                 "type": "object",
@@ -338,6 +353,28 @@
                 "additionalProperties": {
                   "type": "string",
                   "minLength": 1
+                }
+              },
+              "footer": {
+                "description": "Written only for a figure with a footer: the full default text, and the text on the figure (tether.analysis.footer).",
+                "type": "object",
+                "required": [
+                  "default",
+                  "shown"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "default": {
+                    "type": "string",
+                    "description": "The default footer of the figure, also when the user edited or hid it."
+                  },
+                  "shown": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The footer on the figure, without the export stamp. null for a hidden footer."
+                  }
                 }
               },
               "data_tables": {
@@ -358,5 +395,54 @@
         }
       }
     }
-  ]
+  ],
+  "$defs": {
+    "molecule_identity": {
+      "type": "object",
+      "description": "A set of molecules. Equal sha256 values identify the same read cohort, not necessarily the same event contributors or figure data. molecule_ids is present for at most 1000 molecules; that limit is a constant of this file format.",
+      "required": [
+        "count",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of molecules."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The SHA-256 of the sorted molecule_id values, written as a JSON list with no spaces."
+        },
+        "molecule_ids": {
+          "type": "array",
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "The sorted molecule_id values of /molecules."
+        }
+      },
+      "if": {
+        "properties": {
+          "count": {
+            "maximum": 1000
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "molecule_ids"
+        ]
+      },
+      "else": {
+        "properties": {
+          "molecule_ids": false
+        }
+      }
+    }
+  }
 }

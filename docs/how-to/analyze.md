@@ -183,6 +183,34 @@ other settings do. A different number of bins counts the same values again. The 
 heatmap that the plot leaves out are also not in an exported data table. An export records every
 setting.
 
+### The footer of the figure
+
+Under each plot, a footer says what the figure shows, so that you can publish it as it is. It
+gives the FRET efficiency, the replicates, the error bars, the state model and the Tether version.
+For example:
+
+```text
+The plot shows apparent E. Technical replicates only: 3 movies, 212 molecules. No error bars or
+intervals are drawn. Tether 1.0.0.
+```
+
+Read the replicate level before you publish a figure:
+
+- **Technical replicates only** means that the movies are the only replicates. Tether says this
+  for each series until an analysis set gives its movies a biological replicate.
+- **Nested in biological replicates** means that each molecule is in a movie that has a biological
+  replicate.
+
+To change the footer, open the menu beside **Footer**, under the other settings of the plot:
+
+- **Edit footer…** lets you write your own text. The default text follows the plot. Your own text
+  stays as you wrote it, so read it again after you change the plot.
+- **Show footer** hides the footer, and shows it again with the same text.
+- **Default footer** puts the default text back.
+
+An export always keeps the default text in its provenance file and in its data tables. The [exports reference](../reference/exports.md#the-footer-of-a-figure)
+lists each part of the footer.
+
 ### Undecided molecules after a finished curation
 
 Undecided molecules are drawn, as accepted ones are, until you
@@ -294,8 +322,8 @@ The section then names the series and what is missing under the buttons. It leav
 series out and never draws it from a guess. A file of an unknown format version is refused
 with a message.
 
-A composition with a setting or a color you chose has format version 4, which
-an older Tether refuses.
+A composition with a setting or a color you chose has format version 4. One with a footer that is
+not the default has format version 5. An older Tether refuses a version that it does not know.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and

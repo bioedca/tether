@@ -430,11 +430,12 @@ is `<stem>.provenance.json`.
 
 1. For a figure, it is whatever the code that exported it passed in.
 2. For a figure, it holds whatever the code that exported it passed in, plus `formats`, `dpi` and
-   `outputs`.
+   `outputs`. A figure of the Analyze section adds the text of its
+   [footer](reference/exports.md#the-footer-of-a-figure).
 
-Figures carry the version in two more places. Tether prints it in the figure footer, and it embeds
-it in the PDF, SVG and PNG metadata. The printed footer is there only with the default
-`stamp=True` of `export_figure`. A caller that passes `stamp=False` gets no footer, but Tether
+Figures carry the version in two more places. Tether prints it in the stamp on the figure, and it
+embeds it in the PDF, SVG and PNG metadata. The printed stamp is there only with the default
+`stamp=True` of `export_figure`. A caller that passes `stamp=False` gets no stamp, but Tether
 still writes the provenance file and the embedded metadata. A figure that is rendered and exported
 again at the same pinned time gives byte-identical files in all three formats. The
 [exports reference](reference/exports.md#provenance-file) lists the parameters of each export.
