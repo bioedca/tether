@@ -231,6 +231,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0176](0176-the-macos-and-linux-test-legs-run-as-pytest-processes-one-after-another.md) | The macOS and Linux test legs run as six pytest processes, one after another | accepted | §12.6 (CI merge gate) |
 | [0177](0177-the-merge-queue-screens-for-a-code-scanning-result-and-tests-a-failed-front-once-more.md) | The merge queue screens for a code-scanning result and tests a failed front once more | accepted; amends [ADR-0135](0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md) on the removal of a failed front candidate | §12.6 (CI merge gate) |
 | [0178](0178-an-analysis-set-is-a-record-of-its-owning-project-with-frozen-versions.md) | An analysis set is a record of its owning project, with frozen versions | accepted | §7.7 (analysis sets), §7.13 (FR-WORKFLOW-6) |
+| [0180](0180-an-interval-resamples-whole-replicates-and-uses-student-s-t.md) | An interval resamples whole replicates and uses Student's t | accepted | §7.7 (two replicate levels, the interval rule), §11.2 |
 
 <!-- gen:adr-index end -->
 
