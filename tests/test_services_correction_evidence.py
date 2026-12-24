@@ -429,7 +429,7 @@ def test_the_identity_of_a_project_is_its_movies_or_else_its_molecules(tmp_path:
     _store(path, [A, A])
     copy = tmp_path / "renamed.tether"
     shutil.copyfile(path, copy)
-    assert identity(copy) == identity(path)  # a copy is the same project (ADR-0178)
+    assert identity(copy) == identity(path)  # a copy is the same project (ADR-0179)
     seen = []
     for movies in ([], [b"a"], [b"b"], [b"a", b"b"]):
         with h5py.File(copy, "r+") as f:

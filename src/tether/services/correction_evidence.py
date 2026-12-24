@@ -630,7 +630,7 @@ def _project_identity(path: str | PathLike[str]) -> dict[str, str]:
 
     It is the SHA-256 of the ``movie_id`` and the file checksum of each movie, or of the
     ``molecule_id`` and the ``molecule_key`` of each molecule in a project with no movie: the
-    rule by which an analysis set knows a project (ADR-0178). A copy has the same identity.
+    rule by which an analysis set knows a project (#934). A copy has the same identity.
     """
     import h5py  # noqa: PLC0415
 

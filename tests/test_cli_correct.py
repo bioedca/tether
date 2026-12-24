@@ -1037,6 +1037,9 @@ def test_a_given_report_with_a_linked_image_is_refused(tmp_path, capsys) -> None
     capsys.readouterr()
     assert _main("correct", "bleedthrough", path, A, *BT, "--report", given) == 2
     assert "its image approved.png is a symbolic link" in capsys.readouterr().err
+    actual.with_suffix(".png").unlink()  # the link now leads to no file
+    assert _main("correct", "bleedthrough", path, A, *BT, "--report", given) == 2
+    assert "cannot read approval evidence" in capsys.readouterr().err
     assert not read_approvals(path)
 
 

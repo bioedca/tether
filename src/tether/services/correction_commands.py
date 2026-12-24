@@ -500,7 +500,11 @@ def _evidence(
         # The approval records names. The name of a link would not lead back from the file.
         file = Path(given)
         file = file.resolve() if file.is_symlink() else file
-        for name in report_files(file):
+        try:
+            names = list(report_files(file))
+        except ValueError as exc:  # an image that cannot be read, such as a link to no file
+            raise RequestRefused(f"the report {given} cannot be the evidence: {exc}") from exc
+        for name in names:
             if (file.parent / name).is_symlink():
                 raise RequestRefused(
                     f"the report {given} cannot be the evidence: its image {name} is a "
