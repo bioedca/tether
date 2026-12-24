@@ -248,11 +248,15 @@ def half_means(view: mi.FrameView) -> tuple[float, float]:
 
 
 def halves_text(means: tuple[float, float]) -> str:
-    """Return the **Halves** line of the layout: the two means, then [`HALVES_NOTE`][] (#1952)."""
+    """Return the **Halves** lines of the layout: the two means, then [`HALVES_NOTE`][] (#1952).
+
+    Each mean ends a line of its own, so a longer number does not move the controls below when
+    the frame changes (#2228).
+    """
     donor, acceptor = means
     return (
-        f"Mean intensity on this frame: {donor:.4g} in the half set as donor, {acceptor:.4g} "
-        f"in the half set as acceptor. {HALVES_NOTE}"
+        f"Mean intensity on this frame\nHalf set as donor: {donor:.4g}\n"
+        f"Half set as acceptor: {acceptor:.4g}\n{HALVES_NOTE}"
     )
 
 
@@ -493,6 +497,15 @@ class ImportPage:
         self._relink_button.clicked.connect(self._relink_dialog)
         project_layout.addWidget(self._relink_button)
         self._time_table = _table(("Movie", "Frame time (s)", "Origin"), "Frame times")
+        # "not verified" and "confirmed" must stay readable in a narrow dock: the origin takes
+        # the width that is left, and a row grows to hold the lines its text needs (#2228).
+        modes = QtWidgets.QHeaderView.ResizeMode
+        columns = self._time_table.horizontalHeader()
+        columns.setStretchLastSection(False)  # which never makes a column narrower than it was
+        columns.setSectionResizeMode(2, modes.Stretch)
+        rows = self._time_table.verticalHeader()
+        rows.setMinimumSectionSize(rows.defaultSectionSize())
+        rows.setSectionResizeMode(modes.ResizeToContents)
         project_layout.addWidget(self._time_table)
         time_row = QtWidgets.QHBoxLayout()
         self._time_field = QtWidgets.QDoubleSpinBox()

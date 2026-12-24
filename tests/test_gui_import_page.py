@@ -1467,6 +1467,66 @@ def test_a_narrow_dock_shows_every_control_without_a_sideways_scroll(page, qtbot
         assert slider.width() >= 95
 
 
+@needs_qt
+def test_a_narrow_dock_shows_the_whole_origin_of_a_frame_time(page, qtbot, tmp_path) -> None:
+    """At 345 px a person can tell a frame time "not verified" from one "confirmed"."""
+    from pyqtgraph.Qt import QtWidgets
+
+    project = build_project(tmp_path, name="p.tether")
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        movie_id = page.frame_times[0].movie_id
+        table = page.time_table
+        page.widget.resize(345, 700)
+        with qtbot.waitExposed(page.widget):
+            page.widget.show()
+
+        def assert_whole(text: str) -> None:
+            QtWidgets.QApplication.processEvents()
+            item = table.item(0, 2)
+            assert item.text() == text
+            cell = table.visualItemRect(item)
+            assert cell.right() < table.viewport().width()  # no part past the edge of the table
+            assert table.rowHeight(0) >= table.sizeHintForRow(0)  # each wrapped line has room
+            words = (table.fontMetrics().horizontalAdvance(word) for word in text.split())
+            assert max(words) < cell.width()
+
+        for seconds, scale in ((0.1, 1.0), (0.2, 1.15)):  # a larger font needs a taller row
+            font = QtWidgets.QApplication.font()
+            font.setPointSizeF(font.pointSizeF() * scale)
+            table.setFont(font)
+            assert page.give_frame_time(movie_id, seconds)
+            assert_whole("from you, not verified")
+            assert page.confirm_frame_time(movie_id)
+            assert_whole("from you, confirmed")
+    finally:
+        project.release_lock()
+
+
+@needs_qt
+def test_another_frame_does_not_move_the_slider_in_a_narrow_dock(page, qtbot, tmp_path) -> None:
+    """Means of one to five characters keep the **Halves** row, and all below it, in place."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    data = np.zeros((_FRAMES, _H, _W), dtype="uint16")
+    data[1], data[2], data[3] = 5, 1234, 489
+    data[3, 0] += 13  # a mean with a decimal
+    tifffile.imwrite(tmp_path / "a.tif", data, photometric="minisblack")
+    _add(page, qtbot, tmp_path / "a.tif")
+    page.widget.resize(345, 700)
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    places = {}
+    for index in (0, 1, 2, 3):
+        _show(page, qtbot, index)
+        QtWidgets.QApplication.processEvents()
+        top = page.frame_slider.mapTo(page._scroll.widget(), QtCore.QPoint(0, 0)).y()
+        places[page.halves_label.text()] = top
+    assert len(places) == 4  # four texts
+    assert len(set(places.values())) == 1, places
+
+
 # --- the two halves of the frame on show (#1952) ----------------------------------------
 
 
