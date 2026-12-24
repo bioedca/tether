@@ -335,6 +335,15 @@
                   "type": "string"
                 }
               },
+              "parity_evidence": {
+                "description": "Written only for a figure drawn from a stored fit: each model type, and the parity check of its family or 'no parity evidence' (tether.analysis.capabilities).",
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
               "data_tables": {
                 "description": "Written only with data_csv=True: each data table's name and the basename of its CSV file (tether.analysis.plot_data).",
                 "type": "object",
