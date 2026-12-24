@@ -178,10 +178,13 @@ def _replicates(series: Sequence[SeriesReplicates]) -> list[str]:
         same = [s for s in series if s.nested is nested]
         if not same:
             continue
+        # A movie has a replicate in the total only when each series that draws it gives it one.
+        # So the total has the level of its series, whatever they cover together.
+        without = {m for s in same for m in s.movies.values() if m not in s.biological}
         total = SeriesReplicates(
             "",
             {molecule: movie for s in same for molecule, movie in s.movies.items()},
-            {movie: name for s in same for movie, name in s.biological.items()},
+            {m: name for s in same for m, name in s.biological.items() if m not in without},
         )
         sentences.append(f"{len(same)} of the {len(series)} series: {_level(total)}.")
     return sentences

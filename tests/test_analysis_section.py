@@ -2206,6 +2206,23 @@ def test_the_footer_dialog_starts_from_the_text_and_can_be_cancelled(
     assert section.show_footer(True).figure.get_supxlabel() == default
 
 
+@pytest.mark.parametrize("restore", ["menu", "dialog"])
+def test_a_restored_default_footer_forgets_the_hidden_text(
+    section, dynamic_path, footer_dialog, restore
+) -> None:
+    section.set_project(dynamic_path)
+    default = section.outcome.footer
+    section.set_setting("footer", "Mine.")
+    section.show_footer(False)
+    if restore == "menu":
+        _footer_actions(section)["Default footer"].trigger()
+    else:
+        footer_dialog.answer = (default, True)
+        section.edit_footer()
+    section.show_footer(False)
+    assert section.show_footer(True).figure.get_supxlabel() == default
+
+
 def test_a_composition_keeps_the_edited_footer(section, dynamic_path, tmp_path) -> None:
     import json
 

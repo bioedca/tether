@@ -1480,9 +1480,10 @@ def _default_footer(
     if spec.needs_model:
         stored = read_idealization(project, model_name)
         model_type = stored.model_type
-        # The means of a fit with states of its own for each trace are NaN (ADR-0110).
-        shared = np.isfinite(stored.means).any()
-        n_states = len(stored.means) if shared else None
+        # The means of a fit with states of its own for each trace are NaN (ADR-0110). A fit
+        # that stores no means has its number of states.
+        shared = stored.means is None or np.isfinite(stored.means).any()
+        n_states = int(stored.nstates) if shared else None
     return footer.figure_footer(
         footer.FigureFacts(
             efficiency=shown,

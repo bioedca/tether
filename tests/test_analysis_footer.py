@@ -11,6 +11,7 @@ the text that the provenance file and the data tables hold.
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import replace
 
 import numpy as np
@@ -135,6 +136,22 @@ def test_several_series_are_named_and_many_are_totaled_for_each_level() -> None:
     assert "Analysis set: WT, version 2 (for 6 of the 7 series)." in many
 
 
+def test_many_series_with_only_some_replicates_are_not_totaled_as_nested() -> None:
+    """Together their assignments cover each movie, but no series is nested."""
+    movies = {"m1": "a", "m2": "b"}
+    series = [
+        ft.SeriesReplicates(f"s{k}", movies, {"ab"[k % 2]: "prep 1"})
+        for k in range(ft.SERIES_LISTED + 1)
+    ]
+    text = ft.figure_footer(_facts(*series))
+    assert "7 of the 7 series: Technical replicates only: 2 movies, 2 molecules." in text
+    assert ft.NESTED not in text
+    # A movie that each of them assigns still counts as one with a replicate.
+    series = [replace(s, movies={**movies, "m3": "c"}) for s in series]
+    series = [replace(s, biological={**s.biological, "c": "prep 2"}) for s in series]
+    assert "(2 of the movies have no biological replicate)" in ft.figure_footer(_facts(*series))
+
+
 def test_a_set_that_only_some_series_draw_names_them() -> None:
     text = ft.figure_footer(
         _facts(
@@ -232,6 +249,17 @@ def test_the_bootstrap_band_is_named_with_its_unit_and_its_parameters(store) -> 
     assert 'An empty bin means "not observed", not "demonstrated absent".' in outcome.footer
     full = replace(result, histogram=replace(result.histogram, counts=result.counts + 1))
     assert "empty bin" not in ft.interval_sentence(full)
+
+
+def test_a_fit_that_stores_no_means_still_has_its_number_of_states(store, tmp_path) -> None:
+    project, _keys = store
+    path = tmp_path / "no-means.tether"
+    shutil.copyfile(project.path, path)
+    with h5py.File(path, "r+") as f:
+        del f["idealization"][MODEL]["mean"]
+    outcome = compose_plot(path, "population_state_number", [PlotSeries("all")], model_name=MODEL)
+    assert outcome.drawn, outcome.missing
+    assert "(2 states;" in outcome.footer
 
 
 def test_a_plot_that_counts_fewer_molecules_than_it_read_says_so(store) -> None:

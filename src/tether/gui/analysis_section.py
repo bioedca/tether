@@ -1655,6 +1655,8 @@ class AnalysisSection:
             if chosen[name] == setting_defaults(self.plot_id)[name]:
                 del chosen[name]
         self._settings[self.plot_id] = chosen
+        if name == "footer" and value != "":
+            self._hidden_footers.pop(self.plot_id, None)
         return self.refresh()
 
     def reset_settings(self) -> PlotOutcome:
@@ -1688,7 +1690,7 @@ class AnalysisSection:
     def show_footer(self, shown: bool) -> PlotOutcome:
         """Show or hide the footer of the plot (#946). Your own text comes back with it."""
         if shown:
-            return self.set_setting("footer", self._hidden_footers.pop(self.plot_id, None))
+            return self.set_setting("footer", self._hidden_footers.get(self.plot_id))
         own = self.settings.get("footer")
         if own:
             self._hidden_footers[self.plot_id] = own
