@@ -325,9 +325,12 @@ def test_aperture_parameters_must_match_the_project(tmp_path: Path) -> None:
     project = _project_with_a(tmp_path)
     original = project.read_bytes()
 
-    with pytest.raises(ExtractionError, match="extraction parameters differ"):
+    with pytest.raises(ExtractionError, match="extraction parameters differ") as refused:
         _append(project, _movie_b(tmp_path), options=_options(bg_window=5))
 
+    # The message names the project, and not the hidden copy that the write was staged in.
+    assert str(refused.value).startswith(f"failed to append to {project.name}: ")
+    assert ".tmp" not in str(refused.value)
     assert project.read_bytes() == original
     _no_stage_left(project)
 

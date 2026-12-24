@@ -1047,7 +1047,7 @@ def write_generation(
 
     with h5py.File(project_path, "r+") as f:
         _assert_layers_aligned(f, project_path)
-        _check_parameters(f, project_path, traces)
+        _check_parameters(f, traces)
         try:
             row_index = movie_row_index(f, movie.movie_id)
         except KeyError:
@@ -1395,11 +1395,15 @@ def _check_against_existing(
             "(movies are write-once; a new extraction of it is a new generation, "
             "write_generation)"
         )
-    _check_parameters(f, project_path, traces)
+    _check_parameters(f, traces)
 
 
-def _check_parameters(f: Any, project_path: Path, traces: MoleculeTraces) -> None:
-    """Refuse aperture/integration parameters that differ from the project's first ones."""
+def _check_parameters(f: Any, traces: MoleculeTraces) -> None:
+    """Refuse aperture/integration parameters that differ from the project's first ones.
+
+    The message names no file: a guarded write hands its hidden staged copy here, and the
+    caller names the project (#352).
+    """
     stored = f[_SETTINGS_GROUP].get(_EXTRACTION_SETTINGS)
     if stored is None:
         return  # first extraction: nothing to be consistent with yet
@@ -1410,9 +1414,9 @@ def _check_parameters(f: Any, project_path: Path, traces: MoleculeTraces) -> Non
     }
     if diffs:
         raise ValueError(
-            f"extraction parameters differ from this experiment's first extraction "
-            f"in {project_path}: {diffs} (stored -> requested); the aperture / "
-            "integration parameters must be consistent across an experiment's movies"
+            f"extraction parameters differ from this experiment's first extraction: "
+            f"{diffs} (stored -> requested); the aperture / integration parameters must "
+            "be consistent across an experiment's movies"
         )
 
 
