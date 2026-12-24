@@ -1022,14 +1022,23 @@ def test_a_map_of_another_pixel_size_is_refused_under_the_form(page, qtbot, tmp_
 @pytest.mark.parametrize(
     ("source", "name", "words"),
     [
-        ("tmap", "broken.tmap", "the Deep-LASI .tmap broken.tmap"),
-        ("map-file", "broken.npz", "the channel map file broken.npz"),
+        (
+            "tmap",
+            "broken.tmap",
+            "the Deep-LASI .tmap broken.tmap: the file is damaged or not a Deep-LASI .tmap",
+        ),
+        (
+            "map-file",
+            "broken.npz",
+            "the channel map file broken.npz: the file is damaged or not a channel map of Tether",
+        ),
     ],
+    ids=["tmap", "map-file"],
 )
 def test_a_map_that_cannot_be_used_is_named_without_an_option(
     page, qtbot, tmp_path, source, name, words
 ) -> None:
-    """Preview, Extract and the aperture review name the file, not ``--tmap``/``--map`` (#2198)."""
+    """Preview, Extract and the aperture review name the file and a plain reason (#2198)."""
     broken = tmp_path / name
     broken.write_text("not a map")
     page.set_movie(_write_movie(tmp_path / "movie.tif"))
@@ -1045,10 +1054,8 @@ def test_a_map_that_cannot_be_used_is_named_without_an_option(
     qtbot.waitUntil(lambda: not page.apertures.busy, timeout=60_000)
     texts += [page.apertures.counts_label.text(), page.messages[-1]]
 
-    for text in texts:
-        before, found, reason = text.partition(f" failed: could not use {words}: ")
-        assert before and found and reason, text
-        assert "--" not in text
+    kinds = ["Preview", "Preview", "Extraction", "Extraction", "Review", "Aperture review"]
+    assert texts == [f"{kind} failed: could not use {words}" for kind in kinds]
     assert not (tmp_path / "out.tether").exists()
 
 

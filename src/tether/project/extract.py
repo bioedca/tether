@@ -130,6 +130,7 @@ from tether.extract_choices import (
     PREALIGN_MODES,
 )
 from tether.imaging.calibrate import (
+    NewerMapFileError,
     OverGateRegistrationWarning,
     RegistrationMap,
     _carries_pair_flag,  # noqa: PLC2701 - the one test of the pair flag (ADR-0168)
@@ -252,8 +253,9 @@ _MAP_WORDS = {"--tmap": "the Deep-LASI .tmap", "--map": "the channel map file"}
 class MapUseError(ExtractionError):
     """A ``.tmap`` or a channel map file that the extraction cannot use (#2198).
 
-    The message names the command-line option that gave the file. The window has no such
-    option, so it shows [`window_text`][tether.project.extract.MapUseError.window_text].
+    The message names the command-line option that gave the file, and gives the reason as the
+    reader of the file words it. The window has no such option, and it shows no words of a
+    library, so it shows [`window_text`][tether.project.extract.MapUseError.window_text].
 
     Parameters
     ----------
@@ -266,27 +268,33 @@ class MapUseError(ExtractionError):
     movie : str, optional
         The file name of the movie that the map does not fit. The default is ``""``, for a
         map that no movie can use.
+    window_reason : str, optional
+        The reason in plain words, for the window. The default is ``""``, for a ``reason``
+        that is in plain words already.
     """
 
-    def __init__(self, option: str, name: str, reason: str, movie: str = "") -> None:
-        super().__init__(option, name, reason, movie)
+    def __init__(
+        self, option: str, name: str, reason: str, movie: str = "", window_reason: str = ""
+    ) -> None:
+        super().__init__(option, name, reason, movie, window_reason)
         self.option = option
         self.name = name
         self.reason = reason
         self.movie = movie
+        self.window_reason = window_reason or reason
 
     def __str__(self) -> str:
         """Return the message of the command line."""
-        return self._text(self.option)
+        return self._text(self.option, self.reason)
 
     @property
     def window_text(self) -> str:
-        """The same message with the window's words in place of the option."""
-        return self._text(_MAP_WORDS[self.option])
+        """The message of the window: the kind of file, its name and the plain reason."""
+        return self._text(_MAP_WORDS[self.option], self.window_reason)
 
-    def _text(self, what: str) -> str:
+    def _text(self, what: str, reason: str) -> str:
         prefix = f"{self.movie}: " if self.movie else ""
-        return f"{prefix}could not use {what} {self.name}: {self.reason}"
+        return f"{prefix}could not use {what} {self.name}: {reason}"
 
 
 @dataclass(frozen=True)
@@ -868,6 +876,23 @@ def _detect_channels(
     return donor_det, acceptor_det, donor_spots, acceptor_spots
 
 
+def _plain_file_reason(path: Path, error: Exception, otherwise: str) -> str:
+    """Return in plain words why reading the map file ``path`` ended in ``error``.
+
+    The readers raise a library's own errors for a file that they cannot decode, and those
+    say little to a user. A file that cannot be opened or read says so in the system's words,
+    and an empty file says that it is empty. ``otherwise`` is the reason for any other file.
+    """
+    try:
+        with path.open("rb") as file:
+            empty = not file.read(1)
+    except OSError as exc:
+        return f"the file cannot be opened ({exc.strerror or exc})"
+    if isinstance(error, OSError) and error.errno is not None:
+        return f"the file cannot be read ({error.strerror or error})"
+    return "the file is empty" if empty else otherwise
+
+
 def _imported_registration_map(
     tmap_path: str | os.PathLike[str], map_frame_steps: ChannelRecipe | None = None
 ) -> RegistrationMap:
@@ -884,14 +909,21 @@ def _imported_registration_map(
     rotate -> flip -> crop frame the map was fitted in. A rotation or flip that does
     not decode becomes the same clean ``.tmap``-centric error as any bad map.
     """
+    path = Path(tmap_path)
+    channels = None
     try:
+        channels = read_tmap(tmap_path)
         reg_map = registration_map_from_tmap(
-            read_tmap(tmap_path),
-            app_version=__version__,
-            source_file=Path(tmap_path).name,
+            channels, app_version=__version__, source_file=path.name
         )
     except Exception as exc:  # bad/foreign .tmap, ambiguous channels, bad rotation/flip, ...
-        raise MapUseError("--tmap", Path(tmap_path).name, str(exc)) from exc
+        if channels is None:
+            plain = _plain_file_reason(path, exc, "the file is damaged or not a Deep-LASI .tmap")
+        elif len(channels) != 2:
+            plain = f"Tether needs a .tmap of two channels, and this file has {len(channels)}"
+        else:
+            plain = "Tether cannot use the crop, rotation or flip that it stores for a channel"
+        raise MapUseError("--tmap", path.name, str(exc), window_reason=plain) from exc
     if map_frame_steps is None:
         return reg_map
     # A .tmap holds no frame steps; the default given with it is kept with the map's
@@ -921,7 +953,13 @@ def _map_file_registration_map(map_path: str | os.PathLike[str]) -> Registration
         digest = hashlib.sha256(content).hexdigest()
         asset = load_map_asset(path, content=content)
     except Exception as exc:  # unreadable, not a map file, newer version, pickled data
-        raise MapUseError("--map", path.name, str(exc)) from exc
+        if isinstance(exc, NewerMapFileError):
+            plain = "a newer version of Tether saved it, so update Tether to use it"
+        else:
+            plain = _plain_file_reason(
+                path, exc, "the file is damaged or not a channel map of Tether"
+            )
+        raise MapUseError("--map", path.name, str(exc), window_reason=plain) from exc
     reg_map = asset.registration_map
     if reg_map.reference_geometry is None or reg_map.moving_geometry is None:
         raise MapUseError(

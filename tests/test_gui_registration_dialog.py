@@ -358,8 +358,11 @@ def _broken_tmap(monkeypatch, tmp_path: Path) -> None:
     )
 
 
-#: The start of the message of an imported file that is no ``.tmap``; the reason follows.
-_BROKEN = "Extraction failed: could not use the Deep-LASI .tmap broken.tmap: "
+#: The message of an imported file that is no ``.tmap``.
+_BROKEN = (
+    "Extraction failed: could not use the Deep-LASI .tmap broken.tmap: "
+    "the file is damaged or not a Deep-LASI .tmap"
+)
 
 
 @pytest.mark.gui
@@ -373,9 +376,7 @@ def test_importing_a_broken_tmap_names_the_file_and_no_option(
     assert page.extract(output) is True
     _asked(qtbot, page).buttons[OverGateChoice.IMPORT_TMAP].click()
     _done(qtbot, page)
-    text = page.result_label.text()
-    assert text == page.messages[-1]
-    assert text.startswith(_BROKEN) and len(text) > len(_BROKEN) and "--tmap" not in text
+    assert page.result_label.text() == page.messages[-1] == _BROKEN
     assert not output.exists()
 
 
@@ -471,8 +472,7 @@ def test_a_broken_tmap_from_the_menu_names_the_file_and_no_option(
     assert actions.extract_with_map(movie, output) is True
     _asked(qtbot, actions).buttons[OverGateChoice.IMPORT_TMAP].click()
     _done(qtbot, actions)
-    text = actions.messages[-1]
-    assert text.startswith(_BROKEN) and len(text) > len(_BROKEN) and "--tmap" not in text
+    assert actions.messages[-1] == _BROKEN
     assert not output.exists()
 
 
