@@ -1524,11 +1524,16 @@ def test_reset_view_restores_every_plot_after_a_drag(qtbot) -> None:
             "cross-correlation": dock.crosscorr_plot,
         }
 
-        def ranges() -> dict[str, list[float]]:
-            views = {name: plot.getViewBox().viewRange() for name, plot in plots.items()}
-            return {name: [*x, *y] for name, (x, y) in views.items()}
+        def moved(plot, shown) -> list[float]:
+            """How far the plot's x and y ranges are from ``shown``, in parts of their spans."""
+            return [
+                max(abs(low - low0), abs(high - high0)) / (high0 - low0)
+                for (low, high), (low0, high0) in zip(
+                    plot.getViewBox().viewRange(), shown, strict=True
+                )
+            ]
 
-        shown = ranges()
+        shown = {name: plot.getViewBox().viewRange() for name, plot in plots.items()}
         for name, plot in plots.items():
             view = dock.graphics
             box = view.mapFromScene(plot.getViewBox().sceneBoundingRect()).boundingRect()
@@ -1538,14 +1543,14 @@ def test_reset_view_restores_every_plot_after_a_drag(qtbot) -> None:
             _drag(view, start, start + QtCore.QPointF(0.6 * box.width(), 0.6 * box.height()))
             qtbot.wait(10)
             # The drag panned this plot along both of its axes.
-            for axis in (0, 2):
-                assert ranges()[name][axis] != pytest.approx(shown[name][axis]), (name, axis)
+            assert min(moved(plot, shown[name])) > 0.4, name
 
             dock.reset_view_button.click()
             qtbot.wait(10)
-            after = ranges()
+            # Not equal to the last digit: the margin of an auto range depends on the plot's size
+            # in pixels, and the layout can still settle after the first reading (on Windows).
             for other in plots:
-                assert after[other] == pytest.approx(shown[other]), (name, other)
+                assert max(moved(plots[other], shown[other])) < 0.1, (name, other)
 
 
 @pytest.mark.gui
