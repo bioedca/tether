@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run one pytest command as several pytest processes, one after another (ADR-0176).
 
-A closed application window is never freed (#2095), so a pytest process keeps every window that
-its GUI tests built. Late in a long session the process holds millions of objects: each full pass
-of the garbage collector takes seconds on Linux and 20 to 40 s on the macOS runner (#1886), and a
-change of the theme restyles every widget that is still alive (#2089). The time of a session
-therefore grows faster than its tests, and the macOS leg of the ``test`` job reached its time
+Until #2095 a closed application window was never freed, so a pytest process kept every window that
+its GUI tests built. Late in a long session the process held millions of objects: each full pass
+of the garbage collector took seconds on Linux and 20 to 40 s on the macOS runner (#1886), and a
+change of the theme restyled every widget that was still alive (#2089). The time of a session
+therefore grew faster than its tests, and the macOS leg of the ``test`` job reached its time
 limit with no failed test (#2094).
 
 With ``$TETHER_PYTEST_PROCESSES`` set to a whole number above 1, the ``pytest`` command becomes a

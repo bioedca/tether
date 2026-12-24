@@ -355,3 +355,36 @@ callers' early checks. The route with hard links, the `--overwrite` paths and th
 design are unchanged. Enforced by `tests/test_project_guarded_publish.py`: a second process is
 killed between its reservation and its replace, and a later publish by either route replaces the
 empty file. Each entry of the list above is still refused, and its bytes and its lock are unchanged.
+
+## Amendment, 2026-12-23 — clearing an abandoned reservation that stops keeps a retry path (#1881)
+
+The amendment above cleared an abandoned reservation in three steps: it recovered the lock, removed
+the empty file under it, and released the recovered lock. That could stop between two steps and lose
+what a later publish needs. The CodeRabbit review of PR #1875 found two such cases:
+
+- The removal fails, for example because another program has the empty file open. The recovery had
+  already replaced the dead holder's record, and then released its own. An empty file with no lock
+  was left, which every later publish refuses.
+- The process is killed after it removed the empty file and before it released the lock. No
+  destination was left, and the lock named the killed process. A later publish without hard links
+  was refused. One with hard links published the project and left the lock beside it.
+
+**The rule.** This replaces the second item of the amendment above. The publish no longer recovers
+the lock. It holds the lock's lifecycle guard, and inside it:
+
+- it judges the lock with `lock_recovery`, and checks that the entry is an empty regular file or
+  absent. Every lock that is not `RECOVER`, and every other entry, stays as it is.
+- it removes the empty file first and `<destination>.lock` last.
+
+So the dead process's record is never replaced, and it stays until the file is gone. A step that
+fails or is killed leaves either the reservation as it was or an absent destination beside the dead
+lock. A later publish by either route clears both. `tether lock recover` (#1721) clears the second
+without a publish. Every other writer takes the same guard to claim the lock, so none can claim it
+in between. Only the lock of this name is removed: another hard-link name that the dead process held
+keeps its own, for the recovery that records the takeover.
+
+When the lock itself cannot be removed, the destination is already gone, and the publish goes on. It
+succeeds with hard links, and without them `publish_lock` refuses the lock that stayed. The lock's
+design and `tether lock recover` are unchanged. Enforced by `tests/test_project_guarded_publish.py`:
+a process killed between the two removals, a failure of each removal, an entry that appears before
+the guard is held, a second hard-link name, and the locks that must stay.

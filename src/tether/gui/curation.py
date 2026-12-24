@@ -38,6 +38,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -827,12 +828,14 @@ class CurationEventFilter:
         self._space_key = _as_int(key.Key_Space)
         self._activate_keys = frozenset({_as_int(key.Key_Return), _as_int(key.Key_Enter)})
 
-        # Lazily define the QObject subclass so the module stays Qt-free to import.
-        outer = self
+        # Lazily define the QObject subclass so the module stays Qt-free to import. It holds
+        # this object weakly: a class that reaches its own object is never freed (#2095).
+        outer = weakref.ref(self)
 
         class _Filter(QtCore.QObject):
             def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
-                return outer.filter_event(watched, event)
+                curation = outer()
+                return curation is not None and curation.filter_event(watched, event)
 
         self._qobject = _Filter()
 

@@ -838,7 +838,8 @@ class MoleculeListView:
         )
         self._go_to.setMinimumWidth(60)
         row.addWidget(self._go_to, stretch=1)
-        self._columns_menu = QtWidgets.QMenu()
+        # A child of the bar, so its actions and their slots go with the window (#2095).
+        self._columns_menu = QtWidgets.QMenu(bar)
         self._column_actions: dict[str, Any] = {}
         for column in COLUMNS:
             action = QtGui.QAction(column.title, self._columns_menu)

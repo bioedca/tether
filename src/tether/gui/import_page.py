@@ -12,7 +12,8 @@ user:
   A file
   that is not added is one line of the message under the page, with what to do when the
   file only stores its frames in a way the in-place reader cannot read (#1940), and the
-  reader's own words under **Details**;
+  reader's own words under **Details**. The page scrolls to that message and puts a frame
+  around it, which stays until the next message (#2151);
 * **pairs two movies** as the donor and the acceptor files of one acquisition (#909). The
   pair is refused when the frame count, the frame time, the pixel type or the frame size
   differ;
@@ -333,7 +334,7 @@ class ImportPage:
         outer.setAccessibleName("Import")
         outer_layout = QtWidgets.QVBoxLayout(outer)
         outer_layout.setContentsMargins(0, 0, 0, 0)
-        scroll = QtWidgets.QScrollArea()
+        scroll = self._scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         outer_layout.addWidget(scroll)
@@ -505,6 +506,8 @@ class ImportPage:
         # File names and reader errors are never read as markup (#1528).
         self._message.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._message.setAccessibleName("Import message")
+        self._message.setLineWidth(2)  # of the frame that marks refused movies (#2151)
+        self._message.setMargin(4)
         self._message.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._message)
         from tether.gui import about
@@ -688,18 +691,31 @@ class ImportPage:
         if refused:
             status += f" Not added: {len(refused)} file(s), listed on the Import panel."
         self._say(refusal_text(len(found), refused), status=status.strip() or None, refused=refused)
-        if not found:  # keep the list and the draft as they are (#1528)
-            return
-        current = None
-        for description, frame in found:
-            self._frames[description.path] = frame
-            # A file read again may be another movie: a frame time typed for the old one
-            # must not go with it into a project.
-            self._typed.pop(description.path, None)
-            current = self._place(description)
-        # A file read again may have changed: the view starts again at its first frame.
-        self._frame_path = None
-        self._refresh_list(current)
+        if found:  # else keep the list and the draft as they are (#1528)
+            current = None
+            for description, frame in found:
+                self._frames[description.path] = frame
+                # A file read again may be another movie: a frame time typed for the old one
+                # must not go with it into a project.
+                self._typed.pop(description.path, None)
+                current = self._place(description)
+            # A file read again may have changed: the view starts again at its first frame.
+            self._frame_path = None
+            self._refresh_list(current)
+        if refused:  # last, since a movie shown above the message moves it
+            self._scroll_to_message()
+
+    def _scroll_to_message(self) -> None:
+        """Put the first line of the message in view, at the top when there is room (#2151)."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        # The new text has not been laid out yet, so give the page its new height now.
+        self._scroll.widget().layout().activate()
+        QtWidgets.QApplication.sendEvent(
+            self._scroll, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest)
+        )
+        self._scroll.horizontalScrollBar().setValue(0)  # where each line and file name starts
+        self._scroll.verticalScrollBar().setValue(self._message.y())
 
     def _place(self, movie: mi.MovieDescription) -> int:
         """Add ``movie``, or replace the entry that already holds its file; return its row.
@@ -1516,10 +1532,13 @@ class ImportPage:
     ) -> None:
         """Show ``text`` under the page and ``status`` (default ``text``) in the status bar.
 
-        The guide link and **Details** show only with the message of the files ``refused``.
+        The guide link and **Details** show only with the message of the files ``refused``,
+        and so does the frame around the message, which marks it without colour (#2151).
         In the window's Messages panel, each refused file, and each of ``entries`` (one per
         affected movie), is an entry of its own under the status line (#1925).
         """
+        shape = type(self._message).Shape
+        self._message.setFrameShape(shape.Box if refused else shape.NoFrame)
         if isinstance(text, RefusalMessage):
             show_refusal(text, Place.INLINE, self._message)
             text = text.text
@@ -1621,8 +1640,10 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
     from pyqtgraph.Qt import QtWidgets
 
     class DropWidget(QtWidgets.QWidget):
-        def __init__(self) -> None:
+        def __init__(self, on_drop: Callable[[list[str]], object]) -> None:
             super().__init__()
+            # On the instance: a class whose closure reaches its instance is never freed (#2095).
+            self._on_drop = on_drop
             self.setAcceptDrops(True)
 
         @staticmethod
@@ -1644,6 +1665,6 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
             paths = self._paths(event)
             if paths:
                 event.acceptProposedAction()
-                on_drop(paths)
+                self._on_drop(paths)
 
-    return DropWidget()
+    return DropWidget(on_drop)
