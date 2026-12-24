@@ -22,7 +22,7 @@ tifffile = pytest.importorskip("tifffile")
 
 import numpy as np  # noqa: E402
 
-from tether.imaging.beadmap import BeadMapError, bead_map, pair_key  # noqa: E402
+from tether.imaging.beadmap import BeadMapError, bead_map, named_pairs, pair_key  # noqa: E402
 from tether.imaging.map_asset import load_map_asset  # noqa: E402
 from tether.project.approvals import read_approvals  # noqa: E402
 from tether.project.core import Project  # noqa: E402
@@ -39,15 +39,17 @@ _OFF = 9  # this bead's acceptor spot is 2 px off the map of the others
 _GATE = 0.3  # px; one such bead among sixteen is over it
 
 
-def _image(donor_side: str = "left", *, off: float = 0.0, frames: int = 0) -> np.ndarray:
+def _image(
+    donor_side: str = "left", *, off: float = 0.0, frames: int = 0, donor: np.ndarray = _DONOR
+) -> np.ndarray:
     """One bead frame, the acceptor spots +1 px in x; ``frames`` copies of it as a movie."""
-    acceptor = _DONOR + [1.0, 0.0]
+    acceptor = donor + [1.0, 0.0]
     acceptor[_OFF, 1] += off
     stacked = donor_side in ("top", "bottom")
     shape = (2 * _ROWS, _COLS) if stacked else (_ROWS, 2 * _COLS)
     step = np.array([0.0, _ROWS] if stacked else [_COLS, 0.0])
     first = donor_side in ("left", "top")
-    spots = np.vstack([_DONOR + (0 if first else step), acceptor + (step if first else 0)])
+    spots = np.vstack([donor + (0 if first else step), acceptor + (step if first else 0)])
     frame = np.full(shape, 80.0)
     yy, xx = np.mgrid[: shape[0], : shape[1]]
     for x, y in spots:
@@ -106,6 +108,34 @@ def test_a_removed_pair_is_left_out_of_the_fit_and_stays_in_the_evidence() -> No
     assert pair_key(removed) == name
     settings = after.registration_map.provenance["bead_settings"]
     assert settings["removed_pairs"] == sorted([name, "1,2"])
+
+
+def test_a_removed_pair_stays_removed_when_another_method_moves_its_spot() -> None:
+    """A spot near the edge keeps its centroid, and each detection method has its own."""
+    edge = [4.0, 55.0]
+    image = np.round(_image(donor=np.vstack([_DONOR, edge])))
+
+    def fit(mode: str, *removed: str):
+        return bead_map(image, source_id="d", detection_mode=mode, removed_pairs=removed)
+
+    def nearest(result) -> int:
+        return int(np.argmin(np.hypot(*(result.evidence.donor_pairs - edge).T)))
+
+    wavelet, zmw = fit("wavelet").evidence, fit("zmw").evidence
+    names = [
+        pair_key(e.donor_pairs[np.argmin(np.hypot(*(e.donor_pairs - edge).T))])
+        for e in (wavelet, zmw)
+    ]
+    assert names[0] != names[1]  # the case itself: one bead, two names
+    for mode, name in (("wavelet", names[1]), ("zmw", names[0])):
+        result = fit(mode, name)
+        assert np.flatnonzero(~result.evidence.used).tolist() == [nearest(result)]
+
+
+def test_a_name_takes_the_nearest_pair_and_no_pair_out_of_its_reach() -> None:
+    pairs = np.array([[10.0, 10.0], [12.0, 10.0], [30.0, 30.0]])
+    assert named_pairs(["11.2,10", "30,31.5", "30,31.51"], pairs) == {"11.2,10": 1, "30,31.5": 2}
+    assert named_pairs(["1,2"], np.empty((0, 2))) == {}
 
 
 def test_a_map_needs_two_pairs_that_are_not_removed() -> None:

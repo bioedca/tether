@@ -49,7 +49,7 @@ from __future__ import annotations
 import hashlib
 import operator
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -95,6 +95,7 @@ __all__ = [
     "bead_map_from_file",
     "bead_map_pair_from_files",
     "map_quality",
+    "named_pairs",
     "pair_key",
     "project_frames",
 ]
@@ -118,6 +119,11 @@ _DONOR_CHANNEL = 0
 _ACCEPTOR_CHANNEL = 1
 
 _HASH_CHUNK = 1 << 20  # 1 MiB streaming read for the source content hash.
+
+#: How far from its name a removed pair is still found, in px (#917). Half of 3 px, the least
+#: distance between two spots of any detection method (ADR-0022), so a name inside it cannot
+#: belong to the next bead. It identifies a bead; it is no setting of the fit.
+_NAME_REACH_PX = 1.5
 
 #: Frames reduced at a time by `project_frames` (bounds its working memory).
 _PROJECTION_BLOCK = 32
@@ -457,6 +463,29 @@ def pair_key(position: str | Sequence[float]) -> str:
     return f"{x:.12g},{y:.12g}"
 
 
+def named_pairs(names: Iterable[str], donor_pairs: np.ndarray) -> dict[str, int]:
+    """Return the row in ``donor_pairs`` of the pair that each of ``names`` means (#917).
+
+    A name ([`pair_key`][]) means the nearest donor position ``[x, y]``, no more than 1.5 px
+    away. The position itself can change a little between two fits: a spot near the edge of
+    the image keeps its centroid, and each detection method has its own. A name with no
+    position in reach is left out.
+
+    Examples
+    --------
+    >>> named_pairs(["12,7.5", "40,40"], np.array([[30.0, 9.0], [12.4, 7.5]]))
+    {'12,7.5': 1}
+    """
+    found: dict[str, int] = {}
+    if not len(donor_pairs):
+        return found
+    for name in names:
+        away = np.hypot(*(donor_pairs - [float(v) for v in pair_key(name).split(",")]).T)
+        if away.min() <= _NAME_REACH_PX:
+            found[name] = int(away.argmin())
+    return found
+
+
 def map_quality(
     reg_map: RegistrationMap,
     reference_points: np.ndarray,
@@ -617,7 +646,8 @@ def bead_map(
     removed_pairs : sequence of str, optional
         The pairs that a person left out of the fit, each named by its donor position
         ([`pair_key`][]; default none). They are found, paired and kept in the evidence
-        as the others are. A name that is no matched pair changes nothing.
+        as the others are. A name means the nearest matched pair, at most 1.5 px away
+        ([`named_pairs`][]); one with no pair there changes nothing.
     gate_px : float, optional
         The RMS gate on the fit residual, in pixels (default
         [`DEFAULT_RMS_GATE_PX`][tether.imaging.calibrate.DEFAULT_RMS_GATE_PX];
@@ -743,7 +773,8 @@ def bead_map(
             donor_det, acceptor_det, upsample_factor=prealign_upsample
         )
     paired = pair_control_points(donor_spots, acceptor_spots, tol=pair_tol, prealign=prealign_tf)
-    used = np.array([pair_key(p) not in removed for p in paired.reference], dtype=bool)
+    used = np.ones(len(paired.reference), dtype=bool)
+    used[list(named_pairs(removed, paired.reference).values())] = False
     donor_used, acceptor_used = paired.reference[used], paired.moving[used]
     if len(paired.reference) < 2:
         raise BeadMapError(

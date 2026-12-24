@@ -491,7 +491,8 @@ yellow lines near each other point the same way, the map does not fit well.
 
 - Select the pairs that do not fit, in the table or on the image, and click **Remove pairs**.
   The table lists the largest residual first. A removed pair stays in the table, and **Put
-  back** uses it again.
+  back** uses it again. It also stays removed when another detection method puts its spot up
+  to 1.5 pixels away. The page tells you when a fit does not find a removed pair.
 - Choose another **Detection method**, or give a **Detection threshold** from 0 to below 1. A
   lower threshold finds more spots. The wavelet method sets its own limit and takes no
   threshold.

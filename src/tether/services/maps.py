@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
     import numpy as np
 
@@ -62,6 +62,7 @@ __all__ = [
     "accept_map",
     "bead_image",
     "channel_rectangles",
+    "current_names",
     "map_summary",
     "pair_names",
     "report_paths",
@@ -106,8 +107,8 @@ class MapCreateRequest(Request):
     ``"top"`` or ``"bottom"`` of a stacked one. ``detection_mode`` and
     ``detection_threshold`` are those of ``tether extract``. ``removed_pairs`` names each
     bead pair that a person left out of the fit by its donor position, ``"X,Y"`` in pixels
-    of the donor channel ([`pair_key`][tether.imaging.beadmap.pair_key]); a name that is no
-    matched pair changes nothing (#917).
+    of the donor channel ([`pair_key`][tether.imaging.beadmap.pair_key]). The name means the
+    nearest matched pair, at most 1.5 px away; one with no pair there changes nothing (#917).
 
     ``project`` is the ``.tether`` project that records the map's acceptance. With
     ``accept`` the person ``by`` accepts the map there (``None`` reads the name as
@@ -353,6 +354,23 @@ def pair_names(evidence: BeadEvidence) -> list[str]:
     from tether.imaging.beadmap import pair_key  # noqa: PLC0415
 
     return [pair_key(position) for position in evidence.donor_pairs]
+
+
+def current_names(
+    evidence: BeadEvidence, names: Iterable[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return ``names`` as the pairs of ``evidence`` are named now, and those not found (#917).
+
+    A name from an earlier fit can be a little off the position of the same bead in this one
+    ([`named_pairs`][tether.imaging.beadmap.named_pairs]). A name that finds its pair becomes
+    the name of that pair; any other stays as it is, and is in the second tuple too.
+    """
+    from tether.imaging.beadmap import named_pairs  # noqa: PLC0415
+
+    names = set(names)
+    found, now = named_pairs(names, evidence.donor_pairs), pair_names(evidence)
+    lost = names - found.keys()
+    return tuple(sorted(lost | {now[index] for index in found.values()})), tuple(sorted(lost))
 
 
 def accept_map(

@@ -125,6 +125,12 @@ def failure_text(error: BaseException | None) -> str:
     )
 
 
+def _lost_text(count: int) -> str:
+    """Return what to check when ``count`` removed pairs have no spot in the new fit."""
+    pairs = "1 removed pair is" if count == 1 else f"{count} removed pairs are"
+    return f"{pairs} not found in this fit. Check the pairs again before you accept the map."
+
+
 @dataclasses.dataclass
 class _Mapfile:
     """The map file the page writes: its path, and whether a fit may replace what is there."""
@@ -596,7 +602,17 @@ class MappingPage:
         self._busy.stop()
         self._fit_button.setText("&Fit again")
         assert self._mapfile is not None  # fit() named it before it started
-        if outcome.state is TaskState.DONE:
+        done = outcome.state is TaskState.DONE
+        holder = outcome.value if done else getattr(outcome.error, "__cause__", None)
+        evidence: BeadEvidence | None = getattr(holder, "evidence", None)
+        lost: tuple[str, ...] = ()
+        if evidence is not None:
+            # The spot of a removed pair can move a little under another detection method: from
+            # here on the pair has the name that it has in this fit.
+            self._removed = set(map_service.current_names(evidence, self._removed)[0])
+            asked, lost = map_service.current_names(evidence, request.removed_pairs)
+            request = dataclasses.replace(request, removed_pairs=asked)
+        if done:
             result: MapCreateResult = outcome.value
             self._mapfile.replace = True  # the file there is this page's own now
             self._result, self._fitted, self._accepted_in = result, request, set()
@@ -610,10 +626,10 @@ class MappingPage:
                     if result.low_confidence
                     else "Check the pairs. Then accept the map, or change it and fit again."
                 )
-            evidence = result.evidence
+                if lost:
+                    self._say(f"{self.message} {_lost_text(len(lost))}")
         else:
             text = failure_text(outcome.error)
-            evidence = getattr(getattr(outcome.error, "__cause__", None), "evidence", None)
             if self._result is not None:
                 text += f" {self._result.path.name} still holds the last map."
             if evidence is None and not self._mapfile.replace:
@@ -621,6 +637,9 @@ class MappingPage:
             self._result = self._fitted = None
             self._quality.setText("")
             self._say(text)
+        if request.donor_side != self._channels.currentData():
+            self._forget_pairs()  # the layout changed while the fit ran: these are its old pairs
+            return
         first = self._image is None
         self._evidence = evidence
         if evidence is not None:

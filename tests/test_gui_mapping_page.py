@@ -46,9 +46,11 @@ _BEADS = np.array(
 _OFF = {5: 2.0, 10: -2.0}
 
 
-def _write_beads(path: Path, *, off: bool = False, stacked: bool = False) -> Path:
+def _write_beads(
+    path: Path, *, off: bool = False, stacked: bool = False, beads: np.ndarray = _BEADS
+) -> Path:
     """Write one bead image: the acceptor spots +1 px in x, and with ``off`` two 2 px off."""
-    acceptor = _BEADS + [1.0, 0.0]
+    acceptor = beads + [1.0, 0.0]
     if off:
         for index, distance in _OFF.items():
             acceptor[index, 1] += distance
@@ -56,9 +58,9 @@ def _write_beads(path: Path, *, off: bool = False, stacked: bool = False) -> Pat
     shape = (2 * rows, cols) if stacked else (rows, 2 * cols)
     frame = np.full(shape, 80.0)
     yy, xx = np.mgrid[: shape[0], : shape[1]]
-    spots = np.vstack([_BEADS, acceptor + ([0.0, rows] if stacked else [cols, 0.0])])
+    spots = np.vstack([beads, acceptor + ([0.0, rows] if stacked else [cols, 0.0])])
     for index, (x, y) in enumerate(spots):
-        height = 400.0 + 20.0 * (index % len(_BEADS))  # a high threshold finds a few of them
+        height = 400.0 + 20.0 * (index % len(beads))  # a high threshold finds a few of them
         frame += height * np.exp(-((yy - y) ** 2 + (xx - x) ** 2) / (2.0 * 1.5**2))
     tifffile.imwrite(path, np.ascontiguousarray(frame, dtype=">u2"), byteorder=">")
     return path
@@ -369,6 +371,45 @@ def test_removed_pairs_stay_in_the_list_and_can_be_put_back(bench) -> None:
     assert bench.actions.last_result.n_pairs == len(_BEADS) - 1
 
 
+def test_a_removed_pair_stays_removed_under_another_detection_method(bench) -> None:
+    """The spot of a bead near the edge is elsewhere for each method, or is not found at all."""
+    page = bench.page
+    edge = [4.0, 54.3]
+    bench.load(beads=np.vstack([_BEADS, edge]))
+    bench.fit()
+
+    def at_the_edge() -> list[int]:
+        away = np.hypot(*(page._evidence.donor_pairs - edge).T)
+        return np.flatnonzero(away < 1.5).tolist()
+
+    (index,) = at_the_edge()
+    name = page._names[index]
+    page.select_pairs([index])
+    page.remove_selected()
+
+    page.method.setCurrentText("zmw")
+    bench.fit()
+    (index,) = at_the_edge()
+    assert page._names[index] != name and not page._evidence.used[index]
+    assert bench.cells(4).count("Removed") == 1 and "not found" not in page.message
+    # The map on show is the one the page describes: it can be accepted or used.
+    assert page.use_in_extraction() is True
+
+    page.method.setCurrentText("intensity")  # this method finds no spot there
+    bench.fit()
+    assert at_the_edge() == [] and page._evidence.used.all()
+    assert "1 removed pair is not found in this fit" in page.message
+
+    page.method.setCurrentText("wavelet")  # and here it is again, still removed
+    bench.fit()
+    (index,) = at_the_edge()
+    assert not page._evidence.used[index] and "not found" not in page.message
+    page.select_pairs([index])
+    page.put_back_selected()
+    bench.fit()
+    assert page._evidence.used.all()
+
+
 def test_too_many_removed_pairs_say_to_put_some_back(bench) -> None:
     page = bench.page
     bench.load()
@@ -420,6 +461,18 @@ def test_a_setting_changed_while_the_fit_runs_makes_its_map_an_old_one(bench) ->
     assert page.use_in_extraction() is False and bench.used == []
     page.method.setCurrentText("wavelet")
     assert page.use_in_extraction() is True
+
+
+def test_a_layout_changed_while_the_fit_runs_shows_no_pairs_of_the_old_one(bench) -> None:
+    """A pair is named by its place in the donor channel, which is another part of the image."""
+    page = bench.page
+    bench.load()
+    assert page.fit() is True
+    page.channels.setCurrentIndex(page.channels.findData("right"))
+    bench.settle()
+    assert page.message == mp.STALE_TEXT
+    assert page.table.rowCount() == 0 and page.quality == "" and page.marks["pairs"] == 0
+    assert page.accept() is False and page.use_in_extraction() is False
 
 
 # --- accept ---------------------------------------------------------------------------------
