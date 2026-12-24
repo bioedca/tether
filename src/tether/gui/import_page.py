@@ -23,7 +23,8 @@ user:
   no layout of its own shows the layout last applied, marked as not applied yet. The frame
   view fits the frame when a movie is shown, sets its contrast from the frame, and has a
   black and a white level to change the contrast and a slider to show any frame (#1944),
-  which a worker of its own reads, so the window stays live meanwhile (#2041).
+  which a worker of its own reads, so the window stays live meanwhile (#2041) and the
+  label beside the slider names the frame being read (#2205).
   The **Halves** row gives the mean intensity of each half of the frame on show, as the
   layout sets them now, as plain numbers that describe the frame and are no verdict on which
   half is the donor (#1952);
@@ -1061,11 +1062,13 @@ class ImportPage:
             return
         self._wanted = None  # a read for an earlier position of the slider is not shown
         if index == self._frame_index:  # moved back to the frame on show
+            self._label_frame()
             return
         if index == 0:  # in memory since the movie was added
             self._show_frame(None, 0)
             return
         self._wanted = _WantedFrame(entry.donor.path, index)
+        self._label_frame()
         self._read_wanted()
 
     def _read_wanted(self) -> None:
@@ -1099,11 +1102,20 @@ class ImportPage:
         self._frame_slider.blockSignals(True)
         self._frame_slider.setValue(self._frame_index)
         self._frame_slider.blockSignals(False)
+        self._label_frame()
+
+    def _label_frame(self) -> None:
+        """Name the frame that the view waits for, or else the frame on show (#2205)."""
+        frames = self._frame_slider.maximum() + 1
+        if self._wanted is not None:
+            self._frame_label.setText(f"Reading frame {self._wanted.index + 1} of {frames}…")
+        else:
+            self._frame_label.setText(f"Frame {self._frame_index + 1} of {frames}")
 
     def _show_frame(self, frame: np.ndarray | None, index: int) -> None:
         """Show ``frame``, frame ``index`` of the movie; ``None`` is its first frame."""
         self._other_frame, self._frame_index = frame, index
-        self._frame_label.setText(f"Frame {index + 1} of {self._frame_slider.maximum() + 1}")
+        self._label_frame()
         self._draft_changed()
 
     def _reset_frame(self, entry: ImportEntry | None) -> None:

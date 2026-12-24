@@ -1286,6 +1286,64 @@ def test_closing_the_page_drops_a_running_frame_read(page, qtbot, tmp_path, slow
     assert QtWidgets.QApplication.overrideCursor() is None
 
 
+# --- the label beside the slider names the frame being read (#2205) -----------------------
+
+
+@needs_qt
+def test_the_label_names_the_frame_being_read_and_then_the_frame_on_show(
+    page, qtbot, tmp_path, slow
+) -> None:
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"))
+    label = page._frame_label
+    assert label.text() == f"Frame 1 of {_FRAMES}"
+    page.set_frame(3)
+    assert label.text() == f"Reading frame 4 of {_FRAMES}…"
+    page.set_frame(4)  # waits for the read of frame 4 to end: the label names the frame wanted
+    assert label.text() == f"Reading frame 5 of {_FRAMES}…"
+    slow.gate.set()
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert label.text() == f"Frame 5 of {_FRAMES}"
+
+
+@needs_qt
+def test_the_label_names_the_frame_on_show_after_a_read_that_failed(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.gui import import_page as ip
+
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"))
+    _show(page, qtbot, 2)
+
+    def refuse(_path, _index):
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(ip, "_read_frame", refuse)
+    page.set_frame(4)
+    assert page._frame_label.text() == f"Reading frame 5 of {_FRAMES}…"
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert "Frame 5 not shown" in page.message
+    assert page._frame_label.text() == f"Frame 3 of {_FRAMES}"
+
+
+@needs_qt
+def test_the_label_drops_a_read_that_is_no_longer_wanted(page, qtbot, tmp_path, slow) -> None:
+    a = _write_movie(tmp_path / "a.tif")
+    b = _write_movie(tmp_path / "b.tif", frames=_FRAMES + 2, seed=2)
+    _add(page, qtbot, a, b)
+    page.movie_list.setCurrentRow(0)
+    label = page._frame_label
+    page.set_frame(3)
+    page.set_frame(0)  # back to the frame on show, with the read still running
+    assert label.text() == f"Frame 1 of {_FRAMES}"
+    page.set_frame(3)
+    assert label.text() == f"Reading frame 4 of {_FRAMES}…"
+    page.movie_list.setCurrentRow(1)
+    assert label.text() == f"Frame 1 of {_FRAMES + 2}"
+    slow.gate.set()
+    qtbot.waitUntil(lambda: not page._frame_tasks.busy, timeout=10_000)
+    assert label.text() == f"Frame 1 of {_FRAMES + 2}"  # the end of the old read says nothing
+
+
 # --- the two halves of the frame on show (#1952) ----------------------------------------
 
 
