@@ -113,10 +113,10 @@ class _Bench:
         done(result)
         return True
 
-    def open_project(self) -> Path:
+    def open_project(self, name: str = "exp.tether") -> Path:
         from tether.project.core import Project
 
-        self.project = self.folder / "exp.tether"
+        self.project = self.folder / name
         Project.create(self.project)
         return self.project
 
@@ -410,6 +410,18 @@ def test_nothing_changes_while_a_fit_runs(bench) -> None:
     assert page.marks["pairs"] == len(_BEADS)
 
 
+def test_a_setting_changed_while_the_fit_runs_makes_its_map_an_old_one(bench) -> None:
+    page = bench.page
+    bench.load()
+    assert page.fit() is True
+    page.method.setCurrentText("intensity")
+    bench.settle()
+    assert page.message == mp.STALE_TEXT and page.marks["pairs"] == len(_BEADS)
+    assert page.use_in_extraction() is False and bench.used == []
+    page.method.setCurrentText("wavelet")
+    assert page.use_in_extraction() is True
+
+
 # --- accept ---------------------------------------------------------------------------------
 
 
@@ -432,8 +444,12 @@ def test_accept_records_who_and_when_in_the_open_project(bench) -> None:
         f"Accepted by Ana on {when} UTC, recorded in exp.tether. The extraction page uses this map."
     )
     assert bench.used == [("map-file", output)]
-    assert page.accept() is False and page.message == "This map is accepted already."
+    assert page.accept() is False and page.message == "This map is accepted already in exp.tether."
     assert len(read_approvals(project)) == 1
+    # Another project has its own record of the same map.
+    other = bench.open_project("other.tether")
+    assert page.accept() is True
+    assert len(read_approvals(project)) == len(read_approvals(other)) == 1
 
 
 def test_a_fit_after_an_acceptance_asks_for_another_file(bench) -> None:

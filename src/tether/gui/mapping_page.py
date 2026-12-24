@@ -183,7 +183,7 @@ class MappingPage:
         self._evidence: BeadEvidence | None = None
         self._names: list[str] = []  # the name of each pair of the evidence, by its row in it
         self._removed: set[str] = set()  # the names the next fit leaves out
-        self._accepted = False
+        self._accepted_in: set[Path] = set()  # the projects that accepted the map on show
         self._gate_dialog: OverGateDialog | None = None
         self._build()
 
@@ -512,7 +512,7 @@ class MappingPage:
         self._result = self._fitted = self._evidence = None
         self._names = []
         self._removed = set()
-        self._accepted = False
+        self._accepted_in = set()
         self._quality.setText("")
         self._fill_table()
         self._draw()
@@ -599,14 +599,17 @@ class MappingPage:
         if outcome.state is TaskState.DONE:
             result: MapCreateResult = outcome.value
             self._mapfile.replace = True  # the file there is this page's own now
-            self._result, self._fitted, self._accepted = result, request, False
+            self._result, self._fitted, self._accepted_in = result, request, set()
             self._quality.setText(quality_text(result, request.rms_gate))
-            self._say(
-                "The map is over its gate. Remove the pairs with the largest residuals and fit "
-                "again, or accept the map with a flag."
-                if result.low_confidence
-                else "Check the pairs. Then accept the map, or change it and fit again."
-            )
+            if self._stale():  # the settings changed while the fit ran
+                self._say(STALE_TEXT)
+            else:
+                self._say(
+                    "The map is over its gate. Remove the pairs with the largest residuals and "
+                    "fit again, or accept the map with a flag."
+                    if result.low_confidence
+                    else "Check the pairs. Then accept the map, or change it and fit again."
+                )
             evidence = result.evidence
         else:
             text = failure_text(outcome.error)
@@ -817,11 +820,12 @@ class MappingPage:
         result = self._map_on_show()
         if result is None or self._gate_dialog is not None:
             return False
-        if self._accepted:
-            self._say("This map is accepted already.")
-            return False
-        if self._project_path() is None or self._run_write is None:
+        project = self._project_path()
+        if project is None or self._run_write is None:
             self._say(NO_PROJECT_TEXT)
+            return False
+        if project in self._accepted_in:
+            self._say(f"This map is accepted already in {project.name}.")
             return False
         if not result.low_confidence:
             return self._record(result)
@@ -867,9 +871,10 @@ class MappingPage:
 
     def _recorded(self, approval: Any) -> None:
         assert self._result is not None
-        self._accepted = True
         self._mapfile = None  # the accepted file is evidence now: the next fit names another
         project = self._project_path()
+        if project is not None:
+            self._accepted_in.add(project)
         where = "the project" if project is None else project.name
         when = approval.timestamp[:16].replace("T", " ")
         text = f"Accepted by {approval.actor} on {when} UTC, recorded in {where}."
