@@ -17,6 +17,12 @@ the lock again under its guard. When the path is a project that this Tether can 
 command records the takeover in it under the new lock
 ([`Project.record_lock_takeover`][tether.project.core.Project.record_lock_takeover],
 ADR-0121), as the application does. Then it releases the lock, so ``<name>.lock`` is gone.
+The record goes with the project: a retry with ``--overwrite`` replaces both, and the output
+says so. The WARNING line of [`recover_lock`][tether.project.lock.recover_lock] in the log stays.
+
+When the command cannot read the path, or the path is a project that it cannot write, it still
+releases the lock. But it says that no record was written, and it exits 1 (#1882). It exits 0
+only when it wrote the record or knows that the path is not a project.
 
 Every other verdict is refused, and nothing is written: no lock, a holder that still runs,
 a holder on another computer or of another user, and a corrupt lock. The command never takes
@@ -33,6 +39,7 @@ HDF5 stack.
 from __future__ import annotations
 
 import argparse
+import stat
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -48,14 +55,19 @@ __all__ = [
     "run_lock",
 ]
 
-#: ``tether lock recover`` exits with this code when it took the lock but a later step failed,
-#: or when it could not read or take the lock.
+#: ``tether lock recover`` exits with this code when it took the lock but a later step failed
+#: (for example, it could not read the project to record the takeover), or when it could not
+#: read or take the lock.
 RECOVER_FAILED_EXIT = 1
 
 #: ``tether lock recover`` exits with this code when it refused the lock and wrote nothing.
 RECOVER_REFUSED_EXIT = 2
 
 _PROG = "tether lock recover"
+
+#: The first bytes of an HDF5 file. They are at offset 0, or after a user block, at 512 bytes
+#: or a doubling of that.
+_HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
 
 
 def add_lock_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -112,15 +124,59 @@ def _refusal(path: Path, verdict: LockRecovery | None) -> str | None:
     )
 
 
-def _writable_project(path: Path) -> str | None:
-    """``None`` when ``path`` is a project this Tether can write, otherwise why it is not."""
+def _has_hdf5_signature(path: Path) -> bool:
+    """Whether ``path`` holds the signature of an HDF5 file; ``OSError`` when it is unreadable."""
+    offset = 0
+    with path.open("rb") as file:
+        while True:
+            file.seek(offset)
+            found = file.read(len(_HDF5_SIGNATURE))
+            if found == _HDF5_SIGNATURE:
+                return True
+            if len(found) < len(_HDF5_SIGNATURE):
+                return False
+            offset = offset * 2 or 512
+
+
+def _has_project_marker(path: Path) -> bool:
+    """Whether the root of the HDF5 file ``path`` has the ``format`` marker of a project."""
+    import h5py
+
+    from tether.io.schema import FORMAT_TAG
+
+    with h5py.File(path, "r") as store:
+        marker = store.attrs.get("format")
+    if isinstance(marker, bytes):
+        marker = marker.decode("utf-8", "replace")
+    return isinstance(marker, str) and marker == FORMAT_TAG
+
+
+def _not_a_project(path: Path) -> str | None:
+    """Why ``path`` is known to be no project, or ``None`` for a project this Tether can write.
+
+    Raises ``OSError`` when the file cannot be read, so nobody knows what it is, and
+    ``ValueError`` when it is a project that this Tether cannot write, for example one of a
+    newer version (#1882). [`assert_is_compatible_project`][] gives one ``ValueError`` for
+    these cases and for a file that is no project, so this function reads the file again to
+    tell them apart.
+    """
     from tether.io.schema import assert_is_compatible_project
 
-    if not path.exists():
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError:
         return f"{path} does not exist"
+    if not stat.S_ISREG(mode):
+        return f"{path} is not a file"
     try:
         assert_is_compatible_project(path)
     except ValueError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, OSError):
+            if _has_hdf5_signature(path):
+                raise OSError(f"{path} is an HDF5 file that cannot be read: {cause}") from exc
+        elif _has_project_marker(path):
+            raise
         return str(exc)
     return None
 
@@ -172,16 +228,21 @@ def _recover(path: Path) -> int:
     # From here on this process holds the lock, so every path out of this block releases it.
     try:
         try:
-            not_a_project = _writable_project(path)
+            not_a_project = _not_a_project(path)
             if not_a_project is None:
                 _record(path, verdict, taken, ousted)
-        except (lock.LockError, OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            # RuntimeError: a LockError, or an HDF5 error that h5py maps to no other type.
             message = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
             print(f"{_PROG}: the takeover record was not written: {message}", file=sys.stderr)
             code = RECOVER_FAILED_EXIT
         else:
             if not_a_project is None:
                 lines.append(f"  recorded the takeover in {path}")
+                lines.append(
+                    "  a retry with --overwrite replaces the project together with this record; "
+                    "the WARNING line of the tether.project.lock log stays"
+                )
             else:
                 lines.append(f"  no takeover record: {not_a_project}")
     finally:
@@ -218,7 +279,8 @@ def recover_hint(path: str | Path, error: BaseException | None) -> str | None:
     it is a [`LockedError`][tether.project.lock.LockedError] and the lock of ``path`` has the
     verdict [`RecoveryAction.RECOVER`][tether.project.lock.RecoveryAction] now: a Tether
     process of this user on this computer held it and no longer runs. The command in the line
-    is quoted for the shell of this platform, so a person can copy it as printed.
+    is quoted for the shell of this platform, so a person can copy it as printed. A path that
+    starts with ``-`` comes after a ``--`` (#1882).
     """
     from tether.project.lock import LockedError, RecoveryAction, lock_recovery
 
@@ -240,4 +302,4 @@ def _command_line_for(path: str | Path) -> str:
     """``tether lock recover PATH``, quoted for the shell of this platform (#1310)."""
     from tether.cli import _command_line
 
-    return _command_line("tether", "lock", "recover", str(path))
+    return _command_line("tether", "lock", "recover", path=str(path))

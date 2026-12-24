@@ -12,7 +12,10 @@ refused. These tests pin the command that recovers it:
 * on a project, the command records the takeover in the project (ADR-0121) before it releases
   the lock; on a name that holds no project, it only removes ``<name>.lock``;
 * a live holder, a holder on another computer or of another user, a corrupt lock, no lock and a
-  lock that changed after it was read are refused with exit 2, and nothing is written.
+  lock that changed after it was read are refused with exit 2, and nothing is written;
+* the edge cases of #1882: a printed command runs as printed for a path that starts with a
+  hyphen, the output says that a retry with ``--overwrite`` replaces the takeover record too,
+  and exit 0 means that the record is written or that the path is known to be no project.
 
 Headless (no Qt); gated on ``h5py`` like the export tests it uses.
 """
@@ -22,21 +25,24 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("numpy")
 pytest.importorskip("h5py")
 
+import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 
 from _analysis_store import MEANS, build_store_with_model  # noqa: E402
 from tether import cli_lock  # noqa: E402
-from tether.cli import main  # noqa: E402
-from tether.io.schema import create_project  # noqa: E402
+from tether.cli import _command_line, main  # noqa: E402, PLC2701 - the printed commands
+from tether.io.schema import SCHEMA_VERSION, create_project  # noqa: E402
 from tether.project import lock, lock_takeovers  # noqa: E402
 from tether.project.core import Project  # noqa: E402
 from tether.project.lock import LockIdentity  # noqa: E402
@@ -245,6 +251,8 @@ def test_recover_on_a_project_records_the_takeover_and_releases_the_lock(
         f"{project_path}: removed the lock of {me.user}@{me.host} (pid {crashed.pid}, acquired "
         f"{prior.timestamp}), a Tether process of yours on this computer that no longer runs",
         f"  recorded the takeover in {project_path}",
+        "  a retry with --overwrite replaces the project together with this record; the WARNING "
+        "line of the tether.project.lock log stays",
         f"  released the lock: {lock.lock_path(project_path)} is gone",
     ]
     rows = lock_takeovers.read_takeovers(project_path)
@@ -298,6 +306,8 @@ def test_a_file_that_is_not_a_project_gets_no_record(tmp_path, me, capsys) -> No
 
     out = capsys.readouterr().out
     assert f"  no takeover record: {path} is not a readable .tether HDF5 project" in out
+    # No record was written, so there is none that a retry replaces.
+    assert "--overwrite" not in out
     assert _digest(path) == before
     assert not lock.lock_path(path).exists()
 
@@ -321,6 +331,125 @@ def test_a_failed_record_exits_1_and_still_releases_the_lock(
     assert "  released the lock: " in captured.out
     assert not lock.lock_path(project_path).exists()
     assert len(lock_takeovers.read_takeovers(project_path)) == 0
+
+
+def _assert_released_without_a_record(path, crashed, capsys, *, says: str) -> None:
+    """Exit 1: the holder is named, no record is written and the lock is gone (#1882)."""
+    assert _recover(path) == 1
+
+    captured = capsys.readouterr()
+    assert "tether lock recover: the takeover record was not written: " in captured.err
+    assert says in captured.err
+    assert f"removed the lock of {crashed.user}@{crashed.host} (pid {crashed.pid}, " in captured.out
+    assert "no takeover record: " not in captured.out  # the line of a path that is no project
+    assert "recorded the takeover" not in captured.out
+    assert "  released the lock: " in captured.out
+    assert not lock.lock_path(path).exists()
+
+
+def _crashed_lock(path, me) -> LockIdentity:
+    crashed = LockIdentity(me.host, me.user, _dead_pid())
+    lock.acquire(path, identity=crashed)
+    return crashed
+
+
+@pytest.mark.parametrize(
+    "error",
+    [PermissionError(13, "Permission denied"), OSError(5, "Input/output error")],
+    ids=["permission", "input-output"],
+)
+def test_a_project_that_cannot_be_read_now_is_not_called_no_project(
+    project_path, me, capsys, monkeypatch, error
+) -> None:
+    """HDF5 cannot open the project at that moment, but its bytes are an HDF5 file."""
+    crashed = _crashed_lock(project_path, me)
+
+    def refuse(*args, **kwargs):
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(h5py, "File", refuse)
+        _assert_released_without_a_record(project_path, crashed, capsys, says=error.strerror)
+    assert len(lock_takeovers.read_takeovers(project_path)) == 0
+
+
+def test_a_project_without_read_permission_is_not_called_no_project(
+    project_path, me, capsys, monkeypatch
+) -> None:
+    """The reproduction of #1882, item 3: ``chmod 000`` after a killed writer.
+
+    Windows and root still read such a file, so there both reads of it are refused instead.
+    """
+    crashed = _crashed_lock(project_path, me)
+    real_open = Path.open
+
+    def refuse(path, *args, **kwargs):
+        if Path(path) == project_path:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    project_path.chmod(0)
+    try:
+        with monkeypatch.context() as patch:
+            if os.access(project_path, os.R_OK):
+                patch.setattr(h5py, "File", refuse)
+                patch.setattr(Path, "open", refuse)
+            _assert_released_without_a_record(
+                project_path, crashed, capsys, says="Permission denied"
+            )
+    finally:
+        project_path.chmod(0o600)
+    assert len(lock_takeovers.read_takeovers(project_path)) == 0
+
+
+@pytest.mark.parametrize("userblock", [0, 1024])
+def test_a_truncated_hdf5_file_is_not_called_no_project(tmp_path, me, capsys, userblock) -> None:
+    """Nobody can say whether it was a project, so exit 0 would claim too much."""
+    path = tmp_path / "cut.tether"
+    with h5py.File(path, "w", userblock_size=userblock) as store:
+        store["values"] = np.arange(10_000)
+    os.truncate(path, userblock + 3000)
+    crashed = _crashed_lock(path, me)
+    before = _digest(path)
+
+    _assert_released_without_a_record(path, crashed, capsys, says="truncated file")
+    assert _digest(path) == before
+
+
+def test_a_project_of_a_newer_tether_exits_1(project_path, me, capsys) -> None:
+    """It is a project, and this Tether cannot write the record into it."""
+    with h5py.File(project_path, "r+") as store:
+        store.attrs["schema_version"] = SCHEMA_VERSION + 1
+    crashed = _crashed_lock(project_path, me)
+    before = _digest(project_path)
+
+    _assert_released_without_a_record(project_path, crashed, capsys, says="is newer than")
+    assert _digest(project_path) == before
+
+
+def test_an_hdf5_file_of_another_program_gets_no_record(tmp_path, me, capsys) -> None:
+    path = tmp_path / "other.h5"
+    with h5py.File(path, "w") as store:
+        store["values"] = np.arange(4)
+    _crashed_lock(path, me)
+    before = _digest(path)
+
+    assert _recover(path) == 0
+
+    assert f"  no takeover record: {path} is not a .tether project" in capsys.readouterr().out
+    assert _digest(path) == before
+    assert not lock.lock_path(path).exists()
+
+
+@pytest.mark.parametrize("content", [b"", b"x" * 5000], ids=["empty", "bytes"])
+def test_a_file_that_is_not_hdf5_keeps_exit_0(tmp_path, me, capsys, content) -> None:
+    path = tmp_path / "plain.bin"
+    path.write_bytes(content)
+    _crashed_lock(path, me)
+
+    assert _recover(path) == 0
+    assert "  no takeover record: " in capsys.readouterr().out
+    assert not lock.lock_path(path).exists()
 
 
 # --------------------------------------------------------------------------- #
@@ -425,3 +554,60 @@ def test_the_hint_is_only_for_a_locked_error_on_a_lock_to_recover(tmp_path, me) 
     assert cli_lock.recover_hint(path, OSError("not a lock")) is None
     assert cli_lock.recover_hint(path, None) is None
     assert cli_lock.recover_hint(tmp_path / "unlocked.tether", refusal) is None
+
+
+def _printed_words(line: str) -> list[str]:
+    """The words of a printed command of this test: none holds a sign that needs quotes."""
+    return shlex.split(line)
+
+
+def test_the_printed_command_recovers_a_path_that_starts_with_a_hyphen(
+    tmp_path, source, capsys, monkeypatch
+) -> None:
+    """The reproduction of #1882, item 1: argparse reads ``-result.tether`` as an option."""
+    monkeypatch.chdir(tmp_path)
+    _kill_while_publishing("-result.tether")
+
+    assert main(["export", "subset", str(source), "--output=-result.tether", "--overwrite"]) == 1
+
+    printed = capsys.readouterr().err.strip().splitlines()[1].partition("to recover the lock: ")[2]
+    assert printed == "tether lock recover -- -result.tether"
+    assert main(_printed_words(printed)[1:]) == 0
+    assert "removed the lock of " in capsys.readouterr().out
+    assert not lock.lock_path(tmp_path / "-result.tether").exists()
+
+
+@pytest.mark.parametrize(
+    ("path", "windows", "line"),
+    [
+        ("r.json", False, "tether run r.json --resume"),
+        ("my r.json", False, "tether run 'my r.json' --resume"),
+        ("my r.json", True, 'tether run "my r.json" --resume'),
+        ("./-r.json", False, "tether run ./-r.json --resume"),
+        ("-r.json", False, "tether run --resume -- -r.json"),
+        ("-r.json", True, "tether run --resume -- -r.json"),
+        ("-my r.json", False, "tether run --resume -- '-my r.json'"),
+        ("-my r.json", True, 'tether run --resume -- "-my r.json"'),
+    ],
+)
+def test_only_a_path_that_starts_with_a_hyphen_gets_the_two_hyphens(path, windows, line) -> None:
+    """Every option goes before ``--``, because argparse reads what follows as arguments."""
+    command = _command_line("tether", "run", path=path, options=("--resume",), windows=windows)
+    assert command == line
+
+
+def test_the_resume_line_of_a_recipe_that_starts_with_a_hyphen_runs_as_printed(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    step = {"command": "extract", "version": 1, "fields": {"movie": "m.tif", "output": "m.tether"}}
+    recipe = {"format": "tether-recipe", "version": 1, "steps": [step]}
+    (tmp_path / "-r.json").write_text(json.dumps(recipe), encoding="utf-8")
+
+    assert main(["run", "--", "-r.json"]) == 1  # there is no movie m.tif
+
+    printed = capsys.readouterr().err.strip().splitlines()[-1].partition("continue with ")[2]
+    assert printed == "tether run --resume -- -r.json"
+    # It gets to the step again, which fails as before: the line is not a usage error (2).
+    assert main(_printed_words(printed)[1:]) == 1
+    assert "step 1/1 extract: failed" in capsys.readouterr().out
