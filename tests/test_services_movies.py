@@ -17,7 +17,12 @@ import numpy as np
 import pytest
 
 from tether.imaging.split import process_image
-from tether.services.movies import open_project_movie, read_project_movies, subimage_to_frame
+from tether.services.movies import (
+    open_project_movie,
+    read_movie_names,
+    read_project_movies,
+    subimage_to_frame,
+)
 
 h5py = pytest.importorskip("h5py")
 
@@ -320,6 +325,32 @@ def test_a_project_without_movies_has_none(tmp_path) -> None:
     assert empty.movies == ()
     # No extraction settings either: the documented default radius.
     assert empty.aperture_radius == 3.0
+
+
+@pytest.mark.parametrize(
+    ("uri", "name"),
+    [("runs/movie_7.tif", "movie_7.tif"), (r"D:\runs\movie_7.tif", "movie_7.tif"), ("", "mov-1")],
+)
+def test_the_names_alone_are_the_names_of_the_movie_read(tmp_path, uri, name) -> None:
+    path = _store(tmp_path, uri=uri)
+    assert read_movie_names(path) == {"mov-1": name}
+    assert read_movie_names(path) == {m.movie_id: m.name for m in read_project_movies(path).movies}
+    with h5py.File(path, "r+") as handle:
+        del handle["molecules"]  # the names need no molecule
+    assert read_movie_names(path) == {"mov-1": name}
+
+
+def test_a_project_without_movies_has_no_names(tmp_path) -> None:
+    from tether.io.schema import create_project
+
+    path = tmp_path / "empty.tether"
+    create_project(path)
+    assert read_movie_names(path) == {}
+    with h5py.File(path, "r+") as handle:
+        del handle["movies"]
+    assert read_movie_names(path) == {}
+    with pytest.raises(OSError):
+        read_movie_names(tmp_path / "absent.tether")
 
 
 def test_molecules_of_another_movie_or_without_coordinates_are_left_out(tmp_path) -> None:
