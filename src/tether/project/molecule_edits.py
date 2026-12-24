@@ -832,6 +832,10 @@ def _append_tag_audit(f: object, rows: list[dict[str, object]]) -> np.ndarray:
 
     Shared with the condition tag setters of [`tether.project.conditions`][], so one log
     holds every tag edit of the project.
+
+    The caller holds ``tether.project.features.WINDOW_WRITE_GUARD`` from before it opens the
+    file until its field is written, so two appends of one process never start from the same
+    length (#1871).
     """
     import numpy as np  # noqa: PLC0415
 

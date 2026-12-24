@@ -299,7 +299,8 @@ def test_close_ends_a_runner_that_stops_answering(tmp_path, fake_runner, monkeyp
 
 @pytest.mark.parametrize("op", ["open", "read"])
 def test_a_request_without_a_reply_is_a_runner_error(tmp_path, fake_runner, monkeypatch, op):
-    monkeypatch.setattr(bioformats, "_REPLY_DEADLINE", 0.5)
+    if op == "open":
+        monkeypatch.setattr(bioformats, "_REPLY_DEADLINE", 0.5)
     monkeypatch.setattr(bioformats, "_EXIT_WAIT", 0.5)
     monkeypatch.setenv("TETHER_FAKE_RUNNER_STALL", op)
     started: list[bioformats._Runner] = []
@@ -316,6 +317,9 @@ def test_a_request_without_a_reply_is_a_runner_error(tmp_path, fake_runner, monk
         pytest.raises(BioformatsRunnerError, match=f"no reply to '{op}' within"),
         BIOFORMATS_ADAPTER.open(path) as source,
     ):
+        # Only the read is timed: the open before it waits for a new process to start (#2154).
+        monkeypatch.setattr(bioformats, "_REPLY_DEADLINE", 0.5)
+        began = time.monotonic()
         source.read_frames(0, 2)
     assert time.monotonic() - began < 10.0
     assert _ended(started[0])
