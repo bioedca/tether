@@ -375,7 +375,7 @@ def test_each_process_of_a_split_run_reports_its_peak_memory(tmp_path: Path) -> 
     expected = [f"process {index} of 3" for index in (1, 2, 3)]
     assert _peaks(folder) == expected
     for name in expected:
-        assert f"[{processes.REPORT_ENV}] {name}: peak resident memory" in output, output
+        assert f"\n[{processes.REPORT_ENV}] {name}: peak resident memory" in output, output
 
 
 def test_each_worker_reports_its_peak_memory(tmp_path: Path) -> None:

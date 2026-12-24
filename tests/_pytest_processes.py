@@ -242,7 +242,8 @@ def _report_peak_memory(config: pytest.Config) -> None:
     try:
         name, peak = _name_of_process(config), peak_memory()
         size = "not known" if peak is None else f"{peak / 2**30:.2f} GiB"
-        print(f"[{REPORT_ENV}] {name}: peak resident memory {size}", flush=True)
+        # pytest may still be on the line of its last test.
+        print(f"\n[{REPORT_ENV}] {name}: peak resident memory {size}", flush=True)
         Path(folder).mkdir(parents=True, exist_ok=True)
         text = json.dumps({"process": name, "peak_bytes": peak})
         (Path(folder) / f"peak-{os.getpid()}.json").write_text(text, encoding="utf-8")

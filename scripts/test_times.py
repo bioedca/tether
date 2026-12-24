@@ -12,9 +12,10 @@ time pytest records for the whole session.
 Where ``$TETHER_RUNNER_REPORT`` names a folder, the script also states the machine the tests ran
 on (#2096). ``--machine``, before the tests, writes the processor, the logical cores, the physical
 memory, the operating system and the runner image, and on macOS the swap and memory-pressure
-figures, which it keeps in that folder. ``--report``, after the tests, writes the same with the
-figures of both moments and the peak resident memory that each pytest process left there
-(``tests/_pytest_processes.py``). A value that cannot be read is "not known", never an error.
+figures, which it keeps in that folder; it starts a new report there, without the peaks of an
+earlier run. ``--report``, after the tests, writes the same with the figures of both moments and
+the peak resident memory that each pytest process left there (``tests/_pytest_processes.py``).
+A value that cannot be read is "not known", never an error.
 
 Exit status: ``0`` written, ``2`` the report cannot be read. The CI step does not gate on it.
 The interpreter is whichever environment the job restored, so this module imports the standard
@@ -211,6 +212,7 @@ def pressure() -> dict[str, str]:
         "Swap (`vm.swapusage`)": _known(lambda: _output("sysctl", "-n", "vm.swapusage")),
         "Free memory (`memory_pressure`)": free[1] if free else UNKNOWN,
         "Held by the compressor": pages("Pages occupied by compressor"),
+        "Read back from the compressor since the start": pages("Decompressions"),
         "Written to swap since the start": pages("Swapouts"),
         "Read from swap since the start": pages("Swapins"),
     }
@@ -255,6 +257,8 @@ def _state_the_machine(folder: Path | None, label: str, after: bool) -> None:
     _write("\n".join([*lines, ""]))
     if kept and not after:
         kept.parent.mkdir(parents=True, exist_ok=True)
+        for path in kept.parent.glob("peak-*.json"):  # an earlier run in the same folder
+            path.unlink()
         kept.write_text(json.dumps(now), encoding="utf-8")
 
 

@@ -133,6 +133,7 @@ class _MacOS:
             "vm_stat": (
                 "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
                 "Pages free:                               3950.\n"
+                "Decompressions:                         196608.\n"
                 "Pages occupied by compressor:            65536.\n"
                 "Swapins:                                     0.\n"
                 "Swapouts:                               131072."
@@ -175,6 +176,9 @@ def test_the_summary_puts_the_machine_and_the_peaks_beside_the_times(
     report: Path, runner_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     commands = _MacOS()
+    runner_folder.mkdir()
+    earlier = json.dumps({"process": "process 9 of 9", "peak_bytes": 2**30})
+    (runner_folder / "peak-9.json").write_text(earlier, encoding="utf-8")
     monkeypatch.setattr(test_times.sys, "platform", "darwin")
     monkeypatch.setattr(test_times, "_output", commands)
     assert test_times.main(["--machine", "--label", "macos-latest"]) == 0
@@ -182,6 +186,7 @@ def test_the_summary_puts_the_machine_and_the_peaks_beside_the_times(
     assert "| Processor | Apple M1 (Virtual) |" in text
     assert "| Physical memory | 7.00 GiB |" in text
     assert "| Held by the compressor | 1.00 GiB |" in text
+    assert "| Read back from the compressor since the start | 3.00 GiB |" in text
 
     commands.swap = "total = 4096.00M  used = 3000.00M  free = 1096.00M  (encrypted)"
     for number, peak in ((10, 2**30), (2, 3 * 2**30), (1, None)):
@@ -197,6 +202,7 @@ def test_the_summary_puts_the_machine_and_the_peaks_beside_the_times(
     assert "| Free memory (`memory_pressure`) | 62% | 62% |" in text
     assert "| Written to swap since the start | 2.00 GiB | 2.00 GiB |" in text
     assert "| peak-0 | not known |\n| process 1 of 10 | not known |\n" in text
+    assert "process 9 of 9" not in text, "the summary holds the peaks of an earlier run"
     assert "| process 2 of 10 | 3.00 GiB |\n| process 10 of 10 | 1.00 GiB |\n" in text
     assert text.index("## Runner (macos-latest)") < text.index("## Test times (macos-latest)")
 
