@@ -1070,6 +1070,8 @@ def test_a_movie_not_shown_says_why_and_whose_fault_it_is(
         (IndexError("index 0 out of range(0)"), None),
         (ValueError("{path}: needs /home/someone/python, which is not a file"), None),
         (ValueError(r"{path}: needs C:\Users\someone\python.exe"), None),
+        (ValueError("{path}: needs ~/python, which is not a file"), None),
+        (RuntimeError("{path}: NullPointerException: null"), None),
         (RuntimeError(), None),
     ],
 )
@@ -1086,6 +1088,34 @@ def test_the_reason_of_a_refused_movie_is_text_for_a_user(tmp_path, error, reaso
 
     expected = reason or "Tether cannot read the file, which may be damaged or incomplete"
     assert _movie_refusal(movie, None, error) == expected
+
+
+def test_a_path_in_the_text_of_an_error_is_found() -> None:
+    from tether.gui.shell import _ABSOLUTE_PATH
+
+    for text in (
+        "/home/u/x",
+        "names '/home/u/x'",
+        "path:/home/u/x",
+        "`/home/u/x`",
+        "see ~/x.txt",
+        "see ~user/x.txt",
+        r"see ~\x.txt",
+        r"names C:\Users\u",
+        "names C:/Users/u",
+        r"names \\srv\share",
+        "names //srv/share",
+        "file:///home/u/x",
+    ):
+        assert _ABSOLUTE_PATH.search(text), text
+    for text in (
+        "8-bit and/or 16-bit pixels, about ~5 GB, 1/2 of it",
+        "see https://example.org/guide",
+        r"`<folder>/bin/python`, or `<folder>\python.exe` on Windows",
+        "`micromamba create -p <folder> -f bioformats/conda-lock.yml`",
+        "Tether reads: TIFF (.tif, .tiff); CZI (.czi).",
+    ):
+        assert not _ABSOLUTE_PATH.search(text), text
 
 
 def test_a_failed_panel_build_is_reported_not_raised(section_shell, tmp_path, monkeypatch) -> None:

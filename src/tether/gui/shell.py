@@ -252,8 +252,11 @@ _SMD_FILTER = "tMAVEN SMD (*.hdf5 *.smd);;All files (*)"
 #: Suffixes ``_SMD_FILTER`` lists; a hand-off path carrying neither gets the first.
 _SMD_SUFFIXES = (".hdf5", ".smd")
 
-# The start of an absolute path in an error's text: a drive, a network share, or a slash.
-_ABSOLUTE_PATH = re.compile(r"""(?:^|[\s'"(\[=])(?:[A-Za-z]:[\\/]|\\\\|[/~][^\s/])""")
+# The start of an absolute path in an error's text: a drive, a network share, a home folder or
+# a slash. A slash inside a word, a relative path or a web address starts none.
+_ABSOLUTE_PATH = re.compile(
+    r"(?<![\w.>/\\])(?:[A-Za-z]:[\\/]|\\\\|~[\w.-]*[\\/]|/[^\s/])|(?<![\w.:/])//\w|\bfile:/"
+)
 
 #: File filter for the ``&File → Open project…`` dialog (a ``.tether`` HDF5 store).
 _TETHER_FILTER = "Tether project (*.tether);;All files (*)"
@@ -613,10 +616,11 @@ def _movie_refusal(movie: Any, reader: Any | None, error: Exception) -> str:
     """Why ``movie`` is not shown, as one line for the user (#2197).
 
     ``reader`` is the open movie that the viewer refused, or ``None`` when the file did not
-    open. A movie reader of Tether names the file and then says what is wrong with it, in
-    words for the user: those words are given, without the path. The text of any other error
-    is for a developer, and one that names another path can hold a private one, so neither
-    is given; the caller writes the error itself to the log file.
+    open. A refusal of a movie reader of Tether is a ``ValueError`` that names the file and
+    then says what is wrong with it, in words for the user: those words are given, without the
+    path. The text of any other error is for a developer, and one that names another path can
+    hold a private one, so neither is given; the caller writes the error itself to the log
+    file.
     """
     import numpy as np
 
@@ -632,7 +636,9 @@ def _movie_refusal(movie: Any, reader: Any | None, error: Exception) -> str:
             "the file is not an uncompressed TIFF that keeps its frames one after another, or "
             "it is incomplete"
         )
-    elif text.startswith((path, f"movie {movie.name} cannot be opened: ")):
+    elif isinstance(error, ValueError) and text.startswith(
+        (path, f"movie {movie.name} cannot be opened: ")
+    ):
         why = text.removeprefix(f"movie {movie.name} cannot be opened: ")
         why = why.removeprefix(f"{path}: ").replace(path, movie.name)
     else:
