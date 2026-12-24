@@ -3034,6 +3034,8 @@ class TetherShell:
         )
         self._act_assign_category = menu.addAction("Assign category (&overflow)…")
         self._act_assign_category.triggered.connect(self.show_overflow_picker)
+        # Categories…, the next entry, offers the one "Go to this step" of the two (#2143).
+        menu.removeAction(self.require(self._act_assign_category, "traces").go_action)
         self._act_edit_categories = menu.addAction("&Categories…")
         self._act_edit_categories.triggered.connect(lambda: self.show_category_editor())
         self.require(self._act_edit_categories, "traces")
@@ -3120,6 +3122,12 @@ class TetherShell:
         self._act_locate_movie_folder.triggered.connect(self._locate_movie_folder_dialog)
         self._act_download_movie = menu.addAction("&Download and open movie…")
         self._act_download_movie.triggered.connect(self._download_movie_dialog)
+        for entry in (
+            self._act_locate_movie,
+            self._act_locate_movie_folder,
+            self._act_download_movie,
+        ):
+            self.require(entry, PROJECT_OPEN)  # they act on the project's movies (#2143)
         # Finish curation (#1927, ADR-0171): the open movie's curation is finished for now,
         # with a rule for its undecided molecules; Reopen curation returns it to curation.
         menu.addSeparator()
@@ -6962,8 +6970,10 @@ class TetherShell:
             off = f"Not available: the project is read-only: {self._curation_read_only_reason}"
         self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
         self._trace_dock.tags.set_editable(enabled, "" if enabled else off)
-        self._act_import.setEnabled(enabled)
-        self._act_validate_conditions.setEnabled(enabled)
+        for entry in (self._act_import, self._act_validate_conditions):
+            entry.setEnabled(enabled)
+            entry.setToolTip("" if enabled else off)  # "" shows the entry's own text (#2143)
+            entry.setStatusTip("" if enabled else off)
         self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
         self._act_import_analysis.setEnabled(self._idealize_future is None)
@@ -10942,6 +10952,22 @@ class TetherShell:
         names = self._current_category_names(condition_id)
         return CategoryEdit(ok=False, names=names, message=message)
 
+    @staticmethod
+    def _category_refusal(verb: str, exc: Exception, project: Project, condition_id: str) -> str:
+        """What to tell the user of ``exc``, which stopped a name from joining a list.
+
+        The library takes no list for a condition that is not named yet, and its text names
+        the store; the user reads [`NOT_NAMED`][tether.gui.category_editor.NOT_NAMED] (#2143).
+        """
+        from tether.gui.category_editor import NOT_NAMED
+        from tether.services.curation import condition_key
+
+        if isinstance(exc, KeyError):
+            with suppress(Exception):  # unreadable: the library's own text stands
+                if condition_key(project.path, condition_id) is None:
+                    return NOT_NAMED.line
+        return f"{verb} failed: {exc}"
+
     def _category_done(self, names: Sequence[str], message: str) -> CategoryEdit:
         """Report ``message``, show the new names on the keys, and return the edit."""
         from tether.gui.category_editor import CategoryEdit
@@ -11035,7 +11061,9 @@ class TetherShell:
                 lambda names: f"add of category “{names[-1]}”",
             )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
-            return self._category_failed(f"{verb} failed: {exc}", condition_id)
+            return self._category_failed(
+                self._category_refusal(verb, exc, project, condition_id), condition_id
+            )
         return self._category_done(names, f"Category {len(names)} ({names[-1]}) added")
 
     def rename_category(
@@ -11212,7 +11240,9 @@ class TetherShell:
                 lambda _names: "start of the category list",
             )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
-            return self._category_failed(f"{action} failed: {exc}", condition_id)
+            return self._category_failed(
+                self._category_refusal(action, exc, project, condition_id), condition_id
+            )
         count = len(stored)
         noun = "category" if count == 1 else "categories"
         return self._category_done(stored, f"{action}: {count} {noun} added, keys 1 to {count}")

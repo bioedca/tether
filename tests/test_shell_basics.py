@@ -591,6 +591,35 @@ def test_review_factors_opens_no_dock_with_no_project(shell, tmp_path) -> None:
     assert not shell.factor_review_dock.isHidden()
 
 
+def test_a_read_only_project_says_why_conditions_and_import_are_off(shell, tmp_path) -> None:
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    (_curation, menu) = shell.section_menus("curate")
+    entries = [_action(menu, "&Conditions…"), _action(menu, "&Import return leg…")]
+    assert menu.toolTipsVisible()
+
+    project = _store(tmp_path)
+    held = lock.acquire(project.path, identity=LockIdentity(host="OTHER", user="other", pid=999))
+    try:
+        assert shell.load_project(project.path) is not None
+        assert shell.read_only_reason
+        for entry in entries:
+            assert not entry.isEnabled(), entry.text()
+            assert entry.toolTip() == entry.statusTip()
+            assert entry.toolTip() == (
+                f"Not available: the project is read-only: {shell.read_only_reason}"
+            )
+    finally:
+        assert lock.release(project.path, held)
+
+    assert shell.load_project(_store(tmp_path, name="writable.tether").path) is not None
+    assert shell.read_only_reason is None
+    for entry, name in zip(entries, ("Conditions", "Import return leg"), strict=True):
+        assert entry.isEnabled(), entry.text()
+        assert (entry.toolTip(), entry.statusTip()) == (name, "")
+
+
 def test_the_start_page_opens_a_project_and_the_tutorial(shell, opened) -> None:
     from tether.gui import about
 

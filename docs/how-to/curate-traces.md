@@ -622,6 +622,9 @@ correction pass…** and the buttons of the **Corrected review** panel. When one
 disabled, its tooltip and the status bar say what it needs. They also say where the
 corrections are and what to do next. That table is `STATE_REQUIREMENTS` in the same module.
 
+In a read-only project, **Process → Conditions…** and **Process → Import return leg…** are
+disabled. The tooltip and the status bar say why the project is read-only.
+
 The menu commands use your operating system's standard keys. Each key includes a modifier
 key or is a function key, so no menu command replaces a curation key. On macOS, use Cmd
 where this list shows Ctrl:
@@ -868,6 +871,9 @@ condition already has a category, the window says why the button is not availabl
 Two names in one list cannot be the same. A name that is already in the list is refused,
 and the window says why. The changes save to the project at once. They are not available
 when the project is read-only.
+
+A condition that is not named yet cannot have a category. The window then tells you to
+[name the condition](#name-the-conditions) first.
 
 The digits and letters type into the name field of this window. There they never curate.
 
