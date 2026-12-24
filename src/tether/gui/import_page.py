@@ -454,25 +454,32 @@ class ImportPage:
             field.setRange(-1e12, 1e12)
             field.setDecimals(1)
             field.setKeyboardTracking(False)  # apply a typed value once it is complete
+            # The field asks for the width of its range, a trillion with its decimals. A level
+            # is much shorter, so a narrow dock can make the field smaller (#2228).
+            field.setMinimumWidth(field.minimumSizeHint().width() // 2)
             field.valueChanged.connect(self._levels_edited)
             contrast.addWidget(QtWidgets.QLabel(name))
             contrast.addWidget(field, 1)
             self._level_fields.append(field)
         layout.addLayout(contrast)
-        controls = QtWidgets.QHBoxLayout()
+        view_buttons = QtWidgets.QHBoxLayout()
         self._fit_button = QtWidgets.QPushButton("&Fit to view")
         self._fit_button.clicked.connect(self.fit_view)
         self._contrast_button = QtWidgets.QPushButton("Auto &contrast")
         self._contrast_button.clicked.connect(self.auto_contrast)
+        view_buttons.addWidget(self._fit_button)
+        view_buttons.addWidget(self._contrast_button)
+        layout.addLayout(view_buttons)
+        # The slider and its label have a row of their own, so both fit a narrow dock (#2228).
+        frame_row = QtWidgets.QHBoxLayout()
         self._frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
         self._frame_slider.setAccessibleName("Frame")
         self._frame_slider.setTracking(False)  # read a frame when the drag ends
         self._frame_slider.valueChanged.connect(self._frame_changed)
         self._frame_label = QtWidgets.QLabel()
-        for widget in (self._fit_button, self._contrast_button, self._frame_slider):
-            controls.addWidget(widget)
-        controls.addWidget(self._frame_label)
-        layout.addLayout(controls)
+        frame_row.addWidget(self._frame_slider, 1)
+        frame_row.addWidget(self._frame_label)
+        layout.addLayout(frame_row)
 
         project_box = QtWidgets.QGroupBox("Open project")
         project_layout = QtWidgets.QVBoxLayout(project_box)
@@ -497,9 +504,10 @@ class ImportPage:
         self._give_button.clicked.connect(self._give_clicked)
         self._confirm_button = QtWidgets.QPushButton("&Confirm frame time")
         self._confirm_button.clicked.connect(self._confirm_clicked)
-        for widget in (self._time_field, self._give_button, self._confirm_button):
-            time_row.addWidget(widget)
+        time_row.addWidget(self._time_field)
+        time_row.addWidget(self._give_button)
         project_layout.addLayout(time_row)
+        project_layout.addWidget(self._confirm_button)  # below them: a narrow dock (#2228)
         layout.addWidget(project_box)
 
         self._message = QtWidgets.QLabel()

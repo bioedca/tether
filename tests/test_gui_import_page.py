@@ -10,8 +10,8 @@ swap with the frame view before apply, the frame steps, a recipe, the use in the
 page, the link again of a moved source and a frame time from you that stays not verified until
 confirmed, and the page as the Import dock of the shell's Prepare section. The last tests are the
 dock's usability (#1944): the outputs in view, a frame time typed before a project exists and
-carried into the extraction, the file names of the frame times, and the frame view's controls.
-The file names come with no read of a molecule (#2055).
+carried into the extraction, the file names of the frame times, and the frame view's controls,
+in a narrow dock too (#2228). The file names come with no read of a molecule (#2055).
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import sys
 import threading
 
 import pytest
@@ -1425,6 +1426,45 @@ def test_the_end_of_a_read_does_not_move_a_drag_of_the_slider(page, qtbot, tmp_p
     qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
     assert slow.started == [30, held]
     assert page._frame_label.text() == f"Frame {held + 1} of {frames}"
+
+
+# --- a narrow dock (#2228) ----------------------------------------------------------------
+
+
+@needs_qt
+def test_a_narrow_dock_shows_every_control_without_a_sideways_scroll(page, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif", frames=1200))
+    page.widget.resize(345, 700)
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    QtWidgets.QApplication.processEvents()
+    assert page.widget.width() == 345
+    label, slider = page._frame_label, page.frame_slider
+    assert label.text() == "Frame 1 of 1200"
+    assert label.width() >= label.sizeHint().width()  # the text is whole
+
+    # Each control, with the part of it past the right edge: a failure names the wide row.
+    viewport = page._scroll.viewport()
+    kinds = (QtWidgets.QAbstractButton, QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)
+    inside = page._scroll.widget()
+    controls = [label, slider, *(w for kind in kinds for w in inside.findChildren(kind))]
+    assert {page._confirm_button, *page._level_fields} <= set(controls)
+    past = {
+        w.accessibleName() or w.text(): over
+        for w in controls
+        if w.isVisible()
+        and (over := w.mapTo(viewport, QtCore.QPoint(w.width(), 0)).x() - viewport.width()) > 0
+    }
+    assert not past
+    assert page._scroll.horizontalScrollBar().maximum() == 0
+
+    # Wide enough to use: the width the style prefers, and on Linux, whose fonts gave the
+    # number, the 95 px of the slider before #2205.
+    assert slider.width() >= slider.sizeHint().width()
+    if sys.platform == "linux":
+        assert slider.width() >= 95
 
 
 # --- the two halves of the frame on show (#1952) ----------------------------------------
