@@ -104,9 +104,11 @@ Option 1.
    archived generation and in the log. This is the rule since issue
    [#1869](https://github.com/bioedca/tether/issues/1869). Before it, a new generation started
    with the pipeline's tags only.
-9. **A tag edit is history.** A strict batch overwrite (`--policy fail --overwrite`) does not
-   replace a project whose `/settings/tag_audit` has a row, as it does not replace one with a
-   row in `/settings/molecule_audit` (issue #1869).
+9. **A tag edit is history for the strict batch retry.** With `--policy fail --overwrite`, a
+   batch run extracts a movie again when its saved extraction is over the registration gate. It
+   does not replace that project when its `/settings/tag_audit` has a row, as it does not when
+   its `/settings/molecule_audit` has one (issue #1869). The check covers only this retry. A
+   project with no saved extraction, such as an analysis-only import, does not reach it.
 
 ## Consequences
 
