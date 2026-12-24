@@ -1336,6 +1336,41 @@ def test_the_summary_is_of_the_movie_the_chooser_holds(page, qtbot, tmp_path) ->
 
 @pytest.mark.gui
 @needs_qt
+def test_a_change_of_movie_drops_the_summary_reads_that_have_not_started(
+    page, qtbot, monkeypatch
+) -> None:
+    # A slow reader (#2022): each read holds the one worker until the test lets it go.
+    import threading
+    from pathlib import Path
+
+    started: list[str] = []
+    let_go = threading.Semaphore(0)
+
+    def slow_read(movie: str):
+        started.append(movie)
+        let_go.acquire(timeout=30)
+        return _description(path=Path(movie))
+
+    monkeypatch.setattr(ex, "_describe_movie", slow_read)
+    try:
+        page.set_movie("first.tif")
+        qtbot.waitUntil(lambda: started == ["first.tif"], timeout=60_000)
+        for name in ("second.tif", "third.tif", "fourth.tif"):
+            page.set_movie(name)
+        # The end of the running read lets the worker take the next one.
+        let_go.release()
+        qtbot.waitUntil(lambda: len(started) > 1, timeout=60_000)
+        assert started == ["first.tif", "fourth.tif"]
+        assert page.summary_label.text() == "Reading fourth.tif…"
+        let_go.release()
+        assert _wait_summary(qtbot, page).startswith("fourth.tif: ")
+        assert started == ["first.tif", "fourth.tif"]
+    finally:
+        let_go.release(4)  # a failed check leaves no read waiting on the worker
+
+
+@pytest.mark.gui
+@needs_qt
 def test_no_stage_says_an_earlier_stage_did_not_finish_before_a_run(page, qtbot, tmp_path) -> None:
     def details() -> set[str]:
         return {detail for _n, _o, detail in _table(page)}

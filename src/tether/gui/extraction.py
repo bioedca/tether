@@ -1530,12 +1530,15 @@ class ExtractionSection:
 
         The movie is opened once and no pixel is read. A movie that no reader opens shows
         the reader's refusal on the same line. A read for a movie the chooser no longer
-        holds is not shown.
+        holds is not shown, and one that has not started is dropped (#2022).
         """
         self._summary_timer.stop()
         movie = self._movie_field.text().strip()
-        if self._summary_tasks.busy:
-            self._summary_tasks.abandon()
+        last_read = self._summary_tasks.abandon()
+        if last_read is not None:
+            # The worker runs one read at a time. A read still in its queue is taken out, so
+            # the new one waits at most for the read that runs, which this does not stop.
+            last_read.future.cancel()
         if not movie:
             self._summary_label.setText(_NO_MOVIE)
             return

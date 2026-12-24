@@ -29,6 +29,7 @@ lazily.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -207,11 +208,13 @@ class KeymapEditor:
         layout.addWidget(buttons)
         self._buttons = buttons
 
-        outer = self
+        # Weak: a class that reaches its own object is never freed (#2095).
+        outer = weakref.ref(self)
 
         class _CaptureFilter(QtCore.QObject):
             def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
-                return outer._capture_event(event)
+                editor = outer()
+                return editor is not None and editor._capture_event(event)
 
         self._capture_filter = _CaptureFilter(self._capture)
         self._capture.installEventFilter(self._capture_filter)

@@ -3604,28 +3604,43 @@ of files with the limits of one Zenodo record, and says what to do above a limit
 not divide one data set over several records. The check writes only its report.
 
 ```text
-tether package check [-h] [--map FILE] [--report FILE] [--json] project [project ...]
+tether package check [-h] [--map FILE] [--download] [--report FILE] [--json] project [project ...]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `projects` | required | One `.tether` project or more: the `project [project ...]` of the usage line. |
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
+| `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 | `--report FILE` | none | Write the JSON report to `FILE`. |
 | `--json` | off | Print the JSON report instead of the text lines. |
 
-The text names each source that is missing, each source whose project records no checksum and
-each file with another checksum. It then gives the size, the number of files and the limits.
-Above a limit, it gives the advice. The JSON report holds the same data and the advice
-([#952](https://github.com/bioedca/tether/issues/952)).
+The text names each file that is missing or that Tether cannot read. It also names each source
+whose project records no checksum and each source with another checksum. A source that changed
+during the check is in the last group. The text then gives the size, the number of files and
+the limits. Above a limit, it gives the advice. The JSON report holds the same data and the
+advice ([#952](https://github.com/bioedca/tether/issues/952)).
+
+**Cloud placeholders.** A provider such as OneDrive can keep a file in the cloud, with only a
+placeholder on this computer. To read the file is to download it. So the check does not read a
+placeholder: it names each one with the bytes that the read downloads, and it exits `3`. To
+download and check these files, give `--download`. An earlier report that is a placeholder is
+not read either: without `--download`, the check refuses that path for `--report`
+([#1899](https://github.com/bioedca/tether/issues/1899)).
+
+**The limits are an estimate.** Tether compares the package with the limits that Zenodo
+documented on the date in the output. Zenodo can change them, and your draft can have more
+storage. The check does not read the storage of a draft.
 
 **Exit codes:**
 
 - `0`: each source is present and has the checksum that its project records. A package above a
   limit also exits `0`, and the output gives the advice.
-- `1`: the check could not run, or the report could not be written.
-- `2`: bad command-line arguments, or a project that Tether cannot read.
-- `3`: a source is missing, has no recorded checksum or has another checksum.
+- `1`: the report could not be written.
+- `2`: bad command-line arguments, or a map file that is the map of no calibration. Also a
+  report path that names an existing file other than an earlier report.
+- `3`: a file is missing, cannot be read or is a placeholder that was not read. Also a source
+  that has no recorded checksum or another checksum.
 
 ## `tether package verify`
 
