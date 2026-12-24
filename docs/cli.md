@@ -1825,6 +1825,10 @@ The approval is one row of `/settings/approvals`. The row holds the step and the
 in this project, the row also names that recipe. `tether run RECIPE --resume` then goes on past
 the step.
 
+For a subject that starts with a hyphen, write `--subject=SUBJECT`, for example `--subject=-FMN`.
+If the subject also holds a space, put quotes around the whole word, for example
+`"--subject=-FMN 1"`. The command that `tether run` prints has this form.
+
 **Exit codes:**
 
 - `0`: Tether recorded the approval.
