@@ -1519,13 +1519,12 @@ def _read_frame(path: Path, index: int) -> np.ndarray:
 
 def _movie_names(project_path: Path) -> dict[str, str]:
     """Map each movie id of the project to the file name the page shows for it."""
-    from tether.services.movies import read_project_movies
+    from tether.services.movies import read_movie_names
 
     try:
-        movies = read_project_movies(project_path).movies
+        return read_movie_names(project_path)
     except (OSError, KeyError, ValueError):
         return {}
-    return {m.movie_id: m.name for m in movies}
 
 
 def _has_layout(entry: ImportEntry) -> bool:
