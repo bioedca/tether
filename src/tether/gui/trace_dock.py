@@ -275,7 +275,6 @@ _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
 #: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
 #: spikes do not catch the eye, but still there to read.
 _MUTED_E_OPACITY = 0.3
-_GRID_ALPHA = 0.2
 
 #: The legend's entries, left to right: each curve of the intensity panel by its theme token
 #: and the name the legend shows (#1955).
@@ -1978,6 +1977,9 @@ class TraceDock:
         """Show or hide the grid of the intensity, FRET and cross-correlation plots (#364)."""
         self._grid = bool(visible)
         self._apply_grid()
+        # The pen that draws the grid draws the tick marks while it is hidden, so the
+        # theme colours it for the one now shown (#2139).
+        theme.style_graphics(self._graphics, self._theme)
 
     def toggle_grid(self) -> bool:
         """Flip the grid (the **G** key, #364) and return whether it now shows."""
@@ -2200,7 +2202,8 @@ class TraceDock:
 
     def _apply_grid(self) -> None:
         for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
-            plot.showGrid(x=self._grid, y=self._grid, alpha=_GRID_ALPHA)
+            # Full opacity, as theme.style_graphics sets it: the token is the colour seen.
+            plot.showGrid(x=self._grid, y=self._grid, alpha=1.0)
             # The axes draw the grid, and pyqtgraph puts them over the view box and its
             # curves, so a line would cut a trace into dashes (#2135).
             below = plot.getViewBox().zValue() - 1

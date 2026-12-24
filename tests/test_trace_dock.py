@@ -2021,3 +2021,69 @@ def test_every_grid_is_drawn_behind_what_its_plot_shows(qtbot) -> None:
             assert dock.crosscorr_plot.getAxis("left").grid is False
             dock.toggle_grid()
             check(theme.theme(name).color("plot-grid"))
+
+
+def _press_grid_key(qtbot, dock) -> None:
+    """Press **G** on the dock, through the curation keys the shell gives it."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import CurationController, CurationEventFilter, CurationHandlers
+
+    keys = CurationEventFilter(CurationController(CurationHandlers(grid=dock.toggle_grid)))
+    dock.widget.installEventFilter(keys.qobject)
+    try:
+        qtbot.keyClick(dock.widget, QtCore.Qt.Key.Key_G)
+    finally:
+        dock.widget.removeEventFilter(keys.qobject)
+
+
+def _grid_pens(dock) -> set[tuple[int | bool, str]]:
+    """Each (opacity, colour) the left and bottom axes draw the dock's grids with."""
+    from pyqtgraph.Qt import QtGui
+
+    return {
+        (axis.grid, QtGui.QPen(axis.tickPen()).color().name())
+        for plot in (dock.intensity_plot, dock.fret_plot, dock.crosscorr_plot)
+        for axis in (plot.getAxis("left"), plot.getAxis("bottom"))
+    }
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_grid_key_brings_the_grid_back_as_the_theme_draws_it(qtbot) -> None:
+    # #2139: the grid came back at a fifth of the theme's opacity.
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        for name in theme.THEME_NAMES:
+            active = theme.theme(name)
+            dock.apply_theme(active)
+            as_themed = {(255, active.color("plot-grid"))}
+            assert _grid_pens(dock) == as_themed
+            for _ in range(2):
+                _press_grid_key(qtbot, dock)
+                assert not dock.grid_visible
+                # With no grid the same pen draws the tick marks, in the axis colour.
+                assert _grid_pens(dock) == {(False, active.color("plot-axis"))}
+                _press_grid_key(qtbot, dock)
+                assert dock.grid_visible
+                assert _grid_pens(dock) == as_themed
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_grid_shown_again_takes_the_theme_chosen_while_it_was_hidden(qtbot) -> None:
+    # #2139: it came back faint, and in the axis colour instead of the grid's own.
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        for name in theme.THEME_NAMES:
+            active = theme.theme(name)
+            _press_grid_key(qtbot, dock)
+            dock.apply_theme(active)
+            _press_grid_key(qtbot, dock)
+            assert _grid_pens(dock) == {(255, active.color("plot-grid"))}
