@@ -13,6 +13,8 @@ runs in the base CI matrix; the live ``run_vbfret`` parity is gated separately b
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -25,7 +27,14 @@ import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 
 from _synth import step_traces as _step_trace  # noqa: E402
+from tether.analysis import (  # noqa: E402
+    population_state_number,
+    population_transition_density,
+    population_transition_sync_histogram2d,
+)
+from tether.gui.molecule_list import state_counts  # noqa: E402
 from tether.idealize import IdealizationResult, StateModel, read_smd  # noqa: E402
+from tether.idealize._sidecar_runner import STATUS_PREFIX  # noqa: E402
 from tether.idealize.driver import NO_STATE  # noqa: E402
 from tether.imaging.aperture import IntegratedTraces  # noqa: E402
 from tether.imaging.calibrate import RegistrationMap  # noqa: E402
@@ -64,6 +73,7 @@ from tether.project.idealize import (  # noqa: E402
     write_idealization_model,
 )
 from tether.project.labels import CurationLabel  # noqa: E402
+from tether.services.idealize import read_fit_facts  # noqa: E402
 
 _PARSED = parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif")
 _WINDOW = 21
@@ -1028,6 +1038,110 @@ def test_multistate_state_path_round_trips(tmp_path) -> None:
     np.testing.assert_array_equal(
         read_idealization(proj, "vbconhmm").state_paths, stored.state_paths
     )
+
+
+# --- the extra axis of an ebFRET path (#2133) ---------------------------------
+
+
+def _as_ebfret(result: IdealizationResult, width: int = 1) -> IdealizationResult:
+    """The same fit with ``idealized`` as ``(molecules, frames, width)``."""
+    result.model.idealized = np.repeat(result.model.idealized[:, :, None], width, axis=2)
+    return result
+
+
+def _store_the_old_way(path: Path, model_name: str, width: int = 1) -> None:
+    """Rewrite a stored model's paths with the extra axis that Tether stored before #2133."""
+    with h5py.File(path, "r+") as f:
+        group = f["idealization"][model_name]
+        for member in ("idealized", "state_path"):
+            wide = np.repeat(group[member][()][:, :, None], width, axis=2)
+            del group[member]
+            group.create_dataset(member, data=wide, compression="gzip")
+
+
+def test_an_ebfret_model_file_is_stored_as_molecules_by_frames(tmp_path, monkeypatch) -> None:
+    """Model file -> driver -> project: only the sidecar process itself is faked."""
+    n, t = 3, 30
+    proj, _ = _build_store(tmp_path / "e.tether", _step_trace(n, t), _step_trace(n, t))
+
+    def fake_sidecar(cmd, **_kw):
+        smd_path, model_out = cmd[2], cmd[6]
+        model = _fake_result(
+            smd_path, nstates=2, elbo=-1.0, model_type="ebhmm", multistate=True
+        ).model
+        with h5py.File(model_out, "w") as f:
+            group = f.create_group("model")
+            group["mean"] = model.means
+            group["idealized"] = model.idealized[:, :, None]
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=STATUS_PREFIX + '{"ok": true}\n', stderr=""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_sidecar)
+    idealize_molecules(proj, model_type="ebhmm", nstates=2, sidecar_python=sys.executable)
+
+    with h5py.File(proj.path, "r") as f:
+        group = f["idealization"]["ebhmm"]
+        assert group["idealized"].shape == (n, t)
+        assert group["state_path"].shape == (n, t)
+        states = group["state_path"][()]
+    np.testing.assert_array_equal(states, np.repeat([[0] * 15 + [1] * 15], n, axis=0))
+
+
+def test_a_model_stored_with_the_extra_axis_reads_with_no_refit(tmp_path) -> None:
+    n, t = 3, 30
+    proj, _ = _build_store(tmp_path / "e.tether", _step_trace(n, t), _step_trace(n, t))
+    runner = _make_runner({2: -1.0}, [], multistate=True)
+    stored = idealize_molecules(proj, model_type="ebhmm", nstates=2, _runner=runner)
+    _store_the_old_way(proj.path, "ebhmm")
+
+    back = read_idealization(proj, "ebhmm")
+
+    np.testing.assert_array_equal(back.idealized, stored.idealized)
+    np.testing.assert_array_equal(back.state_paths, stored.state_paths)
+    density = population_transition_density(proj, model_name="ebhmm")
+    assert (density.n_molecules, density.n_transitions) == (n, n)  # one step per molecule
+
+
+def test_a_path_with_a_wide_extra_axis_is_refused(tmp_path) -> None:
+    proj, _ = _build_store(tmp_path / "e.tether", _step_trace(2, 30), _step_trace(2, 30))
+    fit = _make_runner({2: -1.0}, [])
+
+    with pytest.raises(ValueError, match=r"the fitted model: 'idealized' has shape \(2, 30, 2\)"):
+        idealize_molecules(
+            proj, nstates=2, _runner=lambda *a, **k: _as_ebfret(fit(*a, **k), width=2)
+        )
+    assert list_idealizations(proj) == []
+
+
+def test_a_stored_path_with_a_wide_extra_axis_is_refused_where_it_is_used(tmp_path) -> None:
+    proj, keys = _build_store(tmp_path / "e.tether", _step_trace(2, 30), _step_trace(2, 30))
+    fit = _make_runner({2: -1.0}, [])
+    idealize_molecules(proj, nstates=2, _runner=fit)
+    _store_the_old_way(proj.path, "vbconhmm", width=2)
+
+    # What needs no path still reads, so the model can be listed and fitted again.
+    stored = read_idealization(proj, "vbconhmm")
+    assert stored.molecule_keys == keys
+    assert stale_molecule_keys(proj, "vbconhmm") == []
+    assert read_fit_facts(proj).models["vbconhmm"].n_rows == 2
+
+    # Each use of a path says why, and no analysis comes up empty.
+    with pytest.raises(ValueError, match=r"model 'vbconhmm': 'idealized' has shape \(2, 30, 2\)"):
+        stored.idealized[0]  # the row that the trace panel draws
+    shape = r"model 'vbconhmm': 'state_path' has shape \(2, 30, 2\)"
+    with pytest.raises(ValueError, match=shape):
+        state_counts(keys, stored.molecule_keys, stored.state_paths)
+    for analysis in (
+        population_transition_density,
+        population_state_number,
+        population_transition_sync_histogram2d,
+    ):
+        with pytest.raises(ValueError, match=shape):
+            analysis(proj, model_name="vbconhmm")
+
+    idealize_molecules(proj, nstates=2, overwrite=True, _runner=fit)
+    assert read_idealization(proj, "vbconhmm").state_paths.shape == (2, 30)
 
 
 # --- analysis-window unset fallback ------------------------------------------

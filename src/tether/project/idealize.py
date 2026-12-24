@@ -76,6 +76,7 @@ import numpy as np
 from tether.idealize.driver import (
     DEFAULT_SIDECAR_TIMEOUT,
     IdealizationResult,
+    path_by_frame,
     run_vbfret,
     states_from_idealized,
 )
@@ -158,7 +159,8 @@ class StoredIdealization:
 
     ``idealized`` is ``(n_molecules, n_frames)`` float FRET level (NaN outside each
     molecule's analysis window); ``state_paths`` is the matching int64 state index
-    ([`tether.idealize.NO_STATE`][] outside the window). Row ``i`` of every
+    ([`tether.idealize.NO_STATE`][] outside the window). Where the file holds a path of
+    another shape, any use of it raises `ValueError` with the reason (#2133). Row ``i`` of every
     per-molecule array corresponds to ``molecule_keys[i]`` / ``molecule_ids[i]`` /
     ``input_hashes[i]``. ``molecule_ids`` is the **unique** per-row identity (the
     ``molecule_key`` is *not* unique — §7.10 quantized-coordinate collisions), so it
@@ -722,7 +724,9 @@ def _idealized_and_paths(result: IdealizationResult) -> tuple[np.ndarray, np.nda
             "the model has no finite state mean (a per-trace model keeps its states per "
             "trace); refusing to persist state paths that would all read state 0"
         )
-    idealized = np.asarray(idealized, dtype="float64")
+    idealized = path_by_frame(
+        np.asarray(idealized, dtype="float64"), "idealized", "the fitted model"
+    )
     paths = states_from_idealized(idealized, means)
     return idealized, paths
 
@@ -1073,10 +1077,41 @@ def read_staleness_stamp(project: Project | str | PathLike[str], model_name: str
         return _read_stamp(_model_group(f, model_name, path))
 
 
+class _RefusedPath:
+    """Stands in for a stored path of an unusable shape: any use raises the reason (#2133).
+
+    The rest of the model still reads, so the application can list the model, tell whether
+    it is stale and fit it again, while an analysis or a plot says what is wrong.
+    """
+
+    def __init__(self, reason: str) -> None:
+        self._reason = reason
+
+    def __array__(self, dtype: object = None, copy: object = None) -> np.ndarray:
+        raise ValueError(self._reason)
+
+    def __getitem__(self, index: object) -> np.ndarray:
+        raise ValueError(self._reason)
+
+
+def _read_path(g: Any, name: str, dtype: str, where: str) -> Any:
+    """One stored path as ``(n_molecules, n_frames)``, or a `_RefusedPath`."""
+    try:
+        return path_by_frame(np.asarray(g[name][()], dtype=dtype), name, where)
+    except ValueError as exc:
+        return _RefusedPath(str(exc))
+
+
 def read_idealization(
     project: Project | str | PathLike[str], model_name: str
 ) -> StoredIdealization:
-    """Read ``/idealization/{model_name}`` back into a [`StoredIdealization`][]."""
+    """Read ``/idealization/{model_name}`` back into a [`StoredIdealization`][].
+
+    An ebFRET model saved before #2133 has an extra last axis of length 1 on its
+    ``idealized`` and ``state_path``. It reads as ``(n_molecules, n_frames)``, and the
+    file is not changed. A path with any other extra axis raises `ValueError` when it is
+    used, and the rest of the model still reads.
+    """
     import h5py
 
     from tether.project.core import Project as _Project
@@ -1089,6 +1124,7 @@ def read_idealization(
         def _opt(name: str) -> np.ndarray | None:
             return np.asarray(g[name][()], dtype="float64") if name in g else None
 
+        where = f"{Path(path).name}, model {model_name!r}"
         elbo_json = g.attrs.get("elbo_by_nstates")
         elbo_by_nstates = (
             # A JSON null is the -inf sentinel a non-finite score was serialized as.
@@ -1118,8 +1154,8 @@ def read_idealization(
             tmatrix=_opt("tmatrix"),
             norm_tmatrix=_opt("norm_tmatrix"),
             elbo=float(g.attrs["elbo"]) if "elbo" in g.attrs else None,
-            idealized=_opt("idealized"),
-            state_paths=np.asarray(g["state_path"][()], dtype="int64"),
+            idealized=_read_path(g, "idealized", "float64", where) if "idealized" in g else None,
+            state_paths=_read_path(g, "state_path", "int64", where),
             molecule_keys=[_to_str(k) for k in g["molecule_key"][()]],
             molecule_ids=stamp.molecule_ids,
             input_hashes=stamp.input_hashes,
