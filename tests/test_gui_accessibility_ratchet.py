@@ -81,7 +81,6 @@ _GAPS: dict[tuple[str, str, str], int] = {
     ("dialog SeedDialog", "trap", "QTableWidget"): 1,
     ("dock curate-factor-review", "name", "QTableWidget"): 2,
     ("dock curate-factor-review", "name", "factor-review-gamma-trace"): 1,
-    ("dock curate-factor-review", "trap", "QTableWidget"): 2,
     ("dock curate-overlap", "name", "GraphicsLayoutWidget"): 1,
     ("dock curate-ranker", "focus", "QTableWidget"): 1,
     ("dock curate-similar-traces", "focus", "Assign to selected…"): 1,

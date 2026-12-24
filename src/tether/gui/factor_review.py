@@ -112,6 +112,8 @@ def _table(columns: tuple[tuple[str, str], ...]) -> Any:
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
     table.verticalHeader().setVisible(False)
+    # Tab leaves the table for the next control; the arrow keys move in it (#2140).
+    table.setTabKeyNavigation(False)
     _fit_columns(table)
     return table
 
