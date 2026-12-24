@@ -1175,6 +1175,9 @@ class ExtractionSection:
         """
         from tether.gui.requirements import PROJECT_OPEN
 
+        # The gate keeps the texts it finds as those of the enabled control.
+        self._add_choice.setToolTip("")
+        self._add_choice.setAccessibleDescription("")
         self._destination_gate = require(
             self._add_choice, PROJECT_OPEN, rule=self._destination_refusal
         )

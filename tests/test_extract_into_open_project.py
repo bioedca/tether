@@ -95,6 +95,8 @@ def test_extract_adds_the_movie_to_the_open_project_and_the_window_shows_it(
     n_before = shell.molecule_list.count()
     assert shell.analysis_section.outcome.results[0][1].n_molecules == n_before
     assert page.add_choice.isChecked() and page.add_choice.isEnabled()
+    assert page.add_choice.toolTip() == ""  # no reason is left on an enabled choice
+    assert page.add_choice.accessibleDescription() == ""
 
     page._extract_button.click()  # no save dialog: it would stop the test here
     _wait(qtbot, shell)
@@ -173,6 +175,30 @@ def test_a_lock_lost_during_the_run_leaves_the_project_as_it_was(shell, qtbot, m
     assert "session lock lost" in shell.read_only_reason
     assert not page.add_choice.isEnabled()
     assert page.new_choice.isChecked()
+
+
+def test_a_window_closed_during_the_run_leaves_a_whole_project_and_no_lock(
+    shell, qtbot, monkeypatch
+) -> None:
+    from tether.gui import shell as shell_mod
+
+    path = shell.project_path
+    n_before = len(_read(path)["molecules"])
+    extracted, go = _hold_after(monkeypatch, "_run_pipeline")
+    assert shell.extraction.add_to_project() is True
+    future = shell._idealize_future
+    try:
+        qtbot.waitUntil(extracted.is_set, timeout=20_000)
+        shell.close()
+        assert lock.read_lock(path) is not None  # held until the write has ended
+    finally:
+        go.set()
+    added = future.result(timeout=20).summary.n_molecules
+    qtbot.waitUntil(lambda: not shell_mod._GUI_PROJECT_OWNERS, timeout=10_000)
+    qtbot.waitUntil(lambda: lock.read_lock(path) is None, timeout=10_000)
+    after = _read(path)
+    assert (len(after["movies"]), len(after["molecules"])) == (2, n_before + added)
+    _no_stage_left(path)
 
 
 def test_nothing_is_added_while_a_fit_runs(shell, qtbot) -> None:
