@@ -6,25 +6,30 @@ Loaded with ``-p time_probe`` from a folder on PYTHONPATH, so ``tests/`` stays a
 Each named part is timed on the main thread with a stack: a part that runs inside another one is
 taken out of it, so the parts of a test and its ``rest`` add up to its time. A waiting part also
 records the CPU time of the main thread, which tells work done in the event loop from idle time.
-A sampler thread (not a ``threading`` thread, so no test sees it) reads the main thread's stack.
+A sampler thread (not a ``threading`` thread, so no test sees it) reads the main thread's stack
+through ``faulthandler``.
 One JSON file for each process goes to ``$TETHER_TIME_PROBE_DIR``.
 """
 
 import _thread
 import collections
+import faulthandler
 import functools
 import gc
 import importlib
 import importlib._bootstrap_external
 import json
 import os
+import re
+import struct
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import pytest
 
-SAMPLE_S = 0.01
+SAMPLE_S = 0.02
 DEPTH = 14  # frames kept of a sampled stack
 MAIN = _thread.get_ident()
 clock, cpu = time.perf_counter, time.thread_time
@@ -158,39 +163,60 @@ def _collector(phase, info):
         _stack[-1][2] += used
 
 
-def _short(code):
-    name = code.co_filename.replace("\\", "/")
+_LINE = re.compile(r'  File "(.*)", line (\d+) in (.*)')
+
+
+@functools.cache
+def _short(name, function):
+    name = name.replace("\\", "/")
     for mark in ("/tests/", "/src/", "/site-packages/", "/lib/python3.12/", "/Lib/"):
         if mark in name:
             name = name.split(mark)[-1]
             break
-    return f"{name}:{code.co_name}"
+    return f"{name}:{function}"
 
 
 def _sampler():
+    """Read the main thread's stack from C, which takes no reference to a frame.
+
+    A sampler that holds a frame can be the last to let it go. Its locals, Qt objects among
+    them, are then destroyed on this thread, and that stopped a run for good (a deadlock).
+    """
     last = clock()
-    while True:
-        time.sleep(SAMPLE_S)
-        now = clock()
-        spent, last = now - last, now
-        samples = _now["samples"]
-        if samples is None:
-            continue
-        frame = sys._current_frames().get(MAIN)
-        try:
-            part = _stack[-1][0]
-        except IndexError:
-            part = "rest"
-        stack = []
-        while frame is not None:
-            name = _short(frame.f_code)
-            if "time_probe" not in name:
-                stack.append((name, frame.f_lineno))
-            if name.startswith(("_pytest/", "pluggy/")) and len(stack) > 1:
-                stack.pop()
-                break
-            frame = frame.f_back
-        samples.append((spent, part, stack))
+    head = f"0x{MAIN:0{2 * struct.calcsize('l')}x}"
+    wide = f"0x{MAIN:016x}"
+    with tempfile.TemporaryFile("w+b", buffering=0) as out:
+        while True:
+            time.sleep(SAMPLE_S)
+            now = clock()
+            spent, last = now - last, now
+            samples = _now["samples"]
+            if samples is None:
+                continue
+            try:
+                part = _stack[-1][0]
+            except IndexError:
+                part = "rest"
+            out.seek(0)
+            out.truncate()
+            faulthandler.dump_traceback(out, all_threads=True)
+            out.seek(0)
+            text = out.read().decode("utf-8", "replace")
+            stack = []
+            for block in text.split("\n\n"):
+                first, _, rest = block.partition("\n")
+                if head not in first and wide not in first:
+                    continue
+                for line in rest.splitlines():
+                    found = _LINE.match(line)
+                    if not found:
+                        continue
+                    name = _short(found[1], found[3])
+                    if name.startswith(("_pytest/", "pluggy/")) and stack:
+                        break
+                    if "time_probe" not in name:
+                        stack.append((name, int(found[2])))
+            samples.append((spent, part, stack))
 
 
 def pytest_configure(config):
