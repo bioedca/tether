@@ -13,7 +13,9 @@ pytest-qt ``QApplication``. Opening a browser or a file manager goes through
 from __future__ import annotations
 
 import importlib.util
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -494,6 +496,68 @@ def test_the_start_page_shows_until_something_is_loaded(shell) -> None:
     assert not shell.start_page_visible
     shell.set_molecules([])
     assert shell.start_page_visible
+
+
+# --- no part of the window opens as a window of its own (#2190) ------------------
+
+
+@contextmanager
+def _windows_shown(qapp):
+    """The widgets that show as a window of their own inside the block, one text for each."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    shown: list[str] = []
+
+    class Filter(QtCore.QObject):
+        def eventFilter(self, watched, event):  # noqa: N802 - Qt's name
+            if (
+                event.type() == QtCore.QEvent.Type.Show
+                and isinstance(watched, QtWidgets.QWidget)
+                and watched.isWindow()
+            ):
+                text = getattr(watched, "text", watched.windowTitle)()
+                shown.append(f"{type(watched).__name__}: {watched.accessibleName() or text}")
+            return False
+
+    watcher = Filter()
+    qapp.installEventFilter(watcher)
+    try:
+        yield shown
+    finally:
+        qapp.removeEventFilter(watcher)
+
+
+@pytest.mark.parametrize("drifted", [True, False])
+def test_no_part_of_the_seed_dialog_opens_as_its_own_window(qapp, qtbot, drifted) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.seed_dialog import SeedDialog
+    from tether.ml.drift import DriftReport, FeatureDrift
+    from tether.services.ranking_seed import SeedAdvisory
+
+    feature = FeatureDrift("snr", 0.5, 1e-6 if drifted else 0.5, 9, 9, tested=True, drifted=drifted)
+    advisory = SeedAdvisory("A", "B", DriftReport(features=(feature,), alpha=0.05))
+    model = SimpleNamespace(n_train=4, n_good=2, condition_id="A")
+    source = SimpleNamespace(path=Path("a.model"), model=model, condition_id="A")
+    with _windows_shown(qapp) as shown:
+        dialog = SeedDialog(source, advisory).dialog
+        qtbot.addWidget(dialog)
+    assert shown == []
+    dialog.show()
+    assert dialog.findChild(QtWidgets.QTableWidget).isVisible()
+    assert dialog.findChild(QtWidgets.QCheckBox).isVisible() is drifted
+
+
+@pytest.mark.parametrize("expert", [True, False])
+def test_no_part_of_the_condition_editor_opens_as_its_own_window(qapp, qtbot, expert) -> None:
+    from tether.gui.conditions import ConditionKeyEditor
+
+    with _windows_shown(qapp) as shown:
+        editor = ConditionKeyEditor(expert=expert)
+        qtbot.addWidget(editor._dialog)
+    assert shown == []
+    editor._dialog.show()
+    assert editor.expert_note.isVisible() is expert
 
 
 def _project_docks(shell) -> list:

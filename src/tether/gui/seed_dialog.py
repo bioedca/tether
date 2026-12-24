@@ -148,15 +148,16 @@ class SeedDialog:
         for r, cells in enumerate(rows):
             for c, text in enumerate(cells):
                 self._table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
-        self._table.setVisible(bool(rows))
+        # In the layout first: a widget with no parent would show as a window (#2190).
         column.addWidget(self._table, stretch=1)
+        self._table.setVisible(bool(rows))
         self._advice = label(advisory_text(advisory), "Drift advisory")
 
         self._override = QtWidgets.QCheckBox(OVERRIDE_TEXT)
         self._override.setAccessibleName("Use this seed anyway")
-        self._override.setVisible(advisory.flagged)
         self._override.setEnabled(advisory.flagged)
         column.addWidget(self._override)
+        self._override.setVisible(advisory.flagged)
 
         buttons = QtWidgets.QDialogButtonBox()
         self._seed_button = buttons.addButton(
