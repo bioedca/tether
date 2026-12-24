@@ -3264,7 +3264,8 @@ tether scan run [-h] [--set-version N] [--each-condition] [--condition NAME]
 **Notes**
 
 1. NAME is the label that the command prints, the condition ID that `tether info` lists, or the
-   name of a condition group of the set.
+   name of a condition group of the set. A group is fitted as one condition. So Tether refuses a
+   condition that is in a group, and the message gives the name of the group.
 2. `vbconhmm` is the consensus VB-HMM and `ebhmm` is ebFRET. `vbgmm` is a Gaussian mixture with no
    transitions. `vbfret` fits a VB-HMM to each trace on its own, so its molecules share no states.
    `kmeans_vbhmm` groups the levels of such fits into shared states. For these two, the state count

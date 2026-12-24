@@ -49,6 +49,7 @@ __all__ = [
     "ScanFitFacts",
     "ScanPart",
     "candidate_name",
+    "group_of_condition",
     "read_fit_input",
     "read_scan_candidates",
     "read_scan_model",
@@ -210,6 +211,24 @@ def scan_parts(version: AnalysisSetVersion, *, each_condition: bool) -> tuple[Sc
             by.setdefault(("", m.project, m.condition_id), []).append(m)
     parts = [ScanPart(g, tuple(rows), g, ref, cid) for (g, ref, cid), rows in by.items()]
     return _labelled(parts, _paths(version))
+
+
+def group_of_condition(version: AnalysisSetVersion, text: str) -> str:
+    """Return the condition group that holds the condition ``text``, or ``""`` (a read).
+
+    ``text`` is a condition id or a construct. A scan fits a group as one condition, so a
+    condition in a group has no fit of its own.
+    """
+    from tether.project.conditions import read_condition_keys  # noqa: PLC0415
+
+    grouped = {(m.project, m.condition_id): m.group for m in version.molecules if m.group}
+    paths = _paths(version)
+    known = {ref: read_condition_keys(paths[ref]) for ref in {ref for ref, _ in grouped}}
+    for (ref, condition_id), group in grouped.items():
+        key = known[ref].get(condition_id)
+        if text == condition_id or (key is not None and text == key.construct_variant):
+            return group
+    return ""
 
 
 def _labelled(parts: list[ScanPart], paths: Mapping[str, Path]) -> tuple[ScanPart, ...]:

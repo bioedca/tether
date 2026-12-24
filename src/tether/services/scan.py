@@ -285,7 +285,7 @@ def _parts(
     request: ScanRequest, version: AnalysisSetVersion
 ) -> tuple[list[ScanPart], list[tuple[str, str]]]:
     """Return what each fit takes, and each condition that is skipped with the reason."""
-    from tether.project.scan import scan_parts
+    from tether.project.scan import group_of_condition, scan_parts
 
     every = scan_parts(version, each_condition=request.scope == "condition")
     if request.scope == "version":
@@ -301,6 +301,12 @@ def _parts(
             if len(found) > 1:
                 keys = ", ".join(p.key for p in found)
                 raise RequestRefused(f"{text!r} names more than one condition; give one of: {keys}")
+            group = "" if found else group_of_condition(version, text)
+            if group:
+                raise RequestRefused(
+                    f"the condition {text!r} is in the condition group {group!r} of this version, "
+                    f"which is fitted as one condition: give {group!r}"
+                )
             if not found:
                 skipped.append((text, empty))
             elif found[0] not in chosen:

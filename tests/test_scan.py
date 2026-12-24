@@ -472,6 +472,22 @@ def test_a_condition_group_is_one_fit_and_an_empty_one_is_skipped(tmp_path, side
     assert [name for name, _ in result.skipped] == ["none"]
 
 
+def test_a_condition_that_is_in_a_group_is_refused_with_the_name_of_the_group(
+    tmp_path, sidecar
+) -> None:
+    path = _two_conditions(tmp_path)
+    ids = sorted({row["condition_id"].decode() for row in read_molecules(path)})
+    _freeze(path, groups={"my pair": tuple((OWNER, i) for i in ids)})
+    before = _bytes(path)
+    for text in (ids[0], "A-construct"):
+        for asked in ((text,), ("my pair", text)):
+            with pytest.raises(RequestRefused, match="in the condition group 'my pair'"):
+                service.run(_request(path, scope="condition", conditions=asked))
+    assert _bytes(path) == before
+    result = service.run(_request(path, scope="condition", conditions=("my pair",), nstates=(1,)))
+    assert [f.state for f in result.fits] == ["done"]
+
+
 def test_molecules_with_no_condition_are_reported(tmp_path, sidecar) -> None:
     path = _two_conditions(tmp_path, shared=False)
     a, b = sorted({row["condition_id"].decode() for row in read_molecules(path)})
@@ -673,8 +689,26 @@ def test_the_readiness_counts_the_candidates_when_there_is_no_model(frozen, side
     failed = next(j for j in readiness.jobs if j.state == "failed")
     retry = f"retry the failed scan fit job {failed.job_id[:8]}"
     assert readiness.next_step.action.startswith(retry)
+    # Nor does a later scan that does not fit two states.
     service.run(_request(path, nstates=(1,)))
+    assert rd.read_project_readiness(path).next_step.action.startswith(retry)
+    sidecar.broken = set()
+    service.run(_request(path, nstates=(2,)))
     assert not rd.read_project_readiness(path).next_step.action.startswith("retry")
+
+
+def test_the_readiness_drops_a_failed_fit_of_an_earlier_version(tmp_path, sidecar) -> None:
+    project, keys = _store(tmp_path, "one")
+    with _locked(project):
+        version = _frozen(project, _definition(keys))
+    sidecar.broken = {2}
+    service.run(_request(project.path))
+    assert len(rd._jobs_to_retry(jobs.read_jobs(project.path))) == 1
+    with _locked(project):
+        reject(project.path, keys[0])
+        sets.freeze_analysis_set(project, version.set_id, _person())
+    service.run(_request(project.path, nstates=(1,)))  # a retry of the failed fit is refused now
+    assert rd._jobs_to_retry(jobs.read_jobs(project.path)) == []
 
 
 def test_a_subset_export_leaves_the_candidates_behind(frozen, sidecar, tmp_path) -> None:

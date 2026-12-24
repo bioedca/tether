@@ -25,6 +25,7 @@ issue has not landed yet is reported as [`NOT_AVAILABLE_TEXT`][], never as ready
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from enum import StrEnum
@@ -518,22 +519,37 @@ def _job_status(job: JobRecord) -> JobStatus:
 def _jobs_to_retry(jobs: list[JobRecord]) -> list[JobRecord]:
     """Keep unsuccessful jobs whose latest attempt is still outstanding.
 
-    A later job of the same command replaces an unsuccessful one. The fits of one model scan do
-    not replace each other: their jobs are stored together, before the first fit (ADR-0181).
+    A later job of the same command replaces an unsuccessful one. A fit of a model scan is
+    replaced only by a later fit of the same set, condition, family and state count, or by a scan
+    of a later version of the set, because a fit of an earlier version cannot run again
+    (ADR-0181).
     """
     # The store writes UTC timestamps at fixed precision, so they sort in time order.
-    finished: dict[str, str] = {}
+    finished: dict[tuple[object, ...], str] = {}
+    scanned: dict[str, int] = {}
+    fits = {j.job_id: json.loads(j.request)["fields"] for j in jobs if j.command == _SCAN_FIT}
+    for fit in fits.values():
+        set_id = fit["analysis_set"]
+        scanned[set_id] = max(scanned.get(set_id, 0), fit["version"])
+
+    def work(job: JobRecord) -> tuple[object, ...]:
+        fit = fits.get(job.job_id, {})
+        fields = ("analysis_set", "condition", "family", "nstates")
+        return (job.command, *(fit.get(name) for name in fields))
+
     for job in jobs:
         if job.state == "done":
-            at = job.created_utc if job.command == _SCAN_FIT else job.ended_utc
-            finished[job.command] = max(finished.get(job.command, ""), at)
+            finished[work(job)] = max(finished.get(work(job), ""), job.ended_utc)
 
     pending: list[JobRecord] = []
     for job in jobs:
         if job.state not in ("failed", "interrupted"):
             continue
         attempt = job.ended_utc or job.started_utc
-        if attempt and finished.get(job.command, "") > attempt:
+        if attempt and finished.get(work(job), "") > attempt:
+            continue
+        fit = fits.get(job.job_id)
+        if fit is not None and fit["version"] < scanned[fit["analysis_set"]]:
             continue
         pending.append(job)
     return pending
