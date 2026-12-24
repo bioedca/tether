@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 from collections.abc import Callable, Iterator
@@ -18,16 +19,17 @@ from tether.project.lock import (
     LockError,
     PublishGuardRequiredError,
     RecoveryAction,
+    _lifecycle_guard,  # noqa: PLC2701
     file_identity,
     holding,
     lock_path,
     lock_recovery,
     publish_lock,
     read_lock,
-    recover_lock,
-    release,
     replacement_identity,
 )
+
+_LOG = logging.getLogger(__name__)
 
 # The staged siblings this context is writing into right now. A guarded writer asked to
 # update one of them writes in place: the enclosing ``guarded_project_write`` already
@@ -96,11 +98,20 @@ def publish_staged_project(
     reservation (#1762): when the destination is an empty regular file and
     [`lock_recovery`][tether.project.lock.lock_recovery] judges its lock
     [`RECOVER`][tether.project.lock.RecoveryAction.RECOVER] (a process of this user on
-    this computer that no longer runs), the lock is recovered, the file is checked and
-    removed under it, the lock is released, and the publish goes on as for an absent
-    destination. Every other entry is refused as before: a file that is not empty, and
-    an empty file with no lock, a corrupt lock, or a lock whose holder still runs, runs
-    on another computer or is another user.
+    this computer that no longer runs), the file and then its lock are removed inside the
+    lock's lifecycle guard, and the publish goes on as for an absent destination. Every
+    other entry is refused as before: a file that is not empty, and an empty file with no
+    lock, a corrupt lock, or a lock whose holder still runs, runs on another computer or
+    is another user.
+
+    That step can itself stop before its end, and a later publish still gets past what it
+    leaves (#1881), because the dead process's lock is removed last. When the empty file
+    cannot be removed, for example because it is in use, the error is raised and the file
+    and its lock are unchanged, so the reservation is still an abandoned one. When the
+    process is killed after it removed the file and before it removed the lock, no
+    destination is left beside that lock. A later publish without a ``publish_guard``
+    removes the lock first, and ``tether lock recover <destination>`` clears it without
+    a publish.
 
     Raises
     ------
@@ -204,37 +215,57 @@ def _publish_over_reserved_name(stage: str | Path, destination: str | Path) -> N
 
 
 def _clear_abandoned_reservation(destination: str | Path) -> None:
-    """Remove the empty file a killed `_publish_over_reserved_name` left (#1762).
+    """Remove what a killed `_publish_over_reserved_name` left of ``destination`` (#1762).
 
     Two facts together tell that reservation from a file another writer made: the entry
     is an empty regular file, and its own ``<destination>.lock`` names a process of this
-    user on this computer that no longer runs. The lock is then recovered, the same file
-    is checked again and removed under it, and the lock is released. Anything else is
-    left for the caller to refuse, and so is a recovery that another writer wins.
+    user on this computer that no longer runs. An absent entry beside such a lock is what
+    this step leaves when it is killed between its two removals (#1881). Anything else is
+    left for the caller to refuse.
+
+    Both facts are judged, and both files are removed, inside the lock's lifecycle guard,
+    so no cooperating writer can claim the lock or fill the name in between. The dead
+    record is never replaced with one of this process, and it goes last: whatever step
+    fails, what stays is still recognised by a later publish. Only this name's lock is
+    touched, so another hard-link name that the dead process held keeps its own.
     """
-    try:
-        seen = os.lstat(destination)
-    except OSError:
-        return
-    if not _is_empty_regular(seen) or not os.path.lexists(lock_path(destination)):
-        return
-    verdict = lock_recovery(destination)
-    if verdict is None or verdict.action is not RecoveryAction.RECOVER:
+    lp = lock_path(destination)
+    if not os.path.lexists(lp) or not _is_absent_or_empty(destination):
         return
     try:
-        recovered, _ousted = recover_lock(destination, verdict)
-    except LockError:
-        return
-    try:
-        with suppress(LockError, FileNotFoundError), holding(destination, recovered):
-            now = os.lstat(destination)
-            if _is_empty_regular(now) and os.path.samestat(seen, now):
+        with _lifecycle_guard(lp):
+            verdict = lock_recovery(destination)
+            if verdict is None or verdict.action is not RecoveryAction.RECOVER:
+                return
+            if not _is_absent_or_empty(destination):
+                return
+            with suppress(FileNotFoundError):
                 os.unlink(destination)
-    finally:
-        release(destination, recovered)
+            lp.unlink(missing_ok=True)
+    except UnicodeDecodeError:
+        return  # a lock file that is not text is a corrupt one
+    except OSError:
+        # With no destination left, the publish goes on: hard links need no lock, and
+        # without them ``publish_lock`` refuses the lock that stayed, by its holder.
+        if os.path.lexists(destination):
+            raise
+        return
+    owner = verdict.owner
+    _LOG.warning(
+        "removed the abandoned reservation of %s and its lock, left by pid %s",
+        destination,
+        "?" if owner is None else owner.pid,
+    )
 
 
-def _is_empty_regular(entry: os.stat_result) -> bool:
+def _is_absent_or_empty(destination: str | Path) -> bool:
+    """Whether ``destination`` is no entry at all, or an empty regular file."""
+    try:
+        entry = os.lstat(destination)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
     return stat.S_ISREG(entry.st_mode) and entry.st_size == 0
 
 
