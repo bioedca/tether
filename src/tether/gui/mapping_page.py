@@ -330,7 +330,8 @@ class MappingPage:
             self._outlines[channel] = (outline, name)
             self._spots[channel], self._pairs[channel] = dots, rings
         self._lines = pg.PlotCurveItem(pen=pg.mkPen(colors["residual"], width=2))
-        self._chosen = pg.ScatterPlotItem(symbol="s", size=20, brush=None, pen=pg.mkPen("w"))
+        chosen = pg.mkPen(colors["text"])
+        self._chosen = pg.ScatterPlotItem(symbol="s", size=20, brush=None, pen=chosen)
         for item in (self._lines, self._chosen):
             self._view.addItem(item, ignoreBounds=True)
         side = QtWidgets.QWidget()
@@ -342,17 +343,17 @@ class MappingPage:
             ("acceptor", "● acceptor spot"),
             ("removed", "× removed pair"),
             ("residual", f"━ residual, {map_service.RESIDUAL_SCALE:g} times as long"),
+            ("text", "A ring marks a spot of a pair."),
         )
         # The colors are chosen for the dark image, so the legend sits on a dark ground too.
         legend = QtWidgets.QLabel(
             " &nbsp; ".join(
                 f'<span style="color:{colors[key]}">{text}</span>' for key, text in words
             )
-            + ' &nbsp; <span style="color:#ffffff">A ring marks a spot of a pair.</span>'
         )
         legend.setAccessibleName("Marks on the bead image")
         legend.setWordWrap(True)
-        legend.setStyleSheet("background: #202020; padding: 4px;")
+        legend.setStyleSheet(f"background: {colors['ground']}; padding: 4px;")
         layout.addWidget(legend)
         return side
 

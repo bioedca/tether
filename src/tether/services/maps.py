@@ -75,11 +75,15 @@ MAP_ACCEPT = "map.accept"
 
 #: The colors of the bead evidence on the bead image, in the report and on the mapping page:
 #: they differ for a reader with a color vision deficiency too (the Okabe-Ito colors, #917).
+#: The bead image is dark in every theme, so they do not follow the theme. ``ground`` is the
+#: background of the legend, and ``text`` its words and the mark of a selected pair.
 EVIDENCE_COLORS: dict[str, str] = {
     "donor": "#56b4e9",
     "acceptor": "#e69f00",
     "residual": "#f0e442",
     "removed": "#d55e00",
+    "ground": "#202020",
+    "text": "#ffffff",
 }
 #: How many times its length the residual of a pair is drawn, in the report and on the page.
 RESIDUAL_SCALE = 20.0
@@ -769,9 +773,9 @@ def _draw_evidence(axes: Any, evidence: BeadEvidence) -> None:
         ncols=3,
         loc="upper center",
         bbox_to_anchor=(0.5, 0.0),
-        facecolor="black",
+        facecolor=EVIDENCE_COLORS["ground"],
         framealpha=1.0,
-        labelcolor="white",
+        labelcolor=EVIDENCE_COLORS["text"],
     )
 
 
