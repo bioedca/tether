@@ -1261,13 +1261,20 @@ class ImportPage:
         """Show the project at ``path``; ``project`` is its writable session, or ``None``.
 
         Without a writable session the lists show, and the repair and frame-time actions
-        are refused.
+        are refused. The selected source and movie stay selected while the same project is
+        shown again; another project opens with neither selected.
         """
+        shown = self._project_path
         self._project_path = None if path is None else Path(path)
+        if self._project_path != shown:
+            _select_row(self._source_table, None)
+            _select_row(self._time_table, None)
         self._project = project
         self._show_project()
 
     def _show_project(self) -> None:
+        # A row can hold another source once the project is read again (#2200).
+        source_id, movie_id = self._selected_source(), self._selected_time()
         self._sources, self._frame_times, self._movie_names = (), (), {}
         if self._project_path is not None:
             try:
@@ -1298,6 +1305,8 @@ class ImportPage:
                 for t in self._frame_times
             ],
         )
+        _select_row(self._source_table, _row_of(source_id, [s.source_id for s in self._sources]))
+        _select_row(self._time_table, _row_of(movie_id, [t.movie_id for t in self._frame_times]))
         self._show_movie_ids()
 
     def set_detail_level(self, level: str) -> None:
@@ -1381,6 +1390,10 @@ class ImportPage:
             self._frame_time_changed()
         self._say(f"Frame time of {record.movie_id}: {record.seconds:g} s, {record.state}")
         return True
+
+    def _selected_source(self) -> str | None:
+        row = self._source_table.currentRow()
+        return self._sources[row].source_id if 0 <= row < len(self._sources) else None
 
     def _selected_time(self) -> str | None:
         row = self._time_table.currentRow()
@@ -1544,6 +1557,23 @@ def _table(headers: Sequence[str], name: str) -> Any:
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
     return table
+
+
+def _row_of(chosen: str | None, ids: Sequence[str]) -> int | None:
+    """Return the row of the id ``chosen`` in ``ids``, or ``None`` when it is not there."""
+    return ids.index(chosen) if chosen in ids else None
+
+
+def _select_row(table: Any, row: int | None) -> None:
+    """Make ``row`` the selected and the current row of ``table``; ``None``: no row."""
+    from pyqtgraph.Qt import QtCore
+
+    if row is None:
+        table.selectionModel().clear()
+        return
+    # The command is explicit: the default one depends on the keys held down at the time.
+    flag = QtCore.QItemSelectionModel.SelectionFlag
+    table.setCurrentCell(row, max(table.currentColumn(), 0), flag.ClearAndSelect | flag.Rows)
 
 
 def _fill(table: Any, rows: Sequence[tuple[str, ...]]) -> None:
