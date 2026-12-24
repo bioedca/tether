@@ -500,8 +500,9 @@ def describe_checkpoint(
     The answer follows the runner's per-stage checkpoint
     ([`tether.project.batch.run_batch`][]): an absent output is ``new``; a complete one is
     skipped; a partial one resumes at its first missing stage; an output that holds no
-    extraction is replaced only with ``--overwrite``; under ``policy="fail"`` a saved
-    extraction over its gate fails again, or is extracted again with ``--overwrite``.
+    extraction is replaced only with ``--overwrite``, and fails also with it when it holds
+    labels, tags or an audit log (#2199); under ``policy="fail"`` a saved extraction over
+    its gate fails again, or is extracted again with ``--overwrite``.
 
     With ``movie``, a saved extraction counts only when it was made from that movie,
     decided by the run's own identity check (the content checksum in ``/movies/table``,
@@ -523,6 +524,10 @@ def describe_checkpoint(
     except Exception as exc:
         return f"exists, will fail: {exc}"
     if not batch._is_extracted(output):
+        # Asked without --overwrite too, so the plan never advises an --overwrite that fails.
+        curation = batch._incomplete_output_curation(output)
+        if curation is not None:
+            return f"exists, incomplete: will fail; {curation}"
         if overwrite:
             return "exists, incomplete: will be overwritten (--overwrite)"
         return "exists, incomplete: will fail; pass --overwrite to replace it"

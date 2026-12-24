@@ -95,6 +95,8 @@ frame values. These controls are below the frame view:
 - **Black** and **White** set the contrast. Values at or below **Black** show as black, and
   values at or above **White** show as white.
 - The frame slider shows a different frame of the movie. The contrast stays as you set it.
+  While Tether reads the frame, the text beside the slider names it, for example *Reading
+  frame 4…*.
 
 For a movie pair, each file is one channel, so the page hides **Layout**, **Donor** and the
 rectangles. Skip steps 1 to 3. The frame steps and **Apply** stay.
@@ -154,6 +156,7 @@ holds. Tether links the file only when the two are equal. A large movie takes so
 read, and the window stays live while Tether reads it.
 When Tether links a movie again, **Curate and correct** lists the movie from its new place at
 once. This is also true when **Curate and correct** shows beside the Import dock.
+The source stays selected, also when it moves to another row of the list.
 
 The frame-time table names each movie by its file name.
 
