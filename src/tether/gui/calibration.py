@@ -53,6 +53,7 @@ from tether.services import (
 )
 from tether.services import run as run_service
 from tether.services.extract import OverGateRefused
+from tether.services.preview import window_error
 
 if TYPE_CHECKING:
     from tether.gui.tasks import TaskOutcome
@@ -279,7 +280,7 @@ class ChannelMapActions:
             return
         if outcome.state is not TaskState.DONE:
             self._last_result = None
-            self._status(f"Extraction failed: {outcome.error}")
+            self._status(f"Extraction failed: {window_error(outcome.error)}")
             return
         result: ExtractResult = outcome.value
         self._last_result = result
