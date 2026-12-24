@@ -39,7 +39,7 @@ References
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -88,6 +88,7 @@ class StateNumberCounts:
     n_molecules: int  # molecules with >= 1 occupied state (tMAVEN's per-trace N)
     n_in_range: int  # molecules whose state number is in [low, high] (== counts.sum())
     n_out_of_range: int  # molecules whose state number falls outside the bars
+    model_type: str | None = None  # the stored type of the fit, None for the pure core
 
     @property
     def n_bars(self) -> int:
@@ -226,9 +227,10 @@ def population_state_number(
     KeyError
         No ``/idealization/{model_name}`` in the store.
     """
-    from tether.analysis._store import fresh_selection, windowed_states
+    from tether.analysis._store import fresh_selection, stored_model_type, windowed_states
 
     keys = fresh_selection(project, model_name, molecule_keys, include_stale)
 
     states = windowed_states(project, model_name, keys, include_rejected)
-    return state_number_counts(states, states_low=states_low, states_high=states_high)
+    counts = state_number_counts(states, states_low=states_low, states_high=states_high)
+    return replace(counts, model_type=stored_model_type(project, model_name))
