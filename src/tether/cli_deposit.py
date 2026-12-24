@@ -22,10 +22,10 @@ the site, and so does each error. The token is read as #954 says, and no output 
 
 Exit codes: ``0`` done, ``1`` the command ran and failed, ``2`` refused before anything was
 sent or written (bad arguments too), and ``3`` for a problem that the command found:
-``package check`` a source that is missing, has no recorded checksum or has another
-checksum; ``package verify`` a package with a problem; ``deposit upload`` and
-``deposit reconcile`` a draft that is not whole. ``deposit status`` exits ``1`` when a
-deposit could not be read or its publication could not be stored.
+``package check`` a file that is missing or not on this disk, or a source that has no
+recorded checksum or another checksum; ``package verify`` a package with a problem;
+``deposit upload`` and ``deposit reconcile`` a draft that is not whole. ``deposit status``
+exits ``1`` when a deposit could not be read or its publication could not be stored.
 
 Only `argparse` and the service modules, which import only the standard library, are
 imported at module level, so ``tether --version`` stays free of the HDF5 stack.
@@ -250,8 +250,9 @@ def add_package_check_parser(subparsers: argparse._SubParsersAction, summary: st
         "Check the package of the projects before it is written: whether each source is "
         "present and has the checksum its project records, and whether the package fits one "
         "Zenodo record, with what to do when it does not. Nothing is written but the report. "
-        f"Exit codes: 0 every source verified, 1 failed, 2 refused, {EXIT_PROBLEM} a source "
-        "is missing, has no recorded checksum or has another checksum.",
+        f"Exit codes: 0 every source verified, 1 failed, 2 refused, {EXIT_PROBLEM} a file is "
+        "missing, cannot be read or is not on this disk, or a source has no recorded checksum "
+        "or another checksum.",
     )
     check.add_argument("projects", nargs="+", metavar="project", help="a .tether project")
     check.add_argument(
@@ -260,6 +261,12 @@ def add_package_check_parser(subparsers: argparse._SubParsersAction, summary: st
         dest="map_files",
         metavar="FILE",
         help="a map file that a calibration of the projects used (repeat for each)",
+    )
+    check.add_argument(
+        "--download",
+        action="store_true",
+        help="also read each file that a cloud provider keeps as a placeholder, which "
+        "downloads it; without it, the check lists each one and does not read it",
     )
     check.add_argument("--report", metavar="FILE", help="write the JSON report to FILE")
     check.add_argument("--json", action="store_true", help="print the JSON report")
@@ -271,6 +278,7 @@ def package_check_request(args: argparse.Namespace) -> PackageCheckRequest:
         projects=tuple(args.projects),
         map_files=tuple(args.map_files or ()),
         report=args.report,
+        download=args.download,
     )
 
 
@@ -288,14 +296,21 @@ def run_package_check(args: argparse.Namespace) -> int:
             ("missing", check.missing),
             ("no recorded checksum", check.unverified),
             ("another checksum", check.wrong_checksum),
+            ("not on this disk", check.placeholders),
         )
         for name, found in lists:
             for item in found:
                 print(f"  {name}: {item}")
+        if check.placeholders:
+            print("  To download and check the files not on this disk, give --download.")
         limits = check.limits
         print(
             f"Size: {check.size} bytes in {check.files} files (one Zenodo record takes "
             f"{limits.max_bytes} bytes and {limits.max_files} files)"
+        )
+        print(
+            f"  An estimate under the limits read on {limits.read_on}; Zenodo can change them, "
+            "and a draft can have more storage"
         )
         for notice in check.notices():
             print(f"  {notice}")
