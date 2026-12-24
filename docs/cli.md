@@ -2136,12 +2136,12 @@ Each report names its project and its decision:
 
 If `-o` names an existing file, the command replaces it. But Tether refuses if the JSON file or the
 PNG image is the evidence of a stored approval. An approval stores the name and the SHA-256
-checksum of each evidence file, not its folder. If you give
-`--report` a symbolic link, the approval stores the name of the file that the link leads to.
+checksum of each evidence file, not its folder. So Tether refuses for each file that has a stored
+name and its checksum, in any folder. A hard link needs only the checksum, because it can have
+another name. A file that has the name but other content is not evidence.
 
-So Tether refuses for each file that has a stored name and its checksum, in any folder. A hard link
-needs only the checksum, because it can have another name. A file that has the name but other
-content is not evidence.
+If you give `--report` a symbolic link, the approval stores the name of the file that the link
+leads to. Tether refuses a given report with an image that is a symbolic link.
 
 **Exit codes:**
 

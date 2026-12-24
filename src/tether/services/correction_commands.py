@@ -486,18 +486,27 @@ def _evidence(
 
     The caller holds the writer lock, so the new report reads the project as the write that
     records it will find it, and a given one is compared with that project. For a symbolic link
-    the evidence is the file that it leads to. ``factor`` is the bleedthrough factor that the
-    write confirms. A report written here is added to ``written``.
+    the evidence is the file that it leads to, and a report with a linked image is refused.
+    ``factor`` is the bleedthrough factor that the write confirms. A report written here is
+    added to ``written``.
     """
+    from tether.project.approvals import report_files  # noqa: PLC0415
     from tether.services.correction_evidence import given_report_refusal  # noqa: PLC0415
 
     if given is not None:
         refusal = given_report_refusal(held.path, kind, given, factor=factor)
         if refusal is not None:
             raise RequestRefused(f"the report {given} cannot be the evidence: {refusal}")
+        # The approval records names. The name of a link would not lead back from the file.
         file = Path(given)
-        # The approval records a name. The name of a link would not lead back from the file.
-        return file.resolve() if file.is_symlink() else file
+        file = file.resolve() if file.is_symlink() else file
+        for name in report_files(file):
+            if (file.parent / name).is_symlink():
+                raise RequestRefused(
+                    f"the report {given} cannot be the evidence: its image {name} is a "
+                    "symbolic link, so put the image itself there"
+                )
+        return file
     report = _new_report(held.path, kind, factor)
     written.append(report)
     return report

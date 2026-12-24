@@ -1021,6 +1021,25 @@ def test_evidence_given_through_a_symbolic_link_is_the_file_it_leads_to(tmp_path
     assert _files(actual.parent) == kept
 
 
+def test_a_given_report_with_a_linked_image_is_refused(tmp_path, capsys) -> None:
+    """The approval would name the link, and a write to the real image would change it."""
+    path = _gamma_review(tmp_path)
+    actual = tmp_path / "actual" / "original.json"
+    report = ("correct", "report", path, "bleedthrough", "-o")
+    assert _main(*report, actual, "--condition", A, *BT) == 0
+    given = tmp_path / "external" / "approved.json"
+    given.parent.mkdir()
+    shutil.copyfile(actual, given)
+    try:
+        given.with_suffix(".png").symlink_to(actual.with_suffix(".png"))
+    except OSError:
+        pytest.skip("this account may not make a symbolic link")
+    capsys.readouterr()
+    assert _main("correct", "bleedthrough", path, A, *BT, "--report", given) == 2
+    assert "its image approved.png is a symbolic link" in capsys.readouterr().err
+    assert not read_approvals(path)
+
+
 def test_a_report_refuses_evidence_whose_json_is_gone_but_whose_image_is_there(
     tmp_path, capsys
 ) -> None:

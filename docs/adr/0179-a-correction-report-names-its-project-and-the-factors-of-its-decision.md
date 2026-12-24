@@ -97,6 +97,9 @@ hold:
 - `report` is the page of the decision.
 - `project_identity` equals the identity of this project.
 - `decision` equals the decision, number for number, with no tolerance.
+- No image beside the report is a symbolic link. An approval keeps only the names of its files, and
+  the name of a link does not lead back from the real image. If the report itself is a symbolic
+  link, the approval takes the file that the link leads to.
 
 Tether makes the comparison in the hold of the writer lock that stores the decision, so no other
 writer can change the factors in between. If a confirmation stores nothing, because the factor is
