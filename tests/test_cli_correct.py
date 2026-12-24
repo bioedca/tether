@@ -974,6 +974,30 @@ def test_a_report_never_replaces_the_evidence_of_an_approval(tmp_path, capsys) -
     assert not (tmp_path / "image.json").exists()
 
 
+def test_a_link_to_evidence_in_another_folder_is_refused(tmp_path, capsys) -> None:
+    """The approval names no folder, so evidence given with --report can be anywhere."""
+    path = _gamma_review(tmp_path)
+    given = tmp_path / "external" / "approved.json"
+    report = ("correct", "report", path, "bleedthrough", "-o")
+    assert _main(*report, given, "--condition", A, *BT) == 0
+    assert _main("correct", "bleedthrough", path, A, *BT, "--report", given) == 0
+    kept = _files(given.parent)
+    aliases = tmp_path / "aliases"
+    aliases.mkdir()
+    targets = [aliases / "hard.json"]
+    os.link(given, targets[0])
+    try:
+        (aliases / "soft.json").symlink_to(given)
+        targets.append(aliases / "soft.json")
+    except OSError:  # Windows needs a privilege for a symbolic link
+        pass
+    for target in targets:
+        capsys.readouterr()
+        assert _main(*report, target) == 2
+        assert "a report may not replace the evidence of an approval" in capsys.readouterr().err
+    assert _files(given.parent) == kept
+
+
 def test_a_report_refuses_evidence_whose_json_is_gone_but_whose_image_is_there(
     tmp_path, capsys
 ) -> None:

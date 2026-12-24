@@ -538,24 +538,25 @@ def _is_recorded_evidence(target: Path, project: Path) -> bool:
     """Return whether a write to ``target`` changes the evidence of a stored approval.
 
     An approval keeps the name and the SHA-256 of each evidence file, not its folder. So the
-    file at ``target`` is evidence when it is, by its path or by a link, a file with a recorded
-    name and that checksum, in its own folder or in the reports folder of the project. A file
-    that has the name and other content is not the evidence that the approval recorded.
+    file at ``target`` is evidence when it has a recorded checksum and, by its path or by a
+    symbolic link, the name of that record. A file with the name and other content is not the
+    evidence that the approval recorded. A write goes through a hard link to a file whose name
+    and folder are not known here, so with one the checksum alone decides.
     """
     from tether.project.approvals import _sha256, read_approvals  # noqa: PLC0415
-    from tether.services.correction_evidence import GAMMA, report_path  # noqa: PLC0415
 
     if not target.exists():
         return False
     recorded = {item for approval in read_approvals(project) for item in approval.report.items()}
-    folders = {target.parent, target.resolve().parent, report_path(project, GAMMA).parent}
-    for name, checksum in recorded:
-        for folder in folders:
-            file = folder / name
-            # samefile, not the name: a link and another case of the name are the same file.
-            if file.exists() and os.path.samefile(file, target) and _sha256(file) == checksum:
-                return True
-    return False
+    if not recorded:
+        return False
+    checksum = _sha256(target)
+    names = {name for name, stored in recorded if stored == checksum}
+    if names and target.stat().st_nlink > 1:
+        return True
+    files = [f / name for f in {target.parent, target.resolve().parent} for name in names]
+    # samefile, not the name: another case of the name can be the same file.
+    return any(file.exists() and os.path.samefile(file, target) for file in files)
 
 
 def _outcome(path: Path, result: Any, *, dry_run: bool = False) -> CorrectPassResult:
