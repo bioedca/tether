@@ -497,8 +497,9 @@ yellow lines near each other point the same way, the map does not fit well.
   lower threshold finds more spots. The wavelet method sets its own limit and takes no
   threshold.
 - Click **Fit again** to see the new quality record. The new map replaces the file of the
-  last one. A map that you accepted or gave to the extraction page is not replaced: the next
-  fit asks for another file name.
+  last one. After you accept the map or give it to the extraction page, the next fit asks for
+  another file name. It refuses the file of such a map until you close Tether. After that, only
+  the save dialog asks before it replaces the file.
 
 A map needs at least 6 spots in each channel and 2 pairs. When a fit finds fewer, the window
 shows the spots that it did find and says what to change. No file is written.
