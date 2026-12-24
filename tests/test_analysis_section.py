@@ -2206,23 +2206,6 @@ def test_the_footer_dialog_starts_from_the_text_and_can_be_cancelled(
     assert section.show_footer(True).figure.get_supxlabel() == default
 
 
-def test_the_preview_draws_the_footer_small_and_an_export_at_its_full_size(
-    section, dynamic_path, tmp_path
-) -> None:
-    section.set_project(dynamic_path)
-    (footer,) = [t for t in section.figure.texts if t.get_text() == section.outcome.footer]
-    full, drawn = footer.get_fontsize(), []
-    draw = footer.draw
-    footer.draw = lambda renderer: (drawn.append(footer.get_fontsize()), draw(renderer))
-    canvas = section.figure.canvas
-    canvas.draw()
-    pixels = drawn[-1] / 72 * section.figure.dpi / canvas.device_pixel_ratio
-    assert drawn[-1] < full and pixels == pytest.approx(12)
-    assert footer.get_fontsize() == full
-    section.figure.savefig(tmp_path / "f.svg")
-    assert drawn[-1] == full
-
-
 def test_a_composition_keeps_the_edited_footer(section, dynamic_path, tmp_path) -> None:
     import json
 

@@ -222,8 +222,6 @@ MOLECULE_LIST_LIMIT = 1000
 #: The size of the footer text of a figure, in points (#946): the smallest that journals
 #: commonly take. A cosmetic output choice, not a §11.2 tunable.
 _FOOTER_FONTSIZE = 7
-#: The ``gid`` of the footer text: its id in an SVG file, and how the preview finds it.
-_FOOTER_GID = "figure-footer"
 #: The margin on each side of the footer text, as a share of the width of the figure.
 _FOOTER_MARGIN = 0.01
 
@@ -544,7 +542,6 @@ def _draw_footer(figure: Figure, text: str) -> None:
         parse_math=False,
     )
     label.__class__ = _FooterText
-    label.set_gid(_FOOTER_GID)
 
 
 def _add_footer(figure: Figure, *, version: str, created_iso: str, kind: str) -> None:

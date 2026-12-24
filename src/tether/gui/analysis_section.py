@@ -160,7 +160,6 @@ import html
 import json
 import re
 import weakref
-from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
@@ -203,7 +202,7 @@ from tether.services.plots import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from os import PathLike
 
     from matplotlib.figure import Figure
@@ -908,32 +907,6 @@ def _shortfall(
     return tuple(named)
 
 
-#: The height of the footer's text in the preview, in pixels of the screen (#946).
-_FOOTER_PIXELS = 12
-
-
-@contextmanager
-def _screen_footer(figure: Any) -> Iterator[None]:
-    """Draw the footer of ``figure`` at the size of the page's own text, for one draw (#946).
-
-    A preview is a small figure at a high resolution, so a footer at its size in a file would
-    take most of a small window from the plot. The figure has its own size back when the block
-    ends, so an export writes the footer at its full size.
-    """
-    from tether.analysis.plot_export import _FOOTER_GID  # noqa: PLC0415
-
-    footers = [text for text in figure.texts if text.get_gid() == _FOOTER_GID]
-    sizes = [text.get_fontsize() for text in footers]
-    dots_per_pixel = figure.canvas.device_pixel_ratio
-    for text, size in zip(footers, sizes, strict=True):
-        text.set_fontsize(min(size, _FOOTER_PIXELS * dots_per_pixel * 72 / figure.dpi))
-    try:
-        yield
-    finally:
-        for text, size in zip(footers, sizes, strict=True):
-            text.set_fontsize(size)
-
-
 @cache
 def _preview_canvas() -> type:
     """Return the preview's canvas class: it draws the figure in the window theme's colours.
@@ -945,7 +918,7 @@ def _preview_canvas() -> type:
 
     class PreviewCanvas(FigureCanvasQTAgg):
         def draw(self) -> None:
-            with theme.figure_colors(self.figure), _screen_footer(self.figure):
+            with theme.figure_colors(self.figure):
                 super().draw()
 
     return PreviewCanvas
