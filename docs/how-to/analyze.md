@@ -94,7 +94,7 @@ Population:
 
 - **FRET-efficiency histogram**: How often each FRET efficiency occurs, over all frames.
 - **FRET-efficiency histogram with bootstrap band**: The histogram with a confidence band, from
-  resampling the molecules. The band shows technical variation only.
+  resampling the molecules.
 - **Per-condition FRET-efficiency histograms**: One histogram for each condition, on the same
   axes.
 - **FRET-efficiency histogram with model Gaussians**: The histogram with the curve of each
