@@ -798,6 +798,10 @@ priors through `set_curation_label`. `tether.project.merge` appends a contributo
 when two projects are merged, matched and de-duplicated. It rewrites the `condition_id` of each
 appended row to the owner project's value.
 
+A new row whose `source_file` is the owner project's own file name would count as the owner's
+decision. So the merge refuses a file that holds such a row, and it writes nothing. A row that
+the owner holds already is skipped as a duplicate.
+
 ### `/labels/reject_log` — the reason of each reject
 
 It is a resizable 1-D compound dataset, and it is **append-only**. The first human reject creates
