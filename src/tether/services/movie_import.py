@@ -557,9 +557,9 @@ def frame_view(
             check_frame_fits(height, width, *cuts, source=source)
         except ChannelRecipeError as exc:
             after = (
-                f" after the frame steps {frame_steps} (the movie's frames are "
-                f"{stored.shape[0]} x {stored.shape[1]} px before them)"
-                if steps is not None
+                f" These are the frames after the frame steps {steps}; before them they are "
+                f"{stored.shape[0]} x {stored.shape[1]} px"
+                if steps is not None and steps.steps
                 else ""
             )
             raise RequestRefused(f"{exc}{after}") from exc

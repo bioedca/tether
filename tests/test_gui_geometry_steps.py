@@ -112,6 +112,8 @@ def test_a_map_splits_the_frame_after_its_default_steps_or_the_movie_s_own(folde
     assert "after the frame steps" not in str(said.value)
     own = mi.frame_view(frame, mi.LayoutChoice(), "none", channel_map=found)
     np.testing.assert_array_equal(own.frame, frame)
+    with pytest.raises(RequestRefused, match=r"after the frame steps rotate 90; .* 80 x 128 px$"):
+        mi.frame_view(frame, mi.LayoutChoice(), channel_map=found)
 
 
 def test_the_channels_of_a_turned_map_are_outlined_where_they_are(folder) -> None:
