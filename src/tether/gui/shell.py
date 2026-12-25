@@ -98,7 +98,7 @@ from tether.gui.curation import (
     KeymapError,
     action_description,
 )
-from tether.gui.requirements import PROJECT_OPEN, RequirementGate
+from tether.gui.requirements import PROJECT_OPEN, RequirementGate, set_menu_reason
 from tether.gui.sections import (
     DockArea,
     DockSpec,
@@ -7203,6 +7203,10 @@ class TetherShell:
             entry.setEnabled(enabled)
             entry.setToolTip("" if enabled else off)  # "" shows the entry's own text (#2143)
             entry.setStatusTip("" if enabled else off)
+            # The line in the menu has the words of Run correction pass…, which is off for the
+            # same reason, so the Process menu says it once (#2288).
+            why = "" if enabled else self._correction_write_unavailable()
+            set_menu_reason(entry, f"Not available: {why}." if why else "")
         self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
         self._act_import_analysis.setEnabled(self._idealize_future is None)

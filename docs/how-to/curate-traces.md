@@ -287,7 +287,7 @@ them. The box changes only those. It changes no label, no row of the list and no
 When no molecule is undecided, the status bar reads `No undecided molecule is left`. When the box hides the undecided molecules, the status bar says how many it hides.
 
 The box and **Next undecided molecule** need extracted traces. Until the project has them,
-both are off and their tooltip names the step to do first.
+both are off. The tooltip of the box and the **Curation** menu name the step to do first.
 
 ### See the ranker's order and the feature values
 
@@ -638,12 +638,19 @@ The same table is `REQUIREMENTS` in
 
 Some controls work only at some steps of the corrections. They are **Process → Run
 correction pass…** and the buttons of the **Corrected review** panel. When one of them is
-disabled, its tooltip and the status bar say what it needs. They also say where the
-corrections are and what to do next. That table is `STATE_REQUIREMENTS` in the same module.
+disabled, its reason says what it needs. It also says where the corrections are and what to do
+next. A button has the reason in its tooltip. That table is `STATE_REQUIREMENTS` in the same
+module.
+
+To see why a menu command is disabled, open its menu. On every system, the reason is gray
+text above the first command that it is for. It shows once for all the commands of that menu
+with the same reason. You cannot choose it. **Run correction pass…** says there what it needs.
+
+On Windows and Linux, the tooltip of the command gives the reason too. The macOS menu bar
+shows no tooltip. On no system does the status bar give the reason for a disabled command.
 
 In a read-only project, **Process → Conditions…** and **Process → Import return leg…** are
-disabled. The banner **Read-only project** gives the reason on every system. On Windows and
-Linux, the tooltip of the menu command gives it too. The macOS menu bar shows no tooltip.
+disabled. The **Process** menu gives the reason, and so does the banner **Read-only project**.
 
 The menu commands use your operating system's standard keys. Each key includes a modifier
 key or is a function key, so no menu command replaces a curation key. On macOS, use Cmd
