@@ -150,13 +150,15 @@ def molecules_in_region(
     molecule_keys: Selection = None,
     include_rejected: bool = False,
     include_stale: bool = False,
+    intensity_quantity: str = "corrected",
+    include_first: bool = False,
     molecule_ids: Iterable[str] | None = None,
 ) -> RegionMolecules:
     """Return the molecules that ``result`` counts in ``region``, most first.
 
     Pass the arguments that the population function made ``result`` with. Its other
-    arguments (the bins, the ranges, the state, the frame time) are read from ``result``. E is
-    read from the background-subtracted intensities, the default of those functions.
+    arguments (the bins, the ranges, the state, the frame time) are read from
+    ``result``.
 
     Parameters
     ----------
@@ -172,6 +174,11 @@ def molecules_in_region(
         The idealization model, for a transition-density plot or dwell times.
     molecule_keys, include_rejected, include_stale
         The selection and the filters of the population function.
+    intensity_quantity
+        The trace layer that a histogram read E from: ``"corrected"`` (background-subtracted,
+        the default there too) or ``"raw"``. A plot of an idealization does not use it.
+    include_first
+        Whether the dwell times count the first dwell of each molecule. Only they use it.
     molecule_ids
         The molecules that the plot read, when they are known: any other set of molecules
         raises [`PlotChangedError`][].
@@ -193,7 +200,9 @@ def molecules_in_region(
             raise ValueError("a histogram that weights each molecule equally has no whole counts")
         efficiency = getattr(result, "efficiency", "apparent")
         with record_reads() as cohort:
-            traces = _efficiencies(project, molecule_keys, include_rejected, efficiency)
+            traces = _efficiencies(
+                project, molecule_keys, intensity_quantity, include_rejected, efficiency
+            )
         rows = [row for row, e in zip(cohort.rows, traces, strict=True) if e is not None]
         kept = [e for e in traces if e is not None]
         found = (
@@ -211,7 +220,7 @@ def molecules_in_region(
         found = (
             _transitions(result, region, states, _means(project, model_name))
             if isinstance(result, TransitionDensityPlot)
-            else _dwells(result, region, states)
+            else _dwells(result, region, states, include_first)
         )
     else:
         raise TypeError(f"a {type(result).__name__} has no regions")
@@ -240,20 +249,24 @@ def _listed(
 
 
 def _efficiencies(
-    project: ProjectRef, molecule_keys: Selection, include_rejected: bool, efficiency: str
+    project: ProjectRef,
+    molecule_keys: Selection,
+    intensity_quantity: str,
+    include_rejected: bool,
+    efficiency: str,
 ) -> list[np.ndarray | None]:
     """Each molecule's E in its window as the histograms read it, ``None`` where left out."""
     if efficiency == "corrected":
         return [
             None if f is None else corrected_fret(donor, acceptor, alpha=f[0], gamma=f[1])
             for donor, acceptor, f in windowed_channels_with_factors(
-                project, molecule_keys, "corrected", include_rejected
+                project, molecule_keys, intensity_quantity, include_rejected
             )
         ]
     return [
         apparent_fret(donor, acceptor)
         for donor, acceptor in windowed_channels(
-            project, molecule_keys, "corrected", include_rejected
+            project, molecule_keys, intensity_quantity, include_rejected
         )
     ]
 
@@ -267,11 +280,11 @@ def _means(project: ProjectRef, model_name: str) -> np.ndarray:
 def _touched(edges: np.ndarray, given: tuple[float, float]) -> tuple[slice, tuple[float, float]]:
     """Return the bins of ``edges`` that ``given`` touches, and the range they cover."""
     low, high = given
-    if high < edges[0] or low > edges[-1]:
+    # An upper end on an edge does not touch the bin that starts there.
+    if high < edges[0] or low > edges[-1] or low < high == edges[0]:
         return slice(0, 0), given
     last = len(edges) - 2
     first = min(max(int(np.searchsorted(edges, low, side="right")) - 1, 0), last)
-    # An upper end on an edge does not touch the bin that starts there.
     stop = min(max(int(np.searchsorted(edges, high, side="left")) - 1, first), last) + 1
     return slice(first, stop), (float(edges[first]), float(edges[stop]))
 
@@ -397,9 +410,12 @@ def _transitions(
 
 
 def _dwells(
-    dwells: DwellTimeAnalysis, region: PlotRegion, states: Sequence[np.ndarray]
+    dwells: DwellTimeAnalysis,
+    region: PlotRegion,
+    states: Sequence[np.ndarray],
+    include_first: bool,
 ) -> tuple[PlotRegion, str, list[_Part]]:
-    """Find the dwells of `state_dwells`: not the first and the last of each molecule."""
+    """Find the dwells of `state_dwells`: no molecule's last one, nor its first by default."""
     from tether.idealize import NO_STATE  # noqa: PLC0415
 
     shortest = math.ceil(region.x[0] / dwells.dt - _FRAME_SLACK)
@@ -411,6 +427,8 @@ def _dwells(
         frames = np.flatnonzero(path != NO_STATE)
         state = path[frames]
         cuts = np.flatnonzero(np.diff(state) != 0) + 1
+        if include_first:
+            cuts = np.concatenate(([0], cuts))
         spans = []
         for start, stop in zip(cuts[:-1], cuts[1:], strict=True):
             if state[start] != dwells.state:

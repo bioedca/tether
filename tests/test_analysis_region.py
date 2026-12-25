@@ -194,6 +194,70 @@ def test_a_range_of_dwell_times_lists_its_dwells(fitted) -> None:
             assert path_of[start - 1] != 1 and path_of[stop] != 1
 
 
+def test_the_first_dwells_are_listed_when_the_plot_counts_them(fitted) -> None:
+    path, keys, _ = fitted
+    more = 0
+    for state in range(3):
+        region = PlotRegion((0, FRAMES))
+        without = population_dwell_times(path, MODEL, state=state)[state]
+        result = population_dwell_times(path, MODEL, state=state, include_first=True)[state]
+        found = molecules_in_region(path, result, region, model_name=MODEL, include_first=True)
+        alone = {
+            key: population_dwell_times(
+                path, MODEL, molecule_keys=[key], state=state, include_first=True
+            )[state].n_dwells
+            for key in keys
+        }
+        assert {m.molecule_key: m.count for m in found.molecules} == {
+            key: count for key, count in alone.items() if count
+        }
+        assert found.total == result.n_dwells
+        more += result.n_dwells - without.n_dwells
+        # The first dwell of a molecule starts where its path does.
+        starts = {m.row: m.events[0][0] for m in found.molecules}
+        firsts = [row for row, start in starts.items() if start == 2 * row]
+        assert len(firsts) == result.n_dwells - without.n_dwells
+    assert more > 0
+
+
+def test_a_histogram_of_the_raw_intensities_is_read_from_them(tmp_path) -> None:
+    """The two layers have the same pooled counts, from the opposite molecules."""
+    from _analysis_store import build_store_with_channels
+
+    acceptor = np.outer([200.0, 800.0], np.ones(20))
+    project, keys = build_store_with_channels(tmp_path, 1000 - acceptor, acceptor)
+    with h5py.File(project.path, "r+") as f:
+        traces = f["traces"]
+        for channel in ("donor", "acceptor"):
+            raw = traces[f"{channel}_corrected"][:][::-1]
+            if f"{channel}_raw" in traces:
+                del traces[f"{channel}_raw"]
+            traces[f"{channel}_raw"] = raw
+    low = (0.15, 0.25)
+    for draw, region in (
+        (population_apparent_e_histogram, PlotRegion(low)),
+        (population_time_signal_histogram2d, PlotRegion((0, 1e9), low)),
+    ):
+        for quantity, key in (("corrected", keys[0]), ("raw", keys[1])):
+            result = draw(project, intensity_quantity=quantity)
+            found = molecules_in_region(project, result, region, intensity_quantity=quantity)
+            assert [m.molecule_key for m in found.molecules] == [key]
+
+
+def test_a_range_that_ends_where_the_plot_starts_is_empty(noisy) -> None:
+    """An upper end on an edge does not take the bin that starts there, nor the first bin."""
+    path, _ = noisy
+    result = population_apparent_e_histogram(path, bins=5, value_range=(0.5, 1.0))
+    assert molecules_in_region(path, result, PlotRegion((0.5, 0.5))).total > 0
+    assert molecules_in_region(path, result, PlotRegion((-1.0, 0.5))).total == 0
+    heatmap = population_time_signal_histogram2d(path, signal_bins=5, signal_range=(0.5, 1.0))
+    everything = (-1e9, 1e9)
+    start = heatmap.time_edges[0]
+    assert molecules_in_region(path, heatmap, PlotRegion((start, start), everything)).total > 0
+    for region in (PlotRegion((-5, start), everything), PlotRegion(everything, (-5, 0.5))):
+        assert molecules_in_region(path, heatmap, region).total == 0
+
+
 def test_a_region_with_no_data_lists_no_molecule(noisy, fitted) -> None:
     path, keys = noisy
     result = population_apparent_e_histogram(path)
