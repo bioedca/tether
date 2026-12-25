@@ -49,7 +49,6 @@ __all__ = [
     "ModelRefit",
     "SidecarUnavailable",
     "StoredPath",
-    "accepted_keys",
     "fit_scope",
     "fit_scopes",
     "parse_nstates_grid",
@@ -405,7 +404,7 @@ def _plan(request: IdealizeRequest) -> _Plan:
 
 
 def _precheck(
-    request: IdealizeRequest, plan: _Plan, project: Any, *, keys_given: bool
+    request: IdealizeRequest, plan: _Plan, project: Any
 ) -> tuple[list[str], IdealizeResult | None]:
     """Refuse what the project refuses, before the sidecar or the lock is touched.
 
@@ -419,8 +418,7 @@ def _precheck(
                 f"{request.project} already has the model {plan.model_name!r}; pass "
                 "overwrite to replace it or name another model"
             )
-        if not keys_given:
-            fit_scope(project, request.conditions)  # refuse an unknown condition
+        fit_scope(project, request.conditions)  # refuse an unknown condition
         return [], None
     if request.model_name is not None and request.model_name not in existing:
         raise RequestRefused(f"{request.project} has no model {request.model_name!r}")
@@ -455,7 +453,6 @@ def _fit(
     project: Any,
     names: list[str],
     *,
-    molecule_keys: list[str] | None,
     accepted_only: bool = False,
     write_guard: Callable[[], None] | None,
     on_fit: Callable[[int, int], None] | None,
@@ -486,25 +483,15 @@ def _fit(
         if not request.stale_only:
             # Under the lock, so the fit takes the molecules in the conditions now; the
             # selection before the probe only refused an unknown condition.
-            left_out = 0
-            chosen: dict[str, Any] = {"molecule_keys": molecule_keys}
-            include_rejected = request.include_rejected
-            if molecule_keys is None:
-                scope = fit_scope(project, request.conditions)
-                left_out = len(scope.ids("left_out"))
-                chosen = {
-                    "molecule_ids": scope.taken(
-                        accepted_only=accepted_only, include_rejected=include_rejected
-                    )
-                }
-                # The scope has judged each row, so the fit takes exactly these.
-                include_rejected = True
+            scope = fit_scope(project, request.conditions)
             total[0] = 1 if request.nstates is not None else len(plan.grid)
             fitted = supervise_idealize(
                 core.idealize_molecules,
                 project,
                 supervision=supervision,
-                **chosen,
+                molecule_ids=scope.taken(
+                    accepted_only=accepted_only, include_rejected=request.include_rejected
+                ),
                 model_type=plan.method,
                 nstates=request.nstates,
                 nstates_grid=plan.grid,
@@ -512,12 +499,13 @@ def _fit(
                 sidecar_python=supervision.sidecar_python,
                 timeout=supervision.timeout,
                 overwrite=request.overwrite,
-                include_rejected=include_rejected,
+                include_rejected=True,  # the scope has judged each row: take exactly these
                 require_held_lock=True,
                 write_guard=write_guard,
                 seed=request.seed,
                 **runner,
             )
+            left_out = len(scope.ids("left_out"))
             return IdealizeResult(project=project.path, fitted=fitted, undecided_left_out=left_out)
         # Under the lock, so the models refitted are the ones stale now.
         if request.model_name is None:
@@ -583,7 +571,7 @@ def run(request: IdealizeRequest) -> IdealizeResult:
         project.list_idealizations()
     except (OSError, ValueError) as exc:
         raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
-    names, unchanged = _precheck(request, plan, project, keys_given=False)
+    names, unchanged = _precheck(request, plan, project)
     if unchanged is not None:
         return unchanged
     _require_sidecar(plan)
@@ -592,9 +580,7 @@ def run(request: IdealizeRequest) -> IdealizeResult:
     except LockError as exc:
         raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
     try:
-        return _fit(
-            request, plan, project, names, molecule_keys=None, write_guard=None, on_fit=None
-        )
+        return _fit(request, plan, project, names, write_guard=None, on_fit=None)
     finally:
         project.release_lock()
 
@@ -603,7 +589,6 @@ def run_held(
     request: IdealizeRequest,
     project: Project,
     *,
-    molecule_keys: list[str] | None = None,
     accepted_only: bool = False,
     write_guard: Callable[[], None] | None = None,
     on_fit: Callable[[int, int], None] | None = None,
@@ -620,15 +605,15 @@ def run_held(
     With ``accepted_only`` the fit takes only the accepted molecules (of ``conditions``) and
     the undecided ones that a finished curation keeps, the rule of the application; else it
     takes what [`run`][] takes ([`FitScope.taken`][tether.services.idealize.FitScope.taken]).
-    ``molecule_keys`` replaces that selection. ``write_guard`` runs immediately before each
-    model is written, after its sidecar fits: when it raises, that model is not written.
-    ``on_fit`` is called as ``on_fit(done, total)`` before each sidecar fit, ``done`` being
-    the fits already started and ``total`` the fits planned (a restart of the sidecar fits
-    again, so ``done`` can reach ``total``); an error it raises stops the run before that
-    fit. ``_runner`` replaces the module's private sidecar test seam for this run.
+    ``write_guard`` runs immediately before each model is written, after its sidecar fits:
+    when it raises, that model is not written. ``on_fit`` is called as
+    ``on_fit(done, total)`` before each sidecar fit, ``done`` being the fits already started
+    and ``total`` the fits planned (a restart of the sidecar fits again, so ``done`` can
+    reach ``total``); an error it raises stops the run before that fit. ``_runner`` replaces
+    the module's private sidecar test seam for this run.
     """
     plan = _plan(request)
-    names, unchanged = _precheck(request, plan, project, keys_given=molecule_keys is not None)
+    names, unchanged = _precheck(request, plan, project)
     if unchanged is not None:
         return unchanged
     _require_sidecar(plan)
@@ -637,7 +622,6 @@ def run_held(
         plan,
         project,
         names,
-        molecule_keys=molecule_keys,
         accepted_only=accepted_only,
         write_guard=write_guard,
         on_fit=on_fit,
@@ -662,7 +646,7 @@ class FitFacts:
     """What the application's "Idealize project…" shows before a fit (#625).
 
     ``accepted`` maps ``None`` (every condition) and each condition ID to its number of
-    accepted molecule keys. ``conditions`` is empty unless the project holds several.
+    accepted molecules. ``conditions`` is empty unless the project holds several.
     ``sidecar_problem`` is [`sidecar_problem`][]'s answer.
     """
 
@@ -688,37 +672,20 @@ def sidecar_problem(sidecar_python: str | None = None) -> str | None:
     return None
 
 
-def accepted_keys(project: Project, condition: str | None = None) -> list[str]:
-    """Return the ``molecule_key`` of each accepted row (``curation_label`` > 0), in order.
-
-    Each key appears once. With ``condition``, only the keys of that condition
-    ([`Project.molecules_by_condition`][tether.project.core.Project.molecules_by_condition]).
-    """
-    from tether.imaging.extract import read_molecules
-
-    molecules = read_molecules(project.path)
-    keys: list[str] = []
-    for key, label in zip(molecules["molecule_key"], molecules["curation_label"], strict=True):
-        if int(label) > 0:
-            keys.append(key.decode() if isinstance(key, bytes) else str(key))
-    keys = list(dict.fromkeys(keys))
-    if condition is None:
-        return keys
-    members = set(project.molecules_by_condition().get(condition, ()))
-    return [k for k in keys if k in members]
-
-
 def read_fit_facts(project: Project) -> FitFacts:
     """Read the conditions, the accepted counts, the models and the sidecar of *project*."""
     from tether.project import idealize as core
 
-    by_condition = project.molecules_by_condition()
-    conditions = tuple(by_condition) if len(by_condition) > 1 else ()
-    every = accepted_keys(project)
-    accepted: dict[str | None, int] = {None: len(every)}
-    for condition in conditions:
-        members = set(by_condition[condition])
-        accepted[condition] = sum(1 for k in every if k in members)
+    rows = _fit_rows(project)
+    conditions = tuple(dict.fromkeys(r.condition_id for r in rows if r.condition_id))
+    if len(conditions) == 1:
+        conditions = ()
+    accepted: dict[str | None, int] = dict.fromkeys((None, *conditions), 0)
+    for row in rows:
+        if row.state == "accepted":
+            accepted[None] += 1
+            if row.condition_id in accepted:
+                accepted[row.condition_id] += 1
     models: dict[str, ModelFacts] = {}
     for name in project.list_idealizations():
         stored = core.read_idealization(project, name)

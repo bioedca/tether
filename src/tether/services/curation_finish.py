@@ -158,17 +158,21 @@ def undecided_rules(
     The application's **Idealize project…** fits the accepted molecules, so an undecided
     molecule joins the fit only when a finish in force keeps it, and the dialog states the
     rule of the molecules it fits
-    ([`UndecidedRule.text`][tether.project.curation_finishes.UndecidedRule.text]).
+    ([`UndecidedRule.text`][tether.project.curation_finishes.UndecidedRule.text]). The rule
+    holds the unique ``molecule_id`` of each undecided molecule, as the fit chooses them
+    ([`fit_scopes`][tether.services.idealize.fit_scopes], #2221).
     """
-    from tether.project.curation_finishes import undecided_rule_of  # noqa: PLC0415
+    from tether.project.curation_finishes import UndecidedRule  # noqa: PLC0415
+    from tether.services.idealize import fit_scopes  # noqa: PLC0415
 
-    whole = undecided_rule_of(project.path)
-    out: dict[str | None, UndecidedRule] = {None: whole}
-    if conditions:
-        members = project.molecules_by_condition()
-        for condition in conditions:
-            out[condition] = whole.within(members.get(condition, ()))
-    return out
+    return {
+        condition: UndecidedRule(
+            left_out=frozenset(scope.ids("left_out")),
+            kept=frozenset(scope.ids("kept")),
+            open=frozenset(scope.ids("open")),
+        )
+        for condition, scope in fit_scopes(project, conditions).items()
+    }
 
 
 def _actor(by: str | None, policy: str | None, what: str) -> Actor:

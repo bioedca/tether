@@ -866,6 +866,56 @@ def test_a_bad_selection_by_id_is_refused_before_a_fit(tmp_path) -> None:
     assert calls == [] and list_idealizations(proj) == []
 
 
+def test_the_dialog_fits_and_counts_the_molecules_of_its_condition(tmp_path, monkeypatch) -> None:
+    from tether.gui.idealize_project import (
+        ProjectFit,
+        accepted_counts,
+        fit_project,
+        skipped_molecules,
+    )
+    from tether.services.curation_finish import undecided_rules
+
+    _gui_sidecar_found(monkeypatch)
+    proj, ids = _shared_key_store(tmp_path / "e.tether")
+    keys = [_to_str(k) for k in read_molecules(proj.path)["molecule_key"]]
+    conditions = ("cond-A", "cond-B")
+
+    def label(*labels: int) -> None:
+        with h5py.File(proj.path, "r+") as f:
+            mol = f["molecules"][TABLE][:]
+            mol["curation_label"] = labels
+            f["molecules"][TABLE][:] = mol
+
+    def fitted(condition: str | None) -> tuple[list[int], dict[str, int]]:
+        fit = ProjectFit(nstates=2, condition=condition)
+        proj.acquire_lock()
+        try:
+            result = fit_project(proj, fit, _runner=_make_runner({2: -1.0}, []))
+        finally:
+            proj.release_lock()
+        stored = read_idealization(Project.open(proj.path), "vbconhmm")
+        rows = [ids.index(mid) for mid in stored.molecule_ids]
+        return rows, skipped_molecules(proj, fit, result, keys)
+
+    label(1, 1, 1, 1)
+    assert accepted_counts(proj, conditions) == {None: 4, "cond-A": 2, "cond-B": 2}
+    assert read_fit_facts(proj).accepted == {None: 4, "cond-A": 2, "cond-B": 2}
+    assert fitted("cond-A") == ([0, 1], {})
+    assert fitted("cond-B") == ([2, 3], {})
+    label(1, 1, 0, 1)  # row 2 is undecided and has the key of row 0, which is accepted
+    assert accepted_counts(proj, conditions) == {None: 3, "cond-A": 2, "cond-B": 1}
+    rules = undecided_rules(proj, conditions)
+    assert {c: rule.open for c, rule in rules.items()} == {
+        None: {ids[2]},
+        "cond-A": frozenset(),
+        "cond-B": {ids[2]},
+    }
+    assert fitted(None) == ([0, 1, 3], {"undecided": 1})
+    assert fitted("cond-B") == ([3], {"undecided": 1})
+    label(1, 1, -1, 1)
+    assert fitted(None) == ([0, 1, 3], {"rejected": 1})
+
+
 @pytest.mark.parametrize(
     ("fitted", "renewed", "members", "moved"),
     [
