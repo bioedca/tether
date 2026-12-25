@@ -10199,7 +10199,7 @@ class TetherShell:
         whose reason was not stored the ``threshold`` and ``model`` of the action, never the
         ``unspecified`` that its state reads (#2305).
         """
-        from tether.project.labels import REJECT_REASON_THRESHOLD, REJECT_REASON_UNSPECIFIED
+        from tether.services.ranking_reject import with_threshold_reason
 
         if not keys:
             return
@@ -10212,14 +10212,7 @@ class TetherShell:
             self._sync_undo_actions()
             return
         whole = tuple(
-            (
-                key,
-                dataclasses.replace(
-                    snap, reason=REJECT_REASON_THRESHOLD, note=model, value=float(threshold)
-                )
-                if snap.reason == REJECT_REASON_UNSPECIFIED
-                else snap,
-            )
+            (key, with_threshold_reason(snap, threshold=threshold, model=model))
             for key, snap in after
         )
         entry = UndoEntry(
