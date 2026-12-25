@@ -28,6 +28,7 @@ from tether.analysis.capabilities import (  # noqa: E402
     NO_PARITY_EVIDENCE,
     OUTPUTS,
     capability_table,
+    missing_frame_interval,
     missing_requirement,
     model_family,
     parity_mark,
@@ -115,6 +116,14 @@ def test_a_type_with_no_record_is_not_refused_but_has_the_mark() -> None:
 def test_an_unknown_output_is_an_error() -> None:
     with pytest.raises(KeyError):
         missing_requirement("vbconhmm", "lifetime")
+
+
+def test_only_a_verified_frame_interval_of_each_series_permits_rates_per_second() -> None:
+    assert missing_frame_interval({"a": 0.1, "b": 0.1}) is None
+    need = "a rate in s⁻¹ needs a verified frame interval, and "
+    assert missing_frame_interval({"a": 0.1, "b": None}) == f"{need}'b' has none"
+    assert missing_frame_interval({"a": None, "b": None}) == f"{need}'a', 'b' have none"
+    assert missing_frame_interval({}) == f"{need}there is none"
 
 
 @pytest.mark.parametrize("model_type", AVAILABLE)

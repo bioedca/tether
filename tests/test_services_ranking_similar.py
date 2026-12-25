@@ -175,6 +175,32 @@ def test_a_molecule_with_no_feature_row_has_a_reason(tmp_path) -> None:
     assert result.reason is not None and "has no feature values" in result.reason
 
 
+def _set_molecule(path: Path, row: int, name: str, value: str) -> None:
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"]
+        record = table[row]
+        record[name] = value
+        table[row] = record
+
+
+def test_the_molecules_of_the_scope_with_no_feature_row_are_counted(tmp_path) -> None:
+    """A partial cache: they have no distance either, so the count holds them too (#1898)."""
+    from tether.services.ranking import similar_traces
+
+    path = _big_store(tmp_path, 9, featured=6)  # rows 6, 7 and 8 have no feature row
+    _set_feature(path, 2, "snr", float("nan"))
+    _set_molecule(path, 7, "movie_id", "mov-2")  # another movie, the same condition
+    _set_molecule(path, 8, "movie_id", "mov-3")
+    _set_molecule(path, 8, "condition_id", "cond-2")
+
+    movie = similar_traces(path, 0)
+    assert [movie.n_unsearchable, len(movie.results)] == [2, 4]  # rows 2 and 6
+    condition = similar_traces(path, 0, scope="condition")
+    assert [condition.n_unsearchable, len(condition.results)] == [3, 4]  # row 7 too
+
+
 def test_a_molecule_with_no_condition_has_a_reason_for_that_scope(tmp_path) -> None:
     import h5py
 

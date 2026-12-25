@@ -88,6 +88,7 @@ __all__ = [
     "CorrectRunRequest",
     "contributor_refusal",
     "control_refusals",
+    "is_recorded_evidence",
     "preview_correction_pass",
     "run_apply",
     "run_approve",
@@ -550,7 +551,7 @@ def _is_project(target: Path, project: Path) -> bool:
         return False  # no file is there yet, so the write makes a new one
 
 
-def _is_recorded_evidence(target: Path, project: Path) -> bool:
+def is_recorded_evidence(target: Path, project: Path) -> bool:
     """Return whether a write to ``target`` changes the evidence of a stored approval.
 
     An approval keeps the name and the SHA-256 of each evidence file, not its folder. So the
@@ -558,6 +559,10 @@ def _is_recorded_evidence(target: Path, project: Path) -> bool:
     symbolic link, the name of that record. A file with the name and other content is not the
     evidence that the approval recorded. A write goes through a hard link to a file whose name
     and folder are not known here, so with one the checksum alone decides.
+
+    ``tether correct report`` and **Save report…** of the Factor review page both ask this
+    before they write (#2207). Raises ``KeyError``, ``OSError`` or ``ValueError`` when the
+    approvals or the file cannot be read.
     """
     from tether.project.approvals import _sha256, read_approvals  # noqa: PLC0415
 
@@ -682,7 +687,7 @@ def run_report(request: CorrectReportRequest) -> CorrectReportResult:
         if _is_project(file, project.path):
             raise RequestRefused(f"a report may not write over the project: {file}")
         try:
-            recorded = _is_recorded_evidence(file, project.path)
+            recorded = is_recorded_evidence(file, project.path)
         except (KeyError, OSError, ValueError) as exc:
             raise RequestRefused(f"cannot check {file} against the approvals: {exc}") from exc
         if recorded:

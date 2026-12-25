@@ -19,6 +19,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.idealize.parity
 
+::: tether.idealize.scan
+
 ::: tether.idealize.smd
 
 ::: tether.idealize.supervisor

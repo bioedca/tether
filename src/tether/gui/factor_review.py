@@ -27,6 +27,7 @@ the window on the project handle that holds the session lock. A confirmation and
 first write the page's report with
 [`write_report`][tether.services.correction_evidence.write_report], beside the project, and
 record it as their evidence; **Save report…** writes the same report where the person chooses.
+A confirmation of the values that are confirmed already stores nothing, so it writes no report.
 Every read is [`tether.services.correction_evidence`][], so the page shows what ``tether
 correct`` (#656) reports.
 
@@ -686,7 +687,14 @@ class FactorReviewDock:
         return reason
 
     def _decide_rule(self, *, include: bool) -> str | None:
-        if self._gamma is None:
+        """Return why the selected contributor cannot be included or excluded, else ``None``.
+
+        The rule is the one of ``tether correct contributor``, for the row that is selected.
+        """
+        from tether.services.correction_commands import _contributor_refusal
+
+        path = self._project_path()
+        if self._gamma is None or path is None:
             return _NO_PROJECT
         chosen = self._selected_contributor()
         reason = self._write_unavailable()
@@ -694,13 +702,11 @@ class FactorReviewDock:
             reason = "choose a contributor"
         if reason is not None or chosen is None:
             return reason
-        if not chosen.included and chosen.decided_by == "estimator":
-            return f"the estimator's gate excludes it ({chosen.reason})"
-        if include:
-            return "the contributor is included" if chosen.included else None
-        if not chosen.included:
-            return "the contributor is excluded"
-        return None if self._gm_reason.text().strip() else "an exclusion needs a reason"
+        key, text = chosen.molecule_key, self._gm_reason.text()
+        try:
+            return _contributor_refusal(path, (chosen,), key, include=include, reason=text)
+        except (KeyError, OSError, ValueError) as exc:  # it can read the project (#2187)
+            return f"the project could not be read: {exc}"
 
     def _exclude_rule(self) -> str | None:
         return self._decide_rule(include=False)
@@ -753,6 +759,10 @@ class FactorReviewDock:
             self._gm_decide_hint.setText(
                 f"This decision applies to all {len(shared)} contributors with the molecule "
                 f"key {chosen.molecule_key} (rows {', '.join(str(i + 1) for i in shared)})."
+            )
+        elif chosen is not None and chosen.included and include is None:
+            self._gm_decide_hint.setText(
+                "The inclusion is stored, but its event was not sent. Include sends it now."
             )
         else:
             self._say(self._gm_decide_hint, rule)
@@ -884,14 +894,32 @@ class FactorReviewDock:
         """Write the report of the page ``kind`` to ``target`` (JSON) and its PNG beside it.
 
         It is [`write_report`][tether.services.correction_evidence.write_report] for the open
-        project. Returns the paths written, or ``[]`` with the reason in the status bar.
+        project. A file that is the evidence of a stored approval is never replaced, as in
+        ``tether correct report`` (#2207). Returns the paths written, or ``[]`` with the
+        reason in the status bar.
         """
+        from tether.services.correction_commands import is_recorded_evidence
         from tether.services.correction_evidence import write_report
 
         path = self._project_path()
         if path is None:
             self._status(f"Save report unavailable: {_NO_PROJECT}")
             return []
+        for file in (Path(target), Path(target).with_suffix(".png")):
+            try:
+                recorded = is_recorded_evidence(file, path)
+            except (KeyError, OSError, ValueError) as exc:
+                self._status(
+                    f"The {kind} report was not saved: cannot check {file} against the "
+                    f"approvals: {exc}"
+                )
+                return []
+            if recorded:
+                self._status(
+                    f"The {kind} report was not saved: {file} is the evidence of a stored "
+                    "approval. Choose another file name."
+                )
+                return []
         try:
             written = write_report(path, kind, target)
         except (OSError, ValueError) as exc:
@@ -910,23 +938,60 @@ class FactorReviewDock:
             self.save_report(kind, target)
 
     def confirm_factor(self) -> bool:
-        """Confirm the factor the form holds, with its report; return whether it was written.
+        """Confirm the factor the form holds, with its report; return whether it is confirmed.
 
         The report of the page is written beside the project first and recorded as the
-        confirmation's evidence.
+        confirmation's evidence. The values that are confirmed already store nothing, so no
+        report is written for them; the *confirm bleedthrough factor* event is still sent when
+        an earlier send of it failed.
         """
-        from tether.services.correction_evidence import BLEEDTHROUGH, DecidedFactor
+        from tether.gui.corrections import condition_label
+        from tether.services.correction_commands import _confirmed_before
+        from tether.services.correction_evidence import (
+            BLEEDTHROUGH,
+            DecidedFactor,
+            bleedthrough_evidence,
+            stored_confirmation,
+        )
         from tether.services.correction_factors import set_bleedthrough_factor_held
 
         self._sync_bleedthrough_controls()
         refusal = self._confirm_rule()
-        if refusal is not None:
+        path = self._project_path()
+        if refusal is None and path is not None:
+            try:  # what the project holds now decides, as in the command, not what the page shows
+                self._bleedthrough = bleedthrough_evidence(path)
+                refusal = self._confirm_rule()
+            except (KeyError, OSError, ValueError) as exc:
+                refusal = f"the project could not be read: {exc}"
+        evidence = self._bleedthrough
+        if refusal is not None or evidence is None:
             self._status(f"Confirm factor unavailable: {refusal}")
             return False
         condition = self._bt_condition.currentData()
         alpha = float(self._bt_alpha.text())
         source = self._bt_source.currentText()
         reference = self._bt_reference.text()
+
+        def labels(missing: tuple[str, ...]) -> str:
+            return ", ".join(condition_label(c) for c in missing) or "none"
+
+        stored = stored_confirmation(evidence, condition, alpha, source, reference)
+        if stored is not None:
+
+            def again(project: Project, _guard: Callable[[], None]) -> object:
+                return _confirmed_before(project, stored, None)
+
+            def said(result: Any) -> None:
+                sent = result.state != evidence.state
+                event = "; its pending event is sent now" if sent else ""
+                self._status(
+                    f"Nothing stored: the bleedthrough factor of {condition_label(condition)} is "
+                    f"confirmed with these values already, version {result.factor.version}{event} "
+                    f"(state {result.state}; still missing: {labels(result.missing)})"
+                )
+
+            return self._run_write("Confirm factor", again, said, background=False)
         factor = DecidedFactor(condition, alpha, source, reference)
         report = self._new_report(BLEEDTHROUGH, factor)
         if report is None:
@@ -938,12 +1003,10 @@ class FactorReviewDock:
             )
 
         def done(result: Any) -> None:
-            from tether.gui.corrections import condition_label
-
-            missing = ", ".join(condition_label(c) for c in result.missing) or "none"
             self._status(
                 f"Confirmed the bleedthrough factor of {condition_label(condition)}, version "
-                f"{result.factor.version} (state {result.state}; still missing: {missing})"
+                f"{result.factor.version} (state {result.state}; still missing: "
+                f"{labels(result.missing)})"
             )
 
         # A small write in place: it runs now, so no read meets the file open for writing.
@@ -977,8 +1040,14 @@ class FactorReviewDock:
         def work(project: Project, _guard: Callable[[], None]) -> object:
             return set_gamma_contributor_held(project, key, include=include, reason=reason)
 
-        def done(_result: object) -> None:
+        def done(result: object) -> None:
             self._gm_reason.clear()
+            if result is None:  # nothing to store: the choice was stored before (#2187)
+                self._status(
+                    f"The pending event is sent now (state {self._state}); the inclusion of the γ "
+                    f"contributor {key} was stored already"
+                )
+                return
             word = "Included" if include else "Excluded"
             self._status(f"{word} the γ contributor {key}; the estimate is computed again")
 
