@@ -361,6 +361,71 @@ def _threshold_for(shell, movie: str, n: int) -> float:
     return round(min(scores[n - 1] + 0.005, 1.0), 2)
 
 
+@pytest.fixture
+def theme_mode():
+    """The ``theme`` module; the mode that a test selects goes back to what it was."""
+    from tether.gui import theme
+
+    before = theme.mode()
+    yield theme
+    theme.set_mode(before)
+
+
+def _blend(theme, brush, background: str) -> str:
+    """The ``#rrggbb`` seen where ``brush`` is painted over ``background``."""
+    color = brush.color()
+    pairs = zip(color.getRgb()[:3], theme.rgba(background)[:3], strict=True)
+    mixed = (round(c * color.alphaF() + b * (1 - color.alphaF())) for c, b in pairs)
+    return "#{:02x}{:02x}{:02x}".format(*mixed)
+
+
+def _assert_histogram_colors(theme, dialog, name: str) -> None:
+    """The plot of ``dialog`` has the colors of the theme ``name``, and its parts stand out."""
+    active = theme.theme(name)
+    background = active.color("plot-background")
+    assert dialog.plot.backgroundBrush().color().name() == background
+    for side in ("left", "bottom"):
+        axis = dialog.plot.getPlotItem().getAxis(side)
+        for pen in (axis.pen(), axis.textPen(), axis.tickPen()):
+            assert pen.color().name() == active.color("plot-axis")
+        assert axis.labelStyle["color"] == active.color("plot-axis")
+    # WCAG 2.x asks 3 : 1 of a graphic: the outline of a bar and the line against the
+    # background, and the line against a bar that it crosses.
+    outline = dialog.histogram.opts["pen"].color()
+    line = dialog.threshold_line
+    assert outline.alpha() == line.pen.color().alpha() == 255
+    fill = _blend(theme, dialog.histogram.opts["brush"], background)
+    assert theme.contrast_ratio(outline.name(), background) >= 3
+    for pen in (line.pen, line.hoverPen):
+        assert theme.contrast_ratio(pen.color().name(), background) >= 3
+        assert theme.contrast_ratio(pen.color().name(), fill) >= 3
+    assert line.hoverPen.widthF() > line.pen.widthF()  # the line shows that it can be dragged
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_histogram_has_the_colors_of_the_theme(qtbot, theme_mode) -> None:
+    # #2278: it kept the black background of pyqtgraph in the light theme.
+    from tether.gui.threshold_reject import ThresholdRejectDialog
+
+    states = [_state(row, key, "undecided") for row, key in enumerate("abc")]
+    names = {state.row: state.molecule_key for state in states}
+    for name in theme_mode.THEME_NAMES:
+        theme_mode.set_mode(name)
+        dialog = ThresholdRejectDialog("m1", states, names, {0: 0.1, 1: 0.12, 2: 0.8})
+        qtbot.addWidget(dialog.dialog)
+        _assert_histogram_colors(theme_mode, dialog, name)
+    # An open dialog follows a change of the theme, for example of the system's; a closed
+    # one is no longer called.
+    dialog.dialog.open()
+    for name in theme_mode.THEME_BASES:
+        theme_mode.set_mode(name)
+        _assert_histogram_colors(theme_mode, dialog, name)
+    dialog.dialog.close()
+    theme_mode.set_mode("light")
+    _assert_histogram_colors(theme_mode, dialog, "dark")
+
+
 @pytest.mark.gui
 @_needs_qt
 def test_nothing_is_rejected_without_a_confirmed_action(qtbot, shell, tmp_path, answer) -> None:
