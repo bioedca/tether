@@ -6016,8 +6016,9 @@ class TetherShell:
         if not failed and state(movies.movies) == state(self._project_movies):
             return False
         note = self._rewire_movies(movies)
-        shown = sum(movie.available for movie in movies.movies)
-        self._status(f"Movies read again: {shown} can be shown" + (f"; {note}" if note else ""))
+        # The movies in the panel now, not those whose file is there: one can fail to open.
+        shown = len(self._movie_rows)
+        self._status(f"Movies read again: {shown} shown" + (f"; {note}" if note else ""))
         return True
 
     def _pick_unavailable_movie(self, feature: str, movies: list[Any]) -> Any | None:
