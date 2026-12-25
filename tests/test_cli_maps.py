@@ -28,7 +28,9 @@ tifffile = pytest.importorskip("tifffile")
 
 import numpy as np  # noqa: E402
 
-from tether.cli import main  # noqa: E402
+from tether.cli import build_parser, main  # noqa: E402
+from tether.cli_maps import MAP_DONOR_SIDES, map_create_request  # noqa: E402
+from tether.imaging.beadmap import BEAD_DONOR_SIDES  # noqa: E402
 from tether.imaging.map_asset import load_map_asset  # noqa: E402
 from tether.project.approvals import read_approvals  # noqa: E402
 from tether.project.core import Project  # noqa: E402
@@ -99,6 +101,83 @@ def test_map_create_refuses_an_existing_report_without_overwrite(tmp_path, capsy
     assert sorted(p.name for p in tmp_path.iterdir()) == ["beads.tif", "m.png"]
     assert main(["map", "create", str(beads), "-o", str(tmp_path / "m.npz"), "--overwrite"]) == 0
     assert (tmp_path / "m.png").read_bytes() != b"keep"
+
+
+# --- map create: the settings of the mapping page (#2217) ---------------------------
+
+
+def _stacked_beads(path: Path) -> Path:
+    """The beads of ``_beads`` with the donor channel above the acceptor channel."""
+    frame = np.vstack(np.hsplit(_frame(1.0), 2))
+    tifffile.imwrite(path, np.ascontiguousarray(frame, dtype=">u2"), byteorder=">")
+    return path
+
+
+def _transform_and_quality(path: Path) -> tuple[dict, dict]:
+    asset = load_map_asset(path)
+    fitted = dataclasses.asdict(asset.registration_map)
+    del fitted["provenance"]  # it holds the names as they were given
+    return fitted, dict(asset.quality)
+
+
+def test_map_create_makes_a_map_of_the_mapping_page_again(tmp_path, capsys) -> None:
+    beads = _stacked_beads(tmp_path / "beads.tif")
+    page = maps.MapCreateRequest(  # as MappingPage.request() asks it
+        source=str(beads),
+        output=str(tmp_path / "page.npz"),
+        donor_side="top",
+        detection_mode="intensity",
+        detection_threshold=0.4,
+        removed_pairs=("22.3,30", "36,49.6"),  # the names of an earlier fit
+    )
+    maps.run(page)
+    report = json.loads((tmp_path / "page.json").read_text(encoding="utf-8"))
+    removed = report["quality"]["removed_pairs"]
+    assert len(removed) == 2 and report["quality"]["n_pairs"] == 7
+    argv = ["map", "create", str(beads), "-o", str(tmp_path / "again.npz")]
+    argv += ["--donor-side", "top", "--detection-mode", "intensity"]
+    argv += ["--detection-threshold", "0.4"]
+    for x, y in removed:
+        argv += ["--remove-pair", f"{x},{y}"]
+    assert main(argv) == 0
+    assert "--remove-pair" not in capsys.readouterr().err  # each one is a pair of the fit
+    fitted, quality = _transform_and_quality(tmp_path / "again.npz")
+    expected_fit, expected_quality = _transform_and_quality(tmp_path / "page.npz")
+    np.testing.assert_equal(fitted, expected_fit)
+    np.testing.assert_equal(quality, expected_quality)
+
+
+def test_map_create_without_the_new_options_asks_what_it_asked_before() -> None:
+    args = build_parser().parse_args(["map", "create", "b.tif", "-o", "b.npz"])
+    assert map_create_request(args) == maps.MapCreateRequest(source="b.tif", output="b.npz")
+
+
+def test_map_create_names_a_removed_pair_that_the_fit_does_not_have(tmp_path, capsys) -> None:
+    output = _create(tmp_path, "--remove-pair", "22, 30.0", "--remove-pair", "15,20")
+    err = capsys.readouterr().err
+    assert "--remove-pair 15,20 is no matched pair of this fit" in err
+    assert err.count("--remove-pair") == 1
+    assert load_map_asset(output).quality["n_pairs"] == 8
+
+
+def test_one_removed_pair_written_in_two_ways_is_one_pair(tmp_path, capsys) -> None:
+    output = _create(tmp_path, "--remove-pair", "22,30", "--remove-pair", "22.0, 30.00")
+    assert "--remove-pair" not in capsys.readouterr().err
+    assert load_map_asset(output).quality["n_pairs"] == 8
+
+
+def test_map_create_takes_the_donor_sides_and_methods_of_the_map_service(capsys) -> None:
+    assert MAP_DONOR_SIDES == BEAD_DONOR_SIDES
+    argv = ["map", "create", "b.tif", "-o", "b.npz"]
+    for side in BEAD_DONOR_SIDES:
+        assert build_parser().parse_args([*argv, "--donor-side", side]).donor_side == side
+    for bad in (["--donor-side", "middle"], ["--detection-mode", "magic"]):
+        with pytest.raises(SystemExit) as refused:
+            main([*argv, *bad])
+        assert refused.value.code == 2
+        assert f"invalid choice: '{bad[1]}'" in capsys.readouterr().err
+    with pytest.raises(SystemExit):  # an extraction takes a stacked frame as --channel-layout
+        main(["extract", "m.tif", "-o", "m.tether", "--donor-side", "top"])
 
 
 # --- map create --accept --------------------------------------------------------------
@@ -296,6 +375,12 @@ def test_an_acceptance_that_cannot_be_recorded_is_refused(tmp_path, fields, mess
     [
         (["--pixel-size", "0"], "--pixel-size must be > 0"),
         (["--frame-steps", "spin 7"], "--frame-steps 'spin 7'"),
+        # The default method, wavelet, takes no threshold; a bad one is refused all the same.
+        (["--detection-threshold", "1"], "--detection-threshold must be in [0, 1)"),
+        (["--detection-threshold", "-0.1"], "--detection-threshold must be in [0, 1)"),
+        (["--detection-threshold", "nan"], "--detection-threshold must be in [0, 1)"),
+        (["--remove-pair", "12"], "named by its donor position 'X,Y' in pixels, got '12'"),
+        (["--remove-pair", "12,here"], "named by its donor position"),
     ],
 )
 def test_bad_values_fail_before_any_file_is_written(tmp_path, capsys, extra, message) -> None:

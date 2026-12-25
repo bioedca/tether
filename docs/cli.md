@@ -1485,7 +1485,10 @@ report is the evidence of an acceptance of the map (`--accept`, and the
 
 ```text
 tether map create [-h] -o OUTPUT [--overwrite] [--frames START STOP]
-                  [--projection {max,mean}] [--donor-side {left,right}]
+                  [--projection {max,mean}]
+                  [--donor-side {left,right,top,bottom}]
+                  [--detection-mode {wavelet,intensity,bandpass,zmw}]
+                  [--detection-threshold FRAC] [--remove-pair X,Y]
                   [--rms-gate RMS_GATE] [--optics TEXT] [--pixel-size UM]
                   [--frame-steps STEPS] [--accept PROJECT] [--by NAME]
                   source
@@ -1498,7 +1501,10 @@ tether map create [-h] -o OUTPUT [--overwrite] [--frames START STOP]
 | `--overwrite` | off | Replace an existing map file, only with a complete one, and its report, under one writer lock. Tether refuses while another `tether map create` holds the writer lock of the map file. |
 | `--frames START STOP` | every frame | For a video: the 0-based, half-open range of frames to project. |
 | `--projection {max,mean}` | `max` | For a video: how Tether reduces the frames to one image. |
-| `--donor-side {left,right}` | `left` | Which half of the frame is the donor channel. |
+| `--donor-side {left,right,top,bottom}` | `left` | Which half of the frame is the donor channel. `top` and `bottom` are for a frame whose channels lie one above the other. |
+| `--detection-mode {wavelet,intensity,bandpass,zmw}` | `wavelet` | How Tether detects the beads. The methods are those of [`tether extract`](#tether-extract). |
+| `--detection-threshold FRAC` | each mode's own — intensity `0.5`, bandpass `0.98`, zmw `0.5` | The detection threshold, as a fraction of the detection-image maximum, in `[0, 1)`. The `wavelet` mode ignores it. |
+| `--remove-pair X,Y` | none | Leave this bead pair out of the fit. Give the option once for each pair. |
 | `--rms-gate RMS_GATE` | `0.5` | The gate on the RMS residual of the registration, in pixels. |
 | `--optics TEXT` | none | A text for the optics, such as the objective, the filters, the camera and the binning. The map keeps it, and [the reuse check](#reuse-a-map-file) compares it with the `--optics` of a later movie. |
 | `--pixel-size UM` | not known | The camera pixel size in micrometres. The map keeps it, and Tether refuses a later movie with another pixel size. |
@@ -1522,6 +1528,18 @@ The report holds what [`tether map show --json`](#tether-map-show) prints. It ad
 map file and its sha256, and the name of the PNG and its sha256. So the JSON names the exact map
 and PNG that it reports on. The PNG shows the bead image with the spots, the pairs and the residual
 of each pair, drawn 20 times as long. Beside it is a histogram of the residuals, with the gate.
+
+**Make a map of the mapping page again.** Give the settings that the page used. The report of that
+map lists the pairs that a person removed under `quality.removed_pairs`. Each one is the position
+of its donor spot, in pixels of the donor channel. Give each position to `--remove-pair`:
+
+```sh
+tether map create beads.tif -o again.npz --detection-mode intensity \
+  --detection-threshold 0.4 --remove-pair 21.98,30.02
+```
+
+The option removes the nearest matched pair, at most 2 pixels away. When no pair is there, the
+option changes nothing. Tether then writes the map and names the position on stderr.
 
 **Accept the map.** A map that a person checked is *accepted*
 ([ADR-0102](adr/0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy.md)).
@@ -1562,6 +1580,8 @@ accepts the map, but only the map's own `--rms-gate` decides whether its molecul
     - an output or a report that exists, without `--overwrite`,
     - an output whose writer lock another writer holds,
     - an output name without `.npz`,
+    - a `--detection-threshold` outside `[0, 1)`,
+    - a `--remove-pair` that is not a position,
     - a project that cannot record the acceptance.
 - `2`: bad command-line arguments, or an `--accept` that Tether refuses before it reads the
   beads. These are the reasons:
