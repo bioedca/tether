@@ -1885,11 +1885,13 @@ def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
         boxes(2)
         dock.set_efficiency("apparent")  # from two lines to one
         _, plot = boxes(1)
-        # The axis gets wider with its values, and moves the plot.
-        dock._fret_plot.setYRange(0.90, 0.93, padding=0)
-        _, zoomed = boxes(1)
-        assert zoomed.left() > plot.left() + 2
-        dock._fret_plot.setYRange(0, 1, padding=0)
+        # The axis gets wider with its values, and moves the plot. A long value, because the
+        # axis keeps room for short ones, and how many digits fit depends on the font.
+        axis = dock._fret_plot.getAxis("left")
+        axis.setTicks([[(0.5, "a long axis value")]])
+        _, moved = boxes(1)
+        assert moved.left() > plot.left() + 2
+        axis.setTicks(None)
         boxes(1)
         dock.set_idealization_shown(False)
         assert boxes(0)[1].height() == pytest.approx(without_note[1].height())
