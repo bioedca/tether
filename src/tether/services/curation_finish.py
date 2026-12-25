@@ -202,11 +202,11 @@ def _undecided(value: str | None) -> object:
 def _movie(path: Path, movie: str | None) -> tuple[str, str]:
     """Return ``(movie_id, name)`` of the movie ``movie`` names; refuse when it is not one."""
     from tether.project.curation_finishes import movie_curation  # noqa: PLC0415
-    from tether.services.movies import read_project_movies  # noqa: PLC0415
+    from tether.services.movies import read_movie_names  # noqa: PLC0415
 
     try:
         with_molecules = movie_curation(path)
-        names = {m.movie_id: m.name for m in read_project_movies(path).movies}
+        names = read_movie_names(path)
     except (OSError, KeyError, ValueError) as exc:
         raise RequestRefused(f"cannot read the movies of {path}: {exc}") from exc
     if movie is None:

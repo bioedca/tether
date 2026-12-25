@@ -257,6 +257,29 @@ def test_the_presets_are_the_one_click_selections_of_the_project(modelled) -> No
     assert plots.idealization_models(path) == [MODEL]
 
 
+def test_the_states_of_a_model_are_listed_and_counted_without_its_paths(tmp_path) -> None:
+    # #2064: a store whose paths cannot be read still lists and counts the states.
+    import h5py
+
+    from _analysis_store import build_store_with_model
+
+    project, _keys = build_store_with_model(
+        tmp_path, np.zeros((2, 20), dtype=int), np.array([0.2, 0.8]), model_name=MODEL
+    )
+    with h5py.File(project.path, "r+") as f:
+        group = f["idealization"][MODEL]
+        del group["state_path"], group["idealized"]
+
+    assert plots.state_levels(project.path, MODEL) == pytest.approx([0.2, 0.8])
+    assert plots._model_state_count(project.path, MODEL) == 2
+
+    # A model that stores no means keeps its count, and has no level for a state.
+    with h5py.File(project.path, "r+") as f:
+        del f["idealization"][MODEL]["mean"]
+    assert plots.state_levels(project.path, MODEL) == [None, None]
+    assert plots._model_state_count(project.path, MODEL) == 2
+
+
 # --- apparent E (#933) ----------------------------------------------------------
 
 

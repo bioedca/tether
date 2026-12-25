@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CATEGORY_SLOTS",
     "CURATION_SCOPE",
+    "ROW_KEYS_PROPERTY",
     "UNCATEGORIZED_CLASS",
     "WINDOW_LARGE_STEP",
     "Command",
@@ -717,6 +718,10 @@ _ACTION_ORDER: dict[CurationAction, int] = {
 #: dynamic property ``tetherTextEntry = True`` (for custom editors).
 _TEXT_ENTRY_PROPERTY = "tetherTextEntry"
 
+#: The dynamic property of a table that keeps the plain Up and Down arrows for its own rows
+#: while it has the focus (#2140).
+ROW_KEYS_PROPERTY = "tetherRowKeys"
+
 
 def is_text_entry(widget: Any) -> bool:
     """Whether ``widget`` is a focused text editor exempt from the keymap."""
@@ -770,6 +775,9 @@ class CurationEventFilter:
     parent, and an app-level filter is re-invoked for each parent. Checking the
     focus widget (which stays the text field throughout propagation) keeps the
     category field fully exempt, so editing text never fires a curation action.
+
+    A focused table with the property [`ROW_KEYS_PROPERTY`][] keeps the plain ``↑`` and ``↓``,
+    which choose its row (#2140). ``←`` and ``→`` still change the molecule there.
 
     A focused push button keeps the keys it owns natively — ``Space``, ``Enter``
     and ``Return`` (#832) — so the start-page buttons and **Un-reject selected**
@@ -831,6 +839,8 @@ class CurationEventFilter:
         key = QtCore.Qt.Key
         self._space_key = _as_int(key.Key_Space)
         self._activate_keys = frozenset({_as_int(key.Key_Return), _as_int(key.Key_Enter)})
+        # The keys that choose a row in a table that asks for them (#2140).
+        self._row_keys = frozenset({_as_int(key.Key_Up), _as_int(key.Key_Down)})
 
         # Lazily define the QObject subclass so the module stays Qt-free to import. It holds
         # this object weakly: a class that reaches its own object is never freed (#2095).
@@ -982,6 +992,8 @@ class CurationEventFilter:
                 # An auto-default button clicks itself on Enter; a disabled one
                 # takes no action. Neither curates.
                 return False
+        if key in self._row_keys and not modifiers and self._keeps_row_keys(focus):
+            return False  # the table moves its own row
         command = self._keymap.command_for(key, modifiers)
         if command is None:
             return False  # unmapped: let the native widget handle it
@@ -1004,6 +1016,12 @@ class CurationEventFilter:
             self._focus_dock.setFocus()
         self._consumed_press_keys.add(key)
         return True
+
+    def _keeps_row_keys(self, widget: Any) -> bool:
+        """Whether ``widget`` is a table that chooses its row with Up and Down (#2140)."""
+        return isinstance(widget, self._qtwidgets.QAbstractItemView) and bool(
+            widget.property(ROW_KEYS_PROPERTY)
+        )
 
     def _push_button(self, widget: Any) -> Any:
         """``widget`` if it is a button that keeps its keys, else ``None`` (#832).

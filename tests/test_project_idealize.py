@@ -68,6 +68,7 @@ from tether.project.idealize import (  # noqa: E402
     list_idealizations,
     live_molecule_keys,
     read_idealization,
+    read_model_states,
     refit_membership,
     reidealize,
     stale_molecule_keys,
@@ -1288,6 +1289,47 @@ def test_a_stored_path_with_a_wide_extra_axis_is_refused_where_it_is_used(tmp_pa
 
     idealize_molecules(proj, nstates=2, overwrite=True, _runner=fit)
     assert read_idealization(proj, "vbconhmm").state_paths.shape == (2, 30)
+
+
+# --- the states of a model, without its paths (#2064) --------------------------
+
+
+def test_the_states_of_a_model_read_without_its_paths(tmp_path, monkeypatch) -> None:
+    import h5py
+
+    proj, _ = _build_store(tmp_path / "s.tether", _step_trace(3, 30), _step_trace(3, 30))
+    idealize_molecules(proj, nstates=2, _runner=_make_runner({2: -1.0}, []))
+    read: list[str] = []
+    real = h5py.Dataset.__getitem__
+
+    def recorded(dataset, *args, **kwargs):
+        read.append(dataset.name.rsplit("/", 1)[-1])
+        return real(dataset, *args, **kwargs)
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", recorded)
+    states = read_model_states(proj, "vbconhmm")
+    assert read == ["mean"]
+
+    # The full reader gives the same values, and the recorder sees the paths it loads.
+    full = read_idealization(proj, "vbconhmm")
+    assert {"idealized", "state_path"} <= set(read)
+    assert states.nstates == full.nstates == 2
+    np.testing.assert_array_equal(states.means, full.means)
+
+
+def test_the_states_of_a_model_with_no_means_and_of_an_absent_model(tmp_path) -> None:
+    import h5py
+
+    proj, _ = _build_store(tmp_path / "s.tether", _step_trace(2, 30), _step_trace(2, 30))
+    with pytest.raises(KeyError, match="no /idealization/vbconhmm in s.tether"):
+        read_model_states(proj.path, "vbconhmm")
+    idealize_molecules(proj, nstates=2, _runner=_make_runner({2: -1.0}, []))
+    with h5py.File(proj.path, "r+") as f:
+        del f["idealization/vbconhmm/mean"]
+
+    states = read_model_states(proj.path, "vbconhmm")
+
+    assert (states.nstates, states.means) == (2, None)
 
 
 # --- analysis-window unset fallback ------------------------------------------
