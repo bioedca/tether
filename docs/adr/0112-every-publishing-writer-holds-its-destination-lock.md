@@ -388,3 +388,18 @@ succeeds with hard links, and without them `publish_lock` refuses the lock that 
 design and `tether lock recover` are unchanged. Enforced by `tests/test_project_guarded_publish.py`:
 a process killed between the two removals, a failure of each removal, an entry that appears before
 the guard is held, a second hard-link name, and the locks that must stay.
+
+## Amendment, 2026-12-25 — the writers of a new project let an abandoned reservation pass (#1874)
+
+The amendments above act only at the publish, because its callers refused an existing output before
+they built anything. So after a killed publish, the next run of the same writer still refused the
+name.
+
+**The rule.** `reconstruct_project`, `import_analysis_only_project` and `export_subset_tether`,
+without overwrite, treat an abandoned reservation as an absent output at their early check too. They
+ask one function, `is_abandoned_reservation`, which uses the definition above. It only reads: it
+takes and recovers no lock. The publish judges the entry again, and it alone removes the file and the
+lock. Every other existing output is refused as before, and the `--overwrite` paths are unchanged.
+Enforced by `tests/test_project_guarded_publish.py`, for each writer: after a killed publish the
+project is written, the file and the lock are unchanged when the publish starts, and each other entry
+is refused before the build.

@@ -74,7 +74,11 @@ from tether.idealize.smd import SMDData
 from tether.io.deeplasi import DeepLasiTraces
 from tether.io.filename import ParsedFilename, parse_filename
 from tether.io.schema import TABLE
-from tether.project._guarded_publish import publish_staged_project, require_publish_guard
+from tether.project._guarded_publish import (
+    is_abandoned_reservation,
+    publish_staged_project,
+    require_publish_guard,
+)
 from tether.project.conditions import set_category_list, sync_conditions
 from tether.project.core import Project
 from tether.project.correct import compute_corrected_fret
@@ -462,7 +466,8 @@ def import_analysis_only_project(
     Raises
     ------
     FileExistsError
-        If ``output_path`` exists and ``overwrite`` is ``False``.
+        If ``output_path`` exists and ``overwrite`` is ``False``, unless it is the empty
+        file that a killed publish left (#1874).
     tether.project.lock.PublishGuardRequiredError
         If ``overwrite`` would replace an existing project without a
         ``publish_guard``, so the atomic publish cannot bypass the single-writer
@@ -475,12 +480,15 @@ def import_analysis_only_project(
     import h5py  # noqa: PLC0415
 
     output_path = Path(output_path)
-    if output_path.exists() and not overwrite:
+    # A killed publish's empty file is no project: the publish below replaces it (#1874).
+    abandoned = not overwrite and is_abandoned_reservation(output_path)
+    if output_path.exists() and not (overwrite or abandoned):
         raise FileExistsError(f"{output_path} exists (pass overwrite=True to replace)")
     # The atomic publish below is destructive, and the store is built at a fresh
     # tmp_path, so Project.create never sees output_path. Replacing an existing project
     # therefore needs the caller to hold its writer lock (#346, ADR-0112, §5.4).
-    require_publish_guard(output_path, publish_guard)
+    if not abandoned:
+        require_publish_guard(output_path, publish_guard)
 
     donor, acceptor, windows, source_kind = _normalize_source(source)
     _validate_traces(donor, acceptor)

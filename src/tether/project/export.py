@@ -1296,8 +1296,9 @@ def export_subset_tether(
     KeyError
         If a requested ``molecule_key`` matches no store row (a typo — fail loudly).
     FileExistsError
-        If ``out_path`` already exists and ``overwrite`` is ``False``, or appears there
-        during the export.
+        If ``out_path`` already exists and ``overwrite`` is ``False``, unless it is the
+        empty file that a killed publish left (#1874), or appears there during the
+        export.
     LockError
         What ``publish_guard`` raises, such as
         [`LockError`][tether.project.lock.LockError] when the lock of ``out_path`` was
@@ -1322,12 +1323,14 @@ def export_subset_tether(
         assert_is_compatible_project,
         create_project,
     )
+    from tether.project._guarded_publish import is_abandoned_reservation  # noqa: PLC0415
 
     path = _project_path(project)
     assert_is_compatible_project(path)
     out_path = Path(out_path)
     refuse_source_destination(path, out_path)
-    if out_path.exists() and not overwrite:
+    # A killed publish's empty file is no project: _publish_new replaces it (#1874).
+    if out_path.exists() and not overwrite and not is_abandoned_reservation(out_path):
         # Enforced here (not via create_project's w- mode) because the subset is staged
         # to a temp sibling and atomically moved into place — os.replace always clobbers.
         raise FileExistsError(f"{out_path} already exists; pass overwrite=True to replace it")
