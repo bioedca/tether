@@ -159,8 +159,11 @@ class FeatureValue:
 
 
 def format_value(value: float, unit: str) -> str:
-    """Return the text of a value: ``"undefined"`` for ``NaN``, ``"yes"``/``"no"`` for a flag."""
-    if math.isnan(value):
+    """Return the text of a value: ``"yes"``/``"no"`` for a flag.
+
+    A value that is not finite (``NaN`` or an infinity) is ``"undefined"`` in every unit.
+    """
+    if not math.isfinite(value):
         return "undefined"
     if unit == "flag":
         return "yes" if value >= 0.5 else "no"
@@ -1036,8 +1039,9 @@ class SimilarTraces:
         The labels of the features with one value for every searchable molecule. They add
         nothing to any distance.
     n_unsearchable:
-        How many molecules of the scope have an undefined feature value, so no distance.
-        They are not in ``results`` and stay in the project.
+        How many molecules of the scope have no distance: those with no feature row (a
+        partial cache) and those with an undefined feature value. They are not in
+        ``results`` and stay in the project.
     reason:
         Why there is no result, in plain words, else ``None``.
     detail:
@@ -1178,7 +1182,7 @@ def similar_traces(project_path: str | Path, row: int, *, scope: str = "movie") 
         constant_features=tuple(label for label, v in zip(labels, varies, strict=True) if not v),
         n_unsearchable=sum(
             1
-            for mid in index.unindexed_ids
-            if mid in row_of_id and scope_of[row_of_id[mid]] == scope_id
+            for mid, own in zip(ids, scope_of, strict=True)
+            if own == scope_id and not index.contains(mid)
         ),
     )

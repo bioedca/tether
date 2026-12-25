@@ -509,6 +509,10 @@ _IDEALIZATION_PER_MOLECULE: frozenset[str] = frozenset(
 #: the §7.9 subset embed set (patches/coordinates/corrected/idealization/provenance).
 _SUBSET_VERBATIM_GROUPS: tuple[str, ...] = ("conditions", "settings", "calibration", "models")
 
+#: The members of those groups that a subset does not carry. A candidate of a model scan
+#: (ADR-0181) holds the state path of every molecule of its fit, also of those not exported.
+_SUBSET_LEFT_OUT: dict[str, frozenset[str]] = {"settings": frozenset({"scan_candidates"})}
+
 
 def _selected_keys(molecules: np.ndarray, rows: list[int]) -> set[str]:
     """The set of ``molecule_key`` values carried by the selected store rows."""
@@ -868,8 +872,13 @@ def _source_user_names(
     return names
 
 
-def _copy_group_aliased(src_group: object, dst_parent: object, aliases: _CuratorAliases) -> None:
-    """Copy ``src_group`` under ``dst_parent``, writing name-bearing datasets aliased.
+def _copy_group_aliased(
+    src_group: object,
+    dst_parent: object,
+    aliases: _CuratorAliases,
+    left_out: frozenset[str] = frozenset(),
+) -> None:
+    """Copy ``src_group`` without ``left_out``, writing name-bearing datasets aliased.
 
     A name-bearing dataset is built from its aliased rows (never copied and then
     overwritten, because HDF5 does not reclaim the old string bytes), and a path in
@@ -883,6 +892,8 @@ def _copy_group_aliased(src_group: object, dst_parent: object, aliases: _Curator
     for key, val in src_group.attrs.items():  # type: ignore[attr-defined]
         dst_group.attrs[key] = _copied_attr(key, val, aliases)
     for member in src_group:  # type: ignore[attr-defined]
+        if member in left_out:
+            continue
         item = src_group[member]  # type: ignore[index]
         if isinstance(item, h5py.Group):
             _copy_group_aliased(item, dst_group, aliases)
@@ -1022,17 +1033,25 @@ def _copy_verbatim_groups(src: object, dst: object, aliases: _CuratorAliases | N
     Preserves ``/conditions`` (+ its per-condition category lists and re-key audit),
     ``/settings`` (extraction provenance), ``/calibration``, and ``/models`` intact —
     small metadata that keeps the subset self-describing and referentially complete.
-    With ``aliases`` the copy replaces the user names in those metadata groups.
+    With ``aliases`` the copy replaces the user names in those metadata groups. The
+    candidates of a model scan stay behind ([`_SUBSET_LEFT_OUT`][]).
     """
     for grp in _SUBSET_VERBATIM_GROUPS:
         if grp not in src:
             continue
         if grp in dst:
             del dst[grp]
-        if aliases is None:
+        left_out = _SUBSET_LEFT_OUT.get(grp, frozenset())
+        if aliases is not None:
+            _copy_group_aliased(src[grp], dst, aliases, left_out)
+        elif left_out.isdisjoint(src[grp]):
             src.copy(grp, dst, name=grp)
         else:
-            _copy_group_aliased(src[grp], dst, aliases)
+            # Never copied and then deleted: HDF5 does not reclaim the old bytes.
+            into = dst.create_group(grp)
+            into.attrs.update(src[grp].attrs)
+            for member in set(src[grp]) - left_out:
+                src.copy(f"{grp}/{member}", into, name=member)
 
 
 def _copy_sources(
@@ -1245,7 +1264,8 @@ def export_subset_tether(
     ``/idealization`` model (filtered to the exported molecules), the ``/labels``
     provenance rows and their ``/labels/reject_log`` reasons, their
     ``/calibration_windows`` rows (#1471), and the
-    ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim. The
+    ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim, without
+    the candidates of a model scan (``/settings/scan_candidates``, ADR-0181). The
     source **raw** traces are embedded only when ``include_raw=True``.
 
     Movie-less & raw-reconstructability (§5.4). The subset carries **no** ``/movies``

@@ -97,10 +97,10 @@ def header_text(
             + "."
         )
     if n_unsearchable:
-        were = "molecule has" if n_unsearchable == 1 else "molecules have"
+        one = n_unsearchable == 1
         lines.append(
-            f"{n_unsearchable} {were} an undefined feature value, so no distance, "
-            "and they are not listed."
+            f"{n_unsearchable} {'molecule has' if one else 'molecules have'} a missing or "
+            f"undefined feature value, so no distance, and {'is' if one else 'are'} not listed."
         )
     return "\n".join(lines)
 
@@ -302,9 +302,7 @@ class SimilarPanel:
             self._empty.show(header, offer=offer_compute)
         else:
             self._empty.hide()
-        index = self._scope.findData(scope)
-        if index >= 0:
-            self._scope.setCurrentIndex(index)
+        self.show_scope(scope)
         table = self._table
         table.clearSelection()
         table.setRowCount(len(rows))
@@ -314,6 +312,12 @@ class SimilarPanel:
         self._category.clear()
         self._category.addItems(list(categories))
         self._sync_assign()
+
+    def show_scope(self, scope: str) -> None:
+        """Name ``scope`` in the scope box, with no new search (#1898)."""
+        index = self._scope.findData(scope)
+        if index >= 0:
+            self._scope.setCurrentIndex(index)
 
     def update_row(self, index: int, state: str, category: str) -> None:
         """Show result ``index``'s new curation state and category."""
