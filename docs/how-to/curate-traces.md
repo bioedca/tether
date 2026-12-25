@@ -184,8 +184,8 @@ hide or show the path and its lines. This changes the view only. The path stays 
 A table of the **Factor review** dock is different while it has the focus. There,
 **Up arrow** and **Down arrow** choose a row of the table. **Left arrow** and
 **Right arrow** still change the molecule. **Process → Review factors** opens the dock and moves
-the focus to the list of its pages. While that list has the focus, **Up arrow**, **Down arrow**
-and **Space** act on the list and not on the molecule.
+the focus to the list of its pages. **Up arrow** and
+**Down arrow** then choose a page, and **Space** opens the list. The molecule stays the same.
 
 ### See the state of each molecule
 
