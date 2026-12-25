@@ -2848,6 +2848,8 @@ class TetherShell:
             detail=self._detail,
             # Open in Curate opens the new project in Curate (#1950).
             open_in_curate=self.open_in_curate,
+            # The low-confidence dialog offers the mapping page (#351, #917).
+            open_mapping=lambda: self._channel_map.open_mapping(),
         )
         return self._extraction.widget
 
@@ -2884,6 +2886,9 @@ class TetherShell:
             frame_time_changed=self._refresh_frame_times,
             relinked=self.refresh_movies,
         )
+        # The frame-time table gives each movie's id at the Expert level (#1944, #2201).
+        self._import_page.set_detail_level(self._detail.level)
+        self._detail.changed.connect(self._import_page.set_detail_level)
         return self._import_page.widget
 
     def _refresh_frame_times(self) -> None:
@@ -2944,8 +2949,9 @@ class TetherShell:
 
         Make a channel map from a bead video or image, or choose a saved one, and extract
         a later movie with it. Each action is a service command (map, extract), run on a
-        background worker of its own so the window stays live; the mapping page itself is
-        #917.
+        background worker of its own so the window stays live. The first entry opens the
+        mapping page, which accepts a map in the open project under its session lock and gives
+        it to the extraction page (#917).
         """
         from tether.gui.calibration import ChannelMapActions
         from tether.gui.messages import Level
@@ -2956,6 +2962,10 @@ class TetherShell:
             window=self._window,
             warning=lambda message: self._status(message, Level.WARNING),
             folders=self._folders,
+            project_path=lambda: self._project_path,
+            run_write=self.run_correction_write,
+            curator=lambda: self.curator_name,
+            use_map=lambda source, path: self._extraction.set_registration(source, path),
         )
         self._calibration_menu = menu
         self._act_make_map = menu.addAction("&Make channel map…")
@@ -3508,9 +3518,13 @@ class TetherShell:
         self._sync_start_page()
 
     @staticmethod
-    def _row_name(row: int, trace: TraceView) -> str:
-        """The name a list row shows for ``trace``: its own, else ``mol-<row>``."""
-        return trace.name or f"mol-{row}"
+    def _row_name(store_row: int, trace: TraceView) -> str:
+        """The name the list shows for ``trace``: its own, else ``mol-<store_row>``.
+
+        ``store_row`` is the trace's ``/molecules`` row, not its list row: the two differ
+        when the list is in the ranker's order (#2134).
+        """
+        return trace.name or f"mol-{store_row}"
 
     def molecule_name(self, key: str, row: int | None = None) -> str:
         """The name the molecule list shows for the molecule ``key`` (#1934).
@@ -5415,7 +5429,8 @@ class TetherShell:
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
             # In a column sort the place is the row's place in the table, and the order is
             # named (#1928).
-            place = self._molecule_view.position_text(row, self._row_name(row, trace))
+            name = self._row_name(self._store_row(row), trace)
+            place = self._molecule_view.position_text(row, name)
             # A molecule no stored fit holds shows no idealized path: say why (#2132).
             shown = self._trace_dock.idealization_shown
             self._status(f"{place}; {no_path}" if no_path and shown else place)
@@ -6091,7 +6106,7 @@ class TetherShell:
         if not 0 <= row < len(self._traces):
             self._unavailable(feature, "no molecule is selected")
             return
-        label = self._row_name(row, self._traces[row])
+        label = self._row_name(self._store_row(row), self._traces[row])
         if self._roundtrip is None:
             self._unavailable(feature, self._roundtrip_error or "no movie is shown")
             return
@@ -12215,6 +12230,8 @@ class TetherShell:
         self._channel_map.close()
         # The same for a running preview or extraction of the Prepare page (#350).
         self._extraction.close()
+        # The level outlives the page: it no longer reaches a closed one (#2201).
+        self._detail.changed.disconnect(self._import_page.set_detail_level)
         self._import_page.close()
         self._busy_indicator.stop()
         self._messages.close()

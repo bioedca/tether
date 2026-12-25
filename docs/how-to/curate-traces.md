@@ -1167,7 +1167,8 @@ Only one Tether window at a time can write a project. When another curator holds
 project opens read-only and a banner says who holds it. You can still curate. Click
 **Curate into my own copy…** on the banner and choose a file for your copy. The application
 suggests a name beside the project with your curator name in it, for example
-`movie.ana.tether`.
+`movie.ana.tether`. The copy cannot have the file name of the project, also not in another
+folder.
 
 The application copies the traces, the movies and the curation state into that file. Then it
 opens the file, and you can write it. It only reads the locked project. The window title and
@@ -1193,6 +1194,9 @@ curation log. It never changes or removes a row. A molecule that you had not dec
 decision of the copy. A molecule where the two decisions differ keeps your decision.
 
 If a copy changed after the preview, the merge writes nothing. Then choose the copies again.
+
+If the merge of a later copy fails, the copies before it stay merged. The status bar names them
+and each condition whose ranker model needs a retrain.
 
 Choose the filter **Curators disagree** in the molecule list to see these molecules, and
 accept or reject each one. A file that is not a copy of this project is refused, and nothing
@@ -1220,7 +1224,7 @@ takes effect at once. The menu items of each setting still work, for example **V
 They show the same value as the window.
 
 **Theme** offers eight themes for the window, four light and four dark, and **System**. The
-picture under it shows a theme when you point at its name in the list. The window changes when you
+picture beside it shows a theme when you point at its name in the list. The window changes when you
 select the name. The plots and the movie viewer change with it.
 
 **Default work folder** is where a save dialog starts when no project is open. **Extract…**
