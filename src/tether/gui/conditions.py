@@ -34,7 +34,8 @@ per-condition **confirm / correct** prompt:
 **Plain words (#1968).** The window says *named*, *not named yet* and *needs checking* for
 ``ok``, ``dangling`` and ``inconsistent``, and its buttons read **Use the names from the file
 names** (materialize) and **Name this condition…** (re-key). The technical terms show only at
-the Expert detail level (``TECHNICAL_TERMS``). Each
+the Expert detail level (``TECHNICAL_TERMS``). A condition with no name has a hint of its
+members in the **Files** column (#2038). Each
 field of the editor is an editable list of the values the project already uses, with its unit
 beside it. The records written and the validation rules are unchanged.
 
@@ -61,6 +62,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
+    import numpy as np
     from pyqtgraph.Qt import QtWidgets
 
     from tether.gui.tags import TagPanel
@@ -190,6 +192,28 @@ def _key_summary(key: ConditionKey) -> str:
     if key.laser_power is not None:
         parts.append(f"{key.laser_power:g}mW")
     return " · ".join(parts)
+
+
+def _file_hints(molecules: np.ndarray) -> dict[str, str]:
+    """The hint of each condition's source files, by ``condition_id`` (#2038).
+
+    It names the first file with a recorded name, in stored order, and counts the other files.
+    It reads nothing but the condition's own molecules, so naming another condition does not
+    change it. Two movies can have one file name, so files are counted by ``movie_id``; an
+    imported dataset has none and counts by its name.
+    """
+    files: dict[str, dict[str, str]] = {}
+    for row in molecules[["condition_id", "movie_id", "source_filename"]]:
+        condition_id, movie_id, name = (
+            value.decode("utf-8") if isinstance(value, bytes) else str(value) for value in row
+        )
+        files.setdefault(condition_id, {}).setdefault(movie_id or name, name)
+    hints = {}
+    for condition_id, names in files.items():
+        first = next((name for name in names.values() if name), "file name not recorded")
+        others = len(names) - 1
+        hints[condition_id] = f"{first} and {others} more" if others else first
+    return hints
 
 
 class ConditionKeyEditor:
@@ -377,7 +401,7 @@ class ConditionKeyEditor:
 class ConditionValidationDialog:
     """A per-condition confirm/correct prompt over `validate_conditions` (PRD §5.1)."""
 
-    _COLUMNS = ("Condition", "Molecules", "Status", "Tags")
+    _COLUMNS = ("Condition", "Molecules", "Status", "Tags", "Files")
 
     def __init__(
         self,
@@ -425,6 +449,8 @@ class ConditionValidationDialog:
 
         self._table = QtWidgets.QTableWidget(0, len(self._COLUMNS))
         self._table.setHorizontalHeaderLabels(list(self._COLUMNS))
+        # Files shows beside the condition; the other columns keep their numbers (#2038).
+        self._table.horizontalHeader().moveSection(self._COLUMNS.index("Files"), 1)
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
@@ -522,7 +548,10 @@ class ConditionValidationDialog:
 
     @property
     def table(self) -> QtWidgets.QTableWidget:
-        """The single-row-selection ``QTableWidget`` of Condition / Molecules / Status."""
+        """The single-row-selection ``QTableWidget`` of conditions, one per row.
+
+        The **Files** column shows only while a condition has no name (#2038).
+        """
         return self._table
 
     @property
@@ -614,6 +643,7 @@ class ConditionValidationDialog:
         """Rebuild the table from the current referential-validation state."""
         from pyqtgraph.Qt import QtWidgets
 
+        from tether.imaging.extract import read_molecules
         from tether.services.curation import condition_tags
 
         report = self._project.validate_conditions()
@@ -623,6 +653,10 @@ class ConditionValidationDialog:
         selected = self.selected_condition_id()
 
         self._row_ids = sorted(members)
+        # Only a condition with no name needs the hint, and only then is the column shown.
+        any_unnamed = any(cid not in keys for cid in self._row_ids)
+        hints = _file_hints(read_molecules(self._project.path)) if any_unnamed else {}
+        self._table.setColumnHidden(self._COLUMNS.index("Files"), not any_unnamed)
         self._table.setRowCount(len(self._row_ids))
         unnamed = 0
         for row, cid in enumerate(self._row_ids):
@@ -647,6 +681,8 @@ class ConditionValidationDialog:
             self._table.setItem(row, 2, QtWidgets.QTableWidgetItem(status_text))
             tags = ", ".join(self._condition_tags.get(cid, ()))
             self._table.setItem(row, 3, QtWidgets.QTableWidgetItem(tags))
+            files = hints.get(cid, "") if key is None else ""
+            self._table.setItem(row, 4, QtWidgets.QTableWidgetItem(files))
         self._table.resizeColumnsToContents()
         if selected in self._row_ids:
             self._table.selectRow(self._row_ids.index(selected))
