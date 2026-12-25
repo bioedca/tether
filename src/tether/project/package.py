@@ -160,7 +160,9 @@ class PackagePlan:
     ``unverified_sources`` holds the file of each source in ``unverified``, with the frame
     files of a ``.vsi`` source, and the file of each source that cannot be read.
     ``placeholders`` names each project and map file that was not read because a cloud
-    provider keeps its data (``download=False`` only, #1899).
+    provider keeps its data (``download=False`` only, #1899), and ``source_placeholders``
+    each source whose data, or the data of a frame file of it, the copy would download
+    (``download=False`` only, #2204).
     """
 
     files: tuple[PlannedFile, ...]
@@ -170,11 +172,14 @@ class PackagePlan:
     duplicates: tuple[PlannedFile, ...] = ()
     unverified_sources: tuple[Path, ...] = ()
     placeholders: tuple[str, ...] = ()
+    source_placeholders: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
-        """Whether every file was found and read and every source has a known checksum."""
-        return not (self.missing or self.unverified or self.placeholders)
+        """Whether every file was found, every source has a checksum, and no placeholder is left."""
+        return not (
+            self.missing or self.unverified or self.placeholders or self.source_placeholders
+        )
 
 
 @dataclass(frozen=True)
@@ -310,7 +315,9 @@ def plan_package(
     A project, a source or a map file that cannot be read is listed in ``missing`` with the
     reason. With ``download=False``, a project or a map file that a cloud provider keeps as a
     placeholder ([`is_placeholder`][tether.services.movie_locations.is_placeholder]) is not
-    read and is listed in ``placeholders``. The plan never reads a source.
+    read and is listed in ``placeholders``. A source that is one, or that has a frame file
+    that is one, is listed in ``source_placeholders``, once for each file. The plan never
+    reads a source.
 
     ``cancel`` is asked between the blocks of each project and map file read.
 
@@ -332,6 +339,7 @@ def plan_package(
     unverified: list[str] = []
     missing_sources: list[MissingSource] = []
     placeholders: list[str] = []
+    source_placeholders: dict[str, str] = {}
     found_at = {
         (Path(project).absolute(), source_id): Path(value).absolute()
         for (project, source_id), value in (located or {}).items()
@@ -397,6 +405,14 @@ def plan_package(
                 missing_sources.append(relink)
                 unverified_sources.append(local)
                 continue
+            # Two projects can record one file by other paths, such as ``../movies/a.tif``.
+            real = os.path.realpath(local)
+            if not download and real not in source_placeholders and is_placeholder(local):
+                text = placeholder_text(label, local)
+                offline = [frame.name for frame, _ in frames if is_placeholder(frame)]
+                if offline:
+                    text += f" (frame files not on this disk: {', '.join(offline)})"
+                source_placeholders[real] = text
             if not _SHA256.fullmatch(identity):
                 # The checksum names a folder of the package, so it must be one (CWE-22).
                 why = "records a checksum that is not a SHA-256"
@@ -447,6 +463,7 @@ def plan_package(
         tuple(duplicates),
         tuple(dict.fromkeys(unverified_sources)),
         tuple(placeholders),
+        tuple(source_placeholders.values()),
     )
 
 
@@ -516,7 +533,7 @@ def write_package(
     from tether.io.movie_identity import content_sha256  # noqa: PLC0415
 
     if not plan.complete:
-        problems = plan.missing + plan.unverified + plan.placeholders
+        problems = plan.missing + plan.unverified + plan.placeholders + plan.source_placeholders
         raise PackageError("the package is not complete:", problems)
     unsafe = [f.path for f in plan.files if not _safe_path(f.path)]
     if unsafe:

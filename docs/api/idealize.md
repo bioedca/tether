@@ -25,6 +25,8 @@ same `molecule_key`. To choose the molecules of a condition as `tether idealize`
 
 ::: tether.idealize.parity
 
+::: tether.idealize.scan
+
 ::: tether.idealize.smd
 
 ::: tether.idealize.supervisor

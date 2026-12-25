@@ -111,6 +111,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.project.review_snapshots
 
+::: tether.project.scan
+
 ::: tether.project.sources
 
 ::: tether.project.summary
