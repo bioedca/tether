@@ -1092,6 +1092,75 @@ def test_a_movie_not_shown_says_why_and_whose_fault_it_is(
     assert again == [m.text for m in lines] * 2
 
 
+class _PlainPanel:
+    """A movie panel that shows each movie it is given, in an empty window and not a viewer."""
+
+    active_index = 0
+    current_frame = 0
+    n_frames = 5
+
+    def __init__(self) -> None:
+        from pyqtgraph.Qt import QtWidgets
+
+        self.qt_window = QtWidgets.QMainWindow()
+        self._n_movies = 0
+
+    def add_movie(self, _reader, **_kwargs) -> int:
+        self._n_movies += 1
+        return self._n_movies - 1
+
+    def set_active_movie(self, index: int) -> None:
+        self.active_index = index
+
+    def set_frame(self, frame: int) -> None:
+        self.current_frame = frame
+
+    def center_on(self, *_args, **_kwargs) -> None:
+        pass
+
+    def connect_spot_click(self, _callback) -> None:
+        pass
+
+    def connect_frame_changed(self, _callback) -> None:
+        pass
+
+    def close(self) -> None:
+        self.qt_window.close()
+
+
+@pytest.mark.parametrize(
+    ("damaged", "line"),
+    [
+        (("mov-1", "mov-2"), "Movies read again: 0 shown; 2 of 2 movie(s) not shown"),
+        (("mov-2",), "Movies read again: 1 shown; 1 of 2 movie(s) not shown"),
+    ],
+    ids=["every-movie-fails", "one-of-two-fails"],
+)
+def test_the_line_after_movies_are_read_again_counts_the_movies_shown(
+    section_shell, tmp_path, monkeypatch, damaged, line
+) -> None:
+    # Both files are there, so the project reads both movies as available. The line counts
+    # those that the panel shows after the retry, so its two parts agree (#2299).
+    from tether.gui import shell as shell_mod
+
+    files = {"mov-1": tmp_path / "first_010.tif", "mov-2": _second_movie(tmp_path)}
+    shutil.copyfile(MOVIE_FIXTURE, files["mov-1"])
+    for movie_id in damaged:
+        files[movie_id].write_bytes(b"not a TIFF")
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: None)
+    monkeypatch.setattr(shell_mod, "_new_movie_panel", _PlainPanel)
+    shell = _open(section_shell, _store(tmp_path, uri=str(files["mov-1"]), second=files["mov-2"]))
+
+    assert shell.refresh_movies()
+
+    assert shell.status_message == line
+    model = shell.movie_switcher.model()
+    assert [model.item(row).isEnabled() for row in range(2)] == [
+        movie_id not in damaged for movie_id in files
+    ]
+    assert (shell.movie_panel is None) == (len(damaged) == 2)
+
+
 @pytest.mark.parametrize(
     ("error", "reason"),
     [
