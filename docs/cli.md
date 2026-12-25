@@ -1831,6 +1831,10 @@ The approval is one row of `/settings/approvals`. The row holds the step and the
 in this project, the row also names that recipe. `tether run RECIPE --resume` then goes on past
 the step.
 
+For a subject that starts with a hyphen, write `--subject=SUBJECT`, for example `--subject=-FMN`.
+If the subject also holds a space, put quotes around the whole word, for example
+`"--subject=-FMN 1"`. The command that `tether run` prints has this form.
+
 **Exit codes:**
 
 - `0`: Tether recorded the approval.
@@ -3022,6 +3026,9 @@ published line gives the publication date, the version of the record and the DOI
 the Zenodo sandbox is a test: its line says "not a publication", and `--json` gives it no
 citation. A new version of a record has its own deposit id and its own line, and the earlier
 lines stay.
+
+A deposit line shows a character that cannot be printed as text, for example the escape
+character as `\x1b`. So the values of a project from another person cannot act on the terminal.
 
 **How the next step is chosen.** Tether looks for these, in this order:
 

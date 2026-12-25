@@ -2548,8 +2548,11 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     if stop.report:
         print(f"  evidence: {stop.report}", file=sys.stderr)
     report = stop.report or "REPORT.json"
-    approve = ("tether", "approve", stop.project, stop.step, "--subject", stop.subject)
-    print(f"  approve:  {_command_line(*approve, '--report', report)}", file=sys.stderr)
+    # argparse reads a separate word that starts with "-" as an option (#2183).
+    dashed = stop.subject.startswith("-")
+    subject = (f"--subject={stop.subject}",) if dashed else ("--subject", stop.subject)
+    approve = ("tether", "approve", stop.project, stop.step, *subject, "--report", report)
+    print(f"  approve:  {_command_line(*approve)}", file=sys.stderr)
     print(f"  continue: {_resume_line(args)}", file=sys.stderr)
 
 
@@ -3020,7 +3023,17 @@ def _format_readiness(r: ProjectReadiness) -> str:
 
 
 def _deposit_line(d: DepositRecord) -> str:
-    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication."""
+    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication.
+
+    The project can come from another party, so a character of its values that cannot be
+    printed is escaped, as ``tether batch`` escapes a recorded movie name (#1996).
+    """
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    return _printable(_deposit_text(d))
+
+
+def _deposit_text(d: DepositRecord) -> str:
     head = f"{d.site} {d.deposit_id}"
     if d.is_sandbox:
         kind = "test draft" if d.is_draft else "test record"
