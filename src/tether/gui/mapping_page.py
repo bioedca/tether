@@ -13,6 +13,8 @@ and accepts the map or revises it:
   A fit that finds too few beads shows the spots it did find, and says what to change.
 * **To revise** the map, the person changes the channels, the detection method or its threshold,
   or removes pairs, and fits again. A removed pair stays in the list and can be put back.
+* The map can hold **default frame steps** (#1435, #1437): the turns, flips, moves and crops that
+  each later movie gets before the map splits it. They do not change the bead image or the fit.
 * **Accept** records who accepted the map and when in the open project, a ``map.accept`` approval
   on the evidence of the map's report (ADR-0102), and gives the map to the extraction page. A map
   over its gate first asks in the dialog of a low-confidence registration
@@ -32,9 +34,12 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.geometry_steps import StepsEditor
 from tether.gui.registration_dialog import OverGateChoice, OverGateDialog, map_words
 from tether.services import maps as map_service
+from tether.services.base import RequestRefused
 from tether.services.maps import MapCreateRequest
+from tether.services.movie_import import read_steps
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -77,6 +82,10 @@ STALE_TEXT = "The settings changed. Click Fit again to see their result."
 NO_PROJECT_TEXT = (
     "Not accepted: an acceptance is recorded in the open project, and no project is open. Open "
     "a project, or click Use in extraction to make one with this map, and accept the map then."
+)
+_STEPS_TEXT = (
+    "Each later movie gets these steps before the map splits it, unless the movie has its own. "
+    "They do not change the bead image."
 )
 _WAIT_TEXT = "Wait for the running fit to finish."
 _NO_MAP_TEXT = "There is no map yet: fit one first."
@@ -254,6 +263,32 @@ class MappingPage:
         )
         self._threshold.textChanged.connect(self._settings_changed)
         form.addRow("Detection &threshold", self._threshold)
+        self._steps_label = QtWidgets.QLabel()
+        self._steps_label.setWordWrap(True)
+        self._steps_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._steps_button = QtWidgets.QPushButton("Chan&ge")
+        self._steps_button.setAccessibleName("Change the default frame steps of the map")
+        self._steps_button.setCheckable(True)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self._steps_label, 1)
+        row.addWidget(self._steps_button)
+        form.addRow("Default frame steps", row)
+        self._steps_box = QtWidgets.QWidget()
+        box_column = QtWidgets.QVBoxLayout(self._steps_box)
+        box_column.setContentsMargins(0, 0, 0, 0)
+        note = QtWidgets.QLabel(_STEPS_TEXT)
+        note.setWordWrap(True)
+        box_column.addWidget(note)
+        self._steps = StepsEditor(
+            changed=self._steps_changed,
+            say=self._say,
+            targets={"frame_steps": "Whole frame, before the split"},
+        )
+        box_column.addWidget(self._steps.widget)
+        self._steps_box.setVisible(False)
+        self._steps_button.toggled.connect(self._steps_box.setVisible)
+        form.addRow(self._steps_box)
+        self._show_steps()
 
         self._fit_button = QtWidgets.QPushButton("&Fit")
         self._fit_button.setDefault(True)
@@ -401,6 +436,16 @@ class MappingPage:
         return self._threshold
 
     @property
+    def steps(self) -> StepsEditor:
+        """The control of the map's default frame steps (#1437)."""
+        return self._steps
+
+    @property
+    def steps_button(self) -> Any:
+        """The button that shows and hides [`steps`][tether.gui.mapping_page.MappingPage.steps]."""
+        return self._steps_button
+
+    @property
     def table(self) -> Any:
         """The table of the pairs, the largest residual first."""
         return self._table
@@ -520,6 +565,13 @@ class MappingPage:
         if self._source and self._running is None:
             self._say(STALE_TEXT if self._mapfile is not None else "Click Fit to find the pairs.")
 
+    def _steps_changed(self) -> None:
+        self._show_steps()
+        self._settings_changed()
+
+    def _show_steps(self) -> None:
+        self._steps_label.setText(self._steps.text() or "none")
+
     def _settings_changed(self, *_args: object) -> None:
         if self._result is not None and self._running is None:
             if self._stale():
@@ -554,12 +606,18 @@ class MappingPage:
                 "The wavelet method does not use a threshold. Choose another detection method, "
                 "or clear Detection threshold."
             )
+        steps = self._steps.text()
+        try:
+            read_steps(steps)
+        except RequestRefused as exc:
+            return f"Default frame steps: {exc}."
         mapfile = self._mapfile or _Mapfile("", False)
         return MapCreateRequest(
             source=self._source,
             output=mapfile.path,
             overwrite=mapfile.replace,
             donor_side=self._channels.currentData(),
+            frame_steps=steps or None,
             detection_mode=method,
             detection_threshold=threshold,
             removed_pairs=tuple(sorted(self._removed)),
