@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1012,3 +1013,48 @@ def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path, reshape, w
     assert shell.status_message == (
         f"Molecule mol-1 (2/2); no idealized path: the path that model vbconhmm stores {why}"
     )
+
+
+# --- the name of a molecule in the status line (#2134) -------------------------
+
+
+def _reordered(shell, tmp_path) -> list[str]:
+    """Open four unnamed molecules in an order other than the stored one; the shown names."""
+    assert shell.load_project(_store(tmp_path, n=4).path) is not None
+    shell._apply_list_order([2, 0, 3, 1])
+    names = [shell.molecule_list.item(row).text().split()[0] for row in range(4)]
+    assert names == ["mol-2", "mol-0", "mol-3", "mol-1"]
+    return names
+
+
+def test_the_status_line_names_a_molecule_as_a_reordered_list_does(shell, tmp_path) -> None:
+    names = _reordered(shell, tmp_path)
+    for row in (3, 2, 1, 0):
+        shell.molecule_list.setCurrentRow(row)
+        assert shell.status_message == f"Molecule {names[row]} ({row + 1}/4)"
+    # In a column sort too: the place is the table's, the name is still the list's.
+    shell.molecule_view.sort_by("name", descending=True)
+    shell.molecule_list.setCurrentRow(3)
+    assert shell.status_message == "Molecule mol-1 (3/4, sorted by Name, Z to A)"
+
+
+def test_a_jump_to_the_movie_names_a_molecule_as_a_reordered_list_does(
+    shell, tmp_path, monkeypatch
+) -> None:
+    names = _reordered(shell, tmp_path)
+    # A navigator with no movie viewer behind it: only list row 0 has a spot.
+    navigator = SimpleNamespace(
+        focus_molecule=lambda site: None,
+        index=SimpleNamespace(site=lambda site: SimpleNamespace(movie_id="mov-x")),
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(shell, "_roundtrip", navigator)
+        patch.setattr(shell, "_roundtrip_site_of_row", {0: 0})
+        shell.molecule_list.setCurrentRow(0)
+        shell._jump_to_movie()
+        assert shell.status_message == f"Jumped to {names[0]} in movie mov-x"
+        shell.molecule_list.setCurrentRow(3)
+        shell._jump_to_movie()
+        assert shell.status_message == (
+            f"Jump to movie spot unavailable: {names[3]} has no spot in a movie shown here"
+        )
