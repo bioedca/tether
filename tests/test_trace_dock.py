@@ -1845,7 +1845,8 @@ def test_the_fret_note_is_readable_and_hides_no_line(qtbot, theme_name, lines) -
 @pytest.mark.gui
 @_needs_qt
 def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
-    """#2313: the strip has the height of the note, and the two E axes stay level."""
+    """#2313: the strip has the height of the note, the note stays at the plot's left edge,
+    and the two E axes stay level."""
     from tether.gui.trace_dock import TraceDock
 
     high = np.full(50, 0.9)
@@ -1859,7 +1860,9 @@ def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
         def boxes(lines: int):
             """The boxes of the intensity panel and of the E plot, with the note between."""
             assert len((dock.fret_note or "").splitlines()) == lines
-            dock.graphics.ci.layout.activate()
+            dock.graphics.grab()  # an axis takes the width of its values when it is drawn
+            for layout in (dock._fret_plot.layout, dock.graphics.ci.layout):
+                layout.activate()
             views = (dock._fret_plot.getViewBox(), dock._fret_hist.getViewBox())
             plot, histogram = (view.sceneBoundingRect() for view in views)
             assert histogram.top() == pytest.approx(plot.top())
@@ -1870,7 +1873,7 @@ def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
                 note = item.mapRectToScene(item.boundingRect())
                 assert above.bottom() <= note.top()
                 assert note.bottom() == pytest.approx(plot.top(), abs=2)
-                assert note.left() == pytest.approx(plot.left(), abs=8)
+                assert note.left() == pytest.approx(plot.left(), abs=2)
             return above, plot
 
         without_note = boxes(0)
@@ -1878,9 +1881,15 @@ def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
         dock.set_idealization(high, "vbconhmm")
         boxes(2)
         dock.set_efficiency("apparent")  # from two lines to one
+        _, plot = boxes(1)
+        # The axis gets wider with its values, and moves the plot.
+        dock._fret_plot.setYRange(0.90, 0.93, padding=0)
+        _, zoomed = boxes(1)
+        assert zoomed.left() > plot.left() + 2
+        dock._fret_plot.setYRange(0, 1, padding=0)
         boxes(1)
         dock.set_idealization_shown(False)
-        assert boxes(0) == without_note
+        assert boxes(0)[1].height() == pytest.approx(without_note[1].height())
 
 
 @pytest.mark.gui

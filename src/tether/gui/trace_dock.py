@@ -1028,11 +1028,14 @@ class TraceDock:
 
         # The FRET panel's note (#362): at the panel's top left, in a strip of its own above
         # the plot (#2313), so no line passes behind it and it covers none. _set_fret_note
-        # makes the strip and puts the note in it. No layout holds the note, so a long one does
-        # not widen the plot.
+        # makes the strip. No layout holds the note, so a long one does not widen the plot, and
+        # _place_fret_note moves it when the plot moves: the E axis beside it gets wider or
+        # narrower with its values.
         self._fret_note = pg.LabelItem("", justify="left")
         self._fret_note.item.document().setDocumentMargin(_NOTE_MARGIN)
         self._fret_note.setParentItem(self._fret_plot)
+        self._fret_note_strip = 0.0  # the height of the strip in pixels
+        self._fret_plot.getViewBox().geometryChanged.connect(self._place_fret_note)
         self._fret_note.setVisible(False)
         self._fret_note_text: str | None = None
 
@@ -2262,10 +2265,15 @@ class TraceDock:
         self._fret_note.setVisible(text is not None)
         # The strip is a wider gap above the FRET row, so all rows of plots give height to it
         # and the E histogram stays level with the trace.
-        strip = 0.0 if text is None else self._fret_note.item.boundingRect().height()
+        height = self._fret_note.item.boundingRect().height()
+        self._fret_note_strip = 0.0 if text is None else height
         layout = self._graphics.ci.layout
-        layout.setRowSpacing(0, layout.verticalSpacing() + strip)
-        corner = (self._fret_plot.getAxis("left").width(), -strip)
+        layout.setRowSpacing(0, layout.verticalSpacing() + self._fret_note_strip)
+        self._place_fret_note()
+
+    def _place_fret_note(self) -> None:
+        """Put the note in the strip above the FRET plot, at the plot's left edge."""
+        corner = (self._fret_plot.getViewBox().geometry().left(), -self._fret_note_strip)
         self._fret_note.anchor(itemPos=(0, 0), parentPos=(0, 0), offset=corner)
 
     def _fret_note_for(self, trace: TraceView) -> str | None:
