@@ -21,6 +21,7 @@ headless, over real round-trip ``.tether`` stores.
 from __future__ import annotations
 
 import importlib.util
+import sys
 
 import numpy as np
 import pytest
@@ -279,8 +280,9 @@ def test_cheatsheet_states_the_preference(qapp, qtbot) -> None:
         off.close()
 
 
-#: The time of :func:`_reference_load` on a runner at its usual speed, in seconds.
-_REFERENCE_USUAL_S = 0.050
+#: The time of :func:`_reference_load` on a CI runner at its usual speed, in seconds, by
+#: ``sys.platform``: measured in the CI of #2347, and rounded up.
+_REFERENCE_USUAL_S = {"win32": 0.100, "darwin": 0.045, "linux": 0.065}
 
 
 def _reference_load():
@@ -311,7 +313,7 @@ def _reference_load():
 
 
 def test_advance_render_navigate_stays_within_the_per_trace_budget(
-    shell, qtbot, tmp_path, record_property
+    shell, qtbot, tmp_path, request
 ) -> None:
     """The move + paint after a stored decision stays under the §11.2 ≈ 100 ms budget.
 
@@ -345,11 +347,12 @@ def test_advance_render_navigate_stays_within_the_per_trace_budget(
         reference = min(reference, min_runtime(reference_load, repeats=1))
     assert shell.molecule_list.currentRow() == 12
     # Both times go to the JUnit report that CI keeps for each leg.
-    record_property("advance_ms", round(per_trace * 1000, 1))
-    record_property("reference_ms", round(reference * 1000, 1))
-    limit = PER_TRACE_LATENCY_BUDGET_S * max(1.0, reference / _REFERENCE_USUAL_S)
+    times = {"advance_ms": per_trace * 1000, "reference_ms": reference * 1000}
+    request.node.user_properties += [(name, round(ms, 1)) for name, ms in times.items()]
+    usual = _REFERENCE_USUAL_S[sys.platform]
+    limit = PER_TRACE_LATENCY_BUDGET_S * max(1.0, reference / usual)
     assert per_trace < limit, (
         f"advance render+navigate {per_trace * 1000:.1f} ms exceeds {limit * 1000:.0f} ms: the "
         f"{PER_TRACE_LATENCY_BUDGET_S * 1000:.0f} ms budget, with the reference load at "
-        f"{reference * 1000:.1f} ms (usual: {_REFERENCE_USUAL_S * 1000:.0f} ms)"
+        f"{reference * 1000:.1f} ms (usual: {usual * 1000:.0f} ms)"
     )
