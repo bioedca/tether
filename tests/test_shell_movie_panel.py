@@ -974,6 +974,44 @@ def test_a_platform_without_gl_opens_the_project_without_a_panel(
     )
 
 
+def test_without_a_panel_the_count_covers_the_movies_whose_file_is_there(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # No movie is shown without a panel, so a count that left out the movies whose file is
+    # there did not add up (#2382). With every file there, the line gives no count.
+    from tether.gui import shell as shell_mod
+
+    reason = "movie panel unavailable: no OpenGL here"
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: "no OpenGL here")
+    built: list[object] = []
+    monkeypatch.setattr(shell_mod, "_new_movie_panel", lambda: built.append(1))
+    first, second = tmp_path / "first_010.tif", _second_movie(tmp_path)
+    away = second.rename(tmp_path / "away.tif")
+    shutil.copyfile(MOVIE_FIXTURE, first)
+    path = _store(tmp_path, uri=str(first), second=second)
+
+    shell = _open(section_shell, path)
+    opened = "Opened m.tether — 6 molecule(s)"
+    assert shell.status_message == f"{opened}; 2 of 2 movie(s) not shown; {reason}"
+
+    # The other file is the missing one now.
+    away.rename(second)
+    first.rename(away)
+    assert shell.refresh_movies()
+    assert shell.status_message == (
+        f"Movies read again: 0 shown; 2 of 2 movie(s) not shown; {reason}"
+    )
+
+    away.rename(first)
+    assert shell.refresh_movies()
+    assert shell.status_message == f"Movies read again: 0 shown; {reason}"
+
+    assert shell.close_project()
+    assert shell.load_project(path) is not None
+    assert shell.status_message == f"{opened}; {reason}"
+    assert built == []
+
+
 def test_a_movie_the_panel_cannot_prepare_is_disabled_and_its_reader_closed(
     section_shell, tmp_path, monkeypatch
 ) -> None:
