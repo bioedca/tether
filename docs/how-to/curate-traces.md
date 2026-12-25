@@ -858,8 +858,8 @@ list.
 
 - **Add**: type a name in the field and press **Enter** or click **Add**. The new name goes
   at the end of the list and takes the next number key. The window stays open, and the field
-  is empty for the next name. **Enter** never closes the window: click **Close** when you are
-  done.
+  is empty for the next name. **Enter** in the field or the list never closes the window:
+  click **Close** when you are done.
 - **Rename**: click a name, change it in the field and click **Rename**. The name keeps its
   number key. Each molecule that had the old name gets the new name. The molecule edit log
   records each one, with the reason `category renamed from` the old name `to` the new name.

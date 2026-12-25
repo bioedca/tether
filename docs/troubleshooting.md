@@ -953,6 +953,8 @@ movie with a reason, and that movie is not shown:
 movie_011.tif (file missing)
 movie_011.tif (file not on this disk)
 movie_011.tif (file changed since extraction)
+movie_011.tif (cannot be opened)
+movie_011.tif (cannot be shown)
 ```
 
 **What it means.** A project records the path of each movie it was extracted from. On another
@@ -961,7 +963,18 @@ not on the disk. Tether checks each path when the project opens, without reading
 it never downloads a movie unless you ask. Only the movie panel and the jump to that movie's
 spots are off. Curation does not need the movie.
 
-**What to do.** In **Curation**:
+The last two labels are for a file that is there:
+
+- `(cannot be opened)`: Tether cannot read the file, for example because it is damaged or its
+  frames are compressed. For compressed frames, see
+  [If a movie is not added](how-to/import-movies.md#if-a-movie-is-not-added).
+- `(cannot be shown)`: Tether opened the file, but the viewer cannot draw it. An example is a
+  movie whose first frame has a value that is not a number (NaN).
+
+The reason is in the tooltip of the movie in the list, above the path of the file. It is also a
+line of the **Messages** panel (**View → Messages**).
+
+**What to do.** For a movie that is missing, changed or not on this disk, in **Curation**:
 
 1. **Locate movie…** Choose the movie, then the file. Tether reads the file's checksum and
    takes the file only when it is the checksum the project recorded at extraction. Another
@@ -988,8 +1001,8 @@ source and choose **Link again…**. The same checksum rule decides. The new pla
 the project's source registry, so every computer where that path is valid finds it. The movie
 list shows the movie from its new place when you come back to **Curation**.
 
-The movies that were already shown stay open while it does. A movie listed as `(cannot be opened)` whose file is
-there is tried again each time you come back to **Curation**. So a movie on a slow share that
+The movies that were already shown stay open while it does. A movie listed as `(cannot be opened)` or
+`(cannot be shown)` is tried again each time you come back to **Curation**. So a movie on a slow share that
 failed once is shown then, and you need not open the project again.
 
 The file is checked against the size and modification time recorded at extraction, as every movie is. A file moved
