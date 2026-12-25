@@ -159,8 +159,11 @@ class FeatureValue:
 
 
 def format_value(value: float, unit: str) -> str:
-    """Return the text of a value: ``"undefined"`` for ``NaN``, ``"yes"``/``"no"`` for a flag."""
-    if math.isnan(value):
+    """Return the text of a value: ``"yes"``/``"no"`` for a flag.
+
+    A value that is not finite (``NaN`` or an infinity) is ``"undefined"`` in every unit.
+    """
+    if not math.isfinite(value):
         return "undefined"
     if unit == "flag":
         return "yes" if value >= 0.5 else "no"

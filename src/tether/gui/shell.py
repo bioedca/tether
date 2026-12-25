@@ -3968,7 +3968,12 @@ class TetherShell:
         )
 
     def _show_ranker_row(self, row: int) -> None:
-        """Show list row ``row``'s score and feature values in the Ranker dock (no file read)."""
+        """Show list row ``row``'s score and feature values in the Ranker dock (no file read).
+
+        The selection and a project switch go on after this call, so it never raises: when the
+        dock cannot show the molecule, the dock and a message say so (#1885).
+        """
+        from tether.gui.messages import Level
         from tether.services.ranking import feature_values
 
         panel = self._ranker_panel
@@ -3979,10 +3984,15 @@ class TetherShell:
             panel.clear()
             return
         store_row = self._store_row(row)
-        vector = read.features_by_row.get(store_row)
-        values = None if vector is None else feature_values(read.feature_names, vector)
         fit = self._presort_fit
-        panel.show_molecule(None if fit is None else fit.score_by_row.get(store_row), values)
+        try:
+            vector = read.features_by_row.get(store_row)
+            values = None if vector is None else feature_values(read.feature_names, vector)
+            panel.show_molecule(None if fit is None else fit.score_by_row.get(store_row), values)
+        except Exception as exc:  # noqa: BLE001 - only the dock lacks the molecule
+            problem = f"The values of this molecule cannot be shown: {exc}"
+            panel.show_problem(problem)
+            self._status(f"Ranker: {problem}", Level.WARNING)
         self._show_condition_model(row)
 
     # --- the condition's model: load, retrain, save (#640) --------------------
@@ -4085,16 +4095,29 @@ class TetherShell:
         return None
 
     def _show_condition_model(self, row: int) -> None:
-        """Show the model of the condition of list row ``row`` and the state of its actions."""
+        """Show the model of the condition of list row ``row`` and the state of its actions.
+
+        It never raises, for the same reason as [`_show_ranker_row`][]: when the model cannot
+        be shown, the area and a message say so, and every action is off (#1885).
+        """
+        from tether.gui.messages import Level
+
         panel = self._ranker_panel
         if panel is None:
             return
-        cid = self._condition_of_row(row)
-        session = self._model_sessions.get(cid) if cid is not None else None
-        text = "" if session is None else session.summary()
-        seed = self._seed_text(session)
+        try:
+            cid = self._condition_of_row(row)
+            session = self._model_sessions.get(cid) if cid is not None else None
+            text = "" if session is None else session.summary()
+            seed = self._seed_text(session)
+            actions = self._model_actions(session)
+        except Exception as exc:  # noqa: BLE001 - only the dock lacks the model
+            text, seed = f"The model of this condition cannot be shown: {exc}", ""
+            off = "the model of this condition cannot be shown"
+            actions = dict.fromkeys(("load", "finish", "retrain", "seed"), off)
+            self._status(f"Ranker: {text}", Level.WARNING)
         panel.set_condition_model(f"{text}\n{seed}" if seed else text)
-        panel.set_actions(self._model_actions(session))
+        panel.set_actions(actions)
 
     def _seed_text(self, session: Any) -> str:
         """The seed lines of the model area: the mark and the current weight (#644)."""
