@@ -268,7 +268,12 @@ def is_abandoned_reservation(destination: str | Path) -> bool:
     """
     if not os.path.lexists(destination) or not _is_absent_or_empty(destination):
         return False
-    if not os.path.lexists(lock_path(destination)):
+    try:
+        lock_entry = os.lstat(lock_path(destination))
+    except OSError:
+        return False
+    if not stat.S_ISREG(lock_entry.st_mode):
+        # No lock of Tether, and opening a named pipe to read it could wait for ever.
         return False
     verdict = lock_recovery(destination)
     return verdict is not None and verdict.action is RecoveryAction.RECOVER

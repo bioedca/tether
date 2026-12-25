@@ -1362,8 +1362,8 @@ def export_subset_tether(
         If a requested ``molecule_key`` matches no store row (a typo — fail loudly).
     FileExistsError
         If ``out_path`` already exists and ``overwrite`` is ``False``, unless it is the
-        empty file that a killed publish left (#1874), or appears there during the
-        export.
+        empty file that a killed publish left (#1874). Also if another writer creates a
+        file there during the export.
     LockError
         What ``publish_guard`` raises, such as
         [`LockError`][tether.project.lock.LockError] when the lock of ``out_path`` was

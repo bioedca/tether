@@ -1639,6 +1639,31 @@ def test_a_new_project_is_written_over_the_reservation_a_killed_publish_left(
 
 
 @_NEW_PROJECT_WRITERS
+def test_a_new_project_refuses_an_empty_file_whose_lock_is_no_regular_file(
+    write: Callable[[Path, Path, Callable[[], None] | None], None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The early check never opens such a lock: a named pipe would block it for ever (#1874)."""
+    from tether.project import _guarded_publish
+    from tether.project.extract import ExtractionError
+
+    def no_read(*_args, **_kwargs):
+        pytest.fail("the early check read the lock")
+
+    out = tmp_path / "new.tether"
+    out.write_bytes(b"")
+    make = getattr(os, "mkfifo", os.mkdir)  # Windows has no named pipe in a folder
+    make(lock.lock_path(out))
+    monkeypatch.setattr(_guarded_publish, "lock_recovery", no_read)
+
+    with pytest.raises((FileExistsError, ExtractionError), match="exists"):
+        write(tmp_path, out, None)
+
+    assert out.read_bytes() == b""
+
+
+@_NEW_PROJECT_WRITERS
 @pytest.mark.parametrize("case", _NOT_ABANDONED)
 def test_a_new_project_still_refuses_any_other_entry_before_it_builds(
     case: str,
