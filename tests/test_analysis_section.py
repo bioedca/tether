@@ -1194,6 +1194,29 @@ def test_a_rejected_layer_says_why_it_draws_nothing(section, labelled) -> None:
     )
 
 
+def test_a_selection_that_only_names_its_keys_for_a_project_is_counted(section, labelled) -> None:
+    path, keys = labelled
+
+    class OfProject:
+        """A ``MoleculeSelection`` as ADR-0109 defines it: ``molecule_keys_in`` and no more."""
+
+        def molecule_keys_in(self, project):
+            return keys[:3] if project.path == path else []
+
+    _open(section, path)
+    section.add_series(PlotSeries("set", OfProject()))
+    section.add_series(PlotSeries("listed", [keys[1]]))
+    assert section.outcome.drawn, section.empty_text
+    ours, listed = section.populations
+    assert (ours.selected, ours.rejected, ours.n, ours.drawn) == (3, 1, 2, 2)
+    assert (listed.selected, listed.rejected, listed.n, listed.drawn) == (1, 0, 1, 1)
+    assert section.population_text.splitlines() == [
+        "set: 2 molecule(s), accepted and undecided; 1 rejected left out "
+        "(Exclude rejected is on in Curate and correct); the plot draws all 2.",
+        "listed: 1 molecule(s), accepted and undecided; the plot draws all 1.",
+    ]
+
+
 def test_a_plot_that_draws_fewer_says_how_many_it_left_out_and_why(section, stale_modelled) -> None:
     path, _keys = stale_modelled
     section.set_project(path)
