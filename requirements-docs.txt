@@ -9,8 +9,8 @@
 #
 # The generator and its theme (ADR-0161). zensical-ui is the theme package that zensical asks
 # for without a version bound, so it is pinned here too.
-zensical==0.1.4
-zensical-ui==0.0.44
+zensical==0.1.7
+zensical-ui==0.0.46
 # The versioned deploy: the fork of mike that the Zensical team keeps. It runs `zensical build` in
 # place of `mkdocs build`. It is not on PyPI, so it is pinned at a full commit of its Git
 # repository (version 2.2.0+zensical-0.1.0, ADR-0161). Dependabot does not update a pin of this
@@ -23,7 +23,7 @@ markdown==3.11.4
 # The package of the pymdownx extensions that mkdocs.yml names (superfences and tabbed).
 # zensical installs it already and asks for it with no version bound, so the pin adds no package.
 # Pinned because tests/test_docs_links.py models the two at this version and asserts it (#186).
-pymdown-extensions==13.1.2
+pymdown-extensions==14.0
 # The API reference generator (#179, ADR-0093, ADR-0111). Griffe reads src/ statically and
 # never imports tether, so these four need no part of the conda stack.
 mkdocstrings[python]==1.0.8
