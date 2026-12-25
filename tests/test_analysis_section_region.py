@@ -465,6 +465,49 @@ def wheel_guard(qapp):
     guard.deleteLater()
 
 
+def test_a_drag_that_closes_the_list_does_not_move_the_plot(qtbot, scrolled) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    page, drill, bar = scrolled, scrolled.drill, _scroll(scrolled).verticalScrollBar()
+
+    def place() -> tuple[int, ...]:
+        qtbot.wait(20)  # the layouts take a change
+        corner = page.canvas.mapTo(page.widget, QtCore.QPoint(0, 0))
+        return corner.x(), corner.y(), page.canvas.width(), page.canvas.height()
+
+    for size in ((660, 420), (1100, 900)):
+        page.widget.resize(*size)
+        drill.show_button.click()
+        before = place()
+        _drag(qtbot, page, page.figure.axes[0], (0.1, 0.6), (0.4, 0.9))
+        assert drill.found is None and drill.results.isHidden() and drill.summary.isHidden()
+        assert place() == before
+        _drag(qtbot, page, page.figure.axes[0], (0.1, 0.5), (0.3, 0.9))  # and once more
+        assert place() == before
+    # The place goes with the selected part.
+    drill.clear_button.click()
+    assert place()[3] > before[3] and bar.maximum() == 0
+
+
+@pytest.mark.parametrize("width", [300, 270])
+@pytest.mark.parametrize("plot_id", REGION_PLOTS)
+def test_a_plot_chosen_in_a_small_window_keeps_its_size(qtbot, page, plot_id, width) -> None:
+    """The writing inside the axes is wider than they are here, and must not push them."""
+    page.set_plot("population_state_number")
+    page.widget.resize(660, 420)
+    qtbot.wait(20)
+    page.set_plot(plot_id)
+    canvas, axes, paper = page.canvas, page.figure.axes[0], page.figure.bbox
+    canvas.setFixedSize(width, 200)
+    qtbot.waitUntil(lambda: paper.width == pytest.approx(width * canvas.device_pixel_ratio, abs=2))
+    sizes = []
+    for _ in range(3):
+        canvas.draw()
+        sizes.append((axes.bbox.width / paper.width, axes.bbox.height / paper.height))
+    assert sizes[1:] == [pytest.approx(sizes[0], abs=0.02)] * 2  # no draw makes it smaller
+    assert min(sizes[-1][0] / 0.4, sizes[-1][1] / 0.35) >= 1  # and it is there to be read
+
+
 def test_the_wheel_scrolls_the_page_and_changes_no_value(qtbot, wheel_guard, scrolled) -> None:
     """The wheel is turned over the figure, and over a field that has no focus."""
     from pyqtgraph.Qt import QtCore

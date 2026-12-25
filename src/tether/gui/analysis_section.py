@@ -957,11 +957,22 @@ def _preview_canvas() -> type:
     so a file never takes the theme's colours (ADR-0174). A draw that is due while the preview
     is not on the screen stays due, and Matplotlib's ``paintEvent`` does it when Qt shows the
     canvas (#2259).
+
+    The writing inside the axes takes no part in the layout of the preview. In a narrow window
+    it is wider than the axes, and the layout then made the axes narrower to give it room, and
+    again at each draw (#662).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
     from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
+        def __init__(self, figure: Figure) -> None:
+            for axes in figure.axes:
+                for writing in (*axes.texts, axes.get_legend()):
+                    if writing is not None:
+                        writing.set_in_layout(False)
+            super().__init__(figure)
+
         def draw(self) -> None:
             with theme.figure_colors(self.figure):
                 super().draw()
@@ -3239,6 +3250,7 @@ class PlotDrill:
         self._found: RegionMolecules | None = None
         self._given: list[float] = []  # the exact values behind the rounded fields
         self._relisting = False
+        self._held = False  # whether a closed list keeps its place on the page
         self._opened: str | None = None  # the molecule_id opened last: the list keeps it chosen
         self._drag: tuple[Any, tuple[float, float]] | None = None
         self._overlay: Any | None = None
@@ -3416,6 +3428,7 @@ class PlotDrill:
         if outcome.plot_id != self._plot_id:
             self._plot_id = outcome.plot_id
             self._region = self._layer = self._found = None
+            self._hold(False)
         if self._region is None and self._marks is not None:
             self._marks.clear()
         shown = outcome.drawn and outcome.plot_id in REGION_PLOTS
@@ -3486,7 +3499,8 @@ class PlotDrill:
                 if found.molecules
                 else f"no {found.unit}, so no molecule."
             )
-        self.summary.setText(note or "")
+        if note or not self._held:
+            self.summary.setText(note or "")
         self.summary.setVisible(bool(note))
         molecules = () if found is None else found.molecules
         self.results.setVisible(bool(molecules))
@@ -3523,10 +3537,23 @@ class PlotDrill:
     # --- the selected part ---------------------------------------------------
 
     def select(self, region: PlotRegion | None) -> None:
-        """Select ``region`` of the plot (``None``: nothing); its molecules are not listed yet."""
+        """Select ``region`` of the plot (``None``: nothing); its molecules are not listed yet.
+
+        A list that shows closes, and its place stays empty, so that the plot under the pointer
+        does not move.
+        """
+        self._hold(region is not None and (self._held or not self.results.isHidden()))
         self._region = region
         self._layer = self._found = None
         self._sync_widgets()
+
+    def _hold(self, held: bool) -> None:
+        """Keep the place of the list and of the line above it while they are hidden, or not."""
+        self._held = held
+        for widget in (self.summary, self.results):
+            policy = widget.sizePolicy()
+            policy.setRetainSizeWhenHidden(held)
+            widget.setSizePolicy(policy)
 
     def clear(self) -> None:
         """Select no part of the plot, and take the marks off the trace."""
@@ -3599,6 +3626,7 @@ class PlotDrill:
         if self._region is None:
             self._on_field_edited()
         self._layer = None
+        self._hold(False)
         self._relist()
         self._section.scroll_to(self.summary if self.results.isHidden() else self.results)
 
