@@ -1,0 +1,259 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Ranker dock's model sessions follow a corrected condition (#1892).
+
+The dock keeps one model session for each condition of the open project (#640). **Process →
+Conditions…** can give molecules another ``condition_id``. The rules under test:
+
+1. After a re-key, the dock shows the corrected condition and its model, the old condition's
+   session is closed, and a retrain trains and saves the corrected condition's model.
+2. After a merge, the model of the destination sorts the movies that came to it, and the open
+   movie keeps its order and its scores.
+3. A retrain that ends after its condition was corrected is not saved, and the dock says so.
+4. With no change of a condition, every session stays as it is.
+
+All tests run headless over real ``.tether`` stores and the real Conditions window.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("h5py")
+pytest.importorskip("sklearn")
+
+from test_services_ranking import ranked_store  # noqa: E402
+from tether.io.filename import ConditionKey  # noqa: E402
+
+_HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
+_needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
+pytestmark = [pytest.mark.gui, _needs_qt]
+
+_CORRECTED = ConditionKey(construct_variant="Corrected", ligand="tRNA")
+_NEW = _CORRECTED.condition_id()
+
+
+@pytest.fixture
+def shell(qapp, qtbot):
+    from tether.gui.shell import TetherShell
+
+    s = TetherShell()
+    qtbot.addWidget(s.window)
+    yield s
+    s.close()
+
+
+def _idle(qtbot, shell) -> None:
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+
+
+def _open(qtbot, shell, path) -> None:
+    assert shell.load_project(path) is not None
+    _idle(qtbot, shell)
+
+
+def _column(path, name: str) -> list[str]:
+    from tether.imaging.extract import read_molecules
+
+    return [v.decode() if isinstance(v, bytes) else str(v) for v in read_molecules(path)[name]]
+
+
+def _select(shell, store_row: int) -> None:
+    shell.molecule_list.setCurrentRow(shell._list_row(store_row))
+
+
+def _scores(shell) -> dict[int, float]:
+    return dict(zip(shell.list_store_rows, shell.molecule_view.scores, strict=True))
+
+
+def _in_conditions_window(shell, act: Callable[[object], object]) -> object:
+    """Open **Process → Conditions…**, run ``act`` on the window, close it; return its result."""
+    from pyqtgraph.Qt import QtCore
+
+    done: list[object] = []
+
+    def run() -> None:
+        dialog = shell._active_conditions_dialog
+        try:
+            done.append(act(dialog))
+        finally:  # close the modal loop on every path, so a regression fails and does not hang
+            dialog.dialog.accept()
+
+    QtCore.QTimer.singleShot(0, run)
+    shell._validate_conditions_dialog()
+    assert done, shell.status_message
+    return done[0]
+
+
+def _correct(shell, old: str, key: ConditionKey = _CORRECTED) -> None:
+    def act(dialog):
+        dialog.confirm_merge = lambda preview: True
+        return dialog.apply_correction(old, key)
+
+    result = _in_conditions_window(shell, act)
+    assert result is not None and result.to_condition_id == key.condition_id()
+
+
+def _retrain(qtbot, shell) -> None:
+    assert shell.retrain_model(), shell.ranker_panel.offer_text
+    _idle(qtbot, shell)
+    assert "retrained and saved" in shell.ranker_panel.offer_text, shell.ranker_panel.offer_text
+
+
+# --- 1. a re-key --------------------------------------------------------------------------
+
+
+def test_a_rekey_gives_the_dock_and_the_retrain_the_corrected_condition(
+    qtbot, shell, tmp_path
+) -> None:
+    from tether.ml.persistence import load_model
+    from tether.project.model_artifact import artifact_sha256, model_writer, read_model_reference
+    from tether.services.ranking import default_model_path
+
+    project, _ = ranked_store(tmp_path)
+    (old,) = set(_column(project.path, "condition_id"))
+    movies = _column(project.path, "movie_id")
+    old_path, new_path = (default_model_path(project.path, c) for c in (old, _NEW))
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    _retrain(qtbot, shell)  # the old condition has a model, and this session holds its lock
+    old_file = artifact_sha256(old_path)
+    _select(shell, movies.index(movies[-1]))  # the next movie: the dock offers a retrain
+    assert f"condition {old}" in shell.ranker_panel.offer_text
+    order = shell.list_store_rows
+
+    _correct(shell, old)
+
+    text = shell.ranker_panel.condition_model_text
+    assert _NEW in text and "No model loaded" in text and old not in text
+    assert f"condition {_NEW}" in shell.ranker_panel.offer_text
+    assert set(shell.model_sessions) == {_NEW}
+    assert shell.list_store_rows == order
+    with model_writer(old_path):  # the old model's lock is free
+        pass
+
+    _retrain(qtbot, shell)
+    assert load_model(new_path).condition_id == _NEW
+    assert read_model_reference(project.path, _NEW) is not None
+    assert artifact_sha256(old_path) == old_file
+
+    # Back to the old details: the model that this run saved for them is loaded again.
+    back = ConditionKey(construct_variant="Back", ligand="tRNA")
+    _correct(shell, _NEW, back)
+    _correct(shell, back.condition_id())
+    assert f"Model loaded from {new_path}" in shell.ranker_panel.condition_model_text
+
+
+# --- 2. a merge ---------------------------------------------------------------------------
+
+
+def test_a_merge_sorts_the_next_movies_by_the_model_and_keeps_the_open_one(
+    qtbot, shell, tmp_path
+) -> None:
+    import h5py
+
+    from tether.project.condition_model import train_condition_model
+    from tether.project.conditions import register_condition
+    from tether.project.model_artifact import model_writer
+    from tether.services.ranking import default_model_path, model_scores
+
+    project, _ = ranked_store(tmp_path, movies=3)
+    movies = _column(project.path, "movie_id")
+    names = list(dict.fromkeys(movies))
+    rows = {m: [r for r, name in enumerate(movies) if name == m] for m in names}
+    open_movie, moved, kept = names
+    register_condition(project.path, _CORRECTED)
+    with h5py.File(project.path, "r+") as f:  # the last movie is of the other condition
+        table = f["molecules"]["table"]
+        data = table[:]
+        old = data["condition_id"][0].decode()
+        data["condition_id"][rows[kept]] = _NEW
+        table[:] = data
+    path = default_model_path(project.path, _NEW)
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(project.path, condition_id=_NEW))
+
+    _open(qtbot, shell, project.path)
+    assert set(shell.model_sessions) == {old, _NEW}
+    _select(shell, rows[kept][0])
+    assert shell.load_model_file(path)
+    session = shell.model_sessions[_NEW]
+    _select(shell, rows[open_movie][0])
+    assert old in shell.ranker_panel.condition_model_text
+    order, scores = shell.list_store_rows, _scores(shell)
+
+    _correct(shell, old)
+
+    assert f"Model loaded from {path}" in shell.ranker_panel.condition_model_text
+    assert shell.model_sessions == {_NEW: session} and session.owner
+    after, now = shell.list_store_rows, _scores(shell)
+    own = [r for r in order if r in rows[open_movie]]
+    assert [r for r in after if r in rows[open_movie]] == own
+    assert [now[r] for r in own] == [scores[r] for r in own]
+    by_model = model_scores(session.model, shell._presort_read)
+    assert {r: now[r] for r in rows[moved]} == {r: by_model[r] for r in rows[moved]}
+    listed = [now[r] for r in after if r in rows[moved]]
+    assert listed == sorted(listed, reverse=True)
+    assert any(now[r] != scores[r] for r in rows[moved])
+    assert shell.molecule_list.currentRow() == shell._list_row(rows[open_movie][0])
+
+
+# --- 3. a retrain that runs during the correction -----------------------------------------
+
+
+@pytest.mark.parametrize("in_window", [True, False], ids=["window-open", "window-closed"])
+def test_a_retrain_of_a_corrected_condition_is_not_saved(
+    qtbot, shell, tmp_path, monkeypatch, in_window
+) -> None:
+    from tether.project import condition_model
+
+    project, _ = ranked_store(tmp_path)
+    (old,) = set(_column(project.path, "condition_id"))
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    path = shell.model_sessions[old].path
+    release = threading.Event()
+    real = condition_model.fit_condition_training
+
+    def held(*args, **kwargs):
+        release.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(condition_model, "fit_condition_training", held)
+    assert shell.retrain_model(), shell.ranker_panel.offer_text
+
+    def act(dialog):
+        result = dialog.apply_correction(old, _CORRECTED)
+        if in_window:
+            release.set()
+            _idle(qtbot, shell)
+        return result
+
+    try:
+        assert _in_conditions_window(shell, act) is not None
+    finally:
+        release.set()
+    _idle(qtbot, shell)
+
+    assert "was not saved: the project has no molecule" in shell.ranker_panel.offer_text
+    assert not Path(path).exists()
+    assert set(shell.model_sessions) == {_NEW}
+    _retrain(qtbot, shell)
+
+
+# --- 4. no correction ---------------------------------------------------------------------
+
+
+def test_a_window_with_no_correction_changes_no_session(qtbot, shell, tmp_path) -> None:
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    before, read = shell.model_sessions, shell._presort_read
+    _in_conditions_window(shell, lambda dialog: dialog.materialize() or True)
+    assert shell.model_sessions == before
+    assert shell._presort_read is read
+    assert shell.status_message == "Conditions validation closed"

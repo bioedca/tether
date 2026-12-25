@@ -4104,16 +4104,20 @@ class TetherShell:
 
     def _open_model_sessions(self, path: Path, read: Any) -> None:
         """Load the model of each condition of the project, and take its lock when free."""
+        self._close_model_sessions()
+        self._add_model_sessions(path, read)
+
+    def _add_model_sessions(self, path: Path, read: Any) -> None:
+        """Open the model of each condition of ``read`` that has no session yet."""
         from tether.gui.messages import Level
         from tether.services.ranking import open_model_sessions
 
-        self._close_model_sessions()
         rows = read.condition_of_row
         conditions = list(dict.fromkeys(rows[r] for r in sorted(rows)))
         try:
-            self._model_sessions = open_model_sessions(
+            opened = open_model_sessions(
                 path,
-                conditions,
+                [cid for cid in conditions if cid not in self._model_sessions],
                 writable=self._curation_project is not None,
                 read_only_reason=self._curation_read_only_reason,
                 trusted=self._trusted_models,
@@ -4121,10 +4125,50 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - the project is open; only its models are not
             self._status(f"Ranker: the condition models cannot be read: {exc}", Level.WARNING)
             return
-        for session in self._model_sessions.values():
+        self._model_sessions.update(opened)
+        for session in opened.values():
             if session.problem is not None:
                 self._status(f"Ranker: {session.problem}", Level.WARNING)
         self._read_prior_keys(path)
+
+    def _follow_corrected_conditions(self) -> None:
+        """Give each condition that was corrected or merged its own model session (#1892).
+
+        The dock reads the condition of each molecule when the project opens, and the
+        Conditions window can change it. A condition with no molecule left loses its session,
+        a new one gets its own, and every other session stays as it is. A loaded model sorts
+        the molecules that came to its condition, but the open movie keeps its order. With no
+        change of a condition, this does nothing.
+        """
+        from dataclasses import replace
+
+        from tether.gui.messages import Level
+        from tether.services.ranking import conditions_by_row
+
+        read, path = self._presort_read, self._project_path
+        if self._closed or read is None or path is None:
+            return
+        try:
+            now = conditions_by_row(path)
+        except Exception as exc:  # noqa: BLE001 - the project is open; only this read failed
+            self._status(f"Ranker: the conditions cannot be read again: {exc}", Level.WARNING)
+            return
+        before = read.condition_of_row
+        if now == before:
+            return
+        self._presort_read = replace(read, condition_of_row=now)
+        held = set(now.values())
+        for cid in [cid for cid in self._model_sessions if cid not in held]:
+            self._model_sessions.pop(cid).close()
+        self._add_model_sessions(path, self._presort_read)
+        # The first sort of the list, when it still waits for its fit, scores by these models.
+        active = self._rank_tasks.active
+        if active is None or active.context != self._presort_token:
+            for cid in dict.fromkeys(now[r] for r in sorted(now) if now[r] != before.get(r)):
+                self._resort_by_model(cid)
+        if self._retrain_movie is not None and active is None:
+            self._offer_retrain(self._retrain_movie)  # the offer names the condition
+        self._show_condition_model(self._molecule_list.currentRow())
 
     def _read_prior_keys(self, path: Path) -> None:
         """Read which molecules carry a provisional prior, for the seed weight (#644)."""
@@ -4589,6 +4633,8 @@ class TetherShell:
         kind, token, cid = outcome.context
         if token != self._presort_token:
             return  # a retrain for a project that is gone: never saved
+        if self._active_conditions_dialog is not None:  # it can have corrected the condition
+            self._follow_corrected_conditions()
         session = self._model_sessions.get(cid)
         level = Level.WARNING
         kept = (
@@ -4601,8 +4647,13 @@ class TetherShell:
             level = Level.INFO
         elif outcome.state is not TaskState.DONE:
             text = f"Retrain failed: {outcome.error}. The saved model is unchanged.{kept}"
-        elif session is None or self._curation_project is None:
+        elif self._curation_project is None:
             text = "The retrained model was not saved: the project is open read-only."
+        elif session is None:  # the Conditions window corrected it during the fit (#1892)
+            text = (
+                f"The retrained model was not saved: the project has no molecule of condition "
+                f"{cid} now. Retrain the model of the corrected condition."
+            )
         elif (writing := self._model_write_blocked()) is not None:
             text = (
                 f"The retrained model was not saved: {writing}. The saved model is unchanged; "
@@ -9017,6 +9068,7 @@ class TetherShell:
             self._status("Conditions: load a project first")
             return
         dialog = None
+        failure: Exception | None = None
         # The dialog opens at the detail level of the window and follows a change of it
         # while it is open (#2039). Simple is the dialog's own default.
         expert_kwargs = {"expert": True} if self._detail.expert else {}
@@ -9037,13 +9089,16 @@ class TetherShell:
             self._active_conditions_dialog = dialog
             dialog.exec()
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
-            self._status(f"Conditions validation failed: {exc}")
-            return
+            failure = exc
         finally:
             # A closed dialog stays a child of the window: it must not read the project again.
             self._detail.changed.disconnect(_follow_level)
             if self._active_conditions_dialog is dialog:
                 self._active_conditions_dialog = None
+        self._follow_corrected_conditions()  # also after a failure: a correction can be stored
+        if failure is not None:
+            self._status(f"Conditions validation failed: {failure}")
+            return
         self._sync_tag_completions()  # the dialog may have added condition tags (#634)
         if self._curation_read_only_reason is not None:
             return

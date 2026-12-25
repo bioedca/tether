@@ -97,6 +97,7 @@ __all__ = [
     "SimilarTrace",
     "SimilarTraces",
     "combined_fit",
+    "conditions_by_row",
     "default_model_path",
     "feature_values",
     "fit_presort",
@@ -258,6 +259,16 @@ def _molecule_rows(path: Path) -> tuple[dict[str, int], dict[int, str]]:
         {_text(mid): row for row, mid in enumerate(ids)},
         {row: _text(cid) for row, cid in enumerate(conditions)},
     )
+
+
+def conditions_by_row(project_path: str | Path) -> dict[int, str]:
+    """Return the ``condition_id`` of each ``/molecules`` row, as the project holds it now.
+
+    For a [`PresortRead`][] made before a condition was corrected or merged (#1892): its
+    ``condition_of_row`` names the old condition. Read-only: the project is closed again
+    before this returns.
+    """
+    return _molecule_rows(Path(project_path))[1]
 
 
 def read_presort(project_path: str | Path) -> PresortRead:

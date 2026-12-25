@@ -371,6 +371,12 @@ when it loads the model. When another session holds the lock, **Retrain model** 
 dock and its tooltip name the session that holds it. The model still sorts the list. A
 project that is open read-only cannot retrain either.
 
+When you [correct a condition](#name-the-conditions), the dock follows it. After you close the
+**Conditions** window, the dock shows the corrected condition and its model. **Retrain model**
+then trains that model. A loaded model sorts the next movies of its condition, and the movie
+that is open keeps its order. The model file of the old condition does not change. A retrain that
+was running for the old condition is not saved, and the dock says so.
+
 ### Seed a condition from another condition
 
 A new condition has no model, so its first movie has no pre-sort. You can seed its model from
