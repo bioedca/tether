@@ -790,6 +790,60 @@ def test_the_theme_chooser_previews_the_entry_the_list_points_at(
 
 @pytest.mark.gui
 @_needs_qt
+def test_escape_on_the_open_theme_list_shows_the_saved_theme_again(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    # #2146: Qt hides the list on Esc without a call to hidePopup.
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        saved = dialog.theme_preview.pixmap().toImage()
+        entries = dialog.theme.view()
+        for _ in range(2):  # the list is one object that opens again
+            dialog.theme.showPopup()
+            assert entries.currentIndex().row() == dialog.theme.currentIndex()
+            qtbot.keyClick(entries, QtCore.Qt.Key.Key_End)
+            assert dialog.theme_preview.pixmap().toImage() != saved
+            qtbot.keyClick(entries, QtCore.Qt.Key.Key_Escape)
+            assert not entries.isVisible()
+            assert dialog.isVisible()
+            assert dialog.theme_preview.pixmap().toImage() == saved
+            assert dialog.theme_preview.accessibleDescription() == "A sample of the System theme"
+            assert dialog.theme.currentData() == session_theme.mode() == "system"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_open_theme_list_leaves_the_preview_in_view(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    # #2146: the list opens with the theme in use over the box, so each one puts it elsewhere.
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        preview = dialog.theme_preview
+        assert preview.isVisible()
+        for index in range(dialog.theme.count()):
+            with QtCore.QSignalBlocker(dialog.theme):  # the box alone, not the window
+                dialog.theme.setCurrentIndex(index)
+            dialog.theme.showPopup()
+            entries = dialog.theme.view().window()
+            assert entries.isVisible()
+            area = QtCore.QRect(preview.mapToGlobal(QtCore.QPoint(0, 0)), preview.size())
+            assert not entries.frameGeometry().intersects(area), dialog.theme.itemText(index)
+            dialog.theme.hidePopup()
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_menu_change_shows_in_the_window_the_next_time_it_opens(
     qtbot, session_theme, tmp_path: Path
 ) -> None:
