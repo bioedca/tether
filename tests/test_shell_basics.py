@@ -12,8 +12,8 @@ pytest-qt ``QApplication``. Opening a browser or a file manager goes through
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -622,7 +622,7 @@ def test_a_read_only_project_says_why_conditions_and_import_are_off(shell, tmp_p
         assert (entry.toolTip(), entry.statusTip()) == (name, "")
 
 
-def _clock(when: datetime) -> str:
+def _clock(when: dt.datetime) -> str:
     return when.astimezone().strftime("%Y-%m-%d %H:%M %Z")
 
 
@@ -635,8 +635,10 @@ def test_the_banner_of_a_locked_project_says_when_the_holder_was_last_active(
 
     project = _store(tmp_path)
     # A stamp from another time zone, so a time that is not converted shows.
-    stamp = datetime.now(timezone(timedelta(hours=5, minutes=30))) - timedelta(minutes=20)
-    timeout = timedelta(seconds=lock.DEFAULT_STALENESS_TIMEOUT_S)
+    stamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))) - dt.timedelta(
+        minutes=20
+    )
+    timeout = dt.timedelta(seconds=lock.DEFAULT_STALENESS_TIMEOUT_S)
     kim = LockIdentity(host="lab-2", user="kim", pid=1)
     held = lock.acquire(project.path, identity=kim, now=stamp)
     try:
@@ -650,7 +652,7 @@ def test_the_banner_of_a_locked_project_says_when_the_holder_was_last_active(
         assert reason in shell.read_only_banner.text()
         assert shell.status_message.endswith(reason)
 
-        later = stamp + timedelta(minutes=10)
+        later = stamp + dt.timedelta(minutes=10)
         held = lock.refresh(project.path, held, now=later)
         shell._recheck_lock_recovery()
         assert f"kim@lab-2 (last active {_clock(later)}); " in shell.read_only_banner.text()
@@ -680,7 +682,7 @@ def test_a_lock_time_with_no_local_time_does_not_stop_the_open(shell, tmp_path) 
 
     project = _store(tmp_path)
     # The first hour of year 1, east of UTC: before the first time that UTC can name.
-    stamp = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14)))
+    stamp = dt.datetime(1, 1, 1, tzinfo=dt.timezone(dt.timedelta(hours=14)))
     held = lock.acquire(
         project.path, identity=LockIdentity(host="lab-2", user="kim", pid=1), now=stamp
     )
