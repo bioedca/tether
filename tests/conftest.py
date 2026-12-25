@@ -305,51 +305,31 @@ def _release_the_accessibility_objects() -> None:
     widget. PySide6 is not told, so while Python holds the object, its address stays in the table
     in which PySide6 looks up the Python object of a C++ one. When Qt puts a new widget at that
     address, the caller gets the old ``QAccessibleWidget`` for it, or the process crashes.
+
+    A test that keeps the object only in a local variable can hold it too. When matplotlib draws
+    a plot while the test waits, its text parser leaves exceptions in reference cycles. Their
+    frames lead back to the frame of the test, so its variables live until the collector runs.
     """
     binding = sys.modules.get("shiboken6")
     gui = sys.modules.get("PySide6.QtGui")
     if binding is None or gui is None:
         return
-    for held in binding.getAllValidWrappers():
-        if isinstance(held, gui.QAccessibleInterface):
-            binding.invalidate(held)
+    wrappers = binding.getAllValidWrappers()
+    # A session holds thousands of wrappers of few classes, so the classes are read first.
+    classes = set(map(type, wrappers))
+    ours = {one for one in classes if issubclass(one, gui.QAccessibleInterface)}
+    if not ours:
+        return
+    for wrapper in wrappers:
+        if type(wrapper) in ours:
+            binding.invalidate(wrapper)
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_call(item: pytest.Item):
     """Release them before the teardown of the test deletes its widgets."""
-    # TEMPORARY for one CI run (#2359): these lines count, and are removed before the review.
-    before = len(_held_accessibility_objects())
     yield
-    held = _held_accessibility_objects()
-    for one in held:
-        item.user_properties.append(("a11y-object", _describe(one)))
-    count = len(held)
-    del held
-    one = None  # noqa: F841
-    started = time.perf_counter()
     _release_the_accessibility_objects()
-    spent = (time.perf_counter() - started) * 1000
-    left = len(_held_accessibility_objects())
-    item.user_properties.append(("a11y", f"{before} {count} {left} {spent:.2f}"))
-
-
-def _held_accessibility_objects() -> list:
-    binding = sys.modules.get("shiboken6")
-    gui = sys.modules.get("PySide6.QtGui")
-    if binding is None or gui is None:
-        return []
-    return [w for w in binding.getAllValidWrappers() if isinstance(w, gui.QAccessibleInterface)]
-
-
-def _describe(one: object) -> str:
-    binding = sys.modules["shiboken6"]
-    text = f"valid={binding.isValid(one)} refs={sys.getrefcount(one)} | {binding.dump(one)}"
-    for holder in gc.get_referrers(one):
-        text += f" | held by {type(holder).__module__}.{type(holder).__qualname__}"
-        code = getattr(holder, "f_code", None)
-        text += f" {code.co_qualname}" if code is not None else ""
-    return " ".join(text.split())
 
 
 @pytest.hookimpl(hookwrapper=True)
