@@ -6262,7 +6262,16 @@ class TetherShell:
         self._wire_frame_link(panel)
 
     def _focus_movie(self, row: int) -> bool:
-        """Show list row ``row``'s molecule in the movie panel; ``False`` if it has no spot."""
+        """Show list row ``row``'s molecule in the movie panel; ``False`` if it has no spot.
+
+        With no panel, the movie switcher names the molecule's movie instead (#2346).
+        """
+        if self._movie_panel is None:
+            listed = self._movie_switcher.findData(self._traces[row].movie_id)
+            if listed >= 0:
+                self._movie_switcher.blockSignals(True)
+                self._movie_switcher.setCurrentIndex(listed)
+                self._movie_switcher.blockSignals(False)
         navigator = self._roundtrip
         site = self._roundtrip_site_of_row.get(row)
         if navigator is None or site is None:

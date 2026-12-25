@@ -636,6 +636,7 @@ def test_a_molecule_whose_movie_is_not_shown_cannot_be_jumped_to(
     shell.molecule_list.setCurrentRow(4)
     assert panel.active_index == 0
     assert _centre(panel) == centre
+    assert shell.movie_switcher.currentIndex() == 0  # the movie the panel shows (#2346)
 
     qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Return)
     assert shell.status_message == (
@@ -881,6 +882,41 @@ def test_a_missing_movie_file_is_listed_disabled_and_said(section_shell, tmp_pat
     assert switcher.itemText(0) == "moved_away.tif (file missing)"
     assert not switcher.model().item(0).isEnabled()
     assert shell.status_message == "Opened m.tether — 3 molecule(s); 1 of 1 movie(s) not shown"
+
+
+def test_with_no_movie_shown_the_box_names_the_movie_of_the_selected_molecule(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # With no movie panel to follow, the box stayed on the first movie (#2346).
+    from tether.gui import shell as shell_mod
+
+    second = tmp_path / "second_011.tif"
+    path = _store(tmp_path, uri=str(tmp_path / "first_010.tif"), second=second)
+    shell = _open(section_shell, path)
+    switcher = shell.movie_switcher
+    switched: list[int] = []
+    switcher.currentIndexChanged.connect(switched.append)
+    assert shell.movie_panel is None
+    assert switcher.currentText() == "first_010.tif (file missing)"
+
+    shell.molecule_list.setCurrentRow(4)  # mov-2's second molecule
+
+    assert switcher.currentText() == "second_011.tif (file missing)"
+    assert shell.status_message == "Molecule mol-4 (5/6)"
+
+    shell.molecule_list.setCurrentRow(2)  # back to mov-1
+
+    assert switcher.currentText() == "first_010.tif (file missing)"
+    assert shell.status_message == "Molecule mol-2 (3/6)"
+    assert switched == []  # naming the movie is not a choice of the user's
+
+    # The movies read again fill the box anew; it still names the selected molecule's movie.
+    shell.molecule_list.setCurrentRow(4)
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: "no OpenGL here")
+    second.write_bytes(b"back at its place")
+    assert shell.refresh_movies()
+    assert shell.movie_panel is None
+    assert switcher.currentText() == "second_011.tif"
 
 
 def test_a_movie_pair_is_refused_by_name_not_shown_as_one_movie(section_shell, tmp_path) -> None:

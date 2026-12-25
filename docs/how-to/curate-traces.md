@@ -537,6 +537,10 @@ The **Movie** panel follows the list. When you select a molecule, the panel show
 molecule's own movie and puts its donor spot in the center. If the molecule is in another
 movie, the panel changes to that movie, and the **Movie** box names it.
 
+When no movie is shown, the project has no **Movie** panel. The **Movie** box then names the
+movie of the selected molecule. When the cause is the movie file, the reason follows the name,
+for example `movie_011.tif (file missing)`.
+
 After you move the view or choose another movie, go back to the spot of the selected molecule:
 
 1. Select the molecule in the list.
