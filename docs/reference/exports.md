@@ -861,6 +861,11 @@ When a fit does not have what the output needs, the function raises `ValueError`
 section shows the same reason in place of the plot. For example: `a dwell-time analysis needs an
 ordered state path, and a fit of type 'vbgmm' has none`.
 
+The unit of a rate has a rule of its own, for a fit of any family. The Analyze section and the
+command line give a rate in s⁻¹ only when the frame time of each movie is verified
+([how-to](../how-to/analyze.md#rates-in-s1-or-per-frame)). A Python function takes the `dt` that you
+pass, so you must check it yourself.
+
 The table shows what the fits of each model family supply. `tether.analysis.capabilities` holds the
 records, and `capability_table()` makes this table from them. "Model type" lists the sidecar keys of
 the family, then the type name that tMAVEN writes. The two families without a sidecar key can come
@@ -1077,7 +1082,8 @@ the series `label` and the `selection` that you gave in `parameters["series"]`. 
 a stored fit adds the `# parity_evidence:` line ([above](#what-each-fit-can-be-used-for)).
 
 `units` names the unit of each column. A time axis is in seconds when the result has a frame time
-other than `1.0`, and in frames otherwise, as on the figure. Read a table with
+other than `1.0`, and in frames otherwise, as on the figure. The table of a dwell-time fit also names
+the unit of its rates there. Read a table with
 `pandas.read_csv(path, comment="#")`. Add `float_precision="round_trip"` to get back the exact
 values written.
 
@@ -1144,7 +1150,7 @@ frame time of the result, as the `units` line says.
 | | | `value` | fraction | A fraction of dwells. |
 | | `fit` | `model` | — | The fit model. |
 | | | `parameter` | — | `rate_1`, `rate_2`, …, `amplitude_1`, …, `beta` (the stretched model) and `r_squared`. |
-| | | `unit` | — | The unit of the parameter: `1/s` or `1/frame` for a rate, and `dimensionless` otherwise. |
+| | | `unit` | — | The unit of the parameter: `1/s` or `per frame` for a rate, and `dimensionless` otherwise. |
 | | | `value`, `stderr`, `ci_halfwidth` | the unit in `unit` | The estimate, its standard error (1 σ) and the half-width of its confidence interval. |
 | | | `ci_level` | fraction | The confidence level of `ci_halfwidth`. |
 | `render_transition_prob` | `data` | `bin_left`, `bin_right` | dimensionless | The bin edges of the transition probability per molecule. |
