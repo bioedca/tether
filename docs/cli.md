@@ -4207,8 +4207,8 @@ idealization that finished carries `"analysis_mode": "apparent"`. A skipped, fai
 idealization fitted nothing in that run, so its record has no mode.
 
 `tether run` prints the warning once, as soon as a step ends that fitted a model in this run.
-That is an `idealize` step that fitted or refit a model, a scan step that stored a candidate, or
-a `batch` step that idealized a movie. Such a step counts also when it failed after the fit. For example, its checkpoint could
+That is an `idealize` step that fitted or refit a model, or a `batch` step that idealized a movie.
+A scan step that stored a candidate counts too. Such a step counts also when it failed after the fit. For example, its checkpoint could
 not be written, or another movie of the batch failed.
 
 A step that fitted nothing does not count, such as an `idealize` step with `stale_only` that
