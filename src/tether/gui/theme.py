@@ -554,7 +554,9 @@ def heading_font(point_size: float | None = None) -> QtGui.QFont:
 
 
 def style_graphics(graphics: Any, active: Theme | None = None) -> None:
-    """Colour a ``pyqtgraph.GraphicsLayoutWidget`` and every plot in it from ``active``.
+    """Colour a pyqtgraph widget and every plot in it from ``active``.
+
+    ``graphics`` is a ``GraphicsLayoutWidget``, or a ``PlotWidget`` with its one plot.
 
     Sets the background, the axis lines and labels (``plot-axis``), the grid lines
     (``plot-grid``, at full opacity so the token is the colour seen), the title and
@@ -565,7 +567,8 @@ def style_graphics(graphics: Any, active: Theme | None = None) -> None:
     active = active or current()
     axis, grid, text = active.color("plot-axis"), active.color("plot-grid"), active.color("text")
     graphics.setBackground(active.color("plot-background"))
-    for item in list(graphics.ci.items):
+    single = isinstance(graphics, pg.PlotWidget)
+    for item in [graphics.getPlotItem()] if single else list(graphics.ci.items):
         if not isinstance(item, pg.PlotItem):
             continue
         for name in ("left", "bottom", "right", "top"):

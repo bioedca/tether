@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import json
+from pathlib import Path
 
 import pytest
 
@@ -25,6 +26,7 @@ from tether.io.deeplasi import read_deeplasi_txt, write_deeplasi_txt  # noqa: E4
 from tether.project.batch import ANALYSIS_MODE_APPARENT  # noqa: E402
 from tether.project.correction_states import AnalysisMode  # noqa: E402
 from tether.project.export import (  # noqa: E402
+    _TEXT_COLUMNS,
     MOLECULE_TABLE_COLUMNS,
     export_deeplasi_txt,
     export_molecule_table_csv,
@@ -496,6 +498,113 @@ def test_export_molecule_table_csv_rejected_filter(tmp_path):
     trimmed = export_molecule_table_csv(project, tmp_path / "trimmed.csv", include_rejected=False)
     assert trimmed.n_molecules == 2
     assert all(r["curation_label"] != "reject" for r in _read_csv(trimmed.path))
+
+
+_EXPORTS_PAGE = Path(__file__).resolve().parents[1] / "docs" / "reference" / "exports.md"
+_FORMULA_HEADING = "### Text that a spreadsheet reads as a formula"
+
+#: Tags that a spreadsheet reads as a formula, or that the spreadsheet-safe form must mark so
+#: that it can be reversed, each with its spreadsheet-safe cell.
+_MARKED_TAGS = {
+    "=pilot": "'=pilot",
+    "-1 state": "'-1 state",
+    "'quoted": "''quoted",
+    "+edge": "'+edge",
+    "@site": "'@site",
+    "\tindent": "'\tindent",
+    "\rreturn": "'\rreturn",
+    "''twice": "'''twice",
+    " =1+1": "' =1+1",
+    "  -1 state": "'  -1 state",
+    "\n=pilot": "'\n=pilot",
+    " 'quoted": " 'quoted",
+    " plain": " plain",
+    "plain, a=b": "plain, a=b",
+    "": "",
+}
+
+
+def _store_with_tags(tmp_path, tags):
+    donor, acceptor = _constant_e_channels(n=len(tags))
+    project, _ = build_store_with_channels(tmp_path, donor, acceptor)
+    _set_molecule_fields(project.path, tags=np.array(tags, dtype=object))
+    return project
+
+
+def _read_by_the_documented_route(folder, monkeypatch) -> list[dict[str, str]]:
+    """Run the Python block of the page's section on ``folder/molecules.csv``."""
+    section = _EXPORTS_PAGE.read_text(encoding="utf-8").split(_FORMULA_HEADING, 1)[1]
+    code = section.split("```python\n", 1)[1].split("```", 1)[0]
+    namespace: dict[str, object] = {}
+    with monkeypatch.context() as patch:
+        patch.chdir(folder)
+        exec(code, namespace)  # noqa: S102 - the repository's own documentation
+    return namespace["rows"]
+
+
+def test_export_molecule_table_csv_writes_formula_like_text_in_each_form(tmp_path, monkeypatch):
+    """#1872: as stored by default, marked on request, and the page's code reverses the marks."""
+    tags = list(_MARKED_TAGS)
+    project = _store_with_tags(tmp_path, tags)
+
+    default = export_molecule_table_csv(project, tmp_path / "default.csv")
+    assert [row["tags"] for row in _read_csv(default.path)] == tags
+
+    safe = export_molecule_table_csv(project, tmp_path / "molecules.csv", spreadsheet_safe=True)
+    assert [row["tags"] for row in _read_csv(safe.path)] == list(_MARKED_TAGS.values())
+    assert _read_by_the_documented_route(tmp_path, monkeypatch) == _read_csv(default.path)
+
+    for result, form in ((default, False), (safe, True)):
+        stamp = json.loads(result.provenance_path.read_text(encoding="utf-8"))
+        assert stamp["parameters"]["spreadsheet_safe"] is form
+
+
+def test_export_molecule_table_csv_spreadsheet_safe_marks_every_text_column(tmp_path):
+    """The rule is one for the export, not for tags: any stored text column is marked."""
+    project = _store_with_tags(tmp_path, ["a", "b", "c"])
+    stored = (
+        "molecule_id",
+        "molecule_key",
+        "movie_id",
+        "source_filename",
+        "condition_id",
+        "condition_id_provisional",
+        "category",
+        "correction_method",
+        "tags",
+    )
+    texts = {name: np.array([f"={name}{i}" for i in range(3)], dtype=object) for name in stored}
+    _set_molecule_fields(project.path, **texts)
+
+    rows = _read_csv(
+        export_molecule_table_csv(project, tmp_path / "s.csv", spreadsheet_safe=True).path
+    )
+    for name in stored:
+        assert [row[name] for row in rows] == [f"'={name}{i}" for i in range(3)], name
+
+
+def test_export_molecule_table_csv_numbers_are_equal_in_the_two_forms(tmp_path):
+    """A negative number is a number, not formula-like text: no form changes it (#1872)."""
+    project = _store_with_tags(tmp_path, ["=x", "", ""])
+    _set_molecule_fields(
+        project.path,
+        alpha=np.array([-0.25, 0.1, np.nan]),
+        bleach_frames=np.array([[-1, -1], [3, -1], [2, 4]], dtype="int32"),
+    )
+
+    default = _read_csv(export_molecule_table_csv(project, tmp_path / "d.csv").path)
+    safe = _read_csv(
+        export_molecule_table_csv(project, tmp_path / "s.csv", spreadsheet_safe=True).path
+    )
+    assert (default[0]["alpha"], default[0]["donor_bleach_frame"]) == ("-0.25", "-1")
+    assert (default[0].pop("tags"), safe[0].pop("tags")) == ("=x", "'=x")
+    assert safe == default
+
+
+def test_the_text_columns_are_the_string_columns_of_the_data_dictionary():
+    """The page applies the rule to the CSV type *string*; the code names the same columns."""
+    dictionary = _read_csv(_EXPORTS_PAGE.with_name("molecule-table-columns.csv"))
+    assert {row["name"] for row in dictionary if row["type"] == "string"} == set(_TEXT_COLUMNS)
 
 
 def test_export_molecule_table_csv_unknown_quantity_raises(tmp_path):

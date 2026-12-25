@@ -190,7 +190,67 @@ def test_a_write_that_fails_part_way_names_what_it_wrote(tmp_path, monkeypatch) 
             threshold_reject_held(project, keys[6:9], threshold=0.4, model="ranker X")
     finally:
         project.release_lock()
-    assert caught.value.written == (keys[6],)
+    assert caught.value.written == caught.value.logged == (keys[6],)
+
+
+def _fail_reject_log(monkeypatch, *, after: int):
+    """Let ``after`` reject-log rows through, then fail each one until the caller undoes it."""
+    from tether.project import labels
+
+    real, calls = labels._append_reject_log, []
+
+    def flaky(*args, **kwargs):
+        calls.append(args)
+        if len(calls) > after:
+            raise OSError("reject log write failed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(labels, "_append_reject_log", flaky)
+
+
+def test_a_reject_whose_log_row_fails_is_named_as_written_but_not_logged(
+    tmp_path, monkeypatch
+) -> None:
+    # #1895: the label is stored before its reason row, so the molecule is rejected.
+    from tether.project.labels import curation_label_of
+    from tether.services.ranking_reject import ThresholdRejectIncomplete, threshold_reject_held
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    _fail_reject_log(monkeypatch, after=1)
+    project.acquire_lock()
+    try:
+        with pytest.raises(ThresholdRejectIncomplete, match="failed after 1 of 3") as caught:
+            threshold_reject_held(project, keys[6:9], threshold=0.4, model="ranker X")
+    finally:
+        project.release_lock()
+    assert caught.value.written == tuple(keys[6:8])
+    assert caught.value.logged == (keys[6],)
+    assert [curation_label_of(project.path, k) for k in keys[6:9]] == [-1, -1, 0]
+
+
+def test_a_store_unreadable_after_the_failure_claims_no_more_than_is_known(
+    tmp_path, monkeypatch
+) -> None:
+    from tether.project import labels
+    from tether.services.ranking_reject import ThresholdRejectIncomplete, threshold_reject_held
+
+    project, keys = ranked_store(tmp_path, movies=1)
+
+    def unreadable(_path, _key):
+        raise OSError("bad block")
+
+    def reject(_self, _key, **_kwargs):
+        monkeypatch.setattr(labels, "curation_label_of", unreadable)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(type(project), "reject", reject)
+    project.acquire_lock()
+    try:
+        with pytest.raises(ThresholdRejectIncomplete, match="disk full") as caught:
+            threshold_reject_held(project, [keys[6]], threshold=0.4, model="ranker X")
+    finally:
+        project.release_lock()
+    assert caught.value.written == caught.value.logged == ()
 
 
 def test_a_store_that_cannot_be_read_fails_before_any_write(tmp_path, monkeypatch) -> None:
@@ -299,6 +359,71 @@ def _threshold_for(shell, movie: str, n: int) -> float:
         if s.movie_id == movie and s.curation == "undecided"
     )
     return round(min(scores[n - 1] + 0.005, 1.0), 2)
+
+
+@pytest.fixture
+def theme_mode():
+    """The ``theme`` module; the mode that a test selects goes back to what it was."""
+    from tether.gui import theme
+
+    before = theme.mode()
+    yield theme
+    theme.set_mode(before)
+
+
+def _blend(theme, brush, background: str) -> str:
+    """The ``#rrggbb`` seen where ``brush`` is painted over ``background``."""
+    color = brush.color()
+    pairs = zip(color.getRgb()[:3], theme.rgba(background)[:3], strict=True)
+    mixed = (round(c * color.alphaF() + b * (1 - color.alphaF())) for c, b in pairs)
+    return "#{:02x}{:02x}{:02x}".format(*mixed)
+
+
+def _assert_histogram_colors(theme, dialog, name: str) -> None:
+    """The plot of ``dialog`` has the colors of the theme ``name``, and its parts stand out."""
+    active = theme.theme(name)
+    background = active.color("plot-background")
+    assert dialog.plot.backgroundBrush().color().name() == background
+    for side in ("left", "bottom"):
+        axis = dialog.plot.getPlotItem().getAxis(side)
+        for pen in (axis.pen(), axis.textPen(), axis.tickPen()):
+            assert pen.color().name() == active.color("plot-axis")
+        assert axis.labelStyle["color"] == active.color("plot-axis")
+    # WCAG 2.x asks 3 : 1 of a graphic: the outline of a bar and the line against the
+    # background, and the line against a bar that it crosses.
+    outline = dialog.histogram.opts["pen"].color()
+    line = dialog.threshold_line
+    assert outline.alpha() == line.pen.color().alpha() == 255
+    fill = _blend(theme, dialog.histogram.opts["brush"], background)
+    assert theme.contrast_ratio(outline.name(), background) >= 3
+    for pen in (line.pen, line.hoverPen):
+        assert theme.contrast_ratio(pen.color().name(), background) >= 3
+        assert theme.contrast_ratio(pen.color().name(), fill) >= 3
+    assert line.hoverPen.widthF() > line.pen.widthF()  # the line shows that it can be dragged
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_histogram_has_the_colors_of_the_theme(qtbot, theme_mode) -> None:
+    # #2278: it kept the black background of pyqtgraph in the light theme.
+    from tether.gui.threshold_reject import ThresholdRejectDialog
+
+    states = [_state(row, key, "undecided") for row, key in enumerate("abc")]
+    names = {state.row: state.molecule_key for state in states}
+    for name in theme_mode.THEME_NAMES:
+        theme_mode.set_mode(name)
+        dialog = ThresholdRejectDialog("m1", states, names, {0: 0.1, 1: 0.12, 2: 0.8})
+        qtbot.addWidget(dialog.dialog)
+        _assert_histogram_colors(theme_mode, dialog, name)
+    # An open dialog follows a change of the theme, for example of the system's; a closed
+    # one is no longer called.
+    dialog.dialog.open()
+    for name in theme_mode.THEME_BASES:
+        theme_mode.set_mode(name)
+        _assert_histogram_colors(theme_mode, dialog, name)
+    dialog.dialog.close()
+    theme_mode.set_mode("light")
+    _assert_histogram_colors(theme_mode, dialog, "dark")
 
 
 @pytest.mark.gui
@@ -464,6 +589,141 @@ def test_a_dropped_step_drops_every_molecule_s_earlier_steps(
     assert "no longer on the lists" in shell.status_message
     assert shell.undo_stack.undo_count == 0  # the two steps of G left the list too
     assert curation_labels(project.path)[g] == 0
+
+
+def _names(shell, keys) -> str:
+    return ", ".join(shell.molecule_name(key) for key in keys)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_reject_that_fails_on_its_log_row_names_and_undoes_every_changed_molecule(
+    qtbot, shell, tmp_path, answer, monkeypatch
+) -> None:
+    # #1895: the molecule whose reason row failed is rejected, so the count, the message and
+    # the one undo step hold it too.
+    from tether.project.labels import curation_labels
+
+    project, _ = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    threshold = _threshold_for(shell, "mov-1", 3)
+    expected = _expected(shell, "mov-1", threshold)
+    assert len(expected) >= 3
+    before = curation_labels(project.path)
+    with monkeypatch.context() as patch:
+        _fail_reject_log(patch, after=1)
+        assert shell.threshold_reject(threshold) == 2
+    now = curation_labels(project.path)
+    assert [now[k] for k in expected] == [-1, -1] + [0] * (len(expected) - 2)
+    assert shell.status_message == (
+        "Threshold-reject of movie mov-1 failed: "
+        f"1 rejected ({_names(shell, expected[:1])}); "
+        f"1 rejected without a stored reason ({_names(shell, expected[1:2])}); "
+        f"{len(expected) - 2} not rejected ({_names(shell, expected[2:])}). "
+        "Cause: reject log write failed. Edit > Undo takes the rejects back"
+    )
+    message = shell.messages.history[-1]
+    assert message.level.value == "error"
+    assert len(message.details) == len(expected)
+    assert all(key in line for key, line in zip(expected, message.details, strict=True))
+    shown = {s.molecule_key: s.curation for s in shell.molecule_view.states}
+    assert [shown[k] for k in expected[:3]] == ["rejected", "rejected", "undecided"]
+
+    entry = shell.undo_stack.undo_entry
+    assert entry is not None and entry.keys == tuple(expected[:2])
+    assert shell.undo()
+    assert curation_labels(project.path) == before
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("redo", [False, True])
+def test_a_part_way_undo_or_redo_names_what_it_wrote_and_overwrites_no_later_edit(
+    qtbot, shell, tmp_path, answer, monkeypatch, redo
+) -> None:
+    from tether.project.labels import curation_labels
+
+    project, _ = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    threshold = _threshold_for(shell, "mov-1", 3)
+    expected = _expected(shell, "mov-1", threshold)
+    n = len(expected)
+    assert n >= 3 and shell.threshold_reject(threshold) == n
+    if redo:
+        assert shell.undo()
+    with monkeypatch.context() as patch:
+        _fail_reject_log(patch, after=1)
+        assert not (shell.redo() if redo else shell.undo())
+    # The second molecule has its new label, and only its log row is missing.
+    new, old = (-1, 0) if redo else (0, -1)
+    now = curation_labels(project.path)
+    assert [now[k] for k in expected] == [new, new] + [old] * (n - 2)
+    verb = "Redo" if redo else "Undo"
+    if redo:  # its reason is part of a reject, so the message says that it is missing
+        wrote = (
+            f"1 written back ({_names(shell, expected[:1])}); "
+            f"1 written back without a stored reason ({_names(shell, expected[1:2])}); "
+        )
+    else:
+        wrote = f"2 written back ({_names(shell, expected[:2])}); "
+    assert shell.status_message == (
+        f"{verb} threshold-reject of {n} molecules failed: {wrote}"
+        f"{n - 2} not written back ({_names(shell, expected[2:])}). "
+        f"Cause: reject log write failed. The step is no longer on the {verb} list"
+    )
+    assert len(shell.messages.history[-1].details) == n
+    shown = {s.molecule_key: s.curation for s in shell.molecule_view.states}
+    assert [shown[k] for k in expected] == [
+        {-1: "rejected", 0: "undecided"}[now[k]] for k in expected
+    ]
+
+    # An edit made after the failure stays: no step of these molecules is left to replay.
+    shell._curation_project.accept(expected[0])
+    assert shell.undo_stack.undo_count == shell.undo_stack.redo_count == 0
+    assert not shell.undo() and not shell.redo()
+    assert curation_labels(project.path)[expected[0]] == 1
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_lock_lost_part_way_through_a_bulk_undo_stops_its_writes(
+    qtbot, shell, tmp_path, answer, monkeypatch
+) -> None:
+    # #1895: another writer can edit the project once the lock is gone, so each molecule's
+    # write checks the lock first, as the window undo of a movie does (#1959).
+    from tether.project.labels import curation_labels
+
+    project, _ = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    threshold = _threshold_for(shell, "mov-1", 3)
+    expected = _expected(shell, "mov-1", threshold)
+    assert shell.threshold_reject(threshold) == len(expected)
+    real, calls = shell._guard_session_write, []
+
+    def guard(handle, nonce):
+        calls.append(nonce)
+        if len(calls) == 3:  # the step's own check, the first molecule, then the second
+            raise OSError("the lock was lost")
+        real(handle, nonce)
+
+    monkeypatch.setattr(shell, "_guard_session_write", guard)
+    assert not shell.undo()
+    now = curation_labels(project.path)
+    assert [now[k] for k in expected] == [0] + [-1] * (len(expected) - 1)
+    assert f"1 written back ({_names(shell, expected[:1])}); " in shell.status_message
+    assert f"{len(expected) - 1} not written back (" in shell.status_message
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_part_way_failure_names_ten_molecules_and_lists_every_one(shell) -> None:
+    keys = [f"key-{i}" for i in range(12)]
+    shell._post_part_way("Undo x", (("written", keys), ("not written", ())), OSError("full."))
+    message = shell.messages.history[-1]
+    assert message.text == (
+        f"Undo x failed: 12 written ({', '.join(keys[:10])} and 2 more). Cause: full"
+    )
+    assert message.details == tuple(f"{key}: written (key {key})" for key in keys)
 
 
 @pytest.mark.gui

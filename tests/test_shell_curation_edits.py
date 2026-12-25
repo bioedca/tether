@@ -1018,6 +1018,12 @@ def test_undo_of_a_photobleach_mark_checks_the_lock_before_each_molecule(
     assert len(calls) == 3
     assert _window(project, keys[0]) == (0, N_FRAMES)  # written before the lock was lost
     assert _window(project, keys[3]) == marked[3]  # never written after it
+    # The message names both molecules, each with what became of it (#1895).
+    names = [shell.molecule_name(key) for key in (keys[0], keys[3])]
+    assert (
+        f" failed: 1 written back ({names[0]}); 1 not written back ({names[1]}). "
+        "Cause: the session lock was lost"
+    ) in shell.status_message
 
 
 # --- Finish curation (#1927, ADR-0171) -------------------------------------------------------

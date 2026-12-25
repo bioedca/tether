@@ -34,8 +34,8 @@ how it matches its tMAVEN counterpart. This page tells you how to make them.
   you supply it.
 - The Python that came with Tether. At the default install locations, it is
   `~/tether/envs/tether/bin/python` on Linux and `~/Tether/envs/tether/bin/python` on macOS.
-  On Windows, it is `$env:USERPROFILE\Tether\envs\tether\python.exe`. The application
-  window shows the three plots. You save them as figures from Python.
+  On Windows, it is `$env:USERPROFILE\Tether\envs\tether\python.exe`. You need
+  it for the script only. The application window [exports a figure](#export-the-figure) without it.
 
 ## 1. Look at the plots in the application window
 
@@ -77,12 +77,13 @@ All molecules: 398 molecule(s), accepted and undecided; the plot draws 373 of 39
 ```
 
 Point to a series in **Layers** to see its population line as a tooltip. The status bar also
-names the plot and the count of each series.
+names the plot and the count of each series. If a plot cannot be drawn, the status bar says so,
+and the page gives the reason.
 
 Rejected molecules are left out, and the population line says how many. Choose
 **Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two plots
 over the same series. If the project has no fit yet, the section says so in place of the
-figure. To save a plot as a figure, use the script below. **View → Section → Curate and correct** takes you back to the traces.
+figure. To save the plot as a figure, [export it](#export-the-figure). **View → Section → Curate and correct** takes you back to the traces.
 
 ### The plots of the list
 
@@ -242,6 +243,30 @@ All molecules: 6 dwells from 3 molecules, single exponential fit R² = 0.182
 
 The line does not say whether a fit is good. It gives the numbers, and you judge the fit.
 
+### Rates in s⁻¹ or per frame
+
+The figure of **Dwell-time survival** gives the rate `k` of the fit with its unit. The unit is s⁻¹
+only when the frame time of each movie of the plot is verified. A frame time is verified when it
+comes from the movie file, or when you confirm it.
+
+Without a verified frame time, the times are in frames and the rates are **per frame**. Then
+**Rates in s⁻¹**, in the plot settings, is off and you cannot select it. Its tooltip and the line
+above the figure say why. To get rates in s⁻¹:
+
+1. Open **Prepare**. On the **Import** dock, select the movie in the frame-time table under
+   **Open project**.
+2. Give the frame time if there is none, then select **Confirm frame time**. You can also use
+   [`tether metadata`](../cli.md#tether-metadata).
+3. Do this for each movie of the plot.
+4. Open **Analyze** again. **Rates in s⁻¹** is now on.
+
+Clear **Rates in s⁻¹** to see the rates per frame when the frame time is verified. A saved
+composition keeps this choice.
+
+A plot of movies with different frame times is refused, in both units. Draw each frame time in its
+own plot. Molecules with no linked movie have no frame time. Tether refuses to mix them with
+molecules that have a verified one.
+
 ### Stale fits
 
 A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
@@ -273,6 +298,32 @@ section says why. The series still says how many it left out in **Layers**.
 
 The better fix is to [fit the stale molecules again](idealize.md#after-you-change-the-project).
 
+### Export the figure
+
+1. Click **Export figure…** under **Layers** and the plot settings. The button is off while the
+   section shows no figure, and its tooltip gives the reason.
+2. Choose a folder and a name. Tether proposes a name from the project and the plot. It starts in
+   the folder of the project, or of your last figure.
+3. If files with that name exist, Tether names them all and asks before it replaces them. On
+   macOS, the save dialog also asks if the name that you give has an ending.
+
+A name such as `movie-dwell-time-survival` gives four files:
+
+- `movie-dwell-time-survival.pdf` and `.svg`, for a paper or a drawing program.
+- `movie-dwell-time-survival.png`, for a slide.
+- `movie-dwell-time-survival.provenance.json`, which records what the figure shows. For each
+  series it gives the parameters of the plot. A plot that reads a fit also records the model and
+  the choice about stale fits. A plot with a time axis records the frame time and its source.
+
+The files hold the plot, the series, the colors and the limits that you see. Their size does not
+follow the window: a figure of one panel is 6.4 × 4.8 inches. Each file has the Tether version, the
+kind of plot and the time at its bottom edge. Tether writes all four files or none. A large heatmap can take some
+seconds. **Open folder** shows the files.
+
+The export reads the figure and writes nothing to the project, so it stores no result snapshot
+there. It does not write the numbers behind the figure. To get those as CSV files, use `data_csv=True` in
+[the script below](#2-make-and-save-all-three-plots).
+
 ### Save the composition and open it again
 
 A *composition* is the plot, its idealization model and states, its settings, and its layer
@@ -297,7 +348,7 @@ series out and never draws it from a guess. A file of an unknown format version 
 with a message.
 
 A composition with a setting or a color you chose has format version 4, which
-an older Tether refuses.
+an older Tether refuses. A composition that states the unit of its rates has format version 5.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and

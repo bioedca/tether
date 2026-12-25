@@ -528,6 +528,20 @@ def test_a_read_of_a_deposit_gives_its_state_metadata_and_files(tmp_path: Path, 
     assert not replay.exchanges
 
 
+def test_a_deposit_whose_file_list_cannot_be_read_is_read_only_when_asked(
+    tmp_path: Path, token: str
+) -> None:
+    """#2006: ``partial`` keeps what the deposit read gave; without it, the read raises."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("cli-status-files-unavailable", package)
+    found = client.read_deposit(_DEPOSIT, partial=True)
+    assert found.published and found.doi == "10.5072/zenodo.1021" and found.files == ()
+    assert found.files_error == "HTTP 503: Service Unavailable"
+    client, replay, _ = _client("cli-status-files-unavailable", package)
+    with pytest.raises(DepositError, match="HTTP 503"):
+        client.read_deposit(_DEPOSIT)
+
+
 def test_a_draft_whose_manifest_is_not_sent_is_named(tmp_path: Path, token: str) -> None:
     package = _package(tmp_path)
     client, replay, _ = _client("draft-without-manifest", package)
@@ -876,6 +890,10 @@ def test_the_last_http_code_stays_on_the_error(tmp_path: Path, token: str) -> No
         ("conceptdoi", 1020),
         ("metadata", {"title": ["A test package"]}),
         ("metadata", {"version": {}}),
+        ("metadata", {"creators": 42}),
+        ("metadata", {"creators": 0}),
+        ("metadata", {"creators": "Tester, A."}),
+        ("metadata", {"creators": {"name": "Tester, A."}}),
     ],
 )
 def test_a_published_record_with_a_malformed_field_is_a_deposit_error(
@@ -898,6 +916,20 @@ def test_a_published_record_with_absent_fields_is_read(tmp_path: Path, token: st
         record[field] = None
     found = client.read_publication(_DEPOSIT)
     assert (found.record_id, found.record_url, found.title) == (_DEPOSIT, "", "")
+    assert found.creators == ()
+
+
+@pytest.mark.parametrize(
+    ("creators", "message"),
+    [(["Tester, A."], "a creator that is no object"), ([{"name": 5}], "a name that is no text")],
+)
+def test_a_malformed_creator_of_a_published_record_is_a_deposit_error(
+    tmp_path: Path, token: str, creators: object, message: str
+) -> None:
+    client, replay, _ = _client("cli-status-published", _package(tmp_path))
+    replay.resources["published"]["metadata"]["creators"] = creators
+    with pytest.raises(DepositError, match=message):
+        client.read_publication(_DEPOSIT)
 
 
 def test_a_draft_with_malformed_links_is_a_deposit_error(tmp_path: Path, token: str) -> None:

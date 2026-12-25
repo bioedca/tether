@@ -882,6 +882,100 @@ def test_a_refused_curator_name_says_why_and_changes_nothing(qtbot, session_them
 
 @pytest.mark.gui
 @_needs_qt
+@pytest.mark.parametrize("stored", ["Bo", None])
+def test_the_reason_for_a_refused_curator_name_goes_when_the_stored_name_is_back(
+    qtbot, session_theme, tmp_path: Path, stored: str | None
+) -> None:
+    # #2267: the name that applies was left out of the check, so the reason stayed beside it.
+    from tether.gui.shell import TetherShell
+
+    prefs_file = tmp_path / "p.json"
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        shell.set_curator_name(stored)
+        dialog = _open(shell, qtbot)
+        before, said = prefs_file.read_bytes(), shell.status_message
+        dialog.curator.setText("ana\u202e")
+        dialog.curator.editingFinished.emit()
+        assert not dialog.curator_error.isHidden()
+        dialog.curator.setText(stored or "")
+        dialog.curator.editingFinished.emit()
+        assert dialog.curator_error.isHidden()
+        # The stored name is as it was, and it was not stored again.
+        assert shell.stored_curator_name == stored
+        assert prefs_file.read_bytes() == before
+        assert shell.status_message == said
+
+
+def _leave_the_name_field_with(dialog, name: str) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    dialog.curator.setText(name)
+    dialog.curator.editingFinished.emit()
+    QtWidgets.QApplication.processEvents()
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("way", ["stored-name", "reopened", "made-lower-first"])
+def test_the_window_grows_for_the_reason_of_a_refused_name_and_shrinks_after_it(
+    qtbot, session_theme, tmp_path: Path, way: str
+) -> None:
+    # #2335: the rows below the reason gave up their height, and the theme preview was cut.
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        # Qt opens a window at the height it asks for, up to two thirds of the screen.
+        room = dialog.screen().availableGeometry().height() * 2 // 3
+        assert dialog.height() >= min(room, dialog.heightForWidth(dialog.width()))
+        if way == "made-lower-first":
+            dialog.resize(dialog.minimumSize())
+        opened = dialog.size()
+        _leave_the_name_field_with(dialog, "ana\u202e")
+        assert dialog.theme_preview.height() == dialog.theme_preview.sizeHint().height()
+        assert dialog.height() >= dialog.heightForWidth(dialog.width())
+        assert dialog.height() > opened.height()
+        # A second refusal does not add to the first one.
+        grown = dialog.size()
+        _leave_the_name_field_with(dialog, "bo\u202e")
+        assert dialog.size() == grown
+        if way == "reopened":
+            dialog.close()
+            dialog = _open(shell, qtbot)
+        else:
+            _leave_the_name_field_with(dialog, "")
+        assert dialog.curator_error.isHidden()
+        assert dialog.size() == opened
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("when", ["before", "while-the-reason-shows"])
+def test_the_reason_of_a_refused_name_never_makes_the_users_size_smaller(
+    qtbot, session_theme, tmp_path: Path, when: str
+) -> None:
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        if when == "before":
+            dialog.resize(dialog.width() + 40, dialog.height() + 200)
+            chosen = dialog.size()
+        _leave_the_name_field_with(dialog, "ana\u202e")
+        if when != "before":
+            dialog.resize(dialog.width() + 40, dialog.height())  # only wider
+            chosen = dialog.size()
+        assert dialog.size() == chosen
+        _leave_the_name_field_with(dialog, "")
+        assert dialog.curator_error.isHidden()
+        assert dialog.size() == chosen
+
+
+@pytest.mark.gui
+@_needs_qt
 @pytest.mark.parametrize("way", ["escape", "close-button"])
 def test_a_refused_curator_name_typed_just_before_closing_leaves_its_reason(
     qtbot, session_theme, tmp_path: Path, way: str
