@@ -512,7 +512,7 @@ must agree and both patch channels must be present.
 | `/idealization/{model}` | Each model, filtered on **`molecule_id`**, the unique UUID, not the non-unique `molecule_key` (note 1). The `n_molecules` attribute of the group is rewritten to the kept count. |
 | `/labels` | Rows whose `molecule_key` is in the selection. |
 | `/labels/reject_log` | Rows whose `molecule_key` is in the selection, so each reject keeps its reason. Absent when the source has no log or no selected molecule has a row. |
-| `/conditions`, `/settings`, `/calibration`, `/models` | Copied verbatim. |
+| `/conditions`, `/settings`, `/calibration`, `/models` | Copied verbatim, except some data tables of [result snapshots](#a-figure-with-its-result-snapshot) (below). |
 | `/calibration_windows` | Rows whose `molecule_id` is in the selection, in the order of the project file. So the latest row of each molecule still holds. Each molecule reads the same calibration window and source (`set`) as in the project, the windows the copied γ evidence was computed from. A project stamped before schema version 4 has no rows to copy. |
 
 **Notes**
@@ -527,6 +527,7 @@ must agree and both patch channels must be present.
 | Dropped | Note |
 |---|---|
 | `/movies` **rows** | The subset is movie-less by definition. The group exists, because the skeleton is frozen, but it has **zero rows** (note 1). |
+| The data tables of a result snapshot whose figure read a molecule outside the selection | The snapshot itself travels. It says which molecules, fit and files the figure had. |
 | `/features` | Present but empty. [`_SUBSET_VERBATIM_GROUPS`](https://github.com/bioedca/tether/blob/main/src/tether/project/export.py) deliberately leaves out the ML features of each molecule. |
 | Raw **and** background traces, when `include_raw=False` | The four layers travel together or not at all (note 2). |
 | Idealization models whose input layers are absent, or none of whose molecules were selected | Listed in `skipped_idealization_models` of the provenance file. A model fitted on `raw` is skipped when `include_raw=False`. |
@@ -1194,6 +1195,11 @@ for snapshot in read_result_snapshots("experiment.tether"):
   nothing could say what the result was made from. A composition that draws another E than the set
   is analyzed in is refused too. So a set in corrected E has no result of a plot that draws only
   apparent E, such as the transition-density plot.
+- **A project that changes during the export.** The figure of a project that another program changes
+  while it is drawn is refused, and nothing is written. Export it again.
+- **A subset of the project.** A [subset export](#3-subset-tether) carries each snapshot. It carries the
+  data tables only when it has every molecule that the figure read. Otherwise `snapshot.table` raises
+  `KeyError`.
 - **Two exports to the same names.** The second one waits for the first. It raises `TimeoutError`
   when the first one does not end in time.
 

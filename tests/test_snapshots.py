@@ -340,11 +340,52 @@ def test_a_fit_that_changes_during_the_export_is_refused(owner, tmp_path, monkey
         return outcome
 
     monkeypatch.setattr(service, "compose_plot", refit_then_compose)
-    with pytest.raises(CommandFailed, match="the fit changed"):
+    with pytest.raises(CommandFailed, match=r"one\.tether changed while the figure was drawn"):
         _export(
             project, _composition(project, version, plot=TDP, model_name=MODEL), tmp_path / "out"
         )
     assert _files(tmp_path / "out") == {}
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_a_linked_project_that_changes_after_its_check_is_refused(
+    owner, tmp_path, monkeypatch, restored
+) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    members = {OWNER: tuple(keys), ref: tuple(theirs)}
+    version = _frozen(project, _definition(keys, members=members))
+    with h5py.File(other.path, "r") as f:
+        windows = f["molecules"][TABLE]["analysis_window"].tolist()
+    check = sets.AnalysisSetVersion._keys_in
+    compose = service.compose_plot
+    drawing = []
+
+    def another_program_writes(value) -> None:
+        # The lock of the owner does not stop a writer of the linked project.
+        _edit(other.path, "molecules", analysis_window=value)
+
+    def check_then_change(self, *args):
+        found = check(self, *args)
+        if drawing:
+            another_program_writes([(1, 7)] * len(windows))
+        return found
+
+    def compose_and_restore(*args, **kwargs):
+        drawing.append(True)
+        outcome = compose(*args, **kwargs)
+        drawing.clear()
+        if restored:
+            another_program_writes([tuple(w) for w in windows])
+        return outcome
+
+    monkeypatch.setattr(sets.AnalysisSetVersion, "_keys_in", check_then_change)
+    monkeypatch.setattr(service, "compose_plot", compose_and_restore)
+    with pytest.raises(CommandFailed, match=r"two\.tether changed while the figure was drawn"):
+        _export(project, _composition(other, version), tmp_path / "out")
+    assert _files(tmp_path / "out") == {}
+    assert snap.read_result_snapshots(project.path) == []
 
 
 def test_a_snapshot_that_is_not_stored_puts_the_old_files_back(owner, tmp_path) -> None:
@@ -423,6 +464,58 @@ def test_a_copy_for_sharing_keeps_the_snapshot_and_no_name_or_folder(owner, tmp_
     assert (saved.saved_by.name, copy.saved_by.name) == (ME.name, "curator-1")
     assert copy.sha256 == saved.sha256
     assert copy.table("data") == saved.table("data")
+
+
+@pytest.mark.parametrize("alias", [None, "curator"])
+def test_a_copy_of_some_molecules_leaves_out_the_tables_of_the_others(
+    owner, tmp_path, alias
+) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    whole = _frozen(project, _definition(keys, members={OWNER: tuple(keys), ref: tuple(theirs)}))
+    part = _frozen(project, _definition(keys[:2], name="part"))
+    saved = [
+        _export(project, _composition(project, whole), tmp_path / "out").snapshot,
+        _export(project, _composition(project, part), tmp_path / "out").snapshot,
+        _export(project, _composition(other, whole), tmp_path / "out").snapshot,
+    ]
+    out = tmp_path / "share.tether"
+    export_subset_tether(project, out, molecule_keys=keys[:2], curator_alias=alias)
+
+    with h5py.File(out, "r") as f, h5py.File(project.path, "r") as src:
+        assert list(f["settings"]["result_snapshot_tables"]) == ["v2"]
+        assert set(f["settings"]) == set(src["settings"])
+        assert dict(f["settings"].attrs) == dict(src["settings"].attrs)
+    # Each snapshot is still there, and it says what a reader cannot get from this copy.
+    copies = snap.read_result_snapshots(out)
+    assert [c.sha256 for c in copies] == [s.sha256 for s in saved]
+    assert copies[1].table("data") == saved[1].table("data")
+    for copy in (copies[0], copies[2]):
+        with pytest.raises(KeyError, match="has molecules that this copy of the project does not"):
+            copy.table("data")
+
+    # The next result of the copy does not take the number of one that has no tables here.
+    shared = Project.open(out)
+    with shared.write_lock():
+        mine = _frozen(shared, _definition(keys[:2], name="mine"))
+        new = _export(shared, _composition(shared, mine), tmp_path / "out").snapshot
+    assert (new.version, bool(new.table("data"))) == (4, True)
+
+
+def test_a_copy_leaves_out_the_tables_of_a_snapshot_it_cannot_trust(owner, tmp_path) -> None:
+    project, keys = owner
+    version = _frozen(project, _definition(keys))
+    _export(project, _composition(project, version), tmp_path / "out")
+    with h5py.File(project.path, "r+") as f:
+        rows = f["settings"]["result_snapshots"]
+        row = rows[0]
+        row["document"] = row["document"].replace(b'"footer":"', b'"footer":"x')
+        rows[0] = row
+    out = tmp_path / "share.tether"
+    export_subset_tether(project, out, molecule_keys=keys)
+    with h5py.File(out, "r") as f:
+        assert list(f["settings"]["result_snapshot_tables"]) == []
 
 
 def test_the_modules_import_no_qt_and_no_matplotlib() -> None:

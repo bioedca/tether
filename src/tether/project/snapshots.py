@@ -19,6 +19,9 @@ the snapshot together, and it is the one caller of [`save_result_snapshot`][].
 * **Stale.** A snapshot records its analysis-set version and its fits as inputs
   ([`tether.project.jobs`][]). A new version of the set marks the snapshot stale (edge 24 of
   ADR-0103). It stays readable, and [`ResultSnapshot.stale`][] has the mark.
+* **Copies of some molecules.** [`export_subset_tether`][tether.project.export.export_subset_tether]
+  copies each snapshot, but not the tables of a figure that read a molecule the copy does not
+  have ([`tables_to_leave_out`][]).
 
 **Stored, never changed.** ``/settings/result_snapshots`` is an append-only compound dataset,
 and ``/settings/result_snapshot_tables`` has one group of tables for each snapshot. Both are
@@ -29,7 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,6 +56,8 @@ from tether.project.analysis_sets import (
 from tether.project.correction_states import Actor
 
 if TYPE_CHECKING:
+    import h5py
+
     from tether.project.core import Project
     from tether.project.jobs import StaleMark
 
@@ -65,6 +70,7 @@ __all__ = [
     "read_result_snapshot",
     "read_result_snapshots",
     "save_result_snapshot",
+    "tables_to_leave_out",
 ]
 
 _NODE = "result_snapshot"
@@ -197,7 +203,8 @@ class ResultSnapshot:
         Raises
         ------
         KeyError
-            The snapshot has no table ``name``.
+            The snapshot has no table ``name``, or this project is a copy of some molecules
+            that leaves the table out ([`tables_to_leave_out`][]).
         ValueError
             The stored table does not match its SHA-256.
         """
@@ -205,7 +212,14 @@ class ResultSnapshot:
 
         expected = self.tables[name].sha256
         with h5py.File(self.owner_path, "r") as f:
-            data = f[_SETTINGS][_TABLES][f"v{self.version}"][name][()].tobytes()
+            stored = f[_SETTINGS][_TABLES].get(f"v{self.version}")
+            if stored is None:
+                raise KeyError(
+                    f"the table {name!r} of result snapshot {self.version} is not in "
+                    f"{self.owner_path.name}: the figure has molecules that this copy of the "
+                    "project does not have"
+                )
+            data = stored[name][()].tobytes()
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(
                 f"the table {name!r} of result snapshot {self.version} does not match its "
@@ -308,6 +322,29 @@ def read_result_snapshot(path: str | Path, version: int) -> ResultSnapshot:
         if snapshot.version == version:
             return snapshot
     raise KeyError(f"the project has no result snapshot {version}")
+
+
+def tables_to_leave_out(f: h5py.File, molecule_ids: Collection[str]) -> frozenset[str]:
+    """Name the tables of ``f`` that a copy with only ``molecule_ids`` does not get.
+
+    A data table holds values of each molecule that its figure read. So a copy gets the tables
+    of a snapshot only when it has all of them, and the snapshot itself says which they are.
+    The tables of a snapshot that does not match its SHA-256 are left out too. Returns the
+    HDF5 path of each group of tables.
+    """
+    settings = f.get(_SETTINGS, {})
+    copied = set()
+    for row in settings[_SNAPSHOTS][()] if _SNAPSHOTS in settings else ():
+        text = _text(row["document"])
+        if _sha256(text) == _text(row["document_sha256"]):
+            read = {i for s in json.loads(text)["series"] for i in s["molecule_ids"]}
+            if read and read.issubset(molecule_ids):
+                copied.add(f"v{int(row['version'])}")
+    return frozenset(
+        f"/{_SETTINGS}/{_TABLES}/{group}"
+        for group in settings.get(_TABLES, ())
+        if group not in copied
+    )
 
 
 def save_result_snapshot(

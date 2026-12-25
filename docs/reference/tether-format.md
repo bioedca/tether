@@ -1919,6 +1919,8 @@ readable when its files are gone.
 - **Stale snapshots.** A new version of the set marks each snapshot of an earlier version. The
   snapshot stays readable. A new snapshot from an earlier version is marked when it is made.
 - **Names.** A subset export with `curator_alias` aliases the `actor` of a person.
+- **Subsets.** A subset export has each row of `result_snapshots`. It has the group `v<version>` of
+  tables only when it has every molecule of the `series` of that snapshot.
 
 ## `/idealization` — one subgroup per fitted model
 

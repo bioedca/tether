@@ -31,6 +31,7 @@ from tether.project.analysis_sets import (
     _reference_at,
     _same_file,
 )
+from tether.project.core import Project
 from tether.project.correction_states import Actor
 from tether.project.snapshots import (
     ResultSnapshot,
@@ -47,7 +48,6 @@ if TYPE_CHECKING:
     from os import PathLike
 
     from tether.analysis.plot_export import PlotExportResult
-    from tether.project.core import Project
     from tether.services.compositions import PlotComposition
 
 __all__ = [
@@ -91,6 +91,15 @@ def _version_of(project: Project, composition: PlotComposition) -> AnalysisSetVe
             f"{version.owner_path.name}, not in {project.path.name}"
         )
     return version
+
+
+def _file_state(path: Path) -> tuple[int, int, int] | None:
+    """Return what a write to the file changes, or ``None`` when there is no file."""
+    try:
+        stat = path.stat()
+    except OSError:  # compose_plot says why the project cannot be read
+        return None
+    return stat.st_mtime_ns, stat.st_size, stat.st_ino
 
 
 def _recipe(composition: PlotComposition, ref: str) -> dict[str, Any]:
@@ -144,7 +153,7 @@ def export_result(
         apparent E is refused for a set in corrected E. Nothing is written.
     CommandFailed
         The plot cannot be drawn, for example because the data changed since the freeze, or
-        its fit changed during the export. Nothing is written.
+        the drawn project changed while the figure was drawn. Nothing is written.
     TimeoutError
         Another export to the same names did not end in time. Nothing is written.
     tether.project.lock.LockedError
@@ -183,7 +192,7 @@ def export_result(
         except KeyError:  # compose_plot names the models that the project has
             return []
 
-    before = fits()
+    drawn_fits, state = fits(), _file_state(drawn)
     outcome = compose_plot(
         drawn,
         composition.plot,
@@ -200,8 +209,15 @@ def export_result(
     )
     if outcome.figure is None:
         raise CommandFailed(outcome.missing)
-    if fits() != before:
-        raise CommandFailed("the fit changed while the figure was drawn; export it again")
+    # The lock of the owner does not stop a writer of a linked project. The file state shows a
+    # change that was undone, and the content one that the file system does not show yet.
+    try:
+        version.molecule_keys_in(Project.open(drawn))
+        changed = fits() != drawn_fits or _file_state(drawn) != state
+    except (OSError, ValueError):
+        changed = True
+    if changed:
+        raise CommandFailed(f"{drawn.name} changed while the figure was drawn; export it again")
 
     stem = Path(out_stem)
     created = created_utc or datetime.now(UTC).isoformat()
@@ -243,7 +259,7 @@ def export_result(
                     project,
                     version,
                     actor,
-                    fits=before,
+                    fits=drawn_fits,
                     recipe=_recipe(composition, ref),
                     settings=outcome.settings,
                     series=[SnapshotSeries(m.label, m.molecule_ids) for m in outcome.molecules],

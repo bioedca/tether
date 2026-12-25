@@ -823,8 +823,29 @@ def _source_user_names(
     return names
 
 
-def _copy_group_aliased(src_group: object, dst_parent: object, aliases: _CuratorAliases) -> None:
-    """Copy ``src_group`` under ``dst_parent``, writing name-bearing datasets aliased.
+def _copy_group_without(src_group: object, dst_parent: object, left_out: frozenset[str]) -> None:
+    """Copy ``src_group`` under ``dst_parent``, except the members at the paths ``left_out``.
+
+    They are never copied and then deleted, because HDF5 does not reclaim the old bytes.
+    """
+    name = src_group.name  # type: ignore[attr-defined]
+    if not any(path.startswith(f"{name}/") for path in left_out):
+        src_group.file.copy(src_group, dst_parent, name=name.rsplit("/", 1)[-1])  # type: ignore[attr-defined]
+        return
+    dst_group = dst_parent.create_group(name.rsplit("/", 1)[-1])  # type: ignore[attr-defined]
+    dst_group.attrs.update(src_group.attrs)  # type: ignore[attr-defined]
+    for member in src_group.values():  # type: ignore[attr-defined]
+        if member.name not in left_out:
+            _copy_group_without(member, dst_group, left_out)
+
+
+def _copy_group_aliased(
+    src_group: object,
+    dst_parent: object,
+    aliases: _CuratorAliases,
+    left_out: frozenset[str] = frozenset(),
+) -> None:
+    """Copy ``src_group`` without ``left_out``, writing name-bearing datasets aliased.
 
     A name-bearing dataset is built from its aliased rows (never copied and then
     overwritten, because HDF5 does not reclaim the old string bytes), and a path in
@@ -839,8 +860,10 @@ def _copy_group_aliased(src_group: object, dst_parent: object, aliases: _Curator
         dst_group.attrs[key] = _copied_attr(key, val, aliases)
     for member in src_group:  # type: ignore[attr-defined]
         item = src_group[member]  # type: ignore[index]
+        if item.name in left_out:
+            continue
         if isinstance(item, h5py.Group):
-            _copy_group_aliased(item, dst_group, aliases)
+            _copy_group_aliased(item, dst_group, aliases, left_out)
         elif isinstance(item, h5py.Dataset) and (
             _has_names(item.dtype) or PATH_ATTRS.intersection(item.attrs)
         ):
@@ -971,23 +994,30 @@ def _copy_label_reviews(
     generations.append_label_reviews(dst, review_events)
 
 
-def _copy_verbatim_groups(src: object, dst: object, aliases: _CuratorAliases | None) -> None:
+def _copy_verbatim_groups(
+    src: object, dst: object, aliases: _CuratorAliases | None, selected_ids: set[str]
+) -> None:
     """Replace the fresh subset's empty metadata groups with the source's verbatim.
 
     Preserves ``/conditions`` (+ its per-condition category lists and re-key audit),
     ``/settings`` (extraction provenance), ``/calibration``, and ``/models`` intact —
     small metadata that keeps the subset self-describing and referentially complete.
-    With ``aliases`` the copy replaces the user names in those metadata groups.
+    With ``aliases`` the copy replaces the user names in those metadata groups. The data
+    tables of a result snapshot stay behind when its figure read a molecule outside
+    ``selected_ids`` (#943).
     """
+    from tether.project.snapshots import tables_to_leave_out  # noqa: PLC0415
+
+    left_out = tables_to_leave_out(src, selected_ids)
     for grp in _SUBSET_VERBATIM_GROUPS:
         if grp not in src:
             continue
         if grp in dst:
             del dst[grp]
         if aliases is None:
-            src.copy(grp, dst, name=grp)
+            _copy_group_without(src[grp], dst, left_out)
         else:
-            _copy_group_aliased(src[grp], dst, aliases)
+            _copy_group_aliased(src[grp], dst, aliases, left_out)
 
 
 def _copy_sources(
@@ -1200,7 +1230,8 @@ def export_subset_tether(
     ``/idealization`` model (filtered to the exported molecules), the ``/labels``
     provenance rows and their ``/labels/reject_log`` reasons, their
     ``/calibration_windows`` rows (#1471), and the
-    ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim. The
+    ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim, except the
+    data tables of a result snapshot whose figure read a molecule outside the subset. The
     source **raw** traces are embedded only when ``include_raw=True``.
 
     Movie-less & raw-reconstructability (§5.4). The subset carries **no** ``/movies``
@@ -1378,7 +1409,7 @@ def export_subset_tether(
                 n_labels = _copy_labels(dst, kept_labels, aliases)
                 n_reject_log = _copy_reject_log(dst, kept_reject_log, aliases)
                 _copy_label_reviews(src, dst, selected_ids, kept_indices)
-                _copy_verbatim_groups(src, dst, aliases)
+                _copy_verbatim_groups(src, dst, aliases, selected_ids)
                 _copy_calibration_windows(dst, kept_windows, aliases)
                 _copy_sources(src, dst, aliases, path, out_path)
                 # Embedded provenance (§7.9): stamp the subset's own root attributes so
