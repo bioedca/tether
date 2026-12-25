@@ -69,11 +69,10 @@ _NO_PROJECT = "Open a project to review its correction factors."
 _MAX_COLUMN = 120
 
 #: The least height of a part of a page that grows with the dock, in pixels (#2188): a table (its
-#: titles and about three rows), the trace, and the evidence above the buttons. A page asks for no
-#: more, and scrolls in a dock that has less.
+#: titles and about three rows) and the trace. A page asks for no more, and scrolls in a dock that
+#: has less.
 _LEAST_TABLE = 120
 _LEAST_TRACE = 140
-_LEAST_EVIDENCE = 120
 
 #: The columns of the Bleedthrough table: a short title that fits a narrow dock, and its
 #: tooltip (#1969).
@@ -249,7 +248,9 @@ class FactorReviewDock:
             evidence = self._scroll(page)
             page = QtWidgets.QWidget()
             whole = QtWidgets.QVBoxLayout(page)
-            whole.addLayout(self._growing(evidence, _LEAST_EVIDENCE), 1)
+            # Room for the whole trace, also with a horizontal scroll bar below it (#2265).
+            least = _LEAST_TRACE + evidence.horizontalScrollBar().sizeHint().height()
+            whole.addLayout(self._growing(evidence, least), 1)
             whole.addLayout(foot)
         page.setObjectName(f"factor-review-{kind}")
         # Each page scrolls, so the dock asks for little room beside the trace view.

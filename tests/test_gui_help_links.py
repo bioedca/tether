@@ -120,11 +120,10 @@ def _dialog_titles() -> list[tuple[str, str]]:
             if isinstance(node, ast.ClassDef)
             and any(ast.unparse(base) == "QtWidgets.QDialog" for base in node.bases)
         ]
-        calls = [
-            (node, dialogs)
-            for node in ast.walk(tree)
-            if not any(node in set(ast.walk(c)) for c in subclasses)
-        ] + [(node, {"self"}) for c in subclasses for node in ast.walk(c)]
+        inside = {node for c in subclasses for node in ast.walk(c)}
+        calls = [(node, dialogs) for node in ast.walk(tree) if node not in inside] + [
+            (node, {"self"}) for c in subclasses for node in ast.walk(c)
+        ]
         for node, names in calls:
             if not (
                 isinstance(node, ast.Call)
