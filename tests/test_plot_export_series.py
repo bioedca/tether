@@ -77,6 +77,8 @@ OTHER_STATES = STATES[:, ::-1].copy()
 OVERLAID = ("h1", "dwell", "tprob", "statenum", "xcorr", "alpha", "elbow")
 SMALL_MULTIPLES = ("h2", "tdp", "cloud", "percond", "sync", "anticorr", "succ")
 KINDS = OVERLAID + SMALL_MULTIPLES
+#: The kinds that draw their values as a grid of coloured cells, with ``pcolormesh``.
+HEATMAPS = ("h2", "tdp", "cloud", "sync", "succ")
 
 RENDER = {
     "h1": pe.render_histogram1d,
@@ -258,6 +260,28 @@ def test_the_two_dimensional_panels_show_each_series_own_values(results):
     norm = _panels(fig)[0].collections[0].norm
     pooled = np.concatenate([np.ravel(wt.counts), np.ravel(mut.counts)])
     assert norm.vmax == pytest.approx(float(pooled.max()))
+
+
+@pytest.mark.parametrize("form", ["bare", "two"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_vector_file_holds_the_cells_of_each_heatmap_as_one_image(results, exported, kind, form):
+    # #2317: with one shape for each cell, a program that smooths the edge of every shape
+    # lets the background show as thin lines between the cells.
+    fig = RENDER[kind](results[kind][0] if form == "bare" else _two(results, kind))
+    drawn = [c for ax in _panels(fig) for c in ax.collections if isinstance(c, QuadMesh)]
+    assert len(drawn) == (kind in HEATMAPS) * (1 if form == "bare" else 2)
+    # A colour bar is a mesh too, which Matplotlib already writes as an image.
+    meshes = [c for ax in fig.axes for c in ax.findobj(QuadMesh)]
+    files = exported(kind, form).paths
+    svg = files["svg"].read_text(encoding="utf-8")
+    assert 'id="QuadMesh' not in svg
+    assert svg.count("<image ") == len(meshes)
+    pdf = files["pdf"].read_bytes()
+    assert pdf.count(b"/Subtype /Image") == len(meshes)
+    # Only the cells are images: the axes, the text and the lines are still shapes.
+    assert svg.count('id="matplotlib.axis_') == 2 * len(fig.axes)
+    assert svg.count('id="text_') >= 3
+    assert b"/Type /Font" in pdf
 
 
 def test_a_smoothed_tdp_is_one_series_but_never_one_of_several(results, tmp_path):
