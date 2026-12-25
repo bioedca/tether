@@ -1259,7 +1259,7 @@ def recipe_from_project(path: str | Path) -> list[Request]:
                 scans.setdefault(request.scan_id, []).append(request)
             else:
                 request = registry.request_from_text(job.request)
-        except RequestError as exc:
+        except ValueError as exc:  # a RequestError, or a text that is not JSON
             raise RecipeError(
                 f"the job {job.job_id} holds a request this Tether cannot read: {exc}"
             ) from exc

@@ -881,12 +881,25 @@ def test_a_saved_recipe_keeps_the_other_requests_in_their_order(frozen, sidecar)
     assert saved[1].nstates == (1, 2, 3)
 
 
-def test_a_scan_fit_of_a_newer_tether_is_refused_with_its_job(frozen, sidecar, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        (lambda text: text.replace('"version":1}', '"version":9}'), "version 9"),
+        (lambda text: text[:-1], "Expecting"),
+        (lambda _text: "[]", ""),
+    ],
+    ids=["a newer version", "no JSON", "no object"],
+)
+def test_a_scan_fit_that_cannot_be_read_is_refused_with_its_job(
+    frozen, sidecar, monkeypatch, damage, reason
+) -> None:
     path, _ = frozen
     service.run(_request(path, nstates=(1,)))
-    monkeypatch.setattr(service.ScanFitRequest, "VERSION", 0)
     (job,) = jobs.read_jobs(path)
-    with pytest.raises(recipe.RecipeError, match=f"{job.job_id} holds a request .* version 1"):
+    changed = replace(job, request=damage(job.request))
+    assert changed != job
+    monkeypatch.setattr(jobs, "read_jobs", lambda _path: [changed])
+    with pytest.raises(recipe.RecipeError, match=f"{job.job_id} holds a request .*{reason}"):
         recipe.recipe_from_project(path)
 
 
