@@ -786,6 +786,11 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
+def _not_drawn_message(outcome: PlotOutcome) -> str:
+    """Return the status line of a plot that could not be drawn; the page has the reason (#2210)."""
+    return f"{plot_spec(outcome.plot_id).title} — not drawn, and the page says why"
+
+
 def _count_n(result: Any) -> int | None:
     """Return the N of one series' result as a count, or ``None`` when it reports none."""
     try:
@@ -1934,7 +1939,8 @@ class AnalysisSection:
         outside its own project (ADR-0124), so keeping them would draw empty series. A
         project with molecules then holds one default layer, *All molecules*, and the
         current plot is drawn over it with no further action (#1973). The draw puts no
-        summary in the status bar: opening a project keeps its own message there.
+        summary in the status bar: opening a project keeps its own message there. The model
+        selected is the one a new page selects for the project, whatever was open before.
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
@@ -1950,6 +1956,10 @@ class AnalysisSection:
             self._layers.addItem(ALL_MOLECULES)
             self._layers.setCurrentRow(0)
             self._default_layer = True
+        # The models of the project before it must not decide which one is selected (#2209).
+        blocker = self._model_combo.blockSignals(True)
+        self._model_combo.clear()
+        self._model_combo.blockSignals(blocker)
         self._reload_models(reset_states=True)
         self._rebuild_add_menu()
         self.refresh(announce=False)
@@ -2380,8 +2390,11 @@ class AnalysisSection:
         self._sync_state_choice()
         self._sync_layer_texts()
         self._sync_buttons()
-        if announce and self._status is not None and outcome.drawn:
-            self._status(_drawn_message(outcome))
+        if announce and self._status is not None:
+            if outcome.drawn:
+                self._status(_drawn_message(outcome))
+            elif self._project is not None:
+                self._status(_not_drawn_message(outcome))
 
     def _on_hover(self, event: Any) -> None:
         """Write the value under the pointer in the value line; off the axes, how to read one."""
