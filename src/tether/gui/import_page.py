@@ -29,6 +29,12 @@ user:
   The **Halves** row gives the mean intensity of each half of the frame on show, as the
   layout sets them now, as plain numbers that describe the frame and are no verdict on which
   half is the donor (#1952);
+* **sets each geometry step** of a movie (#1437) in one control
+  ([`StepsEditor`][tether.gui.geometry_steps.StepsEditor]): the steps of the whole frame before
+  the split, and those of each channel after it (#1436), whose images then show below the frame
+  view. A **channel map** can split the frame in place of the layout; the frame view then
+  outlines the map's channels. A map can bring default frame steps, and the page says whether
+  they apply or the movie's own;
 * **saves a recipe** (#899) with one ``extract`` step for each applied movie, or **uses a
   movie in the extraction page** beside it, which receives the movie, its layout and a frame
   time typed for it. These two buttons stay in view below the page while it scrolls;
@@ -50,6 +56,7 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.geometry_steps import StepsEditor
 from tether.gui.messages import Place, RefusalMessage, show_refusal
 from tether.services import movie_import as mi
 from tether.services.base import RequestRefused, ServiceError
@@ -77,6 +84,17 @@ __all__ = [
 _POLL_MS = 50
 
 _RECIPE_FILTER = "Tether recipe (*.json);;All files (*)"
+_MAP_FILTER = "Channel maps (*.npz *.tmap);;All files (*)"
+
+#: The places of a movie that take geometry steps (#1437), and their words in the page.
+_FRAME, _DONOR, _ACCEPTOR = "frame_steps", "donor_recipe", "acceptor_recipe"
+_STEP_PLACES = {
+    _FRAME: "Whole frame, before the split",
+    _DONOR: "Donor channel, after the split",
+    _ACCEPTOR: "Acceptor channel, after the split",
+}
+#: The movie's own frame steps that stand for "no steps" beside a map with default steps.
+_NO_STEPS = "none"
 
 #: The guide, and its section, that says how to save a copy Tether reads (#1940).
 IMPORT_GUIDE = "docs/how-to/import-movies.md"
@@ -120,15 +138,25 @@ _HIDDEN_LAYOUT = (
 class ImportEntry:
     """One acquisition on the page: one movie, or the two files of a movie pair.
 
-    ``layout`` and ``frame_steps`` are the applied choices; ``applied`` says whether the
-    user applied them, so a recipe holds only movies the user saw on the frame view.
+    ``geometry`` holds the applied choices, and ``layout`` and ``frame_steps`` are two of
+    them; ``applied`` says whether the user applied them, so a recipe holds only movies the
+    user saw on the frame view.
     """
 
     donor: mi.MovieDescription
     acceptor: mi.MovieDescription | None = None
-    layout: mi.LayoutChoice = mi.LayoutChoice()
-    frame_steps: str = ""
+    geometry: mi.GeometryChoice = mi.GeometryChoice()
     applied: bool = False
+
+    @property
+    def layout(self) -> mi.LayoutChoice:
+        """The channel layout, which counts when no channel map splits the frame."""
+        return self.geometry.layout
+
+    @property
+    def frame_steps(self) -> str:
+        """The movie's own frame steps, ``""`` for none given."""
+        return self.geometry.frame_steps
 
     @property
     def is_pair(self) -> bool:
@@ -309,9 +337,10 @@ class ImportPage:
         self._project: Project | None = None
         self._sources: tuple[mi.ProjectSource, ...] = ()
         self._frame_times: tuple[mi.FrameTime, ...] = ()
-        # The layout and frame steps last applied in this session: the start of a movie
-        # that has none of its own (#1942).
-        self._last_applied: tuple[mi.LayoutChoice, str] | None = None
+        # The geometry last applied in this session: the start of a movie that has none of
+        # its own (#1942).
+        self._last_applied: mi.GeometryChoice | None = None
+        self._map: mi.ChannelMap | None = None  # the map of the draft (#1437)
         # The mean intensity of the two halves of the frame on show (#1952).
         self._halves: tuple[float, float] | None = None
         self._loading = False
@@ -320,7 +349,7 @@ class ImportPage:
         self._filling = False
         # The frame the view shows: its movie and index, and a frame other than the first.
         self._frame_path: Path | None = None
-        self._drawn_path: Path | None = None
+        self._drawn: tuple[Path | None, tuple[int, ...]] | None = None
         self._frame_index = 0
         self._other_frame: np.ndarray | None = None
         self._levels: tuple[float, float] | None = None
@@ -348,8 +377,8 @@ class ImportPage:
         scroll.setWidget(content)
         layout = QtWidgets.QVBoxLayout(content)
         intro = QtWidgets.QLabel(
-            "Add movies, or drop movie files here. Set the channel layout and the frame "
-            "steps of each movie, and check them on the frame view before you apply them."
+            "Add movies, or drop movie files here. Set the channel layout and the "
+            "geometry steps of each movie, and check them on the frame view before you apply them."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -383,6 +412,7 @@ class ImportPage:
         self._metadata_table.setEditTriggers(
             triggers.DoubleClicked | triggers.EditKeyPressed | triggers.SelectedClicked
         )
+        self._metadata_table.setTabKeyNavigation(False)  # Tab leaves the table (#2229)
         self._metadata_table.itemChanged.connect(self._detail_edited)
         layout.addWidget(self._metadata_table)
 
@@ -404,10 +434,29 @@ class ImportPage:
         self._acceptor_rect.setAccessibleName("Acceptor rectangle")
         self._acceptor_rect.setPlaceholderText("y1, x1, y2, x2")
         form.addRow("Acceptor rectangle", self._acceptor_rect)
-        self._steps_field = QtWidgets.QLineEdit()
-        self._steps_field.setAccessibleName("Frame steps")
-        self._steps_field.setPlaceholderText("none, or for example: rotate 90, flip h")
-        form.addRow("Frame steps", self._steps_field)
+        self._map_label = QtWidgets.QLabel()
+        self._map_label.setWordWrap(True)
+        self._map_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        form.addRow("Channel map", self._map_label)
+        map_row = QtWidgets.QHBoxLayout()
+        self._map_button = QtWidgets.QPushButton("C&hoose map…")
+        self._map_button.clicked.connect(self._map_dialog)
+        self._no_map_button = QtWidgets.QPushButton("&No map")
+        self._no_map_button.clicked.connect(self.remove_map)
+        map_row.addWidget(self._map_button)
+        map_row.addWidget(self._no_map_button)
+        form.addRow(map_row)
+        # Each geometry step, before and after the split (#1437).
+        form.addRow(QtWidgets.QLabel("Geometry steps"))
+        self._steps = StepsEditor(changed=self._draft_changed, say=self._say, targets=_STEP_PLACES)
+        form.addRow(self._steps.widget)
+        self._default_box = QtWidgets.QCheckBox("Use the default steps of the &map")
+        self._default_box.toggled.connect(self._default_toggled)
+        form.addRow(self._default_box)
+        self._applies_label = QtWidgets.QLabel()
+        self._applies_label.setWordWrap(True)
+        self._applies_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        form.addRow(self._applies_label)
         # The mean intensity of each half of the frame on show, as set now (#1952).
         self._halves_label = QtWidgets.QLabel()
         self._halves_label.setWordWrap(True)
@@ -425,7 +474,7 @@ class ImportPage:
         layout.addWidget(geometry)
         self._kind_combo.currentIndexChanged.connect(self._kind_changed)
         self._donor_combo.currentIndexChanged.connect(self._draft_changed)
-        for field in (self._donor_rect, self._acceptor_rect, self._steps_field):
+        for field in (self._donor_rect, self._acceptor_rect):
             field.textChanged.connect(self._draft_changed)
 
         self._view_note = QtWidgets.QLabel("Add a movie to see its first frame.")
@@ -450,6 +499,7 @@ class ImportPage:
             self._plot.addItem(item)
             self._rect_items[role] = item
         layout.addWidget(self._plot)
+        layout.addWidget(self._build_channel_views())
         # The contrast control: the values shown as black and as white.
         contrast = QtWidgets.QHBoxLayout()
         self._level_fields = []
@@ -575,6 +625,38 @@ class ImportPage:
         self._kind_changed()
         self._show_project()
 
+    def _build_channel_views(self) -> Any:
+        """Build the images of the two channels after their own steps (#1437)."""
+        import pyqtgraph as pg
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui import theme
+
+        box = self._channel_box = QtWidgets.QWidget()
+        column = QtWidgets.QVBoxLayout(box)
+        column.setContentsMargins(0, 0, 0, 0)
+        self._channel_note = QtWidgets.QLabel()
+        self._channel_note.setWordWrap(True)
+        column.addWidget(self._channel_note)
+        graphics = pg.GraphicsLayoutWidget()
+        graphics.setAccessibleName("Donor and acceptor image after the steps")
+        graphics.setFixedHeight(180)
+        column.addWidget(graphics)
+        self._channel_items = {}
+        for col, role in enumerate(("donor", "acceptor")):
+            view = graphics.addViewBox(
+                row=0,
+                col=col,
+                lockAspect=True,
+                enableMouse=False,
+                invertY=True,
+                border=pg.mkPen(theme.current().trace(role), width=2),
+            )
+            item = self._channel_items[role] = pg.ImageItem(axisOrder="row-major")
+            view.addItem(item)
+        box.setVisible(False)
+        return box
+
     # --- the state a test reads ---------------------------------------------------
 
     @property
@@ -591,6 +673,26 @@ class ImportPage:
     def view(self) -> mi.FrameView | None:
         """What the frame view shows now: the stepped frame and the two rectangles."""
         return self._view
+
+    @property
+    def steps(self) -> StepsEditor:
+        """The control of the geometry steps, before and after the split (#1437)."""
+        return self._steps
+
+    @property
+    def default_box(self) -> Any:
+        """**Use the default steps of the map** (a ``QCheckBox``), hidden without such steps."""
+        return self._default_box
+
+    @property
+    def applies(self) -> str:
+        """Which frame steps apply beside a map: its default, or the movie's own."""
+        return str(self._applies_label.text())
+
+    @property
+    def channel_box(self) -> Any:
+        """The images of the two channels after their own steps, hidden when none has any."""
+        return self._channel_box
 
     @property
     def halves(self) -> tuple[float, float] | None:
@@ -819,7 +921,12 @@ class ImportPage:
         return self._entries[row] if 0 <= row < len(self._entries) else None
 
     def set_layout(self, layout: mi.LayoutChoice, frame_steps: str = "") -> None:
-        """Set the draft layout and frame steps in the form; the frame view shows them."""
+        """Set the draft layout and frame steps in the form, with no map and no channel steps."""
+        self.set_geometry(mi.GeometryChoice(layout, frame_steps))
+
+    def set_geometry(self, geometry: mi.GeometryChoice) -> None:
+        """Set every geometry step of the draft in the form; the frame view shows them (#1437)."""
+        layout = geometry.layout
         self._loading = True
         try:
             self._kind_combo.setCurrentIndex(max(self._kind_combo.findData(layout.kind), 0))
@@ -828,7 +935,17 @@ class ImportPage:
                 self._donor_combo.setCurrentIndex(max(self._donor_combo.findData(layout.donor), 0))
             self._donor_rect.setText(_rect_text(layout.donor_rect))
             self._acceptor_rect.setText(_rect_text(layout.acceptor_rect))
-            self._steps_field.setText(frame_steps)
+            self._map = geometry.channel_map
+            own = geometry.frame_steps
+            self._steps.set_texts(
+                {
+                    _FRAME: "" if own == _NO_STEPS and self._map_default() is not None else own,
+                    _DONOR: geometry.donor_recipe,
+                    _ACCEPTOR: geometry.acceptor_recipe,
+                }
+            )
+            self._default_box.setChecked(not own)
+            self._show_default()
         finally:
             self._loading = False
         self._enable_layout_fields()
@@ -836,19 +953,130 @@ class ImportPage:
 
     def draft(self) -> tuple[mi.LayoutChoice, str]:
         """Return the layout and the frame steps the form holds now (not yet applied)."""
+        geometry = self.geometry()
+        return geometry.layout, geometry.frame_steps
+
+    def geometry(self) -> mi.GeometryChoice:
+        """Return every geometry step the form holds now (not yet applied), with its map."""
+        steps = self._steps.text(_FRAME)
+        if self._map_default() is not None:
+            steps = "" if self._default_box.isChecked() else steps or _NO_STEPS
+        try:
+            layout = self._layout()
+        except RequestRefused:
+            entry = self._current()
+            if self._map is None and (entry is None or not entry.is_pair):
+                raise
+            layout = mi.LayoutChoice()  # a map or a pair does not use it, and hides the boxes
+        return mi.GeometryChoice(
+            layout, steps, self._map, self._steps.text(_DONOR), self._steps.text(_ACCEPTOR)
+        )
+
+    def _layout(self) -> mi.LayoutChoice:
         kind = str(self._kind_combo.currentData())
-        steps = self._steps_field.text().strip()
         if kind == "rectangles":
-            return (
-                mi.LayoutChoice(
-                    kind=kind,
-                    donor=None,
-                    donor_rect=_parse_rect(self._donor_rect.text(), "the donor rectangle"),
-                    acceptor_rect=_parse_rect(self._acceptor_rect.text(), "the acceptor rectangle"),
-                ),
-                steps,
+            return mi.LayoutChoice(
+                kind=kind,
+                donor=None,
+                donor_rect=_parse_rect(self._donor_rect.text(), "the donor rectangle"),
+                acceptor_rect=_parse_rect(self._acceptor_rect.text(), "the acceptor rectangle"),
             )
-        return mi.LayoutChoice(kind=kind, donor=str(self._donor_combo.currentData())), steps
+        return mi.LayoutChoice(kind=kind, donor=str(self._donor_combo.currentData()))
+
+    # --- the channel map and its default steps (#1437) -------------------------------
+
+    def use_map(self, path: str | Path) -> bool:
+        """Split the movie shown with the channel map at ``path``; return whether the read started.
+
+        It is a draft like each other choice: **Apply** gives it to the selected movies.
+        """
+        if self._current() is None:
+            self._say("Map not set: select a movie first")
+            return False
+        if self._refuse_while_busy("Choose map"):
+            return False
+        self._map_label.setText(f"Reading {Path(path).name}…")
+        self._tasks.start(
+            mi.read_channel_map,
+            path,
+            context=self._movie_list.currentRow(),
+            label="Reading a channel map",
+            on_finished=self._map_read,
+        )
+        return True
+
+    def _map_read(self, outcome: TaskOutcome) -> None:
+        from tether.gui.tasks import TaskState
+
+        if outcome.state is not TaskState.DONE:
+            self._say(f"Map not set: {outcome.error}")
+        elif outcome.context != self._movie_list.currentRow():
+            self._say(
+                f"Map not set: you selected another movie before {outcome.value.name} was read"
+            )
+        else:
+            self._set_map(outcome.value)
+            self._say(f"{outcome.value.name} splits the frame; check the frame view, then apply")
+            return
+        self._show_default()  # the label names the map of the draft again
+
+    def remove_map(self) -> None:
+        """**No map**: split the frame with the layout again."""
+        self._set_map(None)
+
+    def _set_map(self, channel_map: mi.ChannelMap | None) -> None:
+        self._map = channel_map
+        self._loading = True
+        self._default_box.setChecked(True)  # a new map brings its own default steps
+        self._loading = False
+        self._show_default()
+        self._enable_layout_fields()
+        self._draft_changed()
+
+    def _map_default(self) -> str | None:
+        """Return the default frame steps of the draft's map, ``None`` when it has none."""
+        return None if self._map is None else self._map.frame_steps
+
+    def _default_toggled(self, use: bool) -> None:
+        if self._loading:
+            return
+        if not use and not self._steps.text(_FRAME):  # start from the default, to change it
+            self._steps.set_texts({_FRAME: self._map_default() or ""})
+        self._show_default()
+        self._draft_changed()
+
+    def _show_default(self) -> None:
+        """Show the map of the draft, and its default steps in the list while they apply."""
+        default = self._map_default()
+        self._map_label.setText(
+            "None. The layout splits the frame."
+            if self._map is None
+            else f"{self._map.name}. The map splits the frame."
+        )
+        self._no_map_button.setEnabled(self._map is not None)
+        self._default_box.setVisible(default is not None)
+        use = default is not None and self._default_box.isChecked()
+        self._steps.set_fixed(_FRAME, default if use else None)
+
+    def _show_applies(self) -> None:
+        """Say which frame steps apply: the default of the map, or the movie's own."""
+        default, text = self._map_default(), ""
+        if self._map is not None:
+            name = self._map.name
+            if default is None:
+                text = f"{name} has no default frame steps."
+            elif self._default_box.isChecked():
+                text = f"The default frame steps of {name} apply: {default}."
+            else:
+                own = self._steps.text(_FRAME)
+                what = (
+                    f"This movie's own frame steps apply: {own}" if own else "No frame steps apply"
+                )
+                text = f"{what}. The default steps of {name} ({default}) do not."
+        self._applies_label.setText(text)
+        self._applies_label.setVisible(bool(text))
+
+    # --- swap and apply -------------------------------------------------------------
 
     def swap_roles(self) -> bool:
         """Exchange the donor and the acceptor in the draft (for a pair, the two files)."""
@@ -856,25 +1084,38 @@ class ImportPage:
         if entry is None:
             self._say("Not swapped: select a movie first")
             return False
+        if self._map is not None:
+            way = "" if entry.acceptor is None else ". Click No map, swap, and choose the map again"
+            self._say(f"Not swapped: {self._map.name} says which channel is the donor{way}")
+            return False
         if entry.acceptor is not None:
             row = self._movie_list.currentRow()
+            draft = self.geometry()  # the steps of each file go with it, also not applied yet
+            geometry = dataclasses.replace(
+                draft, donor_recipe=draft.acceptor_recipe, acceptor_recipe=draft.donor_recipe
+            )
             self._entries[row] = dataclasses.replace(
-                entry, donor=entry.acceptor, acceptor=entry.donor, applied=False
+                entry,
+                donor=entry.acceptor,
+                acceptor=entry.donor,
+                geometry=geometry,
+                applied=False,
             )
             self._refresh_list(row)
+            self.set_geometry(geometry)
             self._say(f"Swapped: {entry.acceptor.name} is now the donor file")
             return True
         try:
-            layout, steps = self.draft()
+            geometry = self.geometry()
         except RequestRefused as exc:
             self._say(f"Not swapped: {exc}")
             return False
-        self.set_layout(layout.swapped(), steps)
+        self.set_geometry(geometry.swapped())
         self._say("Swapped the donor and the acceptor; check the frame view, then apply")
         return True
 
     def apply(self) -> bool:
-        """Keep the draft layout and frame steps for each selected movie that it fits.
+        """Keep the draft geometry for each selected movie that it fits.
 
         With no movie selected, the current one is used. A movie the draft does not fit
         (another frame size) keeps what it had and is named with its reason, and the others
@@ -887,7 +1128,7 @@ class ImportPage:
             self._say("Not applied: select a movie first")
             return False
         try:
-            layout, steps = self.draft()
+            geometry = self.geometry()
         except RequestRefused as exc:
             self._say(f"Not applied: {exc}")
             return False
@@ -904,15 +1145,11 @@ class ImportPage:
                 refused.append((entry.name, _HIDDEN_LAYOUT))
                 continue
             try:
-                view = mi.frame_view(
-                    self._frames[entry.donor.path], layout, steps, pair=entry.is_pair
-                )
+                view = self._view_of(entry, self._frames[entry.donor.path], geometry)
             except RequestRefused as exc:
                 refused.append((entry.name, str(exc)))
                 continue
-            self._entries[row] = dataclasses.replace(
-                entry, layout=layout, frame_steps=steps, applied=True
-            )
+            self._entries[row] = dataclasses.replace(entry, geometry=geometry, applied=True)
             applied.append(row)
             if view.warning:
                 warned.append((entry.name, view.warning))
@@ -920,12 +1157,12 @@ class ImportPage:
             if refused:  # the draft stays in the form, to be corrected
                 self._say(f"Not applied: {refused[0][1]}")
                 return False
-            self._finish_apply(layout, steps, applied)
+            self._finish_apply(geometry, applied)
             name = self._entries[applied[0]].name
             self._say(f"Applied to {name}" + (f". Warning: {warned[0][1]}" if warned else ""))
             return True
         if applied:
-            self._finish_apply(layout, steps, applied)
+            self._finish_apply(geometry, applied)
         lines = [f"Applied to {len(applied)} of {len(rows)} selected movies."]
         lines += [f"Not applied to {name}: {reason}" for name, reason in refused]
         lines += [f"Warning for {name}: {warning}" for name, warning in warned]
@@ -935,9 +1172,23 @@ class ImportPage:
         self._say("\n".join(lines), status=status, entries=lines[1:])
         return bool(applied)
 
-    def _finish_apply(self, layout: mi.LayoutChoice, steps: str, applied: list[int]) -> None:
-        """Remember the applied layout, and show the list again on a movie that has it."""
-        self._last_applied = (layout, steps)
+    def _view_of(
+        self, entry: ImportEntry, frame: np.ndarray, geometry: mi.GeometryChoice
+    ) -> mi.FrameView:
+        """Return ``frame`` of ``entry`` after ``geometry``, or raise why it does not fit."""
+        other = None if entry.acceptor is None else self._frames[entry.acceptor.path]
+        return mi.frame_view(
+            frame,
+            geometry.layout,
+            geometry.frame_steps,
+            pair=entry.is_pair,
+            acceptor_frame=other,
+            **geometry.options(),
+        )
+
+    def _finish_apply(self, geometry: mi.GeometryChoice, applied: list[int]) -> None:
+        """Remember the applied geometry, and show the list again on a movie that has it."""
+        self._last_applied = geometry
         current = self._movie_list.currentRow()
         self._refresh_list(current if current in applied else applied[0])
 
@@ -952,17 +1203,19 @@ class ImportPage:
     def _enable_layout_fields(self) -> None:
         """Show the rows the layout uses: the donor half, or the two rectangles.
 
-        A movie pair uses neither, since each file is one whole channel. Rows are hidden
-        rather than disabled, so no control waits on a step it cannot name.
+        A movie pair uses neither, since each file is one whole channel, and nor does a
+        channel map, which splits the frame itself. Rows are hidden rather than disabled, so
+        no control waits on a step it cannot name.
         """
         entry = self._current()
         pair = entry is not None and entry.is_pair
+        used = not pair and self._map is None
         rects = str(self._kind_combo.currentData()) == "rectangles"
         form = self._layout_form
-        form.setRowVisible(self._kind_combo, not pair)
-        form.setRowVisible(self._donor_combo, not pair and not rects)
-        form.setRowVisible(self._donor_rect, not pair and rects)
-        form.setRowVisible(self._acceptor_rect, not pair and rects)
+        form.setRowVisible(self._kind_combo, used)
+        form.setRowVisible(self._donor_combo, used and not rects)
+        form.setRowVisible(self._donor_rect, used and rects)
+        form.setRowVisible(self._acceptor_rect, used and rects)
         form.setRowVisible(self._halves_label, not pair)
 
     def _kind_changed(self, *_args: object) -> None:
@@ -979,20 +1232,21 @@ class ImportPage:
         entry = self._current()
         self._view = None
         self._show_halves(None)
+        self._show_applies()
         if entry is None:
             self._draw(None)
             self._view_note.setText("Add a movie to see its first frame.")
             return
         try:
-            layout, steps = self.draft()
-            self._view = mi.frame_view(self._frame_of(entry), layout, steps, pair=entry.is_pair)
+            geometry = self.geometry()
+            self._view = self._view_of(entry, self._frame_of(entry), geometry)
         except RequestRefused as exc:
             self._draw(None)
-            self._view_note.setText(f"Cannot show this layout: {exc}")
+            self._view_note.setText(f"Cannot show this geometry: {exc}")
             return
         self._draw(self._view)
         self._show_halves(None if entry.is_pair else self._view)
-        pending = (layout, steps) != (entry.layout, entry.frame_steps) or not entry.applied
+        pending = geometry != entry.geometry or not entry.applied
         state = "Preview, not applied yet." if pending else "Applied."
         what = (
             "Each file is one whole channel."
@@ -1010,6 +1264,7 @@ class ImportPage:
     def _draw(self, view: mi.FrameView | None) -> None:
         from pyqtgraph.Qt import QtCore
 
+        self._draw_channels(view)
         if view is None:
             self._image.clear()
             self._levels = None
@@ -1017,21 +1272,45 @@ class ImportPage:
                 item.setVisible(False)
             return
         # A new movie, or no levels yet: set the contrast from the frame and fit it (#1944).
-        first = self._levels is None or self._drawn_path != self._frame_path
-        self._drawn_path = self._frame_path
+        first = self._levels is None or (self._drawn or (None,))[0] != self._frame_path
+        # A step can turn or crop the frame, which then fits the view no more (#1437).
+        shown = (self._frame_path, view.frame.shape)
+        refit = first or shown != self._drawn
+        self._drawn = shown
         if first:
             self._levels = _auto_levels(view.frame)
             self._fit_level_fields(self._levels)
         # pyqtgraph reads an image as [column, row]; the frame is [row, column].
         self._image.setImage(view.frame.T, autoLevels=False, levels=self._levels)
+        for item in self._channel_items.values():
+            item.setLevels(self._levels)
         self._show_levels()
         for role, rect in (("donor", view.donor_rect), ("acceptor", view.acceptor_rect)):
             y1, x1, y2, x2 = rect
             item = self._rect_items[role]
             item.setRect(QtCore.QRectF(x1 - 1, y1 - 1, x2 - x1 + 1, y2 - y1 + 1))
             item.setVisible(True)
-        if first:
+        if refit:
             self.fit_view()
+
+    def _draw_channels(self, view: mi.FrameView | None) -> None:
+        """Show each channel image after the split, once a channel has steps or may get them."""
+        wanted = self._steps.target != _FRAME or any(
+            self._steps.text(place) for place in (_DONOR, _ACCEPTOR)
+        )
+        self._channel_box.setVisible(view is not None and wanted)
+        if view is None or not wanted:
+            return
+        entry = self._current()
+        pair = entry is not None and entry.is_pair
+        self._channel_note.setText(
+            "Each channel after its steps: the donor on the left, the acceptor on the right"
+            + (" (its first frame)." if pair else ".")
+        )
+        for role, image in (("donor", view.donor_image), ("acceptor", view.acceptor_image)):
+            item = self._channel_items[role]
+            item.setImage(image, autoLevels=False)
+            item.getViewBox().autoRange(padding=0.02)
 
     def fit_view(self) -> None:
         """**Fit to view**: show the whole frame, as large as the view allows."""
@@ -1058,7 +1337,8 @@ class ImportPage:
             self._show_levels()
             return
         self._levels = (float(black), float(white))
-        self._image.setLevels(self._levels)
+        for item in (self._image, *self._channel_items.values()):
+            item.setLevels(self._levels)
         self._show_levels()
 
     def _levels_edited(self, *_args: object) -> None:
@@ -1203,12 +1483,17 @@ class ImportPage:
         if entry is None:
             self._draft_changed()
             return
-        if self._last_applied is not None and not _has_layout(entry):
-            # A movie with no layout of its own starts from the last one applied; the
-            # frame view marks it as not applied yet (#1942).
-            self.set_layout(*self._last_applied)
-            return
-        self.set_layout(entry.layout, entry.frame_steps)
+        geometry, last = entry.geometry, self._last_applied
+        # A movie with no layout of its own starts from the last one applied; the frame view
+        # marks it as not applied yet (#1942). A map of a pair fits no single movie, and the
+        # other way round.
+        if (
+            last is not None
+            and not _has_layout(entry)
+            and (last.channel_map is None or last.channel_map.for_pair == entry.is_pair)
+        ):
+            geometry = last
+        self.set_geometry(geometry)
 
     def _show_details(self, entry: ImportEntry | None) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
@@ -1326,7 +1611,11 @@ class ImportPage:
                     "rename one of the movies"
                 )
             outputs[output] = path
-            requests.append(mi.extract_request(path, output, entry.layout, entry.frame_steps))
+            requests.append(
+                mi.extract_request(
+                    path, output, entry.layout, entry.frame_steps, **entry.geometry.options()
+                )
+            )
         return requests
 
     def excluded_pairs(self) -> list[str]:
@@ -1378,9 +1667,17 @@ class ImportPage:
                 "Not used: neither the extraction page nor a recipe can take a movie pair yet"
             )
             return False
-        if entry.frame_steps:
+        geometry = entry.geometry
+        if geometry.frame_steps or geometry.donor_recipe or geometry.acceptor_recipe:
             self._say(
-                "Not used: the extraction page cannot take frame steps yet. Save a recipe instead"
+                "Not used: the extraction page cannot take frame steps or channel steps yet. "
+                "Save a recipe instead"
+            )
+            return False
+        if geometry.channel_map is not None:
+            self._say(
+                f"Not used: choose {geometry.channel_map.name} in Registration on the "
+                "extraction page, or save a recipe"
             )
             return False
         frame_time = self._typed_time(entry.donor)
@@ -1527,11 +1824,11 @@ class ImportPage:
         return True
 
     def _selected_source(self) -> str | None:
-        row = self._source_table.currentRow()
+        row = _selected_row(self._source_table)
         return self._sources[row].source_id if 0 <= row < len(self._sources) else None
 
     def _selected_time(self) -> str | None:
-        row = self._time_table.currentRow()
+        row = _selected_row(self._time_table)
         return self._frame_times[row].movie_id if 0 <= row < len(self._frame_times) else None
 
     def _give_clicked(self) -> None:
@@ -1561,6 +1858,15 @@ class ImportPage:
         )
         self.add_movies(paths)
 
+    def _map_dialog(self) -> None:  # pragma: no cover - interactive file dialog
+        from pyqtgraph.Qt import QtWidgets
+
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self._window, "Choose a channel map", "", _MAP_FILTER
+        )
+        if path:
+            self.use_map(path)
+
     def _recipe_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         from pyqtgraph.Qt import QtWidgets
 
@@ -1577,7 +1883,7 @@ class ImportPage:
         """
         from pyqtgraph.Qt import QtWidgets
 
-        row = self._source_table.currentRow()
+        row = _selected_row(self._source_table)
         if not 0 <= row < len(self._sources):
             self._say("Not linked: select a source of the project")
             return
@@ -1710,8 +2016,8 @@ def _movie_names(project_path: Path) -> dict[str, str]:
 
 
 def _has_layout(entry: ImportEntry) -> bool:
-    """Whether ``entry`` has a layout of its own: applied, or kept from an earlier apply."""
-    return entry.applied or (entry.layout, entry.frame_steps) != (mi.LayoutChoice(), "")
+    """Whether ``entry`` has a geometry of its own: applied, or kept from an earlier apply."""
+    return entry.applied or entry.geometry != mi.GeometryChoice()
 
 
 def _table(headers: Sequence[str], name: str) -> Any:
@@ -1725,12 +2031,24 @@ def _table(headers: Sequence[str], name: str) -> Any:
     table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+    # Tab leaves the table for the next control, and the arrow keys move in it (#2229).
+    table.setTabKeyNavigation(False)
     return table
 
 
 def _row_of(chosen: str | None, ids: Sequence[str]) -> int | None:
     """Return the row of the id ``chosen`` in ``ids``, or ``None`` when it is not there."""
     return ids.index(chosen) if chosen in ids else None
+
+
+def _selected_row(table: Any) -> int:
+    """Return the highlighted row of ``table``, or -1 when there is none.
+
+    That is not always the current row: a table that takes the focus with Tab makes its first
+    row the current one and highlights nothing (#2229).
+    """
+    rows = table.selectionModel().selectedRows()
+    return rows[0].row() if rows else -1
 
 
 def _select_row(table: Any, row: int | None) -> None:
