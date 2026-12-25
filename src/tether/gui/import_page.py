@@ -2120,31 +2120,35 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
 
 
 def _FocusRing(control: Any) -> Any:  # noqa: N802 - a widget class
-    """Return a frame around ``control`` that shows only while ``control`` has the focus (#2322).
+    """Return a frame around ``control`` that shows only while the focus is in it (#2322).
 
-    It has the text color of the theme. The gap keeps it apart from a highlighted row and from
-    a dark image, and it covers no part of ``control``.
+    That includes the field that edits a cell of a table. The frame has the text color of the
+    theme. The gap keeps it apart from a highlighted row and from a dark image, and it covers no
+    part of ``control``.
     """
-    from pyqtgraph.Qt import QtCore, QtWidgets
+    from pyqtgraph.Qt import QtWidgets
 
     class FocusRing(QtWidgets.QFrame):
         def __init__(self, control: Any) -> None:
             super().__init__()
-            self._control = control
+            self._marked = False
             self.setFrameStyle(self.Shape.Box | self.Shadow.Plain)
             self.setLineWidth(_FOCUS_LINE)
             layout = QtWidgets.QVBoxLayout(self)
             layout.setContentsMargins(*(_FOCUS_GAP,) * 4)
             layout.addWidget(control)
-            control.installEventFilter(self)
+            # The control itself gets no event when the focus leaves the field in a cell of it.
+            QtWidgets.QApplication.instance().focusChanged.connect(self._focus_moved)
 
-        def eventFilter(self, _watched: Any, event: Any) -> bool:  # noqa: N802
-            if event.type() in (QtCore.QEvent.Type.FocusIn, QtCore.QEvent.Type.FocusOut):
+        def _focus_moved(self) -> None:
+            focus = QtWidgets.QApplication.focusWidget()
+            marked = focus is not None and self.isAncestorOf(focus)
+            if marked != self._marked:
+                self._marked = marked
                 self.update()
-            return False
 
         def paintEvent(self, event: Any) -> None:  # noqa: N802
-            if self._control.hasFocus():
+            if self._marked:
                 super().paintEvent(event)
 
     return FocusRing(control)

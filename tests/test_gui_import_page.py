@@ -1982,6 +1982,35 @@ def test_the_control_with_the_focus_has_a_mark_around_it(
 
 
 @needs_qt
+def test_the_mark_stays_while_a_cell_of_the_table_is_edited(page, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    table = _page_with_every_image(page, qtbot, tmp_path)["details"]
+
+    def side() -> str:
+        """The color of the page 4 px to the left of the table."""
+        QtWidgets.QApplication.processEvents()
+        area = table.geometry().adjusted(-4, 0, 0, 0)
+        return table.parentWidget().grab(area).toImage().pixelColor(0, area.height() // 2).name()
+
+    page.frame_slider.setFocus()
+    without = side()
+    table.setFocus()
+    marked = side()
+    assert marked != without
+    (value,) = [
+        table.item(row, 1)
+        for row in range(table.rowCount())
+        if table.item(row, 0).text() == "Frame time (s)"
+    ]
+    table.editItem(value)
+    assert isinstance(QtWidgets.QApplication.focusWidget(), QtWidgets.QLineEdit)
+    assert side() == marked
+    page.frame_slider.setFocus()  # from the field straight to another control
+    assert side() == without
+
+
+@needs_qt
 @pytest.mark.parametrize("height", [700, 400])  # 400: less than the height of the frame view
 def test_tab_brings_the_whole_control_into_view_and_a_click_does_not_move_the_page(
     page, qtbot, tmp_path, height
