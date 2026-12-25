@@ -613,6 +613,41 @@ def _new_movie_panel() -> Any:
     return NapariMoviePanel(title="Tether — movie", show=False)
 
 
+def _main_window() -> Any:
+    """Return the main window, whose Tab passes over each dock behind another tab (#2140).
+
+    Qt does not hide a dock whose tab is not the selected one. It moves the dock out of the
+    window, up and to the left, so Tab went on into the controls that nobody could see.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    hidden = QtCore.Qt.WidgetAttribute.WA_WState_Hidden
+
+    def behind_a_tab(dock: Any) -> bool:
+        # The test Qt itself makes before it says that a dock became visible or invisible.
+        place = dock.geometry()
+        return not (dock.isHidden() or dock.isFloating()) and (
+            place.right() < 0 or place.bottom() < 0
+        )
+
+    class _MainWindow(QtWidgets.QMainWindow):
+        def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802 - Qt override
+            # Qt asks the window for the next control of each widget in it, and its search
+            # passes over what is marked as hidden. The mark alone sends no event and moves
+            # nothing. To move the focus on from a control out of sight is no way round it:
+            # a control can act when it loses the focus, as the movie viewer's fields do.
+            behind = [d for d in self.findChildren(QtWidgets.QDockWidget) if behind_a_tab(d)]
+            for dock in behind:
+                dock.setAttribute(hidden, True)
+            try:
+                return super().focusNextPrevChild(forward)
+            finally:
+                for dock in behind:
+                    dock.setAttribute(hidden, False)
+
+    return _MainWindow()
+
+
 def _elided_label() -> Any:
     """A one-line label that draws its text elided with ``…`` where it has too little room (#1935).
 
@@ -1268,7 +1303,7 @@ class TetherShell:
         self._detail.changed.connect(self._analysis_section.set_detail_level)
         self._preferences_dialog: Any | None = None
 
-        self._window = QtWidgets.QMainWindow()
+        self._window = _main_window()
         self._window.setWindowTitle(_APP_NAME)
         # Refresh a writable GUI session well before the canonical 30-minute
         # staleness boundary. Retained refresh preserves the acquisition nonce and
