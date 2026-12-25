@@ -122,11 +122,13 @@ import numpy as np
 
 from tether.analysis._store import (
     fresh_selection,
+    stored_model_type,
     windowed_channels,
     windowed_channels_with_factors,
     windowed_state_and_channels,
     windowed_states,
 )
+from tether.analysis.capabilities import require_output
 from tether.analysis.selection import resolve_selection
 from tether.fret.efficiency import apparent_fret, corrected_fret
 
@@ -1007,6 +1009,7 @@ class ModelGaussianOverlay:
     frac: np.ndarray  # (nstates,) normalized state populations (weights; sum ≈ 1)
     value_range: tuple[float, float]
     model_name: str | None  # source model name (store path); None for the pure core
+    model_type: str | None = None  # the stored type of the fit, None for the pure core
 
     @property
     def nstates(self) -> int:
@@ -1198,7 +1201,7 @@ def population_model_gaussian_overlay(
             "selected, accepted and fresh has an idealized window in it); the A1 "
             "model-Gaussian overlay is withheld rather than drawn for other molecules"
         )
-    return model_gaussian_overlay(
+    overlay = model_gaussian_overlay(
         stored.means,
         stored.variances,
         stored.frac,
@@ -1206,6 +1209,7 @@ def population_model_gaussian_overlay(
         n_points=n_points,
         model_name=model_name,
     )
+    return replace(overlay, model_type=stored.model_type)
 
 
 @dataclass(frozen=True)
@@ -1499,6 +1503,7 @@ class TransitionSyncHistogram2D:
     n_samples: int  # finite in-range (frame, signal) points actually binned
     n_transitions: int  # selected transitions (tMAVEN's npoints)
     n_molecules: int  # molecules with >= 1 selected transition (tMAVEN's N)
+    model_type: str | None = None  # the stored type of the fit, None for the pure core
 
     @property
     def time_centers(self) -> np.ndarray:
@@ -1799,15 +1804,25 @@ def population_transition_sync_histogram2d(
     Returns
     -------
     TransitionSyncHistogram2D
+
+    Raises
+    ------
+    KeyError
+        No ``/idealization/{model_name}`` in the store.
+    ValueError
+        The model has no ordered state path (a mixture model;
+        [`tether.analysis.capabilities`][]).
     """
     from tether.idealize import NO_STATE  # noqa: PLC0415
 
+    model_type = stored_model_type(project, model_name)
+    require_output(model_type, model_name, "transition_density")
     keys = fresh_selection(project, model_name, molecule_keys, include_stale)
     triples = windowed_state_and_channels(
         project, model_name, keys, intensity_quantity, include_rejected
     )
     trace_pairs = [(state, apparent_fret(donor, acceptor)) for state, donor, acceptor in triples]
-    return transition_sync_histogram2d(
+    histogram = transition_sync_histogram2d(
         trace_pairs,
         from_state=from_state,
         to_state=to_state,
@@ -1820,3 +1835,4 @@ def population_transition_sync_histogram2d(
         density=density,
         no_state=NO_STATE,
     )
+    return replace(histogram, model_type=model_type)

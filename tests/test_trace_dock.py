@@ -1503,6 +1503,58 @@ def test_reset_view_returns_both_plots_to_the_whole_trace(qtbot) -> None:
 
 @pytest.mark.gui
 @_needs_qt
+def test_reset_view_restores_every_plot_after_a_drag(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        with qtbot.waitExposed(dock.widget):
+            dock.widget.show()
+        dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
+        qtbot.wait(10)
+        plots = {
+            "intensity": dock.intensity_plot,
+            "intensity histogram": dock.intensity_histogram,
+            "FRET": dock.fret_plot,
+            "E histogram": dock.fret_histogram,
+            "cross-correlation": dock.crosscorr_plot,
+        }
+
+        def moved(plot, shown) -> list[float]:
+            """How far the plot's x and y ranges are from ``shown``, in parts of their spans."""
+            return [
+                max(abs(low - low0), abs(high - high0)) / (high0 - low0)
+                for (low, high), (low0, high0) in zip(
+                    plot.getViewBox().viewRange(), shown, strict=True
+                )
+            ]
+
+        shown = {name: plot.getViewBox().viewRange() for name, plot in plots.items()}
+        for name, plot in plots.items():
+            view = dock.graphics
+            box = view.mapFromScene(plot.getViewBox().sceneBoundingRect()).boundingRect()
+            # Far enough that the first move passes pyqtgraph's 5 px drag threshold: the scene
+            # may drop the later ones, which come faster than its rate limit.
+            start = QtCore.QPointF(box.x() + 0.2 * box.width(), box.y() + 0.2 * box.height())
+            _drag(view, start, start + QtCore.QPointF(0.6 * box.width(), 0.6 * box.height()))
+            qtbot.wait(10)
+            # The drag panned this plot along both of its axes.
+            assert min(moved(plot, shown[name])) > 0.4, name
+
+            dock.reset_view_button.click()
+            qtbot.wait(10)
+            # Not equal to the last digit: the margin of an auto range depends on the plot's size
+            # in pixels, and the layout can still settle after the first reading (on Windows).
+            for other in plots:
+                assert max(moved(plots[other], shown[other])) < 0.1, (name, other)
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_new_molecule_shows_its_whole_trace_unless_keep_zoom_is_on(qtbot) -> None:
     from pyqtgraph.Qt import QtCore
 

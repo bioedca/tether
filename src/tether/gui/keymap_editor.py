@@ -76,6 +76,22 @@ def fit_to_table(dialog: QtWidgets.QDialog, table: QtWidgets.QTableWidget) -> Qt
     return dialog.size()
 
 
+def _fit_placeholder(field: QtWidgets.QLineEdit) -> None:
+    """Keep ``field`` wide enough for its whole hint, which Qt cuts at the end (#2146)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    field.ensurePolished()
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    # Qt keeps 2 px free on each side of the text; the rest is room for the cursor.
+    text = QtCore.QSize(
+        field.fontMetrics().horizontalAdvance(field.placeholderText()) + 8,
+        field.fontMetrics().height(),
+    )
+    kind = QtWidgets.QStyle.ContentsType.CT_LineEdit
+    field.setMinimumWidth(field.style().sizeFromContents(kind, option, text, field).width())
+
+
 def chord_label(key: int, modifiers: int = 0) -> str:
     """Return the native text of a chord, as the cheat-sheet shows it (``Space``, ``Shift+N``)."""
     from pyqtgraph.Qt import QtGui
@@ -169,6 +185,7 @@ class KeymapEditor:
         self._capture.setReadOnly(True)
         self._capture.setPlaceholderText("Click here, then press a key")
         self._capture.setAccessibleName("New key")
+        _fit_placeholder(self._capture)
         form.addWidget(self._capture, stretch=1)
         self._assign_button = QtWidgets.QPushButton("&Assign")
         self._assign_button.setAutoDefault(False)

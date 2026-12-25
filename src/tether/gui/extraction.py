@@ -54,9 +54,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   and shows the preview traces of the molecules the user selects, before the run.
 * While a preview runs, the action bar shows a busy mark with **Cancel**, and **Preview**
   and **Extract…** are disabled, so a second click starts no second run (#1948). **Cancel**
-  frees the page at once and nothing of that preview is shown. Its work still runs to its
-  end on the worker and then closes its movie, so a preview or an extraction started
-  meanwhile waits for it.
+  frees the page at once and nothing of that preview is shown. Its work ends with the stage
+  it is in, runs no later stage and closes its movie (#2054), so a preview or an extraction
+  started meanwhile waits for that stage only.
   The **Preview result** panel then gives the spots of each channel, the control-point pairs
   and the molecule count of both colocalization rules, the rule in use named, each with one
   line of explanation ([`preview_result_lines`][]), then the mean intensity of each half of
@@ -1722,9 +1722,9 @@ class ExtractionSection:
         """Cancel the running preview, as its **Cancel** does; return whether one ran (#1948).
 
         The page is free at once: its buttons come back and nothing of the preview is shown.
-        The service runs the preview's stages with no cancel token, so the work runs to its
-        end on the worker and then closes its movie; a preview or an extraction started
-        meanwhile waits for it on the page's one worker.
+        The service asks the task's token between the stages, so the work ends with the stage
+        it is in and closes its movie (#2054); a preview or an extraction started meanwhile
+        waits for that stage only on the page's one worker.
         """
         task = self._tasks.active
         if task is None or not task.cancellable:  # only a preview is cancellable
@@ -1754,8 +1754,9 @@ class ExtractionSection:
         if outcome.state is not TaskState.DONE:
             # The last preview's movie and residuals belong to other inputs: clear them.
             self._clear_preview()
-            self._error_label.setText(f"Preview failed: {outcome.error}")
-            self._status(f"Preview failed: {outcome.error}")
+            error = preview_service.window_error(outcome.error)
+            self._error_label.setText(f"Preview failed: {error}")
+            self._status(f"Preview failed: {error}")
             return
         reader, preview, self._half_means = outcome.value
         self._preview = preview
@@ -2054,8 +2055,9 @@ class ExtractionSection:
         self._plan_label.setText("")  # the result panel now says what was made
         if outcome.state is not TaskState.DONE:
             self._result = None
-            self._result_label.setText(f"Extraction failed: {outcome.error}")
-            self._status(f"Extraction failed: {outcome.error}")
+            error = preview_service.window_error(outcome.error)
+            self._result_label.setText(f"Extraction failed: {error}")
+            self._status(f"Extraction failed: {error}")
             return
         result: ExtractResult = outcome.value
         self._result = result
@@ -2201,7 +2203,7 @@ class ExtractionSection:
         if self._over_gate_dialog is not None:
             self._over_gate_dialog.dismiss()  # nothing was written, and nothing is
             self._over_gate_dialog = None
-        self._tasks.cancel()  # a preview then closes its movie when its work returns
+        self._tasks.cancel()  # a preview then stops after its stage and closes its movie
         self._tasks.abandon()
         self._tasks.shutdown()
         self._summary_timer.stop()
@@ -2317,13 +2319,14 @@ def _preview_task(
 ) -> Callable[..., Any]:
     """Return the preview work as one cancellable call, for the background worker.
 
-    A preview cancelled while it ran closes the movie it opened and stops as cancelled, so
-    a page that no longer waits for it keeps no movie open (#1948).
+    ``fn`` gets the task's token as ``cancel`` and stops between two stages on a cancel
+    (#2054). A cancel that comes after its last check closes the movie here, so a page that
+    no longer waits for the preview keeps no movie open (#1948).
     """
     from tether.gui.tasks import TaskCancelled
 
     def work(*, cancel: CancelToken | None = None) -> Any:
-        reader, preview = fn(movie, options, **kwargs)
+        reader, preview = fn(movie, options, cancel=cancel, **kwargs)
         if cancel is not None and cancel.cancelled:
             reader.close()
             raise TaskCancelled

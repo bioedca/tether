@@ -56,7 +56,8 @@ the plot, its layer list and its settings, with no data and no image (#1980).
 width, the frames a heatmap counts (or its full length; the figure says where it was cut), the
 limits of each axis, counts or density, and the smoothing of the transition-density plot. The
 Simple detail level shows the bins, the frames and the limits; the Expert level shows all, and
-a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). *Reset plot
+a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). The width of
+a bin shows at the Expert level only, because the number of bins already tells it. *Reset plot
 settings* gives each its default back. The selected layer's name can be edited, which the
 legend shows, and a color chosen for it, which each plot of
 [`COLOR_PLOTS`][tether.services.plots.COLOR_PLOTS] draws it in. Each change draws the plot
@@ -1673,11 +1674,11 @@ class AnalysisSection:
         if "time_bins" in values:
             values["full_length"] = chosen.get("time_bins") == FULL_LENGTH
         for name, field in self._setting_fields.items():
-            changed = {"bin_width": "bins", "full_length": "time_bins"}.get(name, name)
+            # "bin_width" is never in ``chosen``: a change of the bins shows in the Bins row,
+            # and a row that came up under it would push the axis limits down (#2150).
             self._settings_form.setRowVisible(
                 self._setting_rows[name],
-                name in values
-                and (self._expert or name not in _EXPERT_SETTINGS or changed in chosen),
+                name in values and (self._expert or name not in _EXPERT_SETTINGS or name in chosen),
             )
             if name not in values:
                 continue
@@ -2571,6 +2572,8 @@ class AnalysisSection:
                 pixmap = QtGui.QPixmap(12, 12)
                 pixmap.fill(QtGui.QColor(series.color))
                 swatch = QtGui.QIcon(pixmap)
+                # Without its own pixmap, a selected row tints the color with the highlight.
+                swatch.addPixmap(pixmap, QtGui.QIcon.Mode.Selected)
             item.setIcon(swatch)
 
     def _on_stale_clicked(self, checked: bool) -> None:
