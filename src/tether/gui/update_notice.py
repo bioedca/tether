@@ -30,10 +30,12 @@ runs the check at once; unticking it stores *declined*.
 **Never on the GUI thread, never in the way.** ``start`` on the notice that
 [`UpdateNotice`][] builds reads one small file
 and, when allowed, starts a daemon thread; it returns at once. The thread runs
-[`tether.gui.update_check.check_for_update`][] and hands the result back to the GUI thread
-through a queued Qt signal. Whatever goes wrong there, the user sees nothing: no dialog, no
-status message, no bar. A slow or dead network therefore cannot delay the window, and a
-thread still waiting when the application quits does not keep it alive.
+[`tether.gui.update_check.check_for_update`][] and leaves the result in a queue that the GUI
+thread reads every [`READ_EVERY_MS`][] while a thread runs. The threads touch no Qt object, so
+the window can close, and free the notice, at any moment of their work (#2368). Whatever goes
+wrong there, the user sees nothing: no dialog, no status message, no bar. A slow or dead
+network therefore cannot delay the window, and a thread still waiting when the application
+quits does not keep it alive.
 
 **One notice per run.** A newer release produces exactly one bar; dismissing it hides it for
 the rest of the session. It is not remembered: the store holds only the consent answer
@@ -72,7 +74,8 @@ download stopped between two reads removes its own folder. A download that finis
 removes its folder itself instead of handing it over. A download that could not stop in time
 is removed the next time an update is downloaded
 ([`tether.gui.update_download.download_installer`][] removes folders of its own older than a
-day).
+day). A window that closes without the application quitting removes them in the same way, with no
+wait.
 
 **The result of the last update.** At the next start the notice reads the helper's report
 ([`tether.gui.update_handoff.read_update_result`][]), shows it once in the bar (*updated*,
@@ -89,6 +92,7 @@ from __future__ import annotations
 import contextlib
 import html
 import logging
+import queue
 import shutil
 import threading
 from collections.abc import Callable
@@ -102,6 +106,7 @@ __all__ = [
     "ACTION_OBJECT_NAME",
     "BAR_OBJECT_NAME",
     "NOTICE_OBJECT_NAME",
+    "READ_EVERY_MS",
     "SHUTDOWN_WAIT_S",
     "UpdateNotice",
     "install_update_notice",
@@ -136,6 +141,9 @@ DOWNLOAD_FAILED_TEXT = (
 SHUTDOWN_WAIT_S = 5.0
 """Seconds the quitting application waits for a running install job to stop (PRD §11.2)."""
 
+READ_EVERY_MS = 50
+"""Milliseconds between two reads of what the background threads have left for the notice."""
+
 
 class _Folders:
     """The download folders a notice holds, shared with its worker threads.
@@ -168,6 +176,10 @@ class _Folders:
             held, self._held = self._held, set()
         for folder in held:
             shutil.rmtree(folder, ignore_errors=True)
+
+    def closed(self) -> bool:
+        with self._lock:
+            return self._closed
 
     def held(self) -> frozenset[Path]:
         with self._lock:
@@ -229,15 +241,6 @@ def _make_notice_class() -> type:
     from tether.gui import about
 
     class _UpdateNotice(QtCore.QObject):
-        # Carries a Version or None from the check thread to the GUI thread (queued:
-        # the receiver lives in the GUI thread, the emitter does not).
-        _result = QtCore.Signal(object)
-        # (job, received, total) from the download thread.
-        _progress = QtCore.Signal(object, object, object)
-        # (job, DownloadResult) and (job, VerificationResult), from their threads.
-        _downloaded = QtCore.Signal(object, object)
-        _verified = QtCore.Signal(object, object)
-
         def __init__(
             self,
             window: Any,
@@ -292,10 +295,16 @@ def _make_notice_class() -> type:
             # What to show once the report of the last update is dismissed.
             self._after_report: Callable[[], None] | None = None
             self._report: str | None = None
-            self._result.connect(self._on_result)
-            self._progress.connect(self._on_progress)
-            self._downloaded.connect(self._on_downloaded)
-            self._verified.connect(self._on_verified)
+            # What the threads leave for the GUI thread: (kind, *arguments), each kind named in
+            # _read_inbox. A thread holds this queue and never the notice: emitting a signal of
+            # the notice would read freed memory if the window closed during the call (#2368).
+            self._inbox: queue.SimpleQueue[tuple[Any, ...]] = queue.SimpleQueue()
+            self._reader = QtCore.QTimer(self)
+            self._reader.setInterval(READ_EVERY_MS)
+            self._reader.timeout.connect(self._read_inbox)
+            # Nobody reads the queue once the notice is gone, so a download has to remove its
+            # own folder from then on.
+            self.destroyed.connect(self._folders.close)
             app = QtWidgets.QApplication.instance()
             if app is not None:
                 app.aboutToQuit.connect(self.shutdown)
@@ -434,6 +443,11 @@ def _make_notice_class() -> type:
             return self._job_thread
 
         @property
+        def waiting(self) -> bool:
+            """Whether a background thread still runs, or left something not read yet."""
+            return bool(self._reader.isActive())
+
+        @property
         def report(self) -> str | None:
             """The sentence this run showed for the last update's report, or ``None``."""
             return self._report
@@ -501,13 +515,11 @@ def _make_notice_class() -> type:
             self._cancel = threading.Event()
             cancel = self._cancel
             self._show_progress("downloading", f"Downloading Tether {version}…")
-            emit_progress, emit_done = self._progress.emit, self._downloaded.emit
-            folders = self._folders
+            inbox, folders = self._inbox, self._folders
 
             def run() -> None:
                 def progress(received: int, total: int | None) -> None:
-                    with contextlib.suppress(RuntimeError):
-                        emit_progress(job, received, total)
+                    inbox.put(("progress", job, received, total))
 
                 try:
                     result = download(version, progress=progress, cancelled=cancel.is_set)
@@ -517,13 +529,10 @@ def _make_notice_class() -> type:
                 path = getattr(result, "path", None)
                 folder = path.parent if isinstance(path, Path) else None
                 if folder is not None and not folders.adopt(folder):
-                    shutil.rmtree(folder, ignore_errors=True)  # the application is quitting
+                    # The application is quitting, or the notice is gone.
+                    shutil.rmtree(folder, ignore_errors=True)
                     return
-                try:
-                    emit_done(job, result)
-                except RuntimeError:  # the notice is gone: nobody will remove the folder
-                    if folder is not None:
-                        folders.remove(folder)
+                inbox.put(("downloaded", job, result))
 
             self._run_job(run, "tether-update-download")
 
@@ -740,7 +749,7 @@ def _make_notice_class() -> type:
             if self._started:
                 return
             self._started = True
-            check, emit = self._check, self._result.emit
+            check, inbox = self._check, self._inbox
 
             def run() -> None:
                 try:
@@ -748,12 +757,30 @@ def _make_notice_class() -> type:
                 except Exception:  # noqa: BLE001 - every failure is silent (ADR-0060)
                     _LOG.debug("update check failed", exc_info=True)
                     result = None
-                # RuntimeError: the window closed while the check ran.
-                with contextlib.suppress(RuntimeError):
-                    emit(result)
+                inbox.put(("result", result))
 
             self._thread = threading.Thread(target=run, name="tether-update-check", daemon=True)
             self._thread.start()
+            self._reader.start()
+
+        def _read_inbox(self) -> None:
+            """Act on what the threads have left; stop reading once none can leave more."""
+            # In this order: a thread leaves its last item before it ends.
+            running = self._job_thread_alive() or (
+                self._thread is not None and self._thread.is_alive()
+            )
+            if not running and self._inbox.empty():
+                self._reader.stop()
+                return
+            act = {
+                "result": self._on_result,
+                "progress": self._on_progress,
+                "downloaded": self._on_downloaded,
+                "verified": self._on_verified,
+            }
+            for _ in range(self._inbox.qsize()):
+                kind, *arguments = self._inbox.get_nowait()
+                act[kind](*arguments)
 
         def _on_result(self, version: object) -> None:
             if not isinstance(version, Version) or self._shown_version is not None:
@@ -773,6 +800,7 @@ def _make_notice_class() -> type:
         def _run_job(self, run: Callable[[], None], name: str) -> None:
             self._job_thread = threading.Thread(target=run, name=name, daemon=True)
             self._job_thread.start()
+            self._reader.start()
 
         def _discard_download(self) -> None:
             folder, self._download_folder = self._download_folder, None
@@ -816,7 +844,7 @@ def _make_notice_class() -> type:
                 from tether.gui.update_verify import verify_update as verify
             self._show_progress("verifying", f"Checking the download of Tether {version}…")
             job = self._job
-            emit = self._verified.emit
+            inbox = self._inbox
             settings, override, gh = self._settings_file, self._override_file, self._gh
             cancel, folders, folder = self._cancel, self._folders, path.parent
 
@@ -833,13 +861,13 @@ def _make_notice_class() -> type:
                 except Exception:  # noqa: BLE001 - verify_update never raises; refuse if so
                     _LOG.debug("update verification raised", exc_info=True)
                     result = None
-                if cancel.is_set():
-                    # Cancelled (or quitting) while the file was being verified: remove the
-                    # folder again now that the verifier has let go of the file, whatever
-                    # the result, since a first removal can fail on a file held open.
+                if cancel.is_set() or folders.closed():
+                    # Cancelled (or quitting, or the notice is gone) while the file was being
+                    # verified: remove the folder again now that the verifier has let go of
+                    # the file, whatever the result, since a first removal can fail on a file
+                    # held open.
                     folders.remove(folder)
-                with contextlib.suppress(RuntimeError):
-                    emit(job, result)
+                inbox.put(("verified", job, result))
 
             self._run_job(run, "tether-update-verify")
 

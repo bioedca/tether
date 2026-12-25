@@ -13,13 +13,18 @@ What these pin, in the order the issue lists them:
 * a refused verification shows its reason and hands nothing off; an unavailable one is
   silent and leaves the link;
 * the result of the last update is shown once at the next start, and the file is removed;
-* the progress bar follows the download, and **Cancel** stops it and drops its file.
+* the progress bar follows the download, and **Cancel** stops it and drops its file;
+* the threads of the notice call no Qt signal, and the window can close at the moment one of
+  them gives its result (#2368).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import socket
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -188,7 +193,7 @@ def _settle_job(qtbot, notice) -> None:
     if thread is not None:
         thread.join(5)
         assert not thread.is_alive()
-    qtbot.wait(20)
+    qtbot.waitUntil(lambda: not notice.waiting, timeout=2000)
 
 
 def _click(qtbot, window, name: str) -> None:
@@ -627,6 +632,134 @@ def test_turning_the_check_off_during_the_download_stops_the_update(
     assert [step for step, _ in steps.log] == ["download"]
     assert notice.mode == "notice"
     assert not notice.install_offered
+
+
+# --- closing the window while a thread works (#2368) ------------------------------------
+
+
+def test_no_thread_of_the_notice_emits_a_signal(qtbot, window, store, tmp_path) -> None:
+    """The check, the progress, the download and the verification, one after the other.
+
+    The main thread can free the notice at any moment, so a signal that one of its threads
+    emits can read freed memory. Every call of an ``emit`` in those threads is recorded here.
+    """
+    _allow(store)
+    steps = _Steps(tmp_path)
+    notice = _notice(window, store, steps)
+    emitted: list[str] = []
+    seen: set[str] = set()
+
+    def record(_frame, event: str, called) -> None:
+        seen.add(threading.current_thread().name)
+        if event == "c_call" and getattr(called, "__name__", "") == "emit":
+            emitted.append(threading.current_thread().name)
+
+    threading.setprofile(record)  # for the threads started from here on, not for this one
+    try:
+        _shown(qtbot, notice)
+        notice.install()
+        qtbot.waitUntil(lambda: notice.mode == "confirm", timeout=3000)
+        _settle_job(qtbot, notice)
+    finally:
+        threading.setprofile(None)
+    assert seen >= {"tether-update-check", "tether-update-download", "tether-update-verify"}
+    assert emitted == []
+
+
+@pytest.mark.parametrize("step", ["download", "verify"])
+def test_a_job_that_finishes_after_the_window_is_gone_removes_its_folder(
+    qtbot, window, store, tmp_path, step: str
+) -> None:
+    """The window goes without the application quitting, so ``shutdown`` never runs."""
+    import shiboken6
+
+    _allow(store)
+    steps = _Steps(tmp_path)
+    gate = threading.Event()
+    if step == "download":
+        steps.gate = gate
+    else:
+        steps.verify_gate = gate
+    other = type(window)()  # the window of the fixture is closed by pytest-qt
+    notice = _notice(other, store, steps)
+    _shown(qtbot, notice)
+    notice.install()
+    qtbot.waitUntil(lambda: [name for name, _ in steps.log][-1:] == [step], timeout=3000)
+    thread = notice.install_thread
+    shiboken6.delete(other)
+    assert thread.is_alive()  # deleting the window did not wait for the job
+    gate.set()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert steps.folder is not None and not steps.folder.exists()
+
+
+# Closes a window over and over at the moment a job gives its progress, its download or its
+# verification. Run in a process of its own, because the fault it looks for ends the process.
+_CLOSE_AS_A_JOB_ANSWERS = """
+import faulthandler, itertools, sys, time
+from pathlib import Path
+
+import shiboken6
+from pyqtgraph.Qt import QtWidgets
+
+from tether.gui import app_settings
+from tether.gui.update_check import parse_version
+from tether.gui.update_notice import UpdateNotice
+
+faulthandler.enable()
+app = QtWidgets.QApplication([])
+folder = Path(sys.argv[1])
+files = {"settings_file": folder / "settings.json", "override_file": folder / "none"}
+app_settings.record_update_consent(True, settings_file=files["settings_file"])
+sys.setswitchinterval(1e-6)  # the two threads take turns as often as they can
+closed, end = {}, time.monotonic() + 3.0
+for step in itertools.cycle(["progress", "downloaded", "verified"]):
+    if time.monotonic() >= end:
+        break
+    window = QtWidgets.QMainWindow()
+    working, gone = [], []
+
+    def download(version, *, progress, cancelled):
+        working.append(1)
+        while step == "progress" and not gone:
+            progress(1, 2)
+
+    notice = UpdateNotice(
+        window,
+        check=lambda: None,
+        can_install=lambda version: True,
+        download=download,
+        verify=lambda *args, **kwargs: working.append(1),
+        result_file=folder / "none",
+        **files,
+    )
+    notice._on_result(parse_version("v99.0.0"))
+    if step == "verified":
+        notice._start_verify(folder / "none" / "installer")
+    else:
+        notice.install()
+    while not working:
+        time.sleep(0)
+    shiboken6.delete(window)
+    gone.append(1)
+    notice.install_thread.join(5)
+    assert not notice.install_thread.is_alive()
+    closed[step] = closed.get(step, 0) + 1
+print(*sorted(closed))
+"""
+
+
+def test_the_window_can_close_as_a_job_gives_its_result(tmp_path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _CLOSE_AS_A_JOB_ANSWERS, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.split() == ["downloaded", "progress", "verified"]
 
 
 # --- the result of the last update --------------------------------------------------------
