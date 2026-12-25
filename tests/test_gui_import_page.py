@@ -2022,7 +2022,9 @@ def test_tab_brings_the_whole_control_into_view_and_a_click_does_not_move_the_pa
         top = control.mapTo(page._scroll.widget(), QtCore.QPoint(0, 0)).y()
         bar.setValue(top + control.height() - 40)  # the last 40 px, at the top of the page
         before = bar.value()
-        at = QtCore.QPoint(20, control.height() - 20)
+        # Inside the viewport, which a header row and a scroll bar make lower than the table.
+        at = QtCore.QPoint(20, control.viewport().height() - 5)
+        assert view.rect().contains(control.viewport().mapTo(view, at)), what
         qtbot.mouseClick(control.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=at)
         QtWidgets.QApplication.processEvents()
         assert control.hasFocus() and bar.value() == before, what
