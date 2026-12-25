@@ -4054,8 +4054,9 @@ and `remote.doi` the DOI.
 A published record on the production site prints its citation. `tether status` also shows the
 deposit state of the project.
 
-The text output of this command and of `tether deposit publish` shows a character that cannot be
-printed as text, for example the escape character as `\x1b`.
+In a value that the project stores or that Zenodo gives, the text output of this command and of
+`tether deposit publish` shows a character that cannot be printed as text, for example the escape
+character as `\x1b`.
 
 **Exit codes:**
 
