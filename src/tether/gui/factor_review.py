@@ -884,14 +884,32 @@ class FactorReviewDock:
         """Write the report of the page ``kind`` to ``target`` (JSON) and its PNG beside it.
 
         It is [`write_report`][tether.services.correction_evidence.write_report] for the open
-        project. Returns the paths written, or ``[]`` with the reason in the status bar.
+        project. A file that is the evidence of a stored approval is never replaced, as in
+        ``tether correct report`` (#2207). Returns the paths written, or ``[]`` with the
+        reason in the status bar.
         """
+        from tether.services.correction_commands import is_recorded_evidence
         from tether.services.correction_evidence import write_report
 
         path = self._project_path()
         if path is None:
             self._status(f"Save report unavailable: {_NO_PROJECT}")
             return []
+        for file in (Path(target), Path(target).with_suffix(".png")):
+            try:
+                recorded = is_recorded_evidence(file, path)
+            except (KeyError, OSError, ValueError) as exc:
+                self._status(
+                    f"The {kind} report was not saved: cannot check {file} against the "
+                    f"approvals: {exc}"
+                )
+                return []
+            if recorded:
+                self._status(
+                    f"The {kind} report was not saved: {file} is the evidence of a stored "
+                    "approval. Choose another file name."
+                )
+                return []
         try:
             written = write_report(path, kind, target)
         except (OSError, ValueError) as exc:

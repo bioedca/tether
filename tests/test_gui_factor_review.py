@@ -674,3 +674,57 @@ def test_the_page_report_equals_the_report_of_the_qt_free_function(shell, tmp_pa
     for mine, theirs in zip(page, direct, strict=True):
         assert mine.read_bytes() == theirs.read_bytes()
     assert "Saved the" in shell.messages.latest.text
+
+
+def _bytes(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(folder.iterdir())}
+
+
+def test_save_report_never_replaces_the_evidence_of_an_approval(shell, qtbot, tmp_path) -> None:
+    """#2207: the files that an approval recorded stay as they are; another file is replaced."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    assert review.approve(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    folder = tmp_path / "g-reports"
+    (evidence,) = folder.glob("gamma-*.json")
+    image = evidence.with_suffix(".png")
+    kept = _bytes(folder)
+
+    # The JSON is the evidence; then only the image beside a name with no suffix is.
+    for target, named in ((evidence, evidence), (evidence.with_suffix(""), image)):
+        assert review.save_report("bleedthrough", target) == []
+        assert _bytes(folder) == kept
+        assert shell.messages.latest.text == (
+            f"The bleedthrough report was not saved: {named} is the evidence of a stored "
+            "approval. Choose another file name."
+        )
+
+    other = tmp_path / "other.json"
+    other.write_text("an older report", encoding="utf-8")
+    other.with_suffix(".png").write_bytes(b"an older image")
+    assert review.save_report("bleedthrough", other) == [other, other.with_suffix(".png")]
+    assert json.loads(other.read_text(encoding="utf-8"))["report"] == "bleedthrough"
+    assert other.with_suffix(".png").read_bytes().startswith(b"\x89PNG")
+    assert "Saved the bleedthrough report" in shell.messages.latest.text
+
+
+@pytest.mark.parametrize("error", [KeyError, OSError, ValueError])
+def test_save_report_writes_nothing_when_the_approvals_cannot_be_read(
+    shell, tmp_path, monkeypatch, error
+) -> None:
+    from tether.project import approvals
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+    target = tmp_path / "other.json"
+    target.write_text("an older report", encoding="utf-8")
+
+    def refuse(_path):
+        raise error("the store refused")
+
+    monkeypatch.setattr(approvals, "read_approvals", refuse)
+    assert review.save_report("gamma", target) == []
+    assert target.read_text(encoding="utf-8") == "an older report"
+    assert not target.with_suffix(".png").exists()
+    text = shell.messages.latest.text
+    assert f"cannot check {target} against the approvals" in text and "the store refused" in text
