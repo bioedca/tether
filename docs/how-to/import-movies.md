@@ -1,5 +1,5 @@
 ---
-description: "Add movies on the Import page, pair two camera files, set the channel layout and the frame steps, and repair a project whose movie moved."
+description: "Add movies on the Import page, pair two camera files, set the channel layout and the geometry steps, and repair a project whose movie moved."
 ---
 
 # Import movies and set their channels
@@ -78,12 +78,13 @@ Tether refuses a pair whose two files differ in frame count, frame time, pixel t
 size. The message names each value that differs. Tether does not align two movies in time.
 Select **Unpair** to split a pair into two movies again.
 
-## 3. Set the channel layout and the frame steps
+## 3. Set the channel layout and the geometry steps
 
 1. In **Layout**, choose `side-by-side`, `top-bottom` or `rectangles`.
 2. In **Donor**, choose the half that holds the donor channel.
 3. For `rectangles`, type each rectangle as `y1, x1, y2, x2`.
-4. In **Frame steps**, type the steps that turn the whole frame, for example `rotate 90`.
+4. If the camera stored the frames or a channel turned or mirrored, add **Geometry steps**.
+   [Set the geometry steps](#set-the-geometry-steps) tells you how.
 5. Look at the frame view. The donor and the acceptor trace colors outline the two channels.
 6. Select **Apply**.
 
@@ -99,12 +100,12 @@ frame values. These controls are below the frame view:
   frame 4…*.
 
 For a movie pair, each file is one channel, so the page hides **Layout**, **Donor** and the
-rectangles. Skip steps 1 to 3. The frame steps and **Apply** stay.
+rectangles. Skip steps 1 to 3. The geometry steps and **Apply** stay.
 
 Each change shows on the frame view at once, and the note says *Preview, not applied yet*.
-Tether keeps the layout for the movie only after **Apply**. The frame steps run before the
-channel split, so the layout reads its positions in the turned frame. A layout that does not
-fit the frame is not applied, and the note gives the reason. Two rectangles that overlap are
+Tether keeps the layout and the steps for the movie only after **Apply**. To set several movies
+at once, select them in the list before you select **Apply**. A movie that a layout or a step does
+not fit keeps what it had. The message names it and gives the reason. Two rectangles that overlap are
 allowed, with a warning.
 
 Turn the mouse wheel over the frame view to scroll the dock. To zoom the frame view, hold
@@ -112,16 +113,61 @@ Ctrl (Command on macOS) and turn the wheel. The first time that you turn the whe
 frame view, a hint near it tells you this. The wheel changes a box, such as **Donor**, only
 after you click the box or move to it with Tab.
 
-Separate the frame steps with commas. Tether knows four steps:
+### Set the geometry steps
 
-- `rotate 90`, `rotate 180` or `rotate 270` turns the frame clockwise.
+Geometry steps turn, mirror, move or crop an image. Choose in the list below **Geometry steps**
+what the steps change:
+
+- **Whole frame, before the split**: every full frame of the movie. The layout or the map then
+  reads its positions in the changed frame.
+- **Donor channel, after the split** and **Acceptor channel, after the split**: the image of one
+  channel. Use them when the optics mirror one channel.
+
+To set the steps:
+
+1. Choose a step, for example **Rotate 90° clockwise**. For **Move** and **Crop**, type the
+   values also.
+2. Select **Add step**. The list shows the steps in the order they run.
+3. To change the list, select a step in it, then select **Up**, **Down** or **Remove**. **Clear**
+   removes each step. **Undo** takes back the last change.
+4. Look at the frame view. When you set the steps of a channel, the images of the two channels
+   show below it.
+5. Select **Apply**.
+
+Each button works from the keyboard: go to it with Tab and press Space. You can also type the
+steps in the box below the buttons, separated by commas:
+
+- `rotate 90`, `rotate 180` or `rotate 270` turns the image clockwise.
 - `flip v`, `flip h` or `flip vh` reverses the rows, the columns, or both.
-- `translate 2 -1` moves the frame 2 rows down and 1 column left.
+- `translate 2 -1` moves the image 2 rows down and 1 column left.
 - `crop 1 1 256 256` keeps rows 1 to 256 and columns 1 to 256.
 
 No step resamples a pixel. A move leaves some pixels with no source, so Tether refuses a
 `translate` that no later `crop` cuts away. For a 512 x 512 frame, type
 `translate 2 -1, crop 3 1 512 511`. A rotate or a flip needs no crop.
+
+After the steps, the two channel images must have the same size. Beside a channel map, you can
+only turn and flip a channel. The channel must keep the size that it has in the map.
+
+### Use a channel map
+
+A channel map can split the frame in place of the layout. To make one, see
+[Make a channel map in the application](extract-traces.md#make-a-channel-map-in-the-application).
+
+1. Select **Choose map…** and choose a map of Tether (`.npz`) or a Deep-LASI map (`.tmap`). The
+   page hides the layout, and the frame view outlines the channels of the map.
+2. Check that each outline holds its channel. A movie can be turned against its map and still
+   fit it.
+3. If the outlines are wrong, set the steps of the whole frame until they are correct.
+4. Select **Apply**.
+
+A map of Tether can have default frame steps. The line below the steps says which steps apply:
+the default steps of the map, or the movie's own. To give the movie its own steps,
+clear **Use the default steps of the map**, then change the list. An empty list means no steps.
+
+When the map file changes after you chose it, choose it again. **No map** goes back to the
+layout. The map says which channel is the donor, so **Swap donor and acceptor** does not work
+beside a map.
 
 ## 4. Use the movies
 
@@ -140,7 +186,8 @@ A recipe cannot hold a frame time that you typed yet. After the recipe runs, giv
 time on the project.
 
 A recipe step and the extraction page cannot hold a movie pair yet. The extraction page also
-cannot take frame steps yet. For a movie with frame steps, save a recipe.
+cannot take geometry steps yet. For a movie with geometry steps, save a recipe. A movie with
+only a channel map needs no recipe. Choose the map in **Registration** on the extraction page.
 
 ## 5. Repair an open project
 
