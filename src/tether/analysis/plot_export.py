@@ -1884,8 +1884,8 @@ def render_dwell_survival(
         ordered sequence of ``(label, analysis)`` series. A one-series sequence draws
         the same figure as the bare analysis. The time axis is drawn in seconds when its
         ``dt`` (seconds per frame) is not ``1.0``, and in frames otherwise. The survival
-        is unitless, and each fitted rate ``k`` is in ``1 / seconds`` or ``1 / frames``
-        to match.
+        is unitless, and each fitted rate ``k`` is in s⁻¹ or per frame to match, and says
+        which.
     title : str or None, optional
         The axes title. The default ``None`` uses
         ``"Dwell survival — state <state> (B2)"``, or ``"Dwell survival (B2)"`` for
@@ -1978,7 +1978,7 @@ def render_dwell_survival(
             )
             handles.append(curve)
             rates = ", ".join(f"{r:.3g}" for r in np.asarray(fit.rates, dtype="float64"))
-            note += f" · k = {rates}"
+            note += f" · k = {rates} {_rate_words(a.dt)}"
             if ax_res is not None:
                 ax_res.plot(
                     np.asarray(fit.tau, dtype="float64"),
@@ -2017,6 +2017,15 @@ def render_dwell_survival(
     return fig
 
 
+#: The words after a fitted rate on a figure, by the unit of its time axis (#941).
+_RATE_WORDS = {"s": "s$^{-1}$", "frames": "per frame"}
+
+
+def _rate_words(dt: float) -> str:
+    """The unit of a rate drawn at frame time ``dt``: s⁻¹ unless ``dt`` is 1."""
+    return _RATE_WORDS["s" if float(dt) != 1.0 else "frames"]
+
+
 def _one_dwell_survival(
     analysis: DwellTimeAnalysis,
     *,
@@ -2049,7 +2058,7 @@ def _one_dwell_survival(
         )
         rates = ", ".join(f"{r:.3g}" for r in np.asarray(fit.rates, dtype="float64"))
         ax.annotate(
-            f"k = {rates}",
+            f"k = {rates} {_rate_words(analysis.dt)}",
             xy=(0.97, 0.95),
             xycoords="axes fraction",
             ha="right",
