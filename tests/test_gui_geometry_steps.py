@@ -30,6 +30,7 @@ import numpy as np  # noqa: E402
 import tifffile  # noqa: E402
 
 from _gui_harness import needs_qt  # noqa: E402
+from tether.gui.messages import Level, classify  # noqa: E402
 from tether.services import RequestRefused, maps  # noqa: E402
 from tether.services import movie_import as mi  # noqa: E402
 
@@ -104,8 +105,11 @@ def test_a_map_splits_the_frame_after_its_default_steps_or_the_movie_s_own(folde
     assert view.acceptor_rect == (1, _COLS + 1, _ROWS, 2 * _COLS)
     np.testing.assert_array_equal(view.acceptor_image, frame[:, _COLS:])
     # The movie's own "no steps" replaces the default, and the frame then does not fit the map.
-    with pytest.raises(RequestRefused, match=r"128 x 80 px.*turn\.npz \(donor: crop 1 1 80 64"):
+    with pytest.raises(
+        RequestRefused, match=r"128 x 80 px.*turn\.npz \(donor: crop 1 1 80 64"
+    ) as said:
         mi.frame_view(turned, mi.LayoutChoice(), "none", channel_map=found)
+    assert "after the frame steps" not in str(said.value)
     own = mi.frame_view(frame, mi.LayoutChoice(), "none", channel_map=found)
     np.testing.assert_array_equal(own.frame, frame)
 
@@ -213,7 +217,7 @@ def test_steps_are_added_moved_removed_cleared_and_undone(editor) -> None:
 
 @needs_qt
 def test_a_button_that_can_do_nothing_says_why(editor) -> None:
-    assert not editor.remove() and "Select a step" in editor.said[-1]
+    assert not editor.remove() and "select a step" in editor.said[-1]
     editor.choose("Crop", "1 1 5")
     assert not editor.add() and "4 whole numbers" in editor.said[-1]
     editor.choose("Crop", "0 1 5 5")
@@ -223,6 +227,7 @@ def test_a_button_that_can_do_nothing_says_why(editor) -> None:
     editor.choose("Flip left-right")
     assert not editor.add() and "spin" in editor.said[-1]
     assert editor.text() == "spin 3" and _shown(editor) == []
+    assert {classify(text) for text in editor.said} == {Level.WARNING}
 
 
 @needs_qt
@@ -414,6 +419,7 @@ def test_a_map_that_is_refused_or_comes_too_late_changes_nothing(
     junk.write_bytes(b"no map")
     _use_map(page, qtbot, junk)
     assert "junk.npz" in page.message and page.geometry().channel_map is None
+    assert classify(page.message) is Level.WARNING
     page.movie_list.setCurrentRow(0)
     assert page.use_map(folder / "plain.npz")
     page.movie_list.setCurrentRow(1)

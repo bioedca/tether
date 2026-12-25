@@ -38,7 +38,7 @@ STEP_CHOICES: tuple[tuple[str, str, Any], ...] = (
 
 _FLIPS = {(0, 0): "Flip nothing", (1, 1): "Flip left-right and top-bottom"}
 _ROWS_SHOWN = 4
-_SELECT_FIRST = "Select a step in the list first."
+_SELECT_FIRST = "Not changed: select a step in the list first"
 
 
 def step_words(name: str, value: Any) -> str:
@@ -202,7 +202,10 @@ class StepsEditor:
             except ValueError:
                 value = []
             if len(value) != value_count(name):
-                self._say(f"{words} needs {value_count(name)} whole numbers: {self._hint()}.")
+                self._say(
+                    f"Step not added: {words} needs {value_count(name)} whole numbers "
+                    f"({self._hint()})"
+                )
                 return False
         steps = self._steps()
         return steps is not None and self._set([*steps, (name, value)], len(steps))
@@ -251,7 +254,7 @@ class StepsEditor:
         try:
             return list(mi.read_steps(self._field.text()))
         except RequestRefused as exc:
-            self._say(f"Correct the text of the steps, or click Clear: {exc}")
+            self._say(f"Not changed: correct the text of the steps, or click Clear ({exc})")
             return None
 
     def _set(self, steps: list[tuple[str, Any]], select: int) -> bool:

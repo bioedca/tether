@@ -559,7 +559,7 @@ def frame_view(
             after = (
                 f" after the frame steps {frame_steps} (the movie's frames are "
                 f"{stored.shape[0]} x {stored.shape[1]} px before them)"
-                if frame_steps
+                if steps is not None
                 else ""
             )
             raise RequestRefused(f"{exc}{after}") from exc

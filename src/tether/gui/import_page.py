@@ -957,7 +957,7 @@ class ImportPage:
         It is a draft like each other choice: **Apply** gives it to the selected movies.
         """
         if self._current() is None:
-            self._say("No map set: select a movie first")
+            self._say("Map not set: select a movie first")
             return False
         if self._refuse_while_busy("Choose map"):
             return False
@@ -975,10 +975,10 @@ class ImportPage:
         from tether.gui.tasks import TaskState
 
         if outcome.state is not TaskState.DONE:
-            self._say(f"No map set: {outcome.error}")
+            self._say(f"Map not set: {outcome.error}")
         elif outcome.context != self._movie_list.currentRow():
             self._say(
-                f"No map set: you selected another movie before {outcome.value.name} was read"
+                f"Map not set: you selected another movie before {outcome.value.name} was read"
             )
         else:
             self._set_map(outcome.value)
