@@ -87,6 +87,7 @@ _STEPS_TEXT = (
     "Each later movie gets these steps before the map splits it, unless the movie has its own. "
     "They do not change the bead image."
 )
+_STEPS_HEIGHT = 150  # px of the control of the steps in the smallest window, where it scrolls
 _WAIT_TEXT = "Wait for the running fit to finish."
 _NO_MAP_TEXT = "There is no map yet: fit one first."
 
@@ -263,32 +264,15 @@ class MappingPage:
         )
         self._threshold.textChanged.connect(self._settings_changed)
         form.addRow("Detection &threshold", self._threshold)
-        self._steps_label = QtWidgets.QLabel()
-        self._steps_label.setWordWrap(True)
-        self._steps_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._steps_text = QtWidgets.QLineEdit()  # one line, however many steps there are
+        self._steps_text.setAccessibleName("Default frame steps of the map")
+        self._steps_text.setReadOnly(True)
         self._steps_button = QtWidgets.QPushButton("Chan&ge")
-        self._steps_button.setAccessibleName("Change the default frame steps of the map")
         self._steps_button.setCheckable(True)
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(self._steps_label, 1)
+        row.addWidget(self._steps_text, 1)
         row.addWidget(self._steps_button)
         form.addRow("Default frame steps", row)
-        self._steps_box = QtWidgets.QWidget()
-        box_column = QtWidgets.QVBoxLayout(self._steps_box)
-        box_column.setContentsMargins(0, 0, 0, 0)
-        note = QtWidgets.QLabel(_STEPS_TEXT)
-        note.setWordWrap(True)
-        box_column.addWidget(note)
-        self._steps = StepsEditor(
-            changed=self._steps_changed,
-            say=self._say,
-            targets={"frame_steps": "Whole frame, before the split"},
-        )
-        box_column.addWidget(self._steps.widget)
-        self._steps_box.setVisible(False)
-        self._steps_button.toggled.connect(self._steps_box.setVisible)
-        form.addRow(self._steps_box)
-        self._show_steps()
 
         self._fit_button = QtWidgets.QPushButton("&Fit")
         self._fit_button.setDefault(True)
@@ -319,6 +303,7 @@ class MappingPage:
         table.horizontalHeader().setStretchLastSection(True)
         table.itemSelectionChanged.connect(self._show_selection)
         left.addWidget(table, 1)
+        self._pair_buttons: list[Any] = []
         row = QtWidgets.QHBoxLayout()
         for text, slot in (
             ("&Remove pairs", self.remove_selected),
@@ -327,8 +312,10 @@ class MappingPage:
             button = QtWidgets.QPushButton(text)
             button.clicked.connect(slot)
             row.addWidget(button)
+            self._pair_buttons.append(button)
         row.addStretch(1)
         left.addLayout(row)
+        left.addWidget(self._build_steps(), 1)
 
         splitter.addWidget(self._build_view())
         splitter.setStretchFactor(1, 1)
@@ -349,6 +336,46 @@ class MappingPage:
         dialog.resize(1190, 680)
         self.apply_theme(theme.current())
         theme.subscribe(self.apply_theme)
+
+    def _build_steps(self) -> Any:
+        """Build the control of the default frame steps, which takes the place of the pairs.
+
+        It scrolls, so that no part of it is cut or covered in a small window (#1437).
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        content = QtWidgets.QWidget()
+        column = QtWidgets.QVBoxLayout(content)
+        column.setContentsMargins(0, 0, 0, 0)
+        note = QtWidgets.QLabel(_STEPS_TEXT)
+        note.setWordWrap(True)
+        column.addWidget(note)
+        self._steps = StepsEditor(
+            changed=self._steps_changed,
+            say=self._say,
+            targets={"frame_steps": "Whole frame, before the split"},
+        )
+        column.addWidget(self._steps.widget)
+        column.addStretch(1)
+        area = self._steps_area = QtWidgets.QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        area.setWidget(content)
+        area.setMinimumHeight(_STEPS_HEIGHT)
+        self._steps_button.toggled.connect(self._edit_steps)
+        self._edit_steps(False)
+        self._show_steps()
+        return area
+
+    def _edit_steps(self, on: bool) -> None:
+        """**Change** and **Done**: show the default frame steps in the place of the pairs."""
+        self._steps_button.setText("D&one" if on else "Chan&ge")
+        self._steps_button.setAccessibleName(
+            "Show the pairs again" if on else "Change the default frame steps of the map"
+        )
+        for part in (self._table, *self._pair_buttons):
+            part.setVisible(not on)
+        self._steps_area.setVisible(on)
 
     def _build_view(self) -> Any:
         import pyqtgraph as pg
@@ -442,7 +469,7 @@ class MappingPage:
 
     @property
     def steps_button(self) -> Any:
-        """The button that shows and hides [`steps`][tether.gui.mapping_page.MappingPage.steps]."""
+        """**Change**, which shows the steps in the place of the pairs, and **Done** then."""
         return self._steps_button
 
     @property
@@ -570,7 +597,8 @@ class MappingPage:
         self._settings_changed()
 
     def _show_steps(self) -> None:
-        self._steps_label.setText(self._steps.text() or "none")
+        self._steps_text.setText(self._steps.text() or "none")
+        self._steps_text.setCursorPosition(0)
 
     def _settings_changed(self, *_args: object) -> None:
         if self._result is not None and self._running is None:
@@ -730,6 +758,7 @@ class MappingPage:
             self._result, self._fitted, self._accepted_in = result, request, set()
             self._lost = len(lost)
             self._quality.setText(quality_text(result, request.rms_gate))
+            self._steps_button.setChecked(False)  # the pairs of this map are next to look at
             if self._stale():  # the settings changed while the fit ran
                 self._say(STALE_TEXT)
             else:

@@ -503,9 +503,9 @@ def test_the_mapping_page_gives_the_map_its_default_steps(qapp, qtbot, folder, t
     mapping = actions.open_mapping()
     try:
         assert mapping.set_bead_file(folder / "beads.tif")
-        assert not mapping.steps.widget.isVisible()
-        mapping.steps_button.click()
-        assert mapping.steps.widget.isVisible()
+        assert not mapping.steps.widget.isVisible() and mapping.table.isVisible()
+        mapping.steps_button.click()  # Change: the steps take the place of the pairs
+        assert mapping.steps.widget.isVisible() and not mapping.table.isVisible()
         mapping.steps.field.setText("spin 3")
         assert not mapping.fit() and "spin" in mapping.message
         mapping.steps.clear()
@@ -517,7 +517,39 @@ def test_the_mapping_page_gives_the_map_its_default_steps(qapp, qtbot, folder, t
         assert mapping.fit(), mapping.message
         qtbot.waitUntil(lambda: not mapping.busy and not actions.busy, timeout=30_000)
         assert mi.read_channel_map(tmp_path / "made.npz").frame_steps == "crop 1 1 80 128"
+        assert mapping.table.isVisible() and not mapping.steps.widget.isVisible()
         mapping.steps.clear()
         assert "Fit again" in mapping.message  # the map on show still holds the old steps
+    finally:
+        actions.close()
+
+
+@needs_qt
+def test_no_part_of_the_steps_is_covered_or_squeezed_in_a_small_window(qapp, qtbot) -> None:
+    """The control scrolls in the mapping page: at 680 px a button covered the list before."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.calibration import ChannelMapActions
+
+    actions = ChannelMapActions(status=lambda _line: None, open_project=lambda path: path)
+    mapping = actions.open_mapping()
+    try:
+        mapping.steps_button.click()
+        mapping.steps.choose("Crop", "1 1 80 128")
+        mapping.steps.add()
+        mapping.dialog.resize(100, 100)
+        editor = mapping.steps.widget
+        qtbot.waitUntil(lambda: editor.visibleRegion().boundingRect().height() < editor.height())
+        parts = [
+            part
+            for kind in (QtWidgets.QPushButton, QtWidgets.QLineEdit, QtWidgets.QComboBox)
+            for part in editor.findChildren(kind)
+            if part.isVisible()
+        ]
+        assert len(parts) == 9  # the six buttons, the choice of the step, its values, the text
+        for part in parts:
+            assert part.height() >= part.minimumSizeHint().height()
+        controls = mapping.steps.buttons["Add step"].parentWidget()
+        assert controls.y() >= mapping.steps.step_list.geometry().bottom()
     finally:
         actions.close()
