@@ -931,9 +931,10 @@ class ImportPage:
         try:
             layout = self._layout()
         except RequestRefused:
-            if self._map is None:
+            entry = self._current()
+            if self._map is None and (entry is None or not entry.is_pair):
                 raise
-            layout = mi.LayoutChoice()  # the map splits the frame, and the boxes are hidden
+            layout = mi.LayoutChoice()  # a map or a pair does not use it, and hides the boxes
         return mi.GeometryChoice(
             layout, steps, self._map, self._steps.text(_DONOR), self._steps.text(_ACCEPTOR)
         )
@@ -1052,19 +1053,19 @@ class ImportPage:
             return False
         if entry.acceptor is not None:
             row = self._movie_list.currentRow()
-            geometry = entry.geometry  # the steps of each file go with the file
+            draft = self.geometry()  # the steps of each file go with it, also not applied yet
+            geometry = dataclasses.replace(
+                draft, donor_recipe=draft.acceptor_recipe, acceptor_recipe=draft.donor_recipe
+            )
             self._entries[row] = dataclasses.replace(
                 entry,
                 donor=entry.acceptor,
                 acceptor=entry.donor,
-                geometry=dataclasses.replace(
-                    geometry,
-                    donor_recipe=geometry.acceptor_recipe,
-                    acceptor_recipe=geometry.donor_recipe,
-                ),
+                geometry=geometry,
                 applied=False,
             )
             self._refresh_list(row)
+            self.set_geometry(geometry)
             self._say(f"Swapped: {entry.acceptor.name} is now the donor file")
             return True
         if self._map is not None:

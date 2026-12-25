@@ -407,6 +407,16 @@ def test_a_pair_shows_both_files_after_their_steps_and_swaps_them(
     np.testing.assert_array_equal(page.view.acceptor_image, _frame()[:, _COLS:])
     assert page.apply() and page.swap_roles()
     assert page.entries[0].geometry.donor_recipe == "flip h"
+    # Steps that are not applied yet go with their file too, and so does a list just cleared.
+    for own in ("rotate 180", ""):
+        page.set_geometry(mi.GeometryChoice(frame_steps="flip v", donor_recipe=own))
+        assert page.swap_roles() and not page.entries[0].applied
+        found = page.geometry()
+        assert (found.frame_steps, found.donor_recipe) == ("flip v", "")
+        assert found.acceptor_recipe == own == page.entries[0].geometry.acceptor_recipe
+        page.swap_roles()
+    page.set_geometry(mi.GeometryChoice(mi.LayoutChoice(kind="rectangles")))
+    assert page.swap_roles() and page.view is not None  # the hidden layout boxes do not count
     _use_map(page, qtbot, folder / "plain.npz")
     assert page.view is None and not page.apply() and "made for one movie" in page.message
 
