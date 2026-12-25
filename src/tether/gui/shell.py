@@ -3068,18 +3068,28 @@ class TetherShell:
         self._act_extract_with_map.triggered.connect(self._channel_map.extract_with_map_dialog)
 
     def _add_key_action(
-        self, menu: Any, text: str, action: CurationAction, arg: int | None = None
+        self,
+        menu: Any,
+        text: str,
+        action: CurationAction,
+        arg: int | None = None,
+        *,
+        go_to_step: bool = False,
     ) -> Any:
         """Add an entry that dispatches a curation command, as the command's key does (#1932).
 
-        The entry needs traces, and its tooltip says so. It offers no **Go to this step** of
-        its own, since that item would come again after each of these entries.
+        The entry needs traces, and its tooltip says so. With ``go_to_step``, **Go to this
+        step** follows it. Only the last entry of a submenu asks for that (#2130): the item
+        would come again after each of these entries, and in the Curation menu itself another
+        entry of each group has it.
         """
         command = Command(action, arg)
         entry = menu.addAction(text)
         entry.triggered.connect(lambda: self._controller.dispatch(command))
         self._key_actions.append((entry, command))
-        menu.removeAction(self.require(entry, "traces").go_action)
+        gate = self.require(entry, "traces")
+        if not go_to_step:
+            menu.removeAction(gate.go_action)
         return entry
 
     def _sync_menu_keys(self) -> None:
@@ -3132,7 +3142,10 @@ class TetherShell:
         self._category_menu.aboutToShow.connect(self._sync_category_menu)
         self._category_menu.addSeparator()
         self._act_clear_category = self._add_key_action(
-            self._category_menu, "&Clear category", CurationAction.CLEAR_CATEGORY
+            self._category_menu,
+            "&Clear category",
+            CurationAction.CLEAR_CATEGORY,
+            go_to_step=True,
         )
         self._act_assign_category = menu.addAction("Assign category (&overflow)…")
         self._act_assign_category.triggered.connect(self.show_overflow_picker)
@@ -3186,12 +3199,15 @@ class TetherShell:
             menu, "Reset analysis &window", CurationAction.RESET_WINDOW
         )
         window_menu = menu.addMenu("Move a&nalysis window")
-        for action in CurationAction:
-            if action.value.startswith("window_"):
-                entry = self._add_key_action(
-                    window_menu, action_description(Command(action)), action
-                )
-                entry.setObjectName(action.value.replace("_", "-"))
+        moves = [action for action in CurationAction if action.value.startswith("window_")]
+        for action in moves:
+            entry = self._add_key_action(
+                window_menu,
+                action_description(Command(action)),
+                action,
+                go_to_step=action is moves[-1],
+            )
+            entry.setObjectName(action.value.replace("_", "-"))
         # The view of the traces.
         menu.addSeparator()
         # The way back from a zoom or a pan of the trace plots (#1957). Its key is the
@@ -7817,11 +7833,11 @@ class TetherShell:
         preview. The merge runs under the session lock
         ([`merge_held`][tether.services.merge_curation.merge_held]) and only while the preview
         is still what the person saw: a file that changed since then stops it before any
-        write. The merge is append-only, and a
-        molecule where two curators disagree keeps this project's decision. Afterwards the
-        list shows the new states and the status line says what was added and which ranker
-        models need a retrain. The undo list is emptied, also when a later file fails after
-        earlier files merged: its entries were recorded before the merge changed the labels.
+        write. The merge is append-only, and a molecule where two curators disagree keeps this
+        project's decision. Afterwards the list, the Analyze plot and the readiness show the
+        new states, and the status line says what was added and which ranker models need a
+        retrain. The undo list is emptied, also when a later file fails after earlier files
+        merged: its entries were recorded before the merge changed the labels.
         Returns the [`MergeOutcome`][tether.services.merge_curation.MergeOutcome], or
         ``None`` with a status message.
         """
@@ -7869,15 +7885,29 @@ class TetherShell:
         except CommandFailed as exc:
             # The files before the failed one stay merged, so the undo list is stale too.
             self._clear_undo()
+            self._refresh_after_merge()
             self._status(f"Merge labels failed: {exc}")
-            self._states_refresh_due = True
-            self._refresh_states_if_due()
             return None
         self._clear_undo()
-        self._states_refresh_due = True
-        self._refresh_states_if_due()
+        self._refresh_after_merge()
         self._status(outcome_text(outcome, len(sources)))
         return outcome
+
+    def _refresh_after_merge(self) -> None:
+        """Show the merged labels in the list, on Analyze and in the readiness (#1883).
+
+        An adopted reject leaves the analysis population, and a merge can put a finished
+        review back. While Analyze shows, its plot is drawn at once and without a summary:
+        the queued redraw would put its summary over what the merge says.
+        """
+        self._states_refresh_due = True
+        self._refresh_states_if_due()
+        if self._section == ANALYZE_SECTION:
+            self._analysis_refresh_timer.stop()
+            self._analysis_section.refresh(announce=False)
+        else:
+            self._queue_analysis_refresh()
+        self._queue_readiness_refresh()
 
     # --- session-lock state (read-only) ---------------------------------------
     #
