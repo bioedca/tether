@@ -252,6 +252,12 @@ _SMD_FILTER = "tMAVEN SMD (*.hdf5 *.smd);;All files (*)"
 #: Suffixes ``_SMD_FILTER`` lists; a hand-off path carrying neither gets the first.
 _SMD_SUFFIXES = (".hdf5", ".smd")
 
+# The start of an absolute path in an error's text: a drive, a network share, a home folder or
+# a slash. A slash inside a word, a relative path or a web address starts none.
+_ABSOLUTE_PATH = re.compile(
+    r"(?<![\w.>/\\])(?:[A-Za-z]:[\\/]|\\\\|~[\w.-]*[\\/]|/[^\s/])|(?<![\w.:/])//\w|\bfile:/"
+)
+
 #: File filter for the ``&File → Open project…`` dialog (a ``.tether`` HDF5 store).
 _TETHER_FILTER = "Tether project (*.tether);;All files (*)"
 
@@ -611,6 +617,50 @@ def _movie_place(movie: Any) -> tuple[Any, ...] | None:
     """
     identity = None if movie.path is None else _file_identity(movie.path)
     return None if identity is None else (movie.path, movie.file_size, movie.mtime, identity)
+
+
+def _movie_refusal(movie: Any, reader: Any | None, error: Exception) -> str:
+    """Why ``movie`` is not shown, as one line for the user (#2197).
+
+    ``reader`` is the open movie that the viewer refused, or ``None`` when the file did not
+    open. A refusal of a movie reader of Tether is a ``ValueError`` that names the file and
+    then says what is wrong with it, in words for the user: those words are given, without the
+    path. The text of any other error is for a developer, and one that names another path can
+    hold a private one, so neither is given; the caller writes the error itself to the log
+    file.
+    """
+    import numpy as np
+
+    from tether.services.movies import movie_frames
+
+    path = str(movie.path)
+    lines = str(error).strip().splitlines()
+    text = lines[0] if lines else ""
+    if isinstance(error, OSError) and error.strerror:
+        why = error.strerror.replace(path, movie.name)
+    elif "is not memory-mappable" in text:
+        why = (
+            "the file is not an uncompressed TIFF that keeps its frames one after another, or "
+            "it is incomplete"
+        )
+    elif isinstance(error, ValueError) and text.startswith(
+        (path, f"movie {movie.name} cannot be opened: ")
+    ):
+        why = text.removeprefix(f"movie {movie.name} cannot be opened: ")
+        why = why.removeprefix(f"{path}: ").replace(path, movie.name)
+    else:
+        why = ""
+    if why and not _ABSOLUTE_PATH.search(why):
+        return why
+    if reader is None:
+        return "Tether cannot read the file, which may be damaged or incomplete"
+    with suppress(Exception):
+        if not np.isfinite(movie_frames(reader)[0]).all():
+            return (
+                "its first frame has a value that is not a number or is infinite, so the "
+                "viewer cannot set the contrast"
+            )
+    return "the file opened, but the viewer cannot draw it"
 
 
 def _new_movie_panel() -> Any:
@@ -1240,6 +1290,9 @@ class TetherShell:
         # the next ``refresh_movies`` opens them again.
         self._movie_reader_of: dict[str, tuple[tuple[Any, ...] | None, Any]] = {}
         self._movie_open_failed: set[str] = set()
+        # The refusals already said for the open project, so a movie that fails again each time
+        # Curate is shown does not repeat its warning (#2197).
+        self._movie_refusals_said: set[tuple[Path | None, str, str]] = set()
         self._project_movies: list[Any] = []
         self._movie_rows: dict[int, int] = {}
         self._movie_aperture_radius: float | None = None
@@ -5548,6 +5601,8 @@ class TetherShell:
         """
         from pyqtgraph.Qt import QtCore
 
+        if kept is None:  # a project was opened, not its panel built again (#2197)
+            self._movie_refusals_said.clear()
         self._project_movies = list(movies.movies)
         self._movie_aperture_radius = float(movies.aperture_radius)
         switcher = self._movie_switcher
@@ -5602,12 +5657,19 @@ class TetherShell:
         """Open the movie of each switcher row in ``rows`` into ``panel``; return the failures.
 
         A movie that does not open (a file the reader refuses) or that the panel cannot
-        prepare (its first frame cannot be displayed) is disabled in the switcher with the
-        reason, its reader is closed, and the others are still shown. Such a movie is
+        prepare (its first frame cannot be displayed) is disabled in the switcher, its reader
+        is closed, and the others are still shown. The label says which of the two it is, and
+        the tooltip and one line of the Messages dock give the reason (#2197). A movie tried
+        again that fails for the same reason adds no second line. Such a movie is
         remembered as failed, so the next ``refresh_movies`` tries it again (#1563). A
         movie with a reader in ``kept`` opened from the same place, the same file still at
         its path (#1656), takes that reader, which is removed from ``kept``.
         """
+        import textwrap
+
+        from pyqtgraph.Qt import QtCore
+
+        from tether.gui.messages import Level
         from tether.gui.movie_panel import MovieOverlay
         from tether.services.movies import open_project_movie
 
@@ -5639,14 +5701,27 @@ class TetherShell:
                     )
                 )
                 index = panel.add_movie(reader, overlay=overlay, name=movie.movie_id)
-            except Exception:  # noqa: BLE001 - one unshowable movie must not fail the open
+            except Exception as exc:  # noqa: BLE001 - one unshowable movie must not fail the open
+                reason = _movie_refusal(movie, reader, exc)
+                label = "cannot be opened" if reader is None else "cannot be shown"
                 if reader is not None:
                     with suppress(Exception):
                         reader.close()
                 failed.append(movie)
                 self._movie_open_failed.add(movie.movie_id)
-                self._movie_switcher.setItemText(row, f"{movie.name} (cannot be opened)")
+                self._movie_switcher.setItemText(row, f"{movie.name} ({label})")
+                # Qt does not wrap a plain tooltip, and a reader's reason can be long.
+                tooltip = f"{textwrap.fill(reason, 100)}\n{movie.path}"
+                self._movie_switcher.setItemData(row, tooltip, QtCore.Qt.ItemDataRole.ToolTipRole)
                 self._disable_movie_row(row)
+                line = f"Movie {movie.name} not shown: {reason}"
+                said = (self._project_path, movie.movie_id, line)
+                if said not in self._movie_refusals_said:
+                    self._movie_refusals_said.add(said)
+                    self._status(line, Level.WARNING)
+                    self._messages.log(
+                        f"Movie {movie.name}: {type(exc).__name__}: {exc}", Level.WARNING
+                    )
                 continue
             self._movie_readers.append(reader)
             self._movie_reader_of[movie.movie_id] = (place, reader)
