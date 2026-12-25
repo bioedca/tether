@@ -485,6 +485,13 @@ class ImportPage:
         self._relink_button = QtWidgets.QPushButton("&Link again…")
         self._relink_button.clicked.connect(self._relink_dialog)
         project_layout.addWidget(self._relink_button)
+        # Names the source while its file dialog is open: on macOS that dialog has no title (#2232).
+        # It has no accessible name, which a screen reader would read in place of the text.
+        self._relink_note = QtWidgets.QLabel()
+        self._relink_note.setWordWrap(True)
+        self._relink_note.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._relink_note.setVisible(False)
+        project_layout.addWidget(self._relink_note)
         self._time_table = _table(("Movie", "Frame time (s)", "Origin"), "Frame times")
         project_layout.addWidget(self._time_table)
         time_row = QtWidgets.QHBoxLayout()
@@ -708,15 +715,18 @@ class ImportPage:
 
     def _scroll_to_message(self) -> None:
         """Put the first line of the message in view, at the top when there is room (#2151)."""
+        self._lay_out_page()
+        self._scroll.horizontalScrollBar().setValue(0)  # where each line and file name starts
+        self._scroll.verticalScrollBar().setValue(self._message.y())
+
+    def _lay_out_page(self) -> None:
+        """Give the page its new height now, for a new text that has not been laid out yet."""
         from pyqtgraph.Qt import QtCore, QtWidgets
 
-        # The new text has not been laid out yet, so give the page its new height now.
         self._scroll.widget().layout().activate()
         QtWidgets.QApplication.sendEvent(
             self._scroll, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest)
         )
-        self._scroll.horizontalScrollBar().setValue(0)  # where each line and file name starts
-        self._scroll.verticalScrollBar().setValue(self._message.y())
 
     def _place(self, movie: mi.MovieDescription) -> int:
         """Add ``movie``, or replace the entry that already holds its file; return its row.
@@ -1537,7 +1547,11 @@ class ImportPage:
         if path:
             self.save_recipe(path)
 
-    def _relink_dialog(self) -> None:  # pragma: no cover - interactive file dialog
+    def _relink_dialog(self) -> None:
+        """Ask for the file of the selected source, named on the page while the dialog is open.
+
+        The name also shows in the status bar, for a dialog that covers this dock (#2232).
+        """
         from pyqtgraph.Qt import QtWidgets
 
         row = self._source_table.currentRow()
@@ -1545,11 +1559,26 @@ class ImportPage:
             self._say("Not linked: select a source of the project")
             return
         source = self._sources[row]
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self._window, f"Find {source.name}", "", "All files (*)"
-        )
+        # Neither line may read as a warning: a cancel is the user's choice. A file name can hold
+        # any text, so it comes after the first colon (``messages.classify``).
+        asked = f"Link again: choose {source.name} at its new place"
+        self._relink_note.setText(asked)
+        self._relink_note.setVisible(True)
+        self._lay_out_page()
+        self._scroll.ensureWidgetVisible(self._relink_note, 0, 0)
+        self._scroll.horizontalScrollBar().setValue(0)  # where the text starts
+        self._status(asked)
+        try:
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self._window, f"Find {source.name}", "", "All files (*)"
+            )
+        finally:
+            self._relink_note.setVisible(False)
+            self._relink_note.clear()
         if path:
             self.relink(source.source_id, path)
+        else:
+            self._say(f"Nothing was linked: no file chosen for {source.name}")
 
     # --- helpers ---------------------------------------------------------------------
 
