@@ -886,14 +886,23 @@ def _preview_canvas() -> type:
     """Return the preview's canvas class: it draws the figure in the window theme's colours.
 
     Only the draw on the screen passes through ``draw``. ``Figure.savefig`` renders by itself,
-    so a file never takes the theme's colours (ADR-0174).
+    so a file never takes the theme's colours (ADR-0174). A draw that is due while the preview
+    is not on the screen stays due, and Matplotlib's ``paintEvent`` does it when Qt shows the
+    canvas (#2259).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
+    from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
         def draw(self) -> None:
             with theme.figure_colors(self.figure):
                 super().draw()
+
+        def _draw_idle(self) -> None:
+            # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted
+            # canvas anything raises, and an error out of a timer's slot can crash PySide.
+            if not _isdeleted(self) and self.isVisible():
+                super()._draw_idle()
 
     return PreviewCanvas
 
