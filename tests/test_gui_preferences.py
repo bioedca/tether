@@ -828,6 +828,33 @@ def test_a_refused_curator_name_says_why_and_changes_nothing(qtbot, session_them
 
 @pytest.mark.gui
 @_needs_qt
+@pytest.mark.parametrize("stored", ["Bo", None])
+def test_the_reason_for_a_refused_curator_name_goes_when_the_stored_name_is_back(
+    qtbot, session_theme, tmp_path: Path, stored: str | None
+) -> None:
+    # #2267: the name that applies was left out of the check, so the reason stayed beside it.
+    from tether.gui.shell import TetherShell
+
+    prefs_file = tmp_path / "p.json"
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        shell.set_curator_name(stored)
+        dialog = _open(shell, qtbot)
+        before, said = prefs_file.read_bytes(), shell.status_message
+        dialog.curator.setText("ana\u202e")
+        dialog.curator.editingFinished.emit()
+        assert not dialog.curator_error.isHidden()
+        dialog.curator.setText(stored or "")
+        dialog.curator.editingFinished.emit()
+        assert dialog.curator_error.isHidden()
+        # The stored name is as it was, and it was not stored again.
+        assert shell.stored_curator_name == stored
+        assert prefs_file.read_bytes() == before
+        assert shell.status_message == said
+
+
+@pytest.mark.gui
+@_needs_qt
 @pytest.mark.parametrize("way", ["escape", "close-button"])
 def test_a_refused_curator_name_typed_just_before_closing_leaves_its_reason(
     qtbot, session_theme, tmp_path: Path, way: str

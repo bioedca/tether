@@ -1404,6 +1404,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             """Store a changed name; ``False`` when it is refused, with the reason shown."""
             text = self.curator.text().strip()
             if text == self._curator_shown.strip():
+                self.curator_error.hide()  # a name refused before this one may have shown it
                 return True
             try:
                 validate_curator_name(text) if text else None
