@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tether.gui import theme
 from tether.gui.trace_dock import TraceView, _marginal_histogram, trace_from_smd
 from tether.idealize.smd import read_smd
 
@@ -1774,20 +1775,20 @@ def test_the_model_label_keeps_the_no_correction_warning(qtbot) -> None:
 
 @pytest.mark.gui
 @_needs_qt
-@pytest.mark.parametrize("theme_name", ["light", "dark"])
+@pytest.mark.parametrize("theme_name", theme.THEME_NAMES)
 @pytest.mark.parametrize("lines", [1, 2])
-def test_a_line_behind_the_fret_note_shows_and_the_note_stays_readable(
-    qtbot, theme_name, lines
-) -> None:
-    """#2159: the note is read over the trace and the path, and neither is hidden by it."""
-    from tether.gui import theme
+def test_the_fret_note_is_readable_and_hides_no_line(qtbot, theme_name, lines) -> None:
+    """#2159, #2313: in each theme the note stands out from all that is around its letters,
+    and it covers no part of the trace or of the path."""
+    from pyqtgraph.Qt import QtGui
+
     from tether.gui.trace_dock import TraceDock
 
-    # E swings between 0.7 and 1.0, so the trace and the path cross the whole note.
+    # E swings between 0.7 and 1.0, so the trace and the path fill the top of the panel.
     high = np.tile([0.7, 1.0, 0.85, 0.95], 30)
     trace = TraceView(donor=1000 * (1 - high), acceptor=1000 * high)
     active = theme.theme(theme_name)
-    paper, text = active.color("plot-background"), active.color("text")
+    text = active.color("text")
     with TraceDock() as dock:
         qtbot.addWidget(dock.widget)
         dock.apply_theme(active)
@@ -1801,37 +1802,85 @@ def test_a_line_behind_the_fret_note_shows_and_the_note_stays_readable(
         assert len(dock.fret_note.split("\n")) == lines
         assert dock.widget.minimumSizeHint().width() == narrowest
 
-        note = dock._fret_note
-        scene_box = note.item.mapRectToScene(note.item.boundingRect())
-        box = dock.graphics.mapFromScene(scene_box).boundingRect()
-        curves = {
-            "the trace": (dock.fret_curve, dock.fret_window_curve),
-            "the path": (dock.idealization_curve,),
-        }
+        note = dock._fret_note.item
+        note_box = note.mapRectToScene(note.boundingRect())
+        panel = dock._fret_plot.sceneBoundingRect().united(note_box)
+        area = dock.graphics.mapFromScene(panel).boundingRect()
 
-        def picture(shown: str | None, *, with_note: bool) -> np.ndarray:
-            """The colours under the note with only one line drawn, as rows of ``#rrggbb``."""
-            for name, items in curves.items():
-                for item in items:
-                    item.setVisible(name == shown)
+        def picture(*, with_lines: bool, with_note: bool) -> np.ndarray:
+            """The colours of the FRET panel, each as one number."""
+            for curve in (dock.fret_curve, dock.fret_window_curve, dock.idealization_curve):
+                curve.setVisible(with_lines)
             note.setVisible(with_note)
-            image = dock.graphics.grab(box).toImage()
-            return np.array(
-                [
-                    [image.pixelColor(x, y).name() for x in range(image.width())]
-                    for y in range(image.height())
-                ]
-            )
+            image = dock.graphics.grab(area).toImage()
+            image = image.convertToFormat(QtGui.QImage.Format.Format_RGB32)
+            pixels = np.frombuffer(image.constBits(), dtype=np.uint32) & 0xFFFFFF
+            return pixels.reshape(image.height(), image.width())
 
-        contrast = np.vectorize(theme.contrast_ratio)
-        letters = picture(None, with_note=True) != paper
-        for name in curves:
-            bare, noted = (picture(name, with_note=on) for on in (False, True))
-            # The line's own pixels that the note's paper covers, between the letters.
-            covered = noted[(contrast(bare, paper) >= 4.0) & ~letters & (noted != bare)]
-            assert covered.size > 50, name
-            assert np.median(contrast(covered, paper)) >= 1.4, name  # 1.0 is hidden
-            assert np.median(contrast(covered, text)) >= 4.5, name
+        def contrast(pixels: np.ndarray, colour: str) -> np.ndarray:
+            values, where = np.unique(pixels, return_inverse=True)
+            ratios = [theme.contrast_ratio(f"#{value:06x}", colour) for value in values]
+            return np.array(ratios)[where].reshape(pixels.shape)
+
+        empty = picture(with_lines=False, with_note=False)
+        plain = picture(with_lines=False, with_note=True)
+        bare = picture(with_lines=True, with_note=False)
+        shown = picture(with_lines=True, with_note=True)
+
+        # The letters without their soft rims, and each pixel that touches one.
+        letters = plain != empty
+        solid = letters & (contrast(plain, text) < contrast(plain, active.color("plot-background")))
+        assert solid.sum() > 50
+        near = np.zeros_like(solid)
+        rows, columns = np.nonzero(solid)
+        for down, right in np.ndindex(3, 3):
+            near[rows + down - 1, columns + right - 1] = True
+        assert contrast(shown[near & ~letters], text).min() >= 4.5
+
+        line = bare != empty
+        assert line.sum() > 50
+        assert (shown[line] == bare[line]).all()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
+    """#2313: the strip has the height of the note, and the two E axes stay level."""
+    from tether.gui.trace_dock import TraceDock
+
+    high = np.full(50, 0.9)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 700)
+        dock.set_corrected_refusal(None)
+        dock.set_trace(TraceView(donor=1000 * (1 - high), acceptor=1000 * high))
+        dock.widget.show()
+
+        def boxes(lines: int):
+            """The boxes of the intensity panel and of the E plot, with the note between."""
+            assert len((dock.fret_note or "").splitlines()) == lines
+            dock.graphics.ci.layout.activate()
+            views = (dock._fret_plot.getViewBox(), dock._fret_hist.getViewBox())
+            plot, histogram = (view.sceneBoundingRect() for view in views)
+            assert histogram.top() == pytest.approx(plot.top())
+            assert histogram.bottom() == pytest.approx(plot.bottom())
+            above = dock._intensity_plot.sceneBoundingRect()
+            if lines:
+                item = dock._fret_note.item
+                note = item.mapRectToScene(item.boundingRect())
+                assert above.bottom() <= note.top()
+                assert note.bottom() == pytest.approx(plot.top(), abs=2)
+                assert note.left() == pytest.approx(plot.left(), abs=8)
+            return above, plot
+
+        without_note = boxes(0)
+        dock.set_efficiency("corrected")
+        dock.set_idealization(high, "vbconhmm")
+        boxes(2)
+        dock.set_efficiency("apparent")  # from two lines to one
+        boxes(1)
+        dock.set_idealization_shown(False)
+        assert boxes(0) == without_note
 
 
 @pytest.mark.gui
