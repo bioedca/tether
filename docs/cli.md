@@ -3896,7 +3896,8 @@ tether package verify [-h] [--json] package
 - `0`: the package is whole.
 - `1`: a file of the package could not be read.
 - `2`: bad command-line arguments, or a folder that is not a package that this Tether reads.
-- `3`: the package has a problem. One line names each problem.
+- `3`: the package has a problem. One line names each problem. A `README.txt` that is not UTF-8
+  is a problem too.
 
 ## `tether deposit`
 
@@ -3936,6 +3937,8 @@ These rules apply to all the forms:
   ([#955](https://github.com/bioedca/tether/issues/955)). A file with an error sends nothing.
   When the files are embargoed or restricted, the form prints a notice: the metadata of the
   record stays public.
+- **The printed commands.** A form can print the command to run next, or the one that recovers
+  from a failure. You can paste each one as it is, because its paths are quoted for your shell.
 - **No test sends to Zenodo.** The tests of these forms replay recorded answers.
 
 ## `tether deposit draft`
@@ -3956,6 +3959,9 @@ tether deposit draft [-h] --metadata FILE [--deposit-id ID] [--sandbox] project 
 | `--metadata FILE` | required | The deposit metadata file (JSON): the title, the authors, the description, the licence and the access. |
 | `--deposit-id ID` | none | Continue this draft. Without it, the latest draft that the project holds for the package on the site, or a new draft. |
 | `--sandbox` | off | Send to the sandbox site, a test that is never a publication. |
+
+Tether takes the writer lock first, and then chooses the draft. So a second command for the same
+package continues the draft of the first one, and does not make another.
 
 Tether records the draft before it sends the metadata. If Zenodo then refuses the metadata, the
 project still holds the draft. Run the form again to set the metadata.
@@ -4046,6 +4052,11 @@ tether deposit status [-h] [--deposit-id ID] [--package PACKAGE] [--sandbox] [--
 | `--sandbox` | off | Read the deposits of the sandbox site. |
 | `--json` | off | Print one JSON object: the site, and for each deposit its row, what Zenodo shows and any error. |
 
+If Zenodo gives the state of a deposit but not the list of its files, the output names the error.
+It also shows the state that Zenodo gave, with the DOI of a published record. Tether stores
+nothing until it has compared the files. In the JSON output, `remote.files_error` holds the error
+and `remote.doi` the DOI.
+
 A published record on the production site prints its citation. `tether status` also shows the
 deposit state of the project.
 
@@ -4082,8 +4093,8 @@ tether deposit publish [-h] [--sandbox] project package deposit_id
 | `--sandbox` | off | Publish on the sandbox site: a test that is never a publication. |
 
 Tether never sends the publish request again by itself. If the answer is lost, Tether reads the
-record again a few times. If Zenodo does not show it as published, the form exits `1`. Then run
-`tether deposit status` with `--package` later, and do not publish again before that.
+record again a few times. If Zenodo does not show it as published, the form exits `1` and prints
+the `tether deposit status` command to run later. Do not publish again before that.
 
 **Exit codes:**
 
@@ -4105,7 +4116,8 @@ $ tether deposit upload exp.tether exp-package --sandbox
 Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
 The draft 1021 holds each file of the package complete
   files: 9
-  next: tether deposit publish exp.tether exp-package 1021 --sandbox (a publication cannot be undone)
+  warning: a publication cannot be undone
+  next: tether deposit publish exp.tether exp-package 1021 --sandbox
 $ tether deposit publish exp.tether exp-package 1021 --sandbox
 Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
 Published the draft 1021: 10.5072/zenodo.1021, https://sandbox.zenodo.org/records/1021

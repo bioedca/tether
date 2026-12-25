@@ -283,6 +283,14 @@ def test_verify_reports_each_problem_of_a_damaged_package(tmp_path) -> None:
     assert "names no whole project entry" in problems
 
 
+def test_verify_reports_a_readme_that_is_not_utf8(tmp_path) -> None:
+    """#2006: a problem in the list, not a ``UnicodeDecodeError``."""
+    project = _project(tmp_path / "work")
+    out, _ = _write(tmp_path, [project.path])
+    (out / P.README_NAME).write_bytes(b"\xff\xfe")
+    assert P.verify_package(out) == ("README.txt is not the README text of the manifest",)
+
+
 def test_a_newer_or_unsafe_manifest_is_refused(tmp_path) -> None:
     project = _project(tmp_path / "work")
     out, _ = _write(tmp_path, [project.path])
