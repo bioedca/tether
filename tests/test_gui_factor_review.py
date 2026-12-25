@@ -110,6 +110,118 @@ def test_the_dock_belongs_to_curate_and_correct_and_reads_nothing_without_a_proj
     assert "Open a project" in page.findChildren(QtWidgets.QLabel)[0].text()
 
 
+def _dock_of(widget):
+    from pyqtgraph.Qt import QtWidgets
+
+    while widget is not None and not isinstance(widget, QtWidgets.QDockWidget):
+        widget = widget.parentWidget()
+    return widget
+
+
+def _tab_round(shell, qtbot, start, key: str) -> list:
+    """Press ``key`` from ``start`` until the focus is back there; return each stop.
+
+    Every stop is a control of the window's own area or of a dock that is in sight: Qt puts a
+    dock that is behind another tab outside the window.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    start.setFocus()
+    stops = [start]
+    while True:
+        qtbot.keyClick(stops[-1], getattr(QtCore.Qt.Key, key))
+        focus = QtWidgets.QApplication.focusWidget()
+        if focus is start:
+            return stops
+        assert focus not in stops, f"{key} went back to {focus} and never reached {start}"
+        dock = _dock_of(focus)
+        assert dock is None or shell.window.rect().intersects(dock.geometry()), dock.objectName()
+        stops.append(focus)
+
+
+def test_tab_from_the_molecule_list_passes_over_a_dock_behind_another_tab(
+    section_shell, qtbot
+) -> None:
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    factors, browser = shell.factor_review_dock, _dock_of(shell.molecule_list)
+    # Qt calls the dock visible although its tab is not the selected one.
+    assert factors.isVisible() and not shell.window.rect().intersects(factors.geometry())
+    forward = _tab_round(shell, qtbot, shell.molecule_list, "Key_Tab")
+    back = _tab_round(shell, qtbot, shell.molecule_list, "Key_Backtab")
+    assert set(forward) == set(back)
+    assert len({_dock_of(stop) for stop in forward}) > 2  # the other docks are reached
+    assert factors.isVisible() and not factors.isHidden()
+
+    # In front, the dock is reached, and Tab leaves its table; the Browser is behind now.
+    shell.show_factor_review()
+    page = shell.factor_review._switch
+    stops = _tab_round(shell, qtbot, page, "Key_Tab")
+    assert shell.factor_review._bt_table in stops
+    assert browser not in {_dock_of(stop) for stop in stops}
+    assert set(_tab_round(shell, qtbot, page, "Key_Backtab")) == set(stops)
+
+
+@pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])
+def test_tab_and_shift_tab_leave_the_table_of_a_page(section_shell, qtbot, kind) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
+    from tether.gui.factor_review import _fill
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    review = shell.factor_review
+    review.show_page(kind)
+    table = {"bleedthrough": review._bt_table, "gamma": review._gm_table}[kind]
+    # An empty table lets Tab go in any case: it has no next cell to move to.
+    _fill(table, [("x",) * table.columnCount()] * 2)
+    for key in (QtCore.Qt.Key.Key_Tab, QtCore.Qt.Key.Key_Backtab):
+        table.setFocus()
+        assert QtWidgets.QApplication.focusWidget() is table
+        qtbot.keyClick(table, key)
+        assert QtWidgets.QApplication.focusWidget() is not table
+
+
+@pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])
+def test_up_and_down_choose_the_row_of_a_table_and_left_and_right_the_molecule(
+    section_shell, qtbot, tmp_path, kind
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from test_shell_basics import _activate
+
+    path = _gamma_project(tmp_path, [A] * 6 + [B] * 6)
+    shell = section_shell("curate", project=path)
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    review, molecules = shell.factor_review, shell.molecule_list
+    review.show_page(kind)
+    table = {"bleedthrough": review._bt_table, "gamma": review._gm_table}[kind]
+    assert table.rowCount() >= 2
+    molecules.setCurrentRow(1)
+    table.setFocus()
+    table.setCurrentCell(0, 0)
+
+    def press(name: str) -> tuple[int, int]:
+        qtbot.keyClick(table, getattr(QtCore.Qt.Key, name))
+        (row,) = (index.row() for index in table.selectionModel().selectedRows())
+        return row, molecules.currentRow()
+
+    assert press("Key_Down") == (1, 1)
+    assert press("Key_Up") == (0, 1)
+    assert press("Key_Right") == (0, 2)
+    assert press("Key_Left") == (0, 1)
+
+    # With the focus on the molecule list, Down is the next molecule again.
+    molecules.setFocus()
+    qtbot.keyClick(molecules, QtCore.Qt.Key.Key_Down)
+    assert (table.currentRow(), molecules.currentRow()) == (0, 2)
+
+
 def _text_room(field) -> int:
     """The width of the text area of the line edit ``field``."""
     from pyqtgraph.Qt import QtWidgets
@@ -158,6 +270,90 @@ def test_column_titles_and_placeholders_fit_at_the_default_layout(shell, qtbot, 
             text = field.placeholderText()
             assert field.fontMetrics().horizontalAdvance(text) <= _text_room(field), text
             assert len(field.toolTip()) > len(text), text
+
+
+#: A reason that no write can start, as long as one gets: the refusal of a held lock (#626).
+_LOCKED = (
+    "project is read-only: write lock unavailable: C:\\Users\\someone\\Documents\\projects\\"
+    "2026\\riboswitch\\titration\\replicate\\project.tether.lock is locked: held by "
+    "someone@computer (pid 4242, acquired 2026-12-24T10:05:55.683628+00:00); a takeover becomes "
+    "possible at 2026-12-24 10:35 UTC if the holder stays idle"
+)
+
+
+def _cut(review, page: str) -> list[str]:
+    """The buttons and the reasons of ``page`` that are not whole in sight, without a scroll."""
+    from pyqtgraph.Qt import QtWidgets
+
+    names = {
+        "bleedthrough": ("_bt_confirm", "_bt_save", "_bt_hint"),
+        "gamma": (
+            *("_gm_exclude", "_gm_include", "_gm_decide_hint"),
+            *("_gm_approve", "_gm_save", "_gm_hint"),
+        ),
+    }[page]
+    review.show_page(page)
+    for _ in range(3):  # a new text, then the size of its label, then the page around it
+        QtWidgets.QApplication.processEvents()
+    cut = []
+    for name in names:
+        widget = getattr(review, name)
+        whole = widget.visibleRegion().boundingRect() == widget.rect()
+        if isinstance(widget, QtWidgets.QLabel):
+            assert widget.text().startswith("Unavailable: "), name
+            whole = whole and widget.height() >= widget.heightForWidth(widget.width())
+            whole = whole and widget.width() >= widget.minimumSizeHint().width()
+        if not whole:
+            cut.append(name)
+    return cut
+
+
+def test_each_reason_is_in_sight_with_its_button_at_the_first_places(shell, qtbot, tmp_path):
+    """#2188: at 1563×975 no button and no reason needs a scroll, with the longest reasons."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    shell.window.resize(1563, 975)
+    with qtbot.waitExposed(shell.window):
+        shell.window.show()
+    review = _open(shell, path)
+    shell.show_factor_review()
+
+    review._bt_table.selectRow(0)
+    review._bt_alpha.setText("0.12345678901234567")
+    assert review.confirm_factor(), shell.messages.latest.text
+    review._bt_alpha.setText("-1.2345678901234567e-100")
+    review._bt_source.setCurrentIndex(-1)
+    assert "outside the valid range" in review._bt_hint.text()
+    assert "it has no source" in review._bt_hint.text()
+    assert _cut(review, "bleedthrough") == []
+    review._gm_table.selectRow(0)
+    assert "needs a reason" in review._gm_decide_hint.text()
+    assert "each molecule needs the α" in review._gm_hint.text()  # its α is the 0.1 of before
+    assert _cut(review, "gamma") == []
+
+    review._write_unavailable = lambda: _LOCKED
+    review.refresh()
+    assert _cut(review, "bleedthrough") == []
+    assert _cut(review, "gamma") == []
+
+
+def test_a_low_dock_scrolls_to_the_whole_page_and_no_part_covers_another(shell, qtbot, tmp_path):
+    """#2188: with no room for the evidence and the reasons, the page is as high as both."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    shell.window.resize(900, 420)
+    with qtbot.waitExposed(shell.window):
+        shell.window.show()
+    review = _open(shell, path)
+    shell.show_factor_review()
+    review._write_unavailable = lambda: _LOCKED
+    review.refresh()
+    _cut(review, "gamma")
+    page = review.gamma_page
+    assert page.verticalScrollBar().maximum() > 0
+    hint = review._gm_hint
+    assert hint.height() >= hint.heightForWidth(hint.width())
+    assert hint.geometry().bottom() < page.widget().height()
+    assert review._gm_graphics.height() >= 140
+    assert review._gm_table.geometry().bottom() < review._gm_graphics.geometry().top()
 
 
 def test_each_button_of_the_dock_says_what_it_does(shell, tmp_path) -> None:
@@ -221,6 +417,8 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
     (approval,) = approvals.read_approvals(path)
     (report,) = sorted((tmp_path / "b-reports").glob("bleedthrough-*.json"))
     assert set(approval.report) == {report.name, report.with_suffix(".png").name}
+    named = {"condition_id": A, "alpha": 0.08, "source": "literature", "reference": "Lee 2005"}
+    assert json.loads(report.read_text(encoding="utf-8"))["decision"]["factors"] == [named]
     assert _state(path) == "BLEEDTHROUGH_REQUIRED"  # cond-b still has no factor
     assert "Lee 2005" in [review._bt_table.item(0, c).text() for c in range(7)]
 

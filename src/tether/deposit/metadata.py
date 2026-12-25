@@ -268,6 +268,8 @@ _IDENTIFIER = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _ORCID = re.compile(r"\d{4}-\d{4}-\d{4}-\d{3}[\dX]")
+#: The grouping of an ORCID iD, 4-4-4-4. An ISTC has the grouping 3-4-8-1.
+_ORCID_GROUPS = re.compile(r"[- ]*[0-9]{4}([- ]+[0-9]{4}){2}[- ]+[0-9]{3}[0-9X][- ]*")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -599,6 +601,10 @@ def _is_identifier(text: str) -> bool:
     """Whether ``text`` has the form of one of [`IDENTIFIER_KINDS`][]."""
     if _IDENTIFIER.fullmatch(text):
         return True
+    # About 1 in 16 ORCID iDs also has the check character of an ISTC. Zenodo reads such an
+    # ORCID iD as an ISTC, but it is no kind of related identifier.
+    if _ORCID_GROUPS.fullmatch(text):
+        return False
     # The kinds with a check digit, written with or without hyphens and spaces.
     code = re.sub(r"[- ]", "", text).upper()
     return _is_issn(code) or _is_isbn(code.removeprefix("ISBN").removeprefix(":")) or _is_istc(code)

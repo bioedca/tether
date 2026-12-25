@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from tether.services.correction_evidence import (
         BleedthroughEvidence,
         BlockedEvidence,
+        DecidedFactor,
         GammaEvidence,
     )
 
@@ -66,6 +67,13 @@ _NO_PROJECT = "Open a project to review its correction factors."
 #: The widest a column grows for its cells, in pixels; a longer cell is cut short with "…",
 #: and its tooltip holds the whole text. A column is never narrower than its title (#1969).
 _MAX_COLUMN = 120
+
+#: The least height of a part of a page that grows with the dock, in pixels (#2188): a table (its
+#: titles and about three rows), the trace, and the evidence above the buttons. A page asks for no
+#: more, and scrolls in a dock that has less.
+_LEAST_TABLE = 120
+_LEAST_TRACE = 140
+_LEAST_EVIDENCE = 120
 
 #: The columns of the Bleedthrough table: a short title that fits a narrow dock, and its
 #: tooltip (#1969).
@@ -103,6 +111,8 @@ def _table(columns: tuple[tuple[str, str], ...]) -> Any:
     """Return a read-only table with the titles and the title tooltips of ``columns``."""
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.curation import ROW_KEYS_PROPERTY
+
     table = QtWidgets.QTableWidget(0, len(columns))
     for c, (title, tip) in enumerate(columns):
         item = QtWidgets.QTableWidgetItem(title)
@@ -112,6 +122,9 @@ def _table(columns: tuple[tuple[str, str], ...]) -> Any:
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
     table.verticalHeader().setVisible(False)
+    # Tab leaves the table for the next control, and Up and Down choose the row (#2140).
+    table.setTabKeyNavigation(False)
+    table.setProperty(ROW_KEYS_PROPERTY, True)
     _fit_columns(table)
     return table
 
@@ -212,12 +225,15 @@ class FactorReviewDock:
 
     # --- the pages ----------------------------------------------------------------------------
 
-    def _page(self, kind: str, title: str) -> tuple[Any, Any, Any]:
-        """Add a page with a state line and a **Save report…** button; return the layout."""
-        from pyqtgraph.Qt import QtWidgets
+    def _page(self, kind: str, title: str, foot: Any | None = None) -> tuple[Any, Any, Any]:
+        """Add a page with a state line and a **Save report…** button; return the layout.
+
+        ``foot`` is a layout that stays in sight below the rest of the page, which scrolls
+        above it: the buttons of the page, each with the reason that it is off (#2188).
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
         page = QtWidgets.QWidget()
-        page.setObjectName(f"factor-review-{kind}")
         column = QtWidgets.QVBoxLayout(page)
         state = QtWidgets.QLabel()
         state.setWordWrap(True)
@@ -228,27 +244,63 @@ class FactorReviewDock:
             save, "Save the report of this page, a JSON file and a PNG image, where you choose."
         )
         save.clicked.connect(lambda: self._ask_save_report(kind))
+        if foot is not None:
+            column.setContentsMargins(0, 0, 0, 0)  # the page around it has them
+            evidence = self._scroll(page)
+            page = QtWidgets.QWidget()
+            whole = QtWidgets.QVBoxLayout(page)
+            whole.addLayout(self._growing(evidence, _LEAST_EVIDENCE), 1)
+            whole.addLayout(foot)
+        page.setObjectName(f"factor-review-{kind}")
         # Each page scrolls, so the dock asks for little room beside the trace view.
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        scroll.setWidget(page)
-        ignored = QtWidgets.QSizePolicy.Policy.Ignored
-        scroll.setSizePolicy(ignored, ignored)
+        scroll = self._scroll(page)
+        if foot is not None:  # the evidence takes the keyboard focus, so Tab stops once
+            scroll.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._tabs[kind] = scroll
         self._stack.addWidget(scroll)
         self._switch.addItem(title, kind)
         return column, state, save
+
+    @staticmethod
+    def _scroll(content: Any) -> Any:
+        """Return a scroll area around ``content`` that asks for no room of its own."""
+        from pyqtgraph.Qt import QtWidgets
+
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+        ignored = QtWidgets.QSizePolicy.Policy.Ignored
+        scroll.setSizePolicy(ignored, ignored)
+        return scroll
+
+    @staticmethod
+    def _growing(widget: Any, least: int) -> Any:
+        """Return a layout of ``widget`` that asks for ``least`` px of height and takes more.
+
+        The height a table or a plot asks for by itself is more than the dock has (#2188). The
+        strut holds ``least``: a scroll area sizes its page from the heights that are asked for,
+        and a minimum height of an ignored size is not one of them.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        ignored = QtWidgets.QSizePolicy.Policy.Ignored
+        widget.setSizePolicy(ignored, ignored)
+        row = QtWidgets.QHBoxLayout()
+        row.addStrut(least)
+        row.addWidget(widget)
+        return row
 
     def _build_bleedthrough(self) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         from tether.services.correction_evidence import factor_sources
 
-        column, self._bt_state, self._bt_save = self._page("bleedthrough", "Bleedthrough")
+        foot = QtWidgets.QVBoxLayout()
+        column, self._bt_state, self._bt_save = self._page("bleedthrough", "Bleedthrough", foot)
         self._bt_table = _table(_BT_COLUMNS)
         self._bt_table.itemSelectionChanged.connect(self._bt_selected)
-        column.addWidget(self._bt_table)
+        column.addLayout(self._growing(self._bt_table, _LEAST_TABLE), 1)
         # Each label above its field, so a narrow dock gives the field its whole width.
         form = QtWidgets.QFormLayout()
         form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapAllRows)
@@ -281,23 +333,23 @@ class FactorReviewDock:
         actions.addWidget(self._bt_confirm)
         actions.addWidget(self._bt_save)
         actions.addStretch(1)
-        column.addLayout(actions)
-        column.addWidget(self._bt_hint)
+        foot.addLayout(actions)
+        foot.addWidget(self._bt_hint)
 
     def _build_gamma(self) -> None:
         import pyqtgraph as pg
         from pyqtgraph.Qt import QtWidgets
 
-        column, self._gm_state, self._gm_save = self._page("gamma", "Gamma")
+        foot = QtWidgets.QVBoxLayout()
+        column, self._gm_state, self._gm_save = self._page("gamma", "Gamma", foot)
         self._gm_estimate = QtWidgets.QLabel()
         self._gm_estimate.setWordWrap(True)
         column.addWidget(self._gm_estimate)
         self._gm_table = _table(_GM_COLUMNS)
         self._gm_table.itemSelectionChanged.connect(self._gm_selected)
-        column.addWidget(self._gm_table)
+        column.addLayout(self._growing(self._gm_table, _LEAST_TABLE), 1)
         self._gm_graphics = pg.GraphicsLayoutWidget()
         self._gm_graphics.setObjectName("factor-review-gamma-trace")
-        self._gm_graphics.setMinimumHeight(140)
         self._gm_plot = self._gm_graphics.addPlot()
         self._gm_plot.setLabel("bottom", "frame")
         self._gm_plot.setLabel("left", "intensity")
@@ -312,7 +364,7 @@ class FactorReviewDock:
         for item in (*self._gm_windows, self._gm_step):
             item.hide()
             self._gm_plot.addItem(item)
-        column.addWidget(self._gm_graphics)
+        column.addLayout(self._growing(self._gm_graphics, _LEAST_TRACE), 1)
         self._gm_reason = self._field(
             "for example: blinks", "Why this step is not evidence, for example: blinks"
         )
@@ -329,15 +381,15 @@ class FactorReviewDock:
         self._tip(self._gm_include, "Put the selected step back into the estimate of γ.")
         self._gm_include.clicked.connect(lambda: self.set_contributor(include=True))
         # The reason has a line of its own, so its field is as wide as the dock.
-        column.addWidget(self._gm_reason)
+        foot.addWidget(self._gm_reason)
         decide = QtWidgets.QHBoxLayout()
         decide.addWidget(self._gm_exclude)
         decide.addWidget(self._gm_include)
         decide.addStretch(1)
-        column.addLayout(decide)
+        foot.addLayout(decide)
         self._gm_decide_hint = QtWidgets.QLabel()
         self._gm_decide_hint.setWordWrap(True)
-        column.addWidget(self._gm_decide_hint)
+        foot.addWidget(self._gm_decide_hint)
         self._gm_approve = QtWidgets.QPushButton("Approve")
         self._gm_approve.setAccessibleName("Approve the correction factors")
         self._tip(
@@ -348,10 +400,10 @@ class FactorReviewDock:
         actions.addWidget(self._gm_approve)
         actions.addWidget(self._gm_save)
         actions.addStretch(1)
-        column.addLayout(actions)
+        foot.addLayout(actions)
         self._gm_hint = QtWidgets.QLabel()
         self._gm_hint.setWordWrap(True)
-        column.addWidget(self._gm_hint)
+        foot.addWidget(self._gm_hint)
 
     def _tip(self, button: Any, text: str) -> None:
         """Give ``button`` the one sentence ``text`` on what it does, as its tooltip (#1969).
@@ -606,7 +658,9 @@ class FactorReviewDock:
 
     @staticmethod
     def _say(label: Any, reason: str | None) -> None:
-        label.setText("" if reason is None else f"Unavailable: {reason}")
+        # A zero-width space after each backslash lets the path of a Windows lock wrap (#2188).
+        text = "" if reason is None else f"Unavailable: {reason}".replace("\\", "\\\u200b")
+        label.setText(text)
 
     def _save_rule(self, evidence: object | None) -> str | None:
         return _NO_PROJECT if evidence is None else None
@@ -810,7 +864,7 @@ class FactorReviewDock:
         """The Blocked page."""
         return self._tabs["blocked"]
 
-    def _new_report(self, kind: str) -> Path | None:
+    def _new_report(self, kind: str, factor: DecidedFactor | None = None) -> Path | None:
         """Write a new report of ``kind`` beside the project; return its JSON, or ``None``."""
         from tether.services.correction_evidence import report_path, write_report
 
@@ -819,7 +873,7 @@ class FactorReviewDock:
             return None
         target = report_path(path, kind)
         try:
-            write_report(path, kind, target)
+            write_report(path, kind, target, factor=factor)
         except (OSError, ValueError) as exc:
             self._status(f"The {kind} report could not be written: {exc}")
             return None
@@ -860,7 +914,7 @@ class FactorReviewDock:
         The report of the page is written beside the project first and recorded as the
         confirmation's evidence.
         """
-        from tether.services.correction_evidence import BLEEDTHROUGH
+        from tether.services.correction_evidence import BLEEDTHROUGH, DecidedFactor
         from tether.services.correction_factors import set_bleedthrough_factor_held
 
         self._sync_bleedthrough_controls()
@@ -872,7 +926,8 @@ class FactorReviewDock:
         alpha = float(self._bt_alpha.text())
         source = self._bt_source.currentText()
         reference = self._bt_reference.text()
-        report = self._new_report(BLEEDTHROUGH)
+        factor = DecidedFactor(condition, alpha, source, reference)
+        report = self._new_report(BLEEDTHROUGH, factor)
         if report is None:
             return False
 

@@ -203,6 +203,12 @@ _DIALOGS = (
         "docs/how-to/extract-traces.md",
         "when-the-registration-is-over-the-gate",
     ),
+    (
+        "Channel mapping",
+        "channel-mapping",
+        "docs/how-to/extract-traces.md",
+        "make-a-channel-map-in-the-application",
+    ),
     ("About Tether", "about", "docs/index.md", "cite-tether"),
     ("Jobs", "jobs", "docs/how-to/idealize.md", "see-the-fit-in-the-jobs-panel"),
     (
@@ -477,7 +483,9 @@ def place_hint_card(card: Any, window: Any, page: Any) -> None:
     margin = 12
     width = max(200, min(380, page.width() - 2 * margin))
     card.setFixedWidth(width)
-    card.adjustSize()
+    # Not adjustSize: for a widget that is not a window it takes the height of the size hint,
+    # which is for the text wrapped at the hint's own width, not at this one (#2108).
+    card.resize(width, card.heightForWidth(width))
     origin = page.mapTo(window, page.rect().topRight())
     card.move(origin.x() - width - margin, origin.y() + margin)
     card.raise_()

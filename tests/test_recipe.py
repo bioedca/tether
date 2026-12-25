@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -640,19 +641,26 @@ def _split_as_the_shell_does(line: str) -> list[str]:
         ctypes.windll.kernel32.LocalFree(words)
 
 
-def test_the_printed_commands_run_as_printed_with_spaces_in_a_path_or_subject(
-    tmp_path, capsys, calibrate, monkeypatch
+@pytest.mark.parametrize(
+    ("subject", "words"),
+    [
+        ("condition 1", ["--subject", "condition 1"]),
+        ("-FMN", ["--subject=-FMN"]),
+        ("-F MN", ["--subject=-F MN"]),
+    ],
+)
+def test_the_printed_commands_run_as_printed_with_any_path_or_subject(
+    tmp_path, capsys, calibrate, monkeypatch, subject, words
 ):
     # #1310: the approve and continue lines keep a path or a subject with a space as one word.
+    # #2183: a subject that starts with a hyphen does not read as an option.
     folder = tmp_path / "my experiment"
     folder.mkdir()
     Project.create(folder / "exp 1.tether")
     shutil.copy(calibrate, folder / "gamma 1.json")
 
     def calibrate_condition(request, *, approvals):  # noqa: ANN001, ANN202
-        approvals.decide(
-            "gamma.approve", "condition 1", project=request.project, report=request.report
-        )
+        approvals.decide("gamma.approve", subject, project=request.project, report=request.report)
         return _CalibrateResult(approved=True)
 
     _replace_run(monkeypatch, "calibrate", calibrate_condition)
@@ -667,11 +675,11 @@ def test_the_printed_commands_run_as_printed_with_spaces_in_a_path_or_subject(
     approve = _split_as_the_shell_does(lines["approve"])
     assert approve == [
         "tether", "approve", str(folder / "exp 1.tether"), "gamma.approve",
-        "--subject", "condition 1", "--report", str(folder / "gamma 1.json"),
+        *words, "--report", str(folder / "gamma 1.json"),
     ]  # fmt: skip
     assert main([*approve[1:], "--by", "Ana"]) == 0
     (approval,) = approvals.read_approvals(folder / "exp 1.tether")
-    assert approval.subject == "condition 1"
+    assert approval.subject == subject
 
     resume = _split_as_the_shell_does(lines["continue"])
     assert resume == ["tether", "run", str(path), "--resume"]
@@ -699,6 +707,33 @@ def test_a_printed_command_quotes_only_the_words_that_need_it(words, windows, li
     from tether.cli import _command_line  # noqa: PLC0415, PLC2701 - the quoting rule
 
     assert _command_line(*words, windows=windows) == line
+
+
+@pytest.mark.parametrize(
+    ("subject", "windows", "words"),
+    [
+        ("cond-1", False, "--subject cond-1"),
+        ("cond-1", True, "--subject cond-1"),
+        ("condition 1", False, "--subject 'condition 1'"),
+        ("condition 1", True, '--subject "condition 1"'),
+        ("-FMN", False, "--subject=-FMN"),
+        ("-FMN", True, "--subject=-FMN"),
+        ("-F MN", False, "'--subject=-F MN'"),
+        ("-F MN", True, '"--subject=-F MN"'),
+    ],
+)
+def test_the_approve_line_joins_only_a_subject_that_starts_with_a_hyphen(
+    capsys, monkeypatch, subject, windows, words
+) -> None:
+    # #2183: argparse reads a separate ``-FMN`` as an option, whatever the quotes.
+    from tether import cli  # noqa: PLC0415 - the printed commands
+
+    quote = functools.partial(cli._command_line, windows=windows)
+    monkeypatch.setattr(cli, "_command_line", quote)
+    stop = rc.ApprovalStop("gamma.approve", subject, project="exp.tether", report="gamma.json")
+    cli._print_stop(SimpleNamespace(recipe="r.json"), stop)
+    line = f"  approve:  tether approve exp.tether gamma.approve {words} --report gamma.json"
+    assert line in capsys.readouterr().err.splitlines()
 
 
 #: Values that ``cmd.exe`` reads before the program gets them, unless they are quoted well (#1354).

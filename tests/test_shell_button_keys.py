@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A focused push button keeps Space and Enter (#832).
+"""A focused push button keeps Space and Enter (#832), and a check box keeps Space (#1884).
 
 The application-wide :class:`~tether.gui.curation.CurationEventFilter` consumes the
 bare curation keys on every non-text surface of the shell window (PRD §7.3). Before
@@ -9,7 +9,8 @@ dispatched JUMP, so the start-page buttons and **Un-reject selected** never
 activated from the keyboard. These tests press the keys with real key events (not
 ``.click()``) and check that the button activates and that no curation command is
 dispatched, and that the molecule list, the movie switcher and the trace dock
-still curate on the same keys.
+still curate on the same keys. A focused check box, such as **File order**, keeps only
+Space: the other curation keys still curate.
 
 All ``@pytest.mark.gui`` and headless, on a real :class:`TetherShell`.
 """
@@ -161,6 +162,41 @@ def test_other_curation_keys_still_curate_with_a_button_focused(
     _press(qtbot, shell.unreject_button, "Key_Right")
 
     assert [c.action for c in dispatched] == [CurationAction.NEXT]
+
+
+@pytest.mark.parametrize(
+    ("key", "action"),
+    [
+        ("Key_Right", "NEXT"),
+        ("Key_Backspace", "REJECT"),
+        ("Key_Delete", "REJECT"),
+        ("Key_Return", "JUMP"),
+        ("Key_Enter", "JUMP"),
+        ("Key_1", "ASSIGN_CATEGORY"),
+    ],
+)
+def test_other_curation_keys_still_curate_with_a_check_box_focused(
+    shell, qtbot, tmp_path, monkeypatch, key, action
+) -> None:
+    """A check box owns Space alone (#1884); it is not toggled by the other keys."""
+    from tether.gui.curation import CurationAction, CurationController
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(1)
+    dispatched: list[object] = []
+    monkeypatch.setattr(
+        CurationController, "dispatch", lambda self, command: dispatched.append(command)
+    )
+    box = shell.file_order_box
+    # This store has no ranker, so the shell disables the box; the keys are under test here.
+    box.setEnabled(True)
+    before = box.isChecked()
+
+    _press(qtbot, box, key)
+
+    assert [c.action for c in dispatched] == [CurationAction[action]]
+    assert box.isChecked() is before
 
 
 @pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
