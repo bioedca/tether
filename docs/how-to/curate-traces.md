@@ -1188,6 +1188,9 @@ Click **Merge** to write, or **Cancel** to write nothing. The merge only adds ro
 curation log. It never changes or removes a row. A molecule that you had not decided takes the
 decision of the copy. A molecule where the two decisions differ keeps your decision.
 
+After the merge, the molecule list, the plot in **Analyze** and the next step show the merged
+labels.
+
 If a copy changed after the preview, the merge writes nothing. Then choose the copies again.
 
 If the merge of a later copy fails, the copies before it stay merged. The status bar names them
