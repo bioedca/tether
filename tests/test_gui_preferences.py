@@ -972,7 +972,8 @@ def _project_with_a_movie(tmp_path: Path) -> Path:
 def test_the_import_dock_follows_the_detail_level_until_the_shell_closes(
     qtbot, session_theme, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # #2201: the tooltip of a movie in the frame-time table gives its id at Expert only.
+    # #2201: the tooltip of a movie in the frame-time table gives its id at Expert only, below
+    # its whole name, which it gives at both levels (#2300).
     from tether.gui import shell as shell_mod
     from tether.gui.shell import TetherShell
 
@@ -989,11 +990,11 @@ def test_the_import_dock_follows_the_detail_level_until_the_shell_closes(
         def tooltip() -> str:
             return page._time_table.item(0, 0).toolTip()
 
-        assert tooltip() == "Movie id: mov-1"  # Expert before the dock was built
+        assert tooltip() == "movie_1.tif\nMovie id: mov-1"  # Expert before the dock was built
         shell.set_detail_level("simple")
-        assert tooltip() == ""
+        assert tooltip() == "movie_1.tif"
         shell.set_detail_level("expert")
-        assert tooltip() == "Movie id: mov-1"
+        assert tooltip() == "movie_1.tif\nMovie id: mov-1"
         detail = shell.detail
 
     # The detail object outlives the shell, and a change no longer reaches the closed page.
