@@ -621,6 +621,9 @@ def scan_requests(project: str, fits: Sequence[ScanFitRequest]) -> list[ScanRequ
     more than one, which together make exactly ``fits``; all state counts of one family and
     condition stay in one request, so their scores stay comparable. Each request names the
     version, the conditions, every setting and the seed, so it needs no default.
+
+    A request holds no candidate name. The new scan names its candidates by the names that are
+    taken in ``project``, so a name that got a number because of an earlier fit can differ.
     """
     counts: dict[str, dict[str, list[int]]] = {}
     for fit in fits:
