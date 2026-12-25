@@ -242,8 +242,6 @@ def _clear_abandoned_reservation(destination: str | Path) -> None:
             with suppress(FileNotFoundError):
                 os.unlink(destination)
             lp.unlink(missing_ok=True)
-    except UnicodeDecodeError:
-        return  # a lock file that is not text is a corrupt one
     except OSError:
         # With no destination left, the publish goes on: hard links need no lock, and
         # without them ``publish_lock`` refuses the lock that stayed, by its holder.

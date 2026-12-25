@@ -24,6 +24,7 @@ scientific oracle.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import hashlib
 import json
 import re
@@ -912,8 +913,11 @@ def test_a_changed_row_of_a_superseded_version_leaves_status_readable(
 _MANIFEST = hashlib.sha256(b"a package").hexdigest()
 
 
-def _deposit(project: Project, deposit_id: int, *, site: str, publish: bool) -> None:
-    """Store a draft of the Zenodo client, and its publication when asked (#957)."""
+def _deposit(project: Project, deposit_id: int, *, site: str, publish: bool, **values: str) -> None:
+    """Store a draft of the Zenodo client, and its publication when asked (#957).
+
+    ``values`` replace fields of the publication.
+    """
     from tether.deposit.zenodo import Draft, Publication  # noqa: PLC0415
     from tether.project import deposits  # noqa: PLC0415
 
@@ -933,7 +937,7 @@ def _deposit(project: Project, deposit_id: int, *, site: str, publish: bool) -> 
         )
         deposits.record_publication(
             project,
-            publication,
+            dataclasses.replace(publication, **values),
             title="A data set",
             creators=["Doe, Jane"],
             publication_date="2026-12-12",
@@ -991,6 +995,45 @@ def test_the_deposit_records_are_listed_and_a_sandbox_one_is_no_publication(
         "https://doi.org/10.5281/zenodo.11",
         None,
     ]
+
+
+def test_a_control_character_of_a_deposit_value_is_shown_as_text(tmp_path: Path, capsys) -> None:
+    """A project of another party cannot act on the terminal through its deposits (#1996)."""
+    path = _store(tmp_path)
+    project = Project(path)
+    clear, line = "\x1b[2J", "\r\n  deposits: none"
+    with project.write_lock():
+        _deposit(project, 7, site="sandbox", publish=True, record_url=f"https://s/7{clear}")
+        _deposit(project, 11, site="production", publish=True, version=f"1.0{clear}")
+        _deposit(project, 12, site="production", publish=True, doi=f"10.5281/z.12{line}")
+        _deposit(project, 13, site="production", publish=False)
+        _deposit(project, 14, site="production", publish=True, version="µ 1.0")
+    with h5py.File(path, "r+") as f:  # the dates, which no writer of Tether stores like this
+        table = f["deposits"]["table"]
+        for i, name in ((1, "publication_date"), (3, "created_utc")):
+            row = table[i]
+            row[name] = f"2026{clear}"
+            table[i] = row
+    assert main(["status", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\r" not in out
+    assert (
+        "  deposits: 5 (3 published)\n"
+        "    sandbox 7: test record on the sandbox, not a publication, https://s/7\\x1b[2J\n"
+        "    production 11: published 2026\\x1b[2J, version 1.0\\x1b[2J, "
+        "https://doi.org/10.5281/zenodo.11\n"
+        "    production 12: published 2026-12-12, version 1.0, "
+        "https://doi.org/10.5281/z.12\\r\\n  deposits: none\n"
+        "    production 13: draft, made 2026\\x1b[2J\n"
+        "    production 14: published 2026-12-12, version µ 1.0, "
+        "https://doi.org/10.5281/zenodo.14\n"
+    ) in out
+    # The JSON document keeps each value as it is stored.
+    assert main(["status", "--json", str(path)]) == 0
+    listed = json.loads(capsys.readouterr().out)["deposits"]
+    assert listed[0]["record_url"] == f"https://s/7{clear}"
+    assert listed[1]["record_version"] == f"1.0{clear}"
+    assert listed[2]["doi"] == f"10.5281/z.12{line}"
 
 
 def test_an_unreadable_deposit_table_makes_status_exit_1(tmp_path: Path, capsys) -> None:

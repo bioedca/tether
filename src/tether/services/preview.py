@@ -392,6 +392,8 @@ def _stage_detail(name: str, outputs: Mapping[str, Any], parameters: Mapping[str
         return f"{outputs['n_pairs']} control-point pairs"
     if name == "register":
         reg = outputs["registration"]
+        if not math.isfinite(reg.rms_residual):  # a .tmap stores no control points (#2226)
+            return f"no control points to measure a residual ({reg.source})"
         return f"RMS {reg.rms_residual:.3f} px, gate {reg.gate_px:g} px ({reg.source})"
     if name == "colocalize":
         counts = ", ".join(f"{rule} {n}" for rule, n in outputs["rule_counts"].items())

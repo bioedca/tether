@@ -8,12 +8,13 @@ merges the human labels of those files back. The application reaches both throug
 functions. Like [`tether.services.curation`][], they are plain functions and not registered
 service commands, and they import the core only when they run (ADR-0100).
 
-- [`create_personal_copy`][] makes the split file. It calls
-  [`create_split_curation`][tether.project.lock.create_split_curation], which reads the
-  locked project and never writes it, and then copies into the split the traces, movies and
-  records that the curation view reads, so the split opens like any project. The copy does
-  not take the ``/labels`` log, the ranker references of ``/models`` (the owner-curator
-  saves the model, §7.5) or the lock takeover record of the locked project.
+- [`create_personal_copy`][] makes the split file. In one read of the locked project, which
+  it never writes, it copies into a new file the molecules, as
+  [`create_split_curation`][tether.project.lock.create_split_curation] does, and the traces,
+  movies and records that the curation view reads, so the split opens like any project. The
+  file takes its name only when it is complete (#1891). The copy does not take the
+  ``/labels`` log, the ranker references of ``/models`` (the owner-curator saves the model,
+  §7.5) or the lock takeover record of the locked project.
   [`suggested_copy_path`][] names a free file for it beside the project.
 - [`preview`][] reports what a merge of one or more split files would write, before it
   writes: [`preview_merge`][tether.project.merge.preview_merge] classifies the files by the
@@ -23,8 +24,10 @@ service commands, and they import the core only when they run (ADR-0100).
   left to the owner (PRD §7.5).
 - [`merge_held`][] merges them with
   [`merge_labels`][tether.project.merge.merge_labels], under the lock that the application's
-  session holds. It never retrains a model; it names each condition whose ranker model is
-  referenced in ``/models`` and gained labels, so that the curator retrains it.
+  session holds, from one read of each file: the read that it previewed. A merge that stops
+  part of the way raises [`MergeStopped`][], which says what was written. It never retrains a
+  model; it names each condition whose ranker model is referenced in ``/models`` and gained
+  labels, so that the curator retrains it.
 
 A file that is not a split of the open project is refused with the message of
 [`check_split_source`][tether.project.merge.check_split_source].
@@ -36,16 +39,18 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from tether.services.base import CommandFailed, RequestRefused
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from tether.project.merge import MergePreview, MergeReport
+    from tether.project.merge import MergePreview, MergeReport, SplitSnapshot
 
 __all__ = [
     "MergeOutcome",
+    "MergeStopped",
     "PersonalCopy",
     "create_personal_copy",
     "curators_disagree",
@@ -120,6 +125,20 @@ class MergeOutcome:
         return tuple(sorted({c.molecule_key for r in self.reports for c in r.conflicts}))
 
 
+class MergeStopped(CommandFailed):
+    """A merge stopped at one file, after the files before it had merged (#1891).
+
+    The message names the file that failed, the files that merged before it, and the
+    conditions whose ranker model now needs a retrain. A repeat of the merge finds nothing
+    new in the merged files, so it would not name those conditions again. ``outcome`` is the
+    [`MergeOutcome`][] of the files that merged, with those conditions.
+    """
+
+    def __init__(self, message: str, outcome: MergeOutcome) -> None:
+        super().__init__(message)
+        self.outcome = outcome
+
+
 def suggested_copy_path(project_path: str | Path, curator: str) -> Path:
     """Return a free file beside ``project_path`` for the personal copy of ``curator``.
 
@@ -136,31 +155,37 @@ def suggested_copy_path(project_path: str | Path, curator: str) -> Path:
     return candidate
 
 
-def _copy_records(source: Path, destination: Path) -> int:
-    """Copy into the new split what the curation view reads; return its molecule count."""
-    import h5py  # noqa: PLC0415
+def _copy_records(src: Any, dst: Any) -> int:
+    """Copy into the new file ``dst`` what the curation view reads of the open project ``src``.
 
-    with h5py.File(source, "r") as src, h5py.File(destination, "r+") as dst:
-        for name in src:
-            if name in _NOT_COPIED:
+    Returns the number of molecules. Their rows are written into the table that the new file
+    has, as [`create_split_curation`][tether.project.lock.create_split_curation] writes them.
+    """
+    rows = src["molecules"]["table"][:]
+    table = dst["molecules"]["table"]
+    table.resize((rows.shape[0],))
+    if rows.shape[0]:
+        table[:] = rows
+    for name in src:
+        if name in _NOT_COPIED:
+            continue
+        skipped = _MEMBERS_NOT_COPIED.get(name)
+        if skipped is None:
+            if name in dst:
+                del dst[name]
+            src.copy(src[name], dst, name=name)
+            continue
+        group = dst.require_group(name)
+        for key, value in src[name].attrs.items():
+            group.attrs[key] = value
+        for member in src[name]:
+            if member in skipped:
                 continue
-            skipped = _MEMBERS_NOT_COPIED.get(name)
-            if skipped is None:
-                if name in dst:
-                    del dst[name]
-                src.copy(src[name], dst, name=name)
-                continue
-            group = dst.require_group(name)
-            for key, value in src[name].attrs.items():
-                group.attrs[key] = value
-            for member in src[name]:
-                if member in skipped:
-                    continue
-                if member in group:
-                    del group[member]
-                src.copy(src[name][member], group, name=member)
-        _reset_label_reviews(src, dst)
-        return int(dst["molecules"]["table"].shape[0])
+            if member in group:
+                del group[member]
+            src.copy(src[name][member], group, name=member)
+    _reset_label_reviews(src, dst)
+    return int(rows.shape[0])
 
 
 def _reset_label_reviews(src: Any, dst: Any) -> None:
@@ -183,17 +208,26 @@ def _reset_label_reviews(src: Any, dst: Any) -> None:
 def create_personal_copy(project_path: str | Path, destination: str | Path) -> PersonalCopy:
     """Make a split file of the locked ``project_path`` at ``destination`` to curate into.
 
-    The locked project is only read. ``destination`` must be a new file and not the project.
-    A copy that fails part of the way is removed, so no half-made file is left.
+    The locked project is only read, in one open, so the molecules and their traces are of
+    one state of it, also when its owner extracts a movie again meanwhile. The copy is built
+    in a temporary file beside ``destination`` and takes that name when it is complete, so
+    a copy that fails or is interrupted leaves no file there. ``destination`` must be a new
+    file, and its file name must not be the project's: each label names the file it was made
+    in, and the merge refuses labels that name the project's own file.
 
     Raises
     ------
     RequestRefused
-        ``destination`` is the project or exists already, or the project cannot be read.
+        ``destination`` is the project, has its file name or exists already, or the project
+        cannot be read.
     CommandFailed
         The copy could not be written.
     """
-    from tether.project.lock import LockError, create_split_curation  # noqa: PLC0415
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import create_project  # noqa: PLC0415
+    from tether.project._guarded_publish import publish_staged_project  # noqa: PLC0415
+    from tether.project.lock import LockError, PublishGuardRequiredError  # noqa: PLC0415
 
     source = Path(project_path)
     target = Path(destination)
@@ -203,21 +237,32 @@ def create_personal_copy(project_path: str | Path, destination: str | Path) -> P
         raise RequestRefused(
             f"{target.name} exists already; open it to go on curating in it, or choose a new name"
         )
+    if target.name == source.name:
+        raise RequestRefused(
+            f"a copy cannot have the project's own file name {source.name}, because its labels "
+            "could not be merged back; choose another name"
+        )
     try:
-        create_split_curation(source, target)
-    except (KeyError, LockError) as exc:
-        raise RequestRefused(f"cannot copy {source.name}: {exc}") from exc
-    except FileExistsError:
-        # Made by someone else since the check above: it is not ours to remove.
-        raise RequestRefused(f"{target.name} exists already; choose a new name") from None
+        src = h5py.File(source, "r")
     except OSError as exc:
-        target.unlink(missing_ok=True)
-        raise CommandFailed(f"cannot write {target.name}: {exc}") from exc
+        raise RequestRefused(f"cannot copy {source.name}: {exc}") from exc
+    # Not ``mkstemp``: its private mode would stay on the copy, and the owner must read it.
+    stage = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
     try:
-        molecules = _copy_records(source, target)
-    except (OSError, KeyError, ValueError, RuntimeError) as exc:
-        target.unlink(missing_ok=True)
+        with src:
+            if "molecules/table" not in src:
+                raise RequestRefused(f"cannot copy {source.name}: it has no /molecules table")
+            create_project(stage)
+            with h5py.File(stage, "r+") as dst:
+                molecules = _copy_records(src, dst)
+        publish_staged_project(stage, target, publish_guard=None)
+    except (FileExistsError, PublishGuardRequiredError):
+        # Made by someone else since the check above: it is kept.
+        raise RequestRefused(f"{target.name} exists already; choose a new name") from None
+    except (OSError, KeyError, ValueError, RuntimeError, LockError) as exc:
         raise CommandFailed(f"cannot write {target.name}: {exc}") from exc
+    finally:
+        stage.unlink(missing_ok=True)
     return PersonalCopy(path=target, source=source, molecules=molecules)
 
 
@@ -229,12 +274,24 @@ def preview(project_path: str | Path, sources: Sequence[str | Path]) -> tuple[Me
     RequestRefused
         No file is given, a file is not a split of the project, or a file cannot be read.
     """
-    from tether.project.merge import SplitSourceError, preview_merge  # noqa: PLC0415
+    return _read_and_preview(project_path, sources)[1]
+
+
+def _read_and_preview(
+    project_path: str | Path, sources: Sequence[str | Path]
+) -> tuple[tuple[SplitSnapshot, ...], tuple[MergePreview, ...]]:
+    """Read each file once; return the reads and the preview of a merge of them."""
+    from tether.project.merge import (  # noqa: PLC0415
+        SplitSourceError,
+        preview_merge,
+        read_split,
+    )
 
     if not sources:
         raise RequestRefused("choose at least one split file")
     try:
-        return preview_merge(project_path, sources)
+        snapshots = tuple(read_split(source) for source in sources)
+        return snapshots, preview_merge(project_path, snapshots)
     except SplitSourceError as exc:
         raise RequestRefused(str(exc)) from None
     except KeyError as exc:
@@ -258,15 +315,14 @@ def merge_held(
 ) -> MergeOutcome:
     """Merge the human labels of ``sources`` into ``project``, one file after another.
 
-    ``project`` is the application's session handle: it must hold the project's lock, and
-    the lock is checked again before each file, so a lock taken over during the merge stops
-    it before the next file. Each file is checked with
-    [`check_split_source`][tether.project.merge.check_split_source] before any write.
-    ``expected`` is the preview that the person confirmed. When it is given, the merge is
-    previewed again first, and a file whose preview changed since then (a curator went on
-    curating in it, or the project changed) stops the merge before any write. This check
-    reads each file once before the merge reads it again, so a row written in that short
-    interval is not caught.
+    ``project`` is the application's session handle: it must hold the project's lock. The
+    writes of each file run inside that lock's own guard, so a takeover waits for them to
+    end and stops the merge before the next file. Each file is read once, checked with
+    [`check_split_source`][tether.project.merge.check_split_source] and previewed before any
+    write, and the merge writes that read. ``expected`` is the preview that the person
+    confirmed. When it is given, a file whose rows or preview changed since then (a curator
+    went on curating in it, or the project changed) stops the merge before any write. A row
+    that a curator writes later is not merged.
 
     Raises
     ------
@@ -274,15 +330,18 @@ def merge_held(
         A file is not a split of the project or cannot be read, or the preview is no longer
         ``expected``; nothing is written.
     CommandFailed
-        The lock is no longer held, or a write failed. The files merged before it stay
-        merged: each merge is append-only and a repeat of it adds nothing.
+        The lock is not held; nothing is written.
+    MergeStopped
+        The lock was taken over during the merge, or a write failed. The files merged
+        before it stay merged: each merge is append-only and a repeat of it adds nothing.
+        Its message names them and the conditions whose model needs a retrain.
     """
     from tether.project.labels import read_labels  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
     from tether.project.merge import merge_labels  # noqa: PLC0415
 
     path = Path(project.path)
-    fresh = preview(path, sources)
+    snapshots, fresh = _read_and_preview(path, sources)
     if expected is not None and fresh != tuple(expected):
         changed = ", ".join(
             Path(now.source).name for now, seen in zip(fresh, expected, strict=False) if now != seen
@@ -292,24 +351,68 @@ def merge_held(
             "Preview the merge again"
         )
     try:
-        nonce = project._assert_held_lock()  # the session's own writer lock, never another's
+        project._assert_held_lock()  # the session's own writer lock, never another's
+        held = project._held_lock
         before = read_labels(path).shape[0]
     except (LockError, OSError) as exc:
         raise CommandFailed(f"cannot merge into {path.name}: {exc}") from exc
     reports: list[MergeReport] = []
-    for source in sources:
+    for snapshot in snapshots:
         try:
-            project._assert_held_lock(expected_nonce=nonce)
-            reports.append(merge_labels(path, source))
+            reports.append(merge_labels(path, snapshot, held=held))
         except (LockError, OSError, KeyError, ValueError, RuntimeError) as exc:
-            raise CommandFailed(f"merge of {Path(source).name} failed: {exc}") from exc
-    try:
-        added = read_labels(path)[before:]
-        conditions = {_text(c) for c in added["condition_id"]}
-        retrain = _conditions_with_model(path, conditions)
-    except (OSError, KeyError, ValueError):
-        retrain = None
+            raise _stopped(path, snapshots, exc, before, reports) from exc
+    _, retrain = _added(path, before, None)
     return MergeOutcome(reports=tuple(reports), retrain_conditions=retrain)
+
+
+def _added(path: Path, start: int, stop: int | None) -> tuple[int, tuple[str, ...] | None]:
+    """Count the ``/labels`` rows from ``start`` to ``stop`` and name the models to retrain.
+
+    The second value is ``None`` when the rows or the model references cannot be read.
+    """
+    from tether.project.labels import read_labels  # noqa: PLC0415
+
+    count = 0
+    try:
+        added = read_labels(path)[start:stop]
+        count = int(added.shape[0])
+        if not count:
+            return 0, ()
+        return count, _conditions_with_model(path, {_text(c) for c in added["condition_id"]})
+    except (OSError, KeyError, ValueError):
+        return count, None
+
+
+def _stopped(
+    path: Path,
+    snapshots: Sequence[SplitSnapshot],
+    exc: Exception,
+    before: int,
+    reports: Sequence[MergeReport],
+) -> MergeStopped:
+    """Return the error of a merge that failed at the file after those of ``reports``."""
+    from tether.project.lock import LockError  # noqa: PLC0415
+
+    names = [snapshot.path.name for snapshot in snapshots]
+    failed = names[len(reports)]
+    merged = sum(report.appended for report in reports)
+    # A lost lock is seen before a write, so the later rows are another session's. Any other
+    # failure can come after rows of the failed file were written.
+    count, retrain = _added(path, before, before + merged if isinstance(exc, LockError) else None)
+    text = f"merge of {failed} failed: {exc}"
+    if reports:
+        text += f"; {', '.join(names[: len(reports)])} merged before it ({merged} label(s) added)"
+    if count > merged:
+        text += f"; {count - merged} label(s) of {failed} were added before the failure"
+    if retrain is None:
+        text += "; the ranker models could not be read, so check which need a retrain"
+    elif retrain:
+        text += (
+            f"; the ranker model of {', '.join(retrain)} needs a retrain (the merge did not "
+            "retrain it)"
+        )
+    return MergeStopped(text, MergeOutcome(reports=tuple(reports), retrain_conditions=retrain))
 
 
 def curators_disagree(project_path: str | Path) -> frozenset[str]:
@@ -325,10 +428,11 @@ def curators_disagree(project_path: str | Path) -> frozenset[str]:
     An accept or a reject by the owner after the merge, also of the same decision again, is
     such a row, so it takes the molecule off the list. An agreement merged from another
     split file is not the owner's, so it never takes a disagreement off the list, and the
-    order in which split files are merged does not change the result. A split file in
-    another folder with the project's own file name cannot be told apart from the owner:
-    its rows count as the owner's. A curator who withdrew a decision (an un-reject) is not
-    counted.
+    order in which split files are merged does not change the result. A merge refuses a split
+    file whose new rows name the project's own file name
+    ([`merge_labels`][tether.project.merge.merge_labels], #1891), so no split file can write
+    such a row; one that an earlier Tether merged still counts as the owner's. A curator who
+    withdrew a decision (an un-reject) is not counted.
     """
     from tether.project.labels import (  # noqa: PLC0415
         LABEL_SOURCE_HUMAN,

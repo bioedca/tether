@@ -14,8 +14,8 @@ these:
 - The traces for a Deep-LASI-compatible tool.
 - A smaller project to send a collaborator.
 
-[Draw a FRET histogram, a TDP and dwell-time survival plots](analyze.md) makes the figures of
-the analysis plots.
+To save a plot as a figure, use [**Export figure…**](analyze.md#export-the-figure) in the
+**Analyze** section.
 
 ## Before you start
 

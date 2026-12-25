@@ -12,6 +12,9 @@ The acceptance criteria of #957, one test or more each:
 * ``tether status`` shows the deposit state (in ``tests/test_cli_status.py``);
 * the citation text of the data set can be read from the record.
 
+And from #1996: a write that started under one lock session stores nothing when that session
+ended before the replace.
+
 Headless, and no test reaches the network: the drafts and publications are the dataclasses
 of the Zenodo client, made by hand. Each test reads the project file back.
 """
@@ -36,7 +39,11 @@ from tether.io.schema import (  # noqa: E402
     assert_is_compatible_project,
     read_schema_version,
 )
-from tether.project import Project, lock  # noqa: E402
+from tether.project import (  # noqa: E402
+    Project,
+    _guarded_publish,
+    lock,
+)
 from tether.project import deposits as dp  # noqa: E402
 
 MANIFEST = hashlib.sha256(b"manifest one").hexdigest()
@@ -187,6 +194,75 @@ def test_a_write_that_another_writer_overtakes_is_never_reported_as_stored(
     else:
         assert [r.deposit_id for r in dp.read_deposits(path)] == [101, 102]
         assert dp.find_deposit(path, 102, site="production") == stored
+
+
+def _end_the_session(path: Path) -> None:
+    """Another process takes the lock and releases it: no ``.lock`` stays (#1996)."""
+    other = Project.open(path, identity=lock.LockIdentity("elsewhere", "other", 1))
+    other.steal_lock()
+    assert other.release_lock()
+    assert not lock.lock_path(path).exists()
+
+
+@pytest.mark.parametrize("session", ["retained", "context"])
+@pytest.mark.parametrize("store", ["draft", "publication"])
+def test_a_write_whose_lock_was_taken_and_released_meanwhile_stores_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: str, session: str
+) -> None:
+    # The project then has no lock and is the same file, so neither the identity check of
+    # the writer nor the check of the file refuses the write: only its session does (#1996).
+    proj = Project.create(tmp_path / "s.tether")
+    before = proj.path.read_bytes()
+    copy = _guarded_publish.copy2
+
+    def copy_then_lose_the_lock(source: Path, target: Path) -> object:
+        copied = copy(source, target)
+        _end_the_session(proj.path)
+        return copied
+
+    def write() -> None:
+        monkeypatch.setattr(_guarded_publish, "copy2", copy_then_lose_the_lock)
+        with pytest.raises(lock.LockedError):
+            dp.record_draft(proj, _draft()) if store == "draft" else _publish(proj)
+
+    if session == "context":
+        with proj.write_lock():
+            write()
+    else:
+        proj.acquire_lock()
+        write()
+        assert not proj.release_lock()  # the session ended with the lock
+    assert proj.path.read_bytes() == before
+    assert not [p for p in tmp_path.iterdir() if p.suffix == ".tmp"]  # no staged copy stays
+
+
+def test_a_write_after_the_session_ended_stores_nothing(project: Project) -> None:
+    _end_the_session(project.path)
+    with pytest.raises(lock.LockedError):
+        dp.record_draft(project, _draft())
+    assert dp.read_deposits(project.path) == ()
+
+
+def test_a_write_with_no_lock_is_refused(tmp_path: Path) -> None:
+    proj = Project.create(tmp_path / "n.tether")
+    with pytest.raises(lock.LockedError):
+        dp.record_draft(proj, _draft())
+    assert dp.read_deposits(proj.path) == ()
+
+
+def test_a_heartbeat_of_the_session_during_a_write_is_no_loss(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = _guarded_publish.copy2
+
+    def copy_then_refresh(source: Path, target: Path) -> object:
+        copied = copy(source, target)
+        project.refresh_lock()
+        return copied
+
+    monkeypatch.setattr(_guarded_publish, "copy2", copy_then_refresh)
+    stored = dp.record_draft(project, _draft())
+    assert dp.read_deposits(project.path) == (stored,)
 
 
 # --- a publication ----------------------------------------------------------------------------

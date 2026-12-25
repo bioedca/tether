@@ -115,6 +115,13 @@ The preview is a `FigureCanvasQTAgg` holding the `Figure` a `plot_export.render_
 returns, and the export writes that same `Figure`. pyqtgraph stays where it is (the trace and
 histogram docks) and is not the plot builder's renderer.
 
+**What the export writes (amended 2026-12-24, #377).** A canvas gives its `Figure` the size of the
+window, and each draw moves the layout a little. So the builder keeps a copy of the `Figure`,
+made with `pickle` after the renderer returned it and before the canvas takes it, and the export
+writes that copy. The copy is not a second drawing: it holds the same artists, data and records,
+and nothing is computed again. The files then do not depend on the window, and an export of the
+same figure at the same `created_utc` gives the same bytes.
+
 **Spike, run 2026-11-16 in the locked base environment** (Linux x86-64, conda-forge, versions as
 `conda-lock.yml` pins them: Python 3.12.13, `pyside6` 6.11.1, `qt6-main` 6.11.1,
 `matplotlib-base` 3.11.0, `qtpy` 2.4.3), with `QT_QPA_PLATFORM=offscreen`:
