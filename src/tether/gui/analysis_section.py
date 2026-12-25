@@ -201,6 +201,7 @@ from tether.services.plots import (
     population_rows,
     region_layer,
     region_molecules,
+    selected_keys,
     selection_presets,
     series_color,
     setting_defaults,
@@ -773,22 +774,6 @@ def _drawn_message(outcome: PlotOutcome) -> str:
                 part = f"{part}, {extra}"
         parts.append(part)
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
-
-
-def _selected_keys(selection: Any, project: Path) -> set[str] | None:
-    """Return the keys a series selects in ``project``, or ``None`` for every molecule.
-
-    A saved selection names its frozen keys in its own project and none in another
-    (ADR-0124); a plain iterable of keys names those keys. Anything else is refused, and
-    the population line then says it could not be counted.
-    """
-    if selection is None:
-        return None
-    if hasattr(selection, "is_in") and hasattr(selection, "molecule_keys"):
-        return set(selection.molecule_keys) if selection.is_in(project) else set()
-    if isinstance(selection, str | bytes):
-        raise TypeError("a selection is not a bare string")
-    return {str(k) for k in selection}
 
 
 def _count_n(result: Any) -> int | None:
@@ -2330,7 +2315,7 @@ class AnalysisSection:
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
         for series in self._series:
-            wanted = _selected_keys(series.selection, self._project)
+            wanted = selected_keys(self._project, series.selection)
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())

@@ -98,6 +98,7 @@ __all__ = [
     "MODEL_TYPE_DEFAULT",
     "MODEL_TYPE_EBHMM",
     "NSTATES_GRID_DEFAULT",
+    "ModelStates",
     "RefitMembers",
     "RefitMembersMoved",
     "StalenessStamp",
@@ -108,6 +109,7 @@ __all__ = [
     "list_idealizations",
     "live_molecule_keys",
     "read_idealization",
+    "read_model_states",
     "read_staleness_stamp",
     "refit_membership",
     "reidealize",
@@ -215,6 +217,19 @@ class StalenessStamp:
     molecule_ids: list[str]
     input_hashes: list[str]
     intensity_quantity: str
+
+
+@dataclass(frozen=True)
+class ModelStates:
+    """The state count and the state means of a stored model (#2064).
+
+    [`read_model_states`][] returns it without the ``(n_molecules, n_frames)``
+    ``idealized`` and ``state_path`` arrays that [`read_idealization`][] loads.
+    ``means`` is ``None`` for a model that stores no ``mean``.
+    """
+
+    nstates: int
+    means: np.ndarray | None
 
 
 def input_trace_hash(donor: np.ndarray, acceptor: np.ndarray, quantity: str) -> str:
@@ -1075,6 +1090,25 @@ def read_staleness_stamp(project: Project | str | PathLike[str], model_name: str
     path = project.path if isinstance(project, _Project) else Path(project)
     with h5py.File(path, "r") as f:
         return _read_stamp(_model_group(f, model_name, path))
+
+
+def read_model_states(project: Project | str | PathLike[str], model_name: str) -> ModelStates:
+    """Read only the state count and the means of ``/idealization/{model_name}``.
+
+    The values are those of a full [`read_idealization`][], but the model's per-molecule
+    datasets are not read (#2064). Raise `KeyError` when the project has no such model.
+    """
+    import h5py
+
+    from tether.project.core import Project as _Project
+
+    path = project.path if isinstance(project, _Project) else Path(project)
+    with h5py.File(path, "r") as f:
+        g = _model_group(f, model_name, path)
+        return ModelStates(
+            nstates=int(g.attrs["nstates"]),
+            means=np.asarray(g["mean"][()], dtype="float64") if "mean" in g else None,
+        )
 
 
 class _RefusedPath:
