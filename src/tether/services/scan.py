@@ -267,7 +267,9 @@ def _changes(request: ScanRequest) -> dict[str, Any]:
         raise RequestRefused(str(exc)) from exc
 
 
-def _version(request: ScanRequest | SelectFitRequest, path: Path) -> AnalysisSetVersion:
+def _version(
+    request: ScanRequest | SelectFitRequest, path: Path, *, check_data: bool = True
+) -> AnalysisSetVersion:
     from tether.project.analysis_sets import read_analysis_sets
     from tether.project.scan import scan_version
 
@@ -278,7 +280,7 @@ def _version(request: ScanRequest | SelectFitRequest, path: Path) -> AnalysisSet
         why = "several analysis sets have the name" if found else "no analysis set"
         raise RequestRefused(f"{why} {request.analysis_set!r} in {path.name}")
     try:
-        return scan_version(path, found[0], request.version)
+        return scan_version(path, found[0], request.version, check_data=check_data)
     except (ValueError, KeyError, OSError) as exc:
         raise RequestRefused(str(exc)) from exc
 

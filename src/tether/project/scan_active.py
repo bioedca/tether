@@ -13,7 +13,9 @@ one for each condition that was fitted separately (PRD §7.4). Each is selected 
   one, which it refuses when it is stale (ADR-0103).
 * The active fit of a whole version is a model that a plot can read, under the name
   ``scan_candidates/<name>`` ([`active_model_names`][]). That is its instance in the dependency
-  graph, and no model of ``/idealization`` can have it.
+  graph, and no model of ``/idealization`` can have it. A fit that was the active one stays
+  readable under its name after another took its place, so a saved plot draws it again
+  ([`is_replaced_active_model`][]).
 
 ``/settings/active_fits`` is append-only and created on first use, so ``SCHEMA_VERSION`` does not
 change. The latest row of a version and part counts.
@@ -21,12 +23,15 @@ change. The latest row of a version and part counts.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
+import time
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from tether.project.analysis_sets import _instance as _version_instance
+from tether.project.analysis_sets import read_project_links
 from tether.project.scan import (
     _CANDIDATES,
     _NODE,
@@ -50,6 +55,7 @@ __all__ = [
     "ActiveFit",
     "active_model_names",
     "current_active_fit",
+    "is_replaced_active_model",
     "read_active_fits",
     "select_active_fit",
     "selection_subject",
@@ -63,6 +69,11 @@ _FIELDS = ("set_id", "part", "candidate", "timestamp")
 
 #: The version and the part of it: the set, the version number and ``ScanPart.key``.
 _Slot = tuple[str, int, str]
+
+#: A file that changed in the last two seconds can change again with the same time on it.
+_SETTLED_NS = 2_000_000_000
+#: What [`_stale_models`][] found last, by project: the state of each file, and which are stale.
+_FRESHNESS: dict[str, tuple[dict[str, object], dict[str, bool]]] = {}
 
 
 @dataclass(frozen=True)
@@ -85,16 +96,34 @@ def selection_subject(set_id: str, version: int, part: str = "") -> str:
     return f"{subject}/{part}" if part else subject
 
 
-def _latest(f: Any) -> dict[_Slot, tuple[str, str]]:
-    """Return the candidate and the time of the latest selection of each version and part."""
+def _selections(f: Any) -> list[tuple[_Slot, tuple[str, str]]]:
+    """Return the version and part, the candidate and the time of each selection, oldest first."""
     settings = f.get(_SETTINGS)
     if settings is None or _ACTIVE not in settings:
-        return {}
-    out = {}
-    for row in settings[_ACTIVE][()]:
-        slot = (_text(row["set_id"]), int(row["set_version"]), _text(row["part"]))
-        out[slot] = (_text(row["candidate"]), _text(row["timestamp"]))
-    return out
+        return []
+    return [
+        (
+            (_text(row["set_id"]), int(row["set_version"]), _text(row["part"])),
+            (_text(row["candidate"]), _text(row["timestamp"])),
+        )
+        for row in settings[_ACTIVE][()]
+    ]
+
+
+def _latest(f: Any) -> dict[_Slot, tuple[str, str]]:
+    """Return the candidate and the time of the latest selection of each version and part."""
+    return dict(_selections(f))
+
+
+def _file_state(path: str | PathLike[str]) -> object:
+    """Return what changes when the file does, or ``None`` for one that cannot be read."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    # The attributes say on Windows that a cloud file is not on this disk.
+    offline = getattr(st, "st_file_attributes", 0)
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, offline
 
 
 def read_active_fits(path: str | Path) -> dict[_Slot, ActiveFit]:
@@ -148,8 +177,9 @@ def select_active_fit(
 
     Raises ``KeyError`` when there is no such candidate,
     [`CandidateStale`][tether.project.scan.CandidateStale] when it is stale, ``ValueError`` for
-    an approval that cannot be recorded, and ``LockedError`` when ``project`` does not hold the
-    writer lock. Nothing is written then.
+    an approval that cannot be recorded, ``LockedError`` when ``project`` does not hold the
+    writer lock, and ``LockError`` when another thread wrote to the project meanwhile. Nothing
+    is written then.
     """
     import h5py  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
@@ -158,6 +188,7 @@ def select_active_fit(
     from tether.project._guarded_publish import guarded_project_write  # noqa: PLC0415
     from tether.project.correction_states import _transition_lock  # noqa: PLC0415
     from tether.project.correction_versions import _epoch_guard  # noqa: PLC0415
+    from tether.project.lock import LockError  # noqa: PLC0415
 
     with _transition_lock(project.path):
         guard = _epoch_guard(project, write_guard)
@@ -175,7 +206,16 @@ def select_active_fit(
         text = h5py.string_dtype(encoding="utf-8")
         dtype = np.dtype([("set_version", "<i8"), *((field, text) for field in _FIELDS)])
         row = np.array([(slot[1], slot[0], slot[2], name, approval.timestamp)], dtype=dtype)
-        with guarded_project_write(project.path, write_guard=guard, label="fit") as staged:
+        before_copy = _file_state(project.path)
+
+        def unchanged() -> None:
+            # Another thread can hold this same lock and write in place, as record_approval
+            # does. Its write is not in the staged copy, so the copy must not replace it.
+            guard()
+            if _file_state(project.path) != before_copy:
+                raise LockError(f"{project.path.name} was changed during the selection; try again")
+
+        with guarded_project_write(project.path, write_guard=unchanged, label="fit") as staged:
             with h5py.File(staged, "r+") as f:
                 settings = f[_SETTINGS]
                 before = _latest(f).get(slot, ("", ""))[0]
@@ -187,24 +227,55 @@ def select_active_fit(
                 rows[-1:] = row
             if before not in ("", name):
                 # No identity is the one of the earlier fit now, so every result of it is marked.
-                jobs.mark_stale_in(staged, _NODE, _instance(before), "", write_guard=guard)
+                jobs.mark_stale_in(staged, _NODE, _instance(before), "", write_guard=unchanged)
     return ActiveFit(*slot, name, approval)
 
 
 # --- the active fit as a model that a plot reads -------------------------------------------------
 
 
-def _readable(f: Any) -> list[str]:
-    """Return the model name of each active fit that a plot can read, the newest selection first."""
+def _readable(f: Any, *, earlier: bool = False) -> list[str]:
+    """Return the model name of each active fit that a plot can read, the newest selection first.
+
+    With ``earlier``, the fits that another selection replaced are in the list too.
+    """
     from tether.project.idealize import PER_TRACE_MODEL_TYPES  # noqa: PLC0415
 
     # A plot pools the states of its molecules, and those of a per-trace family share none.
-    shared = [(at, name) for (_, _, part), (name, at) in _latest(f).items() if not part]
+    rows = _selections(f) if earlier else _latest(f).items()
+    shared = [(at, name) for (_, _, part), (name, at) in rows if not part]
+    names = dict.fromkeys(name for _, name in sorted(shared, reverse=True))
     return [
         _instance(name)
-        for _, name in sorted(shared, reverse=True)
+        for name in names
         if _text(f[_SETTINGS][_CANDIDATES][name].attrs["type"]) not in PER_TRACE_MODEL_TYPES
     ]
+
+
+def _stale_models(path: str | PathLike[str], names: Collection[str]) -> set[str]:
+    """Return which of the candidates with the model names ``names`` are stale.
+
+    One draw of a plot asks this several times, and each answer reads the traces of every
+    molecule of the fit. So the last answer is used again while the project and each linked
+    project are the same files, unchanged.
+    """
+    owner = Path(path)
+    files = [owner, *(link.path for link in read_project_links(owner).values())]
+    now = {str(file): _file_state(file) for file in files}
+    key = os.path.realpath(owner)
+    states, known = _FRESHNESS.get(key, ({}, {}))
+    if states != now:
+        known = {}
+    if not known.keys() >= set(names):
+        found = [c for c in read_scan_candidates(owner) if c.instance in names]
+        reasons = stale_reasons(owner, found)
+        known = {**known, **{c.instance: bool(reasons[c.name]) for c in found}}
+        written = [state[3] for state in now.values() if isinstance(state, tuple)]
+        if time.time_ns() - max(written, default=0) > _SETTLED_NS:
+            if len(_FRESHNESS) > 7:  # noqa: PLR2004 - a few open projects are enough
+                _FRESHNESS.clear()
+            _FRESHNESS[key] = (now, known)
+    return {name for name in names if known.get(name)}
 
 
 def active_model_names(path: str | PathLike[str]) -> tuple[list[str], list[str]]:
@@ -213,16 +284,17 @@ def active_model_names(path: str | PathLike[str]) -> tuple[list[str], list[str]]
     These are the active fits of whole versions, the newest selection first. The second list
     has the stale ones. A ``vbfret`` fit is in neither, because its molecules share no states.
     """
+    names = readable_model_names(path)
+    stale = _stale_models(path, names) if names else set()
+    return [n for n in names if n not in stale], [n for n in names if n in stale]
+
+
+def readable_model_names(path: str | PathLike[str]) -> list[str]:
+    """Return the names of [`active_model_names`][] in one list, with no check of the data."""
     import h5py  # noqa: PLC0415
 
     with h5py.File(path, "r") as f:
-        names = _readable(f)
-    if not names:
-        return [], []
-    found = [c for c in read_scan_candidates(Path(path)) if c.instance in names]
-    reasons = stale_reasons(Path(path), found)
-    stale = {c.instance for c in found if reasons[c.name]}
-    return [n for n in names if n not in stale], [n for n in names if n in stale]
+        return _readable(f)
 
 
 def is_active_model_name(model_name: str) -> bool:
@@ -230,14 +302,26 @@ def is_active_model_name(model_name: str) -> bool:
     return model_name.startswith(_PREFIX)
 
 
+def is_replaced_active_model(path: str | PathLike[str], model_name: str) -> bool:
+    """Whether ``model_name`` was an active fit that a plot read, until another took its place."""
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        return model_name in _readable(f, earlier=True) and model_name not in _readable(f)
+
+
 def active_model_group(f: Any, model_name: str, path: str | PathLike[str]) -> Any:
-    """Return the open group of the active fit ``model_name``; ``KeyError`` when it is not one."""
-    if model_name not in _readable(f):
-        raise KeyError(f"{model_name} is not the active fit of a shared model in {Path(path).name}")
+    """Return the open group of ``model_name``, which is or was the active fit of a shared model.
+
+    ``KeyError`` for a candidate that was never selected.
+    """
+    if model_name not in _readable(f, earlier=True):
+        raise KeyError(
+            f"{model_name} was never the active fit of a shared model in {Path(path).name}"
+        )
     return f[_SETTINGS][model_name]
 
 
 def active_model_is_stale(path: str | PathLike[str], model_name: str) -> bool:
     """Whether the candidate that ``model_name`` names is stale, by the rules of ADR-0181."""
-    found = [c for c in read_scan_candidates(Path(path)) if c.instance == model_name]
-    return any(stale_reasons(Path(path), found).values())
+    return bool(_stale_models(path, [model_name]))

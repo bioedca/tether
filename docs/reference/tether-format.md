@@ -1938,7 +1938,8 @@ each selection. The rows are append-only, and the last row of a version and part
   has no active fit until one is selected for it.
 - **What a plot reads.** The active fit of a shared model is in the list of models of a plot, as
   `scan_candidates/<name>`. A plot counts every molecule of a stale one as stale. The active fit
-  of a condition is not in the list, and nor is one of the family `vbfret`.
+  of a condition is not in the list, and nor is one of the family `vbfret`. A fit that another
+  selection replaced is not in the list either. A saved composition can still draw it by its name.
 - **Copies.** A subset export leaves the active fits behind, because it has no candidates.
 
 ## `/idealization` — one subgroup per fitted model

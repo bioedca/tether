@@ -5,8 +5,9 @@
 The scores of the model families are different quantities, and the scores of two conditions come
 from different molecules. So fits are ranked only inside one [`ScoreContext`][]: the family, the
 type of the score, and the data (the version of the analysis set, the part of it that was
-fitted, and the clip range that the fit applied to it). [`rank_fits`][] ranks the fits of one
-context and refuses a request that mixes two, with what differs between them.
+fitted, the values themselves, and the clip range that the fit applied to them).
+[`rank_fits`][] ranks the fits of one context and refuses a request that mixes two, with what
+differs between them.
 
 [`unranked_reason`][] names the fits that have no rank in any context: a family with no score,
 such as K-means, and a family whose score is a raw likelihood. A raw likelihood is shown, and it
@@ -29,6 +30,7 @@ __all__ = [
     "ScoreContext",
     "ScoredFit",
     "rank_fits",
+    "require_one_context",
     "unranked_reason",
 ]
 
@@ -58,6 +60,9 @@ class ScoreContext:
     #: The range the fit clipped the FRET values to, or ``None`` for no clipping. tMAVEN replaces
     #: the values outside it, so two ranges are two sets of data.
     clip: tuple[float, float] | None = None
+    #: A checksum of the values that were fitted. The data of a molecule can change with no new
+    #: version of the set, and a scan after that fits other values.
+    data: str = ""
 
     def differences(self, other: ScoreContext) -> tuple[str, ...]:
         """Return each thing in which the two contexts differ, with both values."""
@@ -75,6 +80,10 @@ class ScoreContext:
             found.append(f"two fitted parts: {mine} and {theirs}")
         if self.clip != other.clip:
             found.append(f"two clip ranges: {self._clip_text()} and {other._clip_text()}")
+        if self.data != other.data:
+            found.append(
+                "two states of the data: a trace, a window or a factor changed between the fits"
+            )
         return tuple(found)
 
     def _part_text(self, with_key: bool) -> str:
@@ -120,6 +129,17 @@ def unranked_reason(fit: ScoredFit) -> str | None:
     return None
 
 
+def require_one_context(fits: Sequence[ScoredFit]) -> None:
+    """Raise [`ContextMismatch`][] when two of the fits have different contexts."""
+    for fit in fits[1:]:
+        differences = fits[0].context.differences(fit.context)
+        if differences:
+            raise ContextMismatch(
+                f"{fits[0].name} and {fit.name} cannot be ranked against each other, because "
+                f"they have {'; '.join(differences)}"
+            )
+
+
 def rank_fits(fits: Sequence[ScoredFit]) -> tuple[RankedFit, ...]:
     """Rank the fits of one score context, the best first.
 
@@ -129,14 +149,7 @@ def rank_fits(fits: Sequence[ScoredFit]) -> tuple[RankedFit, ...]:
     """
     if not fits:
         return ()
-    first = fits[0]
-    for fit in fits[1:]:
-        differences = first.context.differences(fit.context)
-        if differences:
-            raise ContextMismatch(
-                f"{first.name} and {fit.name} cannot be ranked against each other, because they "
-                f"have {'; '.join(differences)}"
-            )
+    require_one_context(fits)
     for fit in fits:
         reason = unranked_reason(fit)
         if reason is not None:

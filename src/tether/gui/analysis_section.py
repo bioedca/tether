@@ -196,6 +196,8 @@ from tether.services.plots import (
     check_settings,
     compose_plot,
     idealization_models,
+    is_replaced_active_fit,
+    new_active_fit,
     plot_spec,
     population_rows,
     selected_keys,
@@ -2152,13 +2154,12 @@ class AnalysisSection:
         try:
             self._plot_combo.setCurrentIndex(self._plot_combo.findData(spec.id))
             self._sync_plot_controls()
+            # A composition that names no model draws none: never the model left chosen.
+            name = composition.model_name
+            self._pinned_model = (name,) if spec.needs_model else None
             self._reload_models(reset_states=True)
-            self._pinned_model = None
             self._model_change = None  # the file chose the model of this plot
             if spec.needs_model:
-                # A composition that names no model draws none: never the model left chosen.
-                name = composition.model_name
-                self._pinned_model = (name,)
                 index = -1 if name is None else self._model_combo.findText(name)
                 self._model_combo.setCurrentIndex(index)
                 if name is not None and index < 0:
@@ -2736,14 +2737,19 @@ class AnalysisSection:
     def _reload_models(self, *, reset_states: bool) -> None:
         models: list[str] = []
         self._no_model = False
+        pinned = None if self._pinned_model is None else self._pinned_model[0]
         if self._project is not None:
             try:
                 models = idealization_models(self._project)
                 self._no_model = not models
+                missing = pinned if pinned is not None and pinned not in models else None
+                if missing is not None and is_replaced_active_fit(self._project, missing):
+                    models.append(missing)  # an opened composition keeps its own fit (#939)
             except Exception:  # noqa: BLE001 - an unreadable project lists no model
                 models = []
         current = self._model_combo.currentText()
         listed = [self._model_combo.itemText(i) for i in range(self._model_combo.count())]
+        new = new_active_fit(models, listed) if listed else None
         if models != listed:
             blocker = self._model_combo.blockSignals(True)
             try:
@@ -2752,9 +2758,13 @@ class AnalysisSection:
                 if self._pinned_model is not None:
                     # An opened composition's model: chosen when the project has it, and
                     # otherwise no model, even when a model was added since (#1465 review).
-                    (pinned,) = self._pinned_model
                     index = models.index(pinned) if pinned in models else -1
                     self._model_combo.setCurrentIndex(index)
+                elif new is not None:
+                    # The active fit drives the plots, so an open plot follows a selection.
+                    self._model_combo.setCurrentIndex(models.index(new))
+                    if current:
+                        self._model_change = (new, current)
                 elif current in models:
                     self._model_combo.setCurrentIndex(models.index(current))
                 elif listed:

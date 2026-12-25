@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,7 @@ from test_scan import (  # noqa: E402, F401, PLC2701
     sidecar,
 )
 from tether.analysis.capabilities import NO_PARITY_EVIDENCE  # noqa: E402
+from tether.analysis.rate_bounds import model_rate_bounds  # noqa: E402
 from tether.analysis.score_context import (  # noqa: E402
     ContextMismatch,
     ScoreContext,
@@ -109,6 +112,10 @@ def test_the_fits_of_one_context_are_ranked_and_equal_scores_share_a_place() -> 
             "two fitted parts: the whole version and the condition 'WT'",
         ),
         ({"clip": (-1.0, 2.0)}, "two clip ranges: none and -1 to 2"),
+        (
+            {"data": "ab"},
+            "two states of the data: a trace, a window or a factor changed between the fits",
+        ),
     ],
 )
 def test_a_rank_across_two_contexts_is_refused_with_what_differs(change, message) -> None:
@@ -167,6 +174,7 @@ def test_the_candidates_of_a_scan_are_listed_with_their_contexts(scanned) -> Non
             fits[0].candidate.score_type,
             f"{version.set_id}/v1",
             clip=fits[0].context.clip,
+            data=fits[0].context.data,
         )
     }
     assert not any(f.active or f.stale or f.unranked for f in fits)
@@ -285,7 +293,7 @@ def test_a_stale_candidate_cannot_be_the_active_fit(scanned) -> None:
         active.select_active_fit(
             project, "all_vbconhmm_K2", by="person", actor="A", report=path.with_name("r.json")
         )
-    with pytest.raises(RequestRefused, match="does not describe the data as it is now"):
+    with pytest.raises(RequestRefused, match="all_vbconhmm_K2 is stale.*changed since the fit"):
         compare.select(_select(path, "all_vbconhmm_K2"))
     assert _bytes(path) == before
 
@@ -393,6 +401,169 @@ def test_a_selection_needs_the_lock_and_stores_all_or_nothing(scanned, monkeypat
     assert _bytes(path) == before
 
 
+def _scale_traces(path: Path) -> None:
+    """Change the corrected traces, as another bleedthrough factor does."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        for layer in ("donor_corrected", "acceptor_corrected"):
+            f["traces"][layer][...] = f["traces"][layer][()] * 2
+
+
+def test_a_fit_of_changed_traces_has_a_context_of_its_own(scanned) -> None:
+    path, version = scanned
+    _scale_traces(path)
+    assert version.changes() == ()  # an apparent set: its version says nothing of the traces
+    again = service.run(_request(path, nstates=(3,)))
+    (new,) = compare.compare_fits(path, [again.rows[0].scan_id])
+    assert (new.rank, new.delta, new.stale) == (1, 0.0, ())
+    old = next(f for f in compare.compare_fits(path) if f.name == "all_vbconhmm_K3")
+    assert old.rank == 2 and old.stale
+    with pytest.raises(RequestRefused, match="two states of the data"):
+        compare.rank(path, [old.name, new.name])
+
+
+def test_a_condition_is_selected_when_the_data_of_another_one_is_away(
+    tmp_path,
+    sidecar,  # noqa: F811
+) -> None:
+    project, keys = _store(tmp_path / "a", "one")
+    other, theirs = _store(tmp_path / "b", "two")
+    with _locked(project):
+        ref = sets.link_project(project, other.path)
+        _frozen(project, _definition(keys, members={OWNER: tuple(keys), ref: tuple(theirs)}))
+    path = project.path
+    service.run(_request(path, scope="condition", nstates=(2,)))
+    here, away = compare.compare_fits(path)
+    if here.candidate.part.project != OWNER:
+        here, away = away, here
+    other.path.rename(other.path.with_suffix(".away"))
+    stored = compare.select(_select(path, here.name, condition=here.candidate.part.key))
+    assert stored.active.candidate == here.name
+    with pytest.raises(RequestRefused, match="is stale.*not at its stored path"):
+        compare.select(_select(path, away.name, condition=away.candidate.part.key))
+
+
+# --- one project, more than one writer -----------------------------------------------------------
+
+
+def test_a_lock_that_this_process_holds_is_refused_and_stays(scanned) -> None:
+    path, _ = scanned
+    with _locked(Project.open(path)) as project:
+        held = lock.read_lock(path)
+        with pytest.raises(CommandFailed, match="cannot take the lock"):
+            compare.select(_select(path, "all_vbconhmm_K2"))
+        assert lock.read_lock(path) == held
+        # A caller that holds it uses its own handle.
+        assert compare.select_held(_select(path, "all_vbconhmm_K2"), project).selected
+        assert lock.read_lock(path) == held
+
+
+def test_an_approval_that_lands_during_a_selection_is_never_lost(scanned, monkeypatch) -> None:
+    path, version = scanned
+    evidence = path.with_name("other.json")
+    evidence.write_text("{}", encoding="utf-8")
+    append = approvals._append_approval
+    with _locked(Project.open(path)) as project:
+
+        def beside(settings, approval):
+            monkeypatch.setattr(approvals, "_append_approval", append)
+            other = threading.Thread(
+                target=approvals.record_approval,
+                args=(project,),
+                kwargs={
+                    "step": "map.accept",
+                    "subject": "map-1",
+                    "by": "person",
+                    "actor": "B",
+                    "report": evidence,
+                },
+            )
+            other.start()
+            other.join()
+            return append(settings, approval)
+
+        monkeypatch.setattr(approvals, "_append_approval", beside)
+        with pytest.raises(CommandFailed, match="was changed during the selection; try again"):
+            compare.select_held(_select(path, "all_vbconhmm_K2"), project)
+        assert [a.step for a in approvals.read_approvals(path)] == ["map.accept"]
+        assert not path.with_name("fits.json").exists()  # the evidence of nothing
+        compare.select_held(_select(path, "all_vbconhmm_K2"), project)
+    assert [a.step for a in approvals.read_approvals(path)] == ["map.accept", "fit.select"]
+    assert active.current_active_fit(path, version.set_id, 1).name == "all_vbconhmm_K2"
+
+
+def test_a_policy_never_replaces_what_a_person_selects_meanwhile(scanned, monkeypatch) -> None:
+    path, version = scanned
+    choose, person = compare._gate_choice, []
+    with _locked(Project.open(path)) as project:
+
+        def by_policy(*args):
+            chosen = choose(*args)
+            request = _select(path, "all_vbconhmm_K3", report=str(path.with_name("mine.json")))
+            thread = threading.Thread(target=compare.select_held, args=(request, project))
+            person.append(thread)
+            thread.start()
+            thread.join(timeout=0.3)  # it waits for the policy
+            assert thread.is_alive()
+            return chosen
+
+        monkeypatch.setattr(compare, "_gate_choice", by_policy)
+        compare.select_held(_select(path), project, approvals=_gate(path, **_BEST))
+        person[0].join()
+    assert active.current_active_fit(path, version.set_id, 1).name == "all_vbconhmm_K3"
+    assert [a.by for a in approvals.read_approvals(path)] == ["policy", "person"]
+
+
+# --- the evidence --------------------------------------------------------------------------------
+
+
+def _evidence_holds(path: Path) -> list[str]:
+    """Return the report name of each approval, each one with the checksum that is on record."""
+    names = []
+    for approval in approvals.read_approvals(path):
+        ((name, checksum),) = approval.report.items()
+        assert approvals._sha256(path.with_name(name)) == checksum
+        names.append(name)
+    return names
+
+
+def test_a_later_selection_never_replaces_the_evidence_of_an_earlier_one(scanned) -> None:
+    path, _ = scanned
+    for name in ("all_vbconhmm_K2", "all_vbconhmm_K3", "all_vbconhmm_K2"):
+        result = compare.select(_select(path, name))
+        assert list(result.active.approval.report) == [result.report.name]
+    assert _evidence_holds(path) == ["fits.json", "fits-2.json", "fits-3.json"]
+
+
+def test_the_evidence_of_another_project_stays_too(scanned, tmp_path) -> None:
+    path, _ = scanned
+    compare.select(_select(path, "all_vbconhmm_K2"))
+    copy = tmp_path / "copy.tether"
+    copy.write_bytes(path.read_bytes())
+    report = str(path.with_name("fits.json"))
+    other = compare.select(_select(copy, "all_vbconhmm_K3", report=report))
+    assert other.report.name == "fits-2.json"
+    assert _evidence_holds(path) == ["fits.json"]
+
+
+def test_a_report_that_changes_before_the_selection_is_stored_stops_it(
+    scanned, monkeypatch
+) -> None:
+    path, _ = scanned
+    before, append = _bytes(path), approvals._append_approval
+
+    def replaced(settings, approval):
+        path.with_name("fits.json").write_text("{}", encoding="utf-8")
+        return append(settings, approval)
+
+    monkeypatch.setattr(approvals, "_append_approval", replaced)
+    with pytest.raises(CommandFailed, match="fits.json was changed during the selection"):
+        compare.select(_select(path, "all_vbconhmm_K2"))
+    assert _bytes(path) == before
+    assert path.with_name("fits.json").read_text(encoding="utf-8") == "{}"  # not ours to remove
+
+
 # --- a recipe ------------------------------------------------------------------------------------
 
 
@@ -420,8 +591,11 @@ def test_a_recipe_with_no_policy_stops_with_the_comparison(scanned) -> None:
     given = {"step": "fit.select", "subject": stop.value.subject, "report": stop.value.report}
     with _locked(Project.open(path)) as project:
         approvals.record_approval(project, by="person", actor="A", **given)
-    with pytest.raises(recipe.ApprovalStop):
-        compare.select(_select(path), approvals=_gate(path))
+    for _ in range(2):  # the approval keeps its evidence, and the report of a stop does not
+        with pytest.raises(recipe.ApprovalStop) as again:
+            compare.select(_select(path), approvals=_gate(path))
+        assert Path(again.value.report).name == "fits-2.json"
+    assert _evidence_holds(path) == ["fits.json"]
     # The selection of a person lets the run go on, and the policy does not replace it.
     compare.select(_select(path, "all_vbconhmm_K3"))
     after = _bytes(path)
@@ -486,6 +660,22 @@ def test_a_policy_never_ranks_across_two_clip_ranges(scanned) -> None:
         compare.select(_select(path), approvals=_gate(path, **_BEST))
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [_BEST, {"rule": "model", "family": "vbconhmm", "n_states": 2, "otherwise": "fail"}],
+    ids=["best-score", "model"],
+)
+def test_a_second_clip_range_counts_also_when_its_fits_have_no_score(
+    scanned, monkeypatch, rule
+) -> None:
+    path, _ = scanned
+    monkeypatch.setattr(store, "score_of", lambda model: (None, "ELBO"))
+    service.run(_request(path, settings=("clip_max=3",)))
+    assert {f.rank for f in compare.compare_fits(path)[3:]} == {None}
+    with pytest.raises(CommandFailed, match="more than one fit .* two clip ranges"):
+        compare.select(_select(path), approvals=_gate(path, **rule))
+
+
 # --- what reads the active fit -------------------------------------------------------------------
 
 
@@ -503,8 +693,8 @@ def test_a_plot_reads_the_active_fit_of_the_whole_version(scanned) -> None:
     assert drawn.missing is None and [s.stale for s in drawn.staleness] == [0]
     compare.select(_select(path, "all_vbconhmm_K2"))
     assert plots.idealization_models(path) == [store._instance("all_vbconhmm_K2"), MODEL]
-    with pytest.raises(KeyError, match="is not the active fit"):
-        core.read_idealization(path, name)
+    with pytest.raises(KeyError, match="was never the active fit"):
+        core.read_idealization(path, store._instance("all_vbconhmm_K1"))
     assert len(version.molecules) == 4
 
 
@@ -540,6 +730,58 @@ def test_an_active_fit_whose_data_changed_is_last_with_no_new_version(scanned) -
     assert plots.idealization_models(path) == [name, MODEL]
     _edit(path, "molecules", analysis_window=[(0, 6)])
     assert jobs.read_stale_marks(path) == []  # nothing marked it, and it is stale all the same
+    assert plots.idealization_models(path) == [MODEL, name]
+
+
+def test_a_plot_can_read_an_active_fit_that_was_replaced_by_its_name(scanned) -> None:
+    path, _ = scanned
+    compare.select(_select(path, "all_vbconhmm_K3"))
+    compare.select(_select(path, "all_vbconhmm_K2"))
+    old, new = (store._instance(f"all_vbconhmm_{k}") for k in ("K3", "K2"))
+    replaced = [n for n in (old, new, MODEL) if plots.is_replaced_active_fit(path, n)]
+    assert replaced == [old]
+    series = [plots.PlotSeries("all", None)]
+    earlier, now = (
+        plots.compose_plot(path, "population_dwell_times", series, model_name=name)
+        for name in (old, new)
+    )
+    assert earlier.missing is None and now.missing is None
+    assert "is not the active fit" in " ".join(earlier.warnings)
+    assert "is not the active fit" not in " ".join(now.warnings)
+
+
+def test_rates_are_never_those_of_a_stale_active_fit(scanned) -> None:
+    import h5py
+
+    path, _ = scanned
+    compare.select(_select(path, "all_vbconhmm_K2"))
+    name = store._instance("all_vbconhmm_K2")
+    with h5py.File(path, "r+") as f:  # the stand-in sidecar gives no counts
+        f["settings"][name]["tmatrix"][...] = [[90.0, 10.0], [20.0, 80.0]]
+    fresh = model_rate_bounds(path, name, dt=0.1)
+    _edit(path, "molecules", analysis_window=[(0, 6)])
+    with pytest.raises(store.CandidateStale, match="gives no current rates"):
+        model_rate_bounds(path, name, dt=0.1)
+    asked = model_rate_bounds(path, name, dt=0.1, include_stale=True)
+    assert asked.rates.tolist() == fresh.rates.tolist()
+
+
+def test_the_data_of_an_active_fit_is_read_once_until_a_file_changes(scanned, monkeypatch) -> None:
+    path, _ = scanned
+    compare.select(_select(path, "all_vbconhmm_K2"))
+    name = store._instance("all_vbconhmm_K2")
+    reads, read = [], active.stale_reasons
+    monkeypatch.setattr(active, "stale_reasons", lambda p, c: (reads.append(1), read(p, c))[1])
+    # A file of this moment can change again with the same time on it, so nothing is kept.
+    for _ in range(2):
+        assert plots.idealization_models(path) == [name, MODEL]
+    assert len(reads) == 2
+    os.utime(path, ns=(10**18, 10**18))
+    for _ in range(3):
+        assert plots.idealization_models(path) == [name, MODEL]
+        assert core.stale_molecule_keys(path, name) == []
+    assert len(reads) == 3
+    _edit(path, "molecules", analysis_window=[(0, 6)])
     assert plots.idealization_models(path) == [MODEL, name]
 
 

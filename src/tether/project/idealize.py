@@ -1113,8 +1113,8 @@ def list_idealizations(project: Project | str | PathLike[str]) -> list[str]:
 def _model_group(f: Any, model_name: str, path: str | PathLike[str]) -> Any:
     """The open ``/idealization/{model_name}`` group, or ``KeyError`` if it is absent.
 
-    ``scan_candidates/<name>`` is the active fit of a shared model (#939), and a candidate that
-    is not one is absent here.
+    ``scan_candidates/<name>`` is a candidate that is, or was, the active fit of a shared model
+    (#939). One that was never selected is absent here.
     """
     from tether.project.scan_active import active_model_group, is_active_model_name
 
