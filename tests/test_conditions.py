@@ -349,6 +349,57 @@ def test_shell_conditions_menu_opens_the_validation_dialog(qtbot, monkeypatch) -
     shell.close()
 
 
+@pytest.mark.parametrize("level", ["simple", "expert"])
+def test_the_shell_opens_the_dialog_at_its_detail_level_and_the_dialog_follows(
+    qtbot, tmp_path: Path, level: str
+) -> None:
+    """#2039: Conditions… shows the technical terms at Expert, and follows a change while open."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    project, _named, unnamed, _edited = _with_every_status(tmp_path)
+    other = "simple" if level == "expert" else "expert"
+    shell = TetherShell(conditions=project)
+    qtbot.addWidget(shell.window)
+    seen: list[tuple[bool, bool, bool]] = []
+    dialogs = []
+
+    def _state(dialog) -> tuple[bool, bool, bool]:
+        """Whether the terms show, whether they have text, and whether a row shows its id."""
+        row = dialog.row_condition_ids().index(unnamed)
+        return (
+            dialog.details.isVisible(),
+            "dangling" in dialog.details.text(),
+            unnamed in dialog.table.item(row, 0).text(),
+        )
+
+    def _change_then_close() -> None:
+        dialog = shell._active_conditions_dialog
+        dialogs.append(dialog)
+        try:
+            for change in (None, other, level):
+                if change is not None:
+                    shell.set_detail_level(change)
+                seen.append(_state(dialog))
+        finally:
+            dialog.dialog.reject()  # leave the modal loop on every path
+
+    try:
+        shell.set_detail_level(level)
+        QtCore.QTimer.singleShot(0, _change_then_close)
+        actions = {a.text(): a for a in shell.conditions_menu.actions()}
+        actions["&Conditions…"].trigger()  # the real dialog and its modal loop
+        at_open = level == "expert"
+        assert seen == [(at_open,) * 3, (not at_open,) * 3, (at_open,) * 3]
+
+        # A closed dialog no longer follows, so it does not read the project again.
+        shell.set_detail_level(other)
+        assert dialogs[0].expert is at_open
+    finally:
+        shell.close()
+
+
 # --- plain words, units and pick-lists (#1968) ---------------------------------
 
 #: The technical words that no label, button or message shows at the Simple level.

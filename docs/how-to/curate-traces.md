@@ -158,9 +158,11 @@ Press **G** to hide or show the grid of the plots.
 
 The mouse wheel zooms a plot and a drag pans it. To see the whole trace again, click
 **Reset view** above the plots. The Home key and **Curation → Reset trace view** do the same.
-The intensity and FRET plots go back to the whole trace, and the FRET axis to 0 to 1. A new
-molecule also shows its whole trace, unless the **Keep zoom** box is on. While the two time
-plots show different time ranges, the intensity plot shows its own time values too.
+
+The intensity and FRET plots go back to the whole trace, and the FRET axis to 0 to 1. The
+cross-correlation plot and the histograms go back to their full range. A new molecule also
+shows its whole trace, unless the **Keep zoom** box is on. While the two time plots show
+different time ranges, the intensity plot shows its own time values too.
 
 After [Idealize project](idealize.md), the fitted path of the selected molecule is a wide
 stepped line drawn over the FRET trace. The E histogram beside it has a line at each state
@@ -684,7 +686,9 @@ setting for the next start. A script that opens the window can also set it with
 `TetherShell(advance_after_curation=False)`.
 
 When a button has the keyboard focus, **Space** and **Enter** push that button. They do not
-accept the molecule or jump to it. Click the molecule list to curate with the keys again.
+accept the molecule or jump to it. On a check box, such as **File order**, **Space** selects or
+clears the box and does not accept the molecule. Click the molecule list to curate with the
+keys again.
 
 ### Give a reject its reason
 
@@ -897,8 +901,9 @@ Every molecule of the condition takes the new name. If the new details are the d
 another condition, Tether asks first. The two conditions become one only when you click
 **Yes**. The project logs each new name, with your curator name.
 
-The project file and the command line use technical terms for the same things. This list
-gives each word of the window and its technical term:
+The project file and the command line use technical terms for the same things. At the Expert
+detail level, the window shows these terms and the condition ids too. This list gives each word
+of the window and its technical term:
 
 - **named** is `ok`: the condition id of the molecules has its row in the conditions table.
 - **not named yet** is `dangling`: no row of the conditions table has that condition id.
@@ -1100,6 +1105,9 @@ computer that several people share under one login. Decisions you make after tha
 new name. Decisions already recorded keep their name. Leave the field empty to go back to your
 login name. The application keeps the name for your next session on this computer.
 
+If the application refuses a name, for example because it contains a control character, the
+earlier name still applies. The status bar gives the reason until you click **Dismiss**.
+
 From a script, pass the name with
 `labeler=`. For example, this script un-rejects every rejected molecule in the project and
 credits the change to `your-name`. Close the Tether application window first. Then run the
@@ -1154,7 +1162,8 @@ Only one Tether window at a time can write a project. When another curator holds
 project opens read-only and a banner says who holds it. You can still curate. Click
 **Curate into my own copy…** on the banner and choose a file for your copy. The application
 suggests a name beside the project with your curator name in it, for example
-`movie.ana.tether`.
+`movie.ana.tether`. The copy cannot have the file name of the project, also not in another
+folder.
 
 The application copies the traces, the movies and the curation state into that file. Then it
 opens the file, and you can write it. It only reads the locked project. The window title and
@@ -1180,6 +1189,9 @@ curation log. It never changes or removes a row. A molecule that you had not dec
 decision of the copy. A molecule where the two decisions differ keeps your decision.
 
 If a copy changed after the preview, the merge writes nothing. Then choose the copies again.
+
+If the merge of a later copy fails, the copies before it stay merged. The status bar names them
+and each condition whose ranker model needs a retrain.
 
 Choose the filter **Curators disagree** in the molecule list to see these molecules, and
 accept or reject each one. A file that is not a copy of this project is refused, and nothing
@@ -1207,7 +1219,7 @@ takes effect at once. The menu items of each setting still work, for example **V
 They show the same value as the window.
 
 **Theme** offers eight themes for the window, four light and four dark, and **System**. The
-picture under it shows a theme when you point at its name in the list. The window changes when you
+picture beside it shows a theme when you point at its name in the list. The window changes when you
 select the name. The plots and the movie viewer change with it.
 
 **Default work folder** is where a save dialog starts when no project is open. **Extract…**
@@ -1219,8 +1231,8 @@ folder, the default. It does not clear the folders you chose for each kind of fi
 project open, a save dialog starts in the folder of the project.
 
 **Detail level** is **Simple** or **Expert**, and Simple is the default. Expert is for more
-options and the full identifiers. In this version the application keeps the setting, but no
-page changes with it yet.
+options and the full identifiers. The pages and windows that follow the setting change at once,
+with no restart.
 
 When you start the application without a project, it opens the top project of
 **File → Open recent** again. Then it shows the section of the next step that `tether status`

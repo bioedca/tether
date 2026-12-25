@@ -1103,9 +1103,17 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
 
         list_closed = QtCore.Signal()
 
-        def hidePopup(self) -> None:  # noqa: N802 - Qt override
-            super().hidePopup()
-            self.list_closed.emit()
+        def showPopup(self) -> None:  # noqa: N802 - Qt override
+            # Esc hides the list without a call to hidePopup, so watch the list itself (#2146).
+            self.view().window().installEventFilter(self)
+            # After Esc, Qt opens the list again at the entry it pointed at last.
+            self.view().setCurrentIndex(self.model().index(self.currentIndex(), self.modelColumn()))
+            super().showPopup()
+
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+            if event.type() == QtCore.QEvent.Type.Hide and watched is self.view().window():
+                self.list_closed.emit()
+            return super().eventFilter(watched, event)
 
     def combo(name: str, items: tuple[tuple[str, str], ...], box: Any | None = None) -> Any:
         box = QtWidgets.QComboBox() if box is None else box
@@ -1176,6 +1184,11 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             )
             self.theme.highlighted.connect(self._show_theme_preview)
             self.theme.list_closed.connect(self._show_theme_preview)
+            # The open list covers the space above and below its box, as wide as the box, so
+            # the picture stands beside the box (#2146).
+            theme_row = QtWidgets.QHBoxLayout()
+            theme_row.addWidget(self.theme, 1, QtCore.Qt.AlignmentFlag.AlignTop)
+            theme_row.addWidget(self.theme_preview)
 
             self.trace_colors = combo("preferences-trace-colors", _TRACE_LABELS)
             self.trace_colors.setAccessibleName("Trace colors")
@@ -1252,11 +1265,9 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             ):
                 label = QtWidgets.QLabel(text)
                 label.setBuddy(field)
-                form.addRow(label, field)
+                form.addRow(label, theme_row if field is self.theme else field)
                 if field is self.curator:
                     form.addRow("", self.curator_error)
-                elif field is self.theme:
-                    form.addRow("", self.theme_preview)
                 elif field is self.detail:
                     form.addRow("", detail_help)
             work_label = QtWidgets.QLabel("Default &work folder:")
@@ -1344,8 +1355,12 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
 
         def done(self, result: int) -> None:  # noqa: D102 - Qt override
             # Escape closes without a focus change, so commit a name typed but not left yet.
-            self._commit_curator()
+            stored = self._commit_curator()
             super().done(result)
+            if not stored:
+                # The reason under the field closes with the window. The shell refuses the name
+                # for the same reason and holds it in the status bar until Dismiss (#2090).
+                self._shell.set_curator_name(self.curator.text())
 
         def _update_action(self) -> Any | None:
             return self._shell.window.findChild(QtGui.QAction, _UPDATE_ACTION_NAME)
@@ -1396,19 +1411,21 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
                 action.setChecked(on)
             check(self.update_check, action is not None and action.isChecked())
 
-        def _commit_curator(self) -> None:
+        def _commit_curator(self) -> bool:
+            """Store a changed name; ``False`` when it is refused, with the reason shown."""
             text = self.curator.text().strip()
             if text == self._curator_shown.strip():
-                return
+                return True
             try:
                 validate_curator_name(text) if text else None
             except ValueError as exc:
                 self.curator_error.setText(f"Curator name not changed: {exc}")
                 self.curator_error.show()
-                return
+                return False
             self.curator_error.hide()
             if self._shell.set_curator_name(text or None):
                 self._curator_shown = text
+            return True
 
     return _PreferencesDialog
 
@@ -1424,7 +1441,9 @@ def PreferencesDialog(shell: Any, parent: Any | None = None) -> Any:  # noqa: N8
     the window, so the current section's hint shows; it is disabled when the shell shows no
     hints. Each change takes effect at once and is
     stored through the shell's own setter, so it is stored where its menu entry stores it and
-    the menu shows the same value. The update check is changed through **Help → Check for new
+    the menu shows the same value. A curator name that is refused changes nothing; the reason
+    shows under the field and, when the window closes, in the status bar (#2090). The update
+    check is changed through **Help → Check for new
     releases at startup**, the update notice's own action; a copy without that action shows
     the box disabled.
     """

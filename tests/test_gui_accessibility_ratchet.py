@@ -621,6 +621,18 @@ def _over_gate_dialog(parent: Any) -> Any:
     return OverGateDialog(refused, "m1.tif", on_choice=lambda *_: None, parent=parent)
 
 
+def _mapping_page(parent: Any) -> Any:
+    from tether.gui.mapping_page import MappingPage
+
+    return MappingPage(
+        fit=lambda _request: False,
+        choose_output=lambda _source: None,
+        status=lambda _message: None,
+        window=parent,
+        use_map=lambda _source, _path: None,
+    )
+
+
 #: How the walk builds each dialog, by the class that makes it (and a variant after a space).
 #: The first group is built on the window alone, the second by the shell.
 _ON_WINDOW = {
@@ -634,6 +646,7 @@ _ON_WINDOW = {
     "GenerationReconcilePage": _generation_page,
     "IdealizeProjectDialog": _idealize_dialog,
     "ManualFactorDialog": _manual_factor_dialog,
+    "MappingPage": _mapping_page,
     "MergePreviewDialog": _merge_dialog,
     "OverGateDialog": _over_gate_dialog,
     "OverflowCategoryPicker": _picker,
