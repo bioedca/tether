@@ -9894,17 +9894,20 @@ class TetherShell:
 
         That is the held reads, the readiness with the guided next step, the row states that
         are due, and the curation that an idle "Idealize project…" dialog shows, as a label
-        edit can end a finish in force.
+        edit can end a finish in force. One that fails is a message, and the others still run.
         """
+        from tether.gui.messages import Level
+
         if self._project_in_use():
             self._readiness_refresh_timer.start()
             return
         held, self._held_reads = self._held_reads, []
+        held += [self.refresh_readiness, self._refresh_states_if_due, self._refresh_idealize_rule]
         for read in held:
-            read()
-        self.refresh_readiness()
-        self._refresh_states_if_due()
-        self._refresh_idealize_rule()
+            try:
+                read()
+            except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
+                self._status(f"The window could not follow the last change: {exc}", Level.ERROR)
 
     def _run_queued_analysis_refresh(self) -> None:
         """Apply one coalesced refresh of the Analyze plot; a failure shows in its preview.

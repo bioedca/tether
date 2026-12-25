@@ -1144,3 +1144,25 @@ def test_a_read_that_waits_is_dropped_with_its_project(
     assert shell._held_reads == []
     shell._run_queued_readiness_refresh()
     assert not any("movie(s) found" in m.text for m in shell.messages.history)
+
+
+def test_a_read_that_fails_after_the_task_does_not_stop_the_others(
+    quick_timers, qtbot, tmp_path, running_task, monkeypatch
+) -> None:
+    """#2340: the reads that waited run one after another, then the readiness and the states."""
+    shell = quick_timers
+    _open(shell, _gamma_project(tmp_path, [A] * 12))
+    done: list[str] = []
+
+    def fail():
+        raise RuntimeError("the panel cannot be built")
+
+    monkeypatch.setattr(shell, "refresh_readiness", lambda: done.append("readiness"))
+    with running_task():
+        shell._queue_states_refresh()
+        assert not shell._read_when_free(fail)
+        assert not shell._read_when_free(lambda: done.append("the next one"))
+    qtbot.waitUntil(lambda: not shell._states_refresh_due, timeout=5_000)
+    assert done == ["the next one", "readiness"]
+    text = "The window could not follow the last change: the panel cannot be built"
+    assert text in [m.text for m in shell.messages.history]
