@@ -2030,8 +2030,8 @@ def extract_movie(
         unreadable/compressed movie, a missing or undecodable ``.tmap``, map file or
         ``.tdat`` (or a ``.tdat`` with an unsupported detection mode), both a
         ``.tmap`` and a map file, a
-        pre-existing output without ``overwrite`` or without a ``publish_guard``
-        (unless it is the empty file that a killed publish left, #1874),
+        pre-existing output without ``overwrite`` (unless it is the empty file that a
+        killed publish left, #1874), or with it but without a ``publish_guard``,
         an un-splittable frame (a channel layout whose rectangles are outside the
         frame, or a frame too small to cut in two), a channel layout given together
         with a ``.tmap``, too few
