@@ -370,6 +370,74 @@ def test_a_change_of_a_frozen_factor_is_off_and_writes_no_report(shell, qtbot, t
     assert sorted((tmp_path / "g-reports").iterdir()) == reports
 
 
+@pytest.fixture
+def no_space(monkeypatch):
+    """Return a context in which each event of the correction states fails: the disk is full."""
+    from contextlib import contextmanager
+
+    from tether.project import correction_states as cs
+
+    def fail(*_args, **_kwargs):
+        raise OSError("no space left on device")
+
+    @contextmanager
+    def failing():
+        with monkeypatch.context() as patch:
+            patch.setattr(cs, "send_event", fail)
+            yield
+
+    return failing
+
+
+def test_a_confirmation_that_stores_nothing_writes_no_report_and_says_so(shell, tmp_path) -> None:
+    """#2187: the values that are confirmed already write no file, as in ``tether correct``."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    review._bt_table.selectRow(0)  # the confirmed factor fills the form
+    stored = path.read_bytes()
+    for _ in range(2):
+        assert review.confirm_factor(), shell.messages.latest.text
+        text = shell.messages.latest.text
+        assert text.startswith("Nothing stored: the bleedthrough factor of cond-a"), text
+        assert "version 1" in text and "GAMMA_REVIEW" in text and "event" not in text
+    assert not (tmp_path / "g-reports").exists()
+    assert path.read_bytes() == stored
+
+    review._bt_alpha.setText("0.12")  # a change is stored, with its report
+    assert review.confirm_factor(), shell.messages.latest.text
+    assert shell.messages.latest.text.startswith("Confirmed the bleedthrough factor of cond-a")
+    assert len(list((tmp_path / "g-reports").iterdir())) == 2
+
+
+def test_a_repeated_confirmation_sends_the_event_that_failed(shell, tmp_path, no_space) -> None:
+    """#2187: with nothing to store and no new report, the pending event is still sent."""
+    from test_leakage_factors import _store
+    from tether.project import correction_states as cs
+    from tether.project.leakage_factors import SOURCE_LITERATURE, current_leakage_factors
+
+    path = tmp_path / "b.tether"
+    _store(path, [A, A])
+    _locked(
+        path,
+        lambda p: cs.send_event(p, cs.CorrectionEvent.FINISH_INITIAL_CURATION, cs.Actor.person()),
+    )
+    review = _open(shell, path)
+    review._bt_alpha.setText("0.08")
+    review._bt_source.setCurrentText(SOURCE_LITERATURE)
+    review._bt_reference.setText("Lee 2005")
+    with no_space():
+        assert not review.confirm_factor()
+    assert current_leakage_factors(path)[A].confirmed
+    assert _state(path) == "BLEEDTHROUGH_REQUIRED"
+    kept = sorted((tmp_path / "b-reports").iterdir())
+
+    assert review.confirm_factor(), shell.messages.latest.text
+    assert _state(path) == "GAMMA_REVIEW"
+    text = shell.messages.latest.text
+    assert text.startswith("Nothing stored") and "pending event is sent now" in text, text
+    assert sorted((tmp_path / "b-reports").iterdir()) == kept
+
+
 # --- the gamma page ----------------------------------------------------------------------------
 
 
@@ -512,6 +580,57 @@ def test_too_many_exclusions_block_the_project_and_the_view_gives_the_ways_out(
     assert review.set_contributor(include=True), shell.messages.latest.text
     _wait(shell, qtbot)
     assert _state(path) == "GAMMA_REVIEW"
+
+
+def test_include_sends_the_pending_event_of_a_stored_inclusion(
+    shell, qtbot, tmp_path, no_space
+) -> None:
+    """#2187: Include is on for an included contributor only while its event is pending."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    for row in range(3):  # twelve contributors and a minimum of ten: the third blocks
+        review._gm_table.selectRow(row)
+        review._gm_reason.setText("noisy step")
+        assert review.set_contributor(include=False), shell.messages.latest.text
+        _wait(shell, qtbot)
+    review._gm_table.selectRow(0)
+    with no_space():
+        assert review.set_contributor(include=True), shell.messages.latest.text
+        _wait(shell, qtbot)
+    assert _state(path) == "CALIBRATION_BLOCKED"
+    assert review._gm_table.item(0, 7).text() == "yes"  # the inclusion is stored
+
+    review._gm_table.selectRow(5)  # included from the start: no event waits for it
+    assert not review._gm_include.isEnabled()
+    assert "the contributor is included" in review._gm_include.toolTip()
+    assert "an exclusion needs a reason" in review._gm_decide_hint.text()
+    review._gm_table.selectRow(0)
+    assert review._gm_include.isEnabled()
+    assert "Include sends" in review._gm_decide_hint.text()
+
+    assert review.set_contributor(include=True), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert _state(path) == "GAMMA_REVIEW"
+    assert "pending event is sent now" in shell.messages.latest.text
+    assert not review._gm_include.isEnabled()  # nothing waits any more
+    assert "the contributor is included" in review._gm_include.toolTip()
+    assert not review.set_contributor(include=True)
+
+
+def test_include_is_off_with_the_reason_when_the_project_cannot_be_read(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from tether.services import correction_evidence as ce
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+
+    def fail(*_args):
+        raise OSError("the file is open for writing")
+
+    monkeypatch.setattr(ce, "pending_inclusion", fail)
+    review._gm_table.selectRow(0)
+    assert not review._gm_include.isEnabled()
+    assert "the file is open for writing" in review._gm_include.toolTip()
 
 
 def test_a_total_failure_offers_the_override_with_a_value_and_a_source(shell, qtbot, tmp_path):
