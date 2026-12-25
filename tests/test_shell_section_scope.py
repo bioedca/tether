@@ -321,6 +321,32 @@ def test_the_category_entries_name_the_categories_of_the_selected_molecule(
         ]
 
 
+def test_with_no_project_the_category_and_movie_entries_are_off_and_say_why(
+    shell, tmp_path
+) -> None:
+    from _gui_harness import build_project
+    from tether.gui.requirements import NO_PROJECT_TEXT
+
+    names = ("assign-category", "locate-movie", "locate-movie-folder", "download-movie")
+    (menu, _process) = shell.section_menus("curate")
+    entries = [a for a in menu.actions() if a.objectName() in names]
+    assert len(entries) == len(names)
+    assert menu.toolTipsVisible()
+
+    def off_with_no_project() -> None:
+        for entry in entries:
+            assert not entry.isEnabled(), entry.text()
+            assert entry.toolTip() == entry.statusTip() == NO_PROJECT_TEXT
+
+    off_with_no_project()
+    assert shell.load_project(build_project(tmp_path).path) is not None
+    for entry in entries:
+        assert entry.isEnabled(), entry.text()
+        assert "Not available" not in entry.toolTip() + entry.statusTip()
+    assert shell.close_project()
+    off_with_no_project()
+
+
 # --- the curation keymap is scoped to Curate and correct -------------------
 
 
