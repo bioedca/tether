@@ -8283,7 +8283,7 @@ class TetherShell:
             return
         title = self._sections.get(section_id).title
         self._hint_card = help_links.hint_card(
-            self._window, title, hint, lambda: self._status(f"The {title} hint is hidden")
+            self._section_stack, title, hint, lambda: self._status(f"The {title} hint is hidden")
         )
         self._place_hint()
         self._hint_card.show()
@@ -8292,7 +8292,7 @@ class TetherShell:
         if self._hint_card is not None:
             from tether.gui.help_links import place_hint_card
 
-            place_hint_card(self._hint_card, self._window, self._section_stack)
+            place_hint_card(self._hint_card, self._section_stack)
 
     @property
     def first_use_hints(self) -> bool:
