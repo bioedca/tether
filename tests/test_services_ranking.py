@@ -202,6 +202,16 @@ def test_the_feature_values_are_those_compute_features_returned(tmp_path) -> Non
     assert format_value(24.0, "frames") == "24"
 
 
+@pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan], ids=["inf", "-inf", "nan"])
+def test_a_non_finite_value_has_a_text_in_every_unit(value) -> None:
+    """#1885: a frame count of infinity raised ``OverflowError``."""
+    from tether.services.ranking import FEATURE_DISPLAY, format_value
+
+    units = {unit for _label, unit in FEATURE_DISPLAY.values()} | {""}
+    assert "frames" in units and "flag" in units
+    assert {unit: format_value(value, unit) for unit in units} == dict.fromkeys(units, "undefined")
+
+
 def test_a_partial_cache_keeps_the_feature_values_but_fits_no_model(tmp_path) -> None:
     from tether.project.features import compute_features
     from tether.services.ranking import fit_presort, read_presort

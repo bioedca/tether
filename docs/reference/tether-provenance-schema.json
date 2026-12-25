@@ -76,6 +76,10 @@
               "n_molecules": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "spreadsheet_safe": {
+                "type": "boolean",
+                "description": "Whether a text cell that starts with =, +, - or @ (also after white space), a tab, a carriage return or ' has one ' written before it. A file written before Tether recorded it has no such key; its text cells are written as stored."
               }
             }
           }

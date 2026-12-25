@@ -96,6 +96,14 @@ def add_export_parser(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help="leave rejected molecules out of the table (include_rejected=False)",
     )
+    table.add_argument(
+        "--spreadsheet-safe",
+        action="store_true",
+        help=(
+            "write a ' before each text cell that a spreadsheet can read as a formula "
+            "(spreadsheet_safe=True; default: text is written as stored)"
+        ),
+    )
 
     traces = forms.add_parser(
         "traces",
@@ -323,6 +331,7 @@ def _export_one(form: str, source: Path, out: Path, args: argparse.Namespace):
             out,
             intensity_quantity=args.intensity_quantity,
             include_rejected=not args.exclude_rejected,
+            spreadsheet_safe=args.spreadsheet_safe,
         )
     if form == "traces":
         return export_deeplasi_txt(

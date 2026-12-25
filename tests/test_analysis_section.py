@@ -33,15 +33,17 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 * the plot list has three groups, no PRD code in an entry, a line on what each plot shows and
   the reason an entry's needs are not met; the code is in the Expert tooltip only (#1974).
 * a plot whose molecules lack a fit says so and offers **Idealize now…**, which opens the
-  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978).
+  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978);
 * a change of the bins moves no other setting, a layer's swatch keeps its color in a selected
   row, a heatmap with nothing to count says "No data" and draws no color field, and the note of
-  the alpha shape and the stamp of an export lie on no other text or line (#2150).
+  the alpha shape and the stamp of an export lie on no other text or line (#2150);
+* a project selects the same model when it opens, whatever project was open before (#2209).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import threading
 from dataclasses import replace
 
@@ -49,7 +51,7 @@ import numpy as np
 import pytest
 
 import test_shell_idealize_project as fits
-from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotSeries
+from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotOutcome, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 pytestmark = [
@@ -416,6 +418,64 @@ def test_a_new_project_empties_the_layer_list(section, modelled, tmp_path) -> No
     section.set_project(None)
     assert section.series == () and section.layers.count() == 0
     assert section.empty_text == "Open a project to draw a plot."
+
+
+@pytest.mark.parametrize(
+    ("before", "models"),
+    [
+        (["vbgmm"], [MODEL]),
+        (["vbgmm"], ["ebhmm", "vbgmm"]),
+        (["ebhmm", "vbgmm"], ["ebhmm", "vbgmm"]),
+    ],
+    ids=["one-model", "another-list", "the-same-list"],
+)
+def test_a_project_selects_the_same_model_whatever_was_open_before(
+    section, modelled, tmp_path, monkeypatch, before, models
+) -> None:
+    from tether.gui import analysis_section
+
+    path, _keys = modelled
+    other = tmp_path / "other.tether"
+    shutil.copy(path, other)
+    lists = {path: models, other: before}
+    monkeypatch.setattr(analysis_section, "idealization_models", lambda project: lists[project])
+    section.set_project(path)  # the first project of this page
+    first = section.model_name
+    assert first == models[0]
+
+    section.set_project(other)
+    section.set_model(before[-1])
+    section.set_project(path)
+    assert section.model_name == first
+
+    # The open project opened again: the same rule. A new draw or a new fit keeps the choice.
+    section.set_model(models[-1])
+    section.refresh()
+    assert section.model_name == models[-1]
+    lists[path] = ["added", *models]
+    section.refresh()
+    assert section.model_combo.count() == len(models) + 1
+    assert section.model_name == models[-1]
+    section.set_project(path)
+    assert section.model_name == "added"
+
+
+def test_a_project_opened_after_another_draws_a_plot_that_reads_its_model(
+    section, modelled, tmp_path
+) -> None:
+    from _analysis_store import build_store_with_model
+
+    states = np.array([[0, 0, 1, 1, 0, 0, 1, 1, 0, 0]] * 2)
+    other, _keys = build_store_with_model(
+        tmp_path, states, np.array([0.25, 0.75]), model_name="vbgmm", name="other.tether"
+    )
+    path, _keys = modelled
+    section.set_project(other.path)
+    assert section.model_name == "vbgmm"
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    assert section.model_name == MODEL
+    assert section.outcome.drawn and section.empty_text is None
 
 
 def test_an_unexpected_failure_is_shown_not_raised(section, modelled, monkeypatch) -> None:
@@ -1086,6 +1146,42 @@ def test_a_project_with_molecules_opens_with_its_plot_drawn(section, modelled) -
     section.add_series(_saved(section.project, "early", keys[:2]))
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     assert section.series_labels == [ALL_MOLECULES, "early", "All molecules (2)"]
+
+
+def test_a_plot_that_cannot_be_drawn_writes_its_own_status_line(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_channels
+
+    channels = np.random.default_rng(1).uniform(1, 2, (2, 4, 20))
+    path = build_store_with_channels(tmp_path, *channels)[0].path  # no fit
+    messages: list[str] = []
+    section._status = messages.append
+    section.set_plot("population_dwell_times")
+    assert not section.outcome.drawn and messages == []  # no project is open
+    section.set_plot("population_apparent_e_histogram")
+    section.set_project(path)
+    assert section.outcome.drawn and messages == []  # opening keeps the project's message
+    section.refresh()
+    assert messages == ["FRET-efficiency histogram (A1) — All molecules: 4 molecule(s)"]
+    # One line: it names the plot and points to the page, and leaves the reason there (#2210).
+    section.set_plot("population_dwell_times")
+    line = "Dwell-time survival (B2) — not drawn, and the page says why"
+    assert not section.outcome.drawn and messages[1:] == [line]
+    assert "needs an idealization model" in section.empty_text
+    # A silent draw stays silent.
+    section.refresh(announce=False)
+    section.set_project(path)
+    assert not section.outcome.drawn and messages[1:] == [line]
+
+
+@pytest.mark.parametrize("spec", PLOTS, ids=lambda spec: spec.id)
+def test_the_line_of_a_plot_that_is_not_drawn_is_information(spec) -> None:
+    from tether.gui.analysis_section import _not_drawn_message
+    from tether.gui.messages import Level, classify
+
+    # The status bar holds a warning until it is dismissed, so no plot's line may be one.
+    line = _not_drawn_message(PlotOutcome(spec.id, missing="refused"))
+    assert line == f"{spec.title} — not drawn, and the page says why"
+    assert classify(line) is Level.INFO
 
 
 def test_a_project_with_no_molecules_opens_with_no_layer(section, tmp_path) -> None:

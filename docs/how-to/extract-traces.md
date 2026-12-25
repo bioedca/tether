@@ -482,12 +482,15 @@ comes from. Check them before you use the map.
 - **A ring round a dot** marks a spot of a pair.
 - **A yellow line** is the residual of a pair, drawn 20 times as long. It goes from the place
   that the map gives to the acceptor spot.
-- **A red cross** marks a pair that you removed.
+- **A pink cross** marks a pair that you removed.
 - **RMS residual** is the typical length of the residuals, in pixels. Over the gate of 0.5 px,
   the map has low confidence.
 - **Pairs used** and **Pairs removed** count the pairs of the fit and the pairs left out.
 - **Field inside the pairs** is the part of the image that the pairs cover. The map is less
   sure outside them.
+
+Turn the mouse wheel over the image to zoom, and drag to move it. **Show whole image** shows all
+of it again.
 
 Few pairs for many spots can mean a wrong layout. Check **Channels** first. Where all the
 yellow lines near each other point the same way, the map does not fit well.
@@ -526,7 +529,8 @@ again to give the new map.
 
 Each fit writes a report beside the map file: `beads.json` and `beads.png` for `beads.npz`.
 [`tether map create`](../cli.md#tether-map-create) writes the same report for the same bead
-file and settings. It has no option for the detection method, the threshold or a removed pair.
+file and settings. Its options set the channels, the detection method, the threshold and each
+removed pair.
 
 ### Check the apertures before the run
 

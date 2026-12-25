@@ -82,14 +82,16 @@ class _Client:
         if self.how.get("metadata_fails"):
             raise DepositError("Zenodo refused PUT: 400")
 
-    def read_deposit(self, deposit_id: int) -> RemoteDeposit:
+    def read_deposit(self, deposit_id: int, *, partial: bool = False) -> RemoteDeposit:
         self.calls.append(f"read_deposit {deposit_id}")
         if self.how.get("read_fails"):
             raise DepositError("Zenodo refused GET: 404")
         access = self.how.get("access", "open")
         published = self.how.get("published", False)
         state = "done" if published else "inprogress"
-        return RemoteDeposit(self.site, deposit_id, state, published, {"access_right": access}, ())
+        shown = {"access_right": access}
+        error = self.how.get("files_error", "") if partial else ""
+        return RemoteDeposit(self.site, deposit_id, state, published, shown, (), "", error)
 
     def _state(self, deposit_id: int) -> Reconciliation:
         missing = ("a.tif",) if self.how.get("not_whole") else ()
@@ -211,6 +213,40 @@ def test_draft_records_the_draft_under_the_lock_before_its_metadata(setup, tmp_p
     assert len(read_deposits(project)) == 1
 
 
+def test_a_draft_command_continues_the_draft_that_another_made_before_its_lock(
+    setup, tmp_path, monkeypatch
+) -> None:
+    """#2006: the choice of the draft is made under the lock, so one package gets one draft."""
+    project, package, clients, how = setup
+    request = service.DepositDraftRequest(
+        project=str(project), package=str(package), metadata=_metadata(tmp_path), sandbox=True
+    )
+    real, others = lock.acquire, []
+
+    def acquire(*args: Any, **kwargs: Any) -> Any:
+        if not others:  # the other command runs whole just before this one takes the lock
+            others.append(None)
+            others.append(service.run_draft(request))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(lock, "acquire", acquire)
+    result = service.run_draft(request)
+    assert others[1].made and not result.made
+    calls = [call for client in clients for call in client.calls]
+    assert calls.count("create locked=True") == 1 and len(read_deposits(project)) == 1
+    assert lock.read_lock(project) is None
+
+
+def test_a_published_draft_is_refused_unsent(setup, tmp_path) -> None:
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    service.publish(str(project), str(package), _ID, sandbox=True)
+    given = {"project": str(project), "package": str(package), "metadata": _metadata(tmp_path)}
+    with pytest.raises(RequestRefused, match="is published"):
+        service.run_draft(service.DepositDraftRequest(**given, deposit_id=_ID, sandbox=True))
+    assert clients[1].calls == [] and lock.read_lock(project) is None
+
+
 def test_a_refused_metadata_leaves_the_draft_recorded(setup, tmp_path) -> None:
     project, package, clients, how = setup
     how["metadata_fails"] = True
@@ -304,8 +340,7 @@ def test_a_publication_that_is_not_confirmed_is_never_sent_again(setup) -> None:
     with pytest.raises(CommandFailed) as caught:
         service.publish(str(project), str(package), _ID, sandbox=True)
     text = str(caught.value)
-    later = f"tether deposit status {project} --package {package} --deposit-id {_ID} --sandbox"
-    assert f"{later} later" in text
+    assert text.splitlines()[-1].startswith("  tether deposit status ")
     assert "Do not publish it again before that" in text
     assert read_deposits(project)[0].is_draft
     how["publish_error"] = DepositError("Deposit 77 is not published: it is not complete.")
@@ -346,6 +381,39 @@ def test_status_names_a_deposit_it_cannot_read_and_reads_the_others(setup) -> No
     assert result.problem() == "2 deposit(s) could not be read or stored"
     empty = service.run_status(service.DepositStatusRequest(project=str(project)))
     assert empty.deposits == () and not empty.problem() and len(clients) == 1
+
+
+def test_status_names_the_file_list_that_it_cannot_read(setup) -> None:
+    """#2006: a draft and a published record keep what the deposit read gave."""
+    project, package, clients, how = setup
+    _with_draft(project, package)
+    how["files_error"] = "HTTP 503"
+    request = service.DepositStatusRequest(project=str(project), package=str(package), sandbox=True)
+    (state,) = service.run_status(request).deposits
+    assert state.error == "the list of its files could not be read: HTTP 503"
+    assert state.remote is not None and state.remote.state == "inprogress"
+    how["published"] = True
+    (state,) = service.run_status(request).deposits
+    assert state.error == (
+        "Zenodo shows the deposit as published, but it was not stored: "
+        "the list of its files could not be read: HTTP 503"
+    )
+    assert clients[-1].calls == [f"read_deposit {_ID}"]  # no compare and no store
+    assert read_deposits(project)[0].is_draft
+
+
+@pytest.mark.parametrize(
+    ("project", "package", "line"),
+    [
+        ("p.tether", "pkg", "p.tether --package pkg --sandbox"),
+        ("-p.tether", "-pkg", "--package=-pkg --sandbox -- -p.tether"),
+    ],
+)
+def test_a_printed_command_takes_a_path_that_starts_with_a_hyphen(project, package, line) -> None:
+    """argparse reads such a path as an option, whatever the quotes (as #1882)."""
+    options = {"--package": package}
+    command = service.command_line("status", project, options=options, sandbox=True)
+    assert command == f"tether deposit status {line}"
 
 
 def test_each_result_has_a_report_form(setup, tmp_path) -> None:

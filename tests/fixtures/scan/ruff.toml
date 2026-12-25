@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The script is stored as its author wrote it (README.md), so no tool changes or checks it.
+extend = "../../../pyproject.toml"
+extend-exclude = ["tmaven_state_scan.py"]
