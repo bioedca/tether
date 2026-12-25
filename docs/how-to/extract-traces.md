@@ -526,7 +526,8 @@ again to give the new map.
 
 Each fit writes a report beside the map file: `beads.json` and `beads.png` for `beads.npz`.
 [`tether map create`](../cli.md#tether-map-create) writes the same report for the same bead
-file and settings. It has no option for the detection method, the threshold or a removed pair.
+file and settings. Its options set the channels, the detection method, the threshold and each
+removed pair.
 
 ### Check the apertures before the run
 
