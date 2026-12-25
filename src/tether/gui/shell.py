@@ -3939,9 +3939,12 @@ class TetherShell:
             return  # a fit for a list that is gone
         if outcome.state is not TaskState.DONE:
             self._apply_presort(None, f"the fit failed: {outcome.error}", Level.WARNING)
-            return
-        fit = outcome.value
-        self._apply_presort(fit if fit.reason is None else None, fit.reason)
+        else:
+            fit = outcome.value
+            self._apply_presort(fit if fit.reason is None else None, fit.reason)
+        if self._retrain_movie is not None:
+            # The offer made during the fit says "busy", and can name an old condition (#1892).
+            self._offer_retrain(self._retrain_movie)
 
     def _apply_presort(self, fit: Any, reason: str | None, level: Any = None) -> None:
         """Sort the list once by the project's fit and by each condition's loaded model.

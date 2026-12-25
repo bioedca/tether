@@ -10,6 +10,7 @@ Conditions…** can give molecules another ``condition_id``. The rules under tes
 2. After a merge, the model of the destination sorts the movies that came to it, and the open
    movie keeps its order and its scores.
 3. A retrain that ends after its condition was corrected is not saved, and the dock says so.
+   An offer to retrain that was made while the list was ranked is renewed when that ends.
 4. With no change of a condition, every session stays as it is.
 
 All tests run headless over real ``.tether`` stores and the real Conditions window.
@@ -243,6 +244,39 @@ def test_a_retrain_of_a_corrected_condition_is_not_saved(
     assert "was not saved: the project has no molecule" in shell.ranker_panel.offer_text
     assert not Path(path).exists()
     assert set(shell.model_sessions) == {_NEW}
+    _retrain(qtbot, shell)
+
+
+def test_a_correction_during_the_first_sort_renews_the_offer(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.services import ranking
+
+    project, _ = ranked_store(tmp_path)
+    (old,) = set(_column(project.path, "condition_id"))
+    movies = _column(project.path, "movie_id")
+    release = threading.Event()
+    real = ranking.fit_presort
+
+    def held(read):
+        release.wait(20)
+        return real(read)
+
+    monkeypatch.setattr(ranking, "fit_presort", held)
+    try:
+        assert shell.load_project(project.path) is not None
+        _select(shell, 0)
+        _select(shell, movies.index(movies[-1]))  # the next movie, while the list is ranked
+        assert "the ranker is busy" in shell.ranker_panel.offer_text
+        _correct(shell, old)
+    finally:
+        release.set()
+    _idle(qtbot, shell)
+
+    offer = shell.ranker_panel.offer_text
+    assert f"Retrain the model of condition {_NEW}" in offer and "busy" not in offer
+    assert shell.ranker_panel.button("retrain").isEnabled()
+    assert all(score is not None for score in shell.molecule_view.scores)
     _retrain(qtbot, shell)
 
 
