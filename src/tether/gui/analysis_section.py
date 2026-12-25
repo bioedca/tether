@@ -2286,9 +2286,9 @@ class AnalysisSection:
         self._dwell_counts.setText(counts or "")
         self._dwell_counts.setVisible(counts is not None)
         self._sync_state_choice()
+        self._drill.sync()
         self._sync_layer_texts()
         self._sync_buttons()
-        self._drill.sync()
         if announce and self._status is not None and outcome.drawn:
             self._status(_drawn_message(outcome))
 
