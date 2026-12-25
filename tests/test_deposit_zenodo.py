@@ -34,6 +34,8 @@ from tether.deposit.zenodo import (
     TokenMissing,
     ZenodoClient,
 )
+from tether.project import Project
+from tether.project.deposits import read_deposits, record_draft, record_publication
 from tether.project.jobs import CancelToken, JobCancelled
 from tether.project.package import Manifest, ManifestEntry
 
@@ -945,6 +947,41 @@ def test_a_publication_says_whether_its_manifest_hash_was_checked(
     read = client.read_publication(_DEPOSIT, "0" * 64)
     assert read.manifest_sha256 == "0" * 64
     assert read.manifest_checked is False
+
+
+def test_a_record_read_back_is_stored_with_the_values_it_published(
+    tmp_path: Path, token: str
+) -> None:
+    """The read-back path gives each value that a deposit record needs (#1996).
+
+    After a lost answer to the publish request, the draft row of the project gives the
+    manifest, and the record that Zenodo shows gives its title, creators and date.
+    """
+    package = _package(tmp_path)
+    draft = _draft(package)
+    client, replay, _ = _client("cli-status-published", package)
+    del replay.exchanges[1:]
+    creators = [{"name": "Tester, A."}, {"name": "Doe, Jane", "affiliation": "A place"}]
+    replay.resources["published"]["metadata"]["creators"] = creators
+    project = Project.create(tmp_path / "p.tether")
+    with project.write_lock():
+        row = record_draft(project, draft)
+        found = client.read_publication(row.deposit_id, row.manifest_sha256)
+        stored = record_publication(
+            project,
+            found,
+            title=found.title,
+            creators=found.creators,
+            publication_date=found.publication_date,
+        )
+    assert read_deposits(project.path) == (stored,)
+    assert stored.state == "published" and stored.manifest_sha256 == draft.manifest_sha256
+    assert (stored.title, stored.creators, stored.publication_date) == (
+        "A test package",
+        ("Tester, A.", "Doe, Jane"),
+        "2026-12-12",
+    )
+    assert not replay.exchanges
 
 
 def test_publish_refuses_a_manifest_that_was_not_checked(tmp_path: Path, token: str) -> None:

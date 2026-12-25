@@ -370,3 +370,22 @@ def test_package_check_reads_a_placeholder_only_with_the_download_option(
     assert "not on this disk" not in out
     # Item 5: the size is compared with documented limits, not with the draft's storage.
     assert "An estimate under the limits read on 2026-12-11" in out
+
+
+def test_package_create_downloads_a_placeholder_only_with_the_download_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2204: exit 2 and nothing written, unless ``--download`` permits the read."""
+    from tether.services import movie_locations  # noqa: PLC0415
+
+    project = _project(tmp_path / "work")
+    movie = tmp_path / "work" / "movie.tif"
+    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p) == movie)
+    args = ["package", "create", str(project.path), "-o", str(tmp_path / "pkg")]
+    assert main(args) == 2
+    err = capsys.readouterr().err
+    assert "  not on this disk: chan.tether: movie.tif" in err and "give --download" in err
+    assert f"downloads {movie.stat().st_size} bytes" in err
+    assert not (tmp_path / "pkg").exists()
+    assert main([*args, "--download"]) == 0
+    assert capsys.readouterr().out.startswith(f"Wrote the package {tmp_path / 'pkg'}: ")

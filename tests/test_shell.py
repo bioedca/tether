@@ -300,7 +300,10 @@ def test_help_menu_shortcuts_action_shows_the_cheatsheet(shell) -> None:
     overlay.dialog.hide()
 
 
-def test_curation_menu_overflow_action_dispatches_the_chosen_class(shell, monkeypatch) -> None:
+def test_curation_menu_overflow_action_dispatches_the_chosen_class(
+    shell, monkeypatch, tmp_path
+) -> None:
+    from _gui_harness import build_project
     from tether.gui import shell as shell_mod
     from tether.gui.curation import Command, CurationAction
 
@@ -312,6 +315,7 @@ def test_curation_menu_overflow_action_dispatches_the_chosen_class(shell, monkey
         return 11
 
     monkeypatch.setattr(shell_mod.OverflowCategoryPicker, "exec", _exec)
+    assert shell.load_project(build_project(tmp_path).path) is not None  # off without traces
     _menu_action(shell, "&Curation", "Assign category (&overflow)…").trigger()
     assert len(opened) == 1
     assert shell.controller.last == Command(CurationAction.ASSIGN_CATEGORY, 11)

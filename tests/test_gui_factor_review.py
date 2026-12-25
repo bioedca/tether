@@ -110,6 +110,118 @@ def test_the_dock_belongs_to_curate_and_correct_and_reads_nothing_without_a_proj
     assert "Open a project" in page.findChildren(QtWidgets.QLabel)[0].text()
 
 
+def _dock_of(widget):
+    from pyqtgraph.Qt import QtWidgets
+
+    while widget is not None and not isinstance(widget, QtWidgets.QDockWidget):
+        widget = widget.parentWidget()
+    return widget
+
+
+def _tab_round(shell, qtbot, start, key: str) -> list:
+    """Press ``key`` from ``start`` until the focus is back there; return each stop.
+
+    Every stop is a control of the window's own area or of a dock that is in sight: Qt puts a
+    dock that is behind another tab outside the window.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    start.setFocus()
+    stops = [start]
+    while True:
+        qtbot.keyClick(stops[-1], getattr(QtCore.Qt.Key, key))
+        focus = QtWidgets.QApplication.focusWidget()
+        if focus is start:
+            return stops
+        assert focus not in stops, f"{key} went back to {focus} and never reached {start}"
+        dock = _dock_of(focus)
+        assert dock is None or shell.window.rect().intersects(dock.geometry()), dock.objectName()
+        stops.append(focus)
+
+
+def test_tab_from_the_molecule_list_passes_over_a_dock_behind_another_tab(
+    section_shell, qtbot
+) -> None:
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    factors, browser = shell.factor_review_dock, _dock_of(shell.molecule_list)
+    # Qt calls the dock visible although its tab is not the selected one.
+    assert factors.isVisible() and not shell.window.rect().intersects(factors.geometry())
+    forward = _tab_round(shell, qtbot, shell.molecule_list, "Key_Tab")
+    back = _tab_round(shell, qtbot, shell.molecule_list, "Key_Backtab")
+    assert set(forward) == set(back)
+    assert len({_dock_of(stop) for stop in forward}) > 2  # the other docks are reached
+    assert factors.isVisible() and not factors.isHidden()
+
+    # In front, the dock is reached, and Tab leaves its table; the Browser is behind now.
+    shell.show_factor_review()
+    page = shell.factor_review._switch
+    stops = _tab_round(shell, qtbot, page, "Key_Tab")
+    assert shell.factor_review._bt_table in stops
+    assert browser not in {_dock_of(stop) for stop in stops}
+    assert set(_tab_round(shell, qtbot, page, "Key_Backtab")) == set(stops)
+
+
+@pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])
+def test_tab_and_shift_tab_leave_the_table_of_a_page(section_shell, qtbot, kind) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
+    from tether.gui.factor_review import _fill
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    review = shell.factor_review
+    review.show_page(kind)
+    table = {"bleedthrough": review._bt_table, "gamma": review._gm_table}[kind]
+    # An empty table lets Tab go in any case: it has no next cell to move to.
+    _fill(table, [("x",) * table.columnCount()] * 2)
+    for key in (QtCore.Qt.Key.Key_Tab, QtCore.Qt.Key.Key_Backtab):
+        table.setFocus()
+        assert QtWidgets.QApplication.focusWidget() is table
+        qtbot.keyClick(table, key)
+        assert QtWidgets.QApplication.focusWidget() is not table
+
+
+@pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])
+def test_up_and_down_choose_the_row_of_a_table_and_left_and_right_the_molecule(
+    section_shell, qtbot, tmp_path, kind
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from test_shell_basics import _activate
+
+    path = _gamma_project(tmp_path, [A] * 6 + [B] * 6)
+    shell = section_shell("curate", project=path)
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    review, molecules = shell.factor_review, shell.molecule_list
+    review.show_page(kind)
+    table = {"bleedthrough": review._bt_table, "gamma": review._gm_table}[kind]
+    assert table.rowCount() >= 2
+    molecules.setCurrentRow(1)
+    table.setFocus()
+    table.setCurrentCell(0, 0)
+
+    def press(name: str) -> tuple[int, int]:
+        qtbot.keyClick(table, getattr(QtCore.Qt.Key, name))
+        (row,) = (index.row() for index in table.selectionModel().selectedRows())
+        return row, molecules.currentRow()
+
+    assert press("Key_Down") == (1, 1)
+    assert press("Key_Up") == (0, 1)
+    assert press("Key_Right") == (0, 2)
+    assert press("Key_Left") == (0, 1)
+
+    # With the focus on the molecule list, Down is the next molecule again.
+    molecules.setFocus()
+    qtbot.keyClick(molecules, QtCore.Qt.Key.Key_Down)
+    assert (table.currentRow(), molecules.currentRow()) == (0, 2)
+
+
 def _text_room(field) -> int:
     """The width of the text area of the line edit ``field``."""
     from pyqtgraph.Qt import QtWidgets
@@ -224,10 +336,18 @@ def test_each_reason_is_in_sight_with_its_button_at_the_first_places(shell, qtbo
     assert _cut(review, "gamma") == []
 
 
-def test_a_low_dock_scrolls_to_the_whole_page_and_no_part_covers_another(shell, qtbot, tmp_path):
-    """#2188: with no room for the evidence and the reasons, the page is as high as both."""
+@pytest.mark.parametrize("size", [(900, 420), (1366, 768)])
+def test_a_low_dock_scrolls_to_the_whole_page_and_no_part_covers_another(
+    shell, qtbot, tmp_path, size
+):
+    """#2188: with no room for the evidence and the reasons, the page is as high as both.
+
+    #2265: the part that scrolls is as high as the trace, so the whole trace shows at once.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
     path = _gamma_project(tmp_path, [A] * 12)
-    shell.window.resize(900, 420)
+    shell.window.resize(*size)
     with qtbot.waitExposed(shell.window):
         shell.window.show()
     review = _open(shell, path)
@@ -242,6 +362,18 @@ def test_a_low_dock_scrolls_to_the_whole_page_and_no_part_covers_another(shell, 
     assert hint.geometry().bottom() < page.widget().height()
     assert review._gm_graphics.height() >= 140
     assert review._gm_table.geometry().bottom() < review._gm_graphics.geometry().top()
+
+    evidence = review._gm_graphics.parentWidget()
+    while not isinstance(evidence, QtWidgets.QScrollArea):
+        evidence = evidence.parentWidget()
+    assert evidence is not page
+    assert evidence.viewport().height() >= review._gm_graphics.height()
+    trace = review._gm_graphics.viewport()
+    for area in (evidence, page):
+        top = trace.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
+        area.verticalScrollBar().setValue(top)
+    QtWidgets.QApplication.processEvents()
+    assert trace.visibleRegion().boundingRect().height() == trace.height()
 
 
 def test_each_button_of_the_dock_says_what_it_does(shell, tmp_path) -> None:
@@ -368,6 +500,108 @@ def test_a_change_of_a_frozen_factor_is_off_and_writes_no_report(shell, qtbot, t
     assert "frozen in CALIBRATION_APPROVED" in review._bt_hint.text()
     assert not review.confirm_factor()
     assert sorted((tmp_path / "g-reports").iterdir()) == reports
+
+
+@pytest.fixture
+def no_space(monkeypatch):
+    """Return a context in which each event of the correction states fails: the disk is full."""
+    from contextlib import contextmanager
+
+    from tether.project import correction_states as cs
+
+    def fail(*_args, **_kwargs):
+        raise OSError("no space left on device")
+
+    @contextmanager
+    def failing():
+        with monkeypatch.context() as patch:
+            patch.setattr(cs, "send_event", fail)
+            yield
+
+    return failing
+
+
+def test_a_confirmation_that_stores_nothing_writes_no_report_and_says_so(shell, tmp_path) -> None:
+    """#2187: the values that are confirmed already write no file, as in ``tether correct``."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    review._bt_table.selectRow(0)  # the confirmed factor fills the form
+    stored = path.read_bytes()
+    for _ in range(2):
+        assert review.confirm_factor(), shell.messages.latest.text
+        text = shell.messages.latest.text
+        assert text.startswith("Nothing stored: the bleedthrough factor of cond-a"), text
+        assert "version 1" in text and "GAMMA_REVIEW" in text and "event" not in text
+    assert not (tmp_path / "g-reports").exists()
+    assert path.read_bytes() == stored
+
+    review._bt_alpha.setText("0.12")  # a change is stored, with its report
+    assert review.confirm_factor(), shell.messages.latest.text
+    assert shell.messages.latest.text.startswith("Confirmed the bleedthrough factor of cond-a")
+    assert len(list((tmp_path / "g-reports").iterdir())) == 2
+
+
+def test_a_repeated_confirmation_sends_the_event_that_failed(shell, tmp_path, no_space) -> None:
+    """#2187: with nothing to store and no new report, the pending event is still sent."""
+    from test_leakage_factors import _store
+    from tether.project import correction_states as cs
+    from tether.project.leakage_factors import SOURCE_LITERATURE, current_leakage_factors
+
+    path = tmp_path / "b.tether"
+    _store(path, [A, A])
+    _locked(
+        path,
+        lambda p: cs.send_event(p, cs.CorrectionEvent.FINISH_INITIAL_CURATION, cs.Actor.person()),
+    )
+    review = _open(shell, path)
+    review._bt_alpha.setText("0.08")
+    review._bt_source.setCurrentText(SOURCE_LITERATURE)
+    review._bt_reference.setText("Lee 2005")
+    with no_space():
+        assert not review.confirm_factor()
+    assert current_leakage_factors(path)[A].confirmed
+    assert _state(path) == "BLEEDTHROUGH_REQUIRED"
+    kept = sorted((tmp_path / "b-reports").iterdir())
+
+    assert review.confirm_factor(), shell.messages.latest.text
+    assert _state(path) == "GAMMA_REVIEW"
+    text = shell.messages.latest.text
+    assert text.startswith("Nothing stored") and "pending event is sent now" in text, text
+    assert sorted((tmp_path / "b-reports").iterdir()) == kept
+
+
+def test_a_confirmation_reads_the_project_again_before_it_decides(shell, tmp_path) -> None:
+    """#2187: a factor stored after the page was read is a change, so the form's is stored."""
+    from tether.project.leakage_factors import SOURCE_LITERATURE, current_leakage_factors
+    from tether.services.correction_factors import set_bleedthrough_factor_held
+
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    review._bt_table.selectRow(0)  # version 1 fills the form
+    newer = {"alpha": 0.12, "source": SOURCE_LITERATURE, "reference": "Lee 2005"}
+    given = tmp_path / "given.json"
+    set_bleedthrough_factor_held(shell.curation_project, A, **newer, report=given)
+    assert review._bleedthrough.conditions[0].factor.version == 1  # the page shows the old one
+    assert review.confirm_factor(), shell.messages.latest.text
+    factor = current_leakage_factors(path)[A]
+    assert (factor.version, factor.confirmed) == (3, True)
+    assert factor.alpha == pytest.approx(0.1)
+    assert len(list((tmp_path / "g-reports").iterdir())) == 2
+
+
+def test_a_project_that_cannot_be_read_is_not_confirmed(shell, tmp_path, monkeypatch) -> None:
+    from tether.services import correction_evidence as ce
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+    review._bt_table.selectRow(0)
+
+    def fail(*_args):
+        raise OSError("the file is open for writing")
+
+    monkeypatch.setattr(ce, "bleedthrough_evidence", fail)
+    assert not review.confirm_factor()
+    assert "the file is open for writing" in shell.messages.latest.text
+    assert not (tmp_path / "g-reports").exists()
 
 
 # --- the gamma page ----------------------------------------------------------------------------
@@ -514,6 +748,57 @@ def test_too_many_exclusions_block_the_project_and_the_view_gives_the_ways_out(
     assert _state(path) == "GAMMA_REVIEW"
 
 
+def test_include_sends_the_pending_event_of_a_stored_inclusion(
+    shell, qtbot, tmp_path, no_space
+) -> None:
+    """#2187: Include is on for an included contributor only while its event is pending."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    for row in range(3):  # twelve contributors and a minimum of ten: the third blocks
+        review._gm_table.selectRow(row)
+        review._gm_reason.setText("noisy step")
+        assert review.set_contributor(include=False), shell.messages.latest.text
+        _wait(shell, qtbot)
+    review._gm_table.selectRow(0)
+    with no_space():
+        assert review.set_contributor(include=True), shell.messages.latest.text
+        _wait(shell, qtbot)
+    assert _state(path) == "CALIBRATION_BLOCKED"
+    assert review._gm_table.item(0, 7).text() == "yes"  # the inclusion is stored
+
+    review._gm_table.selectRow(5)  # included from the start: no event waits for it
+    assert not review._gm_include.isEnabled()
+    assert "the contributor is included" in review._gm_include.toolTip()
+    assert "an exclusion needs a reason" in review._gm_decide_hint.text()
+    review._gm_table.selectRow(0)
+    assert review._gm_include.isEnabled()
+    assert "Include sends" in review._gm_decide_hint.text()
+
+    assert review.set_contributor(include=True), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert _state(path) == "GAMMA_REVIEW"
+    assert "pending event is sent now" in shell.messages.latest.text
+    assert not review._gm_include.isEnabled()  # nothing waits any more
+    assert "the contributor is included" in review._gm_include.toolTip()
+    assert not review.set_contributor(include=True)
+
+
+def test_include_is_off_with_the_reason_when_the_project_cannot_be_read(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from tether.services import correction_evidence as ce
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+
+    def fail(*_args):
+        raise OSError("the file is open for writing")
+
+    monkeypatch.setattr(ce, "pending_inclusion", fail)
+    review._gm_table.selectRow(0)
+    assert not review._gm_include.isEnabled()
+    assert "the file is open for writing" in review._gm_include.toolTip()
+
+
 def test_a_total_failure_offers_the_override_with_a_value_and_a_source(shell, qtbot, tmp_path):
     from test_shell_correction_failure import _store
 
@@ -542,3 +827,57 @@ def test_the_page_report_equals_the_report_of_the_qt_free_function(shell, tmp_pa
     for mine, theirs in zip(page, direct, strict=True):
         assert mine.read_bytes() == theirs.read_bytes()
     assert "Saved the" in shell.messages.latest.text
+
+
+def _bytes(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(folder.iterdir())}
+
+
+def test_save_report_never_replaces_the_evidence_of_an_approval(shell, qtbot, tmp_path) -> None:
+    """#2207: the files that an approval recorded stay as they are; another file is replaced."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    assert review.approve(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    folder = tmp_path / "g-reports"
+    (evidence,) = folder.glob("gamma-*.json")
+    image = evidence.with_suffix(".png")
+    kept = _bytes(folder)
+
+    # The JSON is the evidence; then only the image beside a name with no suffix is.
+    for target, named in ((evidence, evidence), (evidence.with_suffix(""), image)):
+        assert review.save_report("bleedthrough", target) == []
+        assert _bytes(folder) == kept
+        assert shell.messages.latest.text == (
+            f"The bleedthrough report was not saved: {named} is the evidence of a stored "
+            "approval. Choose another file name."
+        )
+
+    other = tmp_path / "other.json"
+    other.write_text("an older report", encoding="utf-8")
+    other.with_suffix(".png").write_bytes(b"an older image")
+    assert review.save_report("bleedthrough", other) == [other, other.with_suffix(".png")]
+    assert json.loads(other.read_text(encoding="utf-8"))["report"] == "bleedthrough"
+    assert other.with_suffix(".png").read_bytes().startswith(b"\x89PNG")
+    assert "Saved the bleedthrough report" in shell.messages.latest.text
+
+
+@pytest.mark.parametrize("error", [KeyError, OSError, ValueError])
+def test_save_report_writes_nothing_when_the_approvals_cannot_be_read(
+    shell, tmp_path, monkeypatch, error
+) -> None:
+    from tether.project import approvals
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+    target = tmp_path / "other.json"
+    target.write_text("an older report", encoding="utf-8")
+
+    def refuse(_path):
+        raise error("the store refused")
+
+    monkeypatch.setattr(approvals, "read_approvals", refuse)
+    assert review.save_report("gamma", target) == []
+    assert target.read_text(encoding="utf-8") == "an older report"
+    assert not target.with_suffix(".png").exists()
+    text = shell.messages.latest.text
+    assert f"cannot check {target} against the approvals" in text and "the store refused" in text

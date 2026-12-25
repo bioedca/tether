@@ -71,8 +71,10 @@ The first three also have a command. `tether export table`, `tether export trace
 `export_subset_tether`, with one flag for each parameter ([`tether export`](../cli.md#tether-export)).
 The file is the same.
 
-`export_figure` has no command. No module under `src/tether/gui/` references
-any of the four functions above. Each snippet on this page is the Python call. The
+`export_figure` has no command. In the application, **File → Export** calls the first three
+functions, and [**Export figure…**](../how-to/analyze.md#export-the-figure) in **Analyze** calls
+`export_figure` through `tether.services.exports.export_plot`. Its kind string is `plot:` and the
+id of the plot, for example `plot:population_dwell_times`. Each snippet on this page is the Python call. The
 [how-to page](../how-to/export-results.md) gives the commands first.
 
 The tMAVEN hand-off (`tether.project.handoff.hand_off_to_tmaven`, which the GUI can start) also
@@ -250,6 +252,7 @@ result = export_molecule_table_csv(
     "molecules.csv",
     intensity_quantity="corrected",  # or "raw"
     include_rejected=True,           # default: the CSV is a full inventory
+    spreadsheet_safe=False,          # default: each text cell is written as it is stored
 )
 print(result.path, result.provenance_path, result.n_molecules)
 ```
@@ -284,6 +287,46 @@ The `parameters` of the provenance file for this export:
 | `intensity_quantity` | The layer pair that was read. |
 | `include_rejected` | The value passed. |
 | `n_molecules` | The exported count. |
+| `spreadsheet_safe` | The value passed: `true` for the spreadsheet-safe form and `false` for the default form. A provenance file from a Tether version before this key has no `spreadsheet_safe`. Its CSV is in the default form. |
+
+### Text that a spreadsheet reads as a formula
+
+> **Use the spreadsheet-safe form for a table that you open in a spreadsheet.** A spreadsheet can
+> read a text cell that starts with `=`, `+`, `-` or `@` as a formula. For example, LibreOffice Calc
+> shows `#NAME?` in place of the tag `=pilot`.
+
+The export writes a text cell in one of two forms. `spreadsheet_safe=True`, or `--spreadsheet-safe`
+on the command line, chooses the second:
+
+| Stored text starts with | Default form | Spreadsheet-safe form |
+|---|---|---|
+| `=`, `+`, `-` or `@`, for example `=pilot` | As stored: `=pilot` | One `'` before it: `'=pilot` |
+| White space, then one of these four characters | As stored | One `'` before the white space |
+| A tab or a carriage return | As stored | One `'` before it |
+| `'`, for example `'quoted` | As stored: `'quoted` | One more `'`: `''quoted` |
+| Any other character | As stored | As stored |
+
+The rule applies to every column of CSV type *string* in the [column table](#molecule-table-columns).
+White space counts because an import can remove it, for example with **Trim spaces** in LibreOffice
+Calc. A number cell is the same in the two forms, so a negative number stays a number. The added `'` is
+part of the cell, so the spreadsheet shows it. The provenance file records the form as
+`spreadsheet_safe`. The export dialog of the application writes the default form.
+
+A script that reads the default form does nothing more. To get the stored text back from the
+spreadsheet-safe form, remove one leading `'` from each cell that has one. A number cell never
+starts with `'`, so the same step is safe for every column:
+
+```python
+import csv
+
+with open("molecules.csv", newline="", encoding="utf-8") as handle:
+    rows = [
+        {column: cell.removeprefix("'") for column, cell in row.items()}
+        for row in csv.DictReader(handle)
+    ]
+```
+
+Do not apply this step to the default form, because it changes a stored text that starts with `'`.
 
 ### Molecule-table columns
 
@@ -322,7 +365,7 @@ column disagrees with this table.
 | `condition_id` | string | Unitless condition key, for example `cond-353fd5a76531`. | The stored string is empty |
 | `condition_id_provisional` | string | Unitless: the provisional key that extraction parsed from the filename. It stays verbatim across any later re-key. | The stored string is empty |
 | `curation_label` | string | **Text, not the stored integer**: `accept`, `uncurated` or `reject` (note 3). An unrecognized integer falls through to its decimal string. | Never: one of the values above is always written |
-| `category` | string | Free text, editable for each condition. Tether writes it verbatim, so a comma inside it is CSV-quoted. | The stored string is empty (the extraction default `""`) |
+| `category` | string | Free text, editable for each condition. By default Tether writes it verbatim, and a comma inside it is CSV-quoted ([the two forms](#text-that-a-spreadsheet-reads-as-a-formula)). | The stored string is empty (the extraction default `""`) |
 | `quality_class` | float | The read-only ML quality score. The export and the schema do **not** define its numeric range (note 4). | The value is `NaN`, so this column is blank in every export the current build can produce (note 4) |
 | `aperture_id` | integer | Unitless index into the aperture registry. Extraction always writes `0`, a **placeholder** that does **not** encode the aperture geometry (note 5). | Never: an integer is always written |
 | `alpha` | float | **Dimensionless.** The donor→acceptor leakage α, applied as `I_A,corr = I_A − α·I_D` (`tether.fret.efficiency`). | α is unset. Extraction writes `NaN` until the correction step estimates it. |
@@ -336,7 +379,7 @@ column disagrees with this table.
 | `frame_end` | integer | **Frames**, zero-based, **exclusive** (half-open): `frame_range[1]`. Extraction writes `n_frames`. | Never |
 | `window_start` | integer | **Frames**, zero-based, **inclusive**: the lower bound of the *resolved* analysis window that the three summary columns use (note 8). | Never |
 | `window_end` | integer | **Frames**, zero-based, **exclusive**: the upper bound of the resolved analysis window, with the same fallback (note 8). | Never |
-| `tags` | string | Free text, **comma-joined** in the project file (`tether.analysis.query` splits on `,`). It holds the tags that a curator adds in the application and the two tags that the pipeline writes. A tag cannot contain a comma. Tether writes the field verbatim, so a cell with several tags is CSV-quoted (note 2). | The molecule has no tags |
+| `tags` | string | Free text, **comma-joined** in the project file (`tether.analysis.query` splits on `,`). It holds the tags that a curator adds in the application and the two tags that the pipeline writes. A tag cannot contain a comma. By default Tether writes the field verbatim, and a cell with several tags is CSV-quoted ([the two forms](#text-that-a-spreadsheet-reads-as-a-formula)) (note 2). | The molecule has no tags |
 | `n_finite_frames` | integer | **Frames**: how many frames in the resolved analysis window have a finite apparent E. `0` when every frame in the analysis window has `D + A == 0` exactly. | Never |
 | `mean_apparent_e` | float | **Dimensionless — apparent E** (the proximity ratio `A/(D+A)`), the arithmetic mean over the finite frames of the resolved analysis window. **Not** γ-corrected and **not** clipped to `[0, 1]` (note 9). | `n_finite_frames == 0` |
 | `median_apparent_e` | float | **Dimensionless — apparent E**: the `numpy.median` of the same finite values. The same no-clipping rule applies. | `n_finite_frames == 0` |
@@ -512,7 +555,7 @@ must agree and both patch channels must be present.
 | `/idealization/{model}` | Each model, filtered on **`molecule_id`**, the unique UUID, not the non-unique `molecule_key` (note 1). The `n_molecules` attribute of the group is rewritten to the kept count. |
 | `/labels` | Rows whose `molecule_key` is in the selection. |
 | `/labels/reject_log` | Rows whose `molecule_key` is in the selection, so each reject keeps its reason. Absent when the source has no log or no selected molecule has a row. |
-| `/conditions`, `/settings`, `/calibration`, `/models` | Copied verbatim, except some data tables of [result snapshots](#a-figure-with-its-result-snapshot) (below). |
+| `/conditions`, `/settings`, `/calibration`, `/models` | Copied verbatim, without `/settings/scan_candidates` and some data tables of [result snapshots](#a-figure-with-its-result-snapshot) (below). |
 | `/calibration_windows` | Rows whose `molecule_id` is in the selection, in the order of the project file. So the latest row of each molecule still holds. Each molecule reads the same calibration window and source (`set`) as in the project, the windows the copied γ evidence was computed from. A project stamped before schema version 4 has no rows to copy. |
 
 **Notes**
@@ -529,6 +572,7 @@ must agree and both patch channels must be present.
 | `/movies` **rows** | The subset is movie-less by definition. The group exists, because the skeleton is frozen, but it has **zero rows** (note 1). |
 | The data tables of a result snapshot whose figure read a molecule outside the selection | The snapshot itself travels. It says which molecules, fit and files the figure had. |
 | `/features` | Present but empty. [`_SUBSET_VERBATIM_GROUPS`](https://github.com/bioedca/tether/blob/main/src/tether/project/export.py) deliberately leaves out the ML features of each molecule. |
+| `/settings/scan_candidates` | The [candidates of a model scan](tether-format.md#candidates-of-a-model-scan). A candidate holds the state path of every molecule of its fit, also of those not exported. |
 | Raw **and** background traces, when `include_raw=False` | The four layers travel together or not at all (note 2). |
 | Idealization models whose input layers are absent, or none of whose molecules were selected | Listed in `skipped_idealization_models` of the provenance file. A model fitted on `raw` is skipped when `include_raw=False`. |
 
@@ -1148,10 +1192,8 @@ frame time of the result, as the `units` line says.
 | | | `peak_frame` | frames | The frame of the peak. |
 | | | `peak_magnitude` | dimensionless | The peak \|lag-0\| Pearson correlation. |
 
-Three later additions are not in these files yet: the result snapshot, the figure footer and the
-interval method. Each adds its part when it lands.
-
-<a id="provenance-sidecar"></a>
+Two later additions are not in these files yet: the figure footer and the interval method. Each adds
+its part when it lands. The next section says which export also stores a result snapshot.
 
 ### A figure with its result snapshot
 
@@ -1203,6 +1245,8 @@ for snapshot in read_result_snapshots("experiment.tether"):
 - **Two exports to the same names.** The second one waits for the first. It raises `TimeoutError`
   when the first one does not end in time.
 
+<a id="provenance-sidecar"></a>
+
 ## Provenance file
 
 > **Keep the provenance file with the data file when you move or share the export.** For the CSV
@@ -1253,7 +1297,8 @@ A real provenance file, verbatim:
     "analysis_mode": "apparent",
     "include_rejected": true,
     "intensity_quantity": "corrected",
-    "n_molecules": 3
+    "n_molecules": 3,
+    "spreadsheet_safe": false
   },
   "source_project": "chan.tether",
   "tether_export": "molecule-table-csv"
@@ -1311,7 +1356,8 @@ string, `curation_label` included. `tags` arrives as one comma-joined cell that 
 ### MATLAB, Prism, Origin, Excel
 
 The CSV is plain UTF-8 with exactly one header row, a comma delimiter and standard `"` quoting. So
-`readtable` and every spreadsheet importer read it directly. Set two things on import:
+`readtable` and every spreadsheet importer read it directly. For a spreadsheet, export the
+[spreadsheet-safe form](#text-that-a-spreadsheet-reads-as-a-formula). Set two things on import:
 
 - Keep blank cells as missing, not `0`.
 - Read `molecule_id` and `molecule_key` as text. `molecule_key` is a 64-character hex digest, and a

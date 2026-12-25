@@ -9,13 +9,16 @@ decision on #1617 is option (a): the identity check applies to a checkpoint the 
 rejects too, so another movie's project is refused even with ``--overwrite``. The run
 (:func:`~tether.project.batch.run_batch`) and the dry-run plan
 (:func:`tether.services.batch.plan`, over
-:func:`~tether.project.batch_inputs.describe_checkpoint`) must agree.
+:func:`~tether.project.batch_inputs.describe_checkpoint`) must agree. They must agree too
+when the project of the same movie holds review or generation history, which the run
+refuses to replace (#2218).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -179,3 +182,97 @@ def test_the_same_movies_over_gate_checkpoint_is_still_extracted_again(tmp_path:
     stages = summary.results[0].stages
     assert stages[STAGE_EXTRACT].status in {STATUS_DONE, STATUS_FAILED}
     assert "was extracted from" not in (stages[STAGE_EXTRACT].error or "")
+
+
+def _append_row(table: str, **values: object) -> Callable[[h5py.File], None]:
+    """Return an edit that adds one row with ``values`` to ``/<table>/table``."""
+
+    def edit(f: h5py.File) -> None:
+        rows = f[table][TABLE]
+        row = np.zeros(1, dtype=rows.dtype)
+        for name in rows.dtype.names:  # the variable-length strings start as None
+            if rows.dtype[name].kind == "O":
+                row[name] = ""
+        for name, value in values.items():
+            row[name] = value
+        rows.resize((len(rows) + 1,))
+        rows[-1] = row[0]
+
+    return edit
+
+
+def _add_audit_log(name: str) -> Callable[[h5py.File], None]:
+    """Return an edit that adds the audit log ``/settings/<name>`` with one row."""
+
+    def edit(f: h5py.File) -> None:
+        f["settings"].create_dataset(name, data=[1])
+
+    return edit
+
+
+def _break_generations(f: h5py.File) -> None:
+    """Leave a ``/generations/table`` with no ``generation`` field to read."""
+    del f["generations"][TABLE]
+    f["generations"].create_dataset(TABLE, data=[1])
+
+
+def _assert_plan_and_run_refuse(movie: Path, out: Path) -> str:
+    """Check that the plan and the run both fail ``movie``; return the plan line."""
+    project = out / "x.tether"
+    before = _digest(project)
+
+    action = _action(movie, out, policy="fail", overwrite=True)
+    assert _digest(project) == before  # reading the plan changes nothing
+
+    summary = run_batch(
+        [MovieJob(movie, project)],
+        policy=POLICY_FAIL,
+        overwrite=True,
+        idealize=False,
+        _extract=_never_extract,
+        _correct=_correct,
+    )
+    stages = summary.results[0].stages
+    assert stages[STAGE_EXTRACT].status == STATUS_FAILED
+    assert "runner was invoked" not in (stages[STAGE_EXTRACT].error or "")
+    assert stages[STAGE_CORRECT].status == STATUS_BLOCKED
+    assert _digest(project) == before
+    return action
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param(_append_row("labels"), id="label-event"),
+        pytest.param(_append_row("molecules", curation_label=1), id="curation-label"),
+        pytest.param(_add_audit_log("molecule_audit"), id="molecule-audit"),
+        pytest.param(_add_audit_log("tag_audit"), id="tag-audit"),
+        pytest.param(_append_row("generations", generation=2), id="second-generation"),
+    ],
+)
+def test_the_plan_refuses_an_over_gate_checkpoint_with_history(
+    tmp_path: Path, edit: Callable[[h5py.File], None]
+) -> None:
+    movie, out = _over_gate_checkpoint(tmp_path)
+    with h5py.File(out / "x.tether", "r+") as f:
+        edit(f)
+
+    assert _assert_plan_and_run_refuse(movie, out) == (
+        "exists, over the gate: will fail; it holds review or generation history (labels, "
+        "tags, an audit log or a later generation), which --overwrite would delete "
+        "(choose another destination, or move the existing project)"
+    )
+
+
+def test_the_plan_refuses_an_over_gate_checkpoint_whose_history_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    movie, out = _over_gate_checkpoint(tmp_path)
+    with h5py.File(out / "x.tether", "r+") as f:
+        _break_generations(f)
+
+    action = _assert_plan_and_run_refuse(movie, out)
+
+    assert action.startswith(
+        "exists, over the gate: will fail; it cannot be checked for review or generation history: "
+    )

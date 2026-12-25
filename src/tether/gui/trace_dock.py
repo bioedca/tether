@@ -273,6 +273,10 @@ _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
     "normalized": ("Normalized intensity", ""),
 }
 _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
+#: The opacity (0-255) of the paper behind the FRET panel's note (#2159). In the light and the
+#: dark theme the note's text keeps a contrast of 4.5 over a line that passes behind it, and the
+#: line still shows.
+_NOTE_PAPER_ALPHA = 153
 #: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
 #: spikes do not catch the eye, but still there to read.
 _MUTED_E_OPACITY = 0.3
@@ -2255,8 +2259,11 @@ class TraceDock:
         self._fret_note_text = text
         # The label takes HTML, and a model's name can hold any character.
         shown = html.escape(text or "", quote=False).replace("\n", "<br>")
-        if text is not None:  # readable where a trace or a path passes behind it
-            paper = self._theme.color("plot-background")
+        if text is not None:  # readable over a trace or a path, which still shows through
+            red, green, blue, alpha = theme.rgba(
+                self._theme.color("plot-background"), _NOTE_PAPER_ALPHA
+            )
+            paper = f"rgba({red}, {green}, {blue}, {alpha})"
             shown = f'<span style="background-color: {paper}">{shown}</span>'
         self._fret_note.setText(shown, color=self._theme.color("text"), size="9pt")
         self._fret_note.setVisible(text is not None)

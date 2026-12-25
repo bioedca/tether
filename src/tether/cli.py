@@ -21,7 +21,8 @@ and ``tether calculate-again`` lead back from a stale correction version — see
 [`tether.services.correction_events`][]; ``tether correct`` runs the correction pass and the
 actions of the correction pages — see [`tether.cli_correct`][]; ``tether package`` writes,
 checks and verifies a deposit package, and ``tether deposit`` makes, uploads and publishes its
-Zenodo deposit — see [`tether.cli_deposit`][]. Their subcommands are made
+Zenodo deposit — see [`tether.cli_deposit`][]; ``tether scan`` fits an analysis set with
+several model families and state counts — see [`tether.cli_scan`][]. Their subcommands are made
 from [`tether.services.registry.COMMANDS`][], and [`unrouted_commands`][] names any
 registered command that has no route here. ``tether info`` prints a read-only summary of
 what a project holds — see [`tether.project.summary`][]. ``tether metadata`` shows and
@@ -132,6 +133,15 @@ from tether.cli_maps import (
     run_map_check,
     run_map_create,
     run_map_show,
+)
+from tether.cli_scan import (
+    SCAN_ROUTE,
+    add_scan_retry_parser,
+    add_scan_run_parser,
+    run_scan_retry,
+    run_scan_run,
+    scan_retry_request,
+    scan_run_request,
 )
 from tether.extract_choices import (
     COLOCALIZATION_POLICIES,
@@ -2627,6 +2637,8 @@ _ROUTES: dict[str, _Route] = {
     "batch": _Route(_add_batch_parser, _batch_request, _run_batch),
     "import": _Route(_add_import_parser, _import_request, _run_import),
     "idealize": _Route(_add_idealize_parser, _idealize_request, _run_idealize),
+    "scan run": _Route(add_scan_run_parser, scan_run_request, run_scan_run),
+    "scan retry": _Route(add_scan_retry_parser, scan_retry_request, run_scan_retry),
     "compute-feature-values": _Route(
         _add_compute_feature_values_parser,
         _compute_feature_values_request,
@@ -3011,7 +3023,17 @@ def _format_readiness(r: ProjectReadiness) -> str:
 
 
 def _deposit_line(d: DepositRecord) -> str:
-    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication."""
+    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication.
+
+    The project can come from another party, so a character of its values that cannot be
+    printed is escaped, as ``tether batch`` escapes a recorded movie name (#1996).
+    """
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    return _printable(_deposit_text(d))
+
+
+def _deposit_text(d: DepositRecord) -> str:
     head = f"{d.site} {d.deposit_id}"
     if d.is_sandbox:
         kind = "test draft" if d.is_draft else "test record"
@@ -3076,6 +3098,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or getattr(args, CORRECT_ROUTE, None)
         or getattr(args, PACKAGE_ROUTE, None)
         or getattr(args, DEPOSIT_ROUTE, None)
+        or getattr(args, SCAN_ROUTE, None)
         or command
     )
     if route is not None:

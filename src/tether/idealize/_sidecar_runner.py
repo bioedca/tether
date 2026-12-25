@@ -11,7 +11,8 @@ Python-3.9-compatible (the sidecar pins py3.9 / numpy<2 / PyQt5), so it avoids
 
 Contract (argv):
 
-    _sidecar_runner.py [--seed N] <smd_path> <group> <model_type> <nstates> <model_out> [nrestarts]
+    _sidecar_runner.py [--seed N] [--prefs JSON] <smd_path> <group> <model_type> <nstates>
+        <model_out> [nrestarts]
 
 It loads the SMD via tMAVEN's own loader, drives a vbFRET-family idealization
 through ``tmaven.maven.maven_class`` *headlessly* (``maven_class.__init__``
@@ -24,6 +25,9 @@ starting points from two sources this process does not otherwise control (see
 `seed_random_streams`), so two fits of one file differ; that is tMAVEN's
 own behaviour and stays the default.
 
+``--prefs JSON`` (issue #937) sets tMAVEN's own ``modeler.*`` preferences for this fit: an
+object of preference names and values. Without it every preference keeps its default.
+
 The last stdout line is a one-line JSON status prefixed with `STATUS_PREFIX`
 so the driver can recover it from amid tMAVEN's verbose logging.
 """
@@ -33,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 
 #: Sentinel prefixing the JSON status line on stdout (tMAVEN logs verbosely).
 STATUS_PREFIX = "TETHER_SIDECAR_STATUS "
@@ -338,6 +343,33 @@ def use_corrected_vbgmm():
     gmm_vb.outer_loop = vbgmm_outer_loop
 
 
+def set_prefs(maven, prefs):
+    """Set tMAVEN preferences by name; refuse one that tMAVEN does not take (issue #937).
+
+    tMAVEN keeps the old value, and only logs a line, when a name is unknown or a value has
+    another type or is out of its bounds. A fit would then run with a setting that nobody
+    asked for, so each value is read back. JSON has one number type, so a whole number is
+    given to a preference of type ``float`` as a ``float``.
+    """
+    for name, value in prefs.items():
+        if not name.startswith("modeler.") or name not in maven.prefs:
+            raise ValueError(f"tMAVEN has no preference {name!r}")
+        if isinstance(maven.prefs[name], float) and type(value) is int:
+            value = float(value)
+        maven.prefs[name] = value
+        now = maven.prefs[name]
+        if type(now) is not type(value) or now != value:
+            raise ValueError(f"tMAVEN refused {name} = {value!r}")
+
+
+def iterations_of(model):
+    """Return the iterations that tMAVEN stores for the fit, or ``None`` when it stores none."""
+    import numpy as np
+
+    value = getattr(model, "iteration", None)
+    return None if value is None else int(np.ravel(value)[0])
+
+
 def run(
     smd_path,
     group,
@@ -347,6 +379,7 @@ def run(
     nrestarts=None,
     seed=None,
     tmaven_vbgmm_loop=False,
+    prefs=None,
 ):
     """Load ``smd_path``, run ``model_type`` idealization, export to ``model_out``.
 
@@ -357,6 +390,9 @@ def run(
     ``tmaven_vbgmm_loop=True`` keeps the pinned tMAVEN's own loop, early stop included; it is
     there for a check that reproduces a fit published with tMAVEN (ADR-0106) and is not
     reachable from the command line.
+
+    ``prefs`` maps names of tMAVEN preferences to values (`set_prefs`). It is applied after the
+    settings above, so it wins over ``nrestarts``.
 
     Returns the status dict that is also emitted as JSON on stdout.
     """
@@ -387,16 +423,19 @@ def run(
         maven.prefs[nstates_key] = int(nstates)
     if nrestarts is not None:
         maven.prefs["modeler.nrestarts"] = int(nrestarts)
+    set_prefs(maven, prefs or {})
     if seed is not None:
         seed_random_streams(seed)
     corrected_vbgmm = model_type == "vbgmm" and not tmaven_vbgmm_loop
     if corrected_vbgmm:
         use_corrected_vbgmm()
 
+    started = time.perf_counter()
     if method_name is None:
         run_vbfret_per_trace(maven)
     else:
         getattr(maven.modeler, method_name)()
+    seconds = time.perf_counter() - started
     model = maven.modeler.model
     if model is None:
         raise RuntimeError("idealization produced no model (no usable traces?)")
@@ -415,6 +454,8 @@ def run(
         "nstates": int(model.nstates),
         "model_out": os.path.abspath(model_out),
         "seed": None if seed is None else int(seed),
+        "iterations": iterations_of(model),
+        "seconds": seconds,
         # Which vbGMM loop ran: Tether's corrected one (#1337), tMAVEN's own, or none.
         "vbgmm_loop": (
             ("tether" if corrected_vbgmm else "tmaven") if model_type == "vbgmm" else None
@@ -522,10 +563,17 @@ def main(argv):
             return 2
         seed = args[1]
         args = args[2:]
+    prefs = None
+    if args and args[0] == "--prefs":
+        if len(args) < 2:
+            sys.stderr.write("usage: _sidecar_runner.py --prefs JSON <smd_path> ...\n")
+            return 2
+        prefs = args[1]
+        args = args[2:]
     if len(args) not in (5, 6):
         sys.stderr.write(
-            "usage: _sidecar_runner.py [--seed N] <smd_path> <group> <model_type> "
-            "<nstates> <model_out> [nrestarts]\n"
+            "usage: _sidecar_runner.py [--seed N] [--prefs JSON] <smd_path> <group> "
+            "<model_type> <nstates> <model_out> [nrestarts]\n"
             "   or: _sidecar_runner.py --probe\n"
             "   or: _sidecar_runner.py --load-check <smd_path> <group>\n"
         )
@@ -541,6 +589,7 @@ def main(argv):
             model_out,
             nrestarts,
             None if seed is None else int(seed),
+            prefs=None if prefs is None else json.loads(prefs),
         )
     except Exception as exc:
         # Any failure is reported to the driver as a JSON status, not a traceback.
