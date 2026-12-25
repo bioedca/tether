@@ -2252,13 +2252,18 @@ def test_a_draw_never_loads_the_model_for_the_reasons(section, modelled, monkeyp
 
     path, _keys = modelled
     loaded: list[str] = []
-    real = idealize.read_idealization
 
-    def counted(project, model_name):
-        loaded.append(model_name)
-        return real(project, model_name)
+    def count(name: str) -> None:
+        real = getattr(idealize, name)
 
-    monkeypatch.setattr(idealize, "read_idealization", counted)
+        def counted(project, model_name):
+            loaded.append(model_name)
+            return real(project, model_name)
+
+        monkeypatch.setattr(idealize, name, counted)
+
+    count("read_idealization")
+    count("read_model_states")  # what the list reads (#2064)
     section.set_project(path)
     section.refresh()
     assert section.plot_id == PLOTS[0].id and section.outcome.drawn
