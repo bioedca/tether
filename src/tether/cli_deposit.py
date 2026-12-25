@@ -49,6 +49,7 @@ from tether.services.deposit import (
     DepositReconcileRequest,
     DepositStatusRequest,
     DepositUploadRequest,
+    command_line,
     site_name,
 )
 from tether.services.package import (
@@ -63,7 +64,7 @@ from tether.services.package import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tether.deposit.zenodo import Reconciliation
+    from tether.deposit.zenodo import Reconciliation, RemoteDeposit
     from tether.services.base import Request
 
 __all__ = [
@@ -189,10 +190,6 @@ def _site_line(site: str) -> str:
 def _label(command: str, sandbox: bool) -> str:  # noqa: FBT001 - the --sandbox switch
     """Return the name of a deposit form in an error, with its site."""
     return f"{command} ({site_name(sandbox)} site)"
-
-
-def _sandbox_flag(sandbox: bool) -> str:  # noqa: FBT001 - the --sandbox switch
-    return " --sandbox" if sandbox else ""
 
 
 # --- tether package ---------------------------------------------------------------------------
@@ -441,10 +438,8 @@ def run_deposit_draft(args: argparse.Namespace) -> int:
     print(f"{verb} the draft {result.deposit_id}; the project records it, and its metadata is set")
     print(f"  manifest SHA-256: {result.manifest_sha256}")
     _print_notices(result.notices)
-    print(
-        f"  next: tether deposit upload {args.project} {args.package} "
-        f"--deposit-id {result.deposit_id}{_sandbox_flag(args.sandbox)}"
-    )
+    where, options = (args.project, args.package), {"--deposit-id": result.deposit_id}
+    print(f"  next: {command_line('upload', *where, options=options, sandbox=args.sandbox)}")
     return 0
 
 
@@ -503,10 +498,9 @@ def run_deposit_upload(args: argparse.Namespace) -> int:
         return EXIT_PROBLEM
     print(f"The draft {result.deposit_id} holds each file of the package complete")
     print(f"  files: {len(state.complete)}")
-    print(
-        f"  next: tether deposit publish {args.project} {args.package} {result.deposit_id}"
-        f"{_sandbox_flag(args.sandbox)} (a publication cannot be undone)"
-    )
+    print("  warning: a publication cannot be undone")
+    arguments = (args.project, args.package, str(result.deposit_id))
+    print(f"  next: {command_line('publish', *arguments, sandbox=args.sandbox)}")
     return 0
 
 
@@ -587,6 +581,14 @@ def deposit_status_request(args: argparse.Namespace) -> DepositStatusRequest:
     )
 
 
+def _remote_text(remote: RemoteDeposit) -> str:
+    """Return the state that Zenodo gave, with the DOI of a published record (#2006)."""
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    doi = f", {remote.doi}" if remote.published and remote.doi else ""
+    return _printable(f"{remote.state}{doi}")
+
+
 def run_deposit_status(args: argparse.Namespace) -> int:
     """Handle ``tether deposit status``: exit 0, 1 or 2."""
     code, result = _call(_label(DEPOSIT_STATUS, args.sandbox), deposit_status_request(args))
@@ -602,6 +604,8 @@ def run_deposit_status(args: argparse.Namespace) -> int:
         row = state.record
         if state.error:
             print(f"Deposit {row.deposit_id}: {row.state}; {state.error}")
+            if state.remote is not None:
+                print(f"  on Zenodo: {_remote_text(state.remote)}")
         elif row.is_draft:
             remote = state.remote
             files = len(remote.files) if remote is not None else 0

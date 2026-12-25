@@ -703,7 +703,11 @@ def verify_package(
     if not any(entry.kind == "project" for entry in manifest.entries):
         problems.append("the package holds no project")
     readme = package / README_NAME
-    if not readme.is_file() or readme.read_text(encoding="utf-8") != manifest.readme:
+    try:
+        same = readme.is_file() and readme.read_text(encoding="utf-8") == manifest.readme
+    except UnicodeDecodeError:  # not UTF-8, so not the text of the manifest (#2006)
+        same = False
+    if not same:
         problems.append(f"{README_NAME} is not the README text of the manifest")
     by_path = {entry.path: entry for entry in manifest.entries}
     for file in sorted(p for p in package.rglob("*") if p.is_file()):
