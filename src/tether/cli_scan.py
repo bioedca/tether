@@ -224,13 +224,15 @@ def scan_retry_request(args: argparse.Namespace) -> ScanRetryRequest:
 
 def _row_text(row: ScanRow) -> str:
     v = row.values
+    mark = f", {row.parity}" if row.parity else ""  # PRD §7.4
     if v["model_id"] is None:
-        return f"  {row.condition}, {v['model']}, {v['nstates']} states: {v['score_type']}"
+        return f"  {row.condition}, {v['model']}, {v['nstates']} states: {v['score_type']}{mark}"
     score = "no score" if v["score"] is None else f"{v['score']:.6g}"
     best = ", best" if v["best"] else ""
     return (
         f"  {v['model_id']}: {row.condition}, {v['nstates_fit']} states, "
-        f"{score} ({v['score_type']}){best}, {v['n_molecules']} molecules, {v['seconds']:.1f} s"
+        f"{score} ({v['score_type']}){best}, {v['n_molecules']} molecules, "
+        f"{v['seconds']:.1f} s{mark}"
     )
 
 
