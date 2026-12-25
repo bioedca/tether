@@ -178,10 +178,11 @@ def _build_controls() -> Any:
         def event(self, event: Any) -> bool:
             handled = super().event(event)
             layout = self.layout()
-            if event.type() in changed and layout is not None:
-                # Folded away, this side has no width, and each text would wrap to a tall column.
-                width = max(self.width(), layout.minimumSize().width())
-                self.setMinimumHeight(layout.minimumHeightForWidth(width))
+            # Folded away, this side has no width, and each text would wrap to a tall column: it
+            # keeps the height it had. It is resized when it comes back.
+            shown = layout is not None and self.width() >= layout.minimumSize().width()
+            if event.type() in changed and shown:
+                self.setMinimumHeight(layout.minimumHeightForWidth(self.width()))
             return handled
 
     return _Controls()

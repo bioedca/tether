@@ -869,6 +869,14 @@ def test_the_report_equals_the_one_of_the_command_line(bench, capsys) -> None:
 # --- the looks and the handling of the page (#2244) -----------------------------------------
 
 
+def _settle() -> None:
+    """Let Qt lay the page out: a new size of a part asks for another pass, a few times over."""
+    from pyqtgraph.Qt import QtWidgets
+
+    for _ in range(10):
+        QtWidgets.QApplication.processEvents()
+
+
 def _wheel(widget) -> None:
     """Turn the mouse wheel one step over the middle of ``widget``."""
     from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
@@ -909,7 +917,7 @@ def _name_box(page, channel: str):
     return page._graphics.mapFromScene(corners).boundingRect()
 
 
-def test_a_button_shows_the_whole_image_after_a_zoom(bench, qtbot) -> None:
+def test_a_button_shows_the_whole_image_after_a_zoom(bench) -> None:
     page = bench.page
     assert page.whole_button.isVisible() and not page.whole_button.isEnabled()
     bench.load()
@@ -917,13 +925,13 @@ def test_a_button_shows_the_whole_image_after_a_zoom(bench, qtbot) -> None:
     _wheel(page._graphics.viewport())
     assert not _shows_whole(page)
     page.dialog.resize(900, 600)  # a part that a person chose is left alone
-    qtbot.wait(1)
+    _settle()
     assert not _shows_whole(page)
     page.whole_button.click()
     assert _shows_whole(page)
     # From here on the whole image stays in view, with the names, when the window changes.
     page.dialog.resize(1200, 700)
-    qtbot.wait(1)
+    _settle()
     assert _shows_whole(page)
     view = page._graphics.viewport().rect()
     assert all(view.contains(_name_box(page, channel)) for channel in ("donor", "acceptor"))
@@ -998,27 +1006,27 @@ def _filled(page) -> bool:
     return fits and not table.horizontalScrollBar().isVisible()
 
 
-def test_the_columns_fill_the_table_after_each_fit(bench, qtbot) -> None:
+def test_the_columns_fill_the_table_after_each_fit(bench) -> None:
     from pyqtgraph.Qt import QtWidgets
 
     page = bench.page
     page.dialog.resize(1300, 700)
     page.dialog.findChild(QtWidgets.QSplitter).setSizes([600, 600])
-    qtbot.wait(1)
+    _settle()
     assert _filled(page)  # the empty table
     bench.load(off=True)
     for _ in range(3):  # the text of State gets longer and shorter
         bench.fit()
-        qtbot.wait(1)
+        _settle()
         assert _filled(page)
         page.select_pairs([page._index(0)])
         page.remove_selected()
         assert _filled(page)
     page.dialog.resize(1700, 700)
-    qtbot.wait(1)
+    _settle()
     assert _filled(page)
     page.dialog.resize(1300, 700)  # the last column gives the width back
-    qtbot.wait(1)
+    _settle()
     assert _filled(page)
 
 
@@ -1028,18 +1036,18 @@ def _rows_in_full(table) -> int:
     return sum(top >= 0 and top + table.rowHeight(row) <= height for row, top in enumerate(tops))
 
 
-def test_the_smallest_window_shows_four_pairs_and_every_text(bench, qtbot) -> None:
+def test_the_smallest_window_shows_four_pairs_and_every_text(bench) -> None:
     page = bench.page
     page.dialog.resize(1, 1)
-    qtbot.wait(1)
+    _settle()
     assert not page.table.horizontalScrollBar().isVisible()  # nothing to scroll to yet
     bench.load(off=True)
     bench.fit()  # over the gate: the longest message of a map, and the longest record
     page._lost = 2
     page._say_of_map("The map is over its gate. " * 3)
-    qtbot.wait(1)
+    _settle()
     page.dialog.resize(1, 1)
-    qtbot.wait(1)
+    _settle()
     assert _rows_in_full(page.table) >= 4
     # Nothing lies over another part: the texts, the table and the buttons under it.
     column = [page._message, page._quality, page.table, _button(page, "&Remove pairs")]
@@ -1049,29 +1057,29 @@ def test_the_smallest_window_shows_four_pairs_and_every_text(bench, qtbot) -> No
         assert label.height() >= label.heightForWidth(label.width())
 
 
-def test_folding_the_settings_away_does_not_make_the_window_higher(bench, qtbot) -> None:
+def test_folding_the_settings_away_does_not_make_the_window_higher(bench) -> None:
     from pyqtgraph.Qt import QtWidgets
 
     page = bench.page
     bench.load(off=True)
     bench.fit()
     splitter = page.dialog.findChild(QtWidgets.QSplitter)
-    for size in ((1190, 680), (1, 1)):
+    for size in ((1190, 680), (1190, 1), (1, 1)):  # as low as each width allows, too
         page.dialog.resize(*size)
-        qtbot.wait(1)
+        _settle()
         height = page.dialog.height()
         shown = splitter.sizes()
         splitter.moveSplitter(0, 1)  # as a drag of the bar to the left edge does
-        qtbot.wait(1)
+        _settle()
         assert splitter.sizes()[0] == 0
         assert page.dialog.height() == height
         splitter.setSizes(shown)
-        qtbot.wait(1)
+        _settle()
         assert page.dialog.height() == height
 
 
 @pytest.mark.parametrize("side", list(mp.CHANNEL_TEXTS))
-def test_no_channel_name_covers_a_spot_in_the_smallest_window(bench, qtbot, side) -> None:
+def test_no_channel_name_covers_a_spot_in_the_smallest_window(bench, side) -> None:
     page = bench.page
     page.dialog.resize(1, 1)
     # A bead in each corner of the channel, where the name of the channel can be.
@@ -1079,7 +1087,7 @@ def test_no_channel_name_covers_a_spot_in_the_smallest_window(bench, qtbot, side
     bench.load(stacked=side in ("top", "bottom"), beads=np.vstack([corners, _BEADS]))
     page.channels.setCurrentIndex(page.channels.findData(side))
     bench.fit()
-    qtbot.wait(1)
+    _settle()
     assert page.marks["pairs"] >= 4
     view = page._graphics.viewport().rect()
     names = [_name_box(page, channel) for channel in ("donor", "acceptor")]
@@ -1090,11 +1098,11 @@ def test_no_channel_name_covers_a_spot_in_the_smallest_window(bench, qtbot, side
             assert not any(name.adjusted(-2, -2, 2, 2).contains(at) for name in names)
 
 
-def test_the_dot_of_an_acceptor_spot_is_over_its_residual_line(bench, qtbot) -> None:
+def test_the_dot_of_an_acceptor_spot_is_over_its_residual_line(bench) -> None:
     page = bench.page
     bench.load(off=True)
     bench.fit()
-    qtbot.wait(1)
+    _settle()
     picture = page._graphics.grab()
     image, scale = picture.toImage(), picture.devicePixelRatio()
     worst = page._index(0)  # its line is the longest
@@ -1125,7 +1133,7 @@ def test_the_choices_are_those_of_the_core() -> None:
     assert set(mp.METHODS) == {mode.value for mode in ParticleDetectionMode}
 
 
-def test_the_page_opens_as_it_was_left_and_closes_with_the_menu(bench, qtbot) -> None:
+def test_the_page_opens_as_it_was_left_and_closes_with_the_menu(bench) -> None:
     page = bench.page
     bench.load()
     bench.fit()
