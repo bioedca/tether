@@ -104,6 +104,27 @@ MOLECULE_TABLE_COLUMNS: tuple[str, ...] = (
     "median_apparent_e",
 )
 
+#: The text columns of the CSV. The spreadsheet-safe form changes cells of these only.
+_TEXT_COLUMNS = frozenset(
+    {
+        "molecule_id",
+        "molecule_key",
+        "display_name",
+        "movie_id",
+        "source_filename",
+        "condition_id",
+        "condition_id_provisional",
+        "curation_label",
+        "category",
+        "correction_method",
+        "tags",
+    }
+)
+
+#: The first characters that make a spreadsheet read a text cell as a formula. White space
+#: before them does not help: an import can trim it (Calc's **Trim spaces**).
+_FORMULA_STARTS = ("=", "+", "-", "@")
+
 _CURATION_TEXT = {
     int(CurationLabel.ACCEPT): "accept",
     int(CurationLabel.UNCURATED): "uncurated",
@@ -162,6 +183,16 @@ def _fmt_float(value: float | None) -> str:
     if not np.isfinite(scalar):
         return ""
     return repr(scalar)
+
+
+def _spreadsheet_safe(text: str) -> str:
+    """The spreadsheet-safe form of a text cell: one ``'`` before text that needs it.
+
+    Text that starts with ``'`` gets one too, so removing one leading ``'`` from each cell
+    that has one always gives the stored text back.
+    """
+    needs_mark = text.lstrip().startswith(_FORMULA_STARTS) or text.startswith(("\t", "\r", "'"))
+    return f"'{text}" if needs_mark else text
 
 
 def _layers(intensity_quantity: str) -> tuple[str, str]:
@@ -334,6 +365,7 @@ def export_molecule_table_csv(
     *,
     intensity_quantity: str = "corrected",
     include_rejected: bool = True,
+    spreadsheet_safe: bool = False,
 ) -> ExportResult:
     """Export one CSV row per molecule (the ``/molecules`` scalars + derived E).
 
@@ -352,6 +384,14 @@ def export_molecule_table_csv(
 
     By default every molecule is included (``include_rejected=True`` — the CSV is a
     full inventory); set it ``False`` to drop ``REJECT`` rows.
+
+    By default a text cell is written as it is stored, so a spreadsheet can read a tag such
+    as ``=pilot`` or ``-1 state`` as a formula. ``spreadsheet_safe=True`` writes one ``'``
+    before each text cell that starts with ``=``, ``+``, ``-`` or ``@``, also after white
+    space, and before one that starts with a tab, a carriage return or ``'``. Removing one
+    leading ``'`` from each cell that has one gives the stored text back exactly. A number
+    cell is the same in the two forms. ``parameters`` records the choice as
+    ``spreadsheet_safe``.
 
     Raises
     ------
@@ -380,37 +420,41 @@ def export_molecule_table_csv(
             median_e = float(np.median(finite)) if n_finite else None
             bleach = molecules["bleach_frames"][i]
             frame_range = molecules["frame_range"][i]
-            writer.writerow(
-                [
-                    _to_str(molecules["molecule_id"][i]),
-                    _to_str(molecules["molecule_key"][i]),
-                    # The name the application's molecule list shows: the store row (#1979).
-                    f"mol-{i}",
-                    _to_str(molecules["movie_id"][i]),
-                    _to_str(molecules["source_filename"][i]),
-                    _to_str(molecules["condition_id"][i]),
-                    _to_str(molecules["condition_id_provisional"][i]),
-                    _curation_text(int(molecules["curation_label"][i])),
-                    _to_str(molecules["category"][i]),
-                    _fmt_float(float(molecules["quality_class"][i])),
-                    int(molecules["aperture_id"][i]),
-                    _fmt_float(float(molecules["alpha"][i])),
-                    _fmt_float(float(molecules["gamma"][i])),
-                    _fmt_float(float(molecules["delta"][i])),
-                    _to_str(molecules["correction_method"][i]),
-                    _fmt_float(float(molecules["correction_confidence"][i])),
-                    int(bleach[0]),
-                    int(bleach[1]),
-                    int(frame_range[0]),
-                    int(frame_range[1]),
-                    lo,
-                    hi,
-                    _to_str(molecules["tags"][i]),
-                    n_finite,
-                    _fmt_float(mean_e),
-                    _fmt_float(median_e),
+            cells = [
+                _to_str(molecules["molecule_id"][i]),
+                _to_str(molecules["molecule_key"][i]),
+                # The name the application's molecule list shows: the store row (#1979).
+                f"mol-{i}",
+                _to_str(molecules["movie_id"][i]),
+                _to_str(molecules["source_filename"][i]),
+                _to_str(molecules["condition_id"][i]),
+                _to_str(molecules["condition_id_provisional"][i]),
+                _curation_text(int(molecules["curation_label"][i])),
+                _to_str(molecules["category"][i]),
+                _fmt_float(float(molecules["quality_class"][i])),
+                int(molecules["aperture_id"][i]),
+                _fmt_float(float(molecules["alpha"][i])),
+                _fmt_float(float(molecules["gamma"][i])),
+                _fmt_float(float(molecules["delta"][i])),
+                _to_str(molecules["correction_method"][i]),
+                _fmt_float(float(molecules["correction_confidence"][i])),
+                int(bleach[0]),
+                int(bleach[1]),
+                int(frame_range[0]),
+                int(frame_range[1]),
+                lo,
+                hi,
+                _to_str(molecules["tags"][i]),
+                n_finite,
+                _fmt_float(mean_e),
+                _fmt_float(median_e),
+            ]
+            if spreadsheet_safe:
+                cells = [
+                    _spreadsheet_safe(str(cell)) if column in _TEXT_COLUMNS else cell
+                    for column, cell in zip(MOLECULE_TABLE_COLUMNS, cells, strict=True)
                 ]
-            )
+            writer.writerow(cells)
 
     provenance = write_provenance_sidecar(
         out_path,
@@ -422,6 +466,7 @@ def export_molecule_table_csv(
             "intensity_quantity": intensity_quantity,
             "include_rejected": include_rejected,
             "n_molecules": len(rows),
+            "spreadsheet_safe": spreadsheet_safe,
         },
     )
     return ExportResult(path=out_path, provenance_path=provenance, n_molecules=len(rows))
