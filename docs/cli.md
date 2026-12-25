@@ -2416,7 +2416,8 @@ plot builder.
 
 ```text
 tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--model MODEL]
-                        [--state NAME=K] [--efficiency {apparent,corrected}] [--force]
+                        [--state NAME=K] [--efficiency {apparent,corrected}]
+                        [--rate-unit {s,frame}] [--force]
                         path
 ```
 
@@ -2429,6 +2430,7 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 | `--model MODEL` | none | The idealization model that a model-derived plot reads. |
 | `--state NAME=K` | none | A state option of the plot: `state`, `init_state` or `final_state`. Give it once for each option. |
 | `--efficiency {apparent,corrected}` | `apparent` | The FRET efficiency that a FRET-efficiency histogram is drawn in (note 3). |
+| `--rate-unit {s,frame}` | s⁻¹ where the frame time is verified, else per frame | The unit of the rates of `population_dwell_times` (note 4). |
 | `--force` | off | Replace a file that exists (note 2). |
 
 1. A `SPEC` is `all`, for every molecule of the project, or a preset: `condition=VALUE`,
@@ -2443,6 +2445,11 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 3. Only `population_apparent_e_histogram` and `population_apparent_e_histogram_ci` can be
    drawn in corrected E. Any other plot given `corrected` is refused. The file keeps the
    choice, and *Corrected E* in the Analyze section sets it.
+4. `s` gives rates in s⁻¹ and times in seconds. `frame` gives rates per frame and times in
+   frames. Tether refuses `s` when a movie of the plot has no
+   [verified frame time](#tether-metadata), or when its movies have different frame times. The
+   message is the one that the Analyze section shows. Without the option, the file states no
+   unit. *Rates in s⁻¹* in the Analyze section sets it.
 
 The saved file has the mode of any new file under your umask, such as 0644 under umask 022 and
 0600 under umask 077.
@@ -2453,9 +2460,10 @@ The saved file has the mode of any new file under your umask, such as 0644 under
 - `1`: the write failed.
 - `2`: Tether refused before any write. The file exists and `--force` is not given, or the
   project cannot be found. Or the plot, a preset value or a state option is unknown to the plot.
-  Or two series have one name. Tether never replaces the project, or a file that is neither a
-  plot composition nor empty, also with `--force`. Or, with `--force`, the file is empty and
-  another save is still writing it, or it is empty and Tether cannot open it to check.
+  Or `--rate-unit s` is not available. Or two series have one name. Tether never replaces the
+  project, or a file that is neither a plot composition nor empty, also with `--force`. Or, with
+  `--force`, the file is empty and another save is still writing it, or it is empty and Tether
+  cannot open it to check.
 
 ### Example — save a dwell-time plot of every molecule
 
@@ -2486,6 +2494,10 @@ version 1 or 2 keeps no such choice, so it opens in apparent E. Tether reads the
 of the project for a file saved in corrected E. When that state does not allow corrected E,
 stderr says why, and the application refuses to open the file.
 
+Tether prints `rates: in s^-1` or `rates: per frame` for a file that states the unit of its rates.
+When the file states s⁻¹ and it is not available now, stderr says why, and the application refuses
+to open the file.
+
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
@@ -2495,7 +2507,7 @@ series out of the layer list and never draws it.
 - `0`: Tether read the file, and every series can be drawn.
 - `1`: Tether read the file, and at least one series cannot be drawn. stderr names each one and
   what is missing. Or the file is saved in corrected E, and the correction state does not allow
-  it now.
+  it now. Or the file states rates in s⁻¹, and they are not available now.
 - `2`: Tether refused the file. It cannot be read, it is not a plot composition, or it is of a
   format version that this Tether does not read.
 
@@ -3474,8 +3486,9 @@ pixel size and the channel roles (which half is the donor). Each value has an **
 - `unknown`: there is no value.
 
 A frame time is **verified** only when it comes from the file, or when you confirm it in a second
-call. A value that you type stays not verified until you confirm it. Tether stores this flag now.
-Rate calculations do not check it yet. That is planned work.
+call. A value that you type stays not verified until you confirm it. The Analyze section, `tether
+save-composition` and `tether open-composition` permit rates in s⁻¹ only when the frame time of
+each movie of the plot is verified. Without that, the rates are per frame.
 
 ```text
 tether metadata [-h] [--movie MOVIE_ID] [--frame-time SECONDS] [--pixel-size UM]
@@ -3890,7 +3903,8 @@ tether package verify [-h] [--json] package
 - `0`: the package is whole.
 - `1`: a file of the package could not be read.
 - `2`: bad command-line arguments, or a folder that is not a package that this Tether reads.
-- `3`: the package has a problem. One line names each problem.
+- `3`: the package has a problem. One line names each problem. A `README.txt` that is not UTF-8
+  is a problem too.
 
 ## `tether deposit`
 
@@ -3930,6 +3944,8 @@ These rules apply to all the forms:
   ([#955](https://github.com/bioedca/tether/issues/955)). A file with an error sends nothing.
   When the files are embargoed or restricted, the form prints a notice: the metadata of the
   record stays public.
+- **The printed commands.** A form can print the command to run next, or the one that recovers
+  from a failure. You can paste each one as it is, because its paths are quoted for your shell.
 - **No test sends to Zenodo.** The tests of these forms replay recorded answers.
 
 ## `tether deposit draft`
@@ -3950,6 +3966,9 @@ tether deposit draft [-h] --metadata FILE [--deposit-id ID] [--sandbox] project 
 | `--metadata FILE` | required | The deposit metadata file (JSON): the title, the authors, the description, the licence and the access. |
 | `--deposit-id ID` | none | Continue this draft. Without it, the latest draft that the project holds for the package on the site, or a new draft. |
 | `--sandbox` | off | Send to the sandbox site, a test that is never a publication. |
+
+Tether takes the writer lock first, and then chooses the draft. So a second command for the same
+package continues the draft of the first one, and does not make another.
 
 Tether records the draft before it sends the metadata. If Zenodo then refuses the metadata, the
 project still holds the draft. Run the form again to set the metadata.
@@ -4040,6 +4059,11 @@ tether deposit status [-h] [--deposit-id ID] [--package PACKAGE] [--sandbox] [--
 | `--sandbox` | off | Read the deposits of the sandbox site. |
 | `--json` | off | Print one JSON object: the site, and for each deposit its row, what Zenodo shows and any error. |
 
+If Zenodo gives the state of a deposit but not the list of its files, the output names the error.
+It also shows the state that Zenodo gave, with the DOI of a published record. Tether stores
+nothing until it has compared the files. In the JSON output, `remote.files_error` holds the error
+and `remote.doi` the DOI.
+
 A published record on the production site prints its citation. `tether status` also shows the
 deposit state of the project.
 
@@ -4076,8 +4100,8 @@ tether deposit publish [-h] [--sandbox] project package deposit_id
 | `--sandbox` | off | Publish on the sandbox site: a test that is never a publication. |
 
 Tether never sends the publish request again by itself. If the answer is lost, Tether reads the
-record again a few times. If Zenodo does not show it as published, the form exits `1`. Then run
-`tether deposit status` with `--package` later, and do not publish again before that.
+record again a few times. If Zenodo does not show it as published, the form exits `1` and prints
+the `tether deposit status` command to run later. Do not publish again before that.
 
 **Exit codes:**
 
@@ -4099,7 +4123,8 @@ $ tether deposit upload exp.tether exp-package --sandbox
 Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
 The draft 1021 holds each file of the package complete
   files: 9
-  next: tether deposit publish exp.tether exp-package 1021 --sandbox (a publication cannot be undone)
+  warning: a publication cannot be undone
+  next: tether deposit publish exp.tether exp-package 1021 --sandbox
 $ tether deposit publish exp.tether exp-package 1021 --sandbox
 Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
 Published the draft 1021: 10.5072/zenodo.1021, https://sandbox.zenodo.org/records/1021
