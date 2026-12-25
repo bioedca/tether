@@ -207,6 +207,22 @@ def test_review_factors_moves_the_focus_to_the_page_list(section_shell, qtbot, f
     assert dock.isWindow() == floating
 
 
+def test_the_page_list_shows_its_focus_with_no_key_pressed(section_shell, qtbot) -> None:
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    page_list = shell.factor_review._switch
+    shell.factor_review_dock.raise_()
+    shell.molecule_list.setFocus()
+    plain = page_list.grab().toImage()
+    shell.show_factor_review()
+    assert page_list.hasFocus()
+    assert page_list.grab().toImage() != plain
+    shell.molecule_list.setFocus()
+    assert page_list.grab().toImage() == plain
+
+
 def test_review_factors_leaves_the_focus_alone_with_no_project(section_shell, qtbot) -> None:
     from pyqtgraph.Qt import QtWidgets
 
