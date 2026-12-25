@@ -196,8 +196,46 @@ def test_a_completed_preview_gives_every_stage_an_ok_outcome_and_a_detail() -> N
     details = {row[0]: row[2] for row in rows}
     assert details["detect"] == "3 donor, 3 acceptor spots"
     assert details["pair"] == "3 control-point pairs"
+    rms = preview.registration.rms_residual
+    assert details["register"] == f"RMS {rms:.3f} px, gate 0.5 px (native)"
     assert details["colocalize"].startswith("3 molecules (partner-in-both 3")
     assert details["extract"] == f"3 traces of {_N_FRAMES} frames"
+
+
+def _tmap_channels():
+    """The two decoded channels of a ``.tmap`` for the synthetic movie, +1 px in its half."""
+    from tether.imaging.register import PolyTransform2D, TmapChannel
+
+    def shift(dx: float) -> PolyTransform2D:
+        a, b = np.array([dx, 1.0, 0, 0, 0, 0]), np.array([0, 0, 1.0, 0, 0, 0])
+        return PolyTransform2D(a=a, b=b, norm_xy=np.eye(3), norm_uv=np.eye(3))
+
+    none = np.zeros((0, 2))
+    return {
+        0: TmapChannel(0, np.array([[1, 1], [64, 48]]), none, shift(0.0), shift(0.0)),
+        1: TmapChannel(1, np.array([[1, 49], [64, 96]]), none, shift(1.0), shift(-1.0)),
+    }
+
+
+@pytest.mark.parametrize("source", ["tmap", "map_path"])
+def test_a_residual_that_was_not_measured_is_said_in_words(tmp_path, monkeypatch, source) -> None:
+    """A ``.tmap``, or a map file made from one, has no residual to show (#2226)."""
+    from tether.imaging.calibrate import registration_map_from_tmap, save_map
+    from tether.project import extract
+
+    if source == "tmap":  # the one real .tmap is in the large tier, so its decode is replaced
+        path = tmp_path / "beads.tmap"
+        path.write_bytes(b"decoded by the line below")
+        monkeypatch.setattr(extract, "read_tmap", lambda _path: _tmap_channels())
+    else:
+        path = save_map(registration_map_from_tmap(_tmap_channels()), tmp_path / "beads.npz")
+    movie, preview = sp.run_preview(
+        _write_movie(tmp_path / "movie.tif"), ExtractOptions(), **{source: path}
+    )
+    movie.close()
+    assert np.isnan(preview.registration.rms_residual)
+    row = next(row for row in sp.stage_rows(preview) if row[0] == "register")
+    assert row == ("register", "ok", "no control points to measure a residual (imported)")
 
 
 def test_a_failed_stage_says_why_and_later_stages_are_not_run() -> None:

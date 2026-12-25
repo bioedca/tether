@@ -32,6 +32,10 @@ number key there and here. Each is one write of the whole list, through the same
 callable, and neither changes a molecule's category. Both are refused, with the reason,
 once the condition has a category: they start a list and never merge into one.
 
+A condition that is not named yet (**Process → Conditions…**) holds no list, so the library
+refuses its first category. The editor then shows [`NOT_NAMED`][] in place of the library's
+text (#2143).
+
 Each change is one step of **Edit → Undo** (#1939), once the dialog is closed.
 """
 
@@ -40,12 +44,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.messages import RefusalMessage
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from pyqtgraph.Qt import QtWidgets
 
 __all__ = [
+    "NOT_NAMED",
     "STARTER_SET",
     "CategoryEdit",
     "CategoryEditor",
@@ -57,6 +64,13 @@ __all__ = [
 #: (#1964). They are neutral on purpose, a start to rename rather than a scheme: the
 #: library has no preset list (PRD §5.1), and this one is written only when asked.
 STARTER_SET: tuple[str, ...] = ("static", "dynamic", "aggregate", "other")
+
+#: Why a condition that is not named yet takes no category, and what to do (#2143).
+NOT_NAMED = RefusalMessage(
+    "No category added",
+    "this condition is not named yet",
+    "close this window, then choose Process → Conditions… and name it",
+)
 
 
 @dataclass(frozen=True)

@@ -608,6 +608,42 @@ def test_without_a_start_callable_the_buttons_stay_disabled(qapp, qtbot) -> None
     assert editor.copy_from() is None
 
 
+# --- a condition that is not named yet (#2143) ---------------------------------------
+
+
+@pytest.mark.parametrize("change", ["add", "use_starter_set"])
+def test_a_category_of_a_condition_not_named_yet_is_refused_in_plain_words(
+    shell, tmp_path, monkeypatch, change
+) -> None:
+    from _analysis_store import build_store_with_channels
+
+    # Extracted, and Process → Conditions… not used yet: no row for the condition.
+    values = np.full((2, N_FRAMES), 500.0)
+    project, _keys = build_store_with_channels(tmp_path, values, values, name="new.tether")
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    editor, _ = _editor(shell, monkeypatch)
+    editor.name_field.setText("bound")
+
+    edit = getattr(editor, change)()
+
+    assert not edit.ok
+    assert (
+        editor.message
+        == shell.status_message
+        == (
+            "No category added. This condition is not named yet. "
+            "Close this window, then choose Process → Conditions… and name it."
+        )
+    )
+    assert editor.names == ()
+    assert editor.name_field.text() == "bound"  # kept, to add once the condition is named
+
+    project.sync_conditions()
+    assert getattr(editor, change)().ok
+    assert editor.names
+
+
 # --- Enter in a text field stays in the field (#1963) -------------------------------
 
 

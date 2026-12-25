@@ -3445,7 +3445,7 @@ molecules, with `reject` in the `curation_label` column. The command prints the
 ```text
 tether export table [-h] -o OUTPUT [--overwrite]
                     [--intensity-quantity {corrected,raw}]
-                    [--exclude-rejected]
+                    [--exclude-rejected] [--spreadsheet-safe]
                     projects [projects ...]
 ```
 
@@ -3456,10 +3456,14 @@ tether export table [-h] -o OUTPUT [--overwrite]
 | `--overwrite` | off | Replace an existing output file and its provenance file. |
 | `--intensity-quantity {corrected,raw}` | `corrected` | Which trace layer to read (`intensity_quantity`). |
 | `--exclude-rejected` | off | Leave rejected molecules out of the table (`include_rejected=False`). |
+| `--spreadsheet-safe` | off | Write a `'` before each text cell that a spreadsheet can read as a formula (`spreadsheet_safe=True`, note 2). |
 
 **Notes**
 
 1. Tether creates the folder if it is absent.
+2. Without this option, each text cell is written as it is stored. A spreadsheet can then read a
+   tag such as `=pilot` or `-1 state` as a formula. A script can read either form
+   ([text that a spreadsheet reads as a formula](reference/exports.md#text-that-a-spreadsheet-reads-as-a-formula)).
 
 ```console
 $ tether export table movie.tether -o molecules.csv
@@ -3980,7 +3984,7 @@ Tether refuses these locks, and it writes nothing:
 - a lock of another computer or of another user, also a stale one. For a project, the
   application can take over a stale lock after a typed confirmation
   ([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
-- a corrupt lock, whose holder is unknown.
+- a corrupt lock, such as one with damaged bytes, whose holder is unknown.
 
 > **Warning.** Do not delete a `.lock` file by hand. The lock of a Tether that still runs
 > protects the file that it writes.

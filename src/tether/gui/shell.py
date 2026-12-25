@@ -281,6 +281,10 @@ _FIRST_SIZE_CAP = (1600, 1000)
 #: is put there after the window has its size ([`tether.gui.update_notice`][]).
 _QUESTION_ROOM = 80
 
+#: How many molecules of each group the status line names when an action on several molecules
+#: failed part way; the message's details name every one (#1895).
+_NAMES_SHOWN = 10
+
 #: The docks built on first use, after the stored layout was restored (#628). A stored
 #: layout that places a dock the window lacks and that is not one of these names a dock
 #: this version no longer has (#1933).
@@ -611,6 +615,41 @@ def _new_movie_panel() -> Any:
     from tether.gui.movie_panel import NapariMoviePanel
 
     return NapariMoviePanel(title="Tether — movie", show=False)
+
+
+def _main_window() -> Any:
+    """Return the main window, whose Tab passes over each dock behind another tab (#2140).
+
+    Qt does not hide a dock whose tab is not the selected one. It moves the dock out of the
+    window, up and to the left, so Tab went on into the controls that nobody could see.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    hidden = QtCore.Qt.WidgetAttribute.WA_WState_Hidden
+
+    def behind_a_tab(dock: Any) -> bool:
+        # The test Qt itself makes before it says that a dock became visible or invisible.
+        place = dock.geometry()
+        return not (dock.isHidden() or dock.isFloating()) and (
+            place.right() < 0 or place.bottom() < 0
+        )
+
+    class _MainWindow(QtWidgets.QMainWindow):
+        def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802 - Qt override
+            # Qt asks the window for the next control of each widget in it, and its search
+            # passes over what is marked as hidden. The mark alone sends no event and moves
+            # nothing. To move the focus on from a control out of sight is no way round it:
+            # a control can act when it loses the focus, as the movie viewer's fields do.
+            behind = [d for d in self.findChildren(QtWidgets.QDockWidget) if behind_a_tab(d)]
+            for dock in behind:
+                dock.setAttribute(hidden, True)
+            try:
+                return super().focusNextPrevChild(forward)
+            finally:
+                for dock in behind:
+                    dock.setAttribute(hidden, False)
+
+    return _MainWindow()
 
 
 def _elided_label() -> Any:
@@ -1147,7 +1186,7 @@ class TetherShell:
         # when it starts, whose section its Go to result opens (#2063).
         from tether.gui.tasks import JobLog
 
-        self._jobs = JobLog(project=lambda: self._project_path)
+        self._jobs = JobLog(project=lambda: self._project_path, identity=_file_identity)
         # The open "Idealize project…" dialog, retained while it shows, or None.
         self._idealize_dialog: Any | None = None
         # Whether Analyze's **Idealize now…** opened it: its plot then reads the new model.
@@ -1271,7 +1310,7 @@ class TetherShell:
         self._detail.changed.connect(self._analysis_section.set_detail_level)
         self._preferences_dialog: Any | None = None
 
-        self._window = QtWidgets.QMainWindow()
+        self._window = _main_window()
         self._window.setWindowTitle(_APP_NAME)
         # Refresh a writable GUI session well before the canonical 30-minute
         # staleness boundary. Retained refresh preserves the acquisition nonce and
@@ -3047,6 +3086,8 @@ class TetherShell:
         )
         self._act_assign_category = menu.addAction("Assign category (&overflow)…")
         self._act_assign_category.triggered.connect(self.show_overflow_picker)
+        # Categories…, the next entry, offers the one "Go to this step" of the two (#2143).
+        menu.removeAction(self.require(self._act_assign_category, "traces").go_action)
         self._act_edit_categories = menu.addAction("&Categories…")
         self._act_edit_categories.triggered.connect(lambda: self.show_category_editor())
         self.require(self._act_edit_categories, "traces")
@@ -3133,6 +3174,12 @@ class TetherShell:
         self._act_locate_movie_folder.triggered.connect(self._locate_movie_folder_dialog)
         self._act_download_movie = menu.addAction("&Download and open movie…")
         self._act_download_movie.triggered.connect(self._download_movie_dialog)
+        for entry in (
+            self._act_locate_movie,
+            self._act_locate_movie_folder,
+            self._act_download_movie,
+        ):
+            self.require(entry, PROJECT_OPEN)  # they act on the project's movies (#2143)
         # Finish curation (#1927, ADR-0171): the open movie's curation is finished for now,
         # with a rule for its undecided molecules; Reopen curation returns it to curation.
         menu.addSeparator()
@@ -7002,8 +7049,10 @@ class TetherShell:
             off = f"Not available: the project is read-only: {self._curation_read_only_reason}"
         self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
         self._trace_dock.tags.set_editable(enabled, "" if enabled else off)
-        self._act_import.setEnabled(enabled)
-        self._act_validate_conditions.setEnabled(enabled)
+        for entry in (self._act_import, self._act_validate_conditions):
+            entry.setEnabled(enabled)
+            entry.setToolTip("" if enabled else off)  # "" shows the entry's own text (#2143)
+            entry.setStatusTip("" if enabled else off)
         self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
         self._act_import_analysis.setEnabled(self._idealize_future is None)
@@ -10042,6 +10091,7 @@ class TetherShell:
         keys = [c.molecule_key for c in candidates]
         before = {k: _read_or_none(lambda k=k: curation_snapshot(project.path, k)) for k in keys}
         failure: Exception | None = None
+        logged: tuple[str, ...] = ()
         try:
             self._guard_session_write(project, nonce)
             written: tuple[str, ...] = threshold_reject_held(
@@ -10055,16 +10105,23 @@ class TetherShell:
             self._status(f"{verb} refused: {exc}")
             return 0
         except ThresholdRejectIncomplete as exc:
-            written, failure = exc.written, exc
+            written, logged, failure = exc.written, exc.logged, exc
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             written, failure = (), exc
+        unchanged: list[str] = []
+        unclear: list[str] = []
         if failure is not None:
-            # A reject that failed part way can have changed its molecule.
+            # A reject that failed part way can have changed its molecule: one that is not
+            # known to be as before loses its entries, as in _keep_history_if_unchanged.
             for key in keys:
-                if key not in written:
-                    self._keep_history_if_unchanged(
-                        key, before[key], lambda key=key: curation_snapshot(project.path, key)
-                    )
+                if key in written:
+                    continue
+                now = _read_or_none(lambda key=key: curation_snapshot(project.path, key))
+                if now is not None and now == before[key]:
+                    unchanged.append(key)
+                else:
+                    unclear.append(key)
+                    self._forget_undo(key)
         rows = {c.molecule_key: c.row for c in candidates}
         self._record_bulk_undo(
             project,
@@ -10083,7 +10140,21 @@ class TetherShell:
             self._queue_readiness_refresh()
             self._after_states_changed()
         if failure is not None:
-            self._status(f"{verb} failed after {len(written)} of {len(keys)}: {failure}")
+            self._post_part_way(
+                f"{verb} of movie {name}",
+                (
+                    ("rejected", logged),
+                    (
+                        "rejected without a stored reason",
+                        [key for key in written if key not in logged],
+                    ),
+                    ("not rejected", unchanged),
+                    ("in a state that is not known", unclear),
+                ),
+                failure.__cause__ or failure,
+                "Edit > Undo takes the rejects back" if self._undo_holds(written) else "",
+                rows=rows,
+            )
         else:
             self._status(
                 f"Threshold-rejected {len(written)} undecided molecule"
@@ -10091,6 +10162,46 @@ class TetherShell:
                 "Edit > Undo takes them back"
             )
         return len(written)
+
+    def _undo_holds(self, keys: Sequence[str]) -> bool:
+        """Whether the next undo is the bulk step that changed exactly ``keys`` (#1895)."""
+        entry = self._undo.undo_entry
+        return bool(keys) and entry is not None and entry.keys == tuple(keys)
+
+    def _post_part_way(
+        self,
+        action: str,
+        groups: Iterable[tuple[str, Sequence[str]]],
+        cause: BaseException,
+        after: str = "",
+        *,
+        rows: Mapping[str, int] | None = None,
+    ) -> None:
+        """Say what a failed action on several molecules did to each of them (#1895).
+
+        Each of ``groups`` is what became of some molecules and their keys; an empty one is
+        left out. The status line gives each count with the first names, and the details
+        that the Messages panel shows under it name every molecule with its key. ``rows``
+        are the ``/molecules`` rows that name the molecules, where the caller knows them.
+        """
+        from tether.gui.messages import Level
+
+        counts: list[str] = []
+        details: list[str] = []
+        for what, keys in groups:
+            if not keys:
+                continue
+            names = [
+                self.molecule_name(key, self._list_row(rows[key]) if rows and key in rows else None)
+                for key in keys
+            ]
+            details += [f"{n}: {what} (key {key})" for n, key in zip(names, keys, strict=True)]
+            shown = ", ".join(names[:_NAMES_SHOWN])
+            if len(names) > _NAMES_SHOWN:
+                shown += f" and {len(names) - _NAMES_SHOWN} more"
+            counts.append(f"{len(names)} {what} ({shown})")
+        text = f"{action} failed: {'; '.join(counts)}. Cause: {str(cause).rstrip('.')}"
+        self._messages.post(f"{text}. {after}" if after else text, Level.ERROR, details=details)
 
     def _record_bulk_undo(
         self,
@@ -10619,9 +10730,10 @@ class TetherShell:
                 self._undo.discard(redo=redo)
             self._sync_undo_actions()
             self._refresh_undo_rows(project, entry)
-            self._status(
-                f"{verb} {entry.description} failed: {exc}; it is no longer on the {verb} list"
-            )
+            if not self._report_part_way_step(project, entry, verb, exc):
+                self._status(
+                    f"{verb} {entry.description} failed: {exc}; it is no longer on the {verb} list"
+                )
             return False
         if redo:
             self._undo.redone()
@@ -10632,6 +10744,54 @@ class TetherShell:
         self._select_undo_row(entry)
         self._after_states_changed()
         self._status(f"{verb} {entry.description}")
+        return True
+
+    def _report_part_way_step(
+        self, project: Project, entry: UndoEntry, verb: str, cause: Exception
+    ) -> bool:
+        """Name what a failed ``verb`` of a bulk step wrote and what it did not (#1895).
+
+        The stored state of each molecule is read again, so a molecule whose own write failed
+        part way is not counted as untouched. Returns ``False``, with nothing said, for an
+        action on one molecule and when no molecule of the step changed.
+        """
+        if entry.kind not in (CURATION_BULK, WINDOW_BULK):
+            return False
+        old, new = (entry.before, entry.after) if verb == "Redo" else (entry.after, entry.before)
+        origin, target = dict(old), dict(new)
+        now = dict(_read_or_none(lambda: self._read_entry_state(project, entry)) or ())
+        if now == origin:
+            return False
+        written: list[str] = []
+        bare: list[str] = []
+        kept: list[str] = []
+        other: list[str] = []
+        for key in entry.keys:
+            state = now.get(key)
+            if state is not None and state == target[key]:
+                written.append(key)
+            elif state is not None and state == origin[key]:
+                kept.append(key)
+            elif (
+                entry.kind == CURATION_BULK
+                and state is not None
+                and state.label == target[key].label
+            ):
+                bare.append(key)  # the label is stored, its reason row is not
+            else:
+                other.append(key)
+        self._after_states_changed()
+        self._post_part_way(
+            f"{verb} {entry.description}",
+            (
+                ("written back", written),
+                ("written back without a stored reason", bare),
+                ("not written back", kept),
+                ("in another state" if now else "in a state that is not known", other),
+            ),
+            cause,
+            f"The step is no longer on the {verb} list",
+        )
         return True
 
     def _read_entry_state(self, project: Project, entry: UndoEntry) -> object:
@@ -10666,13 +10826,15 @@ class TetherShell:
         ``/settings/tag_audit`` for a tag, whose ``reason`` column then reads ``undo`` or
         ``redo``. A category list has no log: it is written whole, and only the molecules a
         rename wrote gain rows. ``write_guard``, when given, runs before each molecule's write
-        of a photobleach mark or a rename, so a lock lost part way stops the writes.
+        of a bulk step or a rename, so a lock lost part way stops the writes.
         """
         key = entry.molecule_key
         labeler = self._labeler_kwargs()
         if entry.kind == CURATION_BULK:
             # One step for every molecule of a threshold reject (#643), each by new rows.
             for each, snap in state:
+                if write_guard is not None:
+                    write_guard()
                 project.restore_curation(
                     each,
                     snap.label,
@@ -11014,6 +11176,22 @@ class TetherShell:
         names = self._current_category_names(condition_id)
         return CategoryEdit(ok=False, names=names, message=message)
 
+    @staticmethod
+    def _category_refusal(verb: str, exc: Exception, project: Project, condition_id: str) -> str:
+        """What to tell the user of ``exc``, which stopped a name from joining a list.
+
+        The library takes no list for a condition that is not named yet, and its text names
+        the store; the user reads [`NOT_NAMED`][tether.gui.category_editor.NOT_NAMED] (#2143).
+        """
+        from tether.gui.category_editor import NOT_NAMED
+        from tether.services.curation import condition_key
+
+        if isinstance(exc, KeyError):
+            with suppress(Exception):  # unreadable: the library's own text stands
+                if condition_key(project.path, condition_id) is None:
+                    return NOT_NAMED.line
+        return f"{verb} failed: {exc}"
+
     def _category_done(self, names: Sequence[str], message: str) -> CategoryEdit:
         """Report ``message``, show the new names on the keys, and return the edit."""
         from tether.gui.category_editor import CategoryEdit
@@ -11108,7 +11286,9 @@ class TetherShell:
                 lambda names: f"add of category “{names[-1]}”",
             )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
-            return self._category_failed(f"{verb} failed: {exc}", condition_id)
+            return self._category_failed(
+                self._category_refusal(verb, exc, project, condition_id), condition_id
+            )
         return self._category_done(names, f"Category {len(names)} ({names[-1]}) added")
 
     def rename_category(
@@ -11285,7 +11465,9 @@ class TetherShell:
                 lambda _names: "start of the category list",
             )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
-            return self._category_failed(f"{action} failed: {exc}", condition_id)
+            return self._category_failed(
+                self._category_refusal(action, exc, project, condition_id), condition_id
+            )
         count = len(stored)
         noun = "category" if count == 1 else "categories"
         return self._category_done(stored, f"{action}: {count} {noun} added, keys 1 to {count}")

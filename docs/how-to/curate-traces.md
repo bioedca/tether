@@ -181,6 +181,10 @@ hide or show the path and its lines. This changes the view only. The path stays 
 2. Press **Left arrow** or **Up arrow** for the previous one.
 3. Or click a name in the list.
 
+A table of the **Factor review** dock is different while it has the focus. There,
+**Up arrow** and **Down arrow** choose a row of the table. **Left arrow** and
+**Right arrow** still change the molecule.
+
 ### See the state of each molecule
 
 The list is a table. Each row is one molecule. The **Name** column always shows. The
@@ -439,6 +443,10 @@ ranker learns from it as from any other reject.
 To take back the whole action, choose **Edit → Undo threshold-reject**. One undo gives
 each of its molecules back its earlier state.
 
+A write can fail part way, for example when the disk is full. Then the status bar gives the
+molecules that are rejected and those that are not. A molecule can also be rejected with no
+stored reason. The undo takes back every molecule that is rejected.
+
 **Threshold-reject…** is off until the ranker's scores arrive. Point at it to see why.
 
 ### Find the traces like the selected one
@@ -623,6 +631,10 @@ Some controls work only at some steps of the corrections. They are **Process →
 correction pass…** and the buttons of the **Corrected review** panel. When one of them is
 disabled, its tooltip and the status bar say what it needs. They also say where the
 corrections are and what to do next. That table is `STATE_REQUIREMENTS` in the same module.
+
+In a read-only project, **Process → Conditions…** and **Process → Import return leg…** are
+disabled. The banner **Read-only project** gives the reason on every system. On Windows and
+Linux, the tooltip of the menu command gives it too. The macOS menu bar shows no tooltip.
 
 The menu commands use your operating system's standard keys. Each key includes a modifier
 key or is a function key, so no menu command replaces a curation key. On macOS, use Cmd
@@ -873,6 +885,9 @@ Two names in one list cannot be the same. A name that is already in the list is 
 and the window says why. The changes save to the project at once. They are not available
 when the project is read-only.
 
+A condition that is not named yet cannot have a category. The window then tells you to
+[name the condition](#name-the-conditions) first.
+
 The digits and letters type into the name field of this window. There they never curate.
 
 ### Name the conditions
@@ -992,6 +1007,12 @@ Undo does not take back a correction pass, an idealization, an import or a chang
 
 Sometimes Tether cannot read a molecule's state around an action, or a write fails part way.
 Then Tether keeps what was stored and removes that molecule's actions from both lists.
+
+The undo or redo of a threshold reject writes several molecules, and it can fail part way. So
+can that of **Mark photobleach for all molecules**. Then the status bar gives the molecules
+that were written back and those that were not. It names at most ten of each. The **Messages**
+panel names them all under the message. The action leaves the lists, so correct the other
+molecules by hand.
 
 An import or a bulk reject can also change a molecule after an action on the list. Then the
 undo of that action does not run. The status bar says so, and the molecule's actions leave

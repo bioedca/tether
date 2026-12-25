@@ -1774,6 +1774,68 @@ def test_the_model_label_keeps_the_no_correction_warning(qtbot) -> None:
 
 @pytest.mark.gui
 @_needs_qt
+@pytest.mark.parametrize("theme_name", ["light", "dark"])
+@pytest.mark.parametrize("lines", [1, 2])
+def test_a_line_behind_the_fret_note_shows_and_the_note_stays_readable(
+    qtbot, theme_name, lines
+) -> None:
+    """#2159: the note is read over the trace and the path, and neither is hidden by it."""
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    # E swings between 0.7 and 1.0, so the trace and the path cross the whole note.
+    high = np.tile([0.7, 1.0, 0.85, 0.95], 30)
+    trace = TraceView(donor=1000 * (1 - high), acceptor=1000 * high)
+    active = theme.theme(theme_name)
+    paper, text = active.color("plot-background"), active.color("text")
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.apply_theme(active)
+        dock.widget.resize(900, 700)
+        dock.set_corrected_refusal(None)
+        dock.set_efficiency("corrected" if lines == 2 else "apparent")
+        dock.set_trace(trace)
+        narrowest = dock.widget.minimumSizeHint().width()
+        dock.set_idealization(high, "vbconhmm")
+        dock.widget.show()
+        assert len(dock.fret_note.split("\n")) == lines
+        assert dock.widget.minimumSizeHint().width() == narrowest
+
+        note = dock._fret_note
+        scene_box = note.item.mapRectToScene(note.item.boundingRect())
+        box = dock.graphics.mapFromScene(scene_box).boundingRect()
+        curves = {
+            "the trace": (dock.fret_curve, dock.fret_window_curve),
+            "the path": (dock.idealization_curve,),
+        }
+
+        def picture(shown: str | None, *, with_note: bool) -> np.ndarray:
+            """The colours under the note with only one line drawn, as rows of ``#rrggbb``."""
+            for name, items in curves.items():
+                for item in items:
+                    item.setVisible(name == shown)
+            note.setVisible(with_note)
+            image = dock.graphics.grab(box).toImage()
+            return np.array(
+                [
+                    [image.pixelColor(x, y).name() for x in range(image.width())]
+                    for y in range(image.height())
+                ]
+            )
+
+        contrast = np.vectorize(theme.contrast_ratio)
+        letters = picture(None, with_note=True) != paper
+        for name in curves:
+            bare, noted = (picture(name, with_note=on) for on in (False, True))
+            # The line's own pixels that the note's paper covers, between the letters.
+            covered = noted[(contrast(bare, paper) >= 4.0) & ~letters & (noted != bare)]
+            assert covered.size > 50, name
+            assert np.median(contrast(covered, paper)) >= 1.4, name  # 1.0 is hidden
+            assert np.median(contrast(covered, text)) >= 4.5, name
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_e_histogram_marks_each_state_of_the_fit(qtbot) -> None:
     from pyqtgraph.Qt import QtGui
 

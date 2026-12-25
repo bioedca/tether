@@ -84,7 +84,7 @@ _EXPECTED_OPTION_COUNTS = {
     "status": 2,
     "idealize": 12,
     "metadata": 5,
-    "export table": 4,
+    "export table": 5,
     "export traces": 5,
     "export subset": 6,
     "apertures": 11,
