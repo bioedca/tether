@@ -63,6 +63,7 @@ __all__ = [
     "review_text",
     "stale_warning",
     "state_line",
+    "state_words",
 ]
 
 #: The title of the page's dock.
@@ -129,16 +130,24 @@ _WAY_BACK = (
 )
 
 
+def state_words(state: str) -> str:
+    """Return the correction state ``state`` in plain words, for a line of the window (#2142).
+
+    The window shows no name of a state. ``tether status`` prints it, and the guide Apply
+    corrections has a table of the names and these words.
+    """
+    return STATE_WORDS.get(state, (state, ""))[0]
+
+
 def state_line(state: str | None) -> str:
     """Return the correction state ``state`` in plain words, with what to do next (#1969).
 
-    The name of the state follows in brackets, as ``tether status`` prints it. ``None`` is a
-    state that could not be read.
+    ``None`` is a state that could not be read.
     """
     if state is None:
         return "Corrections: the correction state could not be read."
-    words, then = STATE_WORDS.get(state, (state, ""))
-    return f"Corrections: {words} ({state}). {then}".rstrip()
+    then = STATE_WORDS.get(state, (state, ""))[1]
+    return f"Corrections: {state_words(state)}. {then}".rstrip()
 
 
 def _snapshot_line(status: ReviewStatus) -> str:

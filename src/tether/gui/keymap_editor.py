@@ -93,11 +93,16 @@ def _fit_placeholder(field: QtWidgets.QLineEdit) -> None:
 
 
 def chord_label(key: int, modifiers: int = 0) -> str:
-    """Return the native text of a chord, as the cheat-sheet shows it (``Space``, ``Shift+N``)."""
+    """Return the native text of a chord, as the cheat-sheet shows it (``Space``, ``Shift+N``).
+
+    The plus key after a joining ``+`` is named, so the chord reads ``Shift+Plus`` and not
+    ``Shift++`` (#2142). macOS joins with no ``+``, so ``⇧+`` stays.
+    """
     from pyqtgraph.Qt import QtGui
 
     native = QtGui.QKeySequence.SequenceFormat.NativeText
-    return QtGui.QKeySequence(_as_int(key) | _as_int(modifiers)).toString(native)
+    label = QtGui.QKeySequence(_as_int(key) | _as_int(modifiers)).toString(native)
+    return f"{label[:-1]}Plus" if label.endswith("++") else label
 
 
 def editable_commands(defaults: Keymap, *saved: Keymap) -> list[Command]:

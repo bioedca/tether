@@ -204,7 +204,7 @@ def test_a_state_requirement_says_what_is_missing_and_what_to_do(control) -> Non
         words, then = STATE_WORDS[state]
         assert reason == (
             f"Not available: {requirement.control} needs {requirement.needs}. "
-            f"Corrections: {words} ({state}). {then}"
+            f"Corrections: {words}. {then}"
         )
         # What to do: the next step of the state, or how to leave a finished review.
         assert then.startswith(("Next: ", "An edit ")), state

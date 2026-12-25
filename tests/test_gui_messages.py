@@ -687,6 +687,43 @@ def test_the_extraction_page_says_that_no_preview_has_run(qtbot) -> None:
         section.close()
 
 
+def test_the_retrain_refusal_names_the_button_and_logs_the_cause(shell, qtbot, tmp_path) -> None:
+    """The Ranker says "press Compute now", not the name of a function (#2142)."""
+    from test_services_ranking import ranked_store
+
+    project, _ = ranked_store(tmp_path, features=False)
+    assert shell.load_project(project.path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20_000)
+    assert shell.finish_movie()
+    assert not shell.retrain_model()
+    said = (
+        "Retrain unavailable: the project has no feature values; press Compute now to compute them."
+    )
+    assert shell.ranker_panel.offer_text == said
+    message = shell.messages.latest
+    assert message.text == f"Ranker: {said}" and message.level is Level.WARNING
+    assert "compute_features" in message.details[0] and message.details[0] in _log_text(shell)
+
+
+@pytest.mark.parametrize(
+    ("state", "words"),
+    [
+        ("CALIBRATION_BLOCKED", "The corrections are blocked, so corrected analysis waits."),
+        ("BLEEDTHROUGH_REQUIRED", "There is no valid leakage factor α yet."),
+    ],
+)
+def test_the_correction_banner_and_summary_name_no_state(state, words) -> None:
+    from tether.gui.corrections import failure_banner_text, summary_fields
+    from tether.project.correct import CorrectionSummary
+    from tether.services.corrections import CorrectionFailure, CorrectionPassResult
+
+    text = failure_banner_text(CorrectionFailure(state, ("a",), False, ""))
+    assert words in text and _CAPITALS.search(text) is None
+    summary = SimpleNamespace(**dict.fromkeys(CorrectionSummary.__dataclass_fields__, 0))
+    shown = dict(summary_fields(CorrectionPassResult(summary, state)))["Correction state"]
+    assert " " in shown and _CAPITALS.search(shown) is None
+
+
 def test_the_import_refusal_has_the_readers_words_in_its_details_only() -> None:
     from tether.gui.import_page import Refusal, refusal_text
 
@@ -728,15 +765,8 @@ _NAMES = re.compile(r"compute_features|sidecar_python=|PRD Appendix")
 #: A name in capitals with an underscore, such as an environment variable or a state name.
 _CAPITALS = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 
-#: The messages that still name one. The issue that owns the page converts each (#1924 leaves
-#: them out of its scope). Remove an entry when its message is converted; add none.
-_STILL_NAMED = {
-    ("corrections.py", "CALIBRATION_BLOCKED"),
-    ("corrections.py", "BLEEDTHROUGH_REQUIRED"),
-    ("factor_review.py", "CALIBRATION_APPROVED"),
-    ("shell.py", "ANALYSIS_READY"),
-    ("shell.py", "CORRECTED_REVIEW"),
-}
+#: The messages that still name one: none since #2142. Add none.
+_STILL_NAMED: set[tuple[str, str]] = set()
 #: Strings with a space that are not messages: an error for a caller, and a script.
 _NOT_SHOWN = {("curation.py", "ASSIGN_CATEGORY"), ("curation.py", "CLEAR_CATEGORY")}
 _NOT_SHOWN |= {("update_handoff.py", "TETHER_LNK")}

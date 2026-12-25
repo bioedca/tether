@@ -505,7 +505,8 @@ def test_no_feature_values_says_why(qtbot, shell, tmp_path) -> None:
     assert shell.similar_panel.rows() == []
     # What happened, why, and what to do next (#1924), with the action that does it (#1967).
     what, why, todo = shell.similar_panel.header.splitlines()
-    assert what.startswith("No traces like ") and what.endswith(" in its movie.")
+    # No search was possible, so it does not say that there are no similar traces (#2142).
+    assert what == "No search ran for mol-0."
     assert why == "Why: the project has no feature values yet."
     assert todo == "What to do: press Compute now to compute them."
     assert shell.status_message == (
@@ -518,6 +519,13 @@ def test_no_feature_values_says_why(qtbot, shell, tmp_path) -> None:
     assert "compute_features" not in shell.status_message
     assert "Compute now" in shell.similar_panel.header
     assert not shell.similar_panel.compute_button.isHidden()
+
+
+def test_the_header_of_a_search_that_could_not_run_says_why() -> None:
+    from tether.gui.similar_panel import header_text
+
+    text = header_text("mol-0", "condition", count=0, features=(), reason="it has no condition")
+    assert text == "No search ran for mol-0: it has no condition."
 
 
 def test_no_project_says_so(qtbot, shell) -> None:

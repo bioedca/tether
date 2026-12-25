@@ -593,6 +593,7 @@ class FactorReviewDock:
         self._sync_gamma_controls()
 
     def _show_blocked(self) -> None:
+        from tether.gui.corrected_review import state_words
         from tether.gui.corrections import failure_banner_text
 
         evidence = self._blocked
@@ -600,13 +601,13 @@ class FactorReviewDock:
             self._bl_reason.setText("")
         elif not evidence.blocked:
             self._bl_reason.setText(
-                f"The project is not blocked: the correction state is {evidence.state}."
+                f"The project is not blocked. Corrections: {state_words(evidence.state)}."
             )
         else:
             text = (
                 failure_banner_text(evidence.failure)
                 if evidence.failure is not None
-                else f"The correction state is {evidence.state}, so corrected analysis waits."
+                else "The corrections are blocked, so corrected analysis waits."
             )
             if evidence.reason:
                 text += f" Last step: {evidence.reason}."
@@ -938,12 +939,14 @@ class FactorReviewDock:
             )
 
         def done(result: Any) -> None:
+            from tether.gui.corrected_review import state_words
             from tether.gui.corrections import condition_label
 
             missing = ", ".join(condition_label(c) for c in result.missing) or "none"
             self._status(
                 f"Confirmed the bleedthrough factor of {condition_label(condition)}, version "
-                f"{result.factor.version} (state {result.state}; still missing: {missing})"
+                f"{result.factor.version} (still missing: {missing}). Corrections: "
+                f"{state_words(result.state)}"
             )
 
         # A small write in place: it runs now, so no read meets the file open for writing.
@@ -1004,8 +1007,8 @@ class FactorReviewDock:
 
         def done(result: Any) -> None:
             self._status(
-                f"Approved the correction factors as version {result.version} "
-                "(state CALIBRATION_APPROVED)"
+                f"Approved the correction factors as version {result.version}; they are not "
+                "applied yet"
             )
 
         return self._run_write("Approve", work, done)

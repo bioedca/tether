@@ -234,8 +234,12 @@ def _key_texts(shell) -> dict:
         assert entry.text().startswith(text)
         key = entry.text().removeprefix(text)
         if key and sys.platform == "darwin":
-            assert key.startswith(" (") and key.endswith(")"), entry.text()
-            key = key[2:-1]
+            if text.endswith(")"):  # no bracket after a bracket (#2142)
+                assert key.startswith(", key "), entry.text()
+                key = key.removeprefix(", key ")
+            else:
+                assert key.startswith(" (") and key.endswith(")"), entry.text()
+                key = key[2:-1]
         elif key:
             assert key.startswith("\t"), entry.text()
             key = key[1:]
@@ -254,6 +258,20 @@ def test_the_key_text_of_an_entry_is_no_native_menu_key_on_macos(platform, shown
     # and the arrow keys before the curation event filter.
     assert _menu_key_text("&Accept", "Space", platform) == shown
     assert _menu_key_text("&Accept", "", platform) == "&Accept"
+
+
+@pytest.mark.parametrize(
+    ("platform", "shown"),
+    [
+        ("win32", "Assign category 1 (bound)\t1"),
+        ("linux", "Assign category 1 (bound)\t1"),
+        ("darwin", "Assign category 1 (bound), key 1"),
+    ],
+)
+def test_the_key_text_after_a_bracket_opens_no_second_one(platform, shown) -> None:
+    from tether.gui.shell import _menu_key_text
+
+    assert _menu_key_text("Assign category 1 (bound)", "1", platform) == shown
 
 
 def test_no_menu_of_curate_is_tiny_and_every_earlier_action_is_reachable(shell) -> None:
@@ -304,6 +322,15 @@ def test_the_menu_key_follows_a_rebinding_in_the_shortcut_editor(shell, qtbot) -
         Command(CurationAction.ACCEPT): "A",
         Command(CurationAction.IDEALIZE): "F6",
     }
+
+
+def test_no_two_entries_of_the_process_menu_share_a_mnemonic(shell) -> None:
+    """Conditions… and Run correction pass… both had C (#2142)."""
+    (menu,) = [m for m in shell.section_menus("curate") if m.title() == "&Process"]
+    texts = [a.text().split("\t")[0] for a in menu.actions() if a.isVisible() and a.text()]
+    letters = [t[t.index("&") + 1].lower() for t in texts if "&" in t]
+    assert len(letters) >= 6 and len(set(letters)) == len(letters), texts
+    assert "&Run correction pass…" in texts
 
 
 def test_the_category_entries_name_the_categories_of_the_selected_molecule(

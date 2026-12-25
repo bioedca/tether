@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 
 import pytest
 
@@ -147,6 +148,23 @@ def test_a_keymap_saved_before_the_large_window_steps_gains_them(tmp_path) -> No
     for minus in (key.Key_Minus, key.Key_Underscore):
         assert rows[chord_label(int(minus), _SHIFT)] == "Analysis-window start −10"
     assert rows[chord_label(int(key.Key_Equal), _SHIFT)] == "Analysis-window start +10"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_plus_key_of_a_chord_is_named(tmp_path) -> None:
+    """``Shift++`` is ``Shift+Plus`` (#2142); macOS shows ``⇧+``, with no joining ``+``."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.keymap_editor import chord_label
+
+    plus = int(QtCore.Qt.Key.Key_Plus)
+    shown = chord_label(plus, _SHIFT)
+    assert shown == ("⇧+" if sys.platform == "darwin" else "Shift+Plus")
+    assert chord_label(plus) == "+"
+    rows = dict(Keymap.default().cheatsheet())
+    assert rows[shown] == "Analysis-window start +10"
+    assert not [label for label in rows if label.endswith("++")]
 
 
 @pytest.fixture

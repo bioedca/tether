@@ -655,18 +655,18 @@ class Keymap:
         """Ordered ``(key_label, description)`` rows describing the current map.
 
         The shipped help overlay renders these; a test asserts a rebound key is
-        reflected here. Key labels come from ``QKeySequence`` (native text). A row
+        reflected here. Key labels come from
+        [`chord_label`][tether.gui.keymap_editor.chord_label] (native text). A row
         whose action is in ``unavailable`` gets ``" (unavailable)"`` appended, so a
         host that has not implemented a command does not advertise it (#345).
         ``category_names`` names the category each number key assigns
         ([`action_description`][], #633).
         """
-        from pyqtgraph.Qt import QtGui
+        from tether.gui.keymap_editor import chord_label
 
         rows: list[tuple[int, int, int, str, str]] = []
-        native = QtGui.QKeySequence.SequenceFormat.NativeText
         for (key, mods), cmd in self.bindings.items():
-            label = QtGui.QKeySequence(key | mods).toString(native)
+            label = chord_label(key, mods)
             priority = _ACTION_ORDER.get(cmd.action, len(_ACTION_ORDER))
             description = action_description(cmd, category_names)
             if cmd.action in unavailable:

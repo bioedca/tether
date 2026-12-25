@@ -201,8 +201,7 @@ def state_requirement_reason(control: str, state: str) -> str | None:
 
     ``control`` is a key of [`STATE_REQUIREMENTS`][]. The reason says what the control
     needs, then [`state_line`][tether.gui.corrected_review.state_line]: where the
-    corrections stand, the name of the state as ``tether status`` prints it, and what to do
-    next. ``None`` leaves the rest to the control's own rule.
+    corrections stand and what to do next. ``None`` leaves the rest to the control's own rule.
     """
     from tether.gui.corrected_review import state_line  # noqa: PLC0415
 
