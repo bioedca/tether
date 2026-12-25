@@ -454,8 +454,8 @@ to the same spread. Thus a feature with large values does not decide the order a
 header names the features that the distance uses. A feature with one value for all the
 molecules adds nothing, and the header says so.
 
-A molecule with an undefined feature value has no distance. The dock does not list it, and the
-header gives the count of such molecules.
+A molecule with a missing or undefined feature value has no distance. The dock does not list
+it, and the header gives the count of such molecules.
 
 The box at the top of the dock sets where Tether searches. Select
 **This condition in this project** to search all the movies of the molecule's condition. Select
@@ -481,6 +481,11 @@ To give one category to several molecules of the dock:
 
 Each molecule gets its own entry in the edit log of the project, and its own step for
 **Edit → Undo**. The dock does not accept or reject several molecules at once.
+
+When a write fails, Tether stops there. The status bar names the molecule of that write and
+gives its stored category, which the dock shows too. The molecules before it keep the new
+category. When Tether cannot read a molecule's state before or after its write, the molecule has
+no undo step. The status bar then names that molecule.
 
 The search needs the feature values of the project. When they are missing, the dock and the
 status bar say why there is no result. The dock then shows **Compute now**. When the values are

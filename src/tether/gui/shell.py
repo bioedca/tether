@@ -5048,6 +5048,9 @@ class TetherShell:
         try:
             result = similar_traces(path, store_row, scope=scope)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
+            if self._similar is not None and self._similar_panel is not None:
+                # The old result stays, so the scope box names its scope again (#1898).
+                self._similar_panel.show_scope(self._similar.scope)
             self._status(f"{verb} failed: {exc}")
             return None
         finally:
@@ -5266,8 +5269,15 @@ class TetherShell:
         the undo list. Every result is of the reference's condition, so ``name`` comes
         from that condition's list. Bulk accept and bulk reject are not offered here.
         Returns how many molecules were set.
+
+        The first write that fails stops the rest. The status then names its molecule and
+        gives the category that is stored for it, which the list and the dock show too. The
+        status also names each molecule that was set but has no undo step, because its state
+        before or after the write could not be read or its write failed part way (#1898).
         """
         from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui.messages import Level
 
         verb = "Category assignment"
         result = self._similar
@@ -5323,8 +5333,12 @@ class TetherShell:
                 return 0
         project, nonce = writable
         done = 0
+        no_undo: list[str] = []
+        failure = ""
         for hit in hits:
             key = hit.molecule_key
+            list_row = self._list_row(hit.row)
+            target = self._row_name(hit.row, self._traces[list_row])
 
             def read(key: str = key) -> tuple[tuple[str, str], ...]:
                 return _category_state(stored_rows(project.path, (key,)))
@@ -5335,24 +5349,42 @@ class TetherShell:
                 project.set_category(key, name, **self._labeler_kwargs())
             except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
                 self._keep_history_if_unchanged(key, before, read)
-                self._status(f"{verb} stopped after {done} of {count} {noun}: {exc}")
+                # The write can have stored the category before it failed: show what is stored.
+                rows = _read_or_none(lambda key=key: stored_rows(project.path, (key,))) or ()
+                for stored in rows:
+                    self._molecule_view.update_rows(
+                        [self._list_row(stored.row)], category=stored.category
+                    )
+                now = next((m.category for m in rows if m.row == hit.row), None)
+                if now is None:
+                    self._queue_states_refresh()
+                    is_now = f"The stored category of {target} cannot be read"
+                else:
+                    is_now = f"Its stored category is {now}" if now else "It has no category"
+                    if now == name and before != _category_state(rows):
+                        no_undo.append(target)
+                cause = str(exc).rstrip(".")
+                failure = (
+                    f"{verb} stopped at {target}, after {done} of {count} {noun}. {is_now}. "
+                    f"Cause: {cause}"
+                )
                 break
             done += 1
-            list_row = self._list_row(hit.row)
-            target = self._row_name(hit.row, self._traces[list_row])
+            after = _read_or_none(read)
+            if before is None or after is None:
+                no_undo.append(target)
             self._record_undo(
-                CATEGORY,
-                key,
-                list_row,
-                f"category {name} of {target}",
-                before,
-                after=_read_or_none(read),
+                CATEGORY, key, list_row, f"category {name} of {target}", before, after=after
             )
             self._molecule_view.update_rows(self._molecule_view.rows_of_key(key), category=name)
-        if done:
+        if done or failure:
             self._after_states_changed()
-        if done == count:
-            self._status(f"Category {name} set for {count} {noun}")
+        text = failure or f"Category {name} set for {count} {noun}"
+        level = Level.ERROR if failure else None
+        if no_undo:
+            text += f". Edit > Undo cannot take the category back for {', '.join(no_undo)}"
+            level = level or Level.WARNING
+        self._status(text, level)
         return done
 
     def _on_list_row_changed(self, row: int) -> None:
