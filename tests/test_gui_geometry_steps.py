@@ -227,7 +227,9 @@ def test_a_button_that_can_do_nothing_says_why(editor) -> None:
     assert editor.calls == []
     editor.field.setText("spin 3")
     editor.choose("Flip left-right")
-    assert not editor.add() and "spin" in editor.said[-1]
+    for button in (editor.add, editor.remove, editor.move_up, editor.move_down):
+        editor.said.clear()
+        assert not button() and len(editor.said) == 1 and "spin" in editor.said[0]
     assert editor.text() == "spin 3" and _shown(editor) == []
     assert {classify(text) for text in editor.said} == {Level.WARNING}
 
@@ -419,6 +421,17 @@ def test_a_pair_shows_both_files_after_their_steps_and_swaps_them(
     assert page.swap_roles() and page.view is not None  # the hidden layout boxes do not count
     _use_map(page, qtbot, folder / "plain.npz")
     assert page.view is None and not page.apply() and "made for one movie" in page.message
+    # The map of a pair says which file is the donor, so the files do not change under it.
+    found = mi.read_channel_map(folder / "plain.npz")
+    found = dataclasses.replace(found, acceptor=found.donor, for_pair=True)
+    page.set_geometry(mi.GeometryChoice(channel_map=found))
+    files = page.entries[0].donor.name
+    assert page.apply() and not page.swap_roles() and "No map" in page.message
+    assert page.entries[0].donor.name == files
+    # One movie cannot use that map, so it does not start from it.
+    _add(page, qtbot, folder / "straight.tif")
+    page.movie_list.setCurrentRow(1)
+    assert page.geometry() == mi.GeometryChoice() and page.view is not None
 
 
 @needs_qt

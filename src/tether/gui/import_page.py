@@ -1051,6 +1051,10 @@ class ImportPage:
         if entry is None:
             self._say("Not swapped: select a movie first")
             return False
+        if self._map is not None:
+            way = "" if entry.acceptor is None else ". Click No map, swap, and choose the map again"
+            self._say(f"Not swapped: {self._map.name} says which channel is the donor{way}")
+            return False
         if entry.acceptor is not None:
             row = self._movie_list.currentRow()
             draft = self.geometry()  # the steps of each file go with it, also not applied yet
@@ -1068,9 +1072,6 @@ class ImportPage:
             self.set_geometry(geometry)
             self._say(f"Swapped: {entry.acceptor.name} is now the donor file")
             return True
-        if self._map is not None:
-            self._say(f"Not swapped: {self._map.name} says which channel is the donor")
-            return False
         try:
             geometry = self.geometry()
         except RequestRefused as exc:
@@ -1449,12 +1450,17 @@ class ImportPage:
         if entry is None:
             self._draft_changed()
             return
-        if self._last_applied is not None and not _has_layout(entry):
-            # A movie with no layout of its own starts from the last one applied; the
-            # frame view marks it as not applied yet (#1942).
-            self.set_geometry(self._last_applied)
-            return
-        self.set_geometry(entry.geometry)
+        geometry, last = entry.geometry, self._last_applied
+        # A movie with no layout of its own starts from the last one applied; the frame view
+        # marks it as not applied yet (#1942). A map of a pair fits no single movie, and the
+        # other way round.
+        if (
+            last is not None
+            and not _has_layout(entry)
+            and (last.channel_map is None or last.channel_map.for_pair == entry.is_pair)
+        ):
+            geometry = last
+        self.set_geometry(geometry)
 
     def _show_details(self, entry: ImportEntry | None) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets

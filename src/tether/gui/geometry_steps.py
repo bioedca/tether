@@ -220,7 +220,8 @@ class StepsEditor:
 
     def remove(self) -> bool:
         """**Remove**: remove the selected step; return whether one was removed."""
-        steps, row = self._steps(), self._selected()
+        steps = self._steps()
+        row = None if steps is None else self._selected()
         if steps is None or row is None:
             return False
         del steps[row]
@@ -236,7 +237,8 @@ class StepsEditor:
         self._field.deselect()
 
     def _move(self, by: int) -> bool:
-        steps, row = self._steps(), self._selected()
+        steps = self._steps()
+        row = None if steps is None else self._selected()
         if steps is None or row is None or not 0 <= row + by < len(steps):
             return False
         steps[row], steps[row + by] = steps[row + by], steps[row]
