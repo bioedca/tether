@@ -31,11 +31,10 @@ runs the check at once; unticking it stores *declined*.
 [`UpdateNotice`][] builds reads one small file
 and, when allowed, starts a daemon thread; it returns at once. The thread runs
 [`tether.gui.update_check.check_for_update`][] and leaves the result in a queue that the GUI
-thread reads every [`READ_EVERY_MS`][] while a thread runs. The threads touch no Qt object, so
-the window can close, and free the notice, at any moment of their work (#2368). Whatever goes
-wrong there, the user sees nothing: no dialog, no status message, no bar. A slow or dead
-network therefore cannot delay the window, and a thread still waiting when the application
-quits does not keep it alive.
+thread reads while a thread runs. The threads touch no Qt object, so the window can close, and
+free the notice, at any moment of their work (#2368). Whatever goes wrong there, the user sees
+nothing: no dialog, no status message, no bar. A slow or dead network therefore cannot delay
+the window, and a thread still waiting when the application quits does not keep it alive.
 
 **One notice per run.** A newer release produces exactly one bar; dismissing it hides it for
 the rest of the session. It is not remembered: the store holds only the consent answer
@@ -106,7 +105,6 @@ __all__ = [
     "ACTION_OBJECT_NAME",
     "BAR_OBJECT_NAME",
     "NOTICE_OBJECT_NAME",
-    "READ_EVERY_MS",
     "SHUTDOWN_WAIT_S",
     "UpdateNotice",
     "install_update_notice",
@@ -141,8 +139,8 @@ DOWNLOAD_FAILED_TEXT = (
 SHUTDOWN_WAIT_S = 5.0
 """Seconds the quitting application waits for a running install job to stop (PRD §11.2)."""
 
-READ_EVERY_MS = 50
-"""Milliseconds between two reads of what the background threads have left for the notice."""
+_POLL_MS = 50
+"""How often the GUI thread reads what the background threads have left for the notice."""
 
 
 class _Folders:
@@ -300,7 +298,7 @@ def _make_notice_class() -> type:
             # the notice would read freed memory if the window closed during the call (#2368).
             self._inbox: queue.SimpleQueue[tuple[Any, ...]] = queue.SimpleQueue()
             self._reader = QtCore.QTimer(self)
-            self._reader.setInterval(READ_EVERY_MS)
+            self._reader.setInterval(_POLL_MS)
             self._reader.timeout.connect(self._read_inbox)
             # Nobody reads the queue once the notice is gone, so a download has to remove its
             # own folder from then on.
