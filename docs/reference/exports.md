@@ -71,8 +71,10 @@ The first three also have a command. `tether export table`, `tether export trace
 `export_subset_tether`, with one flag for each parameter ([`tether export`](../cli.md#tether-export)).
 The file is the same.
 
-`export_figure` has no command. No module under `src/tether/gui/` references
-any of the four functions above. Each snippet on this page is the Python call. The
+`export_figure` has no command. In the application, **File → Export** calls the first three
+functions, and [**Export figure…**](../how-to/analyze.md#export-the-figure) in **Analyze** calls
+`export_figure` through `tether.services.exports.export_plot`. Its kind string is `plot:` and the
+id of the plot, for example `plot:population_dwell_times`. Each snippet on this page is the Python call. The
 [how-to page](../how-to/export-results.md) gives the commands first.
 
 The tMAVEN hand-off (`tether.project.handoff.hand_off_to_tmaven`, which the GUI can start) also
