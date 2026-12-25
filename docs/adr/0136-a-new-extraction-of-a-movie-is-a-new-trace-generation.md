@@ -169,10 +169,10 @@ when a project is copied without its siblings, as ADR-0126 found for jobs.
 11. **Amendment (#2221, 2026-12-25): a refit with a shared key.** A `molecule_key` is not unique
     (PRD §7.10), so in item 10 the key could find the molecule of another condition. When more free
     rows carry the key than members need one, `refit_membership` now takes a row only if the choice
-    is clear. The choice is clear when all members that were found without doubt are in one
-    condition and exactly the needed number of these rows are in it. Otherwise the member counts as
-    moved: the refit leaves it out and names its key, as in item 10. With no shared key, nothing
-    changes.
+    is clear. The choice is clear when exactly one of these rows still holds the input that the
+    member was fitted on. The stored `input_hash` of the member shows this: it covers the trace, the
+    window and the applied corrections. Otherwise the member counts as moved: the refit leaves it
+    out and names its key, as in item 10. With no shared key, nothing changes.
 
 ### Consequences
 
