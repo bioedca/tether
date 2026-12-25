@@ -243,6 +243,30 @@ All molecules: 6 dwells from 3 molecules, single exponential fit R² = 0.182
 
 The line does not say whether a fit is good. It gives the numbers, and you judge the fit.
 
+### Rates in s⁻¹ or per frame
+
+The figure of **Dwell-time survival** gives the rate `k` of the fit with its unit. The unit is s⁻¹
+only when the frame time of each movie of the plot is verified. A frame time is verified when it
+comes from the movie file, or when you confirm it.
+
+Without a verified frame time, the times are in frames and the rates are **per frame**. Then
+**Rates in s⁻¹**, in the plot settings, is off and you cannot select it. Its tooltip and the line
+above the figure say why. To get rates in s⁻¹:
+
+1. Open **Prepare**. On the **Import** dock, select the movie in the frame-time table under
+   **Open project**.
+2. Give the frame time if there is none, then select **Confirm frame time**. You can also use
+   [`tether metadata`](../cli.md#tether-metadata).
+3. Do this for each movie of the plot.
+4. Open **Analyze** again. **Rates in s⁻¹** is now on.
+
+Clear **Rates in s⁻¹** to see the rates per frame when the frame time is verified. A saved
+composition keeps this choice.
+
+A plot of movies with different frame times is refused, in both units. Draw each frame time in its
+own plot. Molecules with no linked movie have no frame time. Tether refuses to mix them with
+molecules that have a verified one.
+
 ### Stale fits
 
 A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
@@ -324,7 +348,7 @@ series out and never draws it from a guess. A file of an unknown format version 
 with a message.
 
 A composition with a setting or a color you chose has format version 4, which
-an older Tether refuses.
+an older Tether refuses. A composition that states the unit of its rates has format version 5.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
