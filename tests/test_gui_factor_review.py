@@ -110,6 +110,118 @@ def test_the_dock_belongs_to_curate_and_correct_and_reads_nothing_without_a_proj
     assert "Open a project" in page.findChildren(QtWidgets.QLabel)[0].text()
 
 
+def _dock_of(widget):
+    from pyqtgraph.Qt import QtWidgets
+
+    while widget is not None and not isinstance(widget, QtWidgets.QDockWidget):
+        widget = widget.parentWidget()
+    return widget
+
+
+def _tab_round(shell, qtbot, start, key: str) -> list:
+    """Press ``key`` from ``start`` until the focus is back there; return each stop.
+
+    Every stop is a control of the window's own area or of a dock that is in sight: Qt puts a
+    dock that is behind another tab outside the window.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    start.setFocus()
+    stops = [start]
+    while True:
+        qtbot.keyClick(stops[-1], getattr(QtCore.Qt.Key, key))
+        focus = QtWidgets.QApplication.focusWidget()
+        if focus is start:
+            return stops
+        assert focus not in stops, f"{key} went back to {focus} and never reached {start}"
+        dock = _dock_of(focus)
+        assert dock is None or shell.window.rect().intersects(dock.geometry()), dock.objectName()
+        stops.append(focus)
+
+
+def test_tab_from_the_molecule_list_passes_over_a_dock_behind_another_tab(
+    section_shell, qtbot
+) -> None:
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    factors, browser = shell.factor_review_dock, _dock_of(shell.molecule_list)
+    # Qt calls the dock visible although its tab is not the selected one.
+    assert factors.isVisible() and not shell.window.rect().intersects(factors.geometry())
+    forward = _tab_round(shell, qtbot, shell.molecule_list, "Key_Tab")
+    back = _tab_round(shell, qtbot, shell.molecule_list, "Key_Backtab")
+    assert set(forward) == set(back)
+    assert len({_dock_of(stop) for stop in forward}) > 2  # the other docks are reached
+    assert factors.isVisible() and not factors.isHidden()
+
+    # In front, the dock is reached, and Tab leaves its table; the Browser is behind now.
+    shell.show_factor_review()
+    page = shell.factor_review._switch
+    stops = _tab_round(shell, qtbot, page, "Key_Tab")
+    assert shell.factor_review._bt_table in stops
+    assert browser not in {_dock_of(stop) for stop in stops}
+    assert set(_tab_round(shell, qtbot, page, "Key_Backtab")) == set(stops)
+
+
+@pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])
+def test_tab_and_shift_tab_leave_the_table_of_a_page(section_shell, qtbot, kind) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
+    from tether.gui.factor_review import _fill
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    review = shell.factor_review
+    review.show_page(kind)
+    table = {"bleedthrough": review._bt_table, "gamma": review._gm_table}[kind]
+    # An empty table lets Tab go in any case: it has no next cell to move to.
+    _fill(table, [("x",) * table.columnCount()] * 2)
+    for key in (QtCore.Qt.Key.Key_Tab, QtCore.Qt.Key.Key_Backtab):
+        table.setFocus()
+        assert QtWidgets.QApplication.focusWidget() is table
+        qtbot.keyClick(table, key)
+        assert QtWidgets.QApplication.focusWidget() is not table
+
+
+@pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])
+def test_up_and_down_choose_the_row_of_a_table_and_left_and_right_the_molecule(
+    section_shell, qtbot, tmp_path, kind
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from test_shell_basics import _activate
+
+    path = _gamma_project(tmp_path, [A] * 6 + [B] * 6)
+    shell = section_shell("curate", project=path)
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    review, molecules = shell.factor_review, shell.molecule_list
+    review.show_page(kind)
+    table = {"bleedthrough": review._bt_table, "gamma": review._gm_table}[kind]
+    assert table.rowCount() >= 2
+    molecules.setCurrentRow(1)
+    table.setFocus()
+    table.setCurrentCell(0, 0)
+
+    def press(name: str) -> tuple[int, int]:
+        qtbot.keyClick(table, getattr(QtCore.Qt.Key, name))
+        (row,) = (index.row() for index in table.selectionModel().selectedRows())
+        return row, molecules.currentRow()
+
+    assert press("Key_Down") == (1, 1)
+    assert press("Key_Up") == (0, 1)
+    assert press("Key_Right") == (0, 2)
+    assert press("Key_Left") == (0, 1)
+
+    # With the focus on the molecule list, Down is the next molecule again.
+    molecules.setFocus()
+    qtbot.keyClick(molecules, QtCore.Qt.Key.Key_Down)
+    assert (table.currentRow(), molecules.currentRow()) == (0, 2)
+
+
 def _text_room(field) -> int:
     """The width of the text area of the line edit ``field``."""
     from pyqtgraph.Qt import QtWidgets
