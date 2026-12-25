@@ -4068,7 +4068,7 @@ A published record on the production site prints its citation. `tether status` a
 deposit state of the project.
 
 In stored values and answers of Zenodo, the text output of this command and of `tether deposit
-publish` escapes each character that cannot be printed, for example as `\x1b`.
+publish` escapes each character that cannot be printed.
 
 **Exit codes:**
 
