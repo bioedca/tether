@@ -21,6 +21,9 @@ Two layers, mirroring ``test_movie_panel``:
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -1890,6 +1893,48 @@ def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
         boxes(1)
         dock.set_idealization_shown(False)
         assert boxes(0)[1].height() == pytest.approx(without_note[1].height())
+
+
+_DOCK_BEFORE_THE_STYLE = """
+import faulthandler, os
+import numpy as np
+from pyqtgraph.Qt import QtWidgets
+from tether.gui import theme
+from tether.gui.trace_dock import TraceDock, TraceView
+
+faulthandler.enable()
+app = QtWidgets.QApplication([])
+dock = TraceDock()
+dock.widget.show()
+dock.set_trace(TraceView(donor=np.ones(50), acceptor=np.ones(50)))
+dock.graphics.grab()
+layout = dock.graphics.ci.layout
+for _ in range(50):  # until Qt has laid the plots out
+    app.processEvents()
+    if layout.isActivated():
+        break
+print("laid out", layout.isActivated(), flush=True)
+theme.install(app)  # deletes the style that the plots were laid out with
+app.processEvents()
+print("gaps", layout.horizontalSpacing(), layout.verticalSpacing(), flush=True)
+os._exit(0)
+"""
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_dock_made_before_the_application_style_survives_the_style() -> None:
+    """#2313: the dock reads no gap from a style that Qt has deleted. The read ended the
+    process, so the check runs in one of its own."""
+    out = subprocess.run(  # noqa: S603 - this interpreter, a fixed script
+        [sys.executable, "-c", _DOCK_BEFORE_THE_STYLE],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        timeout=120,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines() == ["laid out True", "gaps 6.0 6.0"]
 
 
 @pytest.mark.gui

@@ -274,6 +274,7 @@ _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
 }
 _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
 _NOTE_MARGIN = 2  # pixels around the text of the FRET panel's note
+_PLOT_GAP = 6  # pixels between the plots, the gap that Qt's Fusion style gives
 #: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
 #: spikes do not catch the eye, but still there to read.
 _MUTED_E_OPACITY = 0.3
@@ -986,6 +987,10 @@ class TraceDock:
         vbox.addWidget(self._legend)
 
         self._graphics = pg.GraphicsLayoutWidget()
+        # A gap that is not set is one the layout takes from the application's style, and Qt
+        # keeps a pointer to that style after setStyle deletes it. The next read of the gap
+        # then can end the process (#2313).
+        self._graphics.ci.layout.setSpacing(_PLOT_GAP)
         vbox.addWidget(self._graphics)
 
         # The reason of the shown molecule's reject, and the control that chooses another
@@ -2267,8 +2272,7 @@ class TraceDock:
         # and the E histogram stays level with the trace.
         height = self._fret_note.item.boundingRect().height()
         self._fret_note_strip = 0.0 if text is None else height
-        layout = self._graphics.ci.layout
-        layout.setRowSpacing(0, layout.verticalSpacing() + self._fret_note_strip)
+        self._graphics.ci.layout.setRowSpacing(0, _PLOT_GAP + self._fret_note_strip)
         self._place_fret_note()
 
     def _place_fret_note(self) -> None:
