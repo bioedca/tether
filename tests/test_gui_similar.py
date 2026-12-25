@@ -27,6 +27,8 @@ And the rules of #1967, which computes the feature values from the application:
    its progress, and a stop or a **Cancel** writes nothing.
 8. The ``compute-feature-values`` command is registered and has a command-line route.
 9. No text the docks or the status show names a Python function.
+10. When **Compute now** has written values, a shown search that had succeeded runs again on
+    the new table; a cancel or a failure leaves it as it is (#2068).
 
 All tests run headless over real ``.tether`` stores (``ranked_store`` of
 ``tests/test_services_ranking.py``, and the tutorial movie of ``docs/tutorial``).
@@ -901,6 +903,109 @@ def test_cancel_in_the_application_writes_nothing(qtbot, shell, tmp_path, monkey
     qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=10000)
     assert shell.status_message == "Compute feature values: cancelled, nothing was written"
     assert not _has_table(project.path)
+
+
+def _partial_search(qtbot, shell, tmp_path):
+    """Open a project where 8 of 20 molecules have values and search from one of them.
+
+    Returns the project and the result, which leaves out 2 of the other 9 molecules of the
+    movie.
+    """
+    from tether.project.features import compute_features
+
+    project, keys = _store(tmp_path, features=False)
+    compute_features(project, molecule_keys=keys[:8])
+    _open(qtbot, shell, project.path)
+    assert "12 of 20 molecules" in shell.ranker_panel.missing_text
+    shell.molecule_list.setCurrentRow(shell._list_row(0))
+    result = shell.find_similar()
+    assert result.reason is None and {h.row for h in result.results} == set(range(1, 8))
+    return project, result
+
+
+def _compute_now(qtbot, shell) -> None:
+    shell.ranker_panel.button("compute").click()
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=20000)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+
+
+def test_compute_now_runs_a_shown_search_again(qtbot, shell, tmp_path) -> None:
+    from tether.services.ranking import similar_traces
+
+    project, before = _partial_search(qtbot, shell, tmp_path)
+    shown = shell.similar_panel.rows()
+    _compute_now(qtbot, shell)
+
+    after = shell.similar_result
+    assert (after.row, after.scope, after.reason) == (before.row, before.scope, None)
+    # The molecules that had no values are found now, and each distance is the one of a new
+    # search: it is standardized against every molecule that has values.
+    assert {h.row for h in after.results} == set(range(1, 10))
+    direct = similar_traces(project.path, before.row, scope=before.scope)
+    assert after.results == direct.results
+    rows = shell.similar_panel.rows()
+    assert [cells[1] for cells in rows] == [f"{h.distance:.3f}" for h in direct.results]
+    assert rows != shown
+    assert shell.molecule_list.currentRow() == shell._list_row(0)
+    texts = [m.text for m in shell.messages.history]
+    assert "Computed the feature values of 20 molecules" in texts
+
+
+@pytest.mark.parametrize("ending", ["cancelled", "failed"])
+def test_a_computation_that_writes_nothing_leaves_the_shown_search(
+    qtbot, shell, tmp_path, monkeypatch, ending
+) -> None:
+    from tether.services import feature_values
+
+    _project, before = _partial_search(qtbot, shell, tmp_path)
+    shown = shell.similar_panel.rows()
+
+    def stops(*_args, **_kwargs):
+        if ending == "cancelled":
+            raise feature_values.FeatureValuesStopped("stopped; nothing was written")
+        raise feature_values.CommandFailed("cannot write")
+
+    monkeypatch.setattr(feature_values, "compute_feature_values", stops)
+    _compute_now(qtbot, shell)
+    assert ending in shell.status_message
+    assert shell.similar_result is before
+    assert shell.similar_panel.rows() == shown
+
+
+def test_compute_now_does_not_show_the_dock_in_another_section(qtbot, shell, tmp_path) -> None:
+    from tether.gui.shell import CURATE_SECTION
+
+    _partial_search(qtbot, shell, tmp_path)
+    assert shell.compute_feature_values()
+    shell.set_section("prepare")
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=20000)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert len(shell.similar_result.results) == 9  # it ran again
+    assert shell._similar_dock.isHidden()
+    shell.set_section(CURATE_SECTION)
+    assert not shell._similar_dock.isHidden()
+
+
+@pytest.mark.parametrize("section", ["curate", "prepare"])
+def test_a_search_that_cannot_run_again_is_closed(
+    qtbot, shell, tmp_path, monkeypatch, section
+) -> None:
+    from tether.gui.shell import CURATE_SECTION
+    from tether.services import ranking
+
+    _partial_search(qtbot, shell, tmp_path)
+    monkeypatch.setattr(ranking, "similar_traces", _raise(OSError("no read")))
+    assert shell.compute_feature_values()
+    shell.set_section(section)  # the section the curator is in when the job ends
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=20000)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    shell.set_section(CURATE_SECTION)
+    # Its distances are those of the old values, so they are not left on the screen.
+    assert shell.similar_result is None
+    assert shell.similar_panel.rows() == [] and shell._similar_dock.isHidden()
+    texts = [m.text for m in shell.messages.history]
+    assert "Find similar failed: no read" in texts
+    assert any("the Similar traces search could not run again" in text for text in texts)
 
 
 def test_compute_now_is_refused_with_no_project(shell) -> None:
