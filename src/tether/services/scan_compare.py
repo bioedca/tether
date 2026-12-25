@@ -1,0 +1,456 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Compare the candidates of model scans, and select the active fit (#939, PRD §7.4).
+
+[`compare_fits`][] lists the stored candidates, each with its score context, and ranks them only
+inside one context ([`tether.analysis.score_context`][]). Candidates of two contexts stand side by
+side with no rank between them, and [`rank`][] refuses to rank them.
+
+[`select`][] makes one candidate the active fit of the version, or of one condition of it
+([`tether.project.scan_active`][]). A selection is the approval step ``fit.select`` of ADR-0102:
+
+* a person names the candidate, one that is not stale;
+* a recipe names a policy. ``best-score`` takes the best score of one family, and ``model`` the
+  fit of one family with a given number of states. With no policy the run stops;
+* each selection has its evidence: the command writes the comparison to a JSON report, and the
+  approval records its checksum.
+
+[`SelectFitRequest`][] is not in the command registry, because every registered command has a
+command-line route, and those routes are #944.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+import os
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from tether.services.base import CommandFailed, Request, RequestRefused
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from tether.analysis.score_context import ScoreContext, ScoredFit
+    from tether.project.core import Project
+    from tether.project.scan import ScanCandidate
+    from tether.project.scan_active import ActiveFit
+    from tether.services.recipe import ApprovalGate, Policy
+
+__all__ = [
+    "REPORT_FORMAT",
+    "ComparedFit",
+    "SelectFitRequest",
+    "SelectFitResult",
+    "compare_fits",
+    "rank",
+    "score_context",
+    "select",
+    "select_held",
+]
+
+#: The ``format`` of the JSON report of a comparison.
+REPORT_FORMAT = "tether-fit-comparison"
+_REPORT_VERSION = 1
+
+
+@dataclasses.dataclass(frozen=True)
+class ComparedFit:
+    """One candidate in a comparison.
+
+    ``rank`` and ``delta`` are its place in its context and the difference from the best score
+    there. Both are ``None`` for a fit that is never ranked, and ``unranked`` says why.
+    ``parity`` is the mark ``no parity evidence`` or ``None``. ``stale`` holds the reasons that
+    the candidate is stale, and a stale one cannot be selected. ``active`` says that it is the
+    active fit of its version and condition.
+    """
+
+    candidate: ScanCandidate
+    context: ScoreContext
+    rank: int | None
+    delta: float | None
+    unranked: str | None
+    parity: str | None
+    stale: tuple[str, ...]
+    active: bool
+
+    @property
+    def name(self) -> str:
+        """The name of the candidate."""
+        return self.candidate.name
+
+    @property
+    def score(self) -> float | None:
+        """The score, which is shown for every fit that has one, also for one with no rank."""
+        return self.candidate.score
+
+    @property
+    def nstates(self) -> int:
+        """The state count that the scan asked for."""
+        return self.candidate.facts.nstates
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class SelectFitRequest(Request):
+    """Select the active fit of a version of ``analysis_set``.
+
+    ``analysis_set`` is the id or the name of the set, and ``version`` its version (``None`` is
+    the latest one, and an earlier one is refused). ``condition`` names one condition that was
+    fitted separately, by its label, its key, its id or its group; ``""`` is the shared model of
+    the whole version. ``candidate`` is the name of the fit that a person selects, and ``by`` the
+    name of that person. In a recipe both stay ``None``, and the policy selects. ``report`` is the
+    JSON file for the evidence. An earlier comparison report there is replaced, and no other file.
+    """
+
+    COMMAND: ClassVar[str] = "scan select"
+    VERSION: ClassVar[int] = 1
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "report")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    analysis_set: str
+    report: str
+    version: int | None = None
+    condition: str = ""
+    candidate: str | None = None
+    by: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class SelectFitResult:
+    """The active fit after the command. ``selected`` is ``False`` when a recipe run found it."""
+
+    project: Path
+    active: ActiveFit
+    fits: tuple[ComparedFit, ...]
+    selected: bool = True
+
+
+def score_context(candidate: ScanCandidate) -> ScoreContext:
+    """Return the score context of a stored candidate."""
+    from tether.analysis.score_context import ScoreContext
+    from tether.project.scan_active import selection_subject
+
+    settings = candidate.facts.settings
+    clip = (float(settings["clip_min"]), float(settings["clip_max"]))
+    return ScoreContext(
+        family=candidate.facts.family,
+        score_type=candidate.score_type,
+        version=selection_subject(candidate.set_id, candidate.version),
+        part=candidate.part.key,
+        part_label=candidate.part.label,
+        clip=clip if settings["clip"] else None,
+    )
+
+
+def _scored(candidate: ScanCandidate) -> ScoredFit:
+    from tether.analysis.score_context import ScoredFit
+
+    facts = candidate.facts
+    return ScoredFit(candidate.name, facts.nstates, candidate.score, score_context(candidate))
+
+
+def compare_fits(
+    path: str | Path, scan_ids: Sequence[str] | None = None
+) -> tuple[ComparedFit, ...]:
+    """List the candidates of the scans ``scan_ids``, or of every scan, with their contexts.
+
+    A read. The candidates are in the order they were made. The rank of each one is among all
+    the stored candidates of its context, also those of another scan.
+    """
+    from tether.analysis.capabilities import parity_mark
+    from tether.analysis.score_context import rank_fits, unranked_reason
+    from tether.project.scan import read_scan_candidates, stale_reasons
+    from tether.project.scan_active import read_active_fits
+
+    candidates = read_scan_candidates(path)
+    contexts: dict[ScoreContext, list[ScoredFit]] = {}
+    for candidate in candidates:
+        fit = _scored(candidate)
+        if unranked_reason(fit) is None:
+            contexts.setdefault(fit.context, []).append(fit)
+    ranked = {r.fit.name: r for fits in contexts.values() for r in rank_fits(fits)}
+    chosen = [c for c in candidates if scan_ids is None or c.facts.scan_id in scan_ids]
+    stale = stale_reasons(path, chosen)
+    active = {fit.candidate for fit in read_active_fits(path).values()}
+    return tuple(
+        ComparedFit(
+            candidate=c,
+            context=score_context(c),
+            rank=ranked[c.name].rank if c.name in ranked else None,
+            delta=ranked[c.name].delta if c.name in ranked else None,
+            unranked=unranked_reason(_scored(c)),
+            parity=parity_mark(c.facts.family),
+            stale=stale[c.name],
+            active=c.name in active,
+        )
+        for c in chosen
+    )
+
+
+def rank(path: str | Path, names: Sequence[str]) -> tuple[str, ...]:
+    """Rank the candidates ``names`` against each other, the best first (a read).
+
+    Raises [`RequestRefused`][tether.services.base.RequestRefused] when two of them have
+    different contexts, with what differs, or when one of them is never ranked.
+    """
+    from tether.analysis.score_context import rank_fits
+    from tether.project.scan import read_scan_candidates
+
+    found = {c.name: c for c in read_scan_candidates(path)}
+    missing = [name for name in names if name not in found]
+    if missing:
+        raise RequestRefused(f"no scan candidate {', '.join(missing)} in {Path(path).name}")
+    try:
+        return tuple(r.fit.name for r in rank_fits([_scored(found[name]) for name in names]))
+    except ValueError as exc:
+        raise RequestRefused(str(exc)) from exc
+
+
+# --- the selection ------------------------------------------------------------------------------
+
+
+def _candidates_of(
+    request: SelectFitRequest, path: Path
+) -> tuple[str, int, str, tuple[ComparedFit, ...]]:
+    """Return the set, the version, the key of the condition, and the fits to select from."""
+    from tether.services.scan import _version
+
+    version = _version(request, path)
+    fits = [
+        f
+        for f in compare_fits(path)
+        if (f.candidate.set_id, f.candidate.version) == (version.set_id, version.version)
+    ]
+    where = f"version {version.version} of the analysis set {version.definition.name!r}"
+    if not request.condition:
+        key, wanted = "", "for its shared model"
+    else:
+        parts = {f.candidate.part.key: f.candidate.part for f in fits if f.candidate.part.key}
+        keys = [k for k, part in parts.items() if part.answers_to(request.condition)]
+        if len(keys) > 1:
+            raise RequestRefused(
+                f"{request.condition!r} names more than one condition; give one of: "
+                f"{', '.join(keys)}"
+            )
+        wanted = f"for the condition {request.condition!r}"
+        if not keys:
+            raise RequestRefused(f"{where} has no scan candidate {wanted}")
+        key = keys[0]
+    chosen = tuple(f for f in fits if f.candidate.part.key == key)
+    if not chosen:
+        raise RequestRefused(f"{where} has no scan candidate {wanted}")
+    return version.set_id, version.version, key, chosen
+
+
+def _person(request: SelectFitRequest, fits: Sequence[ComparedFit]) -> tuple[str, str]:
+    """Return the candidate and the name of the person, or refuse the request."""
+    from tether.project.labels import default_labeler
+
+    if request.candidate is None:
+        raise RequestRefused("name the candidate that becomes the active fit")
+    fit = next((f for f in fits if f.name == request.candidate), None)
+    if fit is None:
+        listed = ", ".join(f.name for f in fits)
+        raise RequestRefused(
+            f"{request.candidate!r} is not a candidate of this version and condition; "
+            f"give one of: {listed}"
+        )
+    if fit.stale:
+        raise RequestRefused(
+            f"{fit.name} is stale, so it cannot be the active fit: {'; '.join(fit.stale)}"
+        )
+    actor = request.by if request.by is not None else default_labeler()
+    if not actor.strip():
+        raise RequestRefused("a selection needs the name of the person (by)")
+    return fit.name, actor
+
+
+def _by_policy(policy: Policy, fits: Sequence[ComparedFit]) -> tuple[str | None, str]:
+    """Return the candidate that ``policy`` selects, or ``None`` and why it selects none."""
+    from tether.analysis.capabilities import model_family
+    from tether.analysis.score_context import rank_fits
+
+    family = policy.values["family"]
+    found = [f for f in fits if f.candidate.facts.family == family and not f.stale]
+    if policy.rule == "model":
+        nstates = policy.values["n_states"]
+        found = [f for f in found if f.nstates == nstates]
+        if len(found) == 1:
+            return found[0].name, ""
+        what = f"fit of the family {family!r} with {nstates} states"
+    else:
+        record, wanted = model_family(family), policy.values["score"].casefold()
+        known = "" if record is None else record.score.casefold()
+        found = [f for f in found if wanted in (known, f.context.score_type.casefold())]
+        what = f"fit of the family {family!r} with the score {policy.values['score']!r}"
+    if not found:
+        return None, f"there is no current {what}"
+    try:
+        # A fit with no finite score takes no part, but a family that is never ranked refuses.
+        usable = [f for f in found if f.rank is not None] or found
+        return rank_fits([_scored(f.candidate) for f in usable])[0].fit.name, ""
+    except ValueError as exc:
+        return None, f"there is more than one {what}, and {exc}" if len(found) > 1 else str(exc)
+
+
+def _finite(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) else None
+
+
+def _write_report(request: SelectFitRequest, fits: Sequence[ComparedFit], chosen: str) -> Path:
+    """Write the comparison that a selection is based on; it names no folder and no person."""
+    from tether.project.jobs import _app_version, _now
+
+    path = Path(request.report)
+    if path.suffix.lower() != ".json":
+        raise RequestRefused(f"the report must be a .json file: {path.name}")
+    if path.exists():
+        try:
+            earlier = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            earlier = None
+        if not isinstance(earlier, dict) or earlier.get("format") != REPORT_FORMAT:
+            raise RequestRefused(f"{path.name} exists and is not a comparison of fits")
+    first = fits[0].candidate
+    document = {
+        "format": REPORT_FORMAT,
+        "format_version": _REPORT_VERSION,
+        "analysis_set": first.set_id,
+        "version": first.version,
+        "condition": first.part.key,
+        "condition_label": first.part.label,
+        "selected": chosen or None,
+        "fits": [
+            {
+                "name": f.name,
+                "family": f.context.family,
+                "model_type": f.candidate.model_type,
+                "nstates": f.nstates,
+                "nstates_fit": f.candidate.nstates_fit,
+                "score": f.score,
+                "score_type": f.context.score_type,
+                "clip": f.context.clip,
+                "rank": f.rank,
+                "delta_from_best": f.delta,
+                "unranked": f.unranked,
+                "parity": f.parity,
+                "stale": list(f.stale),
+                "means": [_finite(v) for v in f.candidate.facts.states.means],
+                "populations": [_finite(v) for v in f.candidate.facts.states.populations],
+                "n_molecules": f.candidate.facts.states.n_molecules,
+                "seed": f.candidate.facts.seed,
+            }
+            for f in fits
+        ],
+        "app_version": _app_version(),
+        "created_utc": _now(),
+    }
+    staged = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        staged.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        os.replace(staged, path)
+    except OSError as exc:
+        staged.unlink(missing_ok=True)
+        raise CommandFailed(f"cannot write the report {path}: {exc}") from exc
+    return path
+
+
+def _gate_choice(
+    request: SelectFitRequest,
+    fits: Sequence[ComparedFit],
+    subject: str,
+    gate: ApprovalGate,
+) -> tuple[str, Policy]:
+    """Return what the policy of the recipe step selects, or stop or fail as it says."""
+    from tether.project.scan_active import FIT_SELECT
+    from tether.services.recipe import ApprovalStop
+
+    policy = gate.step.policy
+    if policy is None or policy.step != FIT_SELECT:
+        report = _write_report(request, fits, "")
+        why = "the recipe has no policy for it, and a person must select one of the fits"
+        raise ApprovalStop(
+            FIT_SELECT, subject, project=request.project, report=str(report), reason=why
+        )
+    name, why = _by_policy(policy, fits)
+    if name is not None:
+        return name, policy
+    if policy.otherwise == "fail":
+        raise CommandFailed(f"{why} ({FIT_SELECT} otherwise: fail)")
+    report = _write_report(request, fits, "")
+    raise ApprovalStop(FIT_SELECT, subject, project=request.project, report=str(report), reason=why)
+
+
+def select_held(
+    request: SelectFitRequest, project: Project, *, approvals: ApprovalGate | None = None
+) -> SelectFitResult:
+    """Select the active fit on a ``project`` handle that holds the writer lock.
+
+    ``approvals`` is the gate of a recipe run. There, an active fit that is current stays, a
+    policy selects, and with no policy the run stops with the report for a person. An approval
+    of ``fit.select`` that names no fit, as ``tether approve`` records it, selects nothing.
+    The errors are those of [`select`][].
+    """
+    from tether.project.lock import LockError
+    from tether.project.scan_active import (
+        read_active_fits,
+        select_active_fit,
+        selection_subject,
+    )
+
+    if approvals is not None and (request.candidate is not None or request.by is not None):
+        raise RequestRefused("a recipe selects a fit only with a fit.select policy, not by name")
+    set_id, version, part, fits = _candidates_of(request, project.path)
+    recipe: dict[str, Any] = {}
+    if approvals is None:
+        name, actor = _person(request, fits)
+    else:
+        active = read_active_fits(project.path).get((set_id, version, part))
+        if active is not None and any(f.active and not f.stale for f in fits):
+            return SelectFitResult(project.path, active, fits, selected=False)
+        subject = selection_subject(set_id, version, part)
+        name, policy = _gate_choice(request, fits, subject, approvals)
+        actor = policy.text
+        recipe = {
+            "recipe_sha256": approvals.recipe.sha256,
+            "recipe_version": approvals.recipe.version,
+        }
+    report = _write_report(request, fits, name)
+    try:
+        active = select_active_fit(
+            project,
+            name,
+            by="person" if approvals is None else "policy",
+            actor=actor,
+            report=report,
+            **recipe,
+        )
+    except (LockError, OSError, ValueError, KeyError) as exc:
+        raise CommandFailed(f"the active fit was not stored: {exc}") from exc
+    after = tuple(dataclasses.replace(f, active=f.name == name) for f in fits)
+    return SelectFitResult(project.path, active, after)
+
+
+def select(request: SelectFitRequest, *, approvals: ApprovalGate | None = None) -> SelectFitResult:
+    """Select the active fit of a version, or of one condition of it.
+
+    Raises [`RequestRefused`][tether.services.base.RequestRefused] before any write for a set
+    with no usable version, a condition or a candidate that is not there, or a stale candidate;
+    [`ApprovalStop`][tether.services.recipe.ApprovalStop] when a recipe run needs a person; and
+    [`CommandFailed`][tether.services.base.CommandFailed] when a policy with ``otherwise: fail``
+    selects nothing, or the lock or a write fails.
+    """
+    from tether.project.lock import LockError
+    from tether.services.scan import _open
+
+    project = _open(request.project)
+    try:
+        project.acquire_lock()
+    except (LockError, OSError) as exc:
+        raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
+    try:
+        return select_held(request, project, approvals=approvals)
+    finally:
+        project.release_lock()

@@ -64,7 +64,7 @@ import json
 import math
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from shutil import copy2, rmtree
@@ -700,12 +700,24 @@ def _refuse_existing(path: Path, model_name: str, overwrite: bool) -> None:
     """Raise before any sidecar work if the model exists and overwrite is False."""
     import h5py
 
+    _refuse_candidate_name(model_name)
     with h5py.File(path, "r") as f:
         exists = IDEALIZATION_GROUP in f and model_name in f[IDEALIZATION_GROUP]
     if exists and not overwrite:
         raise FileExistsError(
             f"/idealization/{model_name} already exists in {path.name} "
             "(pass overwrite=True to replace it)"
+        )
+
+
+def _refuse_candidate_name(model_name: str) -> None:
+    """Raise ``ValueError`` for the name of a scan candidate, which no model can have (#939)."""
+    from tether.project.scan_active import is_active_model_name
+
+    if is_active_model_name(model_name):
+        raise ValueError(
+            f"{model_name!r} names a candidate of a model scan, and a candidate is never "
+            "fitted again in its place; run the scan again"
         )
 
 
@@ -881,6 +893,7 @@ def write_idealization_model(
     """
     import h5py
 
+    _refuse_candidate_name(model_name)
     n = len(molecule_keys)
     idealized = np.asarray(idealized)
     state_paths = np.asarray(state_paths)
@@ -1098,7 +1111,15 @@ def list_idealizations(project: Project | str | PathLike[str]) -> list[str]:
 
 
 def _model_group(f: Any, model_name: str, path: str | PathLike[str]) -> Any:
-    """The open ``/idealization/{model_name}`` group, or ``KeyError`` if it is absent."""
+    """The open ``/idealization/{model_name}`` group, or ``KeyError`` if it is absent.
+
+    ``scan_candidates/<name>`` is the active fit of a shared model (#939), and a candidate that
+    is not one is absent here.
+    """
+    from tether.project.scan_active import active_model_group, is_active_model_name
+
+    if is_active_model_name(model_name):
+        return active_model_group(f, model_name, path)
     if IDEALIZATION_GROUP not in f or model_name not in f[IDEALIZATION_GROUP]:
         raise KeyError(f"no /idealization/{model_name} in {Path(path).name}")
     return f[IDEALIZATION_GROUP][model_name]
@@ -1190,7 +1211,19 @@ def read_idealization(
     path = project.path if isinstance(project, _Project) else Path(project)
     with h5py.File(path, "r") as f:
         g = _model_group(f, model_name, path)
-        return _stored_model(g, model_name, f"{Path(path).name}, model {model_name!r}")
+        stored = _stored_model(g, model_name, f"{Path(path).name}, model {model_name!r}")
+        if "project" not in g:
+            return stored
+        # An active fit can hold molecules of linked projects: keep the ones of this project.
+        own = [i for i, ref in enumerate(g["project"][()]) if _to_str(ref) == "owner"]
+        return replace(
+            stored,
+            idealized=None if stored.idealized is None else stored.idealized[own],
+            state_paths=stored.state_paths[own],
+            molecule_keys=[stored.molecule_keys[i] for i in own],
+            molecule_ids=[stored.molecule_ids[i] for i in own],
+            input_hashes=[stored.input_hashes[i] for i in own],
+        )
 
 
 def _stored_model(g: Any, model_name: str, where: str) -> StoredIdealization:
@@ -1274,8 +1307,16 @@ def _stale_keys_for(
     """Staleness recompute for an **already-loaded** model (the shared body of
     [`stale_molecule_keys`][] and [`live_molecule_keys`][], so the model is read
     once). Returns the molecule keys of the rows [`stale_row_ids`][] reports,
-    de-duplicated in first-seen order.
+    de-duplicated in first-seen order. An active fit (#939) is stale as a whole, by the
+    rules of its scan candidate (ADR-0181).
     """
+    from tether.project.core import Project as _Project
+    from tether.project.scan_active import active_model_is_stale, is_active_model_name
+
+    if is_active_model_name(stored.model_name):
+        path = project.path if isinstance(project, _Project) else project
+        stale_model = active_model_is_stale(path, stored.model_name)
+        return list(dict.fromkeys(stored.molecule_keys)) if stale_model else []
     stale_ids = set(stale_row_ids(project, stored))
     stale: list[str] = []
     for key, mid in zip(stored.molecule_keys, stored.molecule_ids, strict=True):

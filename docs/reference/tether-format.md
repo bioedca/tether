@@ -228,6 +228,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/curation_finishes` | absent | `finish_curation` / `reopen_curation` (`src/tether/project/curation_finishes.py`), which **Finish curation**, **Reopen curation**, `tether finish-curation` and `tether reopen-curation` call |
 | `/settings/analysis_sets`, `/settings/analysis_set_versions`, `/settings/analysis_set_projects` | absent | `save_analysis_set` / `freeze_analysis_set` / `link_project` and `relink_project` (`src/tether/project/analysis_sets.py`) |
 | `/settings/scan_candidates/<name>` | absent | `write_scan_candidate` (`src/tether/project/scan.py`), which `tether scan run` and `tether scan retry` call |
+| `/settings/active_fits` | absent | `select_active_fit` (`src/tether/project/scan_active.py`) |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
 
 **Notes**
@@ -1195,10 +1196,11 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with nineteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
+with twenty exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
 `gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions`,
-`review_snapshots`, `curation_finishes`, `analysis_sets` and `analysis_set_versions` are datasets.
+`review_snapshots`, `curation_finishes`, `analysis_sets`, `analysis_set_versions` and `active_fits`
+are datasets.
 `analysis_set_projects` is a group of datasets, and `scan_candidates` is a group of model groups.
 
 | Child | Written by | Lifecycle |
@@ -1227,6 +1229,7 @@ with nineteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `loc
 | `analysis_set_versions` | `tether.project.analysis_sets` | A **dataset**: the append-only frozen versions of the analysis sets, created when it is first needed. |
 | `analysis_set_projects` | `tether.project.analysis_sets` | A group with one **dataset** for each other project that a set refers to. Linking a moved project again replaces its path. |
 | `scan_candidates` | `tether.project.scan` | A group with one **group** for each candidate of a model scan, created when it is first needed ([candidates of a model scan](#candidates-of-a-model-scan), ADR-0181). A candidate never changes. |
+| `active_fits` | `tether.project.scan_active` | A **dataset**: the append-only selections of the active fits, created when it is first needed ([active fits](#active-fits)). |
 
 **Notes**
 
@@ -1620,7 +1623,7 @@ The rows are append-only, and every field is a UTF-8 string:
 | Field | Type | Shape | Unit | Empty value | Meaning |
 |---|---|---|---|---|---|
 | `step` | `str:utf-8` | scalar | — | — | `map.accept`, `alpha.confirm`, `gamma.approve` or `fit.select`. |
-| `subject` | `str:utf-8` | scalar | — | — | The map, the condition or the analysis set. |
+| `subject` | `str:utf-8` | scalar | — | — | The map, the condition, or the version of the analysis set and its fitted part ([active fits](#active-fits)). |
 | `by` | `str:utf-8` | scalar | — | — | `person` or `policy`. |
 | `actor` | `str:utf-8` | scalar | — | — | The person's name, or the policy text exactly as the recipe gives it. |
 | `recipe_sha256` | `str:utf-8` | scalar | — | `""` (no recipe run asked) | The identity of the recipe whose run asked for the approval. |
@@ -1861,8 +1864,8 @@ project. A project with no movie has the ids of its molecules there. Its attribu
 A model scan fits a frozen version of an analysis set with several model families and state counts
 ([`tether scan`](../cli.md#tether-scan),
 [#937](https://github.com/bioedca/tether/issues/937), ADR-0181). Each finished fit is one group,
-`/settings/scan_candidates/<name>`. A candidate is not a model of `/idealization`, and no plot reads
-it.
+`/settings/scan_candidates/<name>`. A candidate is not a model of `/idealization`. A plot reads one
+only when it is an [active fit](#active-fits).
 
 The group has the datasets and the attributes of
 [a model](#idealization-one-subgroup-per-fitted-model). Its attribute `type` is the family. It adds
@@ -1906,6 +1909,37 @@ It adds these attributes:
   `input_hash` differs from the one of the molecule now.
 - **Copies.** A subset export leaves the candidates behind, because a candidate holds the state
   path of every molecule of its fit.
+
+### Active fits
+
+An *active fit* is the candidate that is in use
+([#939](https://github.com/bioedca/tether/issues/939)). A version of an analysis set has one for
+its shared model. It has one more for each condition that was fitted separately. Each is selected
+on its own. `/settings/active_fits` is a resizable compound dataset with one row for
+each selection. The rows are append-only, and the last row of a version and part is the active fit:
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `set_version` | `i8` | scalar | — | — | The version number of the analysis set. |
+| `set_id` | `str:utf-8` | scalar | — | — | The id of the analysis set. |
+| `part` | `str:utf-8` | scalar | — | `""` (the whole version) | The condition group, or the project reference and the condition of a condition in no group. |
+| `candidate` | `str:utf-8` | scalar | — | — | The name of the group in `/settings/scan_candidates`. |
+| `timestamp` | `str:utf-8` | scalar | — | — | The time of its approval, an ISO-8601 UTC time. |
+
+- **Who selected it.** Each row has one `fit.select` row in [`/settings/approvals`](#approvals),
+  with the same time. That row holds the person or the policy, and the checksum of the comparison
+  that the selection was based on. Its subject is `<set_id>/v<set_version>`, and for a condition
+  `<set_id>/v<set_version>/<part>`. Tether writes the two rows in one step.
+- **An approval alone.** A `fit.select` row with no row here names no fit, so it selects nothing.
+- **The other candidates.** They stay, and so do the earlier rows. When another candidate takes
+  the place of an active fit, each result made from the earlier one gets a stale mark.
+- **When it is stale.** An active fit is stale when its candidate is stale. Tether never reads it
+  as the current fit then, and a stale candidate cannot be selected. A later version of the set
+  has no active fit until one is selected for it.
+- **What a plot reads.** The active fit of a shared model is in the list of models of a plot, as
+  `scan_candidates/<name>`. A plot counts every molecule of a stale one as stale. The active fit
+  of a condition is not in the list, and nor is one of the family `vbfret`.
+- **Copies.** A subset export leaves the active fits behind, because it has no candidates.
 
 ## `/idealization` — one subgroup per fitted model
 

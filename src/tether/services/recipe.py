@@ -213,7 +213,8 @@ _POLICIES: dict[str, tuple[dict[str, dict[str, Callable[[Any], bool]]], tuple[st
 #: same tuple ([`tether.project.approvals.APPROVAL_STEPS`][]), and a test compares them.
 APPROVAL_STEPS: tuple[str, ...] = tuple(_POLICIES)
 
-#: Model families that have no score, so ``best-score`` cannot rank them (ADR-0102 §3).
+#: Names of k-means, which has no score, so ``best-score`` cannot rank it (ADR-0102 §3). The
+#: capability record of a family says the same of each other one (#939).
 _UNSCORED_FAMILIES = frozenset({"kmeans", "k-means"})
 
 
@@ -229,6 +230,13 @@ class Policy:
     otherwise: str
     values: Mapping[str, Any]
     text: str
+
+
+def _unscored(family: str) -> bool:
+    from tether.analysis.capabilities import model_family  # noqa: PLC0415
+
+    record = model_family(family)
+    return family.lower() in _UNSCORED_FAMILIES or (record is not None and record.score == "none")
 
 
 def check_policy(data: Any, *, source: str | None = None) -> Policy:
@@ -261,7 +269,7 @@ def check_policy(data: Any, *, source: str | None = None) -> Policy:
             f"the {step} policy 'otherwise' must be one of {', '.join(otherwise)}, "
             f"not {data['otherwise']!r}"
         )
-    if rule == "best-score" and str(data["family"]).lower() in _UNSCORED_FAMILIES:
+    if rule == "best-score" and _unscored(data["family"]):
         raise RecipeError(
             f"'best-score' cannot rank the family {data['family']!r}: it has no score"
         )

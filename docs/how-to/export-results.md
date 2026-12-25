@@ -236,6 +236,10 @@ molecules. So it needs neither the movie nor the original project. It leaves out
 traces unless you add `--include-raw` (`include_raw=True` in Python). Without them, it also
 leaves out any idealization model fitted on raw traces.
 
+A subset has no candidates of a [model scan](../cli.md#tether-scan) and no active fit. A
+candidate also holds the molecules that you did not export. So a plot of the subset cannot read
+the active fit of the project. Export that figure from the project itself.
+
 The provenance file names a model left out that way under
 `skipped_idealization_models`. It refuses to replace an existing file unless you add
 `--overwrite` (`overwrite=True`).

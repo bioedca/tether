@@ -511,7 +511,10 @@ _SUBSET_VERBATIM_GROUPS: tuple[str, ...] = ("conditions", "settings", "calibrati
 
 #: The members of those groups that a subset does not carry. A candidate of a model scan
 #: (ADR-0181) holds the state path of every molecule of its fit, also of those not exported.
-_SUBSET_LEFT_OUT: dict[str, frozenset[str]] = {"settings": frozenset({"scan_candidates"})}
+#: An active fit (#939) names a candidate, so it stays behind too.
+_SUBSET_LEFT_OUT: dict[str, frozenset[str]] = {
+    "settings": frozenset({"scan_candidates", "active_fits"})
+}
 
 
 def _selected_keys(molecules: np.ndarray, rows: list[int]) -> set[str]:
@@ -1265,7 +1268,8 @@ def export_subset_tether(
     provenance rows and their ``/labels/reject_log`` reasons, their
     ``/calibration_windows`` rows (#1471), and the
     ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim, without
-    the candidates of a model scan (``/settings/scan_candidates``, ADR-0181). The
+    the candidates of a model scan and the active fits (``/settings/scan_candidates``, ADR-0181,
+    and ``/settings/active_fits``). The
     source **raw** traces are embedded only when ``include_raw=True``.
 
     Movie-less & raw-reconstructability (§5.4). The subset carries **no** ``/movies``

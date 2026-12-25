@@ -3227,8 +3227,8 @@ fit settings that Tether can repeat. The command reports it as `imported from tM
 refitted`, and leaves it as it is, stale or not. Tether refuses such a model named with
 `--model-name`. To refresh it, give its molecules to tMAVEN again and import the new fit.
 
-The command stores the fit. It does not select an *active fit*. Comparing fits and selecting
-one is planned work.
+The command stores the fit. It does not select an *active fit*: only a candidate of
+[`tether scan`](#tether-scan) can be one.
 
 **Exit codes:**
 
@@ -3279,7 +3279,9 @@ model families and several state counts, and keep every fit. One subcommand has 
   seed and the ids of its molecules
   ([candidates of a model scan](reference/tether-format.md#candidates-of-a-model-scan)).
 - **A scan replaces nothing.** It changes no model of `tether idealize` and no other candidate.
-- **A scan does not select an active fit.** Comparing candidates and selecting one is planned work.
+- **A scan does not select an active fit.** The Python module
+  [`tether.services.scan_compare`](api/services.md#tether.services.scan_compare) compares the
+  candidates and selects one. Its commands are planned work.
 
 Both forms fit in the tMAVEN sidecar and hold the lock of the project while they run. Close the
 project in the desktop application first. The fits read apparent E, so both print the
@@ -3347,6 +3349,10 @@ next free number, such as `WT_vbconhmm_K3_2`.
 **The scores.** The line of each candidate gives its score and the type of the score. `best` marks
 the largest score among the fits of one scan, one condition and one family. Scores of different
 families cannot be compared, because they are not the same quantity.
+
+`kmeans_vbhmm` has no `best`, because its score does not compare state counts. For `vbfret`, Tether
+adds up the best score of each trace. Each trace can use fewer states than the state count, so a
+larger count seldom lowers the sum. Do not take `best` as the number of states of that family.
 
 **Stopping a scan.** The candidates that are stored stay. `tether scan retry` runs the other fits.
 

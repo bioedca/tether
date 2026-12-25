@@ -44,6 +44,10 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - **Plot** — the list of plots, in [three groups](#the-plots-of-the-list). A plot that reads a
   fit, such as the TDP, also shows the **Idealization model** to read. The dwell times and the
   transition probabilities also show the states.
+
+  An [active fit](../reference/tether-format.md#active-fits) of an analysis set is first in the
+  list of models. Its name there starts with `scan_candidates/`. The active fit of one condition
+  is not in the list. A stale active fit is last, and the plot leaves out its molecules.
 - **Layers** — the series of the plot. A project opens with one series, **All molecules**.
   **Add selection** adds **All molecules**, or one series for each condition, movie or source
   file of the project. It also adds one series for each decision (**Accepted**,

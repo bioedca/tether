@@ -41,6 +41,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.analysis.saved_selection
 
+::: tether.analysis.score_context
+
 ::: tether.analysis.selection
 
 ::: tether.analysis.state_number
