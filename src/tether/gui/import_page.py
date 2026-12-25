@@ -411,6 +411,7 @@ class ImportPage:
         self._metadata_table.setEditTriggers(
             triggers.DoubleClicked | triggers.EditKeyPressed | triggers.SelectedClicked
         )
+        self._metadata_table.setTabKeyNavigation(False)  # Tab leaves the table (#2229)
         self._metadata_table.itemChanged.connect(self._detail_edited)
         layout.addWidget(self._metadata_table)
 
@@ -1821,11 +1822,11 @@ class ImportPage:
         return True
 
     def _selected_source(self) -> str | None:
-        row = self._source_table.currentRow()
+        row = _selected_row(self._source_table)
         return self._sources[row].source_id if 0 <= row < len(self._sources) else None
 
     def _selected_time(self) -> str | None:
-        row = self._time_table.currentRow()
+        row = _selected_row(self._time_table)
         return self._frame_times[row].movie_id if 0 <= row < len(self._frame_times) else None
 
     def _give_clicked(self) -> None:
@@ -1880,7 +1881,7 @@ class ImportPage:
         """
         from pyqtgraph.Qt import QtWidgets
 
-        row = self._source_table.currentRow()
+        row = _selected_row(self._source_table)
         if not 0 <= row < len(self._sources):
             self._say("Not linked: select a source of the project")
             return
@@ -2028,12 +2029,24 @@ def _table(headers: Sequence[str], name: str) -> Any:
     table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+    # Tab leaves the table for the next control, and the arrow keys move in it (#2229).
+    table.setTabKeyNavigation(False)
     return table
 
 
 def _row_of(chosen: str | None, ids: Sequence[str]) -> int | None:
     """Return the row of the id ``chosen`` in ``ids``, or ``None`` when it is not there."""
     return ids.index(chosen) if chosen in ids else None
+
+
+def _selected_row(table: Any) -> int:
+    """Return the highlighted row of ``table``, or -1 when there is none.
+
+    That is not always the current row: a table that takes the focus with Tab makes its first
+    row the current one and highlights nothing (#2229).
+    """
+    rows = table.selectionModel().selectedRows()
+    return rows[0].row() if rows else -1
 
 
 def _select_row(table: Any, row: int | None) -> None:

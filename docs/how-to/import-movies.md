@@ -41,6 +41,9 @@ If the file does not record the frame time, you can give it before you extract:
 
 The origin then reads *from you*. To remove the value, delete the text and press Enter.
 
+With the keyboard, **Tab** goes to the next control of the panel and the arrow keys move inside a
+table. Go to the value and press **F2**, or **Return** on macOS, to type it.
+
 A file that no reader opens stays out of
 the list. The message at the foot of the panel lists each such file on its own line, with
 the reason. The panel scrolls to this message and puts a frame around it.
@@ -210,7 +213,8 @@ The frame-time table names each movie by its file name.
 
 To give a missing frame time:
 
-1. Select a movie whose frame time is `unknown`.
+1. Select a movie whose frame time is `unknown`. With the keyboard, go to its row and press
+   **Space**.
 2. Type the frame time in seconds and select **Give frame time**.
 3. Check the value against the acquisition record of the movie.
 4. Select **Confirm frame time**.
