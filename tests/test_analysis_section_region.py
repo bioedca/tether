@@ -283,6 +283,29 @@ def test_another_project_forgets_the_part(page) -> None:
     assert page.drill.widget.isHidden()
 
 
+@pytest.mark.parametrize("step", [1, 4])
+def test_the_whole_dwell_plot_lists_its_longest_dwells_too(qtbot, page, tmp_path, step) -> None:
+    """A survival curve ends one frame before the longest dwell; a curve of 1 is one point."""
+    from _analysis_store import build_store_with_model
+
+    (tmp_path / "short").mkdir()
+    states = np.array([[(j // step) % 2 for j in range(FRAMES)]] * 2)
+    project, _keys = build_store_with_model(
+        tmp_path / "short", states, np.array([0.2, 0.8]), model_name=MODEL
+    )
+    page.set_project(project.path)
+    page.set_plot(DWELL)
+    result = page.outcome.results[0][1]
+    assert result.dwell_lengths.max() == step
+    assert page.figure.axes[0].get_xlim()[1] < step  # what the axis shows leaves them out
+    page.drill.show_button.click()
+    assert page.drill.found.total == result.n_dwells > 0
+    # Limits that the user gives are kept.
+    _set_fields(page, 0, step - 0.5)
+    page.drill.show_button.click()
+    assert page.drill.found.total == 0
+
+
 def test_a_molecule_opens_with_its_events_marked_and_the_plot_comes_back(shell, store) -> None:
     from tether.gui.analysis_section import BACK_TO_PLOT_TEXT
 
@@ -304,9 +327,9 @@ def test_a_molecule_opens_with_its_events_marked_and_the_plot_comes_back(shell, 
     assert dock.trace.molecule_key == keys[2]
     marks = drill.marks
     assert not marks.bar.isHidden() and "mol-2: " in marks.label.text()
-    # The two frames of each step from E 0.2 to E 0.8, centred on their times.
+    # The frame before each step from E 0.2 to E 0.8, and the two that the plot reads after it.
     steps = np.flatnonzero((states[2, :-1] == 0) & (states[2, 1:] == 1))
-    expected = [(s - 0.5, s + 1.5) for s in steps]
+    expected = [(s - 0.5, s + 2.5) for s in steps]
     assert len(expected) > 1
     for band in marks.bands:
         assert band.isVisible() and band.spans == pytest.approx(expected)

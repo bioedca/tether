@@ -209,8 +209,8 @@ What you select, and what the list counts, depends on the plot:
   histogram with the bootstrap band and of the histogram with model Gaussians.
 - On the time-vs-signal heatmap, a range of time and a range of E. The list counts frames.
 - On the transition-density plot, a range of E before the change of state and a range of E
-  after it. The list counts transitions. The trace has a mark on the frame before and the
-  frame after each one.
+  after it. The list counts transitions. The trace has a mark on the frame before each one and
+  on the next two frames, because the plot reads the E after it from the second of them.
 - On the dwell-time plot, a range of dwell times. The list counts the dwells of the state that
   the plot shows. Dwells that start or end outside the trace are not in the plot, so they are
   not in the list.

@@ -330,12 +330,15 @@ class SeriesMolecules:
     so the count can be above the ``N`` on the figure. Two series with the same cohort can
     therefore differ in the molecules that add to the plot, and in the data drawn.
     ``uncorrected_ids`` are the molecules that a histogram of corrected E left out for want of
-    a valid correction, and ``None`` for any other plot.
+    a valid correction, and ``None`` for any other plot. ``fingerprint`` is a hash of the data
+    that was read of them (#662). It tells whether the project still gives the plot, and an
+    export does not record it.
     """
 
     label: str
     molecule_ids: tuple[str, ...]
     uncorrected_ids: tuple[str, ...] | None = None
+    fingerprint: str | None = None
 
     def record(self) -> dict[str, Any]:
         """Return the provenance record: the identity of each of the two sets."""
@@ -361,7 +364,9 @@ class PlotOutcome:
     per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
     otherwise. ``molecules`` holds one [`SeriesMolecules`][] per series, in the same order,
     when a figure was drawn. ``settings`` holds the display settings the figure was drawn
-    with, the defaults included ([`setting_defaults`][], #1975).
+    with, the defaults included ([`setting_defaults`][], #1975). ``series`` holds the series
+    that were drawn, when a figure was: those given, with a one-shot iterable of keys read
+    into a list, so they can be read again (#662).
     """
 
     plot_id: str
@@ -374,6 +379,7 @@ class PlotOutcome:
     molecules: tuple[SeriesMolecules, ...] = ()
     include_rejected: bool = False
     settings: Mapping[str, Any] = field(default_factory=dict)
+    series: tuple[PlotSeries, ...] = ()
 
     @property
     def drawn(self) -> bool:
@@ -1709,7 +1715,8 @@ def compose_plot(
             )
         results.append((entry.label, result))
         left_out = tuple(sorted(cohort.uncorrected_ids)) if efficiency == "corrected" else None
-        molecules.append(SeriesMolecules(entry.label, tuple(sorted(cohort.molecule_ids)), left_out))
+        ids = tuple(sorted(cohort.molecule_ids))
+        molecules.append(SeriesMolecules(entry.label, ids, left_out, cohort.fingerprint))
     try:
         figure = spec.render(results, **({"dt": dt} if spec.time_keyword else {}))
         if drawn_with.get("smooth"):
@@ -1741,6 +1748,7 @@ def compose_plot(
         molecules=tuple(molecules),
         include_rejected=include_rejected,
         settings=drawn_with,
+        series=tuple(series),
     )
 
 
@@ -1770,22 +1778,21 @@ def plot_region(x: tuple[float, float], y: tuple[float, float] | None = None) ->
 def region_molecules(
     project: str | PathLike[str],
     outcome: PlotOutcome,
-    series: Sequence[PlotSeries],
     index: int,
     region: PlotRegion,
 ) -> RegionMolecules | None:
     """Return the molecules behind ``region`` of series ``index`` of a drawn plot (#662).
 
-    ``series`` are the ones [`compose_plot`][] drew ``outcome`` from. The molecules are those
-    of [`molecules_in_region`][tether.analysis.region.molecules_in_region]. ``None`` means that
-    the project does not give the drawn plot any more: draw it again first. Raises
+    The molecules are those of
+    [`molecules_in_region`][tether.analysis.region.molecules_in_region]. ``None`` means that
+    the project does not give the data of the drawn plot any more: draw it again first. Raises
     `ValueError` for a plot that is not one of [`REGION_PLOTS`][] or was not drawn.
     """
     from tether.analysis.region import PlotChangedError, molecules_in_region  # noqa: PLC0415
 
     if outcome.plot_id not in REGION_PLOTS or not outcome.drawn:
         raise ValueError(f"{plot_spec(outcome.plot_id).title} has no part to select")
-    entry = series[index]
+    entry = outcome.series[index]
     result = outcome.results[index][1]
     keys: Any = entry.selection
     options: dict[str, Any] = {}
@@ -1803,7 +1810,7 @@ def region_molecules(
             region,
             molecule_keys=keys,
             include_rejected=outcome.include_rejected,
-            molecule_ids=outcome.molecules[index].molecule_ids,
+            fingerprint=outcome.molecules[index].fingerprint,
             **options,
         )
     except PlotChangedError:

@@ -23,9 +23,12 @@ transition-density plot is a display choice that changes no count.
 
 A result holds pooled counts and no molecule, so the molecules are read from the project
 again, with the readers and the filters of the plot. The new counts must equal the counts of
-the result, bin for bin, and the molecules read must be the ones the plot read. If not, the
-project changed since the plot was drawn, and [`PlotChangedError`][] says so: the list never
-describes another plot than the one shown.
+the result, bin for bin. Equal counts alone do not prove that nothing changed: two molecules
+can trade their data. So a caller that keeps a plot also keeps the ``fingerprint`` of what the
+plot read, and the new read must have the same one. If not, the project changed since the plot
+was drawn, and [`PlotChangedError`][] says so.
+[`region_molecules`][tether.services.plots.region_molecules], which the application uses,
+always compares the fingerprint, so its list never describes another plot than the one shown.
 
 This module imports no Qt.
 """
@@ -52,7 +55,7 @@ from tether.analysis.tdp import TransitionDensityPlot, _levels_from_states
 from tether.fret.efficiency import apparent_fret, corrected_fret
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Sequence
     from os import PathLike
 
     from tether.analysis.selection import Selection
@@ -70,9 +73,6 @@ __all__ = [
     "RegionMolecules",
     "molecules_in_region",
 ]
-
-#: How far, as a share of one frame, a time may miss a whole number of frames and still be it.
-_FRAME_SLACK = 1e-6
 
 
 class PlotChangedError(ValueError):
@@ -112,8 +112,9 @@ class RegionMolecule:
     ``row`` is its row in ``/molecules``, by which the application names it: ``mol-4`` is the
     molecule of row 4. ``count`` is how many frames, transitions or dwells it has there.
     ``events`` are the frames they are in, as ``(start, stop)`` ranges of the molecule's stored
-    trace, ``stop`` not included: runs of frames for a histogram, the frame before and the
-    frame after each transition, and the frames of each dwell.
+    trace, ``stop`` not included: runs of frames for a histogram, the frames from the one
+    before each transition to the one whose state the plot takes as the state after it, and
+    the frames of each dwell.
     """
 
     row: int
@@ -152,7 +153,7 @@ def molecules_in_region(
     include_stale: bool = False,
     intensity_quantity: str = "corrected",
     include_first: bool = False,
-    molecule_ids: Iterable[str] | None = None,
+    fingerprint: str | None = None,
 ) -> RegionMolecules:
     """Return the molecules that ``result`` counts in ``region``, most first.
 
@@ -179,14 +180,17 @@ def molecules_in_region(
         the default there too) or ``"raw"``. A plot of an idealization does not use it.
     include_first
         Whether the dwell times count the first dwell of each molecule. Only they use it.
-    molecule_ids
-        The molecules that the plot read, when they are known: any other set of molecules
-        raises [`PlotChangedError`][].
+    fingerprint
+        What the plot read: the ``fingerprint`` of the ``record_reads`` block (of
+        ``tether.analysis._store``) around the call that made ``result``. Any other read
+        raises [`PlotChangedError`][]. Without it only the counts are compared, so pass it when
+        the project can have changed since.
 
     Raises
     ------
     PlotChangedError
-        The project does not give the counts of ``result`` any more.
+        The project does not give the counts of ``result`` any more, or not the
+        ``fingerprint``.
     ValueError
         ``region`` has no y range where the plot needs one, no ``model_name`` was given for
         a result that reads a model, or the histogram weights each molecule equally.
@@ -224,7 +228,7 @@ def molecules_in_region(
         )
     else:
         raise TypeError(f"a {type(result).__name__} has no regions")
-    if molecule_ids is not None and set(molecule_ids) != {row.molecule_id for row in rows}:
+    if fingerprint is not None and fingerprint != cohort.fingerprint:
         raise PlotChangedError
     return _listed(*found, rows)
 
@@ -402,11 +406,21 @@ def _transitions(
         binned = (i >= 0) & (j >= 0)
         np.add.at(counts, (i[binned], j[binned]), 1)
         at = changes[_inside(i, before) & _inside(j, after)]
-        parts.append((int(at.size), [(int(t), int(t) + 2) for t in at]))
+        parts.append((int(at.size), [(int(t), int(t) + tdp.nskip + 1) for t in at]))
     side = (tdp.signal_range[1] - tdp.signal_range[0]) / tdp.signal_bins
     same_total = read == tdp.n_transitions
     _check_counts(counts, tdp.counts, side**2, density=tdp.density, same_total=same_total)
     return PlotRegion(x, y), "transition", parts
+
+
+def _in_frames(time: float, dt: float, rounded: Callable[[float], int]) -> int:
+    """Return ``time`` in frames of ``dt``, ``rounded`` unless it is a whole number of them.
+
+    ``3 * 0.1`` is not ``0.3`` in floating point, but it is three frames: a difference that the
+    rounding of the product can make is no difference.
+    """
+    whole = round(time / dt)
+    return whole if abs(whole * dt - time) <= 4 * np.spacing(abs(time)) else rounded(time / dt)
 
 
 def _dwells(
@@ -418,8 +432,8 @@ def _dwells(
     """Find the dwells of `state_dwells`: no molecule's last one, nor its first by default."""
     from tether.idealize import NO_STATE  # noqa: PLC0415
 
-    shortest = math.ceil(region.x[0] / dwells.dt - _FRAME_SLACK)
-    longest = math.floor(region.x[1] / dwells.dt + _FRAME_SLACK)
+    shortest = _in_frames(region.x[0], dwells.dt, math.ceil)
+    longest = _in_frames(region.x[1], dwells.dt, math.floor)
     x = (shortest * dwells.dt, longest * dwells.dt) if shortest <= longest else region.x
     lengths: list[int] = []
     parts: list[_Part] = []

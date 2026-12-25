@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -26,6 +27,7 @@ from tether.analysis import (  # noqa: E402
     population_time_signal_histogram2d,
     population_transition_density,
 )
+from tether.analysis._store import record_reads  # noqa: E402
 
 MODEL = "vbconhmm"
 MEANS = np.array([0.2, 0.55, 0.85])
@@ -170,7 +172,7 @@ def test_a_rectangle_of_the_tdp_lists_its_transitions(fitted, density, nskip) ->
         path_of = states[keys.index(m.molecule_key)]
         assert len(m.events) == m.count
         for start, stop in m.events:
-            assert stop == start + 2
+            assert stop == start + nskip + 1  # to the frame whose state is the one after
             assert (path_of[start], path_of[start + 1]) == (0, 2)
 
 
@@ -192,6 +194,34 @@ def test_a_range_of_dwell_times_lists_its_dwells(fitted) -> None:
             assert set(inside.tolist()) <= {1, -1}  # one state, over a gap in the path
             assert 10 <= (inside == 1).sum() <= 15
             assert path_of[start - 1] != 1 and path_of[stop] != 1
+
+
+def test_a_state_of_one_frame_is_marked_to_the_frame_the_plot_reads(tmp_path) -> None:
+    """The plot takes the state after a change two frames on, past a visit of one frame."""
+    from _analysis_store import build_store_with_model
+
+    states = np.array([[0, 0, 0, 1, 0, 0, 0, 0]])
+    project, _ = build_store_with_model(tmp_path, states, np.array([0.2, 0.8]), model_name=MODEL)
+    result = population_transition_density(project, MODEL)
+    assert result.nskip == 2
+    same = PlotRegion((0.15, 0.25), (0.15, 0.25))
+    found = molecules_in_region(project, result, same, model_name=MODEL)
+    events = found.molecules[0].events
+    assert (2, 5) in events and all(states[0][[a, b - 1]].tolist() == [0, 0] for a, b in events)
+
+
+def test_a_dwell_time_is_a_whole_frame_only_up_to_float_rounding(fitted) -> None:
+    path, _, _ = fitted
+    result = population_dwell_times(path, MODEL, state=1, dt=DT)[1]
+    n = int(result.dwell_lengths.min())
+    typed = float(f"{n * DT:.1f}")  # such as 0.3, which is not 3 * 0.1
+    for x, listed in (((0, typed), True), ((typed, typed), True), ((0, typed - 1e-9), False)):
+        found = molecules_in_region(path, result, PlotRegion(x), model_name=MODEL)
+        assert bool(found.total) is listed
+    three = replace(result, dt=0.1, dwell_lengths=result.dwell_lengths)
+    assert 3 * 0.1 != 0.3
+    found = molecules_in_region(path, three, PlotRegion((0.3, 0.3)), model_name=MODEL)
+    assert found.region.x == (3 * 0.1, 3 * 0.1)
 
 
 def test_the_first_dwells_are_listed_when_the_plot_counts_them(fitted) -> None:
@@ -340,11 +370,14 @@ def test_a_project_that_changed_is_refused(tmp_path) -> None:
     for result in results:
         with pytest.raises(PlotChangedError, match="draw the plot again"):
             molecules_in_region(project, result, everywhere, model_name=MODEL)
-    # The same counts from other molecules are another plot too.
-    now = population_apparent_e_histogram(project)
-    assert molecules_in_region(project, now, everywhere, molecule_ids=[ids[2], ids[0]]).molecules
+    # The same counts from other data are another plot too.
+    with record_reads() as cohort:
+        now = population_apparent_e_histogram(project)
+    assert cohort.molecule_ids == {ids[0], ids[2]}
+    same = cohort.fingerprint
+    assert molecules_in_region(project, now, everywhere, fingerprint=same).molecules
     with pytest.raises(PlotChangedError):
-        molecules_in_region(project, now, everywhere, molecule_ids=ids[:2])
+        molecules_in_region(project, now, everywhere, fingerprint="other")
 
 
 def test_a_density_that_stays_the_same_over_fewer_values_is_refused(tmp_path) -> None:

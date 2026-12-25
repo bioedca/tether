@@ -3318,6 +3318,10 @@ class PlotDrill:
         words = _region_words(outcome)
         axes = self._panels()[0]
         given = [sorted(axes.get_xlim()), sorted(axes.get_ylim())]
+        if outcome.plot_id == _DWELL_PLOT and outcome.settings.get("x_range") is None:
+            # A survival curve ends one frame before its longest dwell, and so can its axis.
+            longest = [r.dwell_lengths.max(initial=0) * r.dt for _, r in outcome.results]
+            given[0][1] = max(given[0][1], *longest)
         if region is not None:
             given = [region.x, region.y or given[1]]
         self._given = [float(value) for ends in given for value in ends]
@@ -3449,12 +3453,9 @@ class PlotDrill:
 
     def _relist(self) -> None:
         section, index = self._section, self._index()
-        series = section.drawn_series
-        self._layer, self._found = series[index].label, None
+        self._layer, self._found = section.drawn_series[index].label, None
         try:
-            self._found = region_molecules(
-                section.project, section.outcome, series, index, self._region
-            )
+            self._found = region_molecules(section.project, section.outcome, index, self._region)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
             self._sync_widgets(f"The molecules cannot be listed: {exc}")
             return
