@@ -834,7 +834,7 @@ def _publish_a_staged_project(tmp_path: Path, out: Path, guard: Callable[[], Non
     publish_staged_project(stage, out, publish_guard=guard)
 
 
-def _extract_a_movie(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
+def _extract_a_movie(tmp_path: Path, out: Path, guard: Callable[[], None] | None) -> None:
     for module in ("scipy", "skimage", "tifffile"):
         pytest.importorskip(module)
     from test_extract_cli import _WINDOW, _make_movie  # noqa: PLC0415, PLC2701
@@ -842,7 +842,7 @@ def _extract_a_movie(tmp_path: Path, out: Path, guard: Callable[[], None]) -> No
 
     movie = _make_movie(tmp_path)
     options = ExtractOptions(window=_WINDOW)
-    extract_movie(movie, out, options=options, overwrite=True, publish_guard=guard)
+    extract_movie(movie, out, options=options, overwrite=guard is not None, publish_guard=guard)
 
 
 def _reconstruct_a_project(tmp_path: Path, out: Path, guard: Callable[[], None] | None) -> None:
@@ -1601,8 +1601,13 @@ def _export_a_subset(tmp_path: Path, out: Path, guard: Callable[[], None] | None
 
 _NEW_PROJECT_WRITERS = pytest.mark.parametrize(
     "write",
-    [_reconstruct_a_project, _import_an_analysis_only_project, _export_a_subset],
-    ids=["reconstruct_project", "analysis_import", "export_subset_tether"],
+    [
+        _extract_a_movie,
+        _reconstruct_a_project,
+        _import_an_analysis_only_project,
+        _export_a_subset,
+    ],
+    ids=["extract_movie", "reconstruct_project", "analysis_import", "export_subset_tether"],
 )
 
 
@@ -1643,6 +1648,7 @@ def test_a_new_project_still_refuses_any_other_entry_before_it_builds(
 ) -> None:
     """Only an empty file whose lock holder is gone from here passes the early check (#1874)."""
     from tether.project import _guarded_publish
+    from tether.project.extract import ExtractionError
 
     def no_publish(*_args, **_kwargs):
         pytest.fail("the writer reached its publish")
@@ -1650,7 +1656,7 @@ def test_a_new_project_still_refuses_any_other_entry_before_it_builds(
     monkeypatch.setattr(_guarded_publish, "_clear_abandoned_reservation", no_publish)
     with _not_an_abandoned_reservation(case, tmp_path) as out:
         before = (out.read_bytes(), _lock_bytes(out))
-        with pytest.raises(FileExistsError, match="exists"):
+        with pytest.raises((FileExistsError, ExtractionError), match="exists"):
             write(tmp_path, out, None)
 
         assert (out.read_bytes(), _lock_bytes(out)) == before
