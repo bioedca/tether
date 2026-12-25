@@ -54,7 +54,7 @@ _EXPECTED_OPTION_COUNTS = {
     "reextract": 10,
     "batch": 28,
     "import": 19,
-    "map create": 11,
+    "map create": 14,
     "map check": 3,
     "map show": 1,
     "approve": 3,
