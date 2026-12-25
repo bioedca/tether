@@ -3628,7 +3628,7 @@ writes, Tether plans the package. A plan with a missing source, or with a source
 records no checksum, is refused, and nothing is written.
 
 ```text
-tether package create [-h] -o OUTPUT [--map FILE] project [project ...]
+tether package create [-h] -o OUTPUT [--map FILE] [--download] project [project ...]
 ```
 
 | Argument | Default | Meaning |
@@ -3636,16 +3636,28 @@ tether package create [-h] -o OUTPUT [--map FILE] project [project ...]
 | `projects` | required | One `.tether` project or more: the `project [project ...]` of the usage line. |
 | `-o OUTPUT`, `--output OUTPUT` | required | The folder of the package. It must not exist. |
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
+| `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 
 The output gives the folder, the number of files, the bytes and the SHA-256 of `manifest.json`.
 `tether deposit` binds a draft to that SHA-256.
+
+**Cloud placeholders.** To write a package, Tether reads each file, and to read a
+[placeholder](#tether-package-check) is to download it. So without `--download`, Tether refuses a
+package that has a placeholder. It names each one with the bytes that the read downloads, exits
+`2` and writes nothing. The placeholder can be a project, a map file, a source or a frame file of
+a `.vsi` source. A `.vsi` source has one line, with the bytes of the movie and all its frame files.
+
+To download the files and write the package, give `--download`. In a recipe step, set `download`
+to `true`. When a project is a placeholder, Tether does not read it, so it cannot name the
+sources of that project ([#2204](https://github.com/bioedca/tether/issues/2204)).
 
 **Exit codes:**
 
 - `0`: Tether wrote the package.
 - `1`: the package could not be written. Tether removes the part that it wrote.
 - `2`: bad command-line arguments, a folder that exists, a project that is not readable, or a
-  package that is not complete. Nothing was written.
+  package that is not complete. Also a cloud placeholder without `--download`. Nothing was
+  written.
 
 ### Example — write the package of two projects
 

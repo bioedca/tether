@@ -89,7 +89,7 @@ _EXPECTED_OPTION_COUNTS = {
     "export subset": 6,
     "apertures": 11,
     "lock recover": 0,
-    "package create": 2,
+    "package create": 3,
     "package check": 4,
     "package verify": 1,
     "deposit draft": 3,
