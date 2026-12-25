@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -47,7 +48,7 @@ from tether.project.labels import reject  # noqa: E402
 from tether.services import recipe  # noqa: E402
 from tether.services import scan as service  # noqa: E402
 from tether.services.base import CommandFailed, RequestRefused  # noqa: E402
-from tether.services.idealize import SidecarUnavailable  # noqa: E402
+from tether.services.idealize import IdealizeRequest, SidecarUnavailable  # noqa: E402
 
 _TMAVEN_TYPES = {
     "vbconhmm": "vb Consensus HMM",
@@ -734,6 +735,159 @@ def test_a_recipe_step_that_scans_fails_with_a_fit_that_was_not_stored(frozen, s
     assert recipe._result_fitted(result)
     sidecar.broken = {1, 2, 3}
     assert not recipe._result_fitted(service.run(_request(path)))
+
+
+# --- a scan in a saved recipe (#2352) -------------------------------------------------------------
+
+
+def _scans_of(path: Path) -> list[service.ScanRequest]:
+    saved = recipe.recipe_from_project(path)
+    assert all(isinstance(r, service.ScanRequest) for r in saved)
+    return saved
+
+
+def _facts_of(path: Path) -> list[tuple]:
+    """What a run of a saved recipe must make again of each candidate."""
+    return [
+        (c.name, c.version_identity, c.part.key, c.nstates_fit, c.score, c.molecules)
+        + (c.facts.family, c.facts.nstates, c.facts.seed, c.facts.settings)
+        for c in store.read_scan_candidates(path)
+    ]
+
+
+def test_a_saved_recipe_makes_the_same_candidates_in_a_copy(tmp_path, sidecar) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    path = _two_conditions(first, "ABCA")
+    version = _freeze(path)
+    shutil.copytree(first, second)
+    chosen = ("C-construct", "A-construct")
+    service.run(
+        _request(
+            path,
+            scope="condition",
+            conditions=chosen,
+            families=("vbgmm", "vbconhmm"),
+            nstates=(3, 1),
+            settings=("maxiters=50", "vbgmm.prior.a=0.2", "clip=false"),
+            seed=None,
+        )
+    )
+    (saved,) = _scans_of(path)
+    parts = {p.label: p.key for p in store.scan_parts(version, each_condition=True)}
+    assert saved.analysis_set == version.set_id and saved.version == version.version
+    assert (saved.scope, saved.conditions) == ("condition", tuple(parts[c] for c in chosen))
+    assert (saved.families, saved.nstates) == (("vbgmm", "vbconhmm"), (3, 1))
+    assert {"maxiters=50", "vbgmm.prior.a=0.2", "clip=False"} <= set(saved.settings)
+    assert saved.seed == store.read_scan_candidates(path)[0].facts.seed
+
+    recipe.write_recipe(second / "saved.json", [saved])
+    text = recipe.write_recipe(first / "saved.json", [saved]).read_text(encoding="utf-8")
+    assert '"project": "one.tether"' in text
+    (second / "saved.json").write_text(text, encoding="utf-8")
+    assert cli.main(["run", str(second / "saved.json")]) == 0
+    assert _facts_of(second / "one.tether") == _facts_of(path) != []
+
+    # The step of a recipe run is a job too; the scan is still one request.
+    copy = second / "one.tether"
+    assert "scan run" in {j.command for j in jobs.read_jobs(copy)}
+    assert _scans_of(copy) == [replace(saved, project=str(copy.resolve()))]
+
+
+def test_a_saved_recipe_has_one_request_for_each_scan(frozen, sidecar) -> None:
+    path, _ = frozen
+    service.run(_request(path, nstates=(1, 2)))
+    service.run(_request(path, families=("ebhmm",), nstates=(2,), seed=8))
+    saved = _scans_of(path)
+    assert [(r.scope, r.conditions, r.families, r.nstates, r.seed) for r in saved] == [
+        ("version", (), ("vbconhmm",), (1, 2), 5),
+        ("version", (), ("ebhmm",), (2,), 8),
+    ]
+
+
+def test_a_saved_recipe_leaves_out_the_fits_that_were_not_stored(frozen, sidecar) -> None:
+    path, _ = frozen
+    sidecar.broken = {2}
+    service.run(_request(path))
+    (saved,) = _scans_of(path)
+    assert saved.nstates == (1, 3)
+
+    # A fit that a retry stored is in its scan again, at its place.
+    sidecar.broken = set()
+    service.retry(service.ScanRetryRequest(project=str(path)))
+    (saved,) = _scans_of(path)
+    assert saved.nstates == (1, 2, 3)
+
+
+def test_a_scan_with_no_stored_fit_is_not_in_a_saved_recipe(frozen, sidecar) -> None:
+    path, _ = frozen
+    sidecar.broken = {1, 2, 3}
+    service.run(_request(path))
+    with pytest.raises(recipe.RecipeError, match="no completed job"):
+        recipe.recipe_from_project(path)
+
+
+def test_stored_fits_that_are_no_full_table_become_scans_of_exactly_these_fits(
+    tmp_path, sidecar, monkeypatch
+) -> None:
+    path = _two_conditions(tmp_path, "AABB", shared=False)
+    _freeze(path)
+    before = tmp_path / "before.tether"
+    shutil.copy(path, before)
+
+    def one_fails(smd_path, *, model_type, nstates, **options):
+        if len(sidecar.calls) == 3:  # the first condition, ebhmm, two states
+            sidecar.broken = {2}
+        try:
+            return sidecar(smd_path, model_type=model_type, nstates=nstates, **options)
+        finally:
+            sidecar.broken = set()
+
+    monkeypatch.setattr(service, "_runner", one_fails)
+    given = {"scope": "condition", "families": ("vbconhmm", "ebhmm"), "nstates": (1, 2)}
+    assert len(service.run(_request(path, **given)).failed) == 1
+    monkeypatch.setattr(service, "_runner", sidecar)
+
+    saved = _scans_of(path)
+    a, b = dict.fromkeys(c.part.key for c in store.read_scan_candidates(path))
+    assert [(r.conditions, r.families, r.nstates) for r in saved] == [
+        ((a,), ("vbconhmm",), (1, 2)),
+        ((a,), ("ebhmm",), (1,)),
+        ((b,), ("vbconhmm", "ebhmm"), (1, 2)),
+    ]
+    for request in saved:  # each one is a scan that Tether takes
+        assert not service.run(replace(request, project=str(before))).failed
+    assert sorted(_facts_of(before), key=str) == sorted(_facts_of(path), key=str)
+
+
+def test_a_saved_recipe_keeps_the_other_requests_in_their_order(frozen, sidecar) -> None:
+    """A scan is at the place of its first stored fit, also when a retry ends later."""
+    path, _ = frozen
+
+    def record(model_name: str) -> None:
+        fit = IdealizeRequest(project=str(path), model_name=model_name)
+        with _locked(Project.open(path)) as project:
+            job = jobs.submit_job(project, fit, ["all"])
+            jobs.run_job(project, job.job_id, lambda _part, _cancel: None)
+
+    record("before")
+    sidecar.broken = {2}
+    service.run(_request(path))
+    record("after")
+    sidecar.broken = set()
+    service.retry(service.ScanRetryRequest(project=str(path)))
+    saved = recipe.recipe_from_project(path)
+    assert [getattr(r, "model_name", r.COMMAND) for r in saved] == ["before", "scan run", "after"]
+    assert saved[1].nstates == (1, 2, 3)
+
+
+def test_a_scan_fit_of_a_newer_tether_is_refused_with_its_job(frozen, sidecar, monkeypatch) -> None:
+    path, _ = frozen
+    service.run(_request(path, nstates=(1,)))
+    monkeypatch.setattr(service.ScanFitRequest, "VERSION", 0)
+    (job,) = jobs.read_jobs(path)
+    with pytest.raises(recipe.RecipeError, match=f"{job.job_id} holds a request .* version 1"):
+        recipe.recipe_from_project(path)
 
 
 # --- the command line ----------------------------------------------------------------------------
