@@ -72,6 +72,11 @@ model does not have — is not drawn: [`compose_plot`][] returns a [`PlotOutcome
 ``missing`` names what is missing, and the section shows that text in place of a figure. It
 never draws a placeholder result (PRD §7.7).
 
+**Molecule identities** (#2121). Each drawn series also records which molecules its population
+function read ([`SeriesMolecules`][]), so an export's provenance file tells two cohorts of
+the same size apart. Equal identities mean the same read cohort, not necessarily the same
+event contributors or figure data.
+
 Like a status read ([`tether.services.status`][]), drawing a plot writes nothing, so it is a
 plain function here and not a registered service command. It imports no Qt module, and it
 imports the core and Matplotlib only when it runs.
@@ -115,6 +120,7 @@ __all__ = [
     "PlotSpec",
     "PopulationRow",
     "SeriesFrameTime",
+    "SeriesMolecules",
     "SeriesStaleness",
     "bin_span",
     "check_settings",
@@ -303,6 +309,34 @@ class SeriesFrameTime:
 
 
 @dataclass(frozen=True)
+class SeriesMolecules:
+    """The read cohort of one series of a plot: the molecules read for it (#2121, ADR-0132).
+
+    ``molecule_ids`` are the ``molecule_id`` values of the molecules that the population
+    function read: those the series selects, less the ones that curation, a stale fit or the
+    model leaves out. They come from the read that the figure was drawn from, so a change of
+    the store after it does not change them. A molecule that was read but has nothing to show
+    in this plot, such as one with no transition in a transition-density plot, is one of them,
+    so the count can be above the ``N`` on the figure. Two series with the same cohort can
+    therefore differ in the molecules that add to the plot, and in the data drawn.
+    ``uncorrected_ids`` are the molecules that a histogram of corrected E left out for want of
+    a valid correction, and ``None`` for any other plot.
+    """
+
+    label: str
+    molecule_ids: tuple[str, ...]
+    uncorrected_ids: tuple[str, ...] | None = None
+
+    def record(self) -> dict[str, Any]:
+        """Return the provenance record: the identity of each of the two sets."""
+        identity = _plot_export().molecule_identity
+        out: dict[str, Any] = {"molecule_identity": identity(self.molecule_ids)}
+        if self.uncorrected_ids is not None:
+            out["uncorrected_identity"] = identity(self.uncorrected_ids)
+        return out
+
+
+@dataclass(frozen=True)
 class PlotOutcome:
     """What [`compose_plot`][] made: a figure, or the reason there is none.
 
@@ -315,8 +349,9 @@ class PlotOutcome:
     model-Gaussian overlay drawn over a cohort with stale members, and a time plot drawn in
     frames for want of a verified frame time. ``frame_times`` holds one [`SeriesFrameTime`][]
     per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
-    otherwise. ``settings`` holds the display settings the figure was drawn with, the
-    defaults included ([`setting_defaults`][], #1975).
+    otherwise. ``molecules`` holds one [`SeriesMolecules`][] per series, in the same order,
+    when a figure was drawn. ``settings`` holds the display settings the figure was drawn
+    with, the defaults included ([`setting_defaults`][], #1975).
     """
 
     plot_id: str
@@ -326,6 +361,7 @@ class PlotOutcome:
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
     frame_times: tuple[SeriesFrameTime, ...] = ()
+    molecules: tuple[SeriesMolecules, ...] = ()
     include_rejected: bool = False
     settings: Mapping[str, Any] = field(default_factory=dict)
 
@@ -337,30 +373,34 @@ class PlotOutcome:
     def export_parameters(self) -> dict[str, Any]:
         """Return the ``parameters`` an export of this figure records (PRD §7.9, ADR-0124).
 
-        For a plot that reads a model: the ``model_name`` and, under ``series``, one record
-        per drawn series in figure order with its ``include_stale`` choice and how many
+        Under ``series`` there is one record per drawn series, in figure order. It says which
+        molecules were read for the series ([`SeriesMolecules.record`][], #2121). For a plot
+        that reads a model, the record also has its ``include_stale`` choice and how many
         stale molecules it left out and drew ([`SeriesStaleness.record`][]), so a figure
-        drawn over stale fits says so in its provenance file. For a plot with a time axis
-        or a rate ([`TIME_PLOTS`][]), each series record also carries ``frame_time``: the
-        ``dt`` it was drawn with, its unit and its source ([`SeriesFrameTime.record`][],
-        #376). A plot drawn with rejected molecules records ``include_rejected: true``
-        (#643); the default, rejected left out, records nothing. Empty for any other plot.
-        Pass it as the ``parameters`` of
+        drawn over stale fits says so in its provenance file, and ``model_name`` is beside
+        ``series``. For a plot with a time axis or a rate ([`TIME_PLOTS`][]), each series
+        record also carries ``frame_time``: the ``dt`` it was drawn with, its unit and its
+        source ([`SeriesFrameTime.record`][], #376). A plot drawn with rejected molecules
+        records ``include_rejected: true`` (#643); the default, rejected left out, records
+        nothing. Pass it as the ``parameters`` of
         [`export_figure`][tether.analysis.plot_export.export_figure].
         """
-        rejected: dict[str, Any] = {"include_rejected": True} if self.include_rejected else {}
-        if not self.staleness and not self.frame_times:
-            return rejected
-        count = max(len(self.staleness), len(self.frame_times))
+        parameters: dict[str, Any] = {}
+        if self.staleness:
+            parameters["model_name"] = self.staleness[0].model_name
+        count = max(len(self.molecules), len(self.staleness), len(self.frame_times))
         series: list[dict[str, Any]] = [{} for _ in range(count)]
+        for record, molecules in zip(series, self.molecules, strict=False):
+            record.update(molecules.record())
         for record, entry in zip(series, self.staleness, strict=False):
             record.update(entry.record())
         for record, frame_time in zip(series, self.frame_times, strict=False):
             record["frame_time"] = frame_time.record()
-        parameters: dict[str, Any] = {"series": series}
-        if self.staleness:
-            parameters = {"model_name": self.staleness[0].model_name, **parameters}
-        return {**parameters, **rejected}
+        if series:
+            parameters["series"] = series
+        if self.include_rejected:
+            parameters["include_rejected"] = True
+        return parameters
 
 
 def _analysis() -> Any:
@@ -535,18 +575,23 @@ def _gaussian_overlay(
     keywords: Mapping[str, Any] | None = None,
     **_: Any,
 ) -> Any:
+    from tether.analysis._store import record_reads  # noqa: PLC0415
+
     analysis = _analysis()
     keys = selection if include_stale else _without_stale(project, model_name, selection)
     histogram = analysis.population_apparent_e_histogram(
         project, molecule_keys=keys, include_rejected=include_rejected, **(keywords or {})
     )
-    overlay = analysis.population_model_gaussian_overlay(
-        project,
-        model_name,
-        molecule_keys=selection,
-        include_stale=include_stale,
-        include_rejected=include_rejected,
-    )
+    # The curves are the model's own: this read only checks that the model describes the
+    # selection, so it is not part of the cohort of the figure.
+    with record_reads():
+        overlay = analysis.population_model_gaussian_overlay(
+            project,
+            model_name,
+            molecule_keys=selection,
+            include_stale=include_stale,
+            include_rejected=include_rejected,
+        )
     return histogram, overlay
 
 
@@ -1618,7 +1663,10 @@ def compose_plot(
         for name, value in given.items()
         if name in ("bins", "time_bins", "density")
     }
+    from tether.analysis._store import record_reads  # noqa: PLC0415
+
     results: list[tuple[str, Any]] = []
+    molecules: list[SeriesMolecules] = []
     for entry in series:
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
         if dt is not None:
@@ -1626,9 +1674,8 @@ def compose_plot(
         if include_rejected:
             extra["include_rejected"] = True
         try:
-            results.append(
-                (entry.label, spec.compute(project, entry.selection, **options, **extra))
-            )
+            with record_reads() as cohort:
+                result = spec.compute(project, entry.selection, **options, **extra)
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(
@@ -1636,6 +1683,9 @@ def compose_plot(
                 missing=f"{spec.title} cannot be drawn for {entry.label!r}: {reason}",
                 staleness=staleness,
             )
+        results.append((entry.label, result))
+        left_out = tuple(sorted(cohort.uncorrected_ids)) if efficiency == "corrected" else None
+        molecules.append(SeriesMolecules(entry.label, tuple(sorted(cohort.molecule_ids)), left_out))
     try:
         figure = spec.render(results, **({"dt": dt} if spec.time_keyword else {}))
         if drawn_with.get("smooth"):
@@ -1664,6 +1714,7 @@ def compose_plot(
         staleness=staleness,
         warnings=warnings,
         frame_times=resolved,
+        molecules=tuple(molecules),
         include_rejected=include_rejected,
         settings=drawn_with,
     )
