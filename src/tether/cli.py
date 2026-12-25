@@ -2538,8 +2538,11 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     if stop.report:
         print(f"  evidence: {stop.report}", file=sys.stderr)
     report = stop.report or "REPORT.json"
-    approve = ("tether", "approve", stop.project, stop.step, "--subject", stop.subject)
-    print(f"  approve:  {_command_line(*approve, '--report', report)}", file=sys.stderr)
+    # argparse reads a separate word that starts with "-" as an option (#2183).
+    dashed = stop.subject.startswith("-")
+    subject = (f"--subject={stop.subject}",) if dashed else ("--subject", stop.subject)
+    approve = ("tether", "approve", stop.project, stop.step, *subject, "--report", report)
+    print(f"  approve:  {_command_line(*approve)}", file=sys.stderr)
     print(f"  continue: {_resume_line(args)}", file=sys.stderr)
 
 
