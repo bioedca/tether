@@ -91,7 +91,7 @@ def score_text(score: float | None) -> str:
 def flag_text(values: Sequence[FeatureValue]) -> str:
     """Return the flags line: which of the PRD's two flags is set for the molecule."""
     overlap = next((v for v in values if v.name == SECOND_MOLECULE_FEATURE), None)
-    if overlap is None or math.isnan(overlap.value):
+    if overlap is None or not math.isfinite(overlap.value):
         second = "second molecule in the aperture: undefined"
     elif overlap.value >= 0.5:
         second = "SET: second molecule in the aperture"
@@ -318,6 +318,11 @@ class RankerPanel:
                     table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
                 else:
                     item.setText(text)
+
+    def show_problem(self, text: str) -> None:
+        """Show ``text`` in place of a molecule that the panel could not show (#1885)."""
+        self.clear()
+        self._score.setText(text)
 
     def clear(self) -> None:
         """Show no molecule."""
