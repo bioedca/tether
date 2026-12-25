@@ -1330,8 +1330,8 @@ class RefitMembersMoved(UserWarning):
     A member moved when its ``molecule_id`` is gone from ``/molecules`` (a new trace
     generation replaced it) and no current row is surely it. Either no row carries its
     ``molecule_key``, because the new extraction found it more than ``match_px`` away, or
-    several rows do and nothing says which one it is (#2221). [`reidealize`][] warns with
-    this class and fits the rest.
+    several rows do and none holds the input that the member was fitted on (#2221).
+    [`reidealize`][] warns with this class and fits the rest.
     """
 
 
@@ -1356,53 +1356,62 @@ def refit_membership(project: Project | str | PathLike[str], model_name: str) ->
     member whose id is gone is found by its ``molecule_key``: a molecule that did not
     move keeps its key. Each current row answers one member at most, and a row found by
     its id is not taken again by a key. A key can name several rows (§7.10). When more
-    free rows carry it than members need one, the choice is clear only if the rest of the
-    model is of one condition and exactly that many of the rows are of it (#2221). A member
-    with no sure row is reported in ``moved_keys``; it is never silently dropped. The rows
-    are found whatever their curation label: a stored cohort keeps its rejected members.
+    free rows carry it than members need one, a member gets a row only if exactly that row
+    still holds the input the member was fitted on, by [`input_provenance_hash`][] (#2221).
+    A member with no sure row is reported in ``moved_keys``; it is never silently dropped.
+    The rows are found whatever their curation label: a stored cohort keeps its rejected
+    members.
     """
     import h5py
 
     from tether.project.core import Project as _Project
 
     path = project.path if isinstance(project, _Project) else Path(project)
-    with h5py.File(path, "r") as f:  # only the two membership datasets, not the state paths
+    with h5py.File(path, "r") as f:  # only the membership datasets, not the state paths
         g = _model_group(f, model_name, path)
-        stored_ids = [_to_str(x) for x in g["molecule_id"][()]]
+        stamp = _read_stamp(g)
         stored_keys = [_to_str(x) for x in g["molecule_key"][()]]
-    return _members_of(path, stored_ids, stored_keys)
+    return _members_of(path, stamp, stored_keys)
 
 
-def _members_of(path: Path, stored_ids: list[str], stored_keys: list[str]) -> RefitMembers:
-    """[`refit_membership`][] over a model's stored ids and keys, already read."""
+def _members_of(
+    path: Path, stored: StoredIdealization | StalenessStamp, stored_keys: list[str]
+) -> RefitMembers:
+    """[`refit_membership`][] over a model's stored ids, input hashes and keys, already read."""
     molecules = read_molecules(path)
+    stored_ids = stored.molecule_ids
     ids = [_to_str(m) for m in molecules["molecule_id"]]
     row_by_id = {mid: row for row, mid in enumerate(ids)}
     taken = {row_by_id[mid] for mid in stored_ids if mid in row_by_id}
     lost = [
-        (mid, key) for mid, key in zip(stored_ids, stored_keys, strict=True) if mid not in row_by_id
+        (key, recorded)
+        for mid, key, recorded in zip(stored_ids, stored_keys, stored.input_hashes, strict=True)
+        if mid not in row_by_id
     ]
-    needed = Counter(key for _, key in lost)
+    needed = Counter(key for key, _ in lost)
     free: dict[str, list[int]] = {key: [] for key in needed}
     for row, key in enumerate(map(_to_str, molecules["molecule_key"])):
         if key in free and row not in taken:
             free[key].append(row)
-    unclear = [key for key, rows in free.items() if len(rows) > needed[key]]
-    for key in free.keys() - set(unclear):
-        taken.update(free[key])
     moved = {key for key, rows in free.items() if len(rows) < needed[key]}
-    # Of too many rows, the ones in the condition that all the rest of the model is in.
-    conditions = [_to_str(c) for c in molecules["condition_id"]]
-    rest = {conditions[row] for row in taken}
-    for key in unclear:
-        own = [row for row in free[key] if conditions[row] and {conditions[row]} == rest]
-        if len(own) == needed[key]:
-            taken.update(own)
+    unclear = {key for key, rows in free.items() if len(rows) > needed[key]}
+    for key in free.keys() - unclear:
+        taken.update(free[key])
+    # Of too many rows, only the ones that still hold the input of a lost member.
+    traces = read_traces(path) if unclear else {}
+    for (key, recorded), count in Counter(lost).items():
+        if key not in unclear:
+            continue
+        rows = [ids[row] for row in free[key]]
+        stamp = StalenessStamp(rows, [recorded] * len(rows), stored.intensity_quantity)
+        same = set(rows).difference(_stale_rows(molecules, traces, stamp))
+        if len(same) == count:
+            taken.update(row_by_id[mid] for mid in same)
         else:
             moved.add(key)
     return RefitMembers(
         tuple(ids[row] for row in sorted(taken)),
-        tuple(dict.fromkeys(key for _, key in lost if key in moved)),
+        tuple(dict.fromkeys(key for key, _ in lost if key in moved)),
     )
 
 
@@ -1462,7 +1471,7 @@ def reidealize(
 
     stored = read_idealization(project, model_name)
     path = project.path if isinstance(project, _Project) else Path(project)
-    members = _members_of(path, list(stored.molecule_ids), list(stored.molecule_keys))
+    members = _members_of(path, stored, list(stored.molecule_keys))
     if members.moved_keys:
         warnings.warn(
             f"{len(members.moved_keys)} member(s) of the model {model_name!r} moved in a "

@@ -3215,8 +3215,8 @@ after it takes the lock. So it also refits a change that another writer made bef
 **After a new trace generation, a refit finds each molecule by its key.** A new extraction of a
 movie gives each of its molecules a new `molecule_id`. The refit finds a molecule of the model by
 its `molecule_id`, or else by its `molecule_key`. A molecule that did not move keeps its key. When
-several molecules have that key, the refit takes one only if the other molecules of the model are
-all in its condition. Otherwise it treats the molecule as moved.
+several molecules have that key, the refit takes one only if its traces and settings are exactly
+those of the fit. Otherwise it treats the molecule as moved.
 
 A molecule that moved has a new key. So the refit leaves it out, and the command names it on a
 line `N moved in a new trace generation, not refitted: <keys>`. When no molecule of a model is

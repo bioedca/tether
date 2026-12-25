@@ -917,23 +917,28 @@ def test_the_dialog_fits_and_counts_the_molecules_of_its_condition(tmp_path, mon
 
 
 @pytest.mark.parametrize(
-    ("fitted", "renewed", "members", "moved"),
+    ("fitted", "renewed", "changed", "members", "moved"),
     [
-        ((2, 3), (2,), (2, 3), ()),  # row 0 has the key too, but is of another condition
-        ((2, 3), (2, 3), (2, 3), ()),  # row 3 is found by its own key, so row 2 is clear
-        ((2,), (2,), (), (2,)),  # nothing else in the model says which condition it is of
-        ((1, 2, 3), (2,), (1, 3), (2,)),  # the model is of both conditions
-        ((0, 1, 2, 3), (0, 2), (0, 1, 2, 3), ()),  # both rows of the key are members
+        ((2, 3), (2,), (), (2, 3), ()),  # row 0 has the key too, but not the fitted input
+        ((2,), (2,), (), (2,), ()),
+        ((1, 2, 3), (2,), (), (1, 2, 3), ()),
+        ((0, 1, 2, 3), (0, 2), (0, 2), (0, 1, 2, 3), ()),  # both rows of the key are members
+        ((2, 3), (2, 3), (2, 3), (3,), (2,)),  # row 3 is the only one with its key
+        ((1, 2), (2,), (2,), (1,), (2,)),  # row 0 is of the condition of row 1: still not it
+        ((2, 3), (2,), (2,), (3,), (2,)),
     ],
 )
 def test_a_refit_takes_a_row_by_its_key_only_when_the_choice_is_clear(
-    tmp_path, fitted, renewed, members, moved
+    tmp_path, fitted, renewed, changed, members, moved
 ) -> None:
     proj, ids = _shared_key_store(tmp_path / "e.tether")
     runner = _make_runner({2: -1.0}, [])
     idealize_molecules(proj, molecule_ids=[ids[i] for i in fitted], nstates=2, _runner=runner)
     keys = [_to_str(k) for k in read_molecules(proj.path)["molecule_key"]]
     ids = _new_ids(proj.path, *renewed)
+    with h5py.File(proj.path, "r+") as f:  # another input, as a new extraction can give
+        for row in changed:
+            f["traces/donor_corrected"][row] = f["traces/donor_corrected"][row] + 1.0
 
     found = refit_membership(Project.open(proj.path), "vbconhmm")
 
