@@ -233,9 +233,9 @@ cells are always last. Molecules with the same value keep their order.
 You can also sort with the keyboard. Press **Tab** until the list has the focus. Then use the
 arrow keys with Shift:
 
-- **Shift+Right** and **Shift+Left** sort by the next or the previous column that the list shows.
+- Shift+Right and Shift+Left sort by the next or the previous column that the list shows.
   After the last column comes the first one again.
-- **Shift+Up** sorts that column from A to Z, or from low to high. **Shift+Down** sorts it in
+- Shift+Up sorts that column from A to Z, or from low to high. Shift+Down sorts it in
   the other direction.
 
 A sort changes only what the list shows. It does not change the ranker's order. It writes
@@ -248,9 +248,9 @@ The arrow keys and **Next undecided molecule** go through the molecules in the o
 list shows. So does the move to the next molecule after an accept or a reject. The status bar
 says which order that is, for example `Molecule mol-7 (1/412, sorted by Score, high to low)`.
 
-The sort is done when you click or press the keys. A later accept or reject does not move the row, so the
-list does not move under the selection. Click the header again, or press **Shift+Up** or
-**Shift+Down**, to sort with the new values.
+The sort is done when you click or press the keys. A later accept or reject does not move the
+row, so the list does not move under the selection. Click the header again, or press Shift+Up
+or Shift+Down, to sort with the new values.
 
 ### Go to a molecule
 
