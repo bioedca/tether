@@ -1234,10 +1234,24 @@ computer:
 - The columns that the molecule list shows, and their widths.
 - Which first-use hints have shown.
 
-**Edit → Preferences…** shows these settings in one window, with the trace colors and the
-update check. On macOS the item is in the application menu, **Tether**. A change
-takes effect at once. The menu items of each setting still work, for example **View → Theme**.
-They show the same value as the window.
+**Edit → Preferences…** shows these settings in one window:
+
+- The curator name.
+- The theme.
+- The trace colors.
+- The detail level.
+- The default work folder.
+- Whether the application opens your last project when it starts.
+- Whether accept and reject show the next trace.
+- The update check.
+
+On macOS the item is in the application menu, **Tether**. A change takes effect at once. Some
+of these settings also have a menu item, for example **View → Theme**. The menu item and the
+window show the same value.
+
+The window does not show the other things that the application remembers. To change the columns
+of the molecule list, see [Choose the columns of the list](#choose-the-columns-of-the-list). To
+see the first-use hints again, click **Show first-use hints again** in the window.
 
 **Theme** offers eight themes for the window, four light and four dark, and **System**. The
 picture beside it shows a theme when you point at its name in the list. The window changes when you
