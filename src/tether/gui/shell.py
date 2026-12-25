@@ -4564,6 +4564,9 @@ class TetherShell:
         seed = self._pending_seed(cid) if session.model is None else None
         read = read_retrain(session, self._curation_project, video_id=movie, seed=seed)
         if read.reason is not None:
+            if read.needs_values and self._project_path is not None:
+                # An edit since the open, as of an analysis window, can take the values away.
+                self._show_feature_gap(self._project_path, True)
             self._retrain_refused(read.reason, read.detail)
             return False
         started = self._rank_tasks.start(

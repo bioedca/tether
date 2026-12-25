@@ -705,6 +705,27 @@ def test_the_retrain_refusal_names_the_button_and_logs_the_cause(shell, qtbot, t
     assert "compute_features" in message.details[0] and message.details[0] in _log_text(shell)
 
 
+def test_a_retrain_refused_for_the_values_shows_compute_now(shell, qtbot, tmp_path) -> None:
+    """The values were there at the open; a window edit since took them away (#2142)."""
+    from test_services_ranking import ranked_store
+
+    project, _ = ranked_store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20_000)
+    panel = shell.ranker_panel
+    assert panel.missing_text is None and panel.button("compute").isHidden()
+    shell._nudge_window(1, -1)
+    assert shell.finish_movie()
+    assert not shell.retrain_model()
+    assert panel.offer_text.endswith("press Compute now to compute them.")
+    assert not panel.button("compute").isHidden()
+    assert panel.missing_text.startswith("The project has no feature values yet.")
+    panel.button("compute").click()
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=20_000)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20_000)
+    assert panel.missing_text is None and panel.button("compute").isHidden()
+
+
 @pytest.mark.parametrize(
     ("state", "words"),
     [

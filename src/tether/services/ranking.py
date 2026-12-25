@@ -721,6 +721,8 @@ class RetrainRead:
         ([`tether.services.ranking_seed`][]; #644), else ``None``.
     detail:
         The technical cause of ``reason``, for a log, or ``None``.
+    needs_values:
+        Whether computing the feature values of the open project (again) answers ``reason``.
     """
 
     condition_id: str
@@ -730,36 +732,37 @@ class RetrainRead:
     reason: str | None = None
     seed: SeedRecord | None = None
     detail: str | None = None
+    needs_values: bool = False
 
 
-def _compute_first(what: str, path: Path, open_path: Path) -> str:
-    """Return ``what`` with how to compute the feature values of the project at ``path``."""
-    if path == open_path:
+def _compute_first(what: str, here: bool) -> str:
+    """Return ``what`` with how to compute the values; ``here`` is for the open project."""
+    if here:
         return f"{what}; press Compute now to compute them"
     return f"{what}; open that project and press Compute now"
 
 
-def _values_missing(open_path: Path, sources: Sequence[Path]) -> str | None:
-    """Say which project a retrain reads has no usable feature values, else ``None`` (#2142)."""
+def _unusable_values(cause: Exception, sources: Sequence[Path], open_path: Path) -> Path | None:
+    """Return the project whose feature values stopped the training read, else ``None`` (#2142).
+
+    ``cause`` is what ``condition_training_for`` raised. It does not carry its project, so
+    this reads the values again in the same order (the model's ``sources``, then the open
+    project) and stops at the first that cannot be read. That project is the answer only
+    when it fails with the words of ``cause``: any other fault did not stop the fit. No
+    exception, whatever a file holds.
+    """
+    from tether.project.condition_model import _identity  # noqa: PLC0415, PLC2701
     from tether.project.ranking import ranking_dataset  # noqa: PLC0415
 
-    for path in (open_path, *sources):
-        here = path == open_path
+    paths = list(sources)
+    if _identity(open_path) not in {_identity(path) for path in paths}:
+        paths.append(open_path)
+    for path in paths:
         try:
             ranking_dataset(path)
-        except KeyError:
-            what = _NO_VALUES if here else f"{path.name} has no feature values"
-        except ValueError:
-            what = (
-                _VALUES_DO_NOT_MATCH
-                if here
-                else f"the feature values of {path.name} do not match its molecules"
-            )
-        except OSError:
-            continue
-        else:
-            continue
-        return _compute_first(what, path, open_path)
+        except Exception as exc:  # noqa: BLE001 - only names the project; the refusal stands
+            same = type(exc) is type(cause) and exc.args == cause.args
+            return path if same else None
     return None
 
 
@@ -781,8 +784,10 @@ def read_retrain(
     the fit, which records it on the model (#644).
     """
     from tether.ml.persistence import PortableModelError  # noqa: PLC0415
-    from tether.project.condition_model import (  # noqa: PLC0415
+    from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
+        _identity,
+        _project_path,
         condition_training_for,
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
@@ -815,21 +820,43 @@ def read_retrain(
         recompute_label_weights(project)
         training = condition_training_for(parent, project, condition_id=cid)
     except FeatureCacheIncompleteError as exc:
-        path = Path(project.path)
-        of = "" if exc.path == path else f" of {exc.path.name}"
+        here = _identity(exc.path) == _identity(_project_path(project))
+        of = "" if here else f" of {exc.path.name}"
         what = f"{len(exc.molecule_ids)} labeled molecule(s){of} have no feature values"
-        reason = _compute_first(what, exc.path, path)
-        return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
+        return RetrainRead(
+            cid,
+            parent=parent,
+            reason=_compute_first(what, here),
+            detail=_detail(exc),
+            needs_values=here,
+        )
     except (KeyError, ValueError) as exc:
-        sources = [Path(s.path) for s in parent.source_projects] if parent is not None else []
-        if parent is not None and not sources:
+        if parent is not None and not parent.source_projects:
             reason = (
                 "the model does not record the projects it was trained on, so a retrain would "
                 "forget their labels"
             )
+            return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
+        recorded = () if parent is None else parent.source_projects
+        sources = [_project_path(source.path) for source in recorded]
+        open_path = _project_path(project)
+        path = _unusable_values(exc, sources, open_path)
+        if path is None:
+            return RetrainRead(cid, parent=parent, reason=_detail(exc), detail=_detail(exc))
+        here = _identity(path) == _identity(open_path)
+        if isinstance(exc, KeyError):
+            what = _NO_VALUES if here else f"{path.name} has no feature values"
+        elif here:
+            what = _VALUES_DO_NOT_MATCH
         else:
-            reason = _values_missing(Path(project.path), sources) or _detail(exc)
-        return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
+            what = f"the feature values of {path.name} do not match its molecules"
+        return RetrainRead(
+            cid,
+            parent=parent,
+            reason=_compute_first(what, here),
+            detail=_detail(exc),
+            needs_values=here,
+        )
     except (OSError, SourceProjectUnavailableError, LockError) as exc:
         return RetrainRead(cid, parent=parent, reason=str(exc))
     good, bad = training.n_good, training.n_train - training.n_good
