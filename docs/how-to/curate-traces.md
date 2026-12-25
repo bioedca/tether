@@ -445,6 +445,10 @@ ranker learns from it as from any other reject.
 To take back the whole action, choose **Edit → Undo threshold-reject**. One undo gives
 each of its molecules back its earlier state.
 
+A write can fail part way, for example when the disk is full. Then the status bar gives the
+molecules that are rejected and those that are not. A molecule can also be rejected with no
+stored reason. The undo takes back every molecule that is rejected.
+
 **Threshold-reject…** is off until the ranker's scores arrive. Point at it to see why.
 
 ### Find the traces like the selected one
@@ -998,6 +1002,12 @@ Undo does not take back a correction pass, an idealization, an import or a chang
 
 Sometimes Tether cannot read a molecule's state around an action, or a write fails part way.
 Then Tether keeps what was stored and removes that molecule's actions from both lists.
+
+The undo or redo of a threshold reject writes several molecules, and it can fail part way. So
+can that of **Mark photobleach for all molecules**. Then the status bar gives the molecules
+that were written back and those that were not. It names at most ten of each. The **Messages**
+panel names them all under the message. The action leaves the lists, so correct the other
+molecules by hand.
 
 An import or a bulk reject can also change a molecule after an action on the list. Then the
 undo of that action does not run. The status bar says so, and the molecule's actions leave
