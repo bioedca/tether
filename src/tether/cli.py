@@ -3011,7 +3011,17 @@ def _format_readiness(r: ProjectReadiness) -> str:
 
 
 def _deposit_line(d: DepositRecord) -> str:
-    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication."""
+    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication.
+
+    The project can come from another party, so a character of its values that cannot be
+    printed is escaped, as ``tether batch`` escapes a recorded movie name (#1996).
+    """
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    return _printable(_deposit_text(d))
+
+
+def _deposit_text(d: DepositRecord) -> str:
     head = f"{d.site} {d.deposit_id}"
     if d.is_sandbox:
         kind = "test draft" if d.is_draft else "test record"
