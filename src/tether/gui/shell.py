@@ -3698,8 +3698,8 @@ class TetherShell:
         written into the open project under the session lock: the write guard asserts the
         exact lock nonce held when the job started. The job runs on the background-task
         service with its progress and **Cancel**; a cancel writes nothing. When it ends, the
-        ranker reads the values and fits again, and a Similar traces search that had no
-        values runs again. Returns whether the job started; a refusal is a status message.
+        ranker reads the values and fits again, and the Similar traces search that is open
+        runs again. Returns whether the job started; a refusal is a status message.
         """
         from tether.gui.tasks import TaskCancelled
         from tether.services.feature_values import FeatureValuesStopped, compute_feature_values
@@ -3770,12 +3770,24 @@ class TetherShell:
         result = outcome.value
         self._reset_presort()
         self._start_presort(path)
-        similar = self._similar
-        if similar is not None and similar.reason is not None:
-            name, _state, _category = self._similar_cells(similar.row)
-            self._run_similar(path, similar.row, similar.scope, name)
         noun = "molecule" if result.n_computed == 1 else "molecules"
-        self._status(f"Computed the feature values of {result.n_computed} {noun}")
+        done = f"Computed the feature values of {result.n_computed} {noun}"
+        similar, dock = self._similar, self._similar_dock
+        if similar is not None and dock is not None:
+            # A search that had a result is old too: it leaves out the molecules that had no
+            # values, and its distances are standardized against the old table (#2068).
+            hidden = dock.isHidden()  # by another section, or by the curator
+            name, _state, _category = self._similar_cells(similar.row)
+            if self._run_similar(path, similar.row, similar.scope, name) is None:
+                self.close_similar()
+                self._status(
+                    f"{done}, but the Similar traces search could not run again, so it is closed",
+                    Level.WARNING,
+                )
+                return
+            if hidden:
+                dock.setVisible(False)
+        self._status(done)
 
     def _start_presort(self, path: Path) -> None:
         """Read the feature values, then fit the ranker on a worker (PRD §7.5, #639).

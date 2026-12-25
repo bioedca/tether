@@ -318,8 +318,9 @@ When molecules have no feature values, the dock says how many have none. Click *
 to compute them.
 
 The computation runs as a job. The status bar shows its progress and a **Cancel** button. A
-cancel writes nothing. When the job ends, the ranker fits again. The command line does the same
-with [`tether compute-feature-values`](../cli.md#tether-compute-feature-values).
+cancel writes nothing. When the job ends, the ranker fits again. A search that is open in the
+**Similar traces** dock also runs again. The command line computes the same values with
+[`tether compute-feature-values`](../cli.md#tether-compute-feature-values).
 
 <a id="keep-the-conditions-model"></a>
 
