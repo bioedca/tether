@@ -1147,7 +1147,7 @@ class TetherShell:
         # when it starts, whose section its Go to result opens (#2063).
         from tether.gui.tasks import JobLog
 
-        self._jobs = JobLog(project=lambda: self._project_path)
+        self._jobs = JobLog(project=lambda: self._project_path, identity=_file_identity)
         # The open "Idealize project…" dialog, retained while it shows, or None.
         self._idealize_dialog: Any | None = None
         # Whether Analyze's **Idealize now…** opened it: its plot then reads the new model.
