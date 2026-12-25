@@ -1476,8 +1476,9 @@ It saves the map as one `.npz` file with three records:
 - its projection settings,
 - its quality record.
 
-The **Calibration → Make channel map…** menu of the Prepare section in the application runs the
-same command.
+The mapping page of the application runs the same command. Open it with **Calibration → Make
+channel map…** in the Prepare section
+([how to use it](how-to/extract-traces.md#make-a-channel-map-in-the-application)).
 
 It also writes the map's report beside the map: `NAME.json` and `NAME.png` for `NAME.npz`. The
 report is the evidence of an acceptance of the map (`--accept`, and the
@@ -1520,8 +1521,8 @@ Tether flags the map low-confidence. It tags every molecule extracted with the m
 
 The report holds what [`tether map show --json`](#tether-map-show) prints. It adds the name of the
 map file and its sha256, and the name of the PNG and its sha256. So the JSON names the exact map
-and PNG that it reports on. The PNG shows the bead image and a histogram of the residual of each
-bead pair, with the gate.
+and PNG that it reports on. The PNG shows the bead image with the spots, the pairs and the residual
+of each pair, drawn 20 times as long. Beside it is a histogram of the residuals, with the gate.
 
 **Accept the map.** A map that a person checked is *accepted*
 ([ADR-0102](adr/0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy.md)).

@@ -203,6 +203,12 @@ _DIALOGS = (
         "docs/how-to/extract-traces.md",
         "when-the-registration-is-over-the-gate",
     ),
+    (
+        "Channel mapping",
+        "channel-mapping",
+        "docs/how-to/extract-traces.md",
+        "make-a-channel-map-in-the-application",
+    ),
     ("About Tether", "about", "docs/index.md", "cite-tether"),
     ("Jobs", "jobs", "docs/how-to/idealize.md", "see-the-fit-in-the-jobs-panel"),
     (
