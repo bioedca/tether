@@ -230,9 +230,10 @@ fixed (#2075). No test, marker, floor, budget, `faulthandler_timeout` or time li
   are not needed here.
 
 In that audit run, three runs in three workers took 22 to 23 minutes and one process took 57. No
-worker crashed, and the outcomes were those of the one process. The pull request of #2074 holds
-ten runs of the leg in workers, with the time and the peak memory of each. It also holds the
-comparison of the test ids and outcomes with a run of `main`.
+worker crashed, and the outcomes were those of the one process. This change merges only after ten
+runs of the leg in workers pass at the head of its pull request. The description of that pull
+request records the time and the peak memory of each run, and the comparison of the test ids and
+outcomes with a run of `main`.
 
 **Consequences.**
 
