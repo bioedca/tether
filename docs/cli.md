@@ -3980,7 +3980,7 @@ Tether refuses these locks, and it writes nothing:
 - a lock of another computer or of another user, also a stale one. For a project, the
   application can take over a stale lock after a typed confirmation
   ([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
-- a corrupt lock, whose holder is unknown.
+- a corrupt lock, such as one with damaged bytes, whose holder is unknown.
 
 > **Warning.** Do not delete a `.lock` file by hand. The lock of a Tether that still runs
 > protects the file that it writes.
