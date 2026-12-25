@@ -1162,6 +1162,8 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             self.curator_error.setAccessibleName("Curator name error")
             self.curator_error.setWordWrap(True)
             self.curator_error.hide()
+            # The window's size before it grew for that reason, and after (#2335).
+            self._grown: tuple[Any, Any] | None = None
 
             self.reopen = QtWidgets.QCheckBox("Reopen the last project at start")
             self.reopen.setObjectName("preferences-reopen-last")
@@ -1306,7 +1308,7 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             stored = shell.stored_curator_name
             self.curator.setText(stored or "")
             self._curator_shown = self.curator.text()
-            self.curator_error.hide()
+            self._show_curator_error(None)
             reopen = shell.reopen_last_action
             check(self.reopen, reopen.isChecked())
             self.reopen.setEnabled(reopen.isEnabled())
@@ -1411,19 +1413,42 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
                 action.setChecked(on)
             check(self.update_check, action is not None and action.isChecked())
 
+        def _show_curator_error(self, reason: str | None) -> None:
+            """Show ``reason`` under the curator name, or hide it, and fit the window to it.
+
+            Qt does not make an open window higher for a row that appears, so the rows below
+            would be cut (#2335). The window goes back to its size before the reason, unless
+            the user changed the size since.
+            """
+            if reason is None and self.curator_error.isHidden():
+                return  # before its first show too, when Qt has yet to choose the size
+            before = self.size()  # read first: a row that shows can raise the lowest size
+            if self._grown is not None and before == self._grown[1]:
+                before = self._grown[0]
+            self._grown = None
+            if reason is not None:
+                self.curator_error.setText(reason)
+            self.curator_error.setVisible(reason is not None)
+            self.layout().activate()  # so that the heights below count this change
+            after = before
+            if reason is not None:
+                after = before.expandedTo(QtCore.QSize(0, self.heightForWidth(before.width())))
+            self.resize(after)
+            if after != before:
+                self._grown = (before, self.size())
+
         def _commit_curator(self) -> bool:
             """Store a changed name; ``False`` when it is refused, with the reason shown."""
             text = self.curator.text().strip()
             if text == self._curator_shown.strip():
-                self.curator_error.hide()  # a name refused before this one may have shown it
+                self._show_curator_error(None)  # a name refused before may have shown it
                 return True
             try:
                 validate_curator_name(text) if text else None
             except ValueError as exc:
-                self.curator_error.setText(f"Curator name not changed: {exc}")
-                self.curator_error.show()
+                self._show_curator_error(f"Curator name not changed: {exc}")
                 return False
-            self.curator_error.hide()
+            self._show_curator_error(None)
             if self._shell.set_curator_name(text or None):
                 self._curator_shown = text
             return True
