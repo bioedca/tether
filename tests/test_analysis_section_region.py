@@ -378,8 +378,6 @@ def test_the_list_never_widens_the_window(qtbot, page, plot_id) -> None:
 
 @pytest.mark.parametrize("plot_id", REGION_PLOTS)
 def test_a_small_window_shows_the_figure_and_the_list(qtbot, page, plot_id) -> None:
-    from pyqtgraph.Qt import QtWidgets
-
     page.set_plot(plot_id)
     drill, table = page.drill, page.drill.table
     page.widget.resize(660, 420)
@@ -395,8 +393,147 @@ def test_a_small_window_shows_the_figure_and_the_list(qtbot, page, plot_id) -> N
 
     page.widget.resize(1400, 1200)
     qtbot.waitUntil(lambda: drill.only_button.x() > table.geometry().right())
-    scroll = page.widget.findChild(QtWidgets.QScrollArea, "analysis-figure-scroll")
-    qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() == 0)
+    qtbot.waitUntil(lambda: _scroll(page).verticalScrollBar().maximum() == 0)
+    assert page.canvas.height() > 400
+
+
+def _scroll(section):
+    """The scroll area of the figure's column."""
+    from pyqtgraph.Qt import QtWidgets
+
+    return section.widget.findChild(QtWidgets.QScrollArea, "analysis-figure-scroll")
+
+
+@pytest.fixture
+def scrolled(qtbot, page):
+    """The page in a small window, with a list, scrolled down to it."""
+    page.widget.resize(660, 420)
+    page.set_plot(TDP)
+    page.drill.show_button.click()
+    qtbot.waitUntil(lambda: page.canvas.height() == 200)
+    assert _scroll(page).verticalScrollBar().value() > 0
+    return page
+
+
+def test_a_drag_in_a_scrolled_page_selects_what_is_under_the_pointer(qtbot, scrolled) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    page, drill = scrolled, scrolled.drill
+    canvas, viewport = page.canvas, _scroll(page).viewport()
+    _scroll(page).verticalScrollBar().setValue(40)  # the top of the figure is cut off
+    canvas.draw()
+    box, ratio = page.figure.axes[0].bbox, canvas.device_pixel_ratio
+    corners = [(0.25, 0.4), (0.75, 0.1)]
+    points = [
+        QtCore.QPoint(
+            round((box.x0 + across * box.width) / ratio),
+            round(canvas.height() - (box.y0 + up * box.height) / ratio),
+        )
+        for across, up in corners
+    ]
+    on_page = [canvas.mapTo(viewport, point) for point in points]
+    # The pointer is on the canvas there, and the overlay lets it through.
+    assert all(viewport.childAt(point) is canvas for point in on_page)
+    left = QtCore.Qt.MouseButton.LeftButton
+    qtbot.mousePress(canvas, left, pos=points[0])
+    qtbot.mouseMove(canvas, points[1])
+    (shown,) = drill.overlay.rects()
+    at = [
+        drill.overlay.mapTo(viewport, p.toPoint()) for p in (shown.topLeft(), shown.bottomRight())
+    ]
+    for corner, pointer in zip(at, on_page, strict=True):
+        assert (corner - pointer).manhattanLength() <= 2
+    qtbot.mouseRelease(canvas, left, pos=points[1])
+
+    region = drill.region
+    expected = [page.figure.axes[0].transAxes.transform(corner) for corner in corners]
+    expected = page.figure.axes[0].transData.inverted().transform(expected)
+    one_pixel = 1.5 / box.width, 1.5 / box.height
+    assert region.x == pytest.approx((expected[0][0], expected[1][0]), abs=1.5 * one_pixel[0])
+    assert region.y == pytest.approx((expected[1][1], expected[0][1]), abs=1.5 * one_pixel[1])
+
+
+@pytest.fixture
+def wheel_guard(qapp):
+    """The app's wheel filter (#1943), installed before the page is built, as in the app."""
+    from tether.gui.app import install_wheel_guard
+
+    guard = install_wheel_guard(qapp)
+    yield
+    qapp.removeEventFilter(guard)
+    guard.setParent(None)
+    guard.deleteLater()
+
+
+def test_the_wheel_scrolls_the_page_and_changes_no_value(qtbot, wheel_guard, scrolled) -> None:
+    """The wheel is turned over the figure, and over a field that has no focus."""
+    from pyqtgraph.Qt import QtCore
+    from PySide6 import QtTest
+
+    page, bar = scrolled, _scroll(scrolled).verticalScrollBar()
+    before = [box.value() for box in page.drill.fields]
+    limits = page.figure.axes[0].viewLim.frozen().bounds
+    for widget in (page.canvas, page.drill.fields[0]):
+        for notch in (120, -120):
+            _scroll(page).ensureWidgetVisible(widget)
+            bar.setValue(min(max(bar.value(), 30), bar.maximum() - 30))  # room both ways
+            start = bar.value()
+            assert not widget.visibleRegion().isEmpty() and not widget.hasFocus()
+            shown = widget.visibleRegion().boundingRect().center()
+            at = QtCore.QPointF(widget.mapTo(page.widget, shown))
+            QtTest.QTest.wheelEvent(page.widget.windowHandle(), at, QtCore.QPoint(0, notch))
+            qtbot.waitUntil(lambda s=start, n=notch: (bar.value() - s) * n < 0)
+    assert [box.value() for box in page.drill.fields] == before
+    assert page.figure.axes[0].viewLim.bounds == limits
+    assert page.drill.found is not None  # the list still shows
+
+
+def test_a_preview_scrolled_out_of_view_is_drawn_when_it_shows(qtbot, qapp, scrolled) -> None:
+    """#2259 holds in the scroll area: a hidden page draws nothing, and draws once when shown."""
+    page, bar = scrolled, _scroll(scrolled).verticalScrollBar()
+    bar.setValue(bar.maximum())
+    qtbot.wait(20)
+    drawn: list[int] = []
+    page.canvas.mpl_connect("draw_event", lambda _event: drawn.append(1))
+    page.widget.hide()
+    page.canvas.draw_idle()
+    qapp.processEvents()
+    assert drawn == []
+    page.widget.show()
+    bar.setValue(0)
+    qtbot.waitUntil(lambda: bool(drawn), timeout=5000)
+    qtbot.wait(50)
+    assert drawn == [1]
+
+
+def test_the_export_is_the_same_for_every_size_of_the_window(qtbot, page, tmp_path) -> None:
+    from PySide6 import QtGui
+
+    page.set_plot(TDP)
+    written = []
+    for number, size in enumerate([(660, 420), (1750, 1000)]):
+        page.widget.resize(*size)
+        page.drill.show_button.click()
+        qtbot.wait(20)
+        (tmp_path / str(number)).mkdir()
+        result = page.export_figure(
+            tmp_path / str(number) / "figure", created_utc="2026-01-01T00:00:00Z"
+        )
+        image = QtGui.QImage(str(result.paths["png"]))
+        assert not image.isNull()
+        written.append((image.size().toTuple(), result.paths["png"].stat().st_size))
+    assert written[0] == written[1]
+
+
+@pytest.mark.parametrize("plot_id", REGION_PLOTS)
+def test_a_window_of_normal_size_has_no_scroll_bar(qtbot, page, plot_id) -> None:
+    page.widget.resize(1750, 1000)
+    page.set_plot(plot_id)
+    page.drill.show_button.click()
+    qtbot.wait(20)
+    scroll = _scroll(page)
+    assert scroll.verticalScrollBar().maximum() == scroll.horizontalScrollBar().maximum() == 0
+    assert scroll.widget().size() == scroll.size() and page.canvas.width() == scroll.width()
     assert page.canvas.height() > 400
 
 

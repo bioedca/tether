@@ -3251,7 +3251,6 @@ class PlotDrill:
         self._field_buttons = QtWidgets.QVBoxLayout()
         self._field_buttons.addWidget(self.show_button)
         self._field_buttons.addWidget(self.clear_button)
-        self._field_buttons.addStretch(1)
         row.addLayout(self._field_buttons)
         row.addStretch(1)
         column.addLayout(row)
