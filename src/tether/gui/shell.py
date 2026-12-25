@@ -3780,6 +3780,8 @@ class TetherShell:
             name, _state, _category = self._similar_cells(similar.row)
             if self._run_similar(path, similar.row, similar.scope, name) is None:
                 self.close_similar()
+                if dock in self._dock_restore:  # closed in Curate and correct too, on return
+                    self._dock_restore[dock] = False
                 self._status(
                     f"{done}, but the Similar traces search could not run again, so it is closed",
                     Level.WARNING,

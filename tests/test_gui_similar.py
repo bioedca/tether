@@ -762,12 +762,20 @@ def test_compute_now_does_not_show_the_dock_in_another_section(qtbot, shell, tmp
     assert not shell._similar_dock.isHidden()
 
 
-def test_a_search_that_cannot_run_again_is_closed(qtbot, shell, tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("section", ["curate", "prepare"])
+def test_a_search_that_cannot_run_again_is_closed(
+    qtbot, shell, tmp_path, monkeypatch, section
+) -> None:
+    from tether.gui.shell import CURATE_SECTION
     from tether.services import ranking
 
     _partial_search(qtbot, shell, tmp_path)
     monkeypatch.setattr(ranking, "similar_traces", _raise(OSError("no read")))
-    _compute_now(qtbot, shell)
+    assert shell.compute_feature_values()
+    shell.set_section(section)  # the section the curator is in when the job ends
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=20000)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    shell.set_section(CURATE_SECTION)
     # Its distances are those of the old values, so they are not left on the screen.
     assert shell.similar_result is None
     assert shell.similar_panel.rows() == [] and shell._similar_dock.isHidden()
