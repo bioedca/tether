@@ -248,11 +248,15 @@ def half_means(view: mi.FrameView) -> tuple[float, float]:
 
 
 def halves_text(means: tuple[float, float]) -> str:
-    """Return the **Halves** line of the layout: the two means, then [`HALVES_NOTE`][] (#1952)."""
+    """Return the **Halves** lines of the layout: the two means, then [`HALVES_NOTE`][] (#1952).
+
+    Each mean ends a line of its own, so a longer number does not move the controls below when
+    the frame changes (#2228).
+    """
     donor, acceptor = means
     return (
-        f"Mean intensity on this frame: {donor:.4g} in the half set as donor, {acceptor:.4g} "
-        f"in the half set as acceptor. {HALVES_NOTE}"
+        f"Mean intensity on this frame\nHalf set as donor: {donor:.4g}\n"
+        f"Half set as acceptor: {acceptor:.4g}\n{HALVES_NOTE}"
     )
 
 
@@ -454,25 +458,32 @@ class ImportPage:
             field.setRange(-1e12, 1e12)
             field.setDecimals(1)
             field.setKeyboardTracking(False)  # apply a typed value once it is complete
+            # The field asks for the width of its range, a trillion with its decimals. A level
+            # is much shorter, so a narrow dock can make the field smaller (#2228).
+            field.setMinimumWidth(field.minimumSizeHint().width() // 2)
             field.valueChanged.connect(self._levels_edited)
             contrast.addWidget(QtWidgets.QLabel(name))
             contrast.addWidget(field, 1)
             self._level_fields.append(field)
         layout.addLayout(contrast)
-        controls = QtWidgets.QHBoxLayout()
+        view_buttons = QtWidgets.QHBoxLayout()
         self._fit_button = QtWidgets.QPushButton("&Fit to view")
         self._fit_button.clicked.connect(self.fit_view)
         self._contrast_button = QtWidgets.QPushButton("Auto &contrast")
         self._contrast_button.clicked.connect(self.auto_contrast)
+        view_buttons.addWidget(self._fit_button)
+        view_buttons.addWidget(self._contrast_button)
+        layout.addLayout(view_buttons)
+        # The slider and its label have a row of their own, so both fit a narrow dock (#2228).
+        frame_row = QtWidgets.QHBoxLayout()
         self._frame_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
         self._frame_slider.setAccessibleName("Frame")
         self._frame_slider.setTracking(False)  # read a frame when the drag ends
         self._frame_slider.valueChanged.connect(self._frame_changed)
         self._frame_label = QtWidgets.QLabel()
-        for widget in (self._fit_button, self._contrast_button, self._frame_slider):
-            controls.addWidget(widget)
-        controls.addWidget(self._frame_label)
-        layout.addLayout(controls)
+        frame_row.addWidget(self._frame_slider, 1)
+        frame_row.addWidget(self._frame_label)
+        layout.addLayout(frame_row)
 
         project_box = QtWidgets.QGroupBox("Open project")
         project_layout = QtWidgets.QVBoxLayout(project_box)
@@ -485,7 +496,23 @@ class ImportPage:
         self._relink_button = QtWidgets.QPushButton("&Link again…")
         self._relink_button.clicked.connect(self._relink_dialog)
         project_layout.addWidget(self._relink_button)
+        # Names the source while its file dialog is open: on macOS that dialog has no title (#2232).
+        # It has no accessible name, which a screen reader would read in place of the text.
+        self._relink_note = QtWidgets.QLabel()
+        self._relink_note.setWordWrap(True)
+        self._relink_note.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._relink_note.setVisible(False)
+        project_layout.addWidget(self._relink_note)
         self._time_table = _table(("Movie", "Frame time (s)", "Origin"), "Frame times")
+        # "not verified" and "confirmed" must stay readable in a narrow dock: the origin takes
+        # the width that is left, and a row grows to hold the lines its text needs (#2228).
+        modes = QtWidgets.QHeaderView.ResizeMode
+        columns = self._time_table.horizontalHeader()
+        columns.setStretchLastSection(False)  # which never makes a column narrower than it was
+        columns.setSectionResizeMode(2, modes.Stretch)
+        rows = self._time_table.verticalHeader()
+        rows.setMinimumSectionSize(rows.defaultSectionSize())
+        rows.setSectionResizeMode(modes.ResizeToContents)
         project_layout.addWidget(self._time_table)
         time_row = QtWidgets.QHBoxLayout()
         self._time_field = QtWidgets.QDoubleSpinBox()
@@ -497,9 +524,10 @@ class ImportPage:
         self._give_button.clicked.connect(self._give_clicked)
         self._confirm_button = QtWidgets.QPushButton("&Confirm frame time")
         self._confirm_button.clicked.connect(self._confirm_clicked)
-        for widget in (self._time_field, self._give_button, self._confirm_button):
-            time_row.addWidget(widget)
+        time_row.addWidget(self._time_field)
+        time_row.addWidget(self._give_button)
         project_layout.addLayout(time_row)
+        project_layout.addWidget(self._confirm_button)  # below them: a narrow dock (#2228)
         layout.addWidget(project_box)
 
         self._message = QtWidgets.QLabel()
@@ -709,15 +737,18 @@ class ImportPage:
 
     def _scroll_to_message(self) -> None:
         """Put the first line of the message in view, at the top when there is room (#2151)."""
+        self._lay_out_page()
+        self._scroll.horizontalScrollBar().setValue(0)  # where each line and file name starts
+        self._scroll.verticalScrollBar().setValue(self._message.y())
+
+    def _lay_out_page(self) -> None:
+        """Give the page its new height now, for a new text that has not been laid out yet."""
         from pyqtgraph.Qt import QtCore, QtWidgets
 
-        # The new text has not been laid out yet, so give the page its new height now.
         self._scroll.widget().layout().activate()
         QtWidgets.QApplication.sendEvent(
             self._scroll, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest)
         )
-        self._scroll.horizontalScrollBar().setValue(0)  # where each line and file name starts
-        self._scroll.verticalScrollBar().setValue(self._message.y())
 
     def _place(self, movie: mi.MovieDescription) -> int:
         """Add ``movie``, or replace the entry that already holds its file; return its row.
@@ -1538,7 +1569,11 @@ class ImportPage:
         if path:
             self.save_recipe(path)
 
-    def _relink_dialog(self) -> None:  # pragma: no cover - interactive file dialog
+    def _relink_dialog(self) -> None:
+        """Ask for the file of the selected source, named on the page while the dialog is open.
+
+        The name also shows in the status bar, for a dialog that covers this dock (#2232).
+        """
         from pyqtgraph.Qt import QtWidgets
 
         row = self._source_table.currentRow()
@@ -1546,11 +1581,26 @@ class ImportPage:
             self._say("Not linked: select a source of the project")
             return
         source = self._sources[row]
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self._window, f"Find {source.name}", "", "All files (*)"
-        )
+        # Neither line may read as a warning: a cancel is the user's choice. A file name can hold
+        # any text, so it comes after the first colon (``messages.classify``).
+        asked = f"Link again: choose {source.name} at its new place"
+        self._relink_note.setText(asked)
+        self._relink_note.setVisible(True)
+        self._lay_out_page()
+        self._scroll.ensureWidgetVisible(self._relink_note, 0, 0)
+        self._scroll.horizontalScrollBar().setValue(0)  # where the text starts
+        self._status(asked)
+        try:
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self._window, f"Find {source.name}", "", "All files (*)"
+            )
+        finally:
+            self._relink_note.setVisible(False)
+            self._relink_note.clear()
         if path:
             self.relink(source.source_id, path)
+        else:
+            self._say(f"Nothing was linked: no file chosen for {source.name}")
 
     # --- helpers ---------------------------------------------------------------------
 

@@ -17,6 +17,11 @@ prints, and [`error_text`][] the message of a failed one, unchanged from the fun
 
 Like [`tether.services.movies`][], this is not a registered service command: ``tether
 export`` is the command-line route to the same functions.
+
+**Figures** (#377, FR-PLOT). [`export_plot`][] exports the figure of a
+[`PlotOutcome`][tether.services.plots.PlotOutcome] with
+[`export_figure`][tether.analysis.plot_export.export_figure]: **Export figure…** of the Analyze
+section calls it. It writes the three figure files and the provenance file, all of them or none.
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ from __future__ import annotations
 import contextlib
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -33,7 +38,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
 
+    from matplotlib.figure import Figure
+
+    from tether.analysis.plot_export import PlotExportResult
     from tether.project.export import ExportResult
+    from tether.services.plots import PlotOutcome
 
 __all__ = [
     "DEFAULT_CURATOR_ALIAS",
@@ -42,6 +51,9 @@ __all__ = [
     "default_destination",
     "error_text",
     "export_message",
+    "export_plot",
+    "figure_files",
+    "figure_stem",
     "include_rejected_default",
     "run_export",
     "with_suffix",
@@ -380,6 +392,109 @@ def _drop(kept: list[tuple[Path, Path]]) -> None:
 def export_message(result: ExportResult) -> str:
     """Return the status line of a finished export, in the form ``tether export`` prints."""
     return f"Exported {result.n_molecules} molecule(s) -> {result.path.name}"
+
+
+#: The endings of the files of a figure export: the formats of
+#: [`DEFAULT_PLOT_FORMATS`][tether.analysis.plot_export.DEFAULT_PLOT_FORMATS], then the
+#: provenance file. A test compares the two.
+_FIGURE_ENDINGS = (".pdf", ".svg", ".png", ".provenance.json")
+
+
+def figure_stem(text: str | os.PathLike[str]) -> Path:
+    """Return the path ``text`` without the ending of a figure export's file, if it has one.
+
+    A save dialog can add an ending to the name, and each file adds its own to the stem. Any
+    other ending stays, so ``figure.v2`` is a stem.
+    """
+    path = Path(text)
+    for ending in _FIGURE_ENDINGS:
+        if path.name.lower().endswith(ending) and len(path.name) > len(ending):
+            return path.with_name(path.name[: -len(ending)])
+    return path
+
+
+def figure_files(out_stem: str | os.PathLike[str]) -> tuple[Path, ...]:
+    """Return the files that [`export_plot`][] writes at ``out_stem``."""
+    stem = Path(out_stem)
+    return tuple(stem.with_name(stem.name + ending) for ending in _FIGURE_ENDINGS)
+
+
+#: The height that the layout leaves free for the stamp of ``export_figure``: one line of
+#: 6-point text at 0.5 % of the figure's height, in points.
+_STAMP_POINTS = 10
+
+
+def _leave_room_for_the_stamp(figure: Figure) -> None:
+    """Keep the bottom line of ``figure`` free, so that the stamp covers no axis label.
+
+    A plot's id makes the stamp longer than the short kinds of a script, so it can reach the
+    label in the middle. A figure with a label of its own at the bottom is left as it is.
+    """
+    from matplotlib.layout_engine import ConstrainedLayoutEngine
+
+    engine = figure.get_layout_engine()
+    if isinstance(engine, ConstrainedLayoutEngine) and not figure.get_supxlabel():
+        room = _STAMP_POINTS / 72 / figure.get_figheight()
+        engine.set(rect=(0, room, 1, 1 - room))
+
+
+def export_plot(
+    project_path: str | os.PathLike[str],
+    outcome: PlotOutcome,
+    out_stem: str | os.PathLike[str],
+    *,
+    created_utc: str | None = None,
+) -> PlotExportResult:
+    """Write the figure of ``outcome``, drawn from ``project_path``, to files at ``out_stem``.
+
+    ``outcome`` is what [`compose_plot`][tether.services.plots.compose_plot] returned.
+    [`export_figure`][tether.analysis.plot_export.export_figure] writes ``<stem>.pdf``,
+    ``<stem>.svg``, ``<stem>.png`` and ``<stem>.provenance.json`` with the parameters of the
+    outcome ([`export_parameters`][tether.services.plots.PlotOutcome.export_parameters]): for
+    each series, its stale-fit choice and its frame time with the source. The project is named
+    by its file name only, and it is not read. ``export_figure`` draws the footer on the figure,
+    so export each outcome once. With a fixed ``created_utc``, an equal outcome gives the same
+    files again.
+
+    The files are written to a temporary folder beside the destination and then moved into
+    place, so a failed export leaves the earlier files as they were. Files with the same names
+    are replaced: ask first ([`figure_files`][]).
+
+    Raises
+    ------
+    ValueError
+        When ``outcome`` holds no figure; the message is the reason that it gives.
+    TimeoutError
+        When another export kept publishing to the same destination for too long.
+    OSError
+        When the folder or a file cannot be written.
+    """
+    from tether.analysis.plot_export import export_figure
+
+    if outcome.figure is None:
+        raise ValueError(outcome.missing)
+    stem = Path(out_stem)
+    _leave_room_for_the_stamp(outcome.figure)
+    with tempfile.TemporaryDirectory(dir=stem.parent, prefix=".tether-export-") as name:
+        folder = Path(name)
+        staged = export_figure(
+            outcome.figure,
+            folder / stem.name,
+            tether_export=f"plot:{outcome.plot_id}",
+            source=Path(project_path).name,
+            parameters=outcome.export_parameters(),
+            created_utc=created_utc,
+        )
+        moves = [(folder / target.name, target) for target in figure_files(stem)]
+        with _destination_guard(stem):
+            kept, _placed = _place(moves, folder)
+        _drop(kept)
+    return replace(
+        staged,
+        stem=stem,
+        paths={fmt: stem.with_name(path.name) for fmt, path in staged.paths.items()},
+        provenance_path=stem.with_name(staged.provenance_path.name),
+    )
 
 
 def error_text(error: BaseException | None) -> str:

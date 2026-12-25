@@ -470,6 +470,10 @@ class ConditionValidationDialog:
         for button in buttons.buttons():
             button.setAutoDefault(False)
         layout.addWidget(buttons)
+        # Enter on the button that has the focus still presses it (#2020).
+        from tether.gui.category_editor import press_focused_button_on_enter
+
+        self._button_guard = press_focused_button_on_enter(self._dialog)
 
         self._apply_detail_level()
         self.refresh()

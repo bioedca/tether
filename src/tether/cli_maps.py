@@ -23,7 +23,7 @@ import argparse
 import json
 import sys
 
-from tether.extract_choices import DONOR_SIDES
+from tether.extract_choices import DETECTION_MODES, DONOR_SIDES
 from tether.services import CommandFailed, RequestRefused
 from tether.services import run as run_service
 from tether.services.maps import (
@@ -33,9 +33,11 @@ from tether.services.maps import (
     MapCreateResult,
     MapShowRequest,
     MapShowResult,
+    current_names,
 )
 
 __all__ = [
+    "MAP_DONOR_SIDES",
     "MAP_ROUTE",
     "add_map_check_parser",
     "add_map_create_parser",
@@ -50,6 +52,11 @@ __all__ = [
 
 #: The namespace attribute that names the registered command of a ``map`` action.
 MAP_ROUTE = "map_service_command"
+
+#: The donor halves that a channel map takes: those of ``tether extract``, and the halves of a
+#: stacked frame. A test keeps them equal to
+#: [`BEAD_DONOR_SIDES`][tether.imaging.beadmap.BEAD_DONOR_SIDES], which loads the imaging stack.
+MAP_DONOR_SIDES: tuple[str, ...] = (*DONOR_SIDES, "top", "bottom")
 
 
 def _actions(subparsers: argparse._SubParsersAction) -> argparse._SubParsersAction:
@@ -110,8 +117,39 @@ def add_map_create_parser(subparsers: argparse._SubParsersAction, summary: str) 
     create.add_argument(
         "--donor-side",
         default="left",
-        choices=DONOR_SIDES,
-        help="which half of the frame is the donor channel (default: left)",
+        choices=MAP_DONOR_SIDES,
+        help=(
+            "which half of the frame is the donor channel; top and bottom are for channels "
+            "that lie one above the other (default: left)"
+        ),
+    )
+    create.add_argument(
+        "--detection-mode",
+        default="wavelet",
+        choices=DETECTION_MODES,
+        help="how the beads are detected, as in 'tether extract' (default: wavelet)",
+    )
+    create.add_argument(
+        "--detection-threshold",
+        type=float,
+        default=None,
+        metavar="FRAC",
+        help=(
+            "detection threshold as a fraction of the detection-image max, in [0, 1) "
+            "(intensity/bandpass/zmw modes only; default: each mode's own — intensity 0.5, "
+            "bandpass 0.98, zmw 0.5; ignored by wavelet)"
+        ),
+    )
+    create.add_argument(
+        "--remove-pair",
+        dest="removed_pairs",
+        action="append",
+        default=None,
+        metavar="X,Y",
+        help=(
+            "leave this bead pair out of the fit, named by its donor position in px as the "
+            "report lists it under quality.removed_pairs; give it once for each pair"
+        ),
     )
     create.add_argument(
         "--rms-gate",
@@ -183,10 +221,24 @@ def map_create_request(args: argparse.Namespace) -> MapCreateRequest:
         optics=args.optics or "",
         pixel_size_um=args.pixel_size_um,
         frame_steps=args.frame_steps,
+        detection_mode=args.detection_mode,
+        detection_threshold=args.detection_threshold,
+        removed_pairs=tuple(args.removed_pairs or ()),
         project=args.project,
         accept=args.project is not None,
         by=args.by,
     )
+
+
+def _pairs_not_found(request: MapCreateRequest, result: MapCreateResult) -> tuple[str, ...]:
+    """Return the removed pairs of ``request`` that are no matched pair of the fit."""
+    if not request.removed_pairs or result.evidence is None:
+        return ()
+    from tether.imaging.beadmap import pair_key  # noqa: PLC0415 - loads the imaging stack
+
+    # One pair can be written in two ways ("12,7.5" and "12, 7.50"); the fit takes it once.
+    names = {pair_key(name) for name in request.removed_pairs}
+    return current_names(result.evidence, names)[1]
 
 
 def run_map_create(args: argparse.Namespace) -> int:
@@ -194,6 +246,15 @@ def run_map_create(args: argparse.Namespace) -> int:
     if args.by is not None and args.project is None:
         print("tether map create: --by is the person of --accept; give --accept", file=sys.stderr)
         return 2
+    threshold = args.detection_threshold
+    if threshold is not None and not 0.0 <= threshold < 1.0:
+        # The wavelet method ignores a threshold, so the fit would not refuse this one.
+        print(
+            "tether map create: --detection-threshold must be in [0, 1) (a fraction of the "
+            f"detection-image max), got {threshold}",
+            file=sys.stderr,
+        )
+        return 1
     request = map_create_request(args)
     try:
         result: MapCreateResult = run_service(request)
@@ -211,6 +272,12 @@ def run_map_create(args: argparse.Namespace) -> int:
     print(f"  report: {result.report} and {result.report_png}")
     if result.accepted_by:
         print(f"  accepted in {request.project} (map.accept, subject {result.map_id})")
+    for name in _pairs_not_found(request, result):
+        print(
+            f"  warning: --remove-pair {name} is no matched pair of this fit, so it changed "
+            "nothing.",
+            file=sys.stderr,
+        )
     if result.low_confidence:
         print(
             f"  warning: the RMS residual exceeds the {request.rms_gate} px gate; the map is "
