@@ -223,6 +223,27 @@ def test_the_page_list_shows_its_focus_with_no_key_pressed(section_shell, qtbot)
     assert page_list.grab().toImage() == plain
 
 
+def test_the_keys_act_on_the_page_list_after_review_factors(section_shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    shell.molecule_list.setCurrentRow(1)
+    shell.show_factor_review()
+    page_list, before = shell.factor_review._switch, len(shell.controller.history)
+    qtbot.keyClick(page_list, QtCore.Qt.Key.Key_Down)
+    assert shell.factor_review.current_page is shell.factor_review.gamma_page
+    qtbot.keyClick(page_list, QtCore.Qt.Key.Key_Up)
+    assert shell.factor_review.current_page is shell.factor_review.bleedthrough_page
+    qtbot.keyClick(page_list, QtCore.Qt.Key.Key_Space)
+    assert page_list.view().isVisible()
+    page_list.hidePopup()
+    assert shell.molecule_list.currentRow() == 1
+    assert len(shell.controller.history) == before  # no curation command, so no label
+
+
 def test_review_factors_leaves_the_focus_alone_with_no_project(section_shell, qtbot) -> None:
     from pyqtgraph.Qt import QtWidgets
 
