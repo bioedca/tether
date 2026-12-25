@@ -105,17 +105,16 @@ completed job of the project, in the order the jobs completed. Each path is rela
 in. Keep the recipe beside the inputs, copy the folder, and `tether run` makes the same project
 in the copy.
 
-The recipe leaves out the job that calculates the checksums of the source files, because
-`tether run` has no step for it. The new project keeps the checksum that the extraction records for
-each movie. A source of another kind has no checksum there, and
+The recipe leaves out the job that calculates the checksums of the source files. `tether run` has
+no step for it. The new project keeps the checksum that the extraction records for each movie. A source of another kind has no checksum there, and
 [`tether package check`](../cli.md#tether-package-check) then names it as not verified.
 
 ### What a recipe holds of a model scan
 
 A [model scan](../cli.md#tether-scan) stores one job for each fit. The recipe holds one `scan run`
 step for the whole scan, at the place of its first stored fit. The step names the analysis set and
-its version, the conditions, the model families, the state counts, every setting and the seed. So
-the step makes the same candidates with the same settings and seed.
+its version, the conditions, the model families and the state counts. It also names every setting
+and the seed. So the step makes the same candidates with the same settings and seed.
 
 - **A fit that was not stored is not in the recipe.** It failed, was cancelled, or did not start.
   To have it in the recipe, run [`tether scan retry`](../cli.md#tether-scan-retry) first.
