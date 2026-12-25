@@ -276,7 +276,6 @@ _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
 #: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
 #: spikes do not catch the eye, but still there to read.
 _MUTED_E_OPACITY = 0.3
-_GRID_ALPHA = 0.2
 
 #: The legend's entries, left to right: each curve of the intensity panel by its theme token
 #: and the name the legend shows (#1955).
@@ -1186,6 +1185,10 @@ class TraceDock:
         self._theme = theme.current()
         self.apply_theme(self._theme)
         theme.subscribe(self.apply_theme)
+        # The G key and the plot's own Grid menu both set these boxes (#2139).
+        for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
+            plot.ctrl.xGridCheck.toggled.connect(self._on_grid_toggled)
+            plot.ctrl.yGridCheck.toggled.connect(self._on_grid_toggled)
 
     def apply_theme(self, active: theme.Theme) -> None:
         """Colour the plots, the curves and the bars from ``active`` (a theme change)."""
@@ -2208,12 +2211,17 @@ class TraceDock:
 
     def _apply_grid(self) -> None:
         for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
-            plot.showGrid(x=self._grid, y=self._grid, alpha=_GRID_ALPHA)
+            # Full opacity, as theme.style_graphics sets it: the token is the colour seen.
+            plot.showGrid(x=self._grid, y=self._grid, alpha=1.0)
             # The axes draw the grid, and pyqtgraph puts them over the view box and its
             # curves, so a line would cut a trace into dashes (#2135).
             below = plot.getViewBox().zValue() - 1
             for name in ("left", "bottom", "top", "right"):
                 plot.getAxis(name).setZValue(below)
+
+    def _on_grid_toggled(self, _shown: bool) -> None:
+        """Colour the grid that now shows, or the tick marks its pen draws while it is hidden."""
+        theme.style_graphics(self._graphics, self._theme)
 
     def _apply_intensity_labels(self) -> None:
         label, units = _INTENSITY_LABELS[self._intensity_mode]
