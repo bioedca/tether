@@ -201,6 +201,10 @@ earlier version is marked when it is made. The readiness of a project reads only
 the same id as the replacement of a stale snapshot. So one new figure never hides that another
 figure is out of date.
 
+**A copy of some molecules.** A subset export keeps each snapshot. It copies the data tables of a
+snapshot only when the subset has every molecule that the figure read. Otherwise the copy would hold
+values of molecules that the person left out. The project itself keeps all its tables.
+
 **Consequences.**
 
 - Good: a result stays readable, with its numbers, when its files are gone.
