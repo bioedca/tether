@@ -194,9 +194,8 @@ def test_two_series_with_no_frame_time_are_named_in_one_warning(two_movies) -> N
     path, keys = two_movies
     outcome = compose_plot(
         path,
-        DWELL,
+        "population_time_signal_histogram2d",
         [_series(path, "first", keys[:2]), _series(path, "second", keys[2:])],
-        model_name=MODEL,
         frame_times={"mov-1": None, "mov-2": None},
     )
     assert outcome.drawn, outcome.missing
