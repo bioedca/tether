@@ -442,7 +442,7 @@ def test_calibration_blocked_shows_the_banner_and_the_override_is_its_way_out(
     project = _loaded(shell, tmp_path, alpha=(0.1,) * 4, gamma=(NAN,) * 4, passed=True)
     cs.send_event(shell.curation_project, "insufficient evidence", cs.Actor.person("curator"))
     shell.refresh_readiness()
-    assert "CALIBRATION_BLOCKED" in shell.correction_failure_text.text()
+    assert "The corrections are blocked" in shell.correction_failure_text.text()
 
     _apply(shell, qtbot, condition_id=_condition(project.path), alpha=None)
 
@@ -469,7 +469,8 @@ def test_declining_in_calibration_blocked_with_no_failed_condition_says_so(shell
     assert _methods(project.path) == {METHOD_CORRECTED}
     text = shell.messages.latest.text
     assert "Kept apparent E" not in text
-    assert "Declined" in text and "CALIBRATION_BLOCKED" in text
+    assert "Declined" in text and "blocked" in text
+    assert "CALIBRATION_BLOCKED" not in text  # no name of a state (#2142)
 
 
 def test_manual_entry_is_off_while_it_runs(shell, qtbot, tmp_path, monkeypatch) -> None:

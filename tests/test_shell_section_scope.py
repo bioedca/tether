@@ -548,7 +548,7 @@ def test_opening_analyze_replaces_a_queued_redraw_of_its_default_layer(shell, qt
     assert shell._analysis_refresh_timer.isActive()  # the default layer is drawn again
     shell.set_section("analyze")
     assert not shell._analysis_refresh_timer.isActive()
-    assert shell.status_message.startswith("FRET-efficiency histogram (A1) — All molecules")
+    assert shell.status_message.startswith("FRET-efficiency histogram — All molecules")
     shell._status("a newer message")
     qtbot.wait(_HISTOGRAM_REFRESH_DEBOUNCE_MS * 2)
     assert shell.status_message == "a newer message"

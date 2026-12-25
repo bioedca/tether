@@ -70,7 +70,7 @@ ACCEPT_LINES = (
     "Accepted mol-1; Molecule mol-2 (3/3)",
     "Accepted mol-2; end of the list reached",
 )
-HISTOGRAM_LINE = "FRET-efficiency histogram (A1) — All molecules: 2 molecule(s)"
+HISTOGRAM_LINE = "FRET-efficiency histogram — All molecules: 2 molecule(s)"
 #: Step 9's line: the molecule table of the two accepted molecules (#621).
 EXPORT_LINE = "Exported 2 molecule(s) -> tutorial.csv"
 #: Frames in each molecule's trace: the histogram's 48 frames are two molecules of 24.

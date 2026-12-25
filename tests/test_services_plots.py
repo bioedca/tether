@@ -174,6 +174,20 @@ def test_the_drawn_figure_is_the_figure_an_export_writes(modelled, tmp_path) -> 
     assert outcome.figure.axes  # the figure was not consumed or replaced by the export
 
 
+def test_no_title_shows_a_code_of_the_requirements() -> None:
+    """Neither a registry title nor a figure's own title ends in a code such as (B2) (#2142)."""
+    import re
+    from pathlib import Path
+
+    from tether.analysis import plot_export
+
+    code = re.compile(r"\([A-Z]\d[a-z]?\)")
+    assert [spec.title for spec in PLOTS if code.search(spec.title)] == []
+    assert {spec.code for spec in PLOTS} == {None, "A1", "A2", "A2b", "B1", "B2", "B3", "C1"}
+    source = Path(plot_export.__file__).read_text(encoding="utf-8")
+    assert code.findall(source) == []
+
+
 # --- missing prerequisites --------------------------------------------------------
 
 
@@ -185,7 +199,7 @@ def test_no_project_and_no_series_say_what_is_missing(modelled) -> None:
     empty = compose_plot(path, "population_apparent_e_histogram", [])
     assert not empty.drawn and empty.figure is None
     assert empty.missing == (
-        "FRET-efficiency histogram (A1): add a selection to the layer list to draw it."
+        "FRET-efficiency histogram: add a selection to the layer list to draw it."
     )
 
 

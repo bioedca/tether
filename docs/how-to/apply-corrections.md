@@ -85,8 +85,20 @@ in a paper is on [Citing Tether](../citing.md#reporting-a-tether-analysis) and
 
 ### The steps in order
 
-Each step moves the project's correction state on. `tether status` prints the state, and so does
-the **Corrected review** panel of Curate and correct.
+Each step moves the project's correction state on. `tether status` prints the name of the state.
+The window says the same in words, for example on the **Corrected review** panel of Curate and
+correct:
+
+- APPARENT_REVIEW: no correction factors yet, so E is apparent
+- BLEEDTHROUGH_REQUIRED: the leakage factor α waits for your confirmation
+- GAMMA_REVIEW: the γ evidence waits for your review
+- CALIBRATION_BLOCKED: blocked, because no usable bleach step or no valid factor is known
+- CALIBRATION_APPROVED: the factors are approved but not applied
+- CORRECTED_REVIEW: the traces in corrected E wait for your review
+- ANALYSIS_READY: ready, so corrected analysis is allowed
+- CALIBRATION_STALE: out of date, because the calibration evidence changed
+
+The steps are:
 
 1. [Run the correction pass](#1-run-the-correction-pass-in-the-application) in the application,
    and read its result.
@@ -317,7 +329,7 @@ The command line sends steps 2 and 3 too: `tether calibration-changed` and
 4. On the **Corrected review** panel on the left, click **Finish review**.
 
 The status bar then starts with `Review finished: snapshot`. It ends with
-`the project is ANALYSIS_READY`. The panel names the review snapshot, with its correction version
+`corrected analysis is allowed`. The panel names the review snapshot, with its correction version
 and who finished it. If the panel is hidden, right-click the menu bar and select
 **Corrected review**.
 

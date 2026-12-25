@@ -362,9 +362,6 @@ _TWO_STATE_PLOTS = frozenset(
     }
 )
 
-#: The PRD's code at the end of a registry title, such as ``(A2b)`` (#1974).
-_PRD_CODE = re.compile(r"\s*\(([A-Z]\d+[a-z]?)\)$")
-
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
 
@@ -467,12 +464,6 @@ STATE_CHOICE_TIP = (
     "Each state of the idealization model by its apparent E level, the mean the model "
     "fitted for it, lowest first. The number in brackets is the state's index."
 )
-
-
-def _name_and_code(title: str) -> tuple[str, str | None]:
-    """Split a registry title into the plot's name and its PRD code, if it has one (#1974)."""
-    match = _PRD_CODE.search(title)
-    return (title, None) if match is None else (title[: match.start()], match.group(1))
 
 
 def _plot_list(before_open: Callable[[], None]) -> Any:
@@ -1037,7 +1028,7 @@ class AnalysisSection:
             heading.setFont(font)
             entries.appendRow(heading)
             for plot_id in plot_ids:
-                entry = QtGui.QStandardItem(_name_and_code(plot_spec(plot_id).title)[0])
+                entry = QtGui.QStandardItem(plot_spec(plot_id).title)
                 entry.setEditable(False)
                 entry.setData(plot_id, QtCore.Qt.ItemDataRole.UserRole)
                 entry.setData(PLOT_DESCRIPTIONS[plot_id], self._description_role)
@@ -2241,7 +2232,7 @@ class AnalysisSection:
 
         if self._project is None:
             return
-        words = _name_and_code(plot_spec(self.plot_id).title)[0].lower()
+        words = plot_spec(self.plot_id).title.lower()
         name = f"{self._project.stem}-{re.sub(r'[^a-z0-9]+', '-', words).strip('-')}"
         folder = self._export_folder or self._project.absolute().parent
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
@@ -2570,7 +2561,7 @@ class AnalysisSection:
         lines = [f"{PLOT_DESCRIPTIONS[plot_id]}.", *([f"{reason}."] if reason else [])]
         combo.setItemData(row, reason, self._reason_role)
         combo.setItemData(row, " ".join(lines), QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
-        code = _name_and_code(plot_spec(plot_id).title)[1]
+        code = plot_spec(plot_id).code
         if self._expert and code is not None:
             lines.append(f"PRD code: {code}.")
         combo.setItemData(row, "\n".join(lines), QtCore.Qt.ItemDataRole.ToolTipRole)
