@@ -2851,6 +2851,8 @@ class TetherShell:
             detail=self._detail,
             # Open in Curate opens the new project in Curate (#1950).
             open_in_curate=self.open_in_curate,
+            # The low-confidence dialog offers the mapping page (#351, #917).
+            open_mapping=lambda: self._channel_map.open_mapping(),
         )
         return self._extraction.widget
 
@@ -2887,6 +2889,9 @@ class TetherShell:
             frame_time_changed=self._refresh_frame_times,
             relinked=self.refresh_movies,
         )
+        # The frame-time table gives each movie's id at the Expert level (#1944, #2201).
+        self._import_page.set_detail_level(self._detail.level)
+        self._detail.changed.connect(self._import_page.set_detail_level)
         return self._import_page.widget
 
     def _refresh_frame_times(self) -> None:
@@ -2947,8 +2952,9 @@ class TetherShell:
 
         Make a channel map from a bead video or image, or choose a saved one, and extract
         a later movie with it. Each action is a service command (map, extract), run on a
-        background worker of its own so the window stays live; the mapping page itself is
-        #917.
+        background worker of its own so the window stays live. The first entry opens the
+        mapping page, which accepts a map in the open project under its session lock and gives
+        it to the extraction page (#917).
         """
         from tether.gui.calibration import ChannelMapActions
         from tether.gui.messages import Level
@@ -2959,6 +2965,10 @@ class TetherShell:
             window=self._window,
             warning=lambda message: self._status(message, Level.WARNING),
             folders=self._folders,
+            project_path=lambda: self._project_path,
+            run_write=self.run_correction_write,
+            curator=lambda: self.curator_name,
+            use_map=lambda source, path: self._extraction.set_registration(source, path),
         )
         self._calibration_menu = menu
         self._act_make_map = menu.addAction("&Make channel map…")
@@ -3511,9 +3521,13 @@ class TetherShell:
         self._sync_start_page()
 
     @staticmethod
-    def _row_name(row: int, trace: TraceView) -> str:
-        """The name a list row shows for ``trace``: its own, else ``mol-<row>``."""
-        return trace.name or f"mol-{row}"
+    def _row_name(store_row: int, trace: TraceView) -> str:
+        """The name the list shows for ``trace``: its own, else ``mol-<store_row>``.
+
+        ``store_row`` is the trace's ``/molecules`` row, not its list row: the two differ
+        when the list is in the ranker's order (#2134).
+        """
+        return trace.name or f"mol-{store_row}"
 
     def molecule_name(self, key: str, row: int | None = None) -> str:
         """The name the molecule list shows for the molecule ``key`` (#1934).
@@ -3922,8 +3936,11 @@ class TetherShell:
 
     def _apply_rows(self, order: Sequence[int], selected: int | None) -> None:
         view = self._molecule_view
+        counts = view.state_counts
+        # Joined by the /molecules row, one per molecule: a key can name two rows (§7.10).
         by_store = {
-            self._store_rows[i]: (trace, view.state(i)) for i, trace in enumerate(self._traces)
+            self._store_rows[i]: (trace, view.state(i), counts[i])
+            for i, trace in enumerate(self._traces)
         }
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
@@ -3935,6 +3952,7 @@ class TetherShell:
             [by_store[row][1] for row in order],
             [scores.get(row) for row in order],
             traces=self._traces,
+            n_states=[by_store[row][2] for row in order],
         )
         self._show_recommended()
         self._wire_roundtrip()
@@ -5246,6 +5264,11 @@ class TetherShell:
             _name, state, category = self._similar_cells(hit.row)
             panel.update_row(i, state, category)
 
+    def _sync_similar_categories(self) -> None:
+        """Offer the stored list of the searched molecule's condition in the dock (#1893)."""
+        if self._similar is not None and self._similar_panel is not None:
+            self._similar_panel.update_categories(self._similar_categories(self._similar.row))
+
     def close_similar(self) -> None:
         """Close the search: the list gets the place the curator left back (#641)."""
         if self._similar_away:
@@ -5384,7 +5407,8 @@ class TetherShell:
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
             # In a column sort the place is the row's place in the table, and the order is
             # named (#1928).
-            place = self._molecule_view.position_text(row, self._row_name(row, trace))
+            name = self._row_name(self._store_row(row), trace)
+            place = self._molecule_view.position_text(row, name)
             # A molecule no stored fit holds shows no idealized path: say why (#2132).
             shown = self._trace_dock.idealization_shown
             self._status(f"{place}; {no_path}" if no_path and shown else place)
@@ -6060,7 +6084,7 @@ class TetherShell:
         if not 0 <= row < len(self._traces):
             self._unavailable(feature, "no molecule is selected")
             return
-        label = self._row_name(row, self._traces[row])
+        label = self._row_name(self._store_row(row), self._traces[row])
         if self._roundtrip is None:
             self._unavailable(feature, self._roundtrip_error or "no movie is shown")
             return
@@ -8824,12 +8848,22 @@ class TetherShell:
             self._status("Conditions: load a project first")
             return
         dialog = None
+        # The dialog opens at the detail level of the window and follows a change of it
+        # while it is open (#2039). Simple is the dialog's own default.
+        expert_kwargs = {"expert": True} if self._detail.expert else {}
+
+        def _follow_level(_level: str) -> None:
+            if dialog is not None:
+                dialog.set_expert(self._detail.expert)
+
+        self._detail.changed.connect(_follow_level)
         try:
             dialog = ConditionValidationDialog(
                 self._conditions,
                 writer_guard=self._guard_conditions_write,
                 parent=self._window,
                 **self._labeler_kwargs(),
+                **expert_kwargs,
             )
             self._active_conditions_dialog = dialog
             dialog.exec()
@@ -8837,6 +8871,8 @@ class TetherShell:
             self._status(f"Conditions validation failed: {exc}")
             return
         finally:
+            # A closed dialog stays a child of the window: it must not read the project again.
+            self._detail.changed.disconnect(_follow_level)
             if self._active_conditions_dialog is dialog:
                 self._active_conditions_dialog = None
         self._sync_tag_completions()  # the dialog may have added condition tags (#634)
@@ -10138,7 +10174,8 @@ class TetherShell:
             return False
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             self._keep_history_if_unchanged(key, before, read)
-            self._status(f"{verb} failed: {exc}")
+            self._show_stored_tags(project.path, key)
+            self._status(f"{verb} failed: {exc}")  # last, so a moved selection leaves it shown
             return False
         if written:
             step = f"tag “{name}”" if add else f"removal of tag “{name}”"
@@ -10164,6 +10201,23 @@ class TetherShell:
         self._sync_tag_completions()
         self._after_states_changed()
         return written
+
+    def _show_stored_tags(self, path: str | Path, key: str) -> None:
+        """Show the tags the project holds on every list row of molecule ``key`` (#1870).
+
+        A tag write that failed can have changed some of the molecule's rows, so the list
+        reads them again. When they cannot be read now, the next read of the states shows them.
+        """
+        stored = _read_or_none(lambda: {m.row: m.tags for m in stored_rows(path, (key,))})
+        if stored is None:
+            self._queue_states_refresh()
+            return
+        for row in self._molecule_view.rows_of_key(key):
+            tags = stored.get(self._store_row(row))
+            if tags is not None:
+                self._molecule_view.update_rows((row,), tags=tags)
+        self._sync_tag_completions()
+        self._after_states_changed()
 
     def _on_tag_added(self, tag: str) -> None:
         """Write the tag typed in the trace dock; the field keeps the focus for the next one."""
@@ -10733,6 +10787,7 @@ class TetherShell:
                     self._sync_tag_completions()
                 elif entry.kind == CATEGORY_LIST:
                     self._cheatsheet.refresh()  # the number keys follow the list (#633)
+                    self._sync_similar_categories()
             else:
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
@@ -10955,6 +11010,7 @@ class TetherShell:
 
         if post:
             self._status(message)
+        self._sync_similar_categories()  # a rename that stopped part way changed the list
         names = self._current_category_names(condition_id)
         return CategoryEdit(ok=False, names=names, message=message)
 
@@ -10964,6 +11020,7 @@ class TetherShell:
 
         self._status(message)
         self._cheatsheet.refresh()
+        self._sync_similar_categories()
         return CategoryEdit(ok=True, names=tuple(names), message=message)
 
     def _record_category_list_undo(
@@ -12151,6 +12208,8 @@ class TetherShell:
         self._channel_map.close()
         # The same for a running preview or extraction of the Prepare page (#350).
         self._extraction.close()
+        # The level outlives the page: it no longer reaches a closed one (#2201).
+        self._detail.changed.disconnect(self._import_page.set_detail_level)
         self._import_page.close()
         self._busy_indicator.stop()
         self._messages.close()

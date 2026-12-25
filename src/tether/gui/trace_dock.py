@@ -89,9 +89,10 @@ at least as thick as its line ([`TraceDock.legend`][]). It sits outside every da
 cannot be dragged, so it never covers a trace and never takes a drag meant for a plot.
 The total's entry shows only while the total is drawn.
 
-**Reset view** (#1957). A zoom or a pan of the time plots is undone by the **Reset view**
-button above them or its curation key (**Home** by default), which return both plots to the
-whole trace ([`TraceDock.reset_view`][]). Selecting another molecule does the same unless the
+**Reset view** (#1957). A zoom or a pan of any plot is undone by the **Reset view** button
+above the plots or its curation key (**Home** by default). It returns the time plots to the
+whole trace, and the cross-correlation and the histograms to their full range (#2152,
+[`TraceDock.reset_view`][]). Selecting another molecule does the same unless the
 **Keep zoom** box is on. The intensity plot shows its own time-axis values whenever its time
 range differs from the FRET plot's, so the top plot is never read off an axis that is not its own.
 
@@ -257,7 +258,7 @@ UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction
 OUTSIDE_WINDOW_TEXT = "Outside the analysis window: frames the analysis does not read (grey shade)"
 _BLEACH_TEXT = "{channel} first-bleach frame, as the project's photobleach pass stored it"
 #: The tooltips of the zoom controls above the plots (#1957).
-RESET_VIEW_TEXT = "Show the whole trace in the intensity and FRET plots again"
+RESET_VIEW_TEXT = "Show the whole trace again, and the full range of every plot"
 KEEP_ZOOM_TEXT = "Keep the zoom of the plots when you select another molecule"
 VIEW_OPTIONS_TEXT = "Choose which optional plots the trace panel shows"
 #: Where each optional part sits in the plot grid: (row, column) (#1960).
@@ -1860,11 +1861,13 @@ class TraceDock:
             self._render()
 
     def reset_view(self) -> None:
-        """Return the intensity and FRET plots to the whole trace (#1957).
+        """Return every plot to its full range, the time plots to the whole trace (#1957).
 
         The time axis and the intensity axis range themselves on the trace again, as on a
-        first show, and the FRET axis goes back to ``0-1``. The **Reset view** button and its
-        curation key call this. Without a trace it does nothing.
+        first show, and the FRET axis goes back to ``0-1``. The cross-correlation goes back to
+        every lag it shows and to ``-1`` to ``1``, and the histograms' count axes range
+        themselves on their bars again (#2152). The **Reset view** button and its curation key
+        call this. Without a trace it does nothing.
         """
         if self._trace is None:
             return
@@ -1872,6 +1875,11 @@ class TraceDock:
         view.enableAutoRange(x=True, y=True)
         view.updateAutoRange()
         self._fret_plot.setYRange(*_FRET_RANGE, padding=0)
+        # The histograms' value axes follow the time plots (y-linked); the count axes do not.
+        for histogram in (self._intensity_hist, self._fret_hist):
+            histogram.getViewBox().enableAutoRange(x=True)
+        self._show_every_lag()
+        self._crosscorr_plot.setYRange(*_CROSSCORR_RANGE, padding=0)
         self._sync_time_values()
 
     def set_keep_zoom(self, keep: bool) -> None:
@@ -2607,7 +2615,6 @@ class TraceDock:
         """
         self._set_crosscorr_axis_label()
         step = self._axis_step()
-        half = self._crosscorr_max_lag * step
         cc = self._crosscorr
         if cc is None:
             self._crosscorr_curve.setData([], [])
@@ -2616,6 +2623,11 @@ class TraceDock:
         else:
             self._crosscorr_curve.setData(cc.lags.astype(np.float64) * step, cc.values)
             self._crosscorr_text.setVisible(False)
+        self._show_every_lag()
+
+    def _show_every_lag(self) -> None:
+        """Range the lag axis on ``±max_lag`` frames, in the unit of the current time mode."""
+        half = self._crosscorr_max_lag * self._axis_step()
         self._crosscorr_plot.setXRange(-half, half, padding=0)
 
     def _axis_step(self) -> float:
