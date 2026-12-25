@@ -87,9 +87,9 @@ class StepsEditor:
         self._targets = _narrow_combo("Steps for")
         for key, words in targets.items():
             self._targets.addItem(words, key)
+        column.addWidget(self._targets)
         self._targets.setHidden(len(targets) < 2)
         self._targets.currentIndexChanged.connect(self._target_changed)
-        column.addWidget(self._targets)
         self._list = QtWidgets.QListWidget()
         self._list.setAccessibleName("Geometry steps, in the order they run")
         self._list.setFixedHeight(self._list.fontMetrics().lineSpacing() * (_ROWS_SHOWN + 1))
