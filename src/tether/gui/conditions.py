@@ -62,7 +62,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
-    import numpy as np
     from pyqtgraph.Qt import QtWidgets
 
     from tether.gui.tags import TagPanel
@@ -194,26 +193,18 @@ def _key_summary(key: ConditionKey) -> str:
     return " · ".join(parts)
 
 
-def _file_hints(molecules: np.ndarray) -> dict[str, str]:
-    """The hint of each condition's source files, by ``condition_id`` (#2038).
+def _file_hint(names: Sequence[str]) -> str:
+    """The hint of a condition's source files: one file name and the number of others (#2038).
 
-    It names the first file with a recorded name, in stored order, and counts the other files.
-    It reads nothing but the condition's own molecules, so naming another condition does not
-    change it. Two movies can have one file name, so files are counted by ``movie_id``; an
-    imported dataset has none and counts by its name.
+    ``names`` has one name for each movie of the condition
+    ([`condition_files`][tether.services.curation.condition_files]), so naming another
+    condition does not change the hint.
     """
-    files: dict[str, dict[str, str]] = {}
-    for row in molecules[["condition_id", "movie_id", "source_filename"]]:
-        condition_id, movie_id, name = (
-            value.decode("utf-8") if isinstance(value, bytes) else str(value) for value in row
-        )
-        files.setdefault(condition_id, {}).setdefault(movie_id or name, name)
-    hints = {}
-    for condition_id, names in files.items():
-        first = next((name for name in names.values() if name), "file name not recorded")
-        others = len(names) - 1
-        hints[condition_id] = f"{first} and {others} more" if others else first
-    return hints
+    if not names:
+        return ""
+    first = next((name for name in names if name), "file name not recorded")
+    others = len(names) - 1
+    return f"{first} and {others} more" if others else first
 
 
 class ConditionKeyEditor:
@@ -643,8 +634,7 @@ class ConditionValidationDialog:
         """Rebuild the table from the current referential-validation state."""
         from pyqtgraph.Qt import QtWidgets
 
-        from tether.imaging.extract import read_molecules
-        from tether.services.curation import condition_tags
+        from tether.services.curation import condition_files, condition_tags
 
         report = self._project.validate_conditions()
         members = self._project.molecules_by_condition()
@@ -655,7 +645,7 @@ class ConditionValidationDialog:
         self._row_ids = sorted(members)
         # Only a condition with no name needs the hint, and only then is the column shown.
         any_unnamed = any(cid not in keys for cid in self._row_ids)
-        hints = _file_hints(read_molecules(self._project.path)) if any_unnamed else {}
+        files = condition_files(self._project.path) if any_unnamed else {}
         self._table.setColumnHidden(self._COLUMNS.index("Files"), not any_unnamed)
         self._table.setRowCount(len(self._row_ids))
         unnamed = 0
@@ -681,8 +671,8 @@ class ConditionValidationDialog:
             self._table.setItem(row, 2, QtWidgets.QTableWidgetItem(status_text))
             tags = ", ".join(self._condition_tags.get(cid, ()))
             self._table.setItem(row, 3, QtWidgets.QTableWidgetItem(tags))
-            files = hints.get(cid, "") if key is None else ""
-            self._table.setItem(row, 4, QtWidgets.QTableWidgetItem(files))
+            hint = _file_hint(files.get(cid, ())) if key is None else ""
+            self._table.setItem(row, 4, QtWidgets.QTableWidgetItem(hint))
         self._table.resizeColumnsToContents()
         if selected in self._row_ids:
             self._table.selectRow(self._row_ids.index(selected))
