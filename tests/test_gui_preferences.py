@@ -818,6 +818,38 @@ def test_escape_on_the_open_theme_list_shows_the_saved_theme_again(
 
 @pytest.mark.gui
 @_needs_qt
+@pytest.mark.parametrize("desktop", ["light", "dark"])
+def test_the_preview_names_a_chosen_theme_that_has_the_same_colors(
+    qtbot, session_theme, monkeypatch, tmp_path: Path, desktop: str
+) -> None:
+    # #2409: the list closes before the choice counts, and System to Light is no theme change.
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    # The patch ends before session_theme does, so no dark window is left for the next test.
+    with monkeypatch.context() as patch, TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        patch.setattr(session_theme, "system_theme_name", lambda: desktop)
+        qtbot.addWidget(shell.window)
+        shell.set_theme_mode("system")
+        dialog = _open(shell, qtbot)
+        entries = dialog.theme.view()
+        for mode in (desktop, "system"):
+            before = dialog.theme_preview.pixmap().toImage()
+            row = dialog.theme.findData(mode)
+            dialog.theme.showPopup()
+            entries.setCurrentIndex(dialog.theme.model().index(row, 0))
+            qtbot.keyClick(entries, QtCore.Qt.Key.Key_Return)
+            assert not entries.isVisible()
+            assert dialog.theme.currentData() == session_theme.mode() == mode
+            label = dialog.theme.itemText(row)
+            assert dialog.theme_preview.accessibleDescription() == f"A sample of the {label} theme"
+            # The colors are the same, so only the title can make the picture another one.
+            assert dialog.theme_preview.pixmap().toImage() != before
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_open_theme_list_leaves_the_preview_in_view(
     qtbot, session_theme, tmp_path: Path
 ) -> None:
