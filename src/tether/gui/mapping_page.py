@@ -85,6 +85,10 @@ _POLL_MS = 50
 _USED, _REMOVED = "Used", "Removed"
 _REMOVE_NEXT, _USE_NEXT = "To be removed", "To be used"
 _COLUMNS = ("Pair", "Donor x, y (px)", "Acceptor x, y (px)", "Residual (px)", "State")
+#: How many rows of the table the smallest window shows whole.
+_MIN_ROWS = 4
+#: The space round the whole image in its view, in pixels of the screen.
+_MARGIN = 6.0
 
 
 def quality_text(result: MapCreateResult, gate_px: float) -> str:
@@ -134,6 +138,97 @@ def _lost_text(count: int) -> str:
     """Return what to check when ``count`` removed pairs have no spot in the new fit."""
     pairs = "1 removed pair is" if count == 1 else f"{count} removed pairs are"
     return f"{pairs} not found in this fit. Check the pairs again before you accept the map."
+
+
+def _ignore_stray_enter(dialog: Any) -> Any:
+    """Let Return in ``dialog`` press only what it should; return the filter that does it.
+
+    Return presses the button that has the focus, and **Fit** from a field of the settings.
+    Qt gives it to the default button, **Fit**, from the table and the image too: with this
+    filter it does nothing there, because a fit replaces the map file of the last one (#2244).
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    # ``QKeyEvent.key()`` is an ``int`` and a ``Qt.Key`` member does not hash equal to one.
+    enter = {QtCore.Qt.Key.Key_Return.value, QtCore.Qt.Key.Key_Enter.value}
+    takes_enter = (QtWidgets.QPushButton, QtWidgets.QComboBox, QtWidgets.QLineEdit)
+
+    class _StrayEnter(QtCore.QObject):
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
+            if event.type() != QtCore.QEvent.Type.KeyPress or int(event.key()) not in enter:
+                return False
+            return not isinstance(watched.focusWidget(), takes_enter)
+
+    guard = _StrayEnter(dialog)
+    dialog.installEventFilter(guard)
+    return guard
+
+
+def _build_controls() -> Any:
+    """Return the left side of the page, never lower than its wrapped texts and its table need.
+
+    The smallest height that Qt gives a window does not count the lines that a text wraps to, so
+    a long message took the rows of the table away in a small window (#2244).
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    changed = (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.LayoutRequest)
+
+    class _Controls(QtWidgets.QWidget):
+        def event(self, event: Any) -> bool:
+            handled = super().event(event)
+            if event.type() in changed and self.layout() is not None:
+                self.setMinimumHeight(self.layout().minimumHeightForWidth(self.width()))
+            return handled
+
+    return _Controls()
+
+
+def _build_table() -> Any:
+    """Return the empty table of the pairs, whose last column takes the width that is free."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class _PairTable(QtWidgets.QTableWidget):
+        def fit_columns(self) -> None:
+            """Give each column the width of its texts, and the last one the rest."""
+            # An empty table has nothing to scroll to, also where its headers are cut.
+            policy = QtCore.Qt.ScrollBarPolicy
+            self.setHorizontalScrollBarPolicy(
+                policy.ScrollBarAsNeeded if self.rowCount() else policy.ScrollBarAlwaysOff
+            )
+            self.resizeColumnsToContents()
+            self.fill_width()
+
+        def fill_width(self, *_args: object) -> None:
+            # Not Qt's stretched last section: it is not stretched again after the columns are
+            # resized, and it keeps its width when the table gets narrower.
+            header, last = self.horizontalHeader(), self.columnCount() - 1
+            others = header.length() - header.sectionSize(last)
+            texts = max(self.sizeHintForColumn(last), header.sectionSizeHint(last))
+            header.resizeSection(last, max(texts, self.viewport().width() - others))
+
+        def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().resizeEvent(event)
+            self.fill_width()
+
+        def minimumSizeHint(self) -> Any:  # noqa: N802 (Qt override)
+            size = super().minimumSizeHint()
+            height = self.horizontalHeader().sizeHint().height() + 2 * self.frameWidth()
+            height += self.horizontalScrollBar().sizeHint().height()
+            height += _MIN_ROWS * self.verticalHeader().defaultSectionSize()
+            return QtCore.QSize(size.width(), max(size.height(), height))
+
+    table = _PairTable(0, len(_COLUMNS))
+    table.setAccessibleName("Bead pairs")
+    table.setHorizontalHeaderLabels(_COLUMNS)
+    table.verticalHeader().setVisible(False)
+    table.setTabKeyNavigation(False)
+    table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+    table.horizontalHeader().sectionResized.connect(table.fill_width)
+    table.fit_columns()
+    return table
 
 
 @dataclasses.dataclass
@@ -211,13 +306,14 @@ class MappingPage:
         from tether.gui.indicators import BusyIndicator
 
         dialog = self._dialog = QtWidgets.QDialog(self._window)
+        self._enter_guard = _ignore_stray_enter(dialog)
         dialog.setWindowTitle("Channel mapping")
         dialog.setAccessibleName("Channel mapping")
         dialog.setWindowFlag(QtCore.Qt.WindowType.WindowMaximizeButtonHint, True)
         column = QtWidgets.QVBoxLayout(dialog)
         splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
         column.addWidget(splitter, 1)
-        controls = QtWidgets.QWidget()
+        controls = _build_controls()
         left = QtWidgets.QVBoxLayout(controls)
         left.setContentsMargins(0, 0, 0, 0)
         splitter.addWidget(controls)
@@ -256,7 +352,6 @@ class MappingPage:
         form.addRow("Detection &threshold", self._threshold)
 
         self._fit_button = QtWidgets.QPushButton("&Fit")
-        self._fit_button.setDefault(True)
         self._fit_button.clicked.connect(self.fit)
         self._busy = BusyIndicator()
         row = QtWidgets.QHBoxLayout()
@@ -273,15 +368,7 @@ class MappingPage:
             label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
             left.addWidget(label)
 
-        table = self._table = QtWidgets.QTableWidget(0, len(_COLUMNS))
-        table.setAccessibleName("Bead pairs")
-        table.setHorizontalHeaderLabels(_COLUMNS)
-        table.verticalHeader().setVisible(False)
-        table.setTabKeyNavigation(False)
-        table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
-        table.horizontalHeader().setStretchLastSection(True)
+        table = self._table = _build_table()
         table.itemSelectionChanged.connect(self._show_selection)
         left.addWidget(table, 1)
         row = QtWidgets.QHBoxLayout()
@@ -307,8 +394,9 @@ class MappingPage:
             self._use_button.clicked.connect(self.use_in_extraction)
         box.addButton("C&lose", role.RejectRole).clicked.connect(dialog.reject)
         column.addWidget(box)
-        for button in dialog.findChildren(QtWidgets.QPushButton):
-            button.setAutoDefault(button is self._fit_button)
+        # Each button of a dialog takes Return while it has the focus; this one takes it from the
+        # fields too. Only a button that is in the dialog already can be its default.
+        self._fit_button.setDefault(True)
         # Wide enough for each column of the table; the image takes the rest.
         splitter.setSizes([485, 690])
         dialog.resize(1190, 680)
@@ -330,13 +418,21 @@ class MappingPage:
         # is a pixel centre, so the image is moved to put each centre on its integer.
         self._image_item.setPos(-0.5, -0.5)
         self._view.addItem(self._image_item)
+        self._whole = True  # whether the view shows the whole image, not a part a person chose
+        self._view.sigResized.connect(self._view_resized)
+        self._view.sigRangeChangedManually.connect(self._view_moved)
+        # Under the dots, or a line hides the dot that it ends on.
+        self._lines = pg.PlotCurveItem(pen=pg.mkPen(colors["residual"], width=2))
+        self._view.addItem(self._lines, ignoreBounds=True)
         self._outlines: dict[str, tuple[Any, Any]] = {}
         self._spots: dict[str, Any] = {}
         self._pairs: dict[str, Any] = {}
         for channel in ("donor", "acceptor"):
             pen = pg.mkPen(colors[channel], width=1, style=QtCore.Qt.PenStyle.DashLine)
             outline = pg.PlotCurveItem(pen=pen)
-            name = pg.TextItem(channel, color=colors[channel])
+            # Outside the image, so it covers no spot, and on the ground of the legend.
+            name = pg.TextItem(channel, color=colors[channel], fill=colors["ground"])
+            name.setVisible(False)  # until there is an image
             dots = pg.ScatterPlotItem(symbol="o", size=4, pen=None, brush=colors[channel])
             rings = pg.ScatterPlotItem(symbol="o", size=13, brush=None)
             rings.sigClicked.connect(self._pair_clicked)
@@ -344,11 +440,9 @@ class MappingPage:
                 self._view.addItem(item, ignoreBounds=True)
             self._outlines[channel] = (outline, name)
             self._spots[channel], self._pairs[channel] = dots, rings
-        self._lines = pg.PlotCurveItem(pen=pg.mkPen(colors["residual"], width=2))
         chosen = pg.mkPen(colors["text"])
         self._chosen = pg.ScatterPlotItem(symbol="s", size=20, brush=None, pen=chosen)
-        for item in (self._lines, self._chosen):
-            self._view.addItem(item, ignoreBounds=True)
+        self._view.addItem(self._chosen, ignoreBounds=True)
         side = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(side)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -370,6 +464,14 @@ class MappingPage:
         legend.setWordWrap(True)
         legend.setStyleSheet(f"background: {colors['ground']}; padding: 4px;")
         layout.addWidget(legend)
+        self._whole_button = QtWidgets.QPushButton("Show &whole image")
+        self._whole_button.setToolTip("Show the whole bead image again after a zoom or a drag.")
+        self._whole_button.clicked.connect(self.show_whole_image)
+        self._whole_button.setEnabled(False)  # no image yet
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self._whole_button)
+        row.addStretch(1)
+        layout.addLayout(row)
         return side
 
     def apply_theme(self, active: Theme) -> None:
@@ -409,6 +511,11 @@ class MappingPage:
     def fit_button(self) -> Any:
         """The **Fit** button, **Fit again** once a fit ran."""
         return self._fit_button
+
+    @property
+    def whole_button(self) -> Any:
+        """The **Show whole image** button."""
+        return self._whole_button
 
     @property
     def accept_button(self) -> Any:
@@ -508,7 +615,7 @@ class MappingPage:
             return
         self._image = outcome.value
         self._draw()
-        self._view.autoRange()
+        self.show_whole_image()
         if self._running is None:
             self._say("Check that Channels fits the image. Then click Fit.")
 
@@ -702,7 +809,7 @@ class MappingPage:
         self._fill_table()
         self._draw()
         if first:
-            self._view.autoRange()
+            self.show_whole_image()
 
     def _refuse_while_running(self) -> bool:
         if self._running is not None:
@@ -750,7 +857,7 @@ class MappingPage:
                 for col, text in enumerate(texts):
                     table.setItem(row, col, QtWidgets.QTableWidgetItem(text))
                 table.item(row, 0).setData(QtCore.Qt.ItemDataRole.UserRole, index)
-            table.resizeColumnsToContents()
+        table.fit_columns()
         table.scrollToTop()  # the largest residuals, also after a fit again
         table.blockSignals(False)
 
@@ -795,6 +902,7 @@ class MappingPage:
         self._removed = self._removed | names if remove else self._removed - names
         for row in range(self._table.rowCount()):
             self._table.item(row, len(_COLUMNS) - 1).setText(self._state_text(self._index(row)))
+        self._table.fill_width()
         self._draw()
         if self._result is not None and not self._stale():
             self._say_of_map("These are the pairs of the map on show.")
@@ -811,12 +919,37 @@ class MappingPage:
 
     # --- the image ----------------------------------------------------------------
 
+    def show_whole_image(self) -> None:
+        """**Show whole image**: show all of the image, with the names of the channels round it."""
+        self._whole = True
+        if self._image is None:
+            return
+        rows, cols = self._image.shape
+        width, height = self._view.width(), self._view.height()
+        name = max(item.textItem.boundingRect().height() for _line, item in self._outlines.values())
+        # The margins are in pixels of the screen, so they are a share of the view.
+        across = cols * _MARGIN / max(width - 2 * _MARGIN, 1.0)
+        down = rows * (name + _MARGIN) / max(height - 2 * (name + _MARGIN), 1.0)
+        self._view.setRange(
+            xRange=(-0.5 - across, cols - 0.5 + across),
+            yRange=(-0.5 - down, rows - 0.5 + down),
+            padding=0,
+        )
+
+    def _view_moved(self, *_args: object) -> None:
+        self._whole = False
+
+    def _view_resized(self, *_args: object) -> None:
+        if self._whole:  # the margin for the names is another share of the new size
+            self.show_whole_image()
+
     def _draw(self) -> None:
         """Draw the image, the outlines of the channels, and the evidence when there is some."""
         import numpy as np
         import pyqtgraph as pg
 
         image, evidence = self._image, self._evidence
+        self._whole_button.setEnabled(image is not None)
         if image is None:
             self._image_item.clear()
         else:
@@ -833,7 +966,10 @@ class MappingPage:
             y1, x1, y2, x2 = rects[channel]
             left, top, right, bottom = x1 - 1.5, y1 - 1.5, x2 - 0.5, y2 - 0.5
             outline.setData([left, right, right, left, left], [top, top, bottom, bottom, top])
-            name.setPos(left, top)
+            # Above the image for the channel at its top, below it for the lower one of two.
+            above = y1 == 1
+            name.setAnchor((0, 1) if above else (0, 0))
+            name.setPos(left, top if above else bottom)
         if evidence is None:
             for item in (*self._spots.values(), *self._pairs.values()):
                 item.clear()

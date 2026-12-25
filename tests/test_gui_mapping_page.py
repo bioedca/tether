@@ -866,6 +866,229 @@ def test_the_report_equals_the_one_of_the_command_line(bench, capsys) -> None:
     np.testing.assert_array_equal(ours[80:], theirs[80:])
 
 
+# --- the looks and the handling of the page (#2244) -----------------------------------------
+
+
+def _wheel(widget) -> None:
+    """Turn the mouse wheel one step over the middle of ``widget``."""
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    middle = QtCore.QPointF(widget.rect().center())
+    event = QtGui.QWheelEvent(
+        middle,
+        QtCore.QPointF(widget.mapToGlobal(middle.toPoint())),
+        QtCore.QPoint(),
+        QtCore.QPoint(0, 480),
+        QtCore.Qt.MouseButton.NoButton,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        QtCore.Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QtWidgets.QApplication.sendEvent(widget, event)
+
+
+def _shows_whole(page) -> bool:
+    """Whether the view shows each pixel of the bead image."""
+    (left, right), (top, bottom) = page._view.viewRange()
+    rows, cols = page._image.shape
+    return left <= -0.5 and top <= -0.5 and right >= cols - 0.5 and bottom >= rows - 0.5
+
+
+def _in_view(page, x: float, y: float):
+    """The place of the image position ``x, y`` on the image widget, in pixels of the screen."""
+    from pyqtgraph.Qt import QtCore
+
+    scene = page._view.mapViewToScene(QtCore.QPointF(x, y))
+    return QtCore.QPointF(page._graphics.mapFromScene(scene))
+
+
+def _name_box(page, channel: str):
+    """The rectangle of a channel's name on the image widget."""
+    text = page._outlines[channel][1].textItem
+    corners = text.mapToScene(text.boundingRect()).boundingRect()
+    return page._graphics.mapFromScene(corners).boundingRect()
+
+
+def test_a_button_shows_the_whole_image_after_a_zoom(bench, qtbot) -> None:
+    page = bench.page
+    assert page.whole_button.isVisible() and not page.whole_button.isEnabled()
+    bench.load()
+    assert _shows_whole(page)
+    _wheel(page._graphics.viewport())
+    assert not _shows_whole(page)
+    page.dialog.resize(900, 600)  # a part that a person chose is left alone
+    qtbot.wait(1)
+    assert not _shows_whole(page)
+    page.whole_button.click()
+    assert _shows_whole(page)
+    # From here on the whole image stays in view, with the names, when the window changes.
+    page.dialog.resize(1200, 700)
+    qtbot.wait(1)
+    assert _shows_whole(page)
+    view = page._graphics.viewport().rect()
+    assert all(view.contains(_name_box(page, channel)) for channel in ("donor", "acceptor"))
+
+
+def _focus(page, widget) -> None:
+    widget.setFocus()
+    assert page.dialog.focusWidget() is widget
+
+
+def _button(page, text: str):
+    from pyqtgraph.Qt import QtWidgets
+
+    (found,) = (b for b in page.dialog.findChildren(QtWidgets.QPushButton) if b.text() == text)
+    return found
+
+
+@pytest.mark.parametrize("key_name", ["Key_Return", "Key_Enter"])
+def test_return_presses_the_button_that_has_the_focus(bench, qtbot, key_name) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    page = bench.page
+    key = getattr(QtCore.Qt.Key, key_name)
+    bench.load()
+    bench.fit()
+    project = bench.open_project()
+    fits: list[maps.MapCreateRequest] = []
+    page._fit = lambda request: bool(fits.append(request))
+    page.select_pairs([3])
+
+    def press(text: str) -> None:
+        button = _button(page, text)
+        _focus(page, button)
+        qtbot.keyClick(button, key)
+
+    press("&Remove pairs")
+    assert bench.cells(4).count("To be removed") == 1
+    press("&Put back")
+    assert bench.cells(4).count("To be removed") == 0
+    press("&Use in extraction")
+    assert [source for source, _path in bench.used] == ["map-file"]
+    press("&Accept map")
+    assert len(read_approvals(project)) == 1
+    for view in (page.table, page._graphics):  # Return means nothing there
+        _focus(page, view)
+        qtbot.keyClick(view, key)
+    assert fits == [] and page.dialog.isVisible()
+
+
+def test_return_in_the_settings_and_on_fit_starts_a_fit(bench, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    page = bench.page
+    bench.load()
+    bench.fit()
+    page.method.setCurrentText("intensity")
+    page.threshold.setText("0.4")
+    fits: list[maps.MapCreateRequest] = []
+    page._fit = lambda request: bool(fits.append(request))
+    widgets = (page.threshold, page.channels, page.method, page.fit_button)
+    for count, widget in enumerate(widgets, start=1):
+        _focus(page, widget)
+        qtbot.keyClick(widget, QtCore.Qt.Key.Key_Return)
+        assert len(fits) == count
+    assert fits[0].detection_threshold == 0.4
+
+
+def _filled(page) -> bool:
+    """Whether the columns end where the table does, with no sideways scroll bar."""
+    table = page.table
+    fits = table.horizontalHeader().length() == table.viewport().width()
+    return fits and not table.horizontalScrollBar().isVisible()
+
+
+def test_the_columns_fill_the_table_after_each_fit(bench, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    page = bench.page
+    page.dialog.resize(1300, 700)
+    page.dialog.findChild(QtWidgets.QSplitter).setSizes([600, 600])
+    qtbot.wait(1)
+    assert _filled(page)  # the empty table
+    bench.load(off=True)
+    for _ in range(3):  # the text of State gets longer and shorter
+        bench.fit()
+        qtbot.wait(1)
+        assert _filled(page)
+        page.select_pairs([page._index(0)])
+        page.remove_selected()
+        assert _filled(page)
+    page.dialog.resize(1700, 700)
+    qtbot.wait(1)
+    assert _filled(page)
+    page.dialog.resize(1300, 700)  # the last column gives the width back
+    qtbot.wait(1)
+    assert _filled(page)
+
+
+def _rows_in_full(table) -> int:
+    height = table.viewport().height()
+    tops = [table.rowViewportPosition(row) for row in range(table.rowCount())]
+    return sum(top >= 0 and top + table.rowHeight(row) <= height for row, top in enumerate(tops))
+
+
+def test_the_smallest_window_shows_four_pairs_and_every_text(bench, qtbot) -> None:
+    page = bench.page
+    page.dialog.resize(1, 1)
+    qtbot.wait(1)
+    assert not page.table.horizontalScrollBar().isVisible()  # nothing to scroll to yet
+    bench.load(off=True)
+    bench.fit()  # over the gate: the longest message of a map, and the longest record
+    page._lost = 2
+    page._say_of_map("The map is over its gate. " * 3)
+    qtbot.wait(1)
+    page.dialog.resize(1, 1)
+    qtbot.wait(1)
+    assert _rows_in_full(page.table) >= 4
+    # Nothing lies over another part: the texts, the table and the buttons under it.
+    column = [page._message, page._quality, page.table, _button(page, "&Remove pairs")]
+    for upper, lower in zip(column, column[1:], strict=False):
+        assert upper.geometry().bottom() < lower.geometry().top()
+    for label in (page._message, page._quality):
+        assert label.height() >= label.heightForWidth(label.width())
+
+
+@pytest.mark.parametrize("side", list(mp.CHANNEL_TEXTS))
+def test_no_channel_name_covers_a_spot_in_the_smallest_window(bench, qtbot, side) -> None:
+    page = bench.page
+    page.dialog.resize(1, 1)
+    # A bead in each corner of the channel, where the name of the channel can be.
+    corners = np.array([[4, 4], [58, 4], [4, 75], [57, 75]], dtype=float)
+    bench.load(stacked=side in ("top", "bottom"), beads=np.vstack([corners, _BEADS]))
+    page.channels.setCurrentIndex(page.channels.findData(side))
+    bench.fit()
+    qtbot.wait(1)
+    assert page.marks["pairs"] >= 4
+    view = page._graphics.viewport().rect()
+    names = [_name_box(page, channel) for channel in ("donor", "acceptor")]
+    assert all(view.contains(name) for name in names) and not names[0].intersects(names[1])
+    for channel in ("donor", "acceptor"):
+        for x, y in zip(*page._pairs[channel].getData(), strict=True):
+            at = _in_view(page, x, y).toPoint()
+            assert not any(name.adjusted(-2, -2, 2, 2).contains(at) for name in names)
+
+
+def test_the_dot_of_an_acceptor_spot_is_over_its_residual_line(bench, qtbot) -> None:
+    page = bench.page
+    bench.load(off=True)
+    bench.fit()
+    qtbot.wait(1)
+    picture = page._graphics.grab()
+    image, scale = picture.toImage(), picture.devicePixelRatio()
+    worst = page._index(0)  # its line is the longest
+    x, y = (values[worst] for values in page._pairs["acceptor"].getData())
+    at = _in_view(page, x, y)
+    seen = image.pixelColor(int(at.x() * scale), int(at.y() * scale)).getRgb()[:3]
+
+    def away(name: str) -> int:
+        color = maps.EVIDENCE_COLORS[name]
+        rgb = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+        return max(abs(a - b) for a, b in zip(rgb, seen, strict=True))
+
+    assert away("acceptor") < 30 < away("residual")
+
+
 # --- the page's own constants, and its end --------------------------------------------------
 
 
