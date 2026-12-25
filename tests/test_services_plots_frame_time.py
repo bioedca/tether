@@ -244,7 +244,7 @@ def test_a_plot_with_no_time_axis_is_not_refused_for_mixed_frame_times(two_movie
     )
     assert outcome.drawn, outcome.missing
     assert outcome.frame_times == ()
-    assert outcome.export_parameters() == {}
+    assert "frame_time" not in outcome.export_parameters()["series"][0]
 
 
 @pytest.mark.parametrize("plot_id", sorted(TIME_PLOTS))

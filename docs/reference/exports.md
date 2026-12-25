@@ -701,7 +701,7 @@ Tether stamps a plot export in **three** ways:
       ([below](#what-each-fit-can-be-used-for)).
 2. **A visible footer on the figure**, when `stamp=True` (the default). It is two 6-point texts at
    55 % opacity at the bottom of the figure. `Tether <version> · <kind>` is on the left, and the ISO
-   timestamp is on the right.
+   timestamp is on the right. The panels and their axis labels stay above it.
 3. **Embedded document metadata**, for each backend:
     - PDF: `Title`, `Author`, `Subject`, `Creator` and `CreationDate`.
     - SVG: the Dublin Core `Title`, `Description` and `Date`.
@@ -768,7 +768,7 @@ with `any` for `-1`.
 
 `render_alpha_shape` draws the boundary segments and nothing else of the shape. When there is no
 boundary, it draws no line, and the note tells you why. The cloud spans no 2-D region, or the alpha
-was too small to keep a triangle. Pass `cloud=` to draw the points underneath and to take the axis
+was too small to keep a triangle. The note is between the title and the axes. Pass `cloud=` to draw the points underneath and to take the axis
 limits and the time unit from the cloud. Without a cloud, pass `time_dt=` for a time axis in
 seconds.
 
@@ -924,6 +924,50 @@ without its model overlay or cloud records `null` for it.
 A parameter that is NaN or infinite is recorded
 as `null`, so the file stays strict JSON. An example is the `alpha` of an empty alpha shape. So is
 one in a key that you add.
+
+#### Which molecules were read for a series
+
+`tether.services.plots.compose_plot`, the function behind the Analyze section, also finds which
+molecules it read for each series: the read cohort of the series. Pass its `export_parameters()` as
+the `parameters` of `export_figure`. Each record of `parameters.series` then has the key `molecule_identity`
+([#2121](https://github.com/bioedca/tether/issues/2121)):
+
+| Field | Value |
+|---|---|
+| `count` | The number of molecules. |
+| `sha256` | The fingerprint of the molecules: the SHA-256 of the sorted `molecule_id` values, written as a JSON list with no spaces. |
+| `molecule_ids` | The sorted `molecule_id` values. A series of more than 1000 molecules does not have this field. |
+
+```json
+"molecule_identity": {
+  "count": 2,
+  "molecule_ids": ["mol-a", "mol-b"],
+  "sha256": "31d228788077f2797d8c489768beb775fcecf0aa8f64e66734cda4490c29ec5a"
+}
+```
+
+- **To compare the cohorts of two figures, compare the two `sha256` values.** Equal fingerprints
+  identify the same read cohort, not necessarily the same event contributors or figure data.
+  Different fingerprints identify different cohorts, even when `count` is the same. The order of the
+  selection does not matter.
+- **What the cohort holds.** It holds the molecules that Tether read for the series. These are the
+  molecules of the selection, less those that curation, a stale fit or the model leaves out. The N
+  on the figure can be lower than `count`, because some plots count only the molecules that add to
+  them.
+- **An example of the difference.** Two molecules, A and B, have two fits. In the first fit, A has a
+  transition and B has none. In the second fit, B has the transition and A has none. The two
+  transition-density plots can have the same N of 1, the same filled bin and the same fingerprint.
+  But a different molecule made the transition in each. The fingerprint does not show that.
+- **The limit of the list.** 1000 molecules is a constant of the file format, and you cannot change
+  it. The [provenance schema](tether-provenance-schema.json) states it.
+- **Corrected E.** A histogram of corrected E leaves out each molecule that carries no valid
+  correction. Its record has a second key of the same form, `uncorrected_identity`, for the
+  molecules that it left out.
+- **Older files and your own scripts.** A provenance file made before this change has no
+  `molecule_identity`. A figure that you export from a script has it only when you add it. Pass
+  `molecule_identity(ids)` from `tether.analysis.plot_export` in `parameters["series"]`.
+
+#### Keys that you add
 
 You can add your own keys to a series, such as the selection and its version. Pass
 `parameters["series"]` as a list of one dict for each series. A key that contradicts what was drawn raises `ValueError`.
