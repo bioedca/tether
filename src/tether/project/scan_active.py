@@ -117,13 +117,15 @@ def _latest(f: Any) -> dict[_Slot, tuple[str, str]]:
 
 def _file_state(path: str | PathLike[str]) -> object:
     """Return what changes when the file does, or ``None`` for one that cannot be read."""
+    from tether.project.lock import file_identity  # noqa: PLC0415
+
     try:
         st = os.stat(path)
     except OSError:
         return None
     # The attributes say on Windows that a cloud file is not on this disk.
     offline = getattr(st, "st_file_attributes", 0)
-    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, offline
+    return file_identity(path), st.st_size, st.st_mtime_ns, offline
 
 
 def read_active_fits(path: str | Path) -> dict[_Slot, ActiveFit]:
@@ -270,7 +272,7 @@ def _stale_models(path: str | PathLike[str], names: Collection[str]) -> set[str]
         found = [c for c in read_scan_candidates(owner) if c.instance in names]
         reasons = stale_reasons(owner, found)
         known = {**known, **{c.instance: bool(reasons[c.name]) for c in found}}
-        written = [state[3] for state in now.values() if isinstance(state, tuple)]
+        written = [state[2] for state in now.values() if isinstance(state, tuple)]
         if time.time_ns() - max(written, default=0) > _SETTLED_NS:
             if len(_FRESHNESS) > 7:  # noqa: PLR2004 - a few open projects are enough
                 _FRESHNESS.clear()
