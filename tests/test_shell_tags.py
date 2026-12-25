@@ -10,7 +10,8 @@ One test, or more, per acceptance criterion of #634 that the window meets, on re
 * adding or removing a tag changes neither the curation state nor the category nor the
   ranker's labels;
 * a tag with a comma is refused with a message, and a pipeline tag cannot be removed;
-* the row is off in a read-only project.
+* the row is off in a read-only project;
+* after a write that failed part way, each row shows the tags the project holds (#1870).
 
 The Conditions dialog's tags and the row itself are tested in ``tests/test_gui_tags.py``.
 """
@@ -212,6 +213,56 @@ def test_the_field_completes_from_the_tags_the_project_uses(shell, qtbot, tmp_pa
     assert shell.add_tag("revisit")
     shell.molecule_list.setCurrentRow(2)
     assert "revisit" in shell.trace_dock.tags.completions()
+
+
+def _fail_the_second_row_write(monkeypatch) -> None:
+    """Make the store refuse the second ``/molecules`` row that is written, as a full disk does."""
+    write = h5py.Dataset.__setitem__
+    rows: list[object] = []
+
+    def refuse_second(dataset, args, value) -> None:
+        if dataset.name == f"/molecules/{TABLE}":
+            rows.append(args)
+            if len(rows) == 2:
+                raise OSError("no space left on device")
+        write(dataset, args, value)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", refuse_second)
+
+
+@pytest.mark.parametrize("selected", [0, 1])
+@pytest.mark.parametrize("add", [True, False])
+def test_after_a_write_that_failed_part_way_each_row_shows_its_stored_tags(
+    shell, tmp_path, monkeypatch, add, selected
+) -> None:
+    from tether.gui.molecule_list import TAG_FILTER_PREFIX
+
+    # Rows 0 and 1 are one molecule, as when the same file is extracted twice.
+    project, keys = _store(tmp_path)
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"][TABLE]
+        for i in (0, 1):
+            row = table[i]
+            row["molecule_key"] = keys[0]
+            row["tags"] = "pilot" if add else "pilot,revisit"
+            table[i] = row
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(selected)
+
+    with monkeypatch.context() as patch:
+        _fail_the_second_row_write(patch)
+        assert not (shell.add_tag if add else shell.remove_tag)("revisit")
+
+    stored = [tuple(t.split(",")) if t else () for t in _stored_tags(project.path)]
+    assert sorted(stored[:2]) == [("pilot",), ("pilot", "revisit")]  # one row of the two
+    view = shell.molecule_view
+    assert [view.state(r).tags for r in range(4)] == stored
+    assert shell.trace_dock.tags.tags == stored[selected]
+    assert f"{TAG_FILTER_PREFIX}revisit" in view.filter_keys()
+    assert "revisit" in shell.trace_dock.tags.completions()
+    verb = "Tag" if add else "Tag removal"
+    assert shell.status_message.startswith(f"{verb} failed: "), shell.status_message
+    assert "no space left on device" in shell.status_message
 
 
 def test_the_row_is_off_in_a_read_only_project(shell, qtbot, tmp_path) -> None:

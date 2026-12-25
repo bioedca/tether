@@ -89,9 +89,10 @@ at least as thick as its line ([`TraceDock.legend`][]). It sits outside every da
 cannot be dragged, so it never covers a trace and never takes a drag meant for a plot.
 The total's entry shows only while the total is drawn.
 
-**Reset view** (#1957). A zoom or a pan of the time plots is undone by the **Reset view**
-button above them or its curation key (**Home** by default), which return both plots to the
-whole trace ([`TraceDock.reset_view`][]). Selecting another molecule does the same unless the
+**Reset view** (#1957). A zoom or a pan of any plot is undone by the **Reset view** button
+above the plots or its curation key (**Home** by default). It returns the time plots to the
+whole trace, and the cross-correlation and the histograms to their full range (#2152,
+[`TraceDock.reset_view`][]). Selecting another molecule does the same unless the
 **Keep zoom** box is on. The intensity plot shows its own time-axis values whenever its time
 range differs from the FRET plot's, so the top plot is never read off an axis that is not its own.
 
@@ -257,7 +258,7 @@ UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction
 OUTSIDE_WINDOW_TEXT = "Outside the analysis window: frames the analysis does not read (grey shade)"
 _BLEACH_TEXT = "{channel} first-bleach frame, as the project's photobleach pass stored it"
 #: The tooltips of the zoom controls above the plots (#1957).
-RESET_VIEW_TEXT = "Show the whole trace in the intensity and FRET plots again"
+RESET_VIEW_TEXT = "Show the whole trace again, and the full range of every plot"
 KEEP_ZOOM_TEXT = "Keep the zoom of the plots when you select another molecule"
 VIEW_OPTIONS_TEXT = "Choose which optional plots the trace panel shows"
 #: Where each optional part sits in the plot grid: (row, column) (#1960).
@@ -272,10 +273,13 @@ _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
     "normalized": ("Normalized intensity", ""),
 }
 _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
+#: The opacity (0-255) of the paper behind the FRET panel's note (#2159). In the light and the
+#: dark theme the note's text keeps a contrast of 4.5 over a line that passes behind it, and the
+#: line still shows.
+_NOTE_PAPER_ALPHA = 153
 #: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
 #: spikes do not catch the eye, but still there to read.
 _MUTED_E_OPACITY = 0.3
-_GRID_ALPHA = 0.2
 
 #: The legend's entries, left to right: each curve of the intensity panel by its theme token
 #: and the name the legend shows (#1955).
@@ -1185,6 +1189,10 @@ class TraceDock:
         self._theme = theme.current()
         self.apply_theme(self._theme)
         theme.subscribe(self.apply_theme)
+        # The G key and the plot's own Grid menu both set these boxes (#2139).
+        for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
+            plot.ctrl.xGridCheck.toggled.connect(self._on_grid_toggled)
+            plot.ctrl.yGridCheck.toggled.connect(self._on_grid_toggled)
 
     def apply_theme(self, active: theme.Theme) -> None:
         """Colour the plots, the curves and the bars from ``active`` (a theme change)."""
@@ -1860,11 +1868,13 @@ class TraceDock:
             self._render()
 
     def reset_view(self) -> None:
-        """Return the intensity and FRET plots to the whole trace (#1957).
+        """Return every plot to its full range, the time plots to the whole trace (#1957).
 
         The time axis and the intensity axis range themselves on the trace again, as on a
-        first show, and the FRET axis goes back to ``0-1``. The **Reset view** button and its
-        curation key call this. Without a trace it does nothing.
+        first show, and the FRET axis goes back to ``0-1``. The cross-correlation goes back to
+        every lag it shows and to ``-1`` to ``1``, and the histograms' count axes range
+        themselves on their bars again (#2152). The **Reset view** button and its curation key
+        call this. Without a trace it does nothing.
         """
         if self._trace is None:
             return
@@ -1872,6 +1882,11 @@ class TraceDock:
         view.enableAutoRange(x=True, y=True)
         view.updateAutoRange()
         self._fret_plot.setYRange(*_FRET_RANGE, padding=0)
+        # The histograms' value axes follow the time plots (y-linked); the count axes do not.
+        for histogram in (self._intensity_hist, self._fret_hist):
+            histogram.getViewBox().enableAutoRange(x=True)
+        self._show_every_lag()
+        self._crosscorr_plot.setYRange(*_CROSSCORR_RANGE, padding=0)
         self._sync_time_values()
 
     def set_keep_zoom(self, keep: bool) -> None:
@@ -2200,12 +2215,17 @@ class TraceDock:
 
     def _apply_grid(self) -> None:
         for plot in (self._intensity_plot, self._fret_plot, self._crosscorr_plot):
-            plot.showGrid(x=self._grid, y=self._grid, alpha=_GRID_ALPHA)
+            # Full opacity, as theme.style_graphics sets it: the token is the colour seen.
+            plot.showGrid(x=self._grid, y=self._grid, alpha=1.0)
             # The axes draw the grid, and pyqtgraph puts them over the view box and its
             # curves, so a line would cut a trace into dashes (#2135).
             below = plot.getViewBox().zValue() - 1
             for name in ("left", "bottom", "top", "right"):
                 plot.getAxis(name).setZValue(below)
+
+    def _on_grid_toggled(self, _shown: bool) -> None:
+        """Colour the grid that now shows, or the tick marks its pen draws while it is hidden."""
+        theme.style_graphics(self._graphics, self._theme)
 
     def _apply_intensity_labels(self) -> None:
         label, units = _INTENSITY_LABELS[self._intensity_mode]
@@ -2239,8 +2259,11 @@ class TraceDock:
         self._fret_note_text = text
         # The label takes HTML, and a model's name can hold any character.
         shown = html.escape(text or "", quote=False).replace("\n", "<br>")
-        if text is not None:  # readable where a trace or a path passes behind it
-            paper = self._theme.color("plot-background")
+        if text is not None:  # readable over a trace or a path, which still shows through
+            red, green, blue, alpha = theme.rgba(
+                self._theme.color("plot-background"), _NOTE_PAPER_ALPHA
+            )
+            paper = f"rgba({red}, {green}, {blue}, {alpha})"
             shown = f'<span style="background-color: {paper}">{shown}</span>'
         self._fret_note.setText(shown, color=self._theme.color("text"), size="9pt")
         self._fret_note.setVisible(text is not None)
@@ -2607,7 +2630,6 @@ class TraceDock:
         """
         self._set_crosscorr_axis_label()
         step = self._axis_step()
-        half = self._crosscorr_max_lag * step
         cc = self._crosscorr
         if cc is None:
             self._crosscorr_curve.setData([], [])
@@ -2616,6 +2638,11 @@ class TraceDock:
         else:
             self._crosscorr_curve.setData(cc.lags.astype(np.float64) * step, cc.values)
             self._crosscorr_text.setVisible(False)
+        self._show_every_lag()
+
+    def _show_every_lag(self) -> None:
+        """Range the lag axis on ``±max_lag`` frames, in the unit of the current time mode."""
+        half = self._crosscorr_max_lag * self._axis_step()
         self._crosscorr_plot.setXRange(-half, half, padding=0)
 
     def _axis_step(self) -> float:

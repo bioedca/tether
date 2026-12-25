@@ -55,6 +55,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from tether.deposit.zenodo import Publication, Reconciliation, RemoteDeposit, ZenodoClient
     from tether.project.core import Project
     from tether.project.deposits import DepositRecord
@@ -75,6 +77,7 @@ __all__ = [
     "DepositStatusResult",
     "DepositUploadRequest",
     "DepositUploadResult",
+    "command_line",
     "publish",
     "run_draft",
     "run_reconcile",
@@ -98,6 +101,27 @@ _REFRESH_S = 60.0
 def site_name(sandbox: bool) -> str:  # noqa: FBT001 - the field of each request
     """Return the site of a request: ``"sandbox"`` or ``"production"``."""
     return "sandbox" if sandbox else "production"
+
+
+def command_line(
+    form: str, *arguments: str, sandbox: bool, options: Mapping[str, str | int] | None = None
+) -> str:
+    """Return ``tether deposit FORM`` with its arguments, to paste as it is printed (#2006).
+
+    Each word is quoted for the shell of the platform, by the rule of the other printed
+    commands (#1310). argparse reads a word that starts with ``-`` as an option, so such an
+    argument comes last, after ``--``, and such a value is joined to its option (#1882).
+    """
+    from tether.cli import _command_line  # noqa: PLC0415, PLC2701 - one quoting rule
+
+    given = [(name, str(value)) for name, value in (options or {}).items()]
+    words = [w for n, v in given for w in ([f"{n}={v}"] if v.startswith("-") else [n, v])]
+    words += ["--sandbox"] if sandbox else []
+    if any(argument.startswith("-") for argument in arguments):
+        words = [*words, "--", *arguments]
+    else:
+        words = [*arguments, *words]
+    return _command_line("tether", "deposit", form, *words)
 
 
 # --- requests and results ---------------------------------------------------------------------
@@ -248,7 +272,8 @@ class DepositState:
     ``remote`` is ``None`` for a published row, which never changes and needs no request.
     ``stored`` is ``True`` when this command stored the publication that Zenodo showed.
     ``error`` says why Zenodo could not be read, or the publication not stored (``""`` when
-    nothing failed).
+    nothing failed). When only the list of the files could not be read, ``remote`` still
+    holds the state and the DOI that Zenodo gave (#2006).
     """
 
     record: DepositRecord
@@ -476,8 +501,10 @@ def run_draft(request: DepositDraftRequest) -> DepositDraftResult:
     """Make or continue the draft, record it in the project, then set its metadata.
 
     The metadata file is checked before any request: a file with an error sends nothing.
-    The draft is recorded before its metadata is sent, so a draft that Zenodo made is never
-    left out of the project when the metadata fails.
+    The draft to continue is chosen under the writer lock, so a second command continues the
+    draft of the first and never makes another (#2006). The draft is recorded before its
+    metadata is sent, so a draft that Zenodo made is never left out of the project when the
+    metadata fails.
     """
     from tether.deposit.metadata import (  # noqa: PLC0415
         check_metadata,
@@ -505,18 +532,22 @@ def run_draft(request: DepositDraftRequest) -> DepositDraftResult:
     package = Path(request.package)
     sha = _manifest_sha256(package)
     project = _open(request.project)
-    rows = _rows(project, site)
-    deposit_id = request.deposit_id
-    if deposit_id is None:
-        drafts = [r for r in rows if r.is_draft and r.manifest_sha256 == sha]
-        deposit_id = drafts[-1].deposit_id if drafts else None
-    else:
-        row = next((r for r in rows if r.deposit_id == deposit_id), None)
-        if row is not None:
-            _draft_of(rows, deposit_id, sha, site)  # refuses a published row or another package
     client = _connect(site)
 
+    def again(deposit_id: int) -> str:
+        given = {"--metadata": request.metadata, "--deposit-id": deposit_id}
+        where = (request.project, request.package)
+        return command_line("draft", *where, options=given, sandbox=request.sandbox)
+
     def work(held: Project, guard: Callable[[], None]) -> DepositDraftResult:
+        # Read under the lock: another command can have stored a draft until it was taken.
+        rows = _rows(held, site)
+        deposit_id = request.deposit_id
+        if deposit_id is None:
+            drafts = [r for r in rows if r.is_draft and r.manifest_sha256 == sha]
+            deposit_id = drafts[-1].deposit_id if drafts else None
+        elif any(r.deposit_id == deposit_id for r in rows):
+            _draft_of(rows, deposit_id, sha, site)  # refuses a published row or another package
         made = deposit_id is None
         guard()
         draft = client.create_draft(package) if made else client.open_draft(deposit_id, package)
@@ -525,15 +556,16 @@ def run_draft(request: DepositDraftRequest) -> DepositDraftResult:
         except (DepositRecordError, OSError, RuntimeError) as exc:
             raise CommandFailed(
                 f"Zenodo holds the draft {draft.deposit_id} on the {site} site, but the project "
-                f"could not record it: {exc}. Record it with tether deposit draft "
-                f"--deposit-id {draft.deposit_id}"
+                f"could not record it: {exc}. This command records it:\n"
+                f"  {again(draft.deposit_id)}"
             ) from exc
         try:
             client.set_metadata(draft, metadata)
         except RuntimeError as exc:
             raise CommandFailed(
                 f"the draft {draft.deposit_id} on the {site} site is recorded in the project, "
-                f"but its metadata was not set: {exc} Run tether deposit draft again to set it"
+                f"but its metadata was not set: {exc} This command sets it:\n"
+                f"  {again(draft.deposit_id)}"
             ) from exc
         return DepositDraftResult(
             site, draft.deposit_id, draft.manifest_sha256, made, check.notices
@@ -600,7 +632,8 @@ def run_status(request: DepositStatusRequest) -> DepositStatusResult:
     holds that package and no other file. Without the package of the draft, nothing is
     stored: the record could have changed on the Zenodo website before it was published
     (#958). A deposit that cannot be read, checked or stored is named in its ``error``, and
-    the other deposits are still read.
+    the other deposits are still read. When only the list of its files cannot be read, the
+    state and the DOI that Zenodo gave are kept, and nothing is stored (#2006).
     """
     from tether.deposit.zenodo import DepositError  # noqa: PLC0415
 
@@ -622,14 +655,20 @@ def run_status(request: DepositStatusRequest) -> DepositStatusResult:
             states.append(DepositState(row))
             continue
         try:
-            remote = client.read_deposit(row.deposit_id)
+            remote = client.read_deposit(row.deposit_id, partial=True)
         except DepositError as exc:
             states.append(DepositState(row, error=str(exc)))
             continue
+        unlisted = remote.files_error and (
+            f"the list of its files could not be read: {remote.files_error}"
+        )
         if not remote.published:
-            states.append(DepositState(row, remote))
+            states.append(DepositState(row, remote, error=unlisted))
             continue
         shown = "Zenodo shows the deposit as published, but it was not stored"
+        if unlisted:
+            states.append(DepositState(row, remote, error=f"{shown}: {unlisted}"))
+            continue
         if package is None or sha != row.manifest_sha256:
             why = (
                 "give the package of the deposit with --package, so that its files are checked"
@@ -709,9 +748,8 @@ def publish(
     opened = _open(project)
     _draft_of(_rows(opened, site), deposit_id, sha, site)
     client = _connect(site)
-    later = f"tether deposit status {project} --package {package} --deposit-id {deposit_id}" + (
-        " --sandbox" if sandbox else ""
-    )
+    given = {"--package": package, "--deposit-id": deposit_id}
+    later = command_line("status", project, options=given, sandbox=sandbox)
 
     def work(held: Project, guard: Callable[[], None]) -> DepositPublishResult:
         guard()
@@ -730,8 +768,8 @@ def publish(
             ) from exc
         except NotPublished as exc:
             raise CommandFailed(
-                f"{exc} Run {later} later: it stores the record when Zenodo shows it as "
-                "published. Do not publish it again before that."
+                f"{exc} Run this command later: it stores the record when Zenodo shows it as "
+                f"published. Do not publish it again before that.\n  {later}"
             ) from exc
         except DepositError as exc:
             raise CommandFailed(f"nothing was published: {exc}") from exc
@@ -746,7 +784,7 @@ def publish(
         except (DepositRecordError, OSError, RuntimeError) as exc:
             raise CommandFailed(
                 f"Zenodo published deposit {deposit_id} on the {site} site ({publication.doi}), "
-                f"but the project could not store it: {exc}. Run {later} to store it"
+                f"but the project could not store it: {exc}. This command stores it:\n  {later}"
             ) from exc
         return DepositPublishResult(site, stored, publication)
 

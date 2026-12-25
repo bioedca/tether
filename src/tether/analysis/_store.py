@@ -11,6 +11,9 @@ explicit ``molecule_keys``). The ``/traces`` layer names are schema-frozen
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -19,6 +22,7 @@ from tether.analysis.selection import resolve_selection
 from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS as QUANTITY_KEYS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from collections.abc import Iterator
     from os import PathLike
 
     from tether.analysis.selection import Selection
@@ -28,7 +32,9 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 __all__ = [
     "QUANTITY_KEYS",
+    "ReadCohort",
     "fresh_selection",
+    "record_reads",
     "resolve_quantity",
     "stored_model_type",
     "windowed_channels",
@@ -39,6 +45,46 @@ __all__ = [
     "windowed_states",
     "windowed_states_with_movies",
 ]
+
+
+@dataclass
+class ReadCohort:
+    """The ``molecule_id`` values that the readers of this module returned (#2121).
+
+    ``uncorrected_ids`` are those that ``windowed_channels_with_factors`` returned with no
+    valid correction, which a histogram of corrected E leaves out. They are not in
+    ``molecule_ids``.
+    """
+
+    molecule_ids: set[str] = field(default_factory=set)
+    uncorrected_ids: set[str] = field(default_factory=set)
+
+
+# The cohort that the readers add to. A ContextVar, not a module global, so two threads that
+# compute two plots never add to each other's cohort.
+_COHORT: ContextVar[ReadCohort | None] = ContextVar("tether_analysis_read_cohort", default=None)
+
+
+@contextmanager
+def record_reads() -> Iterator[ReadCohort]:
+    """Yield a [`ReadCohort`][] that holds each molecule read inside the ``with`` block.
+
+    The ids come from the same read of ``/molecules`` as the returned arrays, so a store that
+    is replaced afterwards does not change them. A nested block takes the reads inside it: the
+    outer block does not hold them.
+    """
+    cohort = ReadCohort()
+    token = _COHORT.set(cohort)
+    try:
+        yield cohort
+    finally:
+        _COHORT.reset(token)
+
+
+def _note_read(molecule_id: object) -> None:
+    cohort = _COHORT.get()
+    if cohort is not None:
+        cohort.molecule_ids.add(_to_str(molecule_id))
 
 
 def resolve_quantity(quantity: str) -> tuple[str, str]:
@@ -142,20 +188,22 @@ def windowed_channels_with_factors(
     """
     from tether.project.correct import applied_factors
 
-    return [
-        (
-            donor,
-            acceptor,
-            applied_factors(
-                float(record["alpha"]),
-                float(record["gamma"]),
-                _to_str(record["correction_method"]),
-            ),
+    cohort = _COHORT.get()
+    out: list[tuple[np.ndarray, np.ndarray, tuple[float, float] | None]] = []
+    for record, donor, acceptor in _windowed_rows(
+        project, molecule_keys, intensity_quantity, include_rejected
+    ):
+        factors = applied_factors(
+            float(record["alpha"]),
+            float(record["gamma"]),
+            _to_str(record["correction_method"]),
         )
-        for record, donor, acceptor in _windowed_rows(
-            project, molecule_keys, intensity_quantity, include_rejected
-        )
-    ]
+        if factors is None and cohort is not None:
+            uncorrected = _to_str(record["molecule_id"])
+            cohort.molecule_ids.discard(uncorrected)
+            cohort.uncorrected_ids.add(uncorrected)
+        out.append((donor, acceptor, factors))
+    return out
 
 
 def _windowed_rows(
@@ -205,6 +253,7 @@ def _windowed_rows(
         donor = np.asarray(donor_all[i, lo:hi], dtype=np.float64)
         acceptor = np.asarray(acceptor_all[i, lo:hi], dtype=np.float64)
         out.append((molecules[i], donor, acceptor))
+        _note_read(molecules["molecule_id"][i])
     return out
 
 
@@ -363,6 +412,7 @@ def windowed_state_and_channels_with_movies(
         donor_win = np.asarray(donor_all[j, lo:hi], dtype=np.float64)
         acceptor_win = np.asarray(acceptor_all[j, lo:hi], dtype=np.float64)
         out.append((_to_str(molecules["movie_id"][j]), state_win, donor_win, acceptor_win))
+        _note_read(mid)
     return out
 
 
@@ -465,4 +515,5 @@ def windowed_states_with_movies(
         out.append(
             (_to_str(molecules["movie_id"][j]), np.asarray(state_full[lo:hi], dtype=np.int64))
         )
+        _note_read(mid)
     return out

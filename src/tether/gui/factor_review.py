@@ -27,6 +27,7 @@ the window on the project handle that holds the session lock. A confirmation and
 first write the page's report with
 [`write_report`][tether.services.correction_evidence.write_report], beside the project, and
 record it as their evidence; **Save report…** writes the same report where the person chooses.
+A confirmation of the values that are confirmed already stores nothing, so it writes no report.
 Every read is [`tether.services.correction_evidence`][], so the page shows what ``tether
 correct`` (#656) reports.
 
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from tether.services.correction_evidence import (
         BleedthroughEvidence,
         BlockedEvidence,
+        DecidedFactor,
         GammaEvidence,
     )
 
@@ -66,6 +68,12 @@ _NO_PROJECT = "Open a project to review its correction factors."
 #: The widest a column grows for its cells, in pixels; a longer cell is cut short with "…",
 #: and its tooltip holds the whole text. A column is never narrower than its title (#1969).
 _MAX_COLUMN = 120
+
+#: The least height of a part of a page that grows with the dock, in pixels (#2188): a table (its
+#: titles and about three rows) and the trace. A page asks for no more, and scrolls in a dock that
+#: has less.
+_LEAST_TABLE = 120
+_LEAST_TRACE = 140
 
 #: The columns of the Bleedthrough table: a short title that fits a narrow dock, and its
 #: tooltip (#1969).
@@ -103,6 +111,8 @@ def _table(columns: tuple[tuple[str, str], ...]) -> Any:
     """Return a read-only table with the titles and the title tooltips of ``columns``."""
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.curation import ROW_KEYS_PROPERTY
+
     table = QtWidgets.QTableWidget(0, len(columns))
     for c, (title, tip) in enumerate(columns):
         item = QtWidgets.QTableWidgetItem(title)
@@ -112,6 +122,9 @@ def _table(columns: tuple[tuple[str, str], ...]) -> Any:
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
     table.verticalHeader().setVisible(False)
+    # Tab leaves the table for the next control, and Up and Down choose the row (#2140).
+    table.setTabKeyNavigation(False)
+    table.setProperty(ROW_KEYS_PROPERTY, True)
     _fit_columns(table)
     return table
 
@@ -212,12 +225,15 @@ class FactorReviewDock:
 
     # --- the pages ----------------------------------------------------------------------------
 
-    def _page(self, kind: str, title: str) -> tuple[Any, Any, Any]:
-        """Add a page with a state line and a **Save report…** button; return the layout."""
-        from pyqtgraph.Qt import QtWidgets
+    def _page(self, kind: str, title: str, foot: Any | None = None) -> tuple[Any, Any, Any]:
+        """Add a page with a state line and a **Save report…** button; return the layout.
+
+        ``foot`` is a layout that stays in sight below the rest of the page, which scrolls
+        above it: the buttons of the page, each with the reason that it is off (#2188).
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
         page = QtWidgets.QWidget()
-        page.setObjectName(f"factor-review-{kind}")
         column = QtWidgets.QVBoxLayout(page)
         state = QtWidgets.QLabel()
         state.setWordWrap(True)
@@ -228,27 +244,65 @@ class FactorReviewDock:
             save, "Save the report of this page, a JSON file and a PNG image, where you choose."
         )
         save.clicked.connect(lambda: self._ask_save_report(kind))
+        if foot is not None:
+            column.setContentsMargins(0, 0, 0, 0)  # the page around it has them
+            evidence = self._scroll(page)
+            page = QtWidgets.QWidget()
+            whole = QtWidgets.QVBoxLayout(page)
+            # Room for the whole trace, also with a horizontal scroll bar below it (#2265).
+            least = _LEAST_TRACE + evidence.horizontalScrollBar().sizeHint().height()
+            whole.addLayout(self._growing(evidence, least), 1)
+            whole.addLayout(foot)
+        page.setObjectName(f"factor-review-{kind}")
         # Each page scrolls, so the dock asks for little room beside the trace view.
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        scroll.setWidget(page)
-        ignored = QtWidgets.QSizePolicy.Policy.Ignored
-        scroll.setSizePolicy(ignored, ignored)
+        scroll = self._scroll(page)
+        if foot is not None:  # the evidence takes the keyboard focus, so Tab stops once
+            scroll.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._tabs[kind] = scroll
         self._stack.addWidget(scroll)
         self._switch.addItem(title, kind)
         return column, state, save
+
+    @staticmethod
+    def _scroll(content: Any) -> Any:
+        """Return a scroll area around ``content`` that asks for no room of its own."""
+        from pyqtgraph.Qt import QtWidgets
+
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+        ignored = QtWidgets.QSizePolicy.Policy.Ignored
+        scroll.setSizePolicy(ignored, ignored)
+        return scroll
+
+    @staticmethod
+    def _growing(widget: Any, least: int) -> Any:
+        """Return a layout of ``widget`` that asks for ``least`` px of height and takes more.
+
+        The height a table or a plot asks for by itself is more than the dock has (#2188). The
+        strut holds ``least``: a scroll area sizes its page from the heights that are asked for,
+        and a minimum height of an ignored size is not one of them.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        ignored = QtWidgets.QSizePolicy.Policy.Ignored
+        widget.setSizePolicy(ignored, ignored)
+        row = QtWidgets.QHBoxLayout()
+        row.addStrut(least)
+        row.addWidget(widget)
+        return row
 
     def _build_bleedthrough(self) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         from tether.services.correction_evidence import factor_sources
 
-        column, self._bt_state, self._bt_save = self._page("bleedthrough", "Bleedthrough")
+        foot = QtWidgets.QVBoxLayout()
+        column, self._bt_state, self._bt_save = self._page("bleedthrough", "Bleedthrough", foot)
         self._bt_table = _table(_BT_COLUMNS)
         self._bt_table.itemSelectionChanged.connect(self._bt_selected)
-        column.addWidget(self._bt_table)
+        column.addLayout(self._growing(self._bt_table, _LEAST_TABLE), 1)
         # Each label above its field, so a narrow dock gives the field its whole width.
         form = QtWidgets.QFormLayout()
         form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapAllRows)
@@ -281,23 +335,23 @@ class FactorReviewDock:
         actions.addWidget(self._bt_confirm)
         actions.addWidget(self._bt_save)
         actions.addStretch(1)
-        column.addLayout(actions)
-        column.addWidget(self._bt_hint)
+        foot.addLayout(actions)
+        foot.addWidget(self._bt_hint)
 
     def _build_gamma(self) -> None:
         import pyqtgraph as pg
         from pyqtgraph.Qt import QtWidgets
 
-        column, self._gm_state, self._gm_save = self._page("gamma", "Gamma")
+        foot = QtWidgets.QVBoxLayout()
+        column, self._gm_state, self._gm_save = self._page("gamma", "Gamma", foot)
         self._gm_estimate = QtWidgets.QLabel()
         self._gm_estimate.setWordWrap(True)
         column.addWidget(self._gm_estimate)
         self._gm_table = _table(_GM_COLUMNS)
         self._gm_table.itemSelectionChanged.connect(self._gm_selected)
-        column.addWidget(self._gm_table)
+        column.addLayout(self._growing(self._gm_table, _LEAST_TABLE), 1)
         self._gm_graphics = pg.GraphicsLayoutWidget()
         self._gm_graphics.setObjectName("factor-review-gamma-trace")
-        self._gm_graphics.setMinimumHeight(140)
         self._gm_plot = self._gm_graphics.addPlot()
         self._gm_plot.setLabel("bottom", "frame")
         self._gm_plot.setLabel("left", "intensity")
@@ -312,7 +366,7 @@ class FactorReviewDock:
         for item in (*self._gm_windows, self._gm_step):
             item.hide()
             self._gm_plot.addItem(item)
-        column.addWidget(self._gm_graphics)
+        column.addLayout(self._growing(self._gm_graphics, _LEAST_TRACE), 1)
         self._gm_reason = self._field(
             "for example: blinks", "Why this step is not evidence, for example: blinks"
         )
@@ -329,15 +383,15 @@ class FactorReviewDock:
         self._tip(self._gm_include, "Put the selected step back into the estimate of γ.")
         self._gm_include.clicked.connect(lambda: self.set_contributor(include=True))
         # The reason has a line of its own, so its field is as wide as the dock.
-        column.addWidget(self._gm_reason)
+        foot.addWidget(self._gm_reason)
         decide = QtWidgets.QHBoxLayout()
         decide.addWidget(self._gm_exclude)
         decide.addWidget(self._gm_include)
         decide.addStretch(1)
-        column.addLayout(decide)
+        foot.addLayout(decide)
         self._gm_decide_hint = QtWidgets.QLabel()
         self._gm_decide_hint.setWordWrap(True)
-        column.addWidget(self._gm_decide_hint)
+        foot.addWidget(self._gm_decide_hint)
         self._gm_approve = QtWidgets.QPushButton("Approve")
         self._gm_approve.setAccessibleName("Approve the correction factors")
         self._tip(
@@ -348,10 +402,10 @@ class FactorReviewDock:
         actions.addWidget(self._gm_approve)
         actions.addWidget(self._gm_save)
         actions.addStretch(1)
-        column.addLayout(actions)
+        foot.addLayout(actions)
         self._gm_hint = QtWidgets.QLabel()
         self._gm_hint.setWordWrap(True)
-        column.addWidget(self._gm_hint)
+        foot.addWidget(self._gm_hint)
 
     def _tip(self, button: Any, text: str) -> None:
         """Give ``button`` the one sentence ``text`` on what it does, as its tooltip (#1969).
@@ -606,7 +660,9 @@ class FactorReviewDock:
 
     @staticmethod
     def _say(label: Any, reason: str | None) -> None:
-        label.setText("" if reason is None else f"Unavailable: {reason}")
+        # A zero-width space after each backslash lets the path of a Windows lock wrap (#2188).
+        text = "" if reason is None else f"Unavailable: {reason}".replace("\\", "\\\u200b")
+        label.setText(text)
 
     def _save_rule(self, evidence: object | None) -> str | None:
         return _NO_PROJECT if evidence is None else None
@@ -631,7 +687,14 @@ class FactorReviewDock:
         return reason
 
     def _decide_rule(self, *, include: bool) -> str | None:
-        if self._gamma is None:
+        """Return why the selected contributor cannot be included or excluded, else ``None``.
+
+        The rule is the one of ``tether correct contributor``, for the row that is selected.
+        """
+        from tether.services.correction_commands import _contributor_refusal
+
+        path = self._project_path()
+        if self._gamma is None or path is None:
             return _NO_PROJECT
         chosen = self._selected_contributor()
         reason = self._write_unavailable()
@@ -639,13 +702,11 @@ class FactorReviewDock:
             reason = "choose a contributor"
         if reason is not None or chosen is None:
             return reason
-        if not chosen.included and chosen.decided_by == "estimator":
-            return f"the estimator's gate excludes it ({chosen.reason})"
-        if include:
-            return "the contributor is included" if chosen.included else None
-        if not chosen.included:
-            return "the contributor is excluded"
-        return None if self._gm_reason.text().strip() else "an exclusion needs a reason"
+        key, text = chosen.molecule_key, self._gm_reason.text()
+        try:
+            return _contributor_refusal(path, (chosen,), key, include=include, reason=text)
+        except (KeyError, OSError, ValueError) as exc:  # it can read the project (#2187)
+            return f"the project could not be read: {exc}"
 
     def _exclude_rule(self) -> str | None:
         return self._decide_rule(include=False)
@@ -698,6 +759,10 @@ class FactorReviewDock:
             self._gm_decide_hint.setText(
                 f"This decision applies to all {len(shared)} contributors with the molecule "
                 f"key {chosen.molecule_key} (rows {', '.join(str(i + 1) for i in shared)})."
+            )
+        elif chosen is not None and chosen.included and include is None:
+            self._gm_decide_hint.setText(
+                "The inclusion is stored, but its event was not sent. Include sends it now."
             )
         else:
             self._say(self._gm_decide_hint, rule)
@@ -810,7 +875,7 @@ class FactorReviewDock:
         """The Blocked page."""
         return self._tabs["blocked"]
 
-    def _new_report(self, kind: str) -> Path | None:
+    def _new_report(self, kind: str, factor: DecidedFactor | None = None) -> Path | None:
         """Write a new report of ``kind`` beside the project; return its JSON, or ``None``."""
         from tether.services.correction_evidence import report_path, write_report
 
@@ -819,7 +884,7 @@ class FactorReviewDock:
             return None
         target = report_path(path, kind)
         try:
-            write_report(path, kind, target)
+            write_report(path, kind, target, factor=factor)
         except (OSError, ValueError) as exc:
             self._status(f"The {kind} report could not be written: {exc}")
             return None
@@ -829,14 +894,32 @@ class FactorReviewDock:
         """Write the report of the page ``kind`` to ``target`` (JSON) and its PNG beside it.
 
         It is [`write_report`][tether.services.correction_evidence.write_report] for the open
-        project. Returns the paths written, or ``[]`` with the reason in the status bar.
+        project. A file that is the evidence of a stored approval is never replaced, as in
+        ``tether correct report`` (#2207). Returns the paths written, or ``[]`` with the
+        reason in the status bar.
         """
+        from tether.services.correction_commands import is_recorded_evidence
         from tether.services.correction_evidence import write_report
 
         path = self._project_path()
         if path is None:
             self._status(f"Save report unavailable: {_NO_PROJECT}")
             return []
+        for file in (Path(target), Path(target).with_suffix(".png")):
+            try:
+                recorded = is_recorded_evidence(file, path)
+            except (KeyError, OSError, ValueError) as exc:
+                self._status(
+                    f"The {kind} report was not saved: cannot check {file} against the "
+                    f"approvals: {exc}"
+                )
+                return []
+            if recorded:
+                self._status(
+                    f"The {kind} report was not saved: {file} is the evidence of a stored "
+                    "approval. Choose another file name."
+                )
+                return []
         try:
             written = write_report(path, kind, target)
         except (OSError, ValueError) as exc:
@@ -855,24 +938,62 @@ class FactorReviewDock:
             self.save_report(kind, target)
 
     def confirm_factor(self) -> bool:
-        """Confirm the factor the form holds, with its report; return whether it was written.
+        """Confirm the factor the form holds, with its report; return whether it is confirmed.
 
         The report of the page is written beside the project first and recorded as the
-        confirmation's evidence.
+        confirmation's evidence. The values that are confirmed already store nothing, so no
+        report is written for them; the *confirm bleedthrough factor* event is still sent when
+        an earlier send of it failed.
         """
-        from tether.services.correction_evidence import BLEEDTHROUGH
+        from tether.gui.corrections import condition_label
+        from tether.services.correction_commands import _confirmed_before
+        from tether.services.correction_evidence import (
+            BLEEDTHROUGH,
+            DecidedFactor,
+            bleedthrough_evidence,
+            stored_confirmation,
+        )
         from tether.services.correction_factors import set_bleedthrough_factor_held
 
         self._sync_bleedthrough_controls()
         refusal = self._confirm_rule()
-        if refusal is not None:
+        path = self._project_path()
+        if refusal is None and path is not None:
+            try:  # what the project holds now decides, as in the command, not what the page shows
+                self._bleedthrough = bleedthrough_evidence(path)
+                refusal = self._confirm_rule()
+            except (KeyError, OSError, ValueError) as exc:
+                refusal = f"the project could not be read: {exc}"
+        evidence = self._bleedthrough
+        if refusal is not None or evidence is None:
             self._status(f"Confirm factor unavailable: {refusal}")
             return False
         condition = self._bt_condition.currentData()
         alpha = float(self._bt_alpha.text())
         source = self._bt_source.currentText()
         reference = self._bt_reference.text()
-        report = self._new_report(BLEEDTHROUGH)
+
+        def labels(missing: tuple[str, ...]) -> str:
+            return ", ".join(condition_label(c) for c in missing) or "none"
+
+        stored = stored_confirmation(evidence, condition, alpha, source, reference)
+        if stored is not None:
+
+            def again(project: Project, _guard: Callable[[], None]) -> object:
+                return _confirmed_before(project, stored, None)
+
+            def said(result: Any) -> None:
+                sent = result.state != evidence.state
+                event = "; its pending event is sent now" if sent else ""
+                self._status(
+                    f"Nothing stored: the bleedthrough factor of {condition_label(condition)} is "
+                    f"confirmed with these values already, version {result.factor.version}{event} "
+                    f"(state {result.state}; still missing: {labels(result.missing)})"
+                )
+
+            return self._run_write("Confirm factor", again, said, background=False)
+        factor = DecidedFactor(condition, alpha, source, reference)
+        report = self._new_report(BLEEDTHROUGH, factor)
         if report is None:
             return False
 
@@ -882,12 +1003,10 @@ class FactorReviewDock:
             )
 
         def done(result: Any) -> None:
-            from tether.gui.corrections import condition_label
-
-            missing = ", ".join(condition_label(c) for c in result.missing) or "none"
             self._status(
                 f"Confirmed the bleedthrough factor of {condition_label(condition)}, version "
-                f"{result.factor.version} (state {result.state}; still missing: {missing})"
+                f"{result.factor.version} (state {result.state}; still missing: "
+                f"{labels(result.missing)})"
             )
 
         # A small write in place: it runs now, so no read meets the file open for writing.
@@ -921,8 +1040,14 @@ class FactorReviewDock:
         def work(project: Project, _guard: Callable[[], None]) -> object:
             return set_gamma_contributor_held(project, key, include=include, reason=reason)
 
-        def done(_result: object) -> None:
+        def done(result: object) -> None:
             self._gm_reason.clear()
+            if result is None:  # nothing to store: the choice was stored before (#2187)
+                self._status(
+                    f"The pending event is sent now (state {self._state}); the inclusion of the γ "
+                    f"contributor {key} was stored already"
+                )
+                return
             word = "Included" if include else "Excluded"
             self._status(f"{word} the γ contributor {key}; the estimate is computed again")
 

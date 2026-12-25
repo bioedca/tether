@@ -104,9 +104,10 @@ Molecules in movie.tif under each colocalization rule (nothing written):
   the extraction with an error. An example is a movie turned by 90 degrees against the map.
   The error names the frame size of the movie and the geometry of the map.
 - **A saved Tether map:** make a map once from a bead slide with
-  `tether map create beads.tif -o beads.npz`. In the application, use **Calibration → Make
-  channel map…**. Then add `--map beads.npz` to extract each later movie with it. The map
-  keeps its own channel layout. So `--donor-side` is ignored here too.
+  `tether map create beads.tif -o beads.npz`, or
+  [make it in the application](#make-a-channel-map-in-the-application). Then add
+  `--map beads.npz` to extract each later movie with it. The map keeps its own channel layout.
+  So `--donor-side` is ignored here too.
 
 Pass one map at most. Tether refuses `--tmap` and `--map` together. The
 [command reference](../cli.md#registration-one-map-source) gives the full rule.
@@ -456,6 +457,88 @@ When the donor bleaches first, both traces fall together.`
 
 This is the trace check of [step 5](#5-check-that-it-worked). A conclusive result does not add
 the next check.
+
+### Make a channel map in the application
+
+A channel map tells Tether where each donor position is in the acceptor channel. Make it from
+an image or a video of beads that show in both channels. Then use it for each movie of the same
+microscope setup. The **Channel mapping** window shows the spots and the pairs that the map
+comes from. Check them before you use the map.
+
+1. Choose **Calibration → Make channel map…**. The menu is there while the **Prepare** section
+   shows.
+2. Click **Choose…** and choose the bead file. The window shows the bead image, with a dashed
+   outline round each channel.
+3. Set **Channels** to the place of the two channels in the image. The outlines move with your
+   choice. The two channels are side by side, or one above the other. Tether cannot see which
+   one is the donor, so check the names on the outlines.
+4. Click **Fit** and give the map a file name. Tether finds the spots, matches them into pairs
+   and fits the map.
+5. Check the pairs on the image and the quality record beside it. The next list explains them.
+6. Click **Accept map**, or change the map and click **Fit again**.
+
+- **A dot** is a spot that Tether found. It is blue in the donor channel and orange in the
+  acceptor channel.
+- **A ring round a dot** marks a spot of a pair.
+- **A yellow line** is the residual of a pair, drawn 20 times as long. It goes from the place
+  that the map gives to the acceptor spot.
+- **A pink cross** marks a pair that you removed.
+- **RMS residual** is the typical length of the residuals, in pixels. Over the gate of 0.5 px,
+  the map has low confidence.
+- **Pairs used** and **Pairs removed** count the pairs of the fit and the pairs left out.
+- **Field inside the pairs** is the part of the image that the pairs cover. The map is less
+  sure outside them.
+
+Turn the mouse wheel over the image to zoom, and drag to move it. **Show whole image** shows all
+of it again.
+
+Few pairs for many spots can mean a wrong layout. Check **Channels** first. Where all the
+yellow lines near each other point the same way, the map does not fit well.
+
+**To change the map:**
+
+- Select the pairs that do not fit, in the table or on the image, and click **Remove pairs**.
+  The table lists the largest residual first. A removed pair stays in the table, and **Put
+  back** uses it again. It also stays removed when another detection method puts its spot up
+  to 2 pixels away. The page tells you when a fit does not find a removed pair.
+- Choose another **Detection method**, or give a **Detection threshold** from 0 to below 1. A
+  lower threshold finds more spots. The wavelet method sets its own limit and takes no
+  threshold.
+- Click **Fit again** to see the new quality record. The new map replaces the file of the
+  last one. After you accept the map or give it to the extraction page, the next fit asks for
+  another file name.
+
+A fit refuses to replace two kinds of map file:
+
+- The file of a map that the open project records as accepted. For a map accepted only in
+  another project, the save dialog alone asks before it replaces the file.
+- The file of a map that you gave to the extraction page, until you close Tether.
+
+A map needs at least 6 spots in each channel and 2 pairs. When a fit finds fewer, the window
+shows the spots that it did find and says what to change. No file is written.
+
+**To give the map default frame steps**, click **Change** beside **Default frame steps**. The
+steps take the place of the pairs. Add the steps, then fit the map. The pairs then come back, as
+they do when you click **Done**.
+
+Each later movie gets these steps before the map splits it. Use them when your movies are stored
+turned or mirrored against the bead image. They do not change the bead image. A movie can have its
+own steps instead: see [Use a channel map](import-movies.md#use-a-channel-map).
+
+**To accept the map**, open the project first. **Accept map** records your name, the date and
+the time in that project, with the map's report as the evidence. A map over the gate asks you
+first, in the dialog **Low-confidence registration**. After you accept the map, the extraction
+page shows it in **Map file**.
+
+You can make a map before you have a project. **Use in extraction** gives the map to the
+extraction page and records no acceptance. Extract the first movie with it. Then open the
+mapping window again and click **Accept map**. After a later fit, click **Use in extraction**
+again to give the new map.
+
+Each fit writes a report beside the map file: `beads.json` and `beads.png` for `beads.npz`.
+[`tether map create`](../cli.md#tether-map-create) writes the same report for the same bead
+file and settings. Its options set the channels, the detection method, the threshold and each
+removed pair.
 
 ### Check the apertures before the run
 

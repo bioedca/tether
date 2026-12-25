@@ -69,13 +69,12 @@ to the application.
   include the FRET histograms, the heatmaps and the FRET clouds. They also include the TDP,
   dwell-time, transition-probability and state-number plots, the cross-correlation and the
   anticorrelation events. One plot holds one or more named sets of molecules, such as one
-  condition. Rejected molecules are left out ([how-to](docs/how-to/analyze.md)). The figure
-  shown is the one an export writes. Saving it from the application comes with
-  [#377](https://github.com/bioedca/tether/issues/377).
+  condition. Rejected molecules are left out ([how-to](docs/how-to/analyze.md)). **Export
+  figure…** saves the figure shown as PDF, SVG and PNG, with its provenance file.
 - **Exports.** **File → Export** writes the molecule table, the Deep-LASI traces or a subset
   project from the open project, each with its provenance file
-  ([how-to](docs/how-to/export-results.md#export-from-the-application)). Saving a figure comes
-  with [#377](https://github.com/bioedca/tether/issues/377).
+  ([how-to](docs/how-to/export-results.md#export-from-the-application)). **Export figure…** in
+  **Analyze** saves a figure.
 - **Movie panel.** A **napari** movie panel in the application window shows the project's
   movies with their donor and acceptor spots. A movie switcher lists the project's movies. A
   missing or changed movie file is listed but not shown. A movie with no recorded geometry has

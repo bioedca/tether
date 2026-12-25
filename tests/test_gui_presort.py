@@ -19,6 +19,8 @@ under test, one or more tests each:
 7. The rows still read their own store rows after the sort: a fresh read of the states,
    an undo and the stored windows land on the right molecule.
 8. A selection stays inside the §11.2 per-trace budget with the dock open.
+9. Whatever the Ranker dock cannot show, the selection and a switch to another project
+   complete (#1885).
 
 All tests run headless over real ``.tether`` stores (``ranked_store`` of
 ``tests/test_services_ranking.py``).
@@ -148,6 +150,41 @@ def test_file_order_restores_extraction_order_and_keeps_the_scores(qtbot, shell,
 
     shell.file_order_box.setChecked(False)
     assert shell.list_store_rows == ranked
+
+
+def test_space_on_the_focused_file_order_box_toggles_it_and_writes_no_label(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    """#1884: Space accepted the selected trace and left the box as it was."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import CurationController
+    from tether.project.labels import read_labels
+
+    project, keys = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    ranked = shell.list_store_rows
+    shell.molecule_list.setCurrentRow(3)
+    labels = len(read_labels(project.path))
+    dispatched: list[object] = []
+    real_dispatch = CurationController.dispatch
+    monkeypatch.setattr(
+        CurationController,
+        "dispatch",
+        lambda self, command: (dispatched.append(command), real_dispatch(self, command))[1],
+    )
+    box = shell.file_order_box
+    box.setFocus()
+
+    qtbot.keyClick(box, QtCore.Qt.Key.Key_Space)
+    assert box.isChecked()
+    assert list(shell.list_store_rows) == list(range(len(keys)))
+    qtbot.keyClick(box, QtCore.Qt.Key.Key_Space)
+    assert not box.isChecked()
+    assert shell.list_store_rows == ranked
+
+    assert dispatched == []
+    assert len(read_labels(project.path)) == labels
 
 
 # --- 4. no model --------------------------------------------------------------------------
@@ -312,15 +349,132 @@ def test_a_selection_with_the_dock_open_stays_inside_the_budget(qtbot, shell, tm
     assert not np.isnan(shell.molecule_view.scores[cursor["row"]])
 
 
+# --- 9. a dock that cannot show a molecule (#1885) ----------------------------------------
+
+
+def _store_frame_counts(path, value: float) -> None:
+    """Store ``value`` as the frame count of every molecule, as a damaged table can hold it."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        old = f["features/table"]
+        table, attrs = old[()], dict(old.attrs)
+        dtype = np.dtype(
+            [
+                (n, "<f8" if n == "n_frames" else old.dtype.fields[n][0], old.dtype[n].shape)
+                for n in old.dtype.names
+            ]
+        )
+        new = np.empty(table.shape, dtype=dtype)
+        for name in dtype.names:
+            new[name] = table[name]
+        new["n_frames"] = value
+        del f["features/table"]
+        f["features"].create_dataset("table", data=new).attrs.update(attrs)
+
+
+def _assert_shown(shell, row: int) -> None:
+    """The list, the trace dock and the shell are all on list row ``row``."""
+    assert shell.molecule_list.currentRow() == row
+    assert shell._current_index == row
+    trace = shell._traces[row]
+    np.testing.assert_array_equal(shell._trace_dock.donor_curve.getData()[1], trace.donor)
+
+
+def test_the_dock_shows_an_infinite_frame_count_as_undefined(qtbot, shell, tmp_path) -> None:
+    project, _ = ranked_store(tmp_path)
+    _store_frame_counts(project.path, float("inf"))
+    _open(qtbot, shell, project.path)
+    for row in (1, 3):  # one of the two is a change, wherever the sort put the selection
+        shell.molecule_list.setCurrentRow(row)
+        _assert_shown(shell, row)
+    assert ("Analysis window", "undefined", "frames") in shell.ranker_panel.rows()
+
+
+def test_the_selection_completes_when_the_dock_cannot_show_the_molecule(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.gui.ranker_panel import RankerPanel
+
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(1)
+    assert shell.ranker_panel.rows()
+
+    def fail(self, score, values) -> None:
+        raise RuntimeError("no text for this value")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(RankerPanel, "show_molecule", fail)
+        shell.molecule_list.setCurrentRow(3)
+        _assert_shown(shell, 3)
+        # The dock says so, and keeps nothing of the molecule before it.
+        assert "no text for this value" in shell.ranker_panel.score_text
+        assert shell.ranker_panel.rows() == [] and shell.ranker_panel.flag_text == ""
+    shell.molecule_list.setCurrentRow(4)
+    assert shell.ranker_panel.rows()
+    assert shell.ranker_panel.score_text.startswith("Score ")
+
+
+def test_the_selection_completes_when_the_dock_cannot_show_the_model(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(1)
+    assert shell.ranker_panel.button("load").isEnabled()
+
+    def fail(session) -> str:
+        raise RuntimeError("no text for this model")
+
+    monkeypatch.setattr(shell, "_seed_text", fail)
+    shell.molecule_list.setCurrentRow(3)
+    _assert_shown(shell, 3)
+    assert shell.ranker_panel.rows()  # the values do not depend on the model
+    assert "no text for this model" in shell.ranker_panel.condition_model_text
+    # No action stays on for the condition of the molecule before.
+    for key in ("load", "finish", "retrain", "seed"):
+        button = shell.ranker_panel.button(key)
+        assert not button.isEnabled() and "cannot be shown" in button.toolTip()
+
+
+@pytest.mark.parametrize("part", ["values", "model"])
+def test_a_project_switch_completes_when_the_dock_cannot_show_its_first_molecule(
+    qtbot, shell, tmp_path, monkeypatch, part
+) -> None:
+    from tether.gui import shell as shell_mod
+    from tether.gui.ranker_panel import RankerPanel
+
+    first, _ = ranked_store(tmp_path, movies=1, name="first.tether")
+    second, _ = ranked_store(tmp_path, movies=1, name="second.tether")
+    _open(qtbot, shell, first.path)
+    before = shell_mod._project_owner_key(first.path)
+    assert before in shell_mod._GUI_PROJECT_OWNERS
+
+    def fail(*args) -> None:
+        raise RuntimeError("no text")
+
+    if part == "values":
+        monkeypatch.setattr(RankerPanel, "show_molecule", fail)
+    else:
+        monkeypatch.setattr(shell, "_seed_text", fail)
+    _open(qtbot, shell, second.path)
+    assert set(shell_mod._GUI_PROJECT_OWNERS) == {shell_mod._project_owner_key(second.path)}
+    row = shell.molecule_list.currentRow()  # the sort moved the first molecule
+    assert shell.list_store_rows[row] == 0
+    _assert_shown(shell, row)
+
+
 @pytest.mark.parametrize(
     ("overlap", "words"),
     [
         (None, "second molecule in the aperture: undefined"),
         (float("nan"), "second molecule in the aperture: undefined"),
+        (float("inf"), "second molecule in the aperture: undefined"),
         (1.0, "SET: second molecule in the aperture"),
         (0.0, "second molecule in the aperture: not set"),
     ],
-    ids=["absent", "nan", "set", "not-set"],
+    ids=["absent", "nan", "inf", "set", "not-set"],
 )
 def test_the_flags_line_says_which_flag_is_set(overlap, words) -> None:
     from tether.gui.ranker_panel import flag_text

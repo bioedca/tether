@@ -40,6 +40,13 @@ movies have **different** frame times, or series that differ from each other, ar
 with the reason; nothing is averaged or defaulted. The ``dt`` each series used and where it
 came from travel into an export's provenance ([`SeriesFrameTime.record`][]).
 
+**The unit of a rate** (#941). A plot that draws a rate ([`RATE_PLOTS`][]) draws it in s⁻¹
+only when each series has a verified frame time. Otherwise it is drawn per frame, and
+``PlotOutcome.rate_refusal`` says why s⁻¹ is not available: the one text that the Analyze
+section, ``save-composition`` and ``open-composition`` show ([`rate_refusal`][]). The setting
+``rate_unit`` chooses the unit: ``"frame"`` draws a rate per frame although the frame time is
+verified, and ``"s"``, when it is given, refuses the plot rather than draw it per frame.
+
 **Apparent or corrected E** (#362). The FRET-efficiency histograms ([`EFFICIENCY_PLOTS`][])
 can pool corrected E in place of apparent E: the corrected side of the application's
 apparent/corrected toggle. [`compose_plot`][] takes ``efficiency`` and draws corrected E only
@@ -60,7 +67,8 @@ number of bins, the frames a heatmap shows, the limits of each axis, counts or d
 the smoothing of the transition-density plot ([`setting_defaults`][] says which a plot
 takes). A setting that is not given takes the population function's own default, but for
 [`TDP_SMOOTH_BINS`][] and [`HEATMAP_COVERAGE`][]. A heatmap counts only the frames it shows,
-the same ones for every series, and states on the figure where it leaves later frames out. A
+the same ones for every series, and states on the figure where it leaves later frames out. One
+that counted nothing says "No data" and draws no color field (#2150). A
 [`PlotSeries`][] can have a ``color``, and the legend names each series by its label. The
 colors, the limits and the smoothing are applied to the figure the renderer drew, never to
 the results, so the numbers behind the plot stay those of the population function, and the
@@ -70,6 +78,11 @@ A plot whose prerequisites are missing — no series, no idealization model, a s
 model does not have — is not drawn: [`compose_plot`][] returns a [`PlotOutcome`][] whose
 ``missing`` names what is missing, and the section shows that text in place of a figure. It
 never draws a placeholder result (PRD §7.7).
+
+**Molecule identities** (#2121). Each drawn series also records which molecules its population
+function read ([`SeriesMolecules`][]), so an export's provenance file tells two cohorts of
+the same size apart. Equal identities mean the same read cohort, not necessarily the same
+event contributors or figure data.
 
 Like a status read ([`tether.services.status`][]), drawing a plot writes nothing, so it is a
 plain function here and not a registered service command. It imports no Qt module, and it
@@ -83,9 +96,11 @@ import importlib
 import inspect
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
+
+from tether.services.base import ServiceError
 
 if TYPE_CHECKING:
     from os import PathLike
@@ -107,6 +122,8 @@ __all__ = [
     "INTERVAL_PLOTS",
     "PLOTS",
     "PRESET_TITLES",
+    "RATE_PLOTS",
+    "RATE_UNITS",
     "SETTING_LIMITS",
     "STALE_REASON",
     "TDP_SMOOTH_BINS",
@@ -116,6 +133,7 @@ __all__ = [
     "PlotSpec",
     "PopulationRow",
     "SeriesFrameTime",
+    "SeriesMolecules",
     "SeriesStaleness",
     "bin_span",
     "check_settings",
@@ -123,6 +141,8 @@ __all__ = [
     "idealization_models",
     "plot_spec",
     "population_rows",
+    "rate_refusal",
+    "selected_keys",
     "selection_presets",
     "series_color",
     "setting_defaults",
@@ -274,19 +294,23 @@ class SeriesFrameTime:
     ``dt`` is the verified frame time, in seconds, that every movie of the series shares, or
     ``None`` when they have none: the series is then drawn in frames with the population
     function's ``1.0`` default. ``movie_ids`` are the movies the series' molecules come from,
-    sorted. ``given`` is ``False`` when the caller passed no frame times at all.
+    sorted. ``given`` is ``False`` when the caller passed no frame times at all, and
+    ``per_frame`` is ``True`` when the setting ``rate_unit`` asked for frames (#941).
     """
 
     label: str
     dt: float | None
     movie_ids: tuple[str, ...]
     given: bool = True
+    per_frame: bool = False
 
     @property
     def source(self) -> str:
         """Where ``dt`` came from, in the words an export's provenance records."""
         if self.dt is not None:
             return "verified frame time of the series' movies (#911 record)"
+        if self.per_frame:
+            return "rates per frame were chosen; drawn in frames"
         if not self.given:
             return "no frame times were given; drawn in frames"
         if not self.movie_ids:
@@ -304,6 +328,34 @@ class SeriesFrameTime:
 
 
 @dataclass(frozen=True)
+class SeriesMolecules:
+    """The read cohort of one series of a plot: the molecules read for it (#2121, ADR-0132).
+
+    ``molecule_ids`` are the ``molecule_id`` values of the molecules that the population
+    function read: those the series selects, less the ones that curation, a stale fit or the
+    model leaves out. They come from the read that the figure was drawn from, so a change of
+    the store after it does not change them. A molecule that was read but has nothing to show
+    in this plot, such as one with no transition in a transition-density plot, is one of them,
+    so the count can be above the ``N`` on the figure. Two series with the same cohort can
+    therefore differ in the molecules that add to the plot, and in the data drawn.
+    ``uncorrected_ids`` are the molecules that a histogram of corrected E left out for want of
+    a valid correction, and ``None`` for any other plot.
+    """
+
+    label: str
+    molecule_ids: tuple[str, ...]
+    uncorrected_ids: tuple[str, ...] | None = None
+
+    def record(self) -> dict[str, Any]:
+        """Return the provenance record: the identity of each of the two sets."""
+        identity = _plot_export().molecule_identity
+        out: dict[str, Any] = {"molecule_identity": identity(self.molecule_ids)}
+        if self.uncorrected_ids is not None:
+            out["uncorrected_identity"] = identity(self.uncorrected_ids)
+        return out
+
+
+@dataclass(frozen=True)
 class PlotOutcome:
     """What [`compose_plot`][] made: a figure, or the reason there is none.
 
@@ -316,9 +368,12 @@ class PlotOutcome:
     model-Gaussian overlay drawn over a cohort with stale members, and a time plot drawn in
     frames for want of a verified frame time. ``frame_times`` holds one [`SeriesFrameTime`][]
     per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
-    otherwise. ``settings`` holds the display settings the figure was drawn with, the
-    defaults included ([`setting_defaults`][], #1975). ``intervals`` holds the replicate
-    intervals of each series, in the same order, when they were asked for (ADR-0180).
+    otherwise. ``molecules`` holds one [`SeriesMolecules`][] per series, in the same order,
+    when a figure was drawn. ``settings`` holds the display settings the figure was drawn
+    with, the defaults included ([`setting_defaults`][], #1975). ``rate_refusal`` says why a
+    plot of [`RATE_PLOTS`][] cannot be drawn in s⁻¹ now, and is ``None`` when it can (#941).
+    ``intervals`` holds the replicate intervals of each series, in the same order, when they
+    were asked for (ADR-0180).
     """
 
     plot_id: str
@@ -328,9 +383,11 @@ class PlotOutcome:
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
     frame_times: tuple[SeriesFrameTime, ...] = ()
+    molecules: tuple[SeriesMolecules, ...] = ()
     include_rejected: bool = False
     settings: Mapping[str, Any] = field(default_factory=dict)
     intervals: tuple[tuple[ReplicateInterval, ...], ...] = ()
+    rate_refusal: str | None = None
 
     @property
     def drawn(self) -> bool:
@@ -340,30 +397,34 @@ class PlotOutcome:
     def export_parameters(self) -> dict[str, Any]:
         """Return the ``parameters`` an export of this figure records (PRD §7.9, ADR-0124).
 
-        For a plot that reads a model: the ``model_name`` and, under ``series``, one record
-        per drawn series in figure order with its ``include_stale`` choice and how many
+        Under ``series`` there is one record per drawn series, in figure order. It says which
+        molecules were read for the series ([`SeriesMolecules.record`][], #2121). For a plot
+        that reads a model, the record also has its ``include_stale`` choice and how many
         stale molecules it left out and drew ([`SeriesStaleness.record`][]), so a figure
-        drawn over stale fits says so in its provenance file. For a plot with a time axis
-        or a rate ([`TIME_PLOTS`][]), each series record also carries ``frame_time``: the
-        ``dt`` it was drawn with, its unit and its source ([`SeriesFrameTime.record`][],
-        #376). A plot drawn with rejected molecules records ``include_rejected: true``
-        (#643); the default, rejected left out, records nothing. Empty for any other plot.
-        Pass it as the ``parameters`` of
+        drawn over stale fits says so in its provenance file, and ``model_name`` is beside
+        ``series``. For a plot with a time axis or a rate ([`TIME_PLOTS`][]), each series
+        record also carries ``frame_time``: the ``dt`` it was drawn with, its unit and its
+        source ([`SeriesFrameTime.record`][], #376). A plot drawn with rejected molecules
+        records ``include_rejected: true`` (#643); the default, rejected left out, records
+        nothing. Pass it as the ``parameters`` of
         [`export_figure`][tether.analysis.plot_export.export_figure].
         """
-        rejected: dict[str, Any] = {"include_rejected": True} if self.include_rejected else {}
-        if not self.staleness and not self.frame_times:
-            return rejected
-        count = max(len(self.staleness), len(self.frame_times))
+        parameters: dict[str, Any] = {}
+        if self.staleness:
+            parameters["model_name"] = self.staleness[0].model_name
+        count = max(len(self.molecules), len(self.staleness), len(self.frame_times))
         series: list[dict[str, Any]] = [{} for _ in range(count)]
+        for record, molecules in zip(series, self.molecules, strict=False):
+            record.update(molecules.record())
         for record, entry in zip(series, self.staleness, strict=False):
             record.update(entry.record())
         for record, frame_time in zip(series, self.frame_times, strict=False):
             record["frame_time"] = frame_time.record()
-        parameters: dict[str, Any] = {"series": series}
-        if self.staleness:
-            parameters = {"model_name": self.staleness[0].model_name, **parameters}
-        return {**parameters, **rejected}
+        if series:
+            parameters["series"] = series
+        if self.include_rejected:
+            parameters["include_rejected"] = True
+        return parameters
 
 
 def _analysis() -> Any:
@@ -538,18 +599,23 @@ def _gaussian_overlay(
     keywords: Mapping[str, Any] | None = None,
     **_: Any,
 ) -> Any:
+    from tether.analysis._store import record_reads  # noqa: PLC0415
+
     analysis = _analysis()
     keys = selection if include_stale else _without_stale(project, model_name, selection)
     histogram = analysis.population_apparent_e_histogram(
         project, molecule_keys=keys, include_rejected=include_rejected, **(keywords or {})
     )
-    overlay = analysis.population_model_gaussian_overlay(
-        project,
-        model_name,
-        molecule_keys=selection,
-        include_stale=include_stale,
-        include_rejected=include_rejected,
-    )
+    # The curves are the model's own: this read only checks that the model describes the
+    # selection, so it is not part of the cohort of the figure.
+    with record_reads():
+        overlay = analysis.population_model_gaussian_overlay(
+            project,
+            model_name,
+            molecule_keys=selection,
+            include_stale=include_stale,
+            include_rejected=include_rejected,
+        )
     return histogram, overlay
 
 
@@ -693,6 +759,12 @@ _BY_ID: dict[str, PlotSpec] = {spec.id: spec for spec in PLOTS}
 #: The plots with a time axis or a rate, which take their ``dt`` from the movies (#376).
 TIME_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.time_keyword)
 
+#: The plots that draw a rate: in s⁻¹ with a verified frame time, else per frame (#941).
+RATE_PLOTS: frozenset[str] = frozenset({"population_dwell_times"})
+
+#: The values of the setting ``rate_unit`` of a plot of [`RATE_PLOTS`][].
+RATE_UNITS: tuple[str, ...] = ("s", "frame")
+
 #: The plots that can be drawn in corrected E as well as apparent E (#362).
 EFFICIENCY_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.efficiency_choice)
 
@@ -742,6 +814,8 @@ _DENSITY_PLOTS = frozenset(_BIN_KEYWORDS) - {
     "population_transition_prob_histogram",
 }
 _HEATMAP = "population_time_signal_histogram2d"
+# The plots that count into bins of time and E, and say so when they counted nothing (#2150).
+_HEATMAPS = frozenset({_HEATMAP, "population_transition_sync_histogram2d"})
 _TDP = "population_transition_density"
 _OVERLAY = "population_model_gaussian_overlay"
 _MOLECULE_BAND = "population_apparent_e_histogram_ci"
@@ -831,7 +905,9 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
       is the renderer's own. They cut the view, never the data;
     * ``density`` — draw a probability density (``True``) or counts;
     * ``smooth`` — the Gaussian width, in bins, of the transition-density plot as drawn
-      ([`TDP_SMOOTH_BINS`][]); ``0`` draws the counts.
+      ([`TDP_SMOOTH_BINS`][]); ``0`` draws the counts;
+    * ``rate_unit`` — ``"s"``, a rate in s⁻¹ and its times in seconds, or ``"frame"``, both
+      in frames (#941). The default is in s⁻¹ where that is available, else per frame.
     """
     plot_spec(plot_id)
     defaults: dict[str, Any] = {}
@@ -844,6 +920,8 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
         defaults["density"] = bool(_function_default(plot_id, "density"))
     if plot_id == _TDP:
         defaults["smooth"] = TDP_SMOOTH_BINS
+    if plot_id in RATE_PLOTS:
+        defaults["rate_unit"] = "s"
     return defaults
 
 
@@ -894,6 +972,9 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
         elif name == "density":
             if type(value) is not bool:
                 raise ValueError(f"the setting 'density' is true or false, not {value!r}")
+        elif name == "rate_unit":
+            if value not in RATE_UNITS:
+                raise ValueError(f"the setting 'rate_unit' is 's' or 'frame', not {value!r}")
         elif name != "time_bins" or value != FULL_LENGTH:
             whole = name != "smooth"
             least, most = (1 if whole else 0), SETTING_LIMITS[name]
@@ -928,11 +1009,11 @@ def state_levels(project: str | PathLike[str], model_name: str) -> list[float | 
     level the dwell-time figure names for each state. A model that stores no means gives
     ``None`` for each of its states. Raise `KeyError` when the project has no such model.
     """
-    from tether.project.idealize import read_idealization  # noqa: PLC0415
+    from tether.project.idealize import read_model_states  # noqa: PLC0415
 
-    stored = read_idealization(project, model_name)
+    stored = read_model_states(project, model_name)
     if stored.means is None:
-        return [None] * int(stored.nstates)
+        return [None] * stored.nstates
     return [float(m) for m in stored.means]
 
 
@@ -995,6 +1076,22 @@ def population_rows(
     )
 
 
+def selected_keys(
+    project: str | PathLike[str], selection: MoleculeSelection | Iterable[str] | None
+) -> frozenset[str] | None:
+    """Return the keys that a series selects in ``project``, or ``None`` for every molecule.
+
+    Read-only (#2081). The keys come from
+    [`resolve_selection`][tether.analysis.selection.resolve_selection], the one path that the
+    population functions read a selection by, so the population line counts each selection
+    that a plot can draw, and refuses what a plot refuses.
+    """
+    from tether.analysis.selection import resolve_selection  # noqa: PLC0415
+
+    keys = resolve_selection(selection, project)
+    return None if keys is None else frozenset(keys)
+
+
 def value_selections(project: str | PathLike[str]) -> dict[str, tuple[SavedSelection, ...]]:
     """Return one frozen selection per decision, category and tag of ``project`` (#1973).
 
@@ -1050,9 +1147,7 @@ def value_selections(project: str | PathLike[str]) -> dict[str, tuple[SavedSelec
 
 def _model_state_count(project: str | PathLike[str], model_name: str) -> int:
     """How many states the model ``model_name`` of ``project`` has."""
-    from tether.project.idealize import read_idealization  # noqa: PLC0415
-
-    return len(read_idealization(project, model_name).means)
+    return len(state_levels(project, model_name))
 
 
 def _missing_states(spec: PlotSpec, options: Mapping[str, Any], n_states: int) -> str | None:
@@ -1177,7 +1272,7 @@ def _series_movies(
     model-derived population functions read — and leaves out those whose fit is stale unless
     the series includes them, with the population functions' one freshness rule
     (``fresh_selection``, ADR-0109). A molecule with no linked movie (an analysis-only
-    import) names none.
+    import) counts as the movie ``""``, whose frame time nobody knows (#941).
     """
     import numpy as np  # noqa: PLC0415
 
@@ -1208,7 +1303,6 @@ def _series_movies(
             tuple(
                 sorted(
                     {m for k, m in zip(keys, movies, strict=True) if wanted is None or k in wanted}
-                    - {""}
                 )
             )
         )
@@ -1265,6 +1359,35 @@ def _say_cut(
                 color="white",
                 fontsize=7,
             )
+
+
+def _say_empty(figure: Figure, results: Sequence[tuple[str, Any]]) -> None:
+    """Write "No data" on each heatmap panel that counted nothing, in place of its color field.
+
+    One color over the whole panel, on a scale around zero, reads as a value. The color bar
+    goes too when no panel is left that uses it (#2150).
+    """
+    import numpy as np  # noqa: PLC0415
+
+    empty = [not np.any(np.nan_to_num(result.counts)) for _, result in results]
+    if all(empty):
+        for bar in [ax.collections[0].colorbar for ax in _panel_axes(figure)]:
+            if bar is not None:
+                bar.remove()
+    for ax, (_, result), nothing in zip(_panel_axes(figure), results, empty, strict=True):
+        if not nothing:
+            continue
+        ax.set(xlim=ax.get_xlim(), ylim=ax.get_ylim())  # the mesh set them, and it goes
+        ax.collections[0].remove()
+        for mark in (*ax.texts, *ax.lines):  # white on the color field, so black on the paper
+            mark.set_color("black")
+        ax.annotate(
+            "No data" if result.n_molecules == 0 else "No data in the range of the plot",
+            xy=(0.5, 0.5),
+            xycoords="axes fraction",
+            ha="center",
+            va="center",
+        )
 
 
 def _smooth_tdp(figure: Figure, results: Sequence[tuple[str, Any]], width: float) -> None:
@@ -1425,8 +1548,9 @@ def _resolve_frame_times(
 
     Returns one [`SeriesFrameTime`][] per series and ``None``, or the reason the plot is
     refused: a series whose movies have different frame times (one with none counts as
-    different), or series whose frame times differ from each other, since one figure has
-    one time axis. Nothing is averaged and no default is put in its place (#376).
+    different, and so do molecules with no linked movie), or series whose frame times differ
+    from each other, since one figure has one time axis. Nothing is averaged and no default
+    is put in its place (#376).
     """
     if frame_times is None:
         return tuple(SeriesFrameTime(e.label, None, (), given=False) for e in series), None
@@ -1436,14 +1560,16 @@ def _resolve_frame_times(
         values = {movie: frame_times.get(movie) for movie in movie_ids}
         distinct = set(values.values())
         if len(distinct) > 1:
-            listed = ", ".join(f"{m}: {_seconds(v)}" for m, v in values.items())
+            listed = ", ".join(
+                f"{m or 'molecules with no movie'}: {_seconds(v)}" for m, v in values.items()
+            )
             return tuple(resolved), (
                 f"{spec.title} cannot be drawn for {entry.label!r}: its molecules come from "
                 f"movies with different frame times ({listed}). Times and rates are not "
                 "averaged across frame times; make one selection for each frame time."
             )
         dt = distinct.pop() if distinct else None
-        resolved.append(SeriesFrameTime(entry.label, dt, movie_ids))
+        resolved.append(SeriesFrameTime(entry.label, dt, tuple(filter(None, movie_ids))))
     if len({entry.dt for entry in resolved}) > 1:
         listed = ", ".join(f"{e.label!r}: {_seconds(e.dt)}" for e in resolved)
         return tuple(resolved), (
@@ -1467,14 +1593,81 @@ def _label_seconds(figure: Figure) -> None:
     The renderers tell seconds from frames by ``dt != 1.0``, so a verified one-second frame
     time would be drawn with a frame axis whose numbers are seconds. The numbers are the
     same either way; only the words are put right, on the figure the preview shows and an
-    export writes.
+    export writes, and the unit in the data tables of the dwell times (#941).
     """
+    export = _plot_export()
+    plotted = getattr(figure, export._PLOTTED_ATTR)
+    if plotted.renderer == "render_dwell_survival":
+        plotted.companions["time_unit"] = "s"
+        frames, seconds = export._RATE_WORDS["frames"], export._RATE_WORDS["s"]
+        for text in (text for ax in figure.axes for text in ax.texts):
+            lines = text.get_text().split("\n")
+            text.set_text(
+                "\n".join(
+                    n.removesuffix(frames) + seconds if n.endswith(frames) else n for n in lines
+                )
+            )
     for ax in figure.axes:
         label = _SECONDS_LABELS.get(ax.get_xlabel())
         if label is not None:
             ax.set_xlabel(label)
-        for text in ax.texts:  # the rates that `draw_intervals` writes under the title
-            text.set_text(re.sub(r"/frame$", "/s", text.get_text(), flags=re.MULTILINE))
+
+
+def _rate_reason(spec: PlotSpec, frame_times: Sequence[SeriesFrameTime]) -> str | None:
+    """Return why the rates of ``spec`` are not available in s⁻¹, or ``None`` (#941)."""
+    if spec.id not in RATE_PLOTS:
+        return None
+    from tether.analysis.capabilities import missing_frame_interval  # noqa: PLC0415
+
+    missing = missing_frame_interval({entry.label: entry.dt for entry in frame_times})
+    if missing is None:
+        return None
+    return (
+        f"{spec.title}: {missing}. Its times are in frames and its rates per frame, not per "
+        "second, until you confirm the frame time of its movies on the Import dock or with "
+        "tether metadata --confirm-frame-time."
+    )
+
+
+def _verified_frame_times(project: str | PathLike[str]) -> dict[str, float | None]:
+    """Return each movie's verified frame time in seconds, or ``None`` (the #911 record).
+
+    The rule of the application's own reader: a movie whose record is damaged has none.
+    """
+    from tether.services.movie_import import read_frame_times_each  # noqa: PLC0415
+
+    records, damaged = read_frame_times_each(project)
+    times: dict[str, float | None] = {
+        r.movie_id: r.seconds if r.verified and _number(r.seconds) and r.seconds > 0 else None
+        for r in records
+    }
+    return {**times, **dict.fromkeys(damaged)}
+
+
+def rate_refusal(
+    project: str | PathLike[str],
+    plot_id: str,
+    series: Sequence[PlotSeries],
+    *,
+    model_name: str | None = None,
+) -> str | None:
+    """Return why ``plot_id`` over ``series`` cannot be drawn with rates in s⁻¹, or ``None``.
+
+    The rule and the words of [`compose_plot`][], for a command that draws nothing (#941):
+    a series with no verified frame time, and a mix of frame times (#376). It reads the
+    verified frame times from ``project``. A plot that draws no rate gives ``None``.
+    """
+    spec = plot_spec(plot_id)
+    if spec.id not in RATE_PLOTS:
+        return None
+    try:
+        resolved, refusal = _resolve_frame_times(
+            spec, project, series, model_name, _verified_frame_times(project)
+        )
+    except (ServiceError, OSError, ValueError, KeyError) as exc:
+        reason = exc.args[0] if exc.args else type(exc).__name__
+        return f"{spec.title} cannot be drawn: {reason}"
+    return refusal or _rate_reason(spec, resolved)
 
 
 def _frame_warnings(frame_times: Sequence[SeriesFrameTime]) -> tuple[str, ...]:
@@ -1561,8 +1754,9 @@ def compose_plot(
     from it (#376). A series whose movies share one frame time is drawn in seconds with it;
     one with none is drawn in frames with a warning in ``warnings``; a series whose movies
     differ, or series that differ from each other, are refused with the reason in
-    ``missing``. Without ``frame_times`` every series is drawn in frames, and its record says
-    no frame times were given.
+    ``missing``. The setting ``rate_unit`` chooses frames for a plot of [`RATE_PLOTS`][], or
+    refuses one that cannot be drawn in s⁻¹ (#941). Without ``frame_times`` every series is
+    drawn in frames, and its record says no frame times were given.
 
     Each series is computed by the entry's population function with its selection as
     ``molecule_keys``, its ``include_stale`` passed through to a function that reads a model
@@ -1617,6 +1811,7 @@ def compose_plot(
         if spec.id == "population_model_gaussian_overlay":
             warnings = _overlay_warnings(staleness)
     resolved: tuple[SeriesFrameTime, ...] = ()
+    per_frame_only: str | None = None
     if spec.time_keyword is not None:
         try:
             resolved, refusal = _resolve_frame_times(
@@ -1631,8 +1826,21 @@ def compose_plot(
             reason = exc.args[0] if exc.args else type(exc).__name__
             refusal = f"{spec.title} cannot be drawn: {reason}"
         if refusal is not None:
-            return PlotOutcome(plot_id, missing=refusal, staleness=staleness)
-        warnings = (*warnings, *_frame_warnings(resolved))
+            in_seconds = refusal if spec.id in RATE_PLOTS else None
+            return PlotOutcome(
+                plot_id, missing=refusal, staleness=staleness, rate_refusal=in_seconds
+            )
+        per_frame_only = _rate_reason(spec, resolved)
+        if per_frame_only is None:
+            warnings = (*warnings, *_frame_warnings(resolved))
+        elif given.get("rate_unit") == "s":
+            return PlotOutcome(
+                plot_id, missing=per_frame_only, staleness=staleness, rate_refusal=per_frame_only
+            )
+        else:
+            warnings = (*warnings, per_frame_only)
+        if given.get("rate_unit") == "frame":
+            resolved = tuple(replace(entry, dt=None, per_frame=True) for entry in resolved)
     dt = resolved[0].dt if resolved else None
     lengths: list[list[int]] = []
     if spec.id == _HEATMAP:
@@ -1641,13 +1849,18 @@ def compose_plot(
             lengths = _trace_lengths(project, series, include_rejected=include_rejected)
         given["time_bins"] = _heatmap_frames(lengths, given.get("time_bins"))
     drawn_with = {**setting_defaults(plot_id), **given}
+    if "rate_unit" in drawn_with:
+        drawn_with["rate_unit"] = "frame" if dt is None else "s"
     words = {"bins": _BIN_KEYWORDS.get(plot_id, ("",))[0]}
     options["keywords"] = {
         words.get(name, name): value
         for name, value in given.items()
         if name in ("bins", "time_bins", "density")
     }
+    from tether.analysis._store import record_reads  # noqa: PLC0415
+
     results: list[tuple[str, Any]] = []
+    molecules: list[SeriesMolecules] = []
     for entry in series:
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
         if dt is not None:
@@ -1655,9 +1868,8 @@ def compose_plot(
         if include_rejected:
             extra["include_rejected"] = True
         try:
-            results.append(
-                (entry.label, spec.compute(project, entry.selection, **options, **extra))
-            )
+            with record_reads() as cohort:
+                result = spec.compute(project, entry.selection, **options, **extra)
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(
@@ -1665,6 +1877,9 @@ def compose_plot(
                 missing=f"{spec.title} cannot be drawn for {entry.label!r}: {reason}",
                 staleness=staleness,
             )
+        results.append((entry.label, result))
+        left_out = tuple(sorted(cohort.uncorrected_ids)) if efficiency == "corrected" else None
+        molecules.append(SeriesMolecules(entry.label, tuple(sorted(cohort.molecule_ids)), left_out))
     banded = spec.id == _MOLECULE_BAND
     found: list[tuple[ReplicateInterval, ...]] = []
     if spec.id in INTERVAL_PLOTS and (
@@ -1701,6 +1916,8 @@ def compose_plot(
             _smooth_tdp(figure, results, drawn_with["smooth"])
         if lengths:
             _say_cut(figure, lengths, given["time_bins"], dt)
+        if spec.id in _HEATMAPS:
+            _say_empty(figure, results)
         _name_and_color(figure, plot_id, series, results)
         if found:
             from tether.analysis.interval_plot import draw_intervals  # noqa: PLC0415
@@ -1732,7 +1949,9 @@ def compose_plot(
         staleness=staleness,
         warnings=warnings,
         frame_times=resolved,
+        molecules=tuple(molecules),
         include_rejected=include_rejected,
         settings=drawn_with,
         intervals=tuple(found),
+        rate_refusal=per_frame_only,
     )

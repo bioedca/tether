@@ -126,7 +126,7 @@ def test_rates_and_states_are_written_with_their_intervals(store) -> None:
     path, days = store
     options = {"model_name": MODEL, "intervals": True, "replicates": days}
     dwell = compose_plot(path, "population_dwell_times", _all(), **options)
-    assert "\nk = " in _words(dwell.figure) and "]/frame" in _words(dwell.figure)
+    assert "\nk = " in _words(dwell.figure) and "] per frame" in _words(dwell.figure)
     states = compose_plot(path, "population_model_gaussian_overlay", _all(), **options)
     words = _words(states.figure)
     assert "state 0: " in words and "of frames, apparent E 0.2 [0.2, 0.2]" in words
@@ -163,6 +163,10 @@ def test_a_survival_band_that_reaches_zero_keeps_the_axis(store) -> None:
 
 
 def test_a_rate_at_a_verified_second_per_frame_is_per_second(store) -> None:
+    """The rate with its interval has the unit of the rate beside the fit (#941)."""
+    from tether.analysis.plot_data import data_tables
+    from tether.analysis.plot_export import _PLOTTED_ATTR
+
     path, days = store
     outcome = compose_plot(
         path,
@@ -172,8 +176,11 @@ def test_a_rate_at_a_verified_second_per_frame_is_per_second(store) -> None:
         intervals=True,
         frame_times=dict.fromkeys(days.biological, 1.0),
     )
-    (rate,) = [w for w in _words(outcome.figure).splitlines() if w.startswith("k = ") and "[" in w]
-    assert rate.endswith("]/s")
+    rates = [w for w in _words(outcome.figure).splitlines() if w.startswith("k = ")]
+    assert len(rates) == 2 and all(rate.endswith(" s$^{-1}$") for rate in rates)
+    tables = {t.name: t for t in data_tables(getattr(outcome.figure, _PLOTTED_ATTR))}
+    of_time = {row[tables["intervals"].columns.index("x_is")] for row in tables["intervals"].rows}
+    assert of_time == {"dwell time (s)", "rate"}
 
 
 def test_a_plot_without_intervals_says_so(store) -> None:

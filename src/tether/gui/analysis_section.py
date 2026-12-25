@@ -56,7 +56,8 @@ the plot, its layer list and its settings, with no data and no image (#1980).
 width, the frames a heatmap counts (or its full length; the figure says where it was cut), the
 limits of each axis, counts or density, and the smoothing of the transition-density plot. The
 Simple detail level shows the bins, the frames and the limits; the Expert level shows all, and
-a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). *Reset plot
+a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). The width of
+a bin shows at the Expert level only, because the number of bins already tells it. *Reset plot
 settings* gives each its default back. The selected layer's name can be edited, which the
 legend shows, and a color chosen for it, which each plot of
 [`COLOR_PLOTS`][tether.services.plots.COLOR_PLOTS] draws it in. Each change draws the plot
@@ -84,6 +85,13 @@ drawn in frames — its axis says so — with a warning above the figure; a seri
 have different frame times is refused with the reason. The status line names each series'
 frame time, and an export's provenance records the ``dt`` and its source.
 
+**The unit of a rate** (#941). For a plot that draws a rate the settings have **Rates in s⁻¹**.
+It is on when each series has a verified frame time, and turning it off draws the rates per
+frame. Without one it is off and disabled, and its tooltip, its accessible description and the
+line above the figure say why, in the words of
+[`rate_refusal`][tether.services.plots.rate_refusal]. The page reads the frame times on each
+draw, so a frame time confirmed on the Import dock enables it when Analyze shows again.
+
 **Apparent or corrected E** (#362). For a plot that can pool either FRET efficiency (the
 FRET-efficiency histograms, [`EFFICIENCY_PLOTS`][tether.services.plots.EFFICIENCY_PLOTS]) the
 page shows the **Corrected E** checkbox: the same apparent/corrected toggle as the trace
@@ -107,11 +115,12 @@ prints, with a link to the corrections guide where the command line names its fi
 button and keeps no setting: it shows again on every draw of such a plot that draws
 apparent E.
 
-**Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection* and *Remove*
-are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
+**Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection*, *Remove* and
+*Export figure…* are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
 [`AnalysisSection.gate_buttons`][]: with no project open each is off and its
 tooltip and accessible description say so, and *Remove* is off too while no series is
-selected, saying [`NO_SERIES_TEXT`][]. A section built on its own enables them itself.
+selected, saying [`NO_SERIES_TEXT`][], and *Export figure…* while no figure is drawn, saying
+why there is none. A section built on its own enables them itself.
 
 When the plot cannot be drawn the preview shows why — no project, no series, no
 idealization model, a state the model does not have, or the refusal of the population
@@ -143,6 +152,12 @@ with no fit in the chosen model. A page built without ``idealize_now`` offers no
 plot that asked for a fit reads the model it wrote; when another model was chosen before, a
 line above the figure names both, since the change applies to every layer of the plot.
 
+**Export figure…** (#377, FR-PLOT). The page exports the figure that it shows, through
+[`export_plot`][tether.services.exports.export_plot]: a PDF, an SVG, a PNG and the provenance
+file. What it writes is a copy of the figure, made before the canvas has given it the size of
+the window. So the files have the size, the layout and the colors of an export whatever the
+window looks like, the same figure gives the same files again, and nothing is computed twice.
+
 **Lazy imports.** Qt is imported in [`AnalysisSection.__init__`][] and Matplotlib's Qt
 canvas on the first draw, so importing this module costs neither. Constructing an
 [`AnalysisSection`][] needs a live ``QApplication``.
@@ -152,6 +167,7 @@ from __future__ import annotations
 
 import html
 import json
+import pickle
 import re
 import weakref
 from dataclasses import dataclass, replace
@@ -169,6 +185,7 @@ from tether.services.compositions import (
     SaveCompositionResult,
     series_text,
 )
+from tether.services.exports import error_text, export_plot, figure_files, figure_stem
 from tether.services.notices import APPARENT_E_GUIDE, apparent_e_warning
 from tether.services.plots import (
     ALL_MOLECULES,
@@ -188,6 +205,7 @@ from tether.services.plots import (
     idealization_models,
     plot_spec,
     population_rows,
+    selected_keys,
     selection_presets,
     series_color,
     setting_defaults,
@@ -202,11 +220,14 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.analysis.plot_export import PlotExportResult
     from tether.analysis.saved_selection import SavedSelection
 
 __all__ = [
     "CATEGORY_TITLE",
     "DECISION_TITLE",
+    "EXPORT_FIGURE_TIP",
+    "EXPORT_FIGURE_TITLE",
     "GO_TO_CORRECTIONS_TEXT",
     "HOVER_IDLE",
     "IDEALIZE_NOW_TEXT",
@@ -391,6 +412,19 @@ SAVE_COMPOSITION_TITLE = (
     "Save composition: the plot, its layers and its settings (no data, no image)"
 )
 
+#: The tooltip and status tip of *Export figure…* (#377).
+EXPORT_FIGURE_TIP = (
+    "Save the figure as PDF, SVG and PNG files, with a provenance file that says what it shows."
+)
+
+#: The title of the dialogs of *Export figure…* (#377).
+EXPORT_FIGURE_TITLE = "Export figure: PDF, SVG, PNG and provenance file"
+
+#: The file filter of *Export figure…*: one name, and each file adds its ending to it. With a
+#: pattern such as ``*.pdf``, the save panel of macOS adds that ending and asks its own question
+#: about that one file, whatever ``DontConfirmOverwrite`` says. ``*`` adds no ending.
+_FIGURE_FILTER = "One name for the PDF, SVG and PNG files (*)"
+
 #: The value line under the figure while the pointer is on no value (#1975).
 HOVER_IDLE = "Point to the figure to read a value."
 
@@ -407,6 +441,14 @@ _SETTING_LABELS = {
     "y_range": "Y axis",
     "density": "Density",
     "smooth": "Smoothing (bins)",
+    "rate_unit": "Rates",
+}
+
+#: The words of each plot setting that is a check box.
+_CHECK_WORDS = {
+    "density": "Draw a density",
+    "full_length": "Full length",
+    "rate_unit": "Rates in s⁻¹",
 }
 
 #: What each row of the plot settings does: its tooltip (#1975).
@@ -421,6 +463,8 @@ _SETTING_TIPS = {
     "density": "Draw a probability density. When it is off, the plot draws counts.",
     "smooth": "The width of the Gaussian that smooths the plot as it is drawn. The counts and "
     "an exported data table are not smoothed.",
+    "rate_unit": "Draw the rates in s⁻¹ and the times in seconds. When it is off, the rates "
+    "are per frame and the times are in frames.",
 }
 
 #: What the notice says when a layer control is used with no layer selected (#1975).
@@ -759,20 +803,9 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
-def _selected_keys(selection: Any, project: Path) -> set[str] | None:
-    """Return the keys a series selects in ``project``, or ``None`` for every molecule.
-
-    A saved selection names its frozen keys in its own project and none in another
-    (ADR-0124); a plain iterable of keys names those keys. Anything else is refused, and
-    the population line then says it could not be counted.
-    """
-    if selection is None:
-        return None
-    if hasattr(selection, "is_in") and hasattr(selection, "molecule_keys"):
-        return set(selection.molecule_keys) if selection.is_in(project) else set()
-    if isinstance(selection, str | bytes):
-        raise TypeError("a selection is not a bare string")
-    return {str(k) for k in selection}
+def _not_drawn_message(outcome: PlotOutcome) -> str:
+    """Return the status line of a plot that could not be drawn; the page has the reason (#2210)."""
+    return f"{plot_spec(outcome.plot_id).title} — not drawn, and the page says why"
 
 
 def _count_n(result: Any) -> int | None:
@@ -900,14 +933,23 @@ def _preview_canvas() -> type:
     """Return the preview's canvas class: it draws the figure in the window theme's colours.
 
     Only the draw on the screen passes through ``draw``. ``Figure.savefig`` renders by itself,
-    so a file never takes the theme's colours (ADR-0174).
+    so a file never takes the theme's colours (ADR-0174). A draw that is due while the preview
+    is not on the screen stays due, and Matplotlib's ``paintEvent`` does it when Qt shows the
+    canvas (#2259).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
+    from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
         def draw(self) -> None:
             with theme.figure_colors(self.figure):
                 super().draw()
+
+        def _draw_idle(self) -> None:
+            # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted
+            # canvas anything raises, and an error out of a timer's slot can crash PySide.
+            if not _isdeleted(self) and self.isVisible():
+                super()._draw_idle()
 
     return PreviewCanvas
 
@@ -936,6 +978,7 @@ class AnalysisSection:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
         from tether.gui import about
+        from tether.gui.exports import OPEN_FOLDER
 
         self._status = status
         self._frame_times = frame_times
@@ -955,6 +998,10 @@ class AnalysisSection:
         self._rule_left_out: dict[str, frozenset[str]] = {}
         self._outcome: PlotOutcome = PlotOutcome(PLOTS[0].id, missing="")
         self._canvas: Any | None = None
+        # The drawn figure as the renderer left it, for an export, and the folder of the last
+        # export of this project (#377).
+        self._figure_copy: bytes | None = None
+        self._export_folder: Path | None = None
         self._closed = False
         # The model an opened composition names (``None``: none), held until a person
         # chooses one, so a rebuilt model list never picks a model in its place.
@@ -1094,6 +1141,18 @@ class AnalysisSection:
         self._open_button.setStatusTip(OPEN_COMPOSITION_TIP)
         files.addWidget(self._open_button)
         form.addLayout(files)
+        figure_files_row = QtWidgets.QHBoxLayout()
+        self._export_button = QtWidgets.QPushButton("Export figure…")
+        self._export_button.setObjectName("analysis-export-figure")
+        self._export_button.setToolTip(EXPORT_FIGURE_TIP)
+        self._export_button.setStatusTip(EXPORT_FIGURE_TIP)
+        figure_files_row.addWidget(self._export_button)
+        # Shown once a figure was exported, for the folder of that figure.
+        self._folder_button = QtWidgets.QPushButton(OPEN_FOLDER)
+        self._folder_button.setObjectName("analysis-open-export-folder")
+        self._folder_button.setVisible(False)
+        figure_files_row.addWidget(self._folder_button)
+        form.addLayout(figure_files_row)
         self._notice = QtWidgets.QLabel()
         self._notice.setObjectName("analysis-composition-notice")
         self._notice.setWordWrap(True)
@@ -1207,6 +1266,8 @@ class AnalysisSection:
         self._remove_button.clicked.connect(self.remove_selected)
         self._save_button.clicked.connect(lambda _c=False: self._ask_save())
         self._open_button.clicked.connect(lambda _c=False: self._ask_open())
+        self._export_button.clicked.connect(lambda _c=False: self._ask_export())
+        self._folder_button.clicked.connect(lambda _c=False: self._open_export_folder())
         self._layers.currentRowChanged.connect(lambda _r: self._sync_buttons())
         self._stale_box.clicked.connect(self._on_stale_clicked)
         self._efficiency_box.toggled.connect(self._on_efficiency_toggled)
@@ -1284,10 +1345,8 @@ class AnalysisSection:
                 pair.addWidget(QtWidgets.QLabel("to"))
                 pair.addWidget(boxes[1], 1)
                 self._setting_fields[name] = tuple(boxes)
-            elif name in ("density", "full_length"):
-                field = self._setting_fields[name] = QtWidgets.QCheckBox(
-                    "Draw a density" if name == "density" else "Full length"
-                )
+            elif name in _CHECK_WORDS:
+                field = self._setting_fields[name] = QtWidgets.QCheckBox(_CHECK_WORDS[name])
                 field.setToolTip(_SETTING_TIPS[name])
                 field.toggled.connect(lambda _c, n=name: self._on_setting_edited(n))
             else:
@@ -1486,8 +1545,18 @@ class AnalysisSection:
         return self._open_button
 
     @property
+    def export_button(self) -> QtWidgets.QPushButton:
+        """*Export figure…*: off, with the reason, while no figure is drawn (#377)."""
+        return self._export_button
+
+    @property
+    def open_folder_button(self) -> QtWidgets.QPushButton:
+        """*Open folder*: hidden until a figure of the open project was exported (#377)."""
+        return self._folder_button
+
+    @property
     def notice_text(self) -> str:
-        """What the last save or open said: the file, or each series that was left out."""
+        """What the last save, open or export said: the file, or what was left out or refused."""
         return self._notice.text()
 
     @property
@@ -1639,6 +1708,8 @@ class AnalysisSection:
             )
         elif name == "density":
             value = field.isChecked()
+        elif name == "rate_unit":
+            value = "s" if field.isChecked() else "frame"
         elif name == "full_length":
             name, value = "time_bins", FULL_LENGTH if field.isChecked() else None
         else:
@@ -1673,11 +1744,11 @@ class AnalysisSection:
         if "time_bins" in values:
             values["full_length"] = chosen.get("time_bins") == FULL_LENGTH
         for name, field in self._setting_fields.items():
-            changed = {"bin_width": "bins", "full_length": "time_bins"}.get(name, name)
+            # "bin_width" is never in ``chosen``: a change of the bins shows in the Bins row,
+            # and a row that came up under it would push the axis limits down (#2150).
             self._settings_form.setRowVisible(
                 self._setting_rows[name],
-                name in values
-                and (self._expert or name not in _EXPERT_SETTINGS or changed in chosen),
+                name in values and (self._expert or name not in _EXPERT_SETTINGS or name in chosen),
             )
             if name not in values:
                 continue
@@ -1687,6 +1758,8 @@ class AnalysisSection:
                 blocker = box.blockSignals(True)
                 if name in ("density", "full_length"):
                     box.setChecked(value)
+                elif name == "rate_unit":
+                    box.setChecked(value == "s" and self._outcome.rate_refusal is None)
                 elif name == "time_bins":
                     # Zero stands for a length the traces give; the text says which, and how long.
                     word = "Full length" if value == FULL_LENGTH else "Automatic"
@@ -1759,18 +1832,21 @@ class AnalysisSection:
     # --- the project, the plot and the layer list ----------------------------
 
     def gate_buttons(self, require: Callable[..., Any]) -> None:
-        """Hand *Add selection* and *Remove* to the shell's requirement gates (#1505).
+        """Hand *Add selection*, *Remove*, *Export figure…* and **Rates in s⁻¹** to the gates.
 
-        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. Both
-        buttons need an open project (FR-WORKFLOW-4), and *Remove* also a selected series,
-        whose reason is [`NO_SERIES_TEXT`][]. From then on the gates own their enabled state,
-        tooltip and accessible description.
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require] (#1505).
+        Each needs an open project (FR-WORKFLOW-4). *Remove* also needs a selected series, whose
+        reason is [`NO_SERIES_TEXT`][], *Export figure…* a drawn figure, and **Rates in s⁻¹** a
+        verified frame time (#941). From then on the gates own their enabled state, tooltip and
+        accessible description.
         """
         from tether.gui.requirements import PROJECT_OPEN
 
         self._gates = (
             require(self._add_button, PROJECT_OPEN),
             require(self._remove_button, PROJECT_OPEN, rule=self._remove_rule),
+            require(self._export_button, PROJECT_OPEN, rule=self._export_rule),
+            require(self._setting_fields["rate_unit"], PROJECT_OPEN, rule=self._rate_rule),
         )
 
     def gate_efficiency(self, require: Callable[..., Any]) -> Any:
@@ -1869,6 +1945,14 @@ class AnalysisSection:
         self._efficiency_box.setChecked(checked)
         self._efficiency_box.blockSignals(blocker)
 
+    def _export_rule(self) -> str | None:
+        """Why *Export figure…* is off while a project is open: what the plot misses, if any."""
+        return None if self._outcome.drawn else f"Not available: {self._outcome.missing}"
+
+    def _rate_rule(self) -> str | None:
+        """Why **Rates in s⁻¹** is off while a project is open, or ``None`` (#941)."""
+        return self._outcome.rate_refusal
+
     def _remove_rule(self) -> str | None:
         """Why *Remove* is off while a project is open, or ``None`` when a series is selected."""
         return None if 0 <= self._layers.currentRow() < len(self._series) else NO_SERIES_TEXT
@@ -1880,7 +1964,8 @@ class AnalysisSection:
         outside its own project (ADR-0124), so keeping them would draw empty series. A
         project with molecules then holds one default layer, *All molecules*, and the
         current plot is drawn over it with no further action (#1973). The draw puts no
-        summary in the status bar: opening a project keeps its own message there.
+        summary in the status bar: opening a project keeps its own message there. The model
+        selected is the one a new page selects for the project, whatever was open before.
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
@@ -1888,12 +1973,18 @@ class AnalysisSection:
         self._series.clear()
         self._layers.clear()
         self._settings.clear()
+        self._export_folder = None
+        self._folder_button.setVisible(False)
         self._default_layer = False
         if self._project is not None and self._has_molecules():
             self._series.append(PlotSeries(ALL_MOLECULES, None))
             self._layers.addItem(ALL_MOLECULES)
             self._layers.setCurrentRow(0)
             self._default_layer = True
+        # The models of the project before it must not decide which one is selected (#2209).
+        blocker = self._model_combo.blockSignals(True)
+        self._model_combo.clear()
+        self._model_combo.blockSignals(blocker)
         self._reload_models(reset_states=True)
         self._rebuild_add_menu()
         self.refresh(announce=False)
@@ -2035,7 +2126,8 @@ class AnalysisSection:
         A FRET-efficiency histogram is drawn in the efficiency the file keeps (#1765), and
         the efficiency callbacks are told, so the trace dock follows; a composition saved in
         corrected E is refused, with the reason, while corrected E is not available
-        ([`corrected_refusal`][], or the correction state the command read). A plot that
+        ([`corrected_refusal`][], or the correction state the command read), as is one that
+        states a rate in s⁻¹ while that is not available (#941). A plot that
         pools apparent E only leaves the choice as it is.
         Returns the result, or ``None`` when the file was refused.
         """
@@ -2069,8 +2161,10 @@ class AnalysisSection:
             return None
         # Drawing a corrected composition in apparent E would show another figure than the
         # one saved, so it is refused: by the state the command read, or the section's own.
-        if result.efficiency_refusal is not None:
-            self._notice.setText(f"{Path(path).name} was not opened: {result.efficiency_refusal}")
+        # The same holds for one that states a rate in s⁻¹ (#941).
+        refusal = result.efficiency_refusal or result.rate_refusal
+        if refusal is not None:
+            self._notice.setText(f"{Path(path).name} was not opened: {refusal}")
             return None
         if composition.efficiency == "corrected" and self._corrected_refusal is not None:
             self._notice.setText(
@@ -2138,6 +2232,82 @@ class AnalysisSection:
         )
         if path:
             self.open_composition(path)
+
+    # --- the export of the figure (#377) --------------------------------------
+
+    def export_figure(
+        self, path: str | PathLike[str], *, created_utc: str | None = None
+    ) -> PlotExportResult | None:
+        """Write the figure the page shows to files at ``path``, and replace files there.
+
+        ``path`` is the stem of the files; the ending of one of them is taken off
+        ([`figure_stem`][tether.services.exports.figure_stem]). ``created_utc`` fixes the time
+        of the stamp. Returns the result, or ``None`` when nothing was written; the notice
+        under the buttons says which files, or why.
+        """
+        if self._project is None or self._figure_copy is None:
+            self._notice.setText(f"No figure was exported: {self._outcome.missing}")
+            return None
+        outcome = replace(self._outcome, figure=pickle.loads(self._figure_copy))
+        try:
+            result = export_plot(self._project, outcome, figure_stem(path), created_utc=created_utc)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
+            self._notice.setText(f"The figure was not exported: {error_text(exc)}")
+            return None
+        self._export_folder = result.stem.absolute().parent
+        self._folder_button.setToolTip(str(self._export_folder))
+        self._folder_button.setVisible(True)
+        self._notice.setText(
+            f"Exported the figure to {', '.join(p.name for p in result.paths.values())}, "
+            f"with {result.provenance_path.name}."
+        )
+        return result
+
+    def _ask_export(self) -> None:
+        """Ask for the name of the files, and once before any of them is replaced."""
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+        if self._project is None:
+            return
+        words = _name_and_code(plot_spec(self.plot_id).title)[0].lower()
+        name = f"{self._project.stem}-{re.sub(r'[^a-z0-9]+', '-', words).strip('-')}"
+        folder = self._export_folder or self._project.absolute().parent
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self._widget,
+            EXPORT_FIGURE_TITLE,
+            str(folder / name),
+            _FIGURE_FILTER,
+            # The dialog knows one of the four files, so the question below is asked for all.
+            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not path:
+            return
+        taken = [p.name for p in figure_files(figure_stem(path)) if p.exists()]
+        if taken:
+            buttons = QtWidgets.QMessageBox.StandardButton
+            answer = QtWidgets.QMessageBox.question(
+                self._widget,
+                EXPORT_FIGURE_TITLE,
+                f"Replace {', '.join(taken)} in {figure_stem(path).parent}?",
+                buttons.Yes | buttons.No,
+                buttons.No,
+            )
+            if answer != buttons.Yes:
+                self._notice.setText("No figure was exported: the files there were kept.")
+                return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        try:
+            self.export_figure(path)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+
+    def _open_export_folder(self) -> None:
+        from tether.gui.exports import open_export_folder  # noqa: PLC0415
+
+        if self._export_folder is not None:
+            opened, folder = open_export_folder(self._export_folder / "figure")
+            if not opened:
+                self._notice.setText(f"Could not open {folder}")
 
     # --- drawing -------------------------------------------------------------
 
@@ -2214,7 +2384,10 @@ class AnalysisSection:
     def _show(self, outcome: PlotOutcome, *, announce: bool = True) -> None:
         previous = self._canvas
         self._canvas = None
+        self._figure_copy = None
         if outcome.figure is not None:
+            # Before the canvas, which gives the figure the size and the scale of the window.
+            self._figure_copy = pickle.dumps(outcome.figure)
             self._canvas = _preview_canvas()(outcome.figure)
             self._canvas.setObjectName("analysis-canvas")
             for event in ("motion_notify_event", "axes_leave_event", "figure_leave_event"):
@@ -2245,8 +2418,11 @@ class AnalysisSection:
         self._sync_state_choice()
         self._sync_layer_texts()
         self._sync_buttons()
-        if announce and self._status is not None and outcome.drawn:
-            self._status(_drawn_message(outcome))
+        if announce and self._status is not None:
+            if outcome.drawn:
+                self._status(_drawn_message(outcome))
+            elif self._project is not None:
+                self._status(_not_drawn_message(outcome))
 
     def _on_hover(self, event: Any) -> None:
         """Write the value under the pointer in the value line; off the axes, how to read one."""
@@ -2286,7 +2462,7 @@ class AnalysisSection:
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
         for series in self._series:
-            wanted = _selected_keys(series.selection, self._project)
+            wanted = selected_keys(self._project, series.selection)
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())
@@ -2533,6 +2709,11 @@ class AnalysisSection:
         else:
             self._add_button.setEnabled(self._project is not None)
             self._remove_button.setEnabled(selected)
+            self._export_button.setEnabled(self._outcome.drawn)
+            box, refusal = self._setting_fields["rate_unit"], self._rate_rule()
+            box.setEnabled(refusal is None)
+            box.setToolTip(refusal or _SETTING_TIPS["rate_unit"])
+            box.setAccessibleDescription(refusal or "")
         blocker = self._stale_box.blockSignals(True)
         self._stale_box.setChecked(selected and self._series[row].include_stale)
         self._stale_box.blockSignals(blocker)
@@ -2566,6 +2747,8 @@ class AnalysisSection:
                 pixmap = QtGui.QPixmap(12, 12)
                 pixmap.fill(QtGui.QColor(series.color))
                 swatch = QtGui.QIcon(pixmap)
+                # Without its own pixmap, a selected row tints the color with the highlight.
+                swatch.addPixmap(pixmap, QtGui.QIcon.Mode.Selected)
             item.setIcon(swatch)
 
     def _on_stale_clicked(self, checked: bool) -> None:

@@ -22,8 +22,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shlex
 import socket
+import subprocess
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -32,7 +37,7 @@ pytest.importorskip("h5py")
 
 from test_deposit_zenodo import _DEPOSIT, _ORDER, _TOKEN, _package, _Replay  # noqa: E402, PLC2701
 from test_package_check import _project  # noqa: E402, PLC2701
-from tether.cli import main  # noqa: E402
+from tether.cli import _command_line, main  # noqa: E402, PLC2701 - the quoting rule
 from tether.deposit import token_store  # noqa: E402
 from tether.deposit.metadata import Author, DepositMetadata, write_metadata_file  # noqa: E402
 from tether.deposit.zenodo import (  # noqa: E402
@@ -73,8 +78,11 @@ def token(monkeypatch: pytest.MonkeyPatch) -> str:
 class _Site:
     """The client factory of the deposit commands: one recorded scenario for each client."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, package: Path, *scenarios: str) -> None:
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, package: Path, *scenarios: str, change: Any = None
+    ) -> None:
         self.package = package
+        self.change = change
         self.scenarios = list(scenarios)
         self.sites: list[str] = []
         self.replays: list[_Replay] = []
@@ -84,6 +92,8 @@ class _Site:
         self.sites.append(site)
         assert self.scenarios, f"a client of the {site} site that no test asked for"
         replay = _Replay(self.scenarios.pop(0), self.package)
+        if self.change is not None:
+            self.change(replay)
         self.replays.append(replay)
         return ZenodoClient(site, opener=replay, sleep=lambda _s: None)
 
@@ -117,6 +127,7 @@ def _with_draft(project: Path, package: Path, *, site: str = "sandbox", sha: str
 
 
 def _setup(tmp_path: Path) -> tuple[Path, Path]:
+    tmp_path.mkdir(exist_ok=True)
     package = _package(tmp_path)
     project = Project.create(tmp_path / "p.tether").path
     return Path(project), package
@@ -175,6 +186,81 @@ def test_a_package_goes_from_a_draft_to_a_publication_on_the_sandbox(
     assert all(_TOKEN not in text for text in seen)
 
 
+def _shell_words(line: str, folder: Path) -> list[str]:
+    """The arguments that ``tether`` gets when ``line`` is pasted into the shell (#2006)."""
+    line = line.strip()
+    assert line.startswith("tether deposit ")
+    if os.name != "nt":
+        return shlex.split(line)[1:]
+    script = folder / "words.py"
+    script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+    program = _command_line(sys.executable, str(script))
+    done = subprocess.run(  # noqa: S603 - a fixed cmd.exe and a line that Tether printed
+        f'cmd.exe /d /s /c "{program} {line.removeprefix("tether ")}"',
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(done.stdout)
+
+
+def _next(out: str, folder: Path) -> list[str]:
+    (line,) = [text for text in out.splitlines() if text.startswith("  next: ")]
+    return _shell_words(line.removeprefix("  next: "), folder)
+
+
+def test_each_next_command_runs_as_it_is_printed_for_paths_with_a_space(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2006, item 1: from the draft to the publication with the printed lines alone."""
+    project, package = _setup(tmp_path / "Run 7")
+    p, k, number = str(project), str(package), str(_DEPOSIT)
+    meta = _metadata(tmp_path / "Run 7" / "metadata.json")
+    site = _Site(monkeypatch, package, "cli-draft", "cli-upload", "cli-publish")
+    assert main(["deposit", "draft", p, k, "--metadata", str(meta), "--sandbox"]) == 0
+    upload = _next(capsys.readouterr().out, tmp_path)
+    assert upload == ["deposit", "upload", p, k, "--deposit-id", number, "--sandbox"]
+    assert main(upload) == 0
+    out = capsys.readouterr().out
+    assert "  warning: a publication cannot be undone" in out.splitlines()
+    publish = _next(out, tmp_path)
+    assert publish == ["deposit", "publish", p, k, number, "--sandbox"]
+    assert main(publish) == 0
+    assert site.done()
+
+
+def test_the_recovery_command_of_a_publication_runs_as_it_is_printed(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2006, item 1: a lost answer, then the printed status command stores the record."""
+    project, package = _setup(tmp_path / "Run 7")
+    _with_draft(project, package)
+    p, k, number = str(project), str(package), str(_DEPOSIT)
+    site = _Site(monkeypatch, package, "publish-request-lost-not-published", "cli-status-published")
+    assert main(["deposit", "publish", p, k, number, "--sandbox"]) == 1
+    status = _shell_words(capsys.readouterr().err.splitlines()[-1], tmp_path)
+    assert status == ["deposit", "status", p, "--package", k, "--deposit-id", number, "--sandbox"]
+    assert main(status) == 0
+    assert read_deposits(project)[0].state == "published" and site.done()
+
+
+def test_the_recovery_command_of_a_draft_runs_as_it_is_printed(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2006, item 1: metadata that Zenodo refused leaves the command that sets it."""
+    project, package = _setup(tmp_path / "Run 7")
+    p, k, meta = str(project), str(package), str(_metadata(tmp_path / "Run 7" / "meta data.json"))
+
+    def refuse(replay: _Replay) -> None:
+        replay.exchanges[-1]["response"] = {"status": 400}
+
+    _Site(monkeypatch, package, "cli-draft", change=refuse)
+    given = ["deposit", "draft", p, k, "--metadata", meta]
+    assert main([*given, "--sandbox"]) == 1
+    printed = _shell_words(capsys.readouterr().err.splitlines()[-1], tmp_path)
+    assert printed == [*given, "--deposit-id", str(_DEPOSIT), "--sandbox"]
+
+
 def test_publish_needs_the_id_of_a_draft_of_this_project(
     tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -227,6 +313,59 @@ def test_status_stores_a_publication_that_zenodo_shows(
     (state,) = report["deposits"]
     assert state["record"]["state"] == "published" and state["remote"] is None
     assert site.sites == ["sandbox"] and site.done()
+
+
+def test_status_shows_a_publication_whose_file_list_cannot_be_read(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2006, item 4: the state and the DOI are shown, and nothing is stored."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    site = _Site(monkeypatch, package, *["cli-status-files-unavailable"] * 2)
+    args = ["deposit", "status", str(project), "--sandbox", "--package", str(package)]
+    assert main(args) == 1
+    out = capsys.readouterr().out
+    assert f"Deposit {_DEPOSIT}: draft; Zenodo shows the deposit as published, but it was" in out
+    assert "the list of its files could not be read: HTTP 503" in out
+    assert f"  on Zenodo: done, 10.5072/zenodo.{_DEPOSIT}" in out.splitlines()
+    assert main([*args, "--json"]) == 1
+    (state,) = json.loads(capsys.readouterr().out)["deposits"]
+    assert state["remote"]["published"] and state["remote"]["files"] == []
+    assert state["remote"]["doi"] == f"10.5072/zenodo.{_DEPOSIT}"
+    assert state["remote"]["files_error"].startswith("HTTP 503")
+    assert not state["stored"] and read_deposits(project)[0].is_draft and site.done()
+
+
+def _wrong_creators(replay: _Replay) -> None:
+    replay.resources["published"]["metadata"]["creators"] = 42
+    if replay.exchanges[-2]["request"]["method"] == "POST":
+        replay.exchanges += [replay.exchanges[-1]] * 4  # each read after the publish request
+
+
+def test_status_names_creators_of_the_wrong_shape(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2006, item 2: a row that names the error, not a ``TypeError`` that stops the command."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    _Site(monkeypatch, package, "cli-status-published", change=_wrong_creators)
+    assert main(["deposit", "status", str(project), "--sandbox", "--package", str(package)]) == 1
+    assert "with a creators that is no list" in capsys.readouterr().out
+    assert read_deposits(project)[0].is_draft
+
+
+def test_a_publish_that_reads_creators_of_the_wrong_shape_names_the_status_command(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2006, item 2: the reads after the publish request report it as any other answer."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    _Site(monkeypatch, package, "cli-publish", change=_wrong_creators)
+    args = ["deposit", "publish", str(project), str(package), str(_DEPOSIT), "--sandbox"]
+    assert main(args) == 1
+    err = capsys.readouterr().err
+    assert "with a creators that is no list" in err
+    assert err.splitlines()[-1].startswith("  tether deposit status ")
 
 
 def test_status_shows_a_draft_as_zenodo_shows_it(
@@ -334,6 +473,9 @@ def test_package_check_create_and_verify(tmp_path: Path, capsys: pytest.CaptureF
     movie.write_bytes(b"another movie")
     assert main(["package", "verify", str(folder)]) == 3
     assert "has 1 problem(s)" in capsys.readouterr().out
+    (folder / "README.txt").write_bytes(b"\xff\xfe")  # not UTF-8 (#2006)
+    assert main(["package", "verify", str(folder)]) == 3
+    assert "  README.txt is not the README text of the manifest" in capsys.readouterr().out
     assert main(["package", "verify", str(tmp_path)]) == 2
 
 
@@ -370,3 +512,22 @@ def test_package_check_reads_a_placeholder_only_with_the_download_option(
     assert "not on this disk" not in out
     # Item 5: the size is compared with documented limits, not with the draft's storage.
     assert "An estimate under the limits read on 2026-12-11" in out
+
+
+def test_package_create_downloads_a_placeholder_only_with_the_download_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2204: exit 2 and nothing written, unless ``--download`` permits the read."""
+    from tether.services import movie_locations  # noqa: PLC0415
+
+    project = _project(tmp_path / "work")
+    movie = tmp_path / "work" / "movie.tif"
+    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p) == movie)
+    args = ["package", "create", str(project.path), "-o", str(tmp_path / "pkg")]
+    assert main(args) == 2
+    err = capsys.readouterr().err
+    assert "  not on this disk: chan.tether: movie.tif" in err and "give --download" in err
+    assert f"downloads {movie.stat().st_size} bytes" in err
+    assert not (tmp_path / "pkg").exists()
+    assert main([*args, "--download"]) == 0
+    assert capsys.readouterr().out.startswith(f"Wrote the package {tmp_path / 'pkg'}: ")

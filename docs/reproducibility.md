@@ -688,6 +688,7 @@ parameters.analysis_mode: apparent
 parameters.include_rejected: True
 parameters.intensity_quantity: corrected
 parameters.n_molecules: 16
+parameters.spreadsheet_safe: False
 ```
 
 ## What a version string means

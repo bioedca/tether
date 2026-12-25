@@ -26,6 +26,7 @@ from tether.analysis.plot_export import (
     _drawn,
     _finite,
     _note_under_title,
+    _rate_words,
     series_style,
 )
 from tether.analysis.replicates import ReplicateInterval
@@ -131,8 +132,8 @@ def _draw_series(
             _draw_survival(ax, result, main, color)
         rate = by.get("rate")
         if rate is not None and rate.drawn:
-            unit = "/s" if result.dt != 1.0 else "/frame"
-            lines.append("k = " + ", ".join(_with_interval(rate, i) for i in _each(rate)) + unit)
+            rates = ", ".join(_with_interval(rate, i) for i in _each(rate))
+            lines.append(f"k = {rates} {_rate_words(result.dt)}")
     elif main is None:
         pass  # only the intervals of the model Gaussians, which are text
     elif isinstance(result, StateNumberCounts):

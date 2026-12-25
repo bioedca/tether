@@ -227,6 +227,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/review_snapshots` | absent | `finish_review` (`src/tether/project/review_snapshots.py`), which **Finish review** and `tether finish-review` call |
 | `/settings/curation_finishes` | absent | `finish_curation` / `reopen_curation` (`src/tether/project/curation_finishes.py`), which **Finish curation**, **Reopen curation**, `tether finish-curation` and `tether reopen-curation` call |
 | `/settings/analysis_sets`, `/settings/analysis_set_versions`, `/settings/analysis_set_projects` | absent | `save_analysis_set` / `freeze_analysis_set` / `link_project` and `relink_project` (`src/tether/project/analysis_sets.py`) |
+| `/settings/scan_candidates/<name>` | absent | `write_scan_candidate` (`src/tether/project/scan.py`), which `tether scan run` and `tether scan retry` call |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
 
 **Notes**
@@ -798,6 +799,10 @@ priors through `set_curation_label`. `tether.project.merge` appends a contributo
 when two projects are merged, matched and de-duplicated. It rewrites the `condition_id` of each
 appended row to the owner project's value.
 
+A new row whose `source_file` is the owner project's own file name would count as the owner's
+decision. So the merge refuses a file that holds such a row, and it writes nothing. A row that
+the owner holds already is skipped as a duplicate.
+
 ### `/labels/reject_log` — the reason of each reject
 
 It is a resizable 1-D compound dataset, and it is **append-only**. The first human reject creates
@@ -1190,11 +1195,11 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with eighteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
+with nineteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
 `gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions`,
 `review_snapshots`, `curation_finishes`, `analysis_sets` and `analysis_set_versions` are datasets.
-`analysis_set_projects` is a group of datasets.
+`analysis_set_projects` is a group of datasets, and `scan_candidates` is a group of model groups.
 
 | Child | Written by | Lifecycle |
 |---|---|---|
@@ -1221,6 +1226,7 @@ with eighteen exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `loc
 | `analysis_sets` | `tether.project.analysis_sets` | A **dataset**: the append-only revisions of each analysis set, created when it is first needed ([analysis sets](#analysis-sets), ADR-0178). |
 | `analysis_set_versions` | `tether.project.analysis_sets` | A **dataset**: the append-only frozen versions of the analysis sets, created when it is first needed. |
 | `analysis_set_projects` | `tether.project.analysis_sets` | A group with one **dataset** for each other project that a set refers to. Linking a moved project again replaces its path. |
+| `scan_candidates` | `tether.project.scan` | A group with one **group** for each candidate of a model scan, created when it is first needed ([candidates of a model scan](#candidates-of-a-model-scan), ADR-0181). A candidate never changes. |
 
 **Notes**
 
@@ -1849,6 +1855,57 @@ project. A project with no movie has the ids of its molecules there. Its attribu
   from an earlier version of the set.
 - **Names.** A subset export with `curator_alias` aliases the `actor` of a person, and it keeps
   only the file name of `artifact_path`.
+
+### Candidates of a model scan
+
+A model scan fits a frozen version of an analysis set with several model families and state counts
+([`tether scan`](../cli.md#tether-scan),
+[#937](https://github.com/bioedca/tether/issues/937), ADR-0181). Each finished fit is one group,
+`/settings/scan_candidates/<name>`. A candidate is not a model of `/idealization`, and no plot reads
+it.
+
+The group has the datasets and the attributes of
+[a model](#idealization-one-subgroup-per-fitted-model). Its attribute `type` is the family. It adds
+these datasets:
+
+| Dataset | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `project` | `str:utf-8` | `(n_fitted,)` | — | — | The project reference of each molecule: `owner`, or the name of its dataset in `/settings/analysis_set_projects`. |
+| `table_mean` | `f8` | `(nstates,)` | dimensionless (E) | `(0,)` (note 1) | The state means, from the lowest to the highest. |
+| `table_sd` | `f8` | `(nstates,)` | dimensionless (E) | `(0,)` (note 1) | The standard deviation of each of those states. It is `NaN` for a state with fewer than two frames of data. |
+| `table_population` | `f8` | `(nstates,)` | dimensionless | `(0,)` (note 1) | The population of each of those states. |
+
+It adds these attributes:
+
+| Attribute | Type | Meaning |
+|---|---|---|
+| `scan_id`, `job_id` | `str` | The scan, and the job in `/settings/jobs` that made the candidate. |
+| `set_id`, `set_version`, `set_version_identity` | `str`, `int`, `str` | The version of the analysis set, and its identity `<version>:<document_sha256>`. |
+| `scope` | `str` | `version` or `condition`. |
+| `condition_label` | `str` | The readable name of the condition, or `all`. |
+| `condition_group`, `condition_project`, `condition_id` | `str` | The condition group of the set, or the project reference and the condition of a condition in no group. Each is `""` when it does not apply. |
+| `tmaven_type` | `str` | The model type that tMAVEN stores, such as `vb Consensus HMM`. |
+| `nstates_asked` | `int` | The state count K of the scan. `nstates` is the state count of the fit. |
+| `settings` | `str` | The tMAVEN settings that act on the family, with the values that were used, as JSON. |
+| `seed` | `int` | The seed of the fit. |
+| `score`, `score_type` | `float`, `str` | The score and what it is. `score` is absent when the fit has no finite score. |
+| `iterations` | `int` | The iterations of the fit. It is absent for a family for which tMAVEN stores none. |
+| `seconds` | `float` | The run time of the fit. |
+| `sd_source` | `str` | Whether `table_sd` comes from the model or from the data of each state. |
+| `n_molecules_fitted`, `n_frames` | `int` | The molecules and the frames that the fit used. tMAVEN leaves out a trace of fewer than two frames. |
+
+**Notes**
+
+1. The three `table_` datasets are empty for the family `vbfret`, because its molecules share no
+   states. Its `state_path` counts the states of each molecule on its own.
+
+- **The molecules.** `molecule_id` holds exactly the ids that the version froze for this fit.
+- **What a candidate records in the dependency graph.** A candidate is the instance
+  `scan_candidates/<name>` of the node `fit`, and its recorded input is the version of the set.
+- **When a candidate is stale.** It has a stale mark, its set has a later version, or an
+  `input_hash` differs from the one of the molecule now.
+- **Copies.** A subset export leaves the candidates behind, because a candidate holds the state
+  path of every molecule of its fit.
 
 ## `/idealization` — one subgroup per fitted model
 
