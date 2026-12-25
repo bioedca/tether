@@ -926,12 +926,20 @@ class FactorReviewDock:
         from tether.services.correction_evidence import (
             BLEEDTHROUGH,
             DecidedFactor,
+            bleedthrough_evidence,
             stored_confirmation,
         )
         from tether.services.correction_factors import set_bleedthrough_factor_held
 
         self._sync_bleedthrough_controls()
         refusal = self._confirm_rule()
+        path = self._project_path()
+        if refusal is None and path is not None:
+            try:  # what the project holds now decides, as in the command, not what the page shows
+                self._bleedthrough = bleedthrough_evidence(path)
+                refusal = self._confirm_rule()
+            except (KeyError, OSError, ValueError) as exc:
+                refusal = f"the project could not be read: {exc}"
         evidence = self._bleedthrough
         if refusal is not None or evidence is None:
             self._status(f"Confirm factor unavailable: {refusal}")

@@ -438,6 +438,40 @@ def test_a_repeated_confirmation_sends_the_event_that_failed(shell, tmp_path, no
     assert sorted((tmp_path / "b-reports").iterdir()) == kept
 
 
+def test_a_confirmation_reads_the_project_again_before_it_decides(shell, tmp_path) -> None:
+    """#2187: a factor stored after the page was read is a change, so the form's is stored."""
+    from tether.project.leakage_factors import SOURCE_LITERATURE, current_leakage_factors
+    from tether.services.correction_factors import set_bleedthrough_factor_held
+
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    review._bt_table.selectRow(0)  # version 1 fills the form
+    newer = {"alpha": 0.12, "source": SOURCE_LITERATURE, "reference": "Lee 2005"}
+    given = tmp_path / "given.json"
+    set_bleedthrough_factor_held(shell.curation_project, A, **newer, report=given)
+    assert review._bleedthrough.conditions[0].factor.version == 1  # the page shows the old one
+    assert review.confirm_factor(), shell.messages.latest.text
+    factor = current_leakage_factors(path)[A]
+    assert (factor.version, factor.confirmed) == (3, True)
+    assert factor.alpha == pytest.approx(0.1)
+    assert len(list((tmp_path / "g-reports").iterdir())) == 2
+
+
+def test_a_project_that_cannot_be_read_is_not_confirmed(shell, tmp_path, monkeypatch) -> None:
+    from tether.services import correction_evidence as ce
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+    review._bt_table.selectRow(0)
+
+    def fail(*_args):
+        raise OSError("the file is open for writing")
+
+    monkeypatch.setattr(ce, "bleedthrough_evidence", fail)
+    assert not review.confirm_factor()
+    assert "the file is open for writing" in shell.messages.latest.text
+    assert not (tmp_path / "g-reports").exists()
+
+
 # --- the gamma page ----------------------------------------------------------------------------
 
 
