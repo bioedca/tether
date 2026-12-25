@@ -249,6 +249,69 @@ def _shown_window(qtbot, width: int):
     return window, center, panel, dock
 
 
+def _in_view(panel, item) -> bool:
+    table = panel.table
+    box = table.visualItemRect(item)
+    return box.top() >= 0 and box.bottom() < table.viewport().height()
+
+
+def _wait_for_the_opening(qtbot, panel) -> None:
+    """Wait until the panel has done what it does when it is shown or hidden."""
+    from pyqtgraph.Qt import QtCore
+
+    timers = panel.table.findChildren(QtCore.QTimer)
+    qtbot.waitUntil(lambda: not any(timer.isActive() for timer in timers), timeout=2000)
+
+
+def _more_messages_than_fit(center) -> list:
+    """Give 60 messages, some of them long, and then an error with two details."""
+    given = [center.post(f"Molecule mol-{i} " + "of a long line " * (i % 5 * 8)) for i in range(60)]
+    return [*given, center.post("Add movies failed: 2 files", details=("a.tif", "b.tif"))]
+
+
+def test_the_panel_opens_at_its_newest_message(qtbot) -> None:
+    # #2277: the messages of a hidden panel moved it, but not to where its rows are once shown.
+    _window, center, panel, dock = _shown_window(qtbot, 900)
+    newest = panel.item_of(_more_messages_than_fit(center)[-1])
+    dock.toggleViewAction().trigger()
+    _wait_for_the_opening(qtbot, panel)
+    assert panel.table.verticalScrollBar().maximum() > 0  # they do not all fit
+    assert _in_view(panel, newest)
+    assert _in_view(panel, newest.child(0)) and _in_view(panel, newest.child(1))
+    center.close()
+
+
+def test_a_hidden_panel_opened_on_a_message_stays_at_it(qtbot) -> None:
+    _window, center, panel, dock = _shown_window(qtbot, 900)
+    given = _more_messages_than_fit(center)
+    assert center.reveal(given[30])
+    _wait_for_the_opening(qtbot, panel)
+    assert _in_view(panel, panel.item_of(given[30]))
+    assert not _in_view(panel, panel.item_of(given[-1]))
+    # The next opening names no message, so it is at the newest one again.
+    dock.hide()
+    _wait_for_the_opening(qtbot, panel)
+    dock.show()
+    _wait_for_the_opening(qtbot, panel)
+    assert _in_view(panel, panel.item_of(given[-1]))
+    center.close()
+
+
+def test_a_panel_that_floats_stays_where_the_person_scrolled_it(qtbot) -> None:
+    # Qt hides and shows a dock to make it float; that is not an opening.
+    _window, center, panel, dock = _shown_window(qtbot, 900)
+    _more_messages_than_fit(center)
+    dock.show()
+    _wait_for_the_opening(qtbot, panel)
+    bar = panel.table.verticalScrollBar()
+    bar.setValue(bar.minimum())
+    for floating in (True, False):
+        dock.setFloating(floating)
+        _wait_for_the_opening(qtbot, panel)
+        assert bar.value() == bar.minimum()
+    center.close()
+
+
 def test_a_long_line_is_elided_with_a_mark_and_opens_whole(qtbot) -> None:
     from pyqtgraph.Qt import QtCore
 
