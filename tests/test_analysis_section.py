@@ -37,7 +37,8 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 * a change of the bins moves no other setting, a layer's swatch keeps its color in a selected
   row, a heatmap with nothing to count says "No data" and draws no color field, and the note of
   the alpha shape and the stamp of an export lie on no other text or line (#2150);
-* a project selects the same model when it opens, whatever project was open before (#2209).
+* a project selects the same model when it opens, whatever project was open before (#2209);
+* the line on the molecules of the layers opens the project once, whatever their number (#2306).
 """
 
 from __future__ import annotations
@@ -1373,6 +1374,62 @@ def test_a_selection_that_only_names_its_keys_for_a_project_is_counted(section, 
         "(Exclude rejected is on in Curate and correct); the plot draws all 2.",
         "listed: 1 molecule(s), accepted and undecided; the plot draws all 1.",
     ]
+
+
+def test_the_population_line_opens_the_project_once_for_all_its_layers(
+    section, labelled, monkeypatch
+) -> None:
+    from tether.project import Project
+    from tether.project import analysis_sets as sets
+    from tether.project.correction_states import Actor, AnalysisMode
+
+    path, keys = labelled
+    person, project = Actor.person("A. Curator"), Project.open(path)
+    chosen = {sets.OWNER: tuple(keys[1:])}
+    definition = sets.AnalysisSetDefinition("WT", AnalysisMode.APPARENT, chosen)
+    project.acquire_lock()
+    saved = sets.save_analysis_set(project, definition, person)
+    version = sets.freeze_analysis_set(project, saved.set_id, person)
+    project.release_lock()
+    opened = []
+    real = Project.open.__func__
+    monkeypatch.setattr(
+        Project,
+        "open",
+        classmethod(lambda cls, *args, **kw: opened.append(args) or real(cls, *args, **kw)),
+    )
+
+    def opens() -> int:
+        """How often one count of the layers opens the project."""
+        opened.clear()
+        section._count_populations(section.outcome)
+        return len(opened)
+
+    _open(section, path)
+    section.add_series(PlotSeries("all", None))
+    section.add_series(PlotSeries("listed", [keys[1]]))
+    assert opens() == 0  # neither asks the project for its keys
+    section.add_series(_saved(path, "saved 0", keys[:1]))
+    assert opens() == 1
+    section.add_series(PlotSeries("frozen", version))
+    for n in range(1, 5):
+        section.add_series(_saved(path, f"saved {n}", keys[:n]))
+    assert len(section.series) == 8
+    assert opens() == 1
+    # Each layer still counts its own molecules (#2081).
+    assert section.outcome.drawn, section.empty_text
+    assert [p.selected for p in section.populations] == [4, 1, 1, 3, 1, 2, 3, 4]
+
+
+def test_a_selection_that_is_refused_leaves_the_keys_of_those_before_it(labelled) -> None:
+    from tether.services.plots import selected_keys
+
+    path, keys = labelled
+    taken = selected_keys(path, [None, _saved(path, "one", keys[:1]).selection, "k0"])
+    assert next(taken) is None
+    assert next(taken) == {keys[0]}
+    with pytest.raises(TypeError, match="not a bare str"):
+        next(taken)
 
 
 def test_a_plot_that_draws_fewer_says_how_many_it_left_out_and_why(section, stale_modelled) -> None:

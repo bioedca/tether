@@ -89,7 +89,7 @@ import importlib
 import inspect
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -996,19 +996,28 @@ def population_rows(
 
 
 def selected_keys(
-    project: str | PathLike[str], selection: MoleculeSelection | Iterable[str] | None
-) -> frozenset[str] | None:
-    """Return the keys that a series selects in ``project``, or ``None`` for every molecule.
+    project: str | PathLike[str], selections: Iterable[MoleculeSelection | Iterable[str] | None]
+) -> Iterator[frozenset[str] | None]:
+    """Yield the keys that each of ``selections`` takes in ``project``, or ``None`` for every one.
 
     Read-only (#2081). The keys come from
     [`resolve_selection`][tether.analysis.selection.resolve_selection], the one path that the
     population functions read a selection by, so the population line counts each selection
     that a plot can draw, and refuses what a plot refuses.
-    """
-    from tether.analysis.selection import resolve_selection  # noqa: PLC0415
 
-    keys = resolve_selection(selection, project)
-    return None if keys is None else frozenset(keys)
+    The project is opened one time for all the selections, at the first one that must ask it
+    for its keys (#2306). A selection is read only when its keys are taken, so one that a
+    plot refuses raises after the keys of those before it.
+    """
+    from tether.analysis.selection import MoleculeSelection, resolve_selection  # noqa: PLC0415
+    from tether.project.core import Project  # noqa: PLC0415
+
+    opened: Project | None = None
+    for selection in selections:
+        if opened is None and isinstance(selection, MoleculeSelection):
+            opened = Project.open(project)
+        keys = resolve_selection(selection, project if opened is None else opened)
+        yield None if keys is None else frozenset(keys)
 
 
 def value_selections(project: str | PathLike[str]) -> dict[str, tuple[SavedSelection, ...]]:
