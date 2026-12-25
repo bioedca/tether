@@ -513,6 +513,51 @@ def test_an_open_plot_follows_the_active_fit_and_a_composition_keeps_its_own(
     assert listed == [fit(1), stored]
 
 
+def test_a_replaced_fit_leaves_the_list_when_another_model_is_chosen(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+    qtbot,
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+    combo = section.model_combo
+
+    def select(nstates: int) -> None:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+
+    def listed() -> list[str]:
+        return [combo.itemText(i) for i in range(combo.count())]
+
+    select(3)
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    replaced, stored = listed()
+    saved = tmp_path / "saved.json"
+    assert section.save_composition(saved) is not None
+    select(2)
+    section.open_composition(saved)
+    active = "scan_candidates/all_vbconhmm_K2"
+    assert listed() == [active, stored, replaced] and section.model_name == replaced
+    # The same model chosen again: the composition keeps its fit.
+    combo.activated.emit(combo.currentIndex())
+    section.refresh()
+    assert section.model_name == replaced and section.outcome.drawn
+    # Another one, chosen with the keyboard as a person does.
+    qtbot.keyClick(combo, QtCore.Qt.Key.Key_Home)
+    assert section.model_name == active and section.outcome.drawn
+    assert listed() == [active, stored]
+    assert "is not the active fit" not in (section.stale_warning_text or "")
+
+
 def test_a_project_opened_after_another_draws_a_plot_that_reads_its_model(
     section, modelled, tmp_path
 ) -> None:

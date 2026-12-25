@@ -989,7 +989,7 @@ class AnalysisSection:
         self._export_folder: Path | None = None
         self._closed = False
         # The model an opened composition names (``None``: none), held until a person
-        # chooses one, so a rebuilt model list never picks a model in its place.
+        # chooses another one, so a rebuilt model list never picks a model in its place.
         self._pinned_model: tuple[str | None] | None = None
         # The shell's requirement gates of Add selection and Remove (#1505), once handed over.
         self._gates: tuple[Any, ...] = ()
@@ -1243,8 +1243,7 @@ class AnalysisSection:
         row.addWidget(figure_side, 1)
 
         self._plot_combo.currentIndexChanged.connect(self._on_plot_changed)
-        self._model_combo.currentIndexChanged.connect(lambda _i: self.refresh())
-        self._model_combo.activated.connect(self._unpin_model)
+        self._model_combo.currentIndexChanged.connect(self._on_model_chosen)
         for box in self._state_boxes.values():
             box.valueChanged.connect(lambda _v: self.refresh())
         self._state_choice.currentIndexChanged.connect(self._on_state_chosen)
@@ -2730,9 +2729,13 @@ class AnalysisSection:
         self._stale_box.blockSignals(blocker)
         self._notice.setText("Select a series in the layer list to include its stale fits.")
 
-    def _unpin_model(self, _index: int) -> None:
-        """Release the opened composition's model: a person chose one."""
+    def _on_model_chosen(self, _index: int) -> None:
+        """Release the opened composition's model, because a person chose another one, and draw.
+
+        The release comes first, so the draw takes a replaced active fit out of the list (#939).
+        """
         self._pinned_model = None
+        self.refresh()
 
     def _reload_models(self, *, reset_states: bool) -> None:
         models: list[str] = []
