@@ -160,6 +160,90 @@ def test_column_titles_and_placeholders_fit_at_the_default_layout(shell, qtbot, 
             assert len(field.toolTip()) > len(text), text
 
 
+#: A reason that no write can start, as long as one gets: the refusal of a held lock (#626).
+_LOCKED = (
+    "project is read-only: write lock unavailable: C:\\Users\\someone\\Documents\\projects\\"
+    "2026\\riboswitch\\titration\\replicate\\project.tether.lock is locked: held by "
+    "someone@computer (pid 4242, acquired 2026-12-24T10:05:55.683628+00:00); a takeover becomes "
+    "possible at 2026-12-24 10:35 UTC if the holder stays idle"
+)
+
+
+def _cut(review, page: str) -> list[str]:
+    """The buttons and the reasons of ``page`` that are not whole in sight, without a scroll."""
+    from pyqtgraph.Qt import QtWidgets
+
+    names = {
+        "bleedthrough": ("_bt_confirm", "_bt_save", "_bt_hint"),
+        "gamma": (
+            *("_gm_exclude", "_gm_include", "_gm_decide_hint"),
+            *("_gm_approve", "_gm_save", "_gm_hint"),
+        ),
+    }[page]
+    review.show_page(page)
+    for _ in range(3):  # a new text, then the size of its label, then the page around it
+        QtWidgets.QApplication.processEvents()
+    cut = []
+    for name in names:
+        widget = getattr(review, name)
+        whole = widget.visibleRegion().boundingRect() == widget.rect()
+        if isinstance(widget, QtWidgets.QLabel):
+            assert widget.text().startswith("Unavailable: "), name
+            whole = whole and widget.height() >= widget.heightForWidth(widget.width())
+            whole = whole and widget.width() >= widget.minimumSizeHint().width()
+        if not whole:
+            cut.append(name)
+    return cut
+
+
+def test_each_reason_is_in_sight_with_its_button_at_the_first_places(shell, qtbot, tmp_path):
+    """#2188: at 1563×975 no button and no reason needs a scroll, with the longest reasons."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    shell.window.resize(1563, 975)
+    with qtbot.waitExposed(shell.window):
+        shell.window.show()
+    review = _open(shell, path)
+    shell.show_factor_review()
+
+    review._bt_table.selectRow(0)
+    review._bt_alpha.setText("0.12345678901234567")
+    assert review.confirm_factor(), shell.messages.latest.text
+    review._bt_alpha.setText("-1.2345678901234567e-100")
+    review._bt_source.setCurrentIndex(-1)
+    assert "outside the valid range" in review._bt_hint.text()
+    assert "it has no source" in review._bt_hint.text()
+    assert _cut(review, "bleedthrough") == []
+    review._gm_table.selectRow(0)
+    assert "needs a reason" in review._gm_decide_hint.text()
+    assert "each molecule needs the α" in review._gm_hint.text()  # its α is the 0.1 of before
+    assert _cut(review, "gamma") == []
+
+    review._write_unavailable = lambda: _LOCKED
+    review.refresh()
+    assert _cut(review, "bleedthrough") == []
+    assert _cut(review, "gamma") == []
+
+
+def test_a_low_dock_scrolls_to_the_whole_page_and_no_part_covers_another(shell, qtbot, tmp_path):
+    """#2188: with no room for the evidence and the reasons, the page is as high as both."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    shell.window.resize(900, 420)
+    with qtbot.waitExposed(shell.window):
+        shell.window.show()
+    review = _open(shell, path)
+    shell.show_factor_review()
+    review._write_unavailable = lambda: _LOCKED
+    review.refresh()
+    _cut(review, "gamma")
+    page = review.gamma_page
+    assert page.verticalScrollBar().maximum() > 0
+    hint = review._gm_hint
+    assert hint.height() >= hint.heightForWidth(hint.width())
+    assert hint.geometry().bottom() < page.widget().height()
+    assert review._gm_graphics.height() >= 140
+    assert review._gm_table.geometry().bottom() < review._gm_graphics.geometry().top()
+
+
 def test_each_button_of_the_dock_says_what_it_does(shell, tmp_path) -> None:
     """Each button has a tooltip of one sentence on what it does while it is on, and the
     reason in its place while it is off (#1969)."""
@@ -221,6 +305,8 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
     (approval,) = approvals.read_approvals(path)
     (report,) = sorted((tmp_path / "b-reports").glob("bleedthrough-*.json"))
     assert set(approval.report) == {report.name, report.with_suffix(".png").name}
+    named = {"condition_id": A, "alpha": 0.08, "source": "literature", "reference": "Lee 2005"}
+    assert json.loads(report.read_text(encoding="utf-8"))["decision"]["factors"] == [named]
     assert _state(path) == "BLEEDTHROUGH_REQUIRED"  # cond-b still has no factor
     assert "Lee 2005" in [review._bt_table.item(0, c).text() for c in range(7)]
 

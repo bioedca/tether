@@ -156,6 +156,7 @@ holds. Tether links the file only when the two are equal. A large movie takes so
 read, and the window stays live while Tether reads it.
 When Tether links a movie again, **Curate and correct** lists the movie from its new place at
 once. This is also true when **Curate and correct** shows beside the Import dock.
+The source stays selected, also when it moves to another row of the list.
 
 The frame-time table names each movie by its file name.
 

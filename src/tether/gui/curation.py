@@ -780,6 +780,10 @@ class CurationEventFilter:
     (``←``/``→``, ``Backspace``, the category digits …) still curates with a button
     focused.
 
+    A focused check box, such as **File order** above the molecule list, keeps ``Space``
+    alone, which toggles it (#1884). It has no native use for ``Enter``, so ``Enter`` and
+    every other curation key still curate.
+
     Install with [`install`][] (defaults to the running ``QApplication``) and
     tear down with [`remove`][] — important under pytest-qt, whose
     ``QApplication`` is shared across the session.
@@ -951,8 +955,13 @@ class CurationEventFilter:
             return False
         modifiers = _as_int(event.modifiers()) & self._significant_mask
         key = _as_int(event.key())
-        # A focused push button keeps Space and Enter/Return (#832). As with the
+        # A focused check box keeps Space alone (#1884): Space toggles it. As with the
         # text exemption, check the target and the focused widget.
+        if key == self._space_key and not modifiers:
+            check_box = self._qtwidgets.QCheckBox
+            if isinstance(focus, check_box) or isinstance(watched, check_box):
+                return False
+        # A focused push button keeps Space and Enter/Return (#832), checked the same way.
         button = self._push_button(focus) or self._push_button(watched)
         if button is not None and not modifiers:
             if key == self._space_key:

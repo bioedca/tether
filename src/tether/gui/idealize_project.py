@@ -161,8 +161,9 @@ def check_sidecar(
     the sidecar environment itself, and its Python
     ([`env_interpreter`][tether.gui.env_path.env_interpreter]) is checked instead. The check
     starts no process: it refuses a path that does not exist, a file that is not a Python
-    interpreter or cannot be run, and the Python Tether itself runs in. A fit still runs the
-    full startup probe of the sidecar before it writes anything.
+    interpreter or cannot be run, and the Python Tether itself runs in. Another environment
+    that links to the same base Python is not that one, and is taken (#2148). A fit still runs
+    the full startup probe of the sidecar before it writes anything.
     """
     from tether.gui.env_path import env_interpreter
 
@@ -192,7 +193,10 @@ def check_sidecar(
     if os.name != "nt" and not os.access(candidate, os.X_OK):
         return None, f"{candidate} cannot be run: it is not marked as a program."
     try:
-        own = os.path.samefile(candidate, sys.executable)
+        # Two environments can link to one file, so the environments are compared too.
+        own = os.path.samefile(candidate, sys.executable) and os.path.samefile(
+            _environment_folder(candidate), _environment_folder(Path(sys.executable))
+        )
     except OSError:
         own = False
     if own:
@@ -201,6 +205,19 @@ def check_sidecar(
             "with tMAVEN in it."
         )
     return candidate, None
+
+
+def _environment_folder(interpreter: Path) -> Path:
+    """Return a folder that only the environment *interpreter* starts has (#2148).
+
+    Python looks for ``pyvenv.cfg`` beside the path it is started by, then one folder up, and
+    does not follow a link first. That folder is a virtual environment. Without the file, the
+    environment is where the interpreter itself is, after its links.
+    """
+    for folder in (interpreter.parent, interpreter.parent.parent):
+        if (folder / "pyvenv.cfg").is_file():
+            return folder
+    return Path(os.path.realpath(interpreter)).parent
 
 
 def located_sidecar(preferences_file: Path | None = None) -> Path | None:
@@ -941,6 +958,7 @@ class IdealizeProjectDialog:
         interpreter, refusal = check_sidecar(path)
         if interpreter is None:
             self._located.setText(f"Not used: {refusal}")
+            self._show_state()  # the label is hidden while it has no text
             return refusal
         self._sidecar = interpreter
         self._sidecar_problem = _sidecar_problem(interpreter)

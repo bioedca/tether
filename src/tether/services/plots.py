@@ -60,7 +60,8 @@ number of bins, the frames a heatmap shows, the limits of each axis, counts or d
 the smoothing of the transition-density plot ([`setting_defaults`][] says which a plot
 takes). A setting that is not given takes the population function's own default, but for
 [`TDP_SMOOTH_BINS`][] and [`HEATMAP_COVERAGE`][]. A heatmap counts only the frames it shows,
-the same ones for every series, and states on the figure where it leaves later frames out. A
+the same ones for every series, and states on the figure where it leaves later frames out. One
+that counted nothing says "No data" and draws no color field (#2150). A
 [`PlotSeries`][] can have a ``color``, and the legend names each series by its label. The
 colors, the limits and the smoothing are applied to the figure the renderer drew, never to
 the results, so the numbers behind the plot stay those of the population function, and the
@@ -783,6 +784,8 @@ _DENSITY_PLOTS = frozenset(_BIN_KEYWORDS) - {
     "population_transition_prob_histogram",
 }
 _HEATMAP = "population_time_signal_histogram2d"
+# The plots that count into bins of time and E, and say so when they counted nothing (#2150).
+_HEATMAPS = frozenset({_HEATMAP, "population_transition_sync_histogram2d"})
 _TDP = "population_transition_density"
 _OVERLAY = "population_model_gaussian_overlay"
 
@@ -1263,6 +1266,35 @@ def _say_cut(
             )
 
 
+def _say_empty(figure: Figure, results: Sequence[tuple[str, Any]]) -> None:
+    """Write "No data" on each heatmap panel that counted nothing, in place of its color field.
+
+    One color over the whole panel, on a scale around zero, reads as a value. The color bar
+    goes too when no panel is left that uses it (#2150).
+    """
+    import numpy as np  # noqa: PLC0415
+
+    empty = [not np.any(np.nan_to_num(result.counts)) for _, result in results]
+    if all(empty):
+        for bar in [ax.collections[0].colorbar for ax in _panel_axes(figure)]:
+            if bar is not None:
+                bar.remove()
+    for ax, (_, result), nothing in zip(_panel_axes(figure), results, empty, strict=True):
+        if not nothing:
+            continue
+        ax.set(xlim=ax.get_xlim(), ylim=ax.get_ylim())  # the mesh set them, and it goes
+        ax.collections[0].remove()
+        for mark in (*ax.texts, *ax.lines):  # white on the color field, so black on the paper
+            mark.set_color("black")
+        ax.annotate(
+            "No data" if result.n_molecules == 0 else "No data in the range of the plot",
+            xy=(0.5, 0.5),
+            xycoords="axes fraction",
+            ha="center",
+            va="center",
+        )
+
+
 def _smooth_tdp(figure: Figure, results: Sequence[tuple[str, Any]], width: float) -> None:
     """Draw the transition-density panels smoothed over ``width`` bins, and say so on each.
 
@@ -1660,6 +1692,8 @@ def compose_plot(
             _smooth_tdp(figure, results, drawn_with["smooth"])
         if lengths:
             _say_cut(figure, lengths, given["time_bins"], dt)
+        if spec.id in _HEATMAPS:
+            _say_empty(figure, results)
         _name_and_color(figure, plot_id, series, results)
         _set_limits(figure, drawn_with)
     except (ValueError, KeyError) as exc:

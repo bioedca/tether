@@ -1075,11 +1075,57 @@ def test_a_map_of_another_pixel_size_is_refused_under_the_form(page, qtbot, tmp_
     _wait(qtbot, page)
     with pytest.raises(ExtractionError) as by_extract:
         extract_movie(movie, tmp_path / "out.tether", map_path=map_path)
-    assert page.error_label.text() == f"Preview failed: {by_extract.value}"
+    # The reason of extraction, with the window's words in place of --map (#2198).
+    assert page.error_label.text() == f"Preview failed: {by_extract.value.window_text}"
+    assert by_extract.value.window_text.startswith(
+        "movie.tif: could not use the channel map file beads.npz: the map cannot be reused"
+    )
     # No stage table or overlay from the refused map, and nothing of the last preview.
     assert {row[1] for row in _table(page)} == {ex.NOT_RUN_YET}
     assert page.overlay_views == ()
     assert page.panels[0].movies == []
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize(
+    ("source", "name", "words"),
+    [
+        (
+            "tmap",
+            "broken.tmap",
+            "the Deep-LASI .tmap broken.tmap: the file is damaged or not a Deep-LASI .tmap",
+        ),
+        (
+            "map-file",
+            "broken.npz",
+            "the channel map file broken.npz: the file is damaged or not a channel map of Tether",
+        ),
+    ],
+    ids=["tmap", "map-file"],
+)
+def test_a_map_that_cannot_be_used_is_named_without_an_option(
+    page, qtbot, tmp_path, source, name, words
+) -> None:
+    """Preview, Extract and the aperture review name the file and a plain reason (#2198)."""
+    broken = tmp_path / name
+    broken.write_text("not a map")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_registration(source, broken)
+
+    assert page.preview() is True
+    _wait(qtbot, page)
+    texts = [page.error_label.text(), page.messages[-1]]
+    assert page.extract(tmp_path / "out.tether") is True
+    _wait(qtbot, page)
+    texts += [page.result_label.text(), page.messages[-1]]
+    assert page.apertures.review() is True
+    qtbot.waitUntil(lambda: not page.apertures.busy, timeout=60_000)
+    texts += [page.apertures.counts_label.text(), page.messages[-1]]
+
+    kinds = ["Preview", "Preview", "Extraction", "Extraction", "Review", "Aperture review"]
+    assert texts == [f"{kind} failed: could not use {words}" for kind in kinds]
+    assert not (tmp_path / "out.tether").exists()
 
 
 @pytest.mark.gui
