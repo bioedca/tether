@@ -2848,6 +2848,8 @@ class TetherShell:
             detail=self._detail,
             # Open in Curate opens the new project in Curate (#1950).
             open_in_curate=self.open_in_curate,
+            # The low-confidence dialog offers the mapping page (#351, #917).
+            open_mapping=lambda: self._channel_map.open_mapping(),
         )
         return self._extraction.widget
 
@@ -2944,8 +2946,9 @@ class TetherShell:
 
         Make a channel map from a bead video or image, or choose a saved one, and extract
         a later movie with it. Each action is a service command (map, extract), run on a
-        background worker of its own so the window stays live; the mapping page itself is
-        #917.
+        background worker of its own so the window stays live. The first entry opens the
+        mapping page, which accepts a map in the open project under its session lock and gives
+        it to the extraction page (#917).
         """
         from tether.gui.calibration import ChannelMapActions
         from tether.gui.messages import Level
@@ -2956,6 +2959,10 @@ class TetherShell:
             window=self._window,
             warning=lambda message: self._status(message, Level.WARNING),
             folders=self._folders,
+            project_path=lambda: self._project_path,
+            run_write=self.run_correction_write,
+            curator=lambda: self.curator_name,
+            use_map=lambda source, path: self._extraction.set_registration(source, path),
         )
         self._calibration_menu = menu
         self._act_make_map = menu.addAction("&Make channel map…")
