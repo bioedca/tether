@@ -187,6 +187,10 @@ A table of the **Factor review** dock is different while it has the focus. There
 the focus to the list of its pages. **Up arrow** and
 **Down arrow** then choose a page, and **Space** opens the list. The molecule stays the same.
 
+The lists **Condition** and **Source** on the page **Bleedthrough** keep the same keys while one
+of them has the focus. **Up arrow** and **Down arrow** choose an entry, and **Space** opens the
+list. The molecule stays the same and gets no label.
+
 ### See the state of each molecule
 
 The list is a table. Each row is one molecule. The **Name** column always shows. The
