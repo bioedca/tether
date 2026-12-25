@@ -1197,7 +1197,8 @@ folder.
 
 The application copies the traces, the movies and the curation state into that file. Then it
 opens the file, and you can write it. It only reads the locked project. The window title and
-the status bar say `Personal copy of movie.tether`.
+the status bar say `Personal copy of movie.tether`. You can save the copy in another folder: it
+still finds the movies of the project where they are.
 
 Accept, reject and undo work as usual, and each decision goes into the curation log of your
 copy. The copy does not take the curation log of the project or its ranker models. Other
@@ -1217,6 +1218,9 @@ the application shows what the merge does:
 Click **Merge** to write, or **Cancel** to write nothing. The merge only adds rows to the
 curation log. It never changes or removes a row. A molecule that you had not decided takes the
 decision of the copy. A molecule where the two decisions differ keeps your decision.
+
+After the merge, the molecule list, the plot in **Analyze** and the next step show the merged
+labels.
 
 If a copy changed after the preview, the merge writes nothing. Then choose the copies again.
 

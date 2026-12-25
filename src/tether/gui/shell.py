@@ -7849,11 +7849,11 @@ class TetherShell:
         preview. The merge runs under the session lock
         ([`merge_held`][tether.services.merge_curation.merge_held]) and only while the preview
         is still what the person saw: a file that changed since then stops it before any
-        write. The merge is append-only, and a
-        molecule where two curators disagree keeps this project's decision. Afterwards the
-        list shows the new states and the status line says what was added and which ranker
-        models need a retrain. The undo list is emptied, also when a later file fails after
-        earlier files merged: its entries were recorded before the merge changed the labels.
+        write. The merge is append-only, and a molecule where two curators disagree keeps this
+        project's decision. Afterwards the list, the Analyze plot and the readiness show the
+        new states, and the status line says what was added and which ranker models need a
+        retrain. The undo list is emptied, also when a later file fails after earlier files
+        merged: its entries were recorded before the merge changed the labels.
         Returns the [`MergeOutcome`][tether.services.merge_curation.MergeOutcome], or
         ``None`` with a status message.
         """
@@ -7901,15 +7901,29 @@ class TetherShell:
         except CommandFailed as exc:
             # The files before the failed one stay merged, so the undo list is stale too.
             self._clear_undo()
+            self._refresh_after_merge()
             self._status(f"Merge labels failed: {exc}")
-            self._states_refresh_due = True
-            self._refresh_states_if_due()
             return None
         self._clear_undo()
-        self._states_refresh_due = True
-        self._refresh_states_if_due()
+        self._refresh_after_merge()
         self._status(outcome_text(outcome, len(sources)))
         return outcome
+
+    def _refresh_after_merge(self) -> None:
+        """Show the merged labels in the list, on Analyze and in the readiness (#1883).
+
+        An adopted reject leaves the analysis population, and a merge can put a finished
+        review back. While Analyze shows, its plot is drawn at once and without a summary:
+        the queued redraw would put its summary over what the merge says.
+        """
+        self._states_refresh_due = True
+        self._refresh_states_if_due()
+        if self._section == ANALYZE_SECTION:
+            self._analysis_refresh_timer.stop()
+            self._analysis_section.refresh(announce=False)
+        else:
+            self._queue_analysis_refresh()
+        self._queue_readiness_refresh()
 
     # --- session-lock state (read-only) ---------------------------------------
     #
