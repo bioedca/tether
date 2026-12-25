@@ -329,7 +329,7 @@ def test_a_dwell_fit_writes_its_curves_and_its_parameters(tmp_path):
     assert params["amplitude_1"] == float(fit.amplitudes[0])
     assert params["r_squared"] == float(fit.r_squared)
     units = dict(zip(_text(columns, rows, "parameter"), _text(columns, rows, "unit"), strict=True))
-    assert units["rate_1"] == "1/frame"  # the default dt of 1 is a frame
+    assert units["rate_1"] == "per frame"  # the default dt of 1 is a frame
     assert set(_text(columns, rows, "model")) == {"single"}
 
 
