@@ -104,6 +104,27 @@ MOLECULE_TABLE_COLUMNS: tuple[str, ...] = (
     "median_apparent_e",
 )
 
+#: The text columns of the CSV. The spreadsheet-safe form changes cells of these only.
+_TEXT_COLUMNS = frozenset(
+    {
+        "molecule_id",
+        "molecule_key",
+        "display_name",
+        "movie_id",
+        "source_filename",
+        "condition_id",
+        "condition_id_provisional",
+        "curation_label",
+        "category",
+        "correction_method",
+        "tags",
+    }
+)
+
+#: The first characters that make a spreadsheet read a text cell as a formula. White space
+#: before them does not help: an import can trim it (Calc's **Trim spaces**).
+_FORMULA_STARTS = ("=", "+", "-", "@")
+
 _CURATION_TEXT = {
     int(CurationLabel.ACCEPT): "accept",
     int(CurationLabel.UNCURATED): "uncurated",
@@ -162,6 +183,16 @@ def _fmt_float(value: float | None) -> str:
     if not np.isfinite(scalar):
         return ""
     return repr(scalar)
+
+
+def _spreadsheet_safe(text: str) -> str:
+    """The spreadsheet-safe form of a text cell: one ``'`` before text that needs it.
+
+    Text that starts with ``'`` gets one too, so removing one leading ``'`` from each cell
+    that has one always gives the stored text back.
+    """
+    needs_mark = text.lstrip().startswith(_FORMULA_STARTS) or text.startswith(("\t", "\r", "'"))
+    return f"'{text}" if needs_mark else text
 
 
 def _layers(intensity_quantity: str) -> tuple[str, str]:
@@ -334,6 +365,7 @@ def export_molecule_table_csv(
     *,
     intensity_quantity: str = "corrected",
     include_rejected: bool = True,
+    spreadsheet_safe: bool = False,
 ) -> ExportResult:
     """Export one CSV row per molecule (the ``/molecules`` scalars + derived E).
 
@@ -352,6 +384,14 @@ def export_molecule_table_csv(
 
     By default every molecule is included (``include_rejected=True`` — the CSV is a
     full inventory); set it ``False`` to drop ``REJECT`` rows.
+
+    By default a text cell is written as it is stored, so a spreadsheet can read a tag such
+    as ``=pilot`` or ``-1 state`` as a formula. ``spreadsheet_safe=True`` writes one ``'``
+    before each text cell that starts with ``=``, ``+``, ``-`` or ``@``, also after white
+    space, and before one that starts with a tab, a carriage return or ``'``. Removing one
+    leading ``'`` from each cell that has one gives the stored text back exactly. A number
+    cell is the same in the two forms. ``parameters`` records the choice as
+    ``spreadsheet_safe``.
 
     Raises
     ------
@@ -380,37 +420,41 @@ def export_molecule_table_csv(
             median_e = float(np.median(finite)) if n_finite else None
             bleach = molecules["bleach_frames"][i]
             frame_range = molecules["frame_range"][i]
-            writer.writerow(
-                [
-                    _to_str(molecules["molecule_id"][i]),
-                    _to_str(molecules["molecule_key"][i]),
-                    # The name the application's molecule list shows: the store row (#1979).
-                    f"mol-{i}",
-                    _to_str(molecules["movie_id"][i]),
-                    _to_str(molecules["source_filename"][i]),
-                    _to_str(molecules["condition_id"][i]),
-                    _to_str(molecules["condition_id_provisional"][i]),
-                    _curation_text(int(molecules["curation_label"][i])),
-                    _to_str(molecules["category"][i]),
-                    _fmt_float(float(molecules["quality_class"][i])),
-                    int(molecules["aperture_id"][i]),
-                    _fmt_float(float(molecules["alpha"][i])),
-                    _fmt_float(float(molecules["gamma"][i])),
-                    _fmt_float(float(molecules["delta"][i])),
-                    _to_str(molecules["correction_method"][i]),
-                    _fmt_float(float(molecules["correction_confidence"][i])),
-                    int(bleach[0]),
-                    int(bleach[1]),
-                    int(frame_range[0]),
-                    int(frame_range[1]),
-                    lo,
-                    hi,
-                    _to_str(molecules["tags"][i]),
-                    n_finite,
-                    _fmt_float(mean_e),
-                    _fmt_float(median_e),
+            cells = [
+                _to_str(molecules["molecule_id"][i]),
+                _to_str(molecules["molecule_key"][i]),
+                # The name the application's molecule list shows: the store row (#1979).
+                f"mol-{i}",
+                _to_str(molecules["movie_id"][i]),
+                _to_str(molecules["source_filename"][i]),
+                _to_str(molecules["condition_id"][i]),
+                _to_str(molecules["condition_id_provisional"][i]),
+                _curation_text(int(molecules["curation_label"][i])),
+                _to_str(molecules["category"][i]),
+                _fmt_float(float(molecules["quality_class"][i])),
+                int(molecules["aperture_id"][i]),
+                _fmt_float(float(molecules["alpha"][i])),
+                _fmt_float(float(molecules["gamma"][i])),
+                _fmt_float(float(molecules["delta"][i])),
+                _to_str(molecules["correction_method"][i]),
+                _fmt_float(float(molecules["correction_confidence"][i])),
+                int(bleach[0]),
+                int(bleach[1]),
+                int(frame_range[0]),
+                int(frame_range[1]),
+                lo,
+                hi,
+                _to_str(molecules["tags"][i]),
+                n_finite,
+                _fmt_float(mean_e),
+                _fmt_float(median_e),
+            ]
+            if spreadsheet_safe:
+                cells = [
+                    _spreadsheet_safe(str(cell)) if column in _TEXT_COLUMNS else cell
+                    for column, cell in zip(MOLECULE_TABLE_COLUMNS, cells, strict=True)
                 ]
-            )
+            writer.writerow(cells)
 
     provenance = write_provenance_sidecar(
         out_path,
@@ -422,6 +466,7 @@ def export_molecule_table_csv(
             "intensity_quantity": intensity_quantity,
             "include_rejected": include_rejected,
             "n_molecules": len(rows),
+            "spreadsheet_safe": spreadsheet_safe,
         },
     )
     return ExportResult(path=out_path, provenance_path=provenance, n_molecules=len(rows))
@@ -463,6 +508,10 @@ _IDEALIZATION_PER_MOLECULE: frozenset[str] = frozenset(
 #: movie-less (no ``/movies`` rows), and per-molecule ML ``/features`` are outside
 #: the §7.9 subset embed set (patches/coordinates/corrected/idealization/provenance).
 _SUBSET_VERBATIM_GROUPS: tuple[str, ...] = ("conditions", "settings", "calibration", "models")
+
+#: The members of those groups that a subset does not carry. A candidate of a model scan
+#: (ADR-0181) holds the state path of every molecule of its fit, also of those not exported.
+_SUBSET_LEFT_OUT: dict[str, frozenset[str]] = {"settings": frozenset({"scan_candidates"})}
 
 
 def _selected_keys(molecules: np.ndarray, rows: list[int]) -> set[str]:
@@ -823,8 +872,13 @@ def _source_user_names(
     return names
 
 
-def _copy_group_aliased(src_group: object, dst_parent: object, aliases: _CuratorAliases) -> None:
-    """Copy ``src_group`` under ``dst_parent``, writing name-bearing datasets aliased.
+def _copy_group_aliased(
+    src_group: object,
+    dst_parent: object,
+    aliases: _CuratorAliases,
+    left_out: frozenset[str] = frozenset(),
+) -> None:
+    """Copy ``src_group`` without ``left_out``, writing name-bearing datasets aliased.
 
     A name-bearing dataset is built from its aliased rows (never copied and then
     overwritten, because HDF5 does not reclaim the old string bytes), and a path in
@@ -838,6 +892,8 @@ def _copy_group_aliased(src_group: object, dst_parent: object, aliases: _Curator
     for key, val in src_group.attrs.items():  # type: ignore[attr-defined]
         dst_group.attrs[key] = _copied_attr(key, val, aliases)
     for member in src_group:  # type: ignore[attr-defined]
+        if member in left_out:
+            continue
         item = src_group[member]  # type: ignore[index]
         if isinstance(item, h5py.Group):
             _copy_group_aliased(item, dst_group, aliases)
@@ -977,17 +1033,25 @@ def _copy_verbatim_groups(src: object, dst: object, aliases: _CuratorAliases | N
     Preserves ``/conditions`` (+ its per-condition category lists and re-key audit),
     ``/settings`` (extraction provenance), ``/calibration``, and ``/models`` intact —
     small metadata that keeps the subset self-describing and referentially complete.
-    With ``aliases`` the copy replaces the user names in those metadata groups.
+    With ``aliases`` the copy replaces the user names in those metadata groups. The
+    candidates of a model scan stay behind ([`_SUBSET_LEFT_OUT`][]).
     """
     for grp in _SUBSET_VERBATIM_GROUPS:
         if grp not in src:
             continue
         if grp in dst:
             del dst[grp]
-        if aliases is None:
+        left_out = _SUBSET_LEFT_OUT.get(grp, frozenset())
+        if aliases is not None:
+            _copy_group_aliased(src[grp], dst, aliases, left_out)
+        elif left_out.isdisjoint(src[grp]):
             src.copy(grp, dst, name=grp)
         else:
-            _copy_group_aliased(src[grp], dst, aliases)
+            # Never copied and then deleted: HDF5 does not reclaim the old bytes.
+            into = dst.create_group(grp)
+            into.attrs.update(src[grp].attrs)
+            for member in set(src[grp]) - left_out:
+                src.copy(f"{grp}/{member}", into, name=member)
 
 
 def _copy_sources(
@@ -1200,7 +1264,8 @@ def export_subset_tether(
     ``/idealization`` model (filtered to the exported molecules), the ``/labels``
     provenance rows and their ``/labels/reject_log`` reasons, their
     ``/calibration_windows`` rows (#1471), and the
-    ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim. The
+    ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim, without
+    the candidates of a model scan (``/settings/scan_candidates``, ADR-0181). The
     source **raw** traces are embedded only when ``include_raw=True``.
 
     Movie-less & raw-reconstructability (§5.4). The subset carries **no** ``/movies``

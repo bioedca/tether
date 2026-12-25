@@ -303,7 +303,7 @@ def test_a_first_movie_the_panel_cannot_show_leaves_the_next_one_shown_and_selec
     assert panel.active_index == 0
     assert panel.movie_layer.data.shape == (5, 40, 48)
     assert switcher.currentIndex() == 1
-    assert switcher.itemText(0) == f"{MOVIE_FIXTURE.name} (cannot be opened)"
+    assert switcher.itemText(0) == f"{MOVIE_FIXTURE.name} (cannot be shown)"
     assert not switcher.model().item(0).isEnabled()
     assert shell.status_message.endswith("; 1 of 2 movie(s) not shown")
 
@@ -974,10 +974,148 @@ def test_a_movie_the_panel_cannot_prepare_is_disabled_and_its_reader_closed(
     assert shell.movie_panel is None
     assert _Panel.closed
     switcher = shell.movie_switcher
-    assert switcher.itemText(0) == f"{MOVIE_FIXTURE.name} (cannot be opened)"
+    assert switcher.itemText(0) == f"{MOVIE_FIXTURE.name} (cannot be shown)"
     assert not switcher.model().item(0).isEnabled()
     (reader,) = opened
     assert reader._closed
+
+
+class _ContrastPanel:
+    """A movie panel without a viewer: it only sets the contrast from the first frame."""
+
+    def add_movie(self, reader, **_kwargs) -> int:
+        from tether.gui.movie_panel import _first_frame_contrast
+        from tether.services.movies import movie_frames
+
+        _first_frame_contrast(movie_frames(reader))
+        raise AssertionError("the first frame of this movie should be refused")
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_movie_not_shown_says_why_and_whose_fault_it_is(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # A file the reader refuses and a file that opens but that the viewer refuses are told
+    # apart, each with its reason in the tooltip and on one Messages line (#2197).
+    import tifffile
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui import shell as shell_mod
+    from tether.gui.messages import Level
+
+    damaged = tmp_path / "damaged_010.tif"
+    damaged.write_bytes(b"not a TIFF")
+    frames = np.ones((5, 40, 48), dtype=np.float32)
+    frames[0, 3, 4] = np.nan
+    with_nan = tmp_path / "with_nan_011.tif"
+    tifffile.imwrite(with_nan, frames)
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: None)
+    monkeypatch.setattr(shell_mod, "_new_movie_panel", _ContrastPanel)
+
+    shell = _open(section_shell, _store(tmp_path, uri=str(damaged), second=with_nan))
+
+    assert shell.status_message.endswith("; 2 of 2 movie(s) not shown")
+    assert QtWidgets.QApplication.activeModalWidget() is None
+    switcher = shell.movie_switcher
+    assert [switcher.itemText(i) for i in range(2)] == [
+        "damaged_010.tif (cannot be opened)",
+        "with_nan_011.tif (cannot be shown)",
+    ]
+    lines = [m for m in shell.messages.history if " not shown: " in m.text]
+    assert [m.level for m in lines] == [Level.WARNING, Level.WARNING]
+    starts = (
+        "the name says TIFF, but the content is not a TIFF file",
+        "its first frame has a value that is not a number",
+    )
+    for row, (path, start) in enumerate(zip((damaged, with_nan), starts, strict=True)):
+        why, _, shown_path = switcher.itemData(row, QtCore.Qt.ItemDataRole.ToolTipRole).rpartition(
+            "\n"
+        )
+        assert why.startswith(start)
+        assert shown_path == str(path)
+        # One line, with the movie's name and the reason, and no path in it.
+        assert lines[row].text == f"Movie {path.name} not shown: {' '.join(why.split())}"
+        assert str(tmp_path) not in lines[row].text
+
+    # Curate shown again tries both again (#1563), and does not repeat the two warnings.
+    assert shell.refresh_movies()
+    assert [m for m in shell.messages.history if " not shown: " in m.text] == lines
+    assert switcher.itemText(1) == "with_nan_011.tif (cannot be shown)"
+
+    # The project opened again says them again, also when the files are back only later.
+    assert shell.close_project()
+    away = [path.rename(path.with_suffix(".away")) for path in (damaged, with_nan)]
+    assert shell.load_project(tmp_path / "m.tether") is not None, shell.status_message
+    assert switcher.itemText(0) == "damaged_010.tif (file missing)"
+    for path in away:
+        path.rename(path.with_suffix(".tif"))
+    assert shell.refresh_movies()
+    again = [m.text for m in shell.messages.history if " not shown: " in m.text]
+    assert again == [m.text for m in lines] * 2
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (PermissionError(13, "Permission denied", "{path}"), "Permission denied"),
+        (
+            ValueError("{path} is not memory-mappable; the lazy reader needs a TIFF."),
+            "the file is not an uncompressed TIFF that keeps its frames one after another, or "
+            "it is incomplete",
+        ),
+        (ValueError("movie m.tif cannot be opened: file missing"), "file missing"),
+        # The text of a library, one that names another path, and one that says nothing.
+        (IndexError("index 0 out of range(0)"), None),
+        (ValueError("{path}: needs /home/someone/python, which is not a file"), None),
+        (ValueError(r"{path}: needs C:\Users\someone\python.exe"), None),
+        (ValueError("{path}: needs ~/python, which is not a file"), None),
+        (RuntimeError("{path}: NullPointerException: null"), None),
+        (RuntimeError(), None),
+    ],
+)
+def test_the_reason_of_a_refused_movie_is_text_for_a_user(tmp_path, error, reason) -> None:
+    from types import SimpleNamespace
+
+    from tether.gui.shell import _movie_refusal
+
+    path = tmp_path / "m.tif"
+    error.args = tuple(
+        a.replace("{path}", str(path)) if isinstance(a, str) else a for a in error.args
+    )
+    movie = SimpleNamespace(path=path, name=path.name)
+
+    expected = reason or "Tether cannot read the file, which may be damaged or incomplete"
+    assert _movie_refusal(movie, None, error) == expected
+
+
+def test_a_path_in_the_text_of_an_error_is_found() -> None:
+    from tether.gui.shell import _ABSOLUTE_PATH
+
+    for text in (
+        "/home/u/x",
+        "names '/home/u/x'",
+        "path:/home/u/x",
+        "`/home/u/x`",
+        "see ~/x.txt",
+        "see ~user/x.txt",
+        r"see ~\x.txt",
+        r"names C:\Users\u",
+        "names C:/Users/u",
+        r"names \\srv\share",
+        "names //srv/share",
+        "file:///home/u/x",
+    ):
+        assert _ABSOLUTE_PATH.search(text), text
+    for text in (
+        "8-bit and/or 16-bit pixels, about ~5 GB, 1/2 of it",
+        "see https://example.org/guide",
+        r"`<folder>/bin/python`, or `<folder>\python.exe` on Windows",
+        "`micromamba create -p <folder> -f bioformats/conda-lock.yml`",
+        "Tether reads: TIFF (.tif, .tiff); CZI (.czi).",
+    ):
+        assert not _ABSOLUTE_PATH.search(text), text
 
 
 def test_a_failed_panel_build_is_reported_not_raised(section_shell, tmp_path, monkeypatch) -> None:

@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The same bytes on every OS: README.md gives the SHA-256 of the script.
+tmaven_state_scan.py -text
