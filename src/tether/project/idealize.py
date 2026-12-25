@@ -81,7 +81,7 @@ from tether.idealize.driver import (
     run_vbfret,
     states_from_idealized,
 )
-from tether.idealize.smd import read_smd, write_smd
+from tether.idealize.smd import DEFAULT_GROUP, write_smd
 from tether.idealize_choices import IDEALIZE_METHODS
 from tether.imaging.extract import read_molecules, read_traces
 from tether.project._guarded_publish import _replace_project
@@ -393,8 +393,13 @@ def _require_chosen_molecules(smd_path: Path, chosen: list[str]) -> None:
 
     The sidecar fits the rows of the SMD, so its ``molecule_id`` values, read back after the
     fit, are the molecules of the model. Called before anything is written to the project.
+    Only the ids are read, so a large project needs no second copy of its traces here.
     """
-    fitted = read_smd(smd_path).molecule_ids or []
+    import h5py
+
+    with h5py.File(smd_path, "r") as f:
+        stored = f.get(f"{DEFAULT_GROUP}/tether/molecule_id")
+        fitted = [] if stored is None else [_to_str(x) for x in stored[()]]
     if fitted != chosen:
         others = len(set(fitted).symmetric_difference(chosen))
         raise ValueError(
