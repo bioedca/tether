@@ -33,15 +33,17 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 * the plot list has three groups, no PRD code in an entry, a line on what each plot shows and
   the reason an entry's needs are not met; the code is in the Expert tooltip only (#1974).
 * a plot whose molecules lack a fit says so and offers **Idealize now…**, which opens the
-  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978).
+  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978);
 * a change of the bins moves no other setting, a layer's swatch keeps its color in a selected
   row, a heatmap with nothing to count says "No data" and draws no color field, and the note of
-  the alpha shape and the stamp of an export lie on no other text or line (#2150).
+  the alpha shape and the stamp of an export lie on no other text or line (#2150);
+* a project selects the same model when it opens, whatever project was open before (#2209).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import threading
 from dataclasses import replace
 
@@ -416,6 +418,64 @@ def test_a_new_project_empties_the_layer_list(section, modelled, tmp_path) -> No
     section.set_project(None)
     assert section.series == () and section.layers.count() == 0
     assert section.empty_text == "Open a project to draw a plot."
+
+
+@pytest.mark.parametrize(
+    ("before", "models"),
+    [
+        (["vbgmm"], [MODEL]),
+        (["vbgmm"], ["ebhmm", "vbgmm"]),
+        (["ebhmm", "vbgmm"], ["ebhmm", "vbgmm"]),
+    ],
+    ids=["one-model", "another-list", "the-same-list"],
+)
+def test_a_project_selects_the_same_model_whatever_was_open_before(
+    section, modelled, tmp_path, monkeypatch, before, models
+) -> None:
+    from tether.gui import analysis_section
+
+    path, _keys = modelled
+    other = tmp_path / "other.tether"
+    shutil.copy(path, other)
+    lists = {path: models, other: before}
+    monkeypatch.setattr(analysis_section, "idealization_models", lambda project: lists[project])
+    section.set_project(path)  # the first project of this page
+    first = section.model_name
+    assert first == models[0]
+
+    section.set_project(other)
+    section.set_model(before[-1])
+    section.set_project(path)
+    assert section.model_name == first
+
+    # The open project opened again: the same rule. A new draw or a new fit keeps the choice.
+    section.set_model(models[-1])
+    section.refresh()
+    assert section.model_name == models[-1]
+    lists[path] = ["added", *models]
+    section.refresh()
+    assert section.model_combo.count() == len(models) + 1
+    assert section.model_name == models[-1]
+    section.set_project(path)
+    assert section.model_name == "added"
+
+
+def test_a_project_opened_after_another_draws_a_plot_that_reads_its_model(
+    section, modelled, tmp_path
+) -> None:
+    from _analysis_store import build_store_with_model
+
+    states = np.array([[0, 0, 1, 1, 0, 0, 1, 1, 0, 0]] * 2)
+    other, _keys = build_store_with_model(
+        tmp_path, states, np.array([0.25, 0.75]), model_name="vbgmm", name="other.tether"
+    )
+    path, _keys = modelled
+    section.set_project(other.path)
+    assert section.model_name == "vbgmm"
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    assert section.model_name == MODEL
+    assert section.outcome.drawn and section.empty_text is None
 
 
 def test_an_unexpected_failure_is_shown_not_raised(section, modelled, monkeypatch) -> None:

@@ -1934,7 +1934,8 @@ class AnalysisSection:
         outside its own project (ADR-0124), so keeping them would draw empty series. A
         project with molecules then holds one default layer, *All molecules*, and the
         current plot is drawn over it with no further action (#1973). The draw puts no
-        summary in the status bar: opening a project keeps its own message there.
+        summary in the status bar: opening a project keeps its own message there. The model
+        selected is the one a new page selects for the project, whatever was open before.
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
@@ -1950,6 +1951,10 @@ class AnalysisSection:
             self._layers.addItem(ALL_MOLECULES)
             self._layers.setCurrentRow(0)
             self._default_layer = True
+        # The models of the project before it must not decide which one is selected (#2209).
+        blocker = self._model_combo.blockSignals(True)
+        self._model_combo.clear()
+        self._model_combo.blockSignals(blocker)
         self._reload_models(reset_states=True)
         self._rebuild_add_menu()
         self.refresh(announce=False)
