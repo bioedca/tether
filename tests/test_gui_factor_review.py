@@ -224,10 +224,18 @@ def test_each_reason_is_in_sight_with_its_button_at_the_first_places(shell, qtbo
     assert _cut(review, "gamma") == []
 
 
-def test_a_low_dock_scrolls_to_the_whole_page_and_no_part_covers_another(shell, qtbot, tmp_path):
-    """#2188: with no room for the evidence and the reasons, the page is as high as both."""
+@pytest.mark.parametrize("size", [(900, 420), (1366, 768)])
+def test_a_low_dock_scrolls_to_the_whole_page_and_no_part_covers_another(
+    shell, qtbot, tmp_path, size
+):
+    """#2188: with no room for the evidence and the reasons, the page is as high as both.
+
+    #2265: the part that scrolls is as high as the trace, so the whole trace shows at once.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
     path = _gamma_project(tmp_path, [A] * 12)
-    shell.window.resize(900, 420)
+    shell.window.resize(*size)
     with qtbot.waitExposed(shell.window):
         shell.window.show()
     review = _open(shell, path)
@@ -242,6 +250,18 @@ def test_a_low_dock_scrolls_to_the_whole_page_and_no_part_covers_another(shell, 
     assert hint.geometry().bottom() < page.widget().height()
     assert review._gm_graphics.height() >= 140
     assert review._gm_table.geometry().bottom() < review._gm_graphics.geometry().top()
+
+    evidence = review._gm_graphics.parentWidget()
+    while not isinstance(evidence, QtWidgets.QScrollArea):
+        evidence = evidence.parentWidget()
+    assert evidence is not page
+    assert evidence.viewport().height() >= review._gm_graphics.height()
+    trace = review._gm_graphics.viewport()
+    for area in (evidence, page):
+        top = trace.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
+        area.verticalScrollBar().setValue(top)
+    QtWidgets.QApplication.processEvents()
+    assert trace.visibleRegion().boundingRect().height() == trace.height()
 
 
 def test_each_button_of_the_dock_says_what_it_does(shell, tmp_path) -> None:
