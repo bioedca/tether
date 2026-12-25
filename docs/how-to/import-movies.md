@@ -149,13 +149,15 @@ The **Open project** group lists the source files of the project that is open.
 To link a moved file again:
 
 1. Select a source whose state is `file missing`.
-2. Select **Link again…** and choose the file at its new place.
+2. Select **Link again…** and choose the file at its new place. While the file dialog is open,
+   the line under the button and the status bar name the source.
 
 Tether reads the whole file and compares its checksum with the checksum that the project
 holds. Tether links the file only when the two are equal. A large movie takes some time to
 read, and the window stays live while Tether reads it.
 When Tether links a movie again, **Curate and correct** lists the movie from its new place at
 once. This is also true when **Curate and correct** shows beside the Import dock.
+The source stays selected, also when it moves to another row of the list.
 
 The frame-time table names each movie by its file name.
 

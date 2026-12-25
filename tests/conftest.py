@@ -8,7 +8,9 @@ directory and never leak between tests, its own GUI preferences file
 (``TETHER_PREFERENCES_FILE``, ADR-0122) and its own message log folder (``TETHER_LOG_DIR``,
 #627). ``XDG_CONFIG_HOME`` points there too (and, on macOS, ``HOME``), so the application
 settings of ADR-0095 (the update-check answer and the trace colours) are read from that tree
-and not from the real one. Subprocesses a test starts inherit all of them.
+and not from the real one. Subprocesses a test starts inherit all of them. Matplotlib has one
+folder for the whole run (``_give_matplotlib_one_folder`` below), so no test reads or writes the
+real one.
 
 A test marked ``workstation`` needs private laboratory data. It runs in no CI job, on purpose:
 ``scripts/workstation/run_private_checks.py`` runs it from a scheduled task on the maintainer's
@@ -41,11 +43,14 @@ imports only the standard library and pytest, and it loads the runner module onl
 
 from __future__ import annotations
 
+import atexit
 import functools
 import gc
 import importlib.util
 import os
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -57,6 +62,44 @@ import pytest
 # copy loads no plugin. `tests/test_pytest_processes.py` holds this repository to loading it.
 _PROCESSES_PLUGIN = Path(__file__).with_name("_pytest_processes.py")
 pytest_plugins = ("_pytest_processes",) if _PROCESSES_PLUGIN.is_file() else ()
+
+#: The folder that matplotlib has in every process of this run (#2264). The first process of the
+#: run makes it and sets this variable, and each process that starts from there inherits it.
+MATPLOTLIB_FOLDER_ENV = "TETHER_TEST_MATPLOTLIB_FOLDER"
+_made_here: list[tuple[str, int]] = []  # that folder and this process, where this one made it
+
+
+def _give_matplotlib_one_folder() -> None:
+    """Point ``MPLCONFIGDIR`` at one new folder for the whole run, and remove it at the end.
+
+    Matplotlib keeps its list of the fonts of the system there. On macOS it asks
+    ``system_profiler`` for them, which takes 14 to 20 s on the runner, and it looks for the list
+    under ``HOME``, which each test has for itself (``_private_user_lock_dir`` below). So a
+    process that first imported matplotlib in a test built the list again, and so did each
+    process that a test started.
+
+    This runs when the file loads, because matplotlib reads the variable once, at its import.
+    The processes of a split run (ADR-0176), the pytest-xdist workers and the Python processes
+    that a test starts find the folder in ``MATPLOTLIB_FOLDER_ENV`` and use it. A folder that the
+    person who runs the tests has set in ``MPLCONFIGDIR`` is neither read nor written.
+    """
+    folder = os.environ.get(MATPLOTLIB_FOLDER_ENV, "")
+    if not os.path.isdir(folder):
+        folder = tempfile.mkdtemp(prefix="tether-tests-matplotlib-")
+        os.environ[MATPLOTLIB_FOLDER_ENV] = folder
+        _made_here.append((folder, os.getpid()))
+        atexit.register(_remove_the_matplotlib_folder)
+    os.environ["MPLCONFIGDIR"] = folder
+
+
+def _remove_the_matplotlib_folder() -> None:
+    """Remove the folder in the process that made it, and not in a fork of that process."""
+    for folder, maker in _made_here:
+        if os.getpid() == maker:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+_give_matplotlib_one_folder()
 
 _RUNNER = Path(__file__).resolve().parents[1] / "scripts" / "workstation" / "run_private_checks.py"
 _OTHER_TIERS = ("large", "sidecar", "deep", "bioformats")
@@ -163,13 +206,20 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 #: A pass of the garbage collector over the whole heap waits this many times as long as the
 #: last one took, so these passes take at most a sixth of a session.
 _FULL_PASS_WAIT = 5
+#: It also waits until the tests since the last one left this share of the objects that one kept
+#: (the interpreter has the same rule, with the same share, for its own full passes) ...
+_FULL_PASS_SHARE = 0.25
+#: ... or until this many times its length has gone by: a few objects can hold much memory.
+_FULL_PASS_LONGEST_WAIT = 50
 
 
 class _FullPass:
-    """The last pass over the whole heap: when it ended (``time.monotonic``) and its length."""
+    """The last pass over the whole heap, and what the tests after it left."""
 
-    ended = 0.0
-    took = 0.0
+    ended = 0.0  # time.monotonic
+    took = 0.0  # seconds
+    kept = 0  # objects that were alive after it
+    left = 0  # objects that the tests since then left alive
 
 
 def _read_the_whole_heap() -> None:
@@ -178,6 +228,16 @@ def _read_the_whole_heap() -> None:
     gc.collect()
     _FullPass.ended = time.monotonic()
     _FullPass.took = _FullPass.ended - started
+    _FullPass.kept, _FullPass.left = len(gc.get_objects()), 0
+
+
+def _a_full_pass_is_due() -> bool:
+    """Whether the next pass over the whole heap has waited long enough (#2094)."""
+    waited = time.monotonic() - _FullPass.ended
+    if waited < _FULL_PASS_WAIT * _FullPass.took:
+        return False
+    enough = _FullPass.left >= _FULL_PASS_SHARE * _FullPass.kept
+    return enough or waited >= _FULL_PASS_LONGEST_WAIT * _FullPass.took
 
 
 def _hide_modal_windows_left_open() -> None:
@@ -251,8 +311,9 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     the permanent generation (``gc.freeze``). A pass during the test, automatic or asked for,
     reads only what the test made, so a test still frees its own garbage as before. After the
     test the heap is unfrozen, and a pass over all of it runs here, on the main thread, where
-    no wait is open and no clock runs. That pass is not repeated before ``_FULL_PASS_WAIT``
-    times its own length has gone by.
+    no wait is open and no clock runs. ``_a_full_pass_is_due`` says when: with the wait of
+    ``_FULL_PASS_WAIT`` alone the passes took a sixth of every session, however little there was
+    to free (#2094), so a pass also waits until the tests have left enough new objects.
 
     Nothing is kept for good: what an earlier test left is freed by the next of these passes
     after it becomes garbage, where the collector alone freed it at a moment of its choosing.
@@ -272,8 +333,9 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     _hide_modal_windows_left_open()
     _take_the_focus_from_a_hidden_window()
     _delete_what_the_test_scheduled()
+    _FullPass.left += len(gc.get_objects())  # what is not frozen: this test made it
     gc.unfreeze()
-    if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
+    if _a_full_pass_is_due():
         _read_the_whole_heap()
 
 
@@ -310,7 +372,16 @@ def pytest_xdist_setupnodes(config: pytest.Config, specs: object) -> None:
     with it the BLAS library, before this file loads there. The processes that a test starts
     inherit the variables too. A value that is already set stays. A session without workers
     sets nothing, because its one process has the cores to itself.
+
+    A wrong number of shifts (``pytest_xdist_make_scheduler`` below) stops the session here,
+    because pytest-xdist asks for the scheduler only after it has started the workers. A
+    session that ends then interrupts them, and a worker that is interrupted while it imports
+    Qt can leave a crash dump (#2231).
     """
+    asked = os.environ.get(SHIFTS_ENV, "")
+    wrong = asked and (not asked.isdecimal() or int(asked) < 1)
+    if wrong and config.getoption("dist", "no") == "load":
+        raise pytest.UsageError(f"{SHIFTS_ENV} must be a whole number of shifts: {asked!r}")
     for name in THREAD_COUNT_ENVS:
         os.environ.setdefault(name, "1")
 
@@ -336,13 +407,12 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
     run the rest, so no more than three workers run tests at a time.
     Each shift is the ``load`` distribution of pytest-xdist, unchanged. It is one
     session with one report, and which tests run does not change. Other distributions, and a
-    session without the variable, keep the scheduler of pytest-xdist.
+    session without the variable, keep the scheduler of pytest-xdist. A value that is no whole
+    number of shifts does not come this far (``pytest_xdist_setupnodes`` above).
     """
     asked = os.environ.get(SHIFTS_ENV, "")
     if not asked or config.getoption("dist", "no") != "load":
         return None
-    if not asked.isdecimal() or int(asked) < 1:
-        raise pytest.UsageError(f"{SHIFTS_ENV} must be a whole number of shifts: {asked!r}")
     from xdist.scheduler import LoadScheduling
 
     class LoadInShifts(LoadScheduling):
@@ -439,7 +509,8 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
     Nothing pytest reports is lost: the JUnit report, the summary and the unraisable-exception
     check are done by now. What is skipped is the interpreter's teardown (the garbage collector
-    over every object the session left, module by module) and the ``atexit`` handlers.
+    over every object the session left, module by module) and the ``atexit`` handlers. The one
+    handler of this file is called here for that reason.
     """
     session = config.stash.get(_SESSION, None)
     # Only a run that ended normally: after a usage or internal error pytest prints the error
@@ -448,6 +519,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         return
     if session.exitstatus not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
         return
+    _remove_the_matplotlib_folder()
     for stream in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__):
         try:
             stream.flush()

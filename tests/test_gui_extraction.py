@@ -196,8 +196,46 @@ def test_a_completed_preview_gives_every_stage_an_ok_outcome_and_a_detail() -> N
     details = {row[0]: row[2] for row in rows}
     assert details["detect"] == "3 donor, 3 acceptor spots"
     assert details["pair"] == "3 control-point pairs"
+    rms = preview.registration.rms_residual
+    assert details["register"] == f"RMS {rms:.3f} px, gate 0.5 px (native)"
     assert details["colocalize"].startswith("3 molecules (partner-in-both 3")
     assert details["extract"] == f"3 traces of {_N_FRAMES} frames"
+
+
+def _tmap_channels():
+    """The two decoded channels of a ``.tmap`` for the synthetic movie, +1 px in its half."""
+    from tether.imaging.register import PolyTransform2D, TmapChannel
+
+    def shift(dx: float) -> PolyTransform2D:
+        a, b = np.array([dx, 1.0, 0, 0, 0, 0]), np.array([0, 0, 1.0, 0, 0, 0])
+        return PolyTransform2D(a=a, b=b, norm_xy=np.eye(3), norm_uv=np.eye(3))
+
+    none = np.zeros((0, 2))
+    return {
+        0: TmapChannel(0, np.array([[1, 1], [64, 48]]), none, shift(0.0), shift(0.0)),
+        1: TmapChannel(1, np.array([[1, 49], [64, 96]]), none, shift(1.0), shift(-1.0)),
+    }
+
+
+@pytest.mark.parametrize("source", ["tmap", "map_path"])
+def test_a_residual_that_was_not_measured_is_said_in_words(tmp_path, monkeypatch, source) -> None:
+    """A ``.tmap``, or a map file made from one, has no residual to show (#2226)."""
+    from tether.imaging.calibrate import registration_map_from_tmap, save_map
+    from tether.project import extract
+
+    if source == "tmap":  # the one real .tmap is in the large tier, so its decode is replaced
+        path = tmp_path / "beads.tmap"
+        path.write_bytes(b"decoded by the line below")
+        monkeypatch.setattr(extract, "read_tmap", lambda _path: _tmap_channels())
+    else:
+        path = save_map(registration_map_from_tmap(_tmap_channels()), tmp_path / "beads.npz")
+    movie, preview = sp.run_preview(
+        _write_movie(tmp_path / "movie.tif"), ExtractOptions(), **{source: path}
+    )
+    movie.close()
+    assert np.isnan(preview.registration.rms_residual)
+    row = next(row for row in sp.stage_rows(preview) if row[0] == "register")
+    assert row == ("register", "ok", "no control points to measure a residual (imported)")
 
 
 def test_a_failed_stage_says_why_and_later_stages_are_not_run() -> None:
@@ -1075,11 +1113,57 @@ def test_a_map_of_another_pixel_size_is_refused_under_the_form(page, qtbot, tmp_
     _wait(qtbot, page)
     with pytest.raises(ExtractionError) as by_extract:
         extract_movie(movie, tmp_path / "out.tether", map_path=map_path)
-    assert page.error_label.text() == f"Preview failed: {by_extract.value}"
+    # The reason of extraction, with the window's words in place of --map (#2198).
+    assert page.error_label.text() == f"Preview failed: {by_extract.value.window_text}"
+    assert by_extract.value.window_text.startswith(
+        "movie.tif: could not use the channel map file beads.npz: the map cannot be reused"
+    )
     # No stage table or overlay from the refused map, and nothing of the last preview.
     assert {row[1] for row in _table(page)} == {ex.NOT_RUN_YET}
     assert page.overlay_views == ()
     assert page.panels[0].movies == []
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize(
+    ("source", "name", "words"),
+    [
+        (
+            "tmap",
+            "broken.tmap",
+            "the Deep-LASI .tmap broken.tmap: the file is damaged or not a Deep-LASI .tmap",
+        ),
+        (
+            "map-file",
+            "broken.npz",
+            "the channel map file broken.npz: the file is damaged or not a channel map of Tether",
+        ),
+    ],
+    ids=["tmap", "map-file"],
+)
+def test_a_map_that_cannot_be_used_is_named_without_an_option(
+    page, qtbot, tmp_path, source, name, words
+) -> None:
+    """Preview, Extract and the aperture review name the file and a plain reason (#2198)."""
+    broken = tmp_path / name
+    broken.write_text("not a map")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_registration(source, broken)
+
+    assert page.preview() is True
+    _wait(qtbot, page)
+    texts = [page.error_label.text(), page.messages[-1]]
+    assert page.extract(tmp_path / "out.tether") is True
+    _wait(qtbot, page)
+    texts += [page.result_label.text(), page.messages[-1]]
+    assert page.apertures.review() is True
+    qtbot.waitUntil(lambda: not page.apertures.busy, timeout=60_000)
+    texts += [page.apertures.counts_label.text(), page.messages[-1]]
+
+    kinds = ["Preview", "Preview", "Extraction", "Extraction", "Review", "Aperture review"]
+    assert texts == [f"{kind} failed: could not use {words}" for kind in kinds]
+    assert not (tmp_path / "out.tether").exists()
 
 
 @pytest.mark.gui

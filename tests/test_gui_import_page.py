@@ -10,8 +10,8 @@ swap with the frame view before apply, the frame steps, a recipe, the use in the
 page, the link again of a moved source and a frame time from you that stays not verified until
 confirmed, and the page as the Import dock of the shell's Prepare section. The last tests are the
 dock's usability (#1944): the outputs in view, a frame time typed before a project exists and
-carried into the extraction, the file names of the frame times, and the frame view's controls.
-The file names come with no read of a molecule (#2055).
+carried into the extraction, the file names of the frame times, and the frame view's controls,
+in a narrow dock too (#2228). The file names come with no read of a molecule (#2055).
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import sys
 import threading
 
 import pytest
@@ -1427,6 +1428,105 @@ def test_the_end_of_a_read_does_not_move_a_drag_of_the_slider(page, qtbot, tmp_p
     assert page._frame_label.text() == f"Frame {held + 1} of {frames}"
 
 
+# --- a narrow dock (#2228) ----------------------------------------------------------------
+
+
+@needs_qt
+def test_a_narrow_dock_shows_every_control_without_a_sideways_scroll(page, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif", frames=1200))
+    page.widget.resize(345, 700)
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    QtWidgets.QApplication.processEvents()
+    assert page.widget.width() == 345
+    label, slider = page._frame_label, page.frame_slider
+    assert label.text() == "Frame 1 of 1200"
+    assert label.width() >= label.sizeHint().width()  # the text is whole
+
+    # Each control, with the part of it past the right edge: a failure names the wide row.
+    viewport = page._scroll.viewport()
+    kinds = (QtWidgets.QAbstractButton, QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)
+    inside = page._scroll.widget()
+    controls = [label, slider, *(w for kind in kinds for w in inside.findChildren(kind))]
+    assert {page._confirm_button, *page._level_fields} <= set(controls)
+    past = {
+        w.accessibleName() or w.text(): over
+        for w in controls
+        if w.isVisible()
+        and (over := w.mapTo(viewport, QtCore.QPoint(w.width(), 0)).x() - viewport.width()) > 0
+    }
+    assert not past
+    assert page._scroll.horizontalScrollBar().maximum() == 0
+
+    # Wide enough to use: the width the style prefers, and on Linux, whose fonts gave the
+    # number, the 95 px of the slider before #2205.
+    assert slider.width() >= slider.sizeHint().width()
+    if sys.platform == "linux":
+        assert slider.width() >= 95
+
+
+@needs_qt
+def test_a_narrow_dock_shows_the_whole_origin_of_a_frame_time(page, qtbot, tmp_path) -> None:
+    """At 345 px a person can tell a frame time "not verified" from one "confirmed"."""
+    from pyqtgraph.Qt import QtWidgets
+
+    project = build_project(tmp_path, name="p.tether")
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        movie_id = page.frame_times[0].movie_id
+        table = page.time_table
+        page.widget.resize(345, 700)
+        with qtbot.waitExposed(page.widget):
+            page.widget.show()
+
+        def assert_whole(text: str) -> None:
+            QtWidgets.QApplication.processEvents()
+            item = table.item(0, 2)
+            assert item.text() == text
+            cell = table.visualItemRect(item)
+            assert cell.right() < table.viewport().width()  # no part past the edge of the table
+            assert table.rowHeight(0) >= table.sizeHintForRow(0)  # each wrapped line has room
+            words = (table.fontMetrics().horizontalAdvance(word) for word in text.split())
+            assert max(words) < cell.width()
+
+        for seconds, scale in ((0.1, 1.0), (0.2, 1.15)):  # a larger font needs a taller row
+            font = QtWidgets.QApplication.font()
+            font.setPointSizeF(font.pointSizeF() * scale)
+            table.setFont(font)
+            assert page.give_frame_time(movie_id, seconds)
+            assert_whole("from you, not verified")
+            assert page.confirm_frame_time(movie_id)
+            assert_whole("from you, confirmed")
+    finally:
+        project.release_lock()
+
+
+@needs_qt
+def test_another_frame_does_not_move_the_slider_in_a_narrow_dock(page, qtbot, tmp_path) -> None:
+    """Means of one to five characters keep the **Halves** row, and all below it, in place."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    data = np.zeros((_FRAMES, _H, _W), dtype="uint16")
+    data[1], data[2], data[3] = 5, 1234, 489
+    data[3, 0] += 13  # a mean with a decimal
+    tifffile.imwrite(tmp_path / "a.tif", data, photometric="minisblack")
+    _add(page, qtbot, tmp_path / "a.tif")
+    page.widget.resize(345, 700)
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    places = {}
+    for index in (0, 1, 2, 3):
+        _show(page, qtbot, index)
+        QtWidgets.QApplication.processEvents()
+        top = page.frame_slider.mapTo(page._scroll.widget(), QtCore.QPoint(0, 0)).y()
+        places[page.halves_label.text()] = top
+    assert len(places) == 4  # four texts
+    assert len(set(places.values())) == 1, places
+
+
 # --- the two halves of the frame on show (#1952) ----------------------------------------
 
 
@@ -1467,3 +1567,166 @@ def test_a_movie_pair_has_no_halves_row(page, qtbot, tmp_path) -> None:
     assert page.entries[0].is_pair
     assert page.halves is None and page.halves_label.text() == ""
     assert not page._layout_form.isRowVisible(page.halves_label)
+
+
+# --- the selection of the project's tables (#2200) -----------------------------------------
+
+
+def _project_with_two_moved_movies(tmp_path, name: str = "two.tether"):
+    """A project whose movies ``a.tif`` and ``b.tif`` have no stored record and are elsewhere."""
+    project = build_project(tmp_path, name=name)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(exist_ok=True)
+    files = [_write_movie(elsewhere / f"{stem}.tif", seed=ord(stem)) for stem in "ab"]
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies/table"]
+        table.resize((2,))
+        rows = [table[0], table[0]]
+        for file, row in zip(files, rows, strict=True):
+            row["movie_id"] = file.stem.encode()
+            row["uri"] = file.name.encode()
+            row["sha256"] = hashlib.sha256(file.read_bytes()).hexdigest().encode()
+        for index, row in enumerate(rows):
+            table[index] = row
+    return project, files
+
+
+def _names(table) -> list[str]:
+    return [table.item(row, 0).text() for row in range(table.rowCount())]
+
+
+def _highlighted(table) -> list[str]:
+    """The first cell of each highlighted row, which is also the row the buttons act on."""
+    rows = sorted({index.row() for index in table.selectedIndexes()})
+    assert rows == ([table.currentRow()] if table.currentRow() >= 0 else [])
+    return [table.item(row, 0).text() for row in rows]
+
+
+@needs_qt
+def test_a_source_linked_again_stays_selected_when_its_row_changes(page, qtbot, tmp_path) -> None:
+    project, (_a, b) = _project_with_two_moved_movies(tmp_path)
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        assert _names(page.source_table) == ["a.tif", "b.tif"]
+        page.source_table.selectRow(1)
+        assert page.relink(page.sources[1].source_id, b)
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+    finally:
+        project.release_lock()
+    assert "Linked b.tif again" in page.message
+    # The source linked again has a stored record now, and those come first.
+    assert _names(page.source_table) == ["b.tif", "a.tif"]
+    assert _highlighted(page.source_table) == ["b.tif"]
+
+
+@needs_qt
+def test_the_selected_source_and_movie_stay_selected_after_a_refresh(page, qtbot, tmp_path) -> None:
+    project, (_a, b) = _project_with_two_moved_movies(tmp_path)
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        assert _highlighted(page.source_table) == _highlighted(page.time_table) == []
+        page.source_table.selectRow(0)
+        page.time_table.selectRow(1)
+
+        def kept() -> bool:
+            return (_highlighted(page.source_table), _highlighted(page.time_table)) == (
+                ["a.tif"],
+                ["b.tif"],
+            )
+
+        movie_id = page.frame_times[1].movie_id
+        assert page.give_frame_time(movie_id, 0.1) and kept()
+        assert page.confirm_frame_time(movie_id) and kept()
+        # The link of the other source moves the selected one down a row.
+        assert page.relink(page.sources[1].source_id, b)
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+        assert _names(page.source_table) == ["b.tif", "a.tif"] and kept()
+        page.set_project(project.path, None)  # the same project, read-only
+        assert kept()
+    finally:
+        project.release_lock()
+
+
+@needs_qt
+def test_another_project_opens_with_no_source_and_no_movie_selected(page, tmp_path) -> None:
+    first, _files = _project_with_two_moved_movies(tmp_path, "first.tether")
+    # The second project holds the same ids, as a copy of a project does.
+    second, _files = _project_with_two_moved_movies(tmp_path, "second.tether")
+    page.set_project(first.path, None)
+    page.source_table.selectRow(1)
+    page.time_table.selectRow(1)
+    page.set_project(second.path, None)
+    assert _names(page.source_table) == ["a.tif", "b.tif"]
+    assert _highlighted(page.source_table) == _highlighted(page.time_table) == []
+
+
+# --- the name of the source that Link again asks for (#2232) --------------------------------
+
+
+@needs_qt
+def test_link_again_names_the_source_on_the_page_while_its_dialog_is_open(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    """The macOS file dialog has no title, so the page and the status bar name the file."""
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    from tether.gui.messages import Level, classify
+
+    project, (_a, b) = _project_with_two_moved_movies(tmp_path)
+    page.widget.resize(480, 400)  # shorter than its contents
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    page.set_project(project.path, None)
+    page.source_table.selectRow(1)
+    [area] = page.widget.findChildren(QtWidgets.QScrollArea)
+
+    def on_screen() -> list[str]:
+        """The text of each label that is wholly in view."""
+        labels = page.widget.findChildren(QtWidgets.QLabel)
+        return [w.text() for w in labels if w.visibleRegion().boundingRect() == w.rect()]
+
+    def button_at_the_lower_edge() -> None:
+        button = page._relink_button
+        area.verticalScrollBar().setValue(
+            button.mapTo(area.widget(), button.rect().bottomLeft()).y()
+            + 1
+            - area.viewport().height()
+        )
+        assert button.visibleRegion().boundingRect() == button.rect()
+
+    accessible = QtGui.QAccessible.queryAccessibleInterface
+    titles, seen, spoken, answer = [], [], [], ""
+
+    def stand_in(_parent, title, *_args):
+        titles.append(title)
+        seen.append([text for text in on_screen() if "b.tif" in text] + page.lines[-1:])
+        spoken.append(accessible(page._relink_note).text(QtGui.QAccessible.Text.Name))
+        return answer, ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", stand_in)
+    asked = "Link again: choose b.tif at its new place"
+
+    button_at_the_lower_edge()
+    page._relink_button.click()  # cancelled
+    assert seen == [[asked, asked]]  # under the button, and in the status bar
+    assert spoken == [asked]  # by a screen reader
+    assert page.message == page.lines[-1] == "Nothing was linked: no file chosen for b.tif"
+    named_so = [line.replace("b.tif", "not lost, failed: b.tif") for line in page.lines]
+    assert {classify(line) for line in [*page.lines, *named_so]} == {Level.INFO}
+    texts = [w.text() for w in page.widget.findChildren(QtWidgets.QLabel)]
+    assert not any("choose" in text for text in texts)
+
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        answer = str(b)
+        button_at_the_lower_edge()
+        page._relink_button.click()
+        assert seen[1] == [asked, asked] and page._relink_note.isHidden()
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+    finally:
+        project.release_lock()
+    assert "Linked b.tif again" in page.message
+    assert titles == ["Find b.tif"] * 2  # for the systems whose dialog shows it

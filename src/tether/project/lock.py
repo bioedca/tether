@@ -756,7 +756,7 @@ def _read_tolerant(lp: Path) -> tuple[LockInfo | None, bool]:
         text = lp.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None, False
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # unreadable, or bytes that are not text
         return None, True
     try:
         return LockInfo.from_dict(json.loads(text)), False
@@ -1035,14 +1035,21 @@ def _identity_locked_error(
     return LockedError(current, stale=stale, path=holder_lp)
 
 
-def _take_over_spellings(record: _IdentityRecord, info: LockInfo) -> tuple[str, ...]:
-    """Write ``info`` into every ``<file>.lock`` the record's owner holds (an alias steal)."""
+def _take_over_spellings(
+    record: _IdentityRecord, info: LockInfo, *, replace_corrupt: bool
+) -> tuple[str, ...]:
+    """Write ``info`` into every ``<file>.lock`` that carries the record's nonce.
+
+    A corrupt ``<file>.lock`` names no owner, so only a steal or a recovery replaces it
+    (``replace_corrupt=True``). An ordinary renewal leaves it, and its name, alone.
+    """
     taken = []
     for spelling in (record.project, *record.also):
         lp = lock_path(spelling)
         with _lifecycle_guard(lp):
             current, corrupt = _read_tolerant(lp)
-            if corrupt or (current is not None and current.nonce == record.info.nonce):
+            ours = current is not None and current.nonce == record.info.nonce
+            if ours or (corrupt and replace_corrupt):
                 _atomic_write(lp, info)
                 taken.append(spelling)
     return tuple(taken)
@@ -1230,7 +1237,8 @@ def read_lock(project_path: str | Path) -> LockInfo | None:
     Raises
     ------
     CorruptLockError
-        If the ``.lock`` sidecar exists but cannot be parsed (unknown owner).
+        If the ``.lock`` sidecar exists but cannot be parsed, or is not UTF-8 text
+        (unknown owner).
     """
     info, corrupt = _read_tolerant(lock_path(project_path))
     if corrupt:
@@ -1397,7 +1405,9 @@ def _claim_once(
                 dict.fromkeys(
                     spelling
                     for source in sources
-                    for spelling in _take_over_spellings(source, info)
+                    for spelling in _take_over_spellings(
+                        source, info, replace_corrupt=explicit_steal
+                    )
                     if not _same_spelling(spelling, project_path)
                 )
             )
@@ -1953,7 +1963,7 @@ def _recover_once(
                 assert record is not None
                 taken.append(record.project)
             for source in sources:
-                taken.extend(_take_over_spellings(source, info))
+                taken.extend(_take_over_spellings(source, info, replace_corrupt=True))
             also = tuple(
                 dict.fromkeys(
                     spelling for spelling in taken if not _same_spelling(spelling, project_path)

@@ -31,7 +31,9 @@ report given, the command writes the page's report beside the project first
 ([`report_path`][tether.services.correction_evidence.report_path]), as the application does,
 and removes it again when the write is refused or fails. A confirmation of the values that are
 confirmed already stores nothing, so it writes no report. Each result is read in the hold of the
-lock that wrote it, so it never joins two states (#1878). [`control_refusals`][] reads, with no
+lock that wrote it, so it never joins two states (#1878). A given report must name the project,
+the page and the factors of the decision, and a report never replaces the evidence of a stored
+approval (ADR-0179, #1879). [`control_refusals`][] reads, with no
 lock, why each action is not available now. The core is imported only when a command runs.
 """
 
@@ -54,7 +56,11 @@ if TYPE_CHECKING:
     from tether.project.correct import CorrectionSummary
     from tether.project.correction_versions import AppliedVersion, CorrectionVersion
     from tether.project.leakage_factors import LeakageFactor
-    from tether.services.correction_evidence import BleedthroughEvidence, Contributor
+    from tether.services.correction_evidence import (
+        BleedthroughEvidence,
+        Contributor,
+        DecidedFactor,
+    )
     from tether.services.corrections import CorrectionFailure
 
 __all__ = [
@@ -82,6 +88,7 @@ __all__ = [
     "CorrectRunRequest",
     "contributor_refusal",
     "control_refusals",
+    "is_recorded_evidence",
     "preview_correction_pass",
     "run_apply",
     "run_approve",
@@ -157,6 +164,9 @@ class CorrectReportRequest(Request):
 
     ``kind`` is one of [`REPORT_KINDS`][tether.services.correction_evidence.REPORT_KINDS].
     ``output`` is the JSON file; ``None`` names a new one in the folder beside the project.
+    ``condition``, ``alpha``, ``source`` and ``reference`` go together, with the bleedthrough
+    page only: they are the factor that a later ``correct bleedthrough`` confirms with this
+    report as its evidence, and the report names it.
     """
 
     COMMAND: ClassVar[str] = CORRECT_REPORT
@@ -166,6 +176,10 @@ class CorrectReportRequest(Request):
     project: str
     kind: str
     output: str | None = None
+    condition: str | None = None
+    alpha: float | None = None
+    source: str = ""
+    reference: str = ""
 
     def writes_project(self) -> bool:
         """Return ``False``: a report is written beside the project, never into it."""
@@ -450,27 +464,55 @@ def _locked(project: Project, work: Callable[[Project, Callable[[], None]], Any]
         project.release_lock()
 
 
-def _new_report(path: Path, kind: str) -> Path:
+def _new_report(path: Path, kind: str, factor: DecidedFactor | None) -> Path:
     """Write a new report of ``kind`` beside the project; return its JSON."""
     from tether.services.correction_evidence import report_path, write_report  # noqa: PLC0415
 
     target = report_path(path, kind)
     try:
-        write_report(path, kind, target)
+        write_report(path, kind, target, factor=factor)
     except (OSError, ValueError) as exc:
         raise CommandFailed(f"the {kind} report could not be written: {exc}") from exc
     return target
 
 
-def _evidence(held: Project, kind: str, given: str | None, written: list[Path]) -> Path:
+def _evidence(
+    held: Project,
+    kind: str,
+    given: str | None,
+    written: list[Path],
+    factor: DecidedFactor | None = None,
+) -> Path:
     """Return the report that is the evidence: ``given``, or a new one written now.
 
     The caller holds the writer lock, so the new report reads the project as the write that
-    records it will find it. A report written here is added to ``written``.
+    records it will find it, and a given one is compared with that project. For a symbolic link
+    the evidence is the file that it leads to, and a report with a linked image is refused.
+    ``factor`` is the bleedthrough factor that the write confirms. A report written here is
+    added to ``written``.
     """
+    from tether.project.approvals import report_files  # noqa: PLC0415
+    from tether.services.correction_evidence import given_report_refusal  # noqa: PLC0415
+
     if given is not None:
-        return Path(given)
-    report = _new_report(held.path, kind)
+        refusal = given_report_refusal(held.path, kind, given, factor=factor)
+        if refusal is not None:
+            raise RequestRefused(f"the report {given} cannot be the evidence: {refusal}")
+        # The approval records names. The name of a link would not lead back from the file.
+        file = Path(given)
+        file = file.resolve() if file.is_symlink() else file
+        try:
+            names = list(report_files(file))
+        except ValueError as exc:  # an image that cannot be read, such as a link to no file
+            raise RequestRefused(f"the report {given} cannot be the evidence: {exc}") from exc
+        for name in names:
+            if (file.parent / name).is_symlink():
+                raise RequestRefused(
+                    f"the report {given} cannot be the evidence: its image {name} is a "
+                    "symbolic link, so put the image itself there"
+                )
+        return file
+    report = _new_report(held.path, kind, factor)
     written.append(report)
     return report
 
@@ -507,6 +549,35 @@ def _is_project(target: Path, project: Path) -> bool:
         return os.path.samefile(target, project)
     except OSError:
         return False  # no file is there yet, so the write makes a new one
+
+
+def is_recorded_evidence(target: Path, project: Path) -> bool:
+    """Return whether a write to ``target`` changes the evidence of a stored approval.
+
+    An approval keeps the name and the SHA-256 of each evidence file, not its folder. So the
+    file at ``target`` is evidence when it has a recorded checksum and, by its path or by a
+    symbolic link, the name of that record. A file with the name and other content is not the
+    evidence that the approval recorded. A write goes through a hard link to a file whose name
+    and folder are not known here, so with one the checksum alone decides.
+
+    ``tether correct report`` and **Save report…** of the Factor review page both ask this
+    before they write (#2207). Raises ``KeyError``, ``OSError`` or ``ValueError`` when the
+    approvals or the file cannot be read.
+    """
+    from tether.project.approvals import _sha256, read_approvals  # noqa: PLC0415
+
+    if not target.exists():
+        return False
+    recorded = {item for approval in read_approvals(project) for item in approval.report.items()}
+    if not recorded:
+        return False
+    checksum = _sha256(target)
+    names = {name for name, stored in recorded if stored == checksum}
+    if names and target.stat().st_nlink > 1:
+        return True
+    files = [f / name for f in {target.parent, target.resolve().parent} for name in names]
+    # samefile, not the name: another case of the name can be the same file.
+    return any(file.exists() and os.path.samefile(file, target) for file in files)
 
 
 def _outcome(path: Path, result: Any, *, dry_run: bool = False) -> CorrectPassResult:
@@ -568,11 +639,36 @@ def run_correct(request: CorrectRunRequest) -> CorrectPassResult:
     )
 
 
+def _reported_factor(request: CorrectReportRequest, path: Path) -> DecidedFactor | None:
+    """Return the factor that the report of ``request`` names, or refuse it; ``None`` for none."""
+    from tether.services.correction_evidence import (  # noqa: PLC0415
+        BLEEDTHROUGH,
+        DecidedFactor,
+        bleedthrough_evidence,
+        confirm_refusal,
+    )
+
+    condition, alpha = request.condition, request.alpha
+    if condition is None and alpha is None and not request.source and not request.reference:
+        return None
+    if request.kind != BLEEDTHROUGH:
+        raise RequestRefused(f"only a bleedthrough report names a factor, not {request.kind}")
+    if condition is None or alpha is None:
+        raise RequestRefused("a factor needs its condition, α, source and reference together")
+    refusal = confirm_refusal(str(alpha), request.source, request.reference)
+    if refusal is not None:
+        raise RequestRefused(f"the bleedthrough factor cannot be confirmed: {refusal}")
+    if condition not in {c.condition_id for c in bleedthrough_evidence(path).conditions}:
+        raise RequestRefused(f"no molecule of the project has the condition {condition!r}")
+    return DecidedFactor(condition, alpha, request.source, request.reference)
+
+
 def run_report(request: CorrectReportRequest) -> CorrectReportResult:
     """Write the report of a review page; refuse an unknown kind or a project that cannot open.
 
     A JSON or PNG file that is the project itself, by its path or by a link, is refused too:
-    the report is not written under the project's lock, so it may never write over it.
+    the report is not written under the project's lock, so it may never write over it. So is
+    one that is the evidence of a stored approval, which stays as the approval recorded it.
     """
     from tether.services.correction_evidence import (  # noqa: PLC0415
         REPORT_KINDS,
@@ -586,11 +682,18 @@ def run_report(request: CorrectReportRequest) -> CorrectReportResult:
     target = Path(request.output) if request.output else report_path(project.path, request.kind)
     if target.suffix.lower() != ".json":
         raise RequestRefused(f"a report is a .json file, not {target}")
+    factor = _reported_factor(request, project.path)
     for file in (target, target.with_suffix(".png")):
         if _is_project(file, project.path):
             raise RequestRefused(f"a report may not write over the project: {file}")
+        try:
+            recorded = is_recorded_evidence(file, project.path)
+        except (KeyError, OSError, ValueError) as exc:
+            raise RequestRefused(f"cannot check {file} against the approvals: {exc}") from exc
+        if recorded:
+            raise RequestRefused(f"a report may not replace the evidence of an approval: {file}")
     try:
-        files = write_report(project.path, request.kind, target)
+        files = write_report(project.path, request.kind, target, factor=factor)
     except (OSError, ValueError) as exc:
         raise CommandFailed(f"the {request.kind} report could not be written: {exc}") from exc
     return CorrectReportResult(project=project.path, kind=request.kind, files=tuple(files))
@@ -604,10 +707,12 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
     again, unless a stored approval names it. A change of a factor that an approval froze is
     refused before the report. A confirmation of the values that are confirmed already stores
     nothing, so no report is written for it; it still sends *confirm bleedthrough factor* when
-    an earlier send of it failed.
+    an earlier send of it failed. A given report must name this project, this page and the
+    factor to confirm, or it is refused, unless there is nothing to store.
     """
     from tether.services.correction_evidence import (  # noqa: PLC0415
         BLEEDTHROUGH,
+        DecidedFactor,
         bleedthrough_evidence,
         confirm_refusal,
         frozen_refusal,
@@ -639,8 +744,9 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
         stored = stored_confirmation(evidence, *values)
         if stored is not None and request.confirm and request.report is None:
             return _confirmed_before(held, stored, request.by)
-        if request.confirm:
-            report = _evidence(held, BLEEDTHROUGH, request.report, written)
+        if request.confirm and stored is None:
+            decided = DecidedFactor(*values)
+            report = _evidence(held, BLEEDTHROUGH, request.report, written, decided)
         else:
             report = Path(request.report) if request.report is not None else None
         result = set_bleedthrough_factor_held(  # checks the lock that ``held`` holds
@@ -811,7 +917,8 @@ def run_approve(request: CorrectApproveRequest) -> CorrectApproveResult:
 
     The report is written and the version approved in one hold of the writer lock, so the
     evidence describes the factors that the version freezes. If the write fails, the report
-    is removed again, unless a stored approval names it.
+    is removed again, unless a stored approval names it. A given report must name this project,
+    this page and the factors that the version freezes, or it is refused.
     """
     from tether.services.correction_evidence import GAMMA  # noqa: PLC0415
     from tether.services.correction_versions import (  # noqa: PLC0415

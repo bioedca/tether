@@ -507,6 +507,16 @@ def test_a_corrupt_lock_is_refused(project_path, capsys) -> None:
     _assert_refused(project_path, capsys, says="is corrupt, so its holder is unknown")
 
 
+def test_a_lock_that_is_not_utf8_is_refused_as_corrupt(project_path, capsys) -> None:
+    """Undecodable bytes are a corrupt lock, fresh or stale (#2195)."""
+    lp = lock.lock_path(project_path)
+    lp.write_bytes(b"\xff\xfe")
+    _assert_refused(project_path, capsys, says="is corrupt, so its holder is unknown")
+    old = _old().timestamp()
+    os.utime(lp, (old, old))
+    _assert_refused(project_path, capsys, says="is corrupt, so its holder is unknown")
+
+
 def test_a_lock_that_changed_after_it_was_read_is_refused(
     project_path, me, capsys, monkeypatch
 ) -> None:

@@ -195,6 +195,25 @@ def test_the_table_sidecar_records_apparent_e_and_validates(validator, sidecars)
     assert not _errors(validator, older)
 
 
+def test_the_table_sidecar_records_the_text_form_and_validates(validator, sidecars) -> None:
+    """#1872: the table export records whether its text cells are spreadsheet-safe."""
+    stamp = sidecars["molecule-table-csv"]
+    assert stamp["parameters"]["spreadsheet_safe"] is False
+
+    safe = copy.deepcopy(stamp)
+    safe["parameters"]["spreadsheet_safe"] = True
+    assert not _errors(validator, safe)
+
+    wrong = copy.deepcopy(stamp)
+    wrong["parameters"]["spreadsheet_safe"] = "yes"
+    assert _errors(validator, wrong)
+
+    # A sidecar written before the key existed still validates: its text was as stored.
+    older = copy.deepcopy(stamp)
+    older["parameters"].pop("spreadsheet_safe")
+    assert not _errors(validator, older)
+
+
 def test_a_store_timestamp_must_be_utc(validator, sidecars) -> None:
     changed = copy.deepcopy(sidecars["deeplasi-txt"])
     changed["created_utc"] = changed["created_utc"].replace("+00:00", "+02:00")
@@ -234,3 +253,55 @@ def test_a_figure_cannot_take_a_store_export_kind(tmp_path: Path, kind: str) -> 
 def test_the_refused_figure_kinds_are_the_schemas_store_kinds() -> None:
     assert _schema_store_kinds() == {"deeplasi-txt", "molecule-table-csv", "subset-tether"}
     assert set(plot_export._STORE_EXPORT_KINDS) == _schema_store_kinds()
+
+
+def _with_series(sidecar: dict, **record: object) -> dict:
+    """The figure sidecar with one series record that holds ``record``."""
+    changed = copy.deepcopy(sidecar)
+    changed["parameters"]["series"] = [{"label": "all", **record}]
+    return changed
+
+
+def test_a_figure_sidecar_reads_with_and_without_the_molecule_identity(validator, sidecars) -> None:
+    """#2121: the identity is new, so a file written before it still validates."""
+    figure = sidecars["plot:a1"]
+    limit = plot_export.MOLECULE_LIST_LIMIT
+    listed = plot_export.molecule_identity(f"mol-{i}" for i in range(limit))
+    unlisted = plot_export.molecule_identity(f"mol-{i}" for i in range(limit + 1))
+    assert "molecule_ids" in listed and "molecule_ids" not in unlisted
+
+    assert _errors(validator, _with_series(figure)) == []
+    for identity in (plot_export.molecule_identity([]), listed, unlisted):
+        assert _errors(validator, _with_series(figure, molecule_identity=identity)) == []
+        both = _with_series(figure, molecule_identity=identity, uncorrected_identity=identity)
+        assert _errors(validator, both) == []
+
+
+def test_the_schema_checks_the_form_of_a_molecule_identity(validator, sidecars) -> None:
+    figure = sidecars["plot:a1"]
+    good = plot_export.molecule_identity(["mol-a", "mol-b"])
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    ids = schema["$defs"]["molecule_identity"]["properties"]["molecule_ids"]
+    assert ids["maxItems"] == plot_export.MOLECULE_LIST_LIMIT
+
+    bad = [
+        {k: v for k, v in good.items() if k != "sha256"},
+        {k: v for k, v in good.items() if k != "count"},
+        {k: v for k, v in good.items() if k != "molecule_ids"},  # 2 molecules: a list is due
+        {**good, "count": plot_export.MOLECULE_LIST_LIMIT + 1},  # above the limit: no list
+        {**good, "sha256": "abc"},
+        {**good, "molecule_ids": ["mol-a", "mol-a"]},
+        {**good, "unexpected": 1},
+    ]
+    for identity in bad:
+        for name in ("molecule_identity", "uncorrected_identity"):
+            assert _errors(validator, _with_series(figure, **{name: identity})), identity
+
+
+def test_the_digest_of_a_molecule_identity_is_the_documented_one() -> None:
+    # sha256 of the 17 bytes ["mol-a","mol-b"], computed with sha256sum.
+    assert plot_export.molecule_identity(["mol-b", "mol-a", "mol-b"]) == {
+        "count": 2,
+        "sha256": "31d228788077f2797d8c489768beb775fcecf0aa8f64e66734cda4490c29ec5a",
+        "molecule_ids": ["mol-a", "mol-b"],
+    }

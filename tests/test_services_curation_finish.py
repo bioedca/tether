@@ -92,6 +92,47 @@ def test_a_project_with_one_movie_needs_no_movie_name(tmp_path: Path) -> None:
     assert result.finish.movie_id == "mov-1"
 
 
+def test_a_movie_is_found_by_its_file_name_from_the_names_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The full movie read also takes every molecule's spots and checks each file (#2202).
+    import h5py
+
+    from tether.services import movies
+
+    path, _ = _store(tmp_path)
+    with h5py.File(path, "r+") as f:
+        table = f["movies"]["table"][:]
+        table["uri"][:] = "runs/movie_7.tif"
+        f["movies"]["table"][:] = table
+
+    def full_read(_path: object) -> None:
+        raise AssertionError("the command reads only the movie names")
+
+    monkeypatch.setattr(movies, "read_project_movies", full_read)
+    for movie in ("movie_7.tif", "mov-1"):
+        request = svc.FinishCurationRequest(project=str(path), movie=movie, undecided="keep")
+        result = svc.run(request)
+        assert (result.finish.movie_id, result.movie_name) == ("mov-1", "movie_7.tif")
+        reopened = svc.run_reopen(svc.ReopenCurationRequest(project=str(path), movie=movie))
+        assert reopened.movie_name == "movie_7.tif"
+    # mov-2 has no row in the movie table, so it is listed by its id.
+    with pytest.raises(base.RequestRefused, match=r"with molecules: movie_7\.tif, mov-2\)"):
+        svc.run(svc.FinishCurationRequest(project=str(path), movie="nope", undecided="keep"))
+
+
+def test_unreadable_movie_names_are_refused_with_the_reason(tmp_path: Path) -> None:
+    import h5py
+
+    path, _ = _store(tmp_path)
+    with h5py.File(path, "r+") as f:
+        del f["movies"]["table"]
+        f["movies"].create_dataset("table", data=[1, 2])  # no movie_id and no uri column
+    with pytest.raises(base.RequestRefused, match="cannot read the movies of .+: .+"):
+        svc.run(svc.FinishCurationRequest(project=str(path), movie="mov-1", undecided="keep"))
+    assert _rows(path) == 0
+
+
 def test_reopen_returns_the_movie_to_curation(tmp_path: Path) -> None:
     path, _ = _store(tmp_path)
     svc.run(svc.FinishCurationRequest(project=str(path), movie="mov-1", undecided="keep"))
