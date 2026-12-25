@@ -33,6 +33,7 @@ from tether.project.analysis_sets import (
 )
 from tether.project.core import Project
 from tether.project.correction_states import Actor
+from tether.project.lock import file_identity
 from tether.project.snapshots import (
     ResultSnapshot,
     SnapshotSeries,
@@ -93,13 +94,13 @@ def _version_of(project: Project, composition: PlotComposition) -> AnalysisSetVe
     return version
 
 
-def _file_state(path: Path) -> tuple[int, int, int] | None:
+def _file_state(path: Path) -> tuple[Any, ...] | None:
     """Return what a write to the file changes, or ``None`` when there is no file."""
     try:
         stat = path.stat()
     except OSError:  # compose_plot says why the project cannot be read
         return None
-    return stat.st_mtime_ns, stat.st_size, stat.st_ino
+    return stat.st_mtime_ns, stat.st_size, file_identity(path)
 
 
 def _recipe(composition: PlotComposition, ref: str) -> dict[str, Any]:
