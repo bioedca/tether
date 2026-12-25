@@ -254,6 +254,35 @@ def test_the_report_names_the_removed_pairs(tmp_path) -> None:
     assert report["quality"]["n_pairs"] == second.n_pairs == first.n_pairs - 1
 
 
+def test_the_marks_of_the_report_are_told_apart(tmp_path) -> None:
+    """A removed pair is no shade of the acceptor's orange, and a line hides no dot (#2244)."""
+    import colorsys
+
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    def rgb(name: str) -> np.ndarray:
+        color = maps.EVIDENCE_COLORS[name]
+        return np.array([int(color[i : i + 2], 16) for i in (1, 3, 5)])
+
+    hues = [colorsys.rgb_to_hsv(*rgb(name) / 255)[0] for name in ("removed", "acceptor")]
+    apart = abs(hues[0] - hues[1])
+    assert min(apart, 1 - apart) > 1 / 6  # of the circle of hues: another color, not a shade
+
+    evidence = maps.run(_request(tmp_path)).evidence
+    figure = Figure(figsize=(6, 4), dpi=600)  # large enough for a dot of some pixels
+    axes = figure.subplots()
+    canvas = FigureCanvasAgg(figure)
+    maps._draw_evidence(axes, evidence)
+    canvas.draw()
+    picture = np.asarray(canvas.buffer_rgba())
+    worst = int(np.argmax(evidence.residuals))
+    spot = evidence.in_frame("acceptor", evidence.acceptor_pairs[[worst]])
+    x, y = axes.transData.transform(spot)[0]
+    seen = picture[int(picture.shape[0] - y), int(x), :3].astype(int)
+    assert np.abs(seen - rgb("acceptor")).max() < 10
+
+
 def test_a_resumed_run_does_not_take_a_map_of_other_settings(tmp_path) -> None:
     request = _request(tmp_path)
     made = maps.run(request)

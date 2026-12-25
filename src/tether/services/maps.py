@@ -83,7 +83,7 @@ EVIDENCE_COLORS: dict[str, str] = {
     "donor": "#56b4e9",
     "acceptor": "#e69f00",
     "residual": "#f0e442",
-    "removed": "#d55e00",
+    "removed": "#cc79a7",
     "ground": "#202020",
     "text": "#ffffff",
 }
@@ -805,9 +805,9 @@ def _draw_evidence(axes: Any, evidence: BeadEvidence) -> None:
     start, end = evidence.residual_lines(RESIDUAL_SCALE)
     lines = np.stack([start, end], axis=1)[evidence.used]
     label = f"pair residual, {RESIDUAL_SCALE:g} times as long"
-    axes.add_collection(
-        LineCollection(lines, colors=EVIDENCE_COLORS["residual"], linewidths=0.7, label=label)
-    )
+    # Over the image and under the dots, or a line hides the dot that it ends on.
+    residual = {"colors": EVIDENCE_COLORS["residual"], "linewidths": 0.7, "zorder": 0.5}
+    axes.add_collection(LineCollection(lines, **residual, label=label))
     axes.legend(
         fontsize=5.5,
         ncols=3,
