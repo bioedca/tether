@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# 0170 — The required test legs run in three pytest-xdist workers, Linux and macOS once #2037 and #2007 are fixed
+# 0170 — The required test legs run in three pytest-xdist workers, Linux once #2037 is fixed
 
 - **Status:** accepted
 - **Date:** 2026-12-13
@@ -208,3 +208,37 @@ three shifts.
   and the test times read one (`scripts/check_skips.py`, `scripts/test_times.py`).
 - **Longer wait limits in the tests.** The stalls are minutes long at the worst, and a limit
   that long no longer tells a slow test from a hung one (#2118: no test is weakened).
+
+## Amendment, 2026-12-25 — the macOS leg runs in three workers (#2074)
+
+The macOS leg takes the worker options `-n 3 --dist load --max-worker-restart 0`, in place of the
+six processes of ADR-0176. It has no shifts: the three workers run the whole leg. The Windows
+leg keeps its nine workers in three shifts. The Linux leg keeps its six processes until #2037 is
+fixed (#2075). No test, marker, floor, budget, `faulthandler_timeout` or time limit changes.
+
+**Why it is safe now.** Four causes kept this leg out of workers or made workers no faster:
+
+- **#2007**, a GUI test that timed out in macOS workers. PR #2087 repaired its wait.
+- **#2008**, a benchmark helper that replaced an error with `EPERM` on macOS. PR #2079 fixed it.
+- **#2089**, theme tests that ran many times slower in macOS workers. A change of the theme
+  restyles every window that is alive in the process, and a closed window was never freed. PR
+  #2191 (#2095) frees the closed windows. The slowest of those tests then took about 3 s in
+  workers. With 20 and 40 closed windows kept on purpose it took 52 s and 218 s.
+- **The memory.** The runner has 7 GiB. With the closed windows freed, the whole tier in three
+  workers held 3.6 and 3.7 GiB in all its processes together, and one process held 3.5 GiB
+  (audit run 51550273574, main `b7ee931a`). So one shift fits, and the shifts of the Windows leg
+  are not needed here.
+
+In that audit run, three runs in three workers took 22 to 23 minutes and one process took 57. No
+worker crashed, and the outcomes were those of the one process. The pull request of #2074 holds
+ten runs of the leg in workers, with the time and the peak memory of each. It also holds the
+comparison of the test ids and outcomes with a run of `main`.
+
+**Consequences.**
+
+- `tests/test_marker_contract.py` requires the workers on macOS and Windows and refuses them on
+  Linux. It also refuses shifts or processes on the macOS leg.
+- The order of the tests in a macOS worker now differs between runs, as on Windows.
+- Each worker builds the font list of matplotlib once while it collects the tests, because the
+  three import matplotlib at the same moment. They build it side by side, so the leg waits about
+  as long as for one list.
