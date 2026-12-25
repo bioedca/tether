@@ -1315,6 +1315,118 @@ def test_closing_the_page_drops_a_running_frame_read(page, qtbot, tmp_path, slow
     assert QtWidgets.QApplication.overrideCursor() is None
 
 
+# --- the label beside the slider names the frame being read (#2205) -----------------------
+
+
+@needs_qt
+def test_the_label_names_the_frame_being_read_and_then_the_frame_on_show(
+    page, qtbot, tmp_path, slow
+) -> None:
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"))
+    label = page._frame_label
+    assert label.text() == f"Frame 1 of {_FRAMES}"
+    page.set_frame(3)
+    assert label.text() == "Reading frame 4…"
+    page.set_frame(4)  # waits for the read of frame 4 to end: the label names the frame wanted
+    assert label.text() == "Reading frame 5…"
+    slow.gate.set()
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert label.text() == f"Frame 5 of {_FRAMES}"
+
+
+@needs_qt
+def test_the_label_names_the_frame_on_show_after_a_read_that_failed(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.gui import import_page as ip
+
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"))
+    _show(page, qtbot, 2)
+
+    def refuse(_path, _index):
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(ip, "_read_frame", refuse)
+    page.set_frame(4)
+    assert page._frame_label.text() == "Reading frame 5…"
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert "Frame 5 not shown" in page.message
+    assert page._frame_label.text() == f"Frame 3 of {_FRAMES}"
+
+
+@needs_qt
+def test_the_label_drops_a_read_that_is_no_longer_wanted(page, qtbot, tmp_path, slow) -> None:
+    a = _write_movie(tmp_path / "a.tif")
+    b = _write_movie(tmp_path / "b.tif", frames=_FRAMES + 2, seed=2)
+    _add(page, qtbot, a, b)
+    page.movie_list.setCurrentRow(0)
+    label = page._frame_label
+    page.set_frame(3)
+    page.set_frame(0)  # back to the frame on show, with the read still running
+    assert label.text() == f"Frame 1 of {_FRAMES}"
+    page.set_frame(3)
+    assert label.text() == "Reading frame 4…"
+    page.movie_list.setCurrentRow(1)
+    assert label.text() == f"Frame 1 of {_FRAMES + 2}"
+    slow.gate.set()
+    qtbot.waitUntil(lambda: not page._frame_tasks.busy, timeout=10_000)
+    assert label.text() == f"Frame 1 of {_FRAMES + 2}"  # the end of the old read says nothing
+
+
+@needs_qt
+def test_the_end_of_a_read_does_not_move_a_drag_of_the_slider(page, qtbot, tmp_path, slow) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    frames = 120
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif", frames=frames))
+    page.widget.resize(480, 700)
+    with qtbot.waitExposed(page.widget):
+        page.widget.show()
+    slider = page.frame_slider
+
+    def mouse(kind: str, x: int, button: str, buttons: str) -> None:
+        at, of = QtCore.QPointF(x, slider.height() / 2), QtCore.Qt.MouseButton
+        event = QtGui.QMouseEvent(
+            getattr(QtCore.QEvent.Type, kind),
+            at,
+            QtCore.QPointF(slider.mapToGlobal(at)),
+            getattr(of, button),
+            getattr(of, buttons),
+            QtCore.Qt.KeyboardModifier.NoModifier,
+        )
+        QtWidgets.QApplication.sendEvent(slider, event)
+
+    QtWidgets.QApplication.processEvents()
+    width = slider.width()
+    page.set_frame(30)
+    QtWidgets.QApplication.processEvents()  # lay the row out with the new text
+    assert slider.width() == width
+    option = QtWidgets.QStyleOptionSlider()
+    slider.initStyleOption(option)
+    style = QtWidgets.QStyle
+    handle = slider.style().subControlRect(
+        style.ComplexControl.CC_Slider, option, style.SubControl.SC_SliderHandle, slider
+    )
+    x = handle.center().x()
+    mouse("MouseButtonPress", x, "LeftButton", "LeftButton")
+    mouse("MouseMove", x + 20, "NoButton", "LeftButton")
+    held = slider.sliderPosition()
+    assert slider.isSliderDown() and held > 30
+
+    slow.gate.set()  # the read ends, and the label changes, during the drag
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    QtWidgets.QApplication.processEvents()
+    assert page._frame_label.text() == f"Frame 31 of {frames}"
+    assert slider.width() == width
+    mouse("MouseMove", x + 20, "NoButton", "LeftButton")
+    assert slider.sliderPosition() == held  # the same mouse position: the same frame
+    assert slow.started == [30]  # a drag reads nothing until the handle is released
+    mouse("MouseButtonRelease", x + 20, "LeftButton", "NoButton")
+    qtbot.waitUntil(lambda: not page.reading_frame, timeout=10_000)
+    assert slow.started == [30, held]
+    assert page._frame_label.text() == f"Frame {held + 1} of {frames}"
+
+
 # --- the two halves of the frame on show (#1952) ----------------------------------------
 
 
@@ -1355,3 +1467,96 @@ def test_a_movie_pair_has_no_halves_row(page, qtbot, tmp_path) -> None:
     assert page.entries[0].is_pair
     assert page.halves is None and page.halves_label.text() == ""
     assert not page._layout_form.isRowVisible(page.halves_label)
+
+
+# --- the selection of the project's tables (#2200) -----------------------------------------
+
+
+def _project_with_two_moved_movies(tmp_path, name: str = "two.tether"):
+    """A project whose movies ``a.tif`` and ``b.tif`` have no stored record and are elsewhere."""
+    project = build_project(tmp_path, name=name)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(exist_ok=True)
+    files = [_write_movie(elsewhere / f"{stem}.tif", seed=ord(stem)) for stem in "ab"]
+    with h5py.File(project.path, "r+") as f:
+        table = f["movies/table"]
+        table.resize((2,))
+        rows = [table[0], table[0]]
+        for file, row in zip(files, rows, strict=True):
+            row["movie_id"] = file.stem.encode()
+            row["uri"] = file.name.encode()
+            row["sha256"] = hashlib.sha256(file.read_bytes()).hexdigest().encode()
+        for index, row in enumerate(rows):
+            table[index] = row
+    return project, files
+
+
+def _names(table) -> list[str]:
+    return [table.item(row, 0).text() for row in range(table.rowCount())]
+
+
+def _highlighted(table) -> list[str]:
+    """The first cell of each highlighted row, which is also the row the buttons act on."""
+    rows = sorted({index.row() for index in table.selectedIndexes()})
+    assert rows == ([table.currentRow()] if table.currentRow() >= 0 else [])
+    return [table.item(row, 0).text() for row in rows]
+
+
+@needs_qt
+def test_a_source_linked_again_stays_selected_when_its_row_changes(page, qtbot, tmp_path) -> None:
+    project, (_a, b) = _project_with_two_moved_movies(tmp_path)
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        assert _names(page.source_table) == ["a.tif", "b.tif"]
+        page.source_table.selectRow(1)
+        assert page.relink(page.sources[1].source_id, b)
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+    finally:
+        project.release_lock()
+    assert "Linked b.tif again" in page.message
+    # The source linked again has a stored record now, and those come first.
+    assert _names(page.source_table) == ["b.tif", "a.tif"]
+    assert _highlighted(page.source_table) == ["b.tif"]
+
+
+@needs_qt
+def test_the_selected_source_and_movie_stay_selected_after_a_refresh(page, qtbot, tmp_path) -> None:
+    project, (_a, b) = _project_with_two_moved_movies(tmp_path)
+    project.acquire_lock()
+    try:
+        page.set_project(project.path, project)
+        assert _highlighted(page.source_table) == _highlighted(page.time_table) == []
+        page.source_table.selectRow(0)
+        page.time_table.selectRow(1)
+
+        def kept() -> bool:
+            return (_highlighted(page.source_table), _highlighted(page.time_table)) == (
+                ["a.tif"],
+                ["b.tif"],
+            )
+
+        movie_id = page.frame_times[1].movie_id
+        assert page.give_frame_time(movie_id, 0.1) and kept()
+        assert page.confirm_frame_time(movie_id) and kept()
+        # The link of the other source moves the selected one down a row.
+        assert page.relink(page.sources[1].source_id, b)
+        qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
+        assert _names(page.source_table) == ["b.tif", "a.tif"] and kept()
+        page.set_project(project.path, None)  # the same project, read-only
+        assert kept()
+    finally:
+        project.release_lock()
+
+
+@needs_qt
+def test_another_project_opens_with_no_source_and_no_movie_selected(page, tmp_path) -> None:
+    first, _files = _project_with_two_moved_movies(tmp_path, "first.tether")
+    # The second project holds the same ids, as a copy of a project does.
+    second, _files = _project_with_two_moved_movies(tmp_path, "second.tether")
+    page.set_project(first.path, None)
+    page.source_table.selectRow(1)
+    page.time_table.selectRow(1)
+    page.set_project(second.path, None)
+    assert _names(page.source_table) == ["a.tif", "b.tif"]
+    assert _highlighted(page.source_table) == _highlighted(page.time_table) == []

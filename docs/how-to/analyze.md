@@ -156,7 +156,8 @@ The settings are under **Layers**. Each change draws the plot again:
 
 At the Expert detail level there are three more. **Bin width** sets the bins by their width.
 **Draw a density** changes between a probability density and counts. **Smoothing (bins)** smooths
-the transition-density plot. A setting you changed also shows at the Simple level.
+the transition-density plot. If you change the density or the smoothing, that setting also shows
+at the Simple level.
 
 The transition-density plot is smoothed when you open it, because a few hundred transitions fill
 only a few pixels. The plot says so, for example `Smoothed for display (σ = 2 bins)`. This is a
@@ -170,6 +171,7 @@ of the signal. Select **Full length** to see every frame. All the series of one 
 same time range, so you can compare conditions.
 
 N counts each molecule that has a signal, and only those molecules set where the heatmap stops.
+A heatmap with nothing to count says `No data` and has no colors.
 
 To change how a series looks, select it in **Layers**:
 
@@ -423,10 +425,14 @@ column and its unit.
    the dwell times also leave out stale molecules. Those are molecules whose inputs changed
    after they were fitted, such as a new α or γ. If you corrected the project after you
    idealized it, [fit them again](idealize.md#after-you-change-the-project).
-2. A state can be missing from the dwell-time results. A state gets a curve only if at least
+2. The TDP and the dwell times need a fit with an ordered state path. A Gaussian mixture has no such
+   path, so Tether refuses both and gives the reason.
+   [What each fit can be used for](../reference/exports.md#what-each-fit-can-be-used-for) lists
+   each model.
+3. A state can be missing from the dwell-time results. A state gets a curve only if at least
    one of its dwells both started and ended inside a trace. So a state that molecules stay in
    until the trace ends has no curve.
-3. The dwell-time axis reads seconds when `dt` is anything other than 1, and frames at
+4. The dwell-time axis reads seconds when `dt` is anything other than 1, and frames at
     `dt = 1` ([`dt`](../reference/parameters.md#param-dt)). With a frame time of exactly
     1 second, the axis still says frames, but the numbers are the same. The printed rates are
     per second either way.
@@ -443,7 +449,7 @@ column and its unit.
        reuses a name overwrites the files that the earlier run wrote.
     4. Run the script.
 
-4. The script prints one rate for each state whose fit succeeded, from the
+5. The script prints one rate for each state whose fit succeeded, from the
    single-exponential fit. After the `±` comes the half-width of its 95% confidence interval
    ([dwell-fit `ci_level`](../reference/parameters.md#param-dwell-model)). A state whose fit
    fails still gets its plot, but no rate. Too few dwells is one cause. For a two-exponential

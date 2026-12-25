@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""**Locate…** in the "Idealize project…" dialog: which Python it takes, and what it says (#2148).
+
+The interpreters here are fake files, and no process starts. ``sys.executable`` is replaced,
+so that a test states which environment Tether runs in.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("h5py")
+
+from tether.gui.env_path import env_interpreter  # noqa: E402
+from tether.gui.idealize_project import check_sidecar  # noqa: E402
+
+_HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
+_needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
+
+
+def _base_python(folder: Path) -> Path:
+    """A fake base Python that environments can share."""
+    base = env_interpreter(folder)
+    base.parent.mkdir(parents=True)
+    base.write_text("#!/bin/sh\n", encoding="utf-8")
+    base.chmod(0o755)
+    return base
+
+
+def _hard_linked(folder: Path, base: Path) -> Path:
+    """An environment whose Python is a hard link, as conda shares a file between two."""
+    python = env_interpreter(folder)
+    python.parent.mkdir(parents=True)
+    os.link(base, python)
+    return python
+
+
+def _virtual(folder: Path, base: Path) -> Path:
+    """A virtual environment whose Python is a link to *base*.
+
+    The link is symbolic, as ``venv`` makes it. On Windows that needs a privilege, so it is a
+    hard link there.
+    """
+    python = env_interpreter(folder)
+    python.parent.mkdir(parents=True)
+    if os.name == "nt":
+        os.link(base, python)
+    else:
+        python.symlink_to(base)
+    (folder / "pyvenv.cfg").write_text(f"home = {base.parent}\n", encoding="utf-8")
+    return python
+
+
+@pytest.mark.parametrize("make", [_hard_linked, _virtual])
+def test_an_environment_that_shares_the_base_python_is_accepted(
+    tmp_path, monkeypatch, make
+) -> None:
+    """Two environments can link to one base Python: only Tether's own is refused."""
+    base = _base_python(tmp_path / "base")
+    own = make(tmp_path / "tether", base)
+    sidecar = make(tmp_path / "sidecar", base)
+    monkeypatch.setattr(sys, "executable", str(own))
+    assert os.path.samefile(sidecar, own)
+
+    assert check_sidecar(sidecar) == (sidecar, None)
+    assert check_sidecar(tmp_path / "sidecar") == (sidecar, None)
+    refused, reason = check_sidecar(own)
+    assert refused is None and reason.startswith("That is the Python Tether itself runs in.")
+
+
+def test_tethers_own_python_is_refused_under_another_name(tmp_path, monkeypatch) -> None:
+    """A second name in the environment, or a link from elsewhere, is still Tether's Python."""
+    own = _base_python(tmp_path / "tether")
+    monkeypatch.setattr(sys, "executable", str(own))
+    beside = own.with_name(f"python3{own.suffix}")
+    os.link(own, beside)
+    names = [beside]
+    if os.name != "nt":  # a symbolic link needs a privilege on Windows
+        elsewhere = tmp_path / "python"
+        elsewhere.symlink_to(own)
+        names.append(elsewhere)
+
+    for path in names:
+        refused, reason = check_sidecar(path)
+        assert refused is None and reason.startswith("That is the Python Tether itself runs in.")
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_dialog_shows_why_it_refuses_a_chosen_file(qtbot, tmp_path, monkeypatch) -> None:
+    """The reason is on screen after **Locate…** refuses a file, not only set on its label."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.idealize_project import FitFacts, IdealizeProjectDialog
+
+    facts = FitFacts(conditions=(), accepted={None: 2}, models={}, sidecar_problem="none found")
+    dialog = IdealizeProjectDialog(facts)
+    qtbot.addWidget(dialog.dialog)
+    with qtbot.waitExposed(dialog.dialog):
+        dialog.dialog.show()
+    label = dialog.dialog.findChild(QtWidgets.QLabel, "idealize-project-located")
+    assert not label.isVisible()  # nothing was chosen yet
+
+    chosen = tmp_path / "notes.txt"
+    chosen.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(chosen), "")
+    )
+    dialog.locate_button.click()
+
+    assert label.isVisible()
+    assert label.text() == (
+        "Not used: notes.txt is not a Python interpreter. Choose the python file of the sidecar "
+        "environment."
+    )
+    assert not dialog.ok_button.isEnabled()

@@ -52,11 +52,12 @@ from __future__ import annotations
 
 import copy
 import functools
+import hashlib
 import inspect
 import json
 import math
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,8 +69,10 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
+from matplotlib.layout_engine import ConstrainedLayoutEngine
 
 from tether.analysis.anticorrelation import PopulationAnticorrelation
+from tether.analysis.capabilities import parity_statement
 from tether.analysis.cloud import AlphaShape, RawFretCloud, StateNumberElbow
 from tether.analysis.crosscorr import CrossCorrelation
 from tether.analysis.dwell import DwellTimeAnalysis
@@ -93,6 +96,7 @@ __all__ = [
     "DEFAULT_FIGSIZE",
     "DEFAULT_PLOT_FORMATS",
     "DEFAULT_TDP_COLOR_SCALE",
+    "MOLECULE_LIST_LIMIT",
     "SERIES_COLORS",
     "SERIES_COLOR_CYCLE",
     "SERIES_LINESTYLES",
@@ -100,6 +104,7 @@ __all__ = [
     "PlotExportResult",
     "SeriesStyle",
     "export_figure",
+    "molecule_identity",
     "render_alpha_shape",
     "render_cross_correlation",
     "render_dwell_survival",
@@ -207,6 +212,11 @@ _SERIES_HATCHES: tuple[str, ...] = ("", "//", "..", "xx")
 #: The point markers that stand in for `SERIES_LINESTYLES` where a series may be drawn
 #: as points alone (the B2 survival markers of an unfitted series), one per line style.
 _SERIES_MARKERS: tuple[str, ...] = ("o", "s", "^", "D")
+
+#: The most molecules whose IDs a provenance file lists for one series (#2121); above it
+#: `molecule_identity` gives the count and the digest alone. It is a constant of the file
+#: format, which ``tether-provenance-schema.json`` states too, and not a §11.2 tunable.
+MOLECULE_LIST_LIMIT = 1000
 
 #: Figure attribute a ``render_*`` helper sets when it was given a sequence of series:
 #: one record per series, which `export_figure` writes to ``parameters.series``.
@@ -375,6 +385,41 @@ def _records_plotted(render: Callable[..., Figure]) -> Callable[..., Figure]:
     return wrapper
 
 
+def _model_types(plotted: object) -> list[str]:
+    """The stored types of the fits a figure was drawn from, sorted, each named once.
+
+    ``plotted`` is what the ``render_*`` helper recorded. A result names its fit in
+    ``model_type``; one that wraps another (a smoothed TDP) is followed to its source.
+    """
+    if isinstance(plotted, PlottedData):
+        parts: list[object] = [plotted.data, *plotted.companions.values()]
+    elif isinstance(plotted, SmoothedTransitionDensity):
+        parts = [plotted.source]
+    elif isinstance(plotted, Sequence) and not isinstance(plotted, str | bytes):
+        parts = list(plotted)
+    else:
+        found = getattr(plotted, "model_type", None)
+        return [] if found is None else [found]
+    return sorted({found for part in parts for found in _model_types(part)})
+
+
+def _with_parity_evidence(parameters: dict[str, object], plotted: object) -> dict[str, object]:
+    """``parameters`` with the parity check, or the mark, of each fit drawn (#938).
+
+    A figure drawn from no stored fit gets no such key. A caller's own value is refused
+    unless it is what the record of the figure gives. A figure that no ``render_*`` helper
+    drew has no record (``plotted`` is `None`), so its parameters are returned as they are.
+    """
+    if plotted is None:
+        return parameters
+    evidence = {name: parity_statement(name) for name in _model_types(plotted)}
+    if parameters.get("parity_evidence", evidence) != evidence:
+        raise ValueError(
+            "parameters['parity_evidence'] contradicts the fits the figure was drawn from"
+        )
+    return {**parameters, "parity_evidence": evidence} if evidence else parameters
+
+
 def _resolve_created(created_utc: str | None) -> tuple[str, datetime]:
     """Return ``(iso_string, datetime)`` for the stamp, from a caller-supplied ISO
     timestamp or *now* (offset-aware UTC). The datetime feeds the PDF/SVG document
@@ -442,6 +487,12 @@ def _add_footer(figure: Figure, *, version: str, created_iso: str, kind: str) ->
         va="bottom",
         alpha=0.55,
     )
+    # The layout does not count a text of the figure, so the axis label would lie on the
+    # stamp (#2150): keep a line of 6-point text free under the panels.
+    engine = figure.get_layout_engine()
+    if isinstance(engine, ConstrainedLayoutEngine):
+        line = 0.005 + 8 / (72 * figure.get_figheight())
+        engine.set(rect=(0, line, 1, 1 - line))
 
 
 def _merged_display_parameters(figure: Figure, parameters: dict[str, object]) -> dict[str, object]:
@@ -503,6 +554,44 @@ def _merged_series(figure: Figure, parameters: dict[str, object]) -> list[dict[s
     return merged
 
 
+def molecule_identity(molecule_ids: Iterable[str]) -> dict[str, object]:
+    """Identify the molecules that a series was read from, as a provenance file does (#2121).
+
+    Equal records identify the same read cohort, not necessarily the same event contributors
+    or figure data. A plot can count only the molecules that add to it, and which ones do can
+    change with the fit. The order of ``molecule_ids`` does not matter.
+
+    Parameters
+    ----------
+    molecule_ids : iterable of str
+        The ``molecule_id`` of each molecule. An ID given twice counts once.
+
+    Returns
+    -------
+    dict of str to object
+        ``count``, the number of molecules, and ``sha256``, the SHA-256 of the sorted IDs as
+        a JSON list with no spaces, in hexadecimal. For at most [`MOLECULE_LIST_LIMIT`][]
+        molecules, also ``molecule_ids``, the sorted IDs.
+
+    Examples
+    --------
+    >>> from tether.analysis.plot_export import molecule_identity
+    >>> molecule_identity(["mol-b", "mol-a"]) == molecule_identity(["mol-a", "mol-b"])
+    True
+    >>> molecule_identity(["mol-b", "mol-a"])["molecule_ids"]
+    ['mol-a', 'mol-b']
+    """
+    ids = sorted(set(molecule_ids))
+    text = json.dumps(ids, separators=(",", ":"))
+    record: dict[str, object] = {
+        "count": len(ids),
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+    }
+    if len(ids) <= MOLECULE_LIST_LIMIT:
+        record["molecule_ids"] = ids
+    return record
+
+
 def export_figure(
     figure: Figure,
     out_stem: str | os.PathLike[str],
@@ -544,11 +633,15 @@ def export_figure(
         ``"series"``: one record for each series, in figure order, with its ``label``,
         its ``result`` type, the ``parameters`` that result carries and its ``display``
         record. To record more for each series (the selection, its levers, its frame
-        time), pass ``parameters["series"]`` as one dict per series in a list or tuple.
+        time, the [`molecule_identity`][] of its molecules), pass ``parameters["series"]``
+        as one dict per series in a list or tuple.
         Each dict is merged into the record of its series and may not contradict it.
         A figure drawn from a bare result that carries its own analysis provenance (the
         successive-frame cloud) adds it under ``"analysis"``; a ``parameters["analysis"]``
         given here may repeat it but not contradict it.
+        A figure drawn from a stored fit adds ``"parity_evidence"``: for each model type,
+        the check that its family cites or the mark ``"no parity evidence"``
+        ([`tether.analysis.capabilities`][]). Each data table shows it too.
     title : str or None, optional
         The title in the document metadata. The default ``None`` uses
         ``tether_export``.
@@ -589,7 +682,8 @@ def export_figure(
         agree with the figure. For a named-series figure, ``parameters["series"]``
         must be ``None`` or a list or tuple with one dict per drawn series.
         Each dict must agree with that series as drawn. A ``parameters["analysis"]``
-        must agree with the analysis provenance the figure records.
+        must agree with the analysis provenance the figure records, and a
+        ``parameters["parity_evidence"]`` with the fits it was drawn from.
         ``data_csv=True`` needs a figure drawn by a ``render_*`` function.
         ``tether_export`` may not name a project export kind.
 
@@ -647,6 +741,7 @@ def export_figure(
                 "parameters['analysis'] contradicts the analysis provenance of the result drawn"
             )
         parameters = {**parameters, "analysis": copy.deepcopy(analysis)}
+    parameters = _with_parity_evidence(parameters, plotted)
 
     stem = Path(out_stem)
     version = _app_version()
@@ -744,6 +839,8 @@ def _write_figure_data(
         if "selection" in record:
             entry["selection"] = record["selection"]
         header.append((f"series {k + 1}", entry))
+    if "parity_evidence" in parameters:
+        header.append(("parity_evidence", parameters["parity_evidence"]))
     return write_data_tables(stem, data_tables(plotted), header=header)
 
 
@@ -3092,17 +3189,9 @@ def render_alpha_shape(
         ax.autoscale_view()
     ax.set_xlabel("Time (s)" if dts[0] != 1.0 else "Frame")
     ax.set_ylabel("Apparent FRET efficiency $E$")
-    ax.set_title(title)
+    _title_over_note(ax, title, "\n".join(notes), fontsize=7)
     if handles:
         _series_legend(ax, handles, loc="lower right", fontsize=8, frameon=False)
-    ax.annotate(
-        "\n".join(notes),
-        xy=(0.03, 0.95),
-        xycoords="axes fraction",
-        ha="left",
-        va="top",
-        fontsize=7,
-    )
     _record_series(
         fig,
         series,
@@ -3110,6 +3199,28 @@ def render_alpha_shape(
         companions=_cloud_records(clouds, dts),
     )
     return fig
+
+
+def _title_over_note(ax: Any, title: str, note: str, *, fontsize: int) -> None:
+    """Write ``note`` between the title and the axes, clear of an outline that fills them.
+
+    The outline reaches each side of its axes, so no corner is free for a note (#2150). The
+    title's distance to the axes is in points, as the note is, so the two stay clear of each
+    other at each size of the figure.
+    """
+    note_height = 1.25 * fontsize * (note.count("\n") + 1)
+    ax.set_title(title, pad=note_height + 8)
+    ax.annotate(
+        note,
+        xy=(0, 1),
+        xycoords="axes fraction",
+        xytext=(0, 4),
+        textcoords="offset points",
+        ha="left",
+        va="bottom",
+        fontsize=fontsize,
+        in_layout=False,  # the title keeps the room, and a long note must not narrow the axes
+    )
 
 
 def _alpha_note(shape: AlphaShape) -> str:
@@ -3173,15 +3284,7 @@ def _one_alpha_shape(
     note = _alpha_note(shape)
     ax.set_xlabel("Time (s)" if dt != 1.0 else "Frame")
     ax.set_ylabel("Apparent FRET efficiency $E$")
-    ax.set_title(title)
-    ax.annotate(
-        f"{note} · {shape.n_points} points",
-        xy=(0.03, 0.95),
-        xycoords="axes fraction",
-        ha="left",
-        va="top",
-        fontsize=8,
-    )
+    _title_over_note(ax, title, f"{note}\n{shape.n_points} points", fontsize=8)
     return fig
 
 

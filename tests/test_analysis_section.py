@@ -33,8 +33,10 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 * the plot list has three groups, no PRD code in an entry, a line on what each plot shows and
   the reason an entry's needs are not met; the code is in the Expert tooltip only (#1974).
 * a plot whose molecules lack a fit says so and offers **Idealize now…**, which opens the
-  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978);
-* a plot that cannot be drawn writes one line of its own to the status bar (#2210).
+  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978).
+* a change of the bins moves no other setting, a layer's swatch keeps its color in a selected
+  row, a heatmap with nothing to count says "No data" and draws no color field, and the note of
+  the alpha shape and the stamp of an export lie on no other text or line (#2150).
 """
 
 from __future__ import annotations
@@ -1228,6 +1230,29 @@ def test_a_rejected_layer_says_why_it_draws_nothing(section, labelled) -> None:
     )
 
 
+def test_a_selection_that_only_names_its_keys_for_a_project_is_counted(section, labelled) -> None:
+    path, keys = labelled
+
+    class OfProject:
+        """A ``MoleculeSelection`` as ADR-0109 defines it: ``molecule_keys_in`` and no more."""
+
+        def molecule_keys_in(self, project):
+            return keys[:3] if project.path == path else []
+
+    _open(section, path)
+    section.add_series(PlotSeries("set", OfProject()))
+    section.add_series(PlotSeries("listed", [keys[1]]))
+    assert section.outcome.drawn, section.empty_text
+    ours, listed = section.populations
+    assert (ours.selected, ours.rejected, ours.n, ours.drawn) == (3, 1, 2, 2)
+    assert (listed.selected, listed.rejected, listed.n, listed.drawn) == (1, 0, 1, 1)
+    assert section.population_text.splitlines() == [
+        "set: 2 molecule(s), accepted and undecided; 1 rejected left out "
+        "(Exclude rejected is on in Curate and correct); the plot draws all 2.",
+        "listed: 1 molecule(s), accepted and undecided; the plot draws all 1.",
+    ]
+
+
 def test_a_plot_that_draws_fewer_says_how_many_it_left_out_and_why(section, stale_modelled) -> None:
     path, _keys = stale_modelled
     section.set_project(path)
@@ -2286,13 +2311,18 @@ def test_a_draw_never_loads_the_model_for_the_reasons(section, modelled, monkeyp
 
     path, _keys = modelled
     loaded: list[str] = []
-    real = idealize.read_idealization
 
-    def counted(project, model_name):
-        loaded.append(model_name)
-        return real(project, model_name)
+    def count(name: str) -> None:
+        real = getattr(idealize, name)
 
-    monkeypatch.setattr(idealize, "read_idealization", counted)
+        def counted(project, model_name):
+            loaded.append(model_name)
+            return real(project, model_name)
+
+        monkeypatch.setattr(idealize, name, counted)
+
+    count("read_idealization")
+    count("read_model_states")  # what the list reads (#2064)
     section.set_project(path)
     section.refresh()
     assert section.plot_id == PLOTS[0].id and section.outcome.drawn
@@ -2673,3 +2703,144 @@ def test_the_plot_reads_the_new_model_only_when_it_asked_for_the_fit(
     assert page.model_change_text is None
     page.set_model("ebhmm")
     assert page.model_change_text is None
+
+
+# --- plot settings and empty plots (#2150) -----------------------------------
+
+
+def test_a_change_of_the_bins_moves_no_other_setting(section, dynamic_path) -> None:
+    section.set_project(dynamic_path)
+    rows = section.shown_settings
+    assert rows == ["bins", "x_range", "y_range"]
+    section.setting_fields["bins"].setValue(40)
+    assert section.settings == {"bins": 40}
+    assert section.shown_settings == rows
+    # The Expert level still shows the width that belongs to the chosen number of bins.
+    section.set_detail_level("expert")
+    assert "bin_width" in section.shown_settings
+    assert section.setting_fields["bin_width"].value() == pytest.approx(1.5 / 40)
+
+
+def test_the_swatch_of_a_selected_layer_keeps_the_layers_color(section, dynamic_path) -> None:
+    from pyqtgraph.Qt import QtGui
+
+    section.set_project(dynamic_path)
+    section.set_color(0, "#e69f00")
+    icon = section.layers.item(0).icon()
+    for mode in (QtGui.QIcon.Mode.Normal, QtGui.QIcon.Mode.Selected):
+        image = icon.pixmap(12, 12, mode).toImage()
+        assert image.pixelColor(image.width() // 2, image.height() // 2).name() == "#e69f00", mode
+
+
+@pytest.fixture
+def half_silent(tmp_path):
+    """Four molecules: two at E = 0.6 and two with no signal; the path and the keys."""
+    from _analysis_store import build_store_with_channels
+
+    signal = np.array([1.0, 1.0, 0.0, 0.0])[:, None] * np.ones((4, 20))
+    project, keys = build_store_with_channels(tmp_path, 400 * signal, 600 * signal)
+    return project.path, keys
+
+
+def _color_fields(figure) -> list[bool]:
+    """Say for each panel, a color bar included, whether it draws a color field."""
+    from matplotlib.collections import QuadMesh
+
+    return [any(isinstance(c, QuadMesh) for c in ax.collections) for ax in figure.axes]
+
+
+def test_a_heatmap_with_no_signal_says_no_data_and_draws_no_color(
+    section, half_silent, window_theme
+) -> None:
+    from matplotlib.colors import to_hex
+
+    path, keys = half_silent
+    _open(section, path)
+    section.set_plot(HEATMAP)
+    section.add_series(_saved(path, "silent", keys[2:]))
+    (axes,) = section.figure.axes  # no color bar: there is no color to read
+    assert _color_fields(section.figure) == [False]
+    assert [t.get_text() for t in axes.texts] == ["N = 0", "No data"]
+    assert {to_hex(t.get_color()) for t in axes.texts} == {"#000000"}
+    assert axes.get_ylim() == (-0.2, 1.2) and axes.get_xlim() == (0.0, 100.0)
+    window_theme("dark")
+    section.widget.grab()  # the preview draws it in a dark theme too
+
+    # Beside a layer that has a signal, only the silent one says so; the scale is the other's.
+    section.add_series(_saved(path, "bright", keys[:2]))
+    silent, bright = section.figure.axes[:2]
+    assert _color_fields(section.figure)[:2] == [False, True] and len(section.figure.axes) == 3
+    assert "No data" in [t.get_text() for t in silent.texts]
+    assert [t.get_text() for t in bright.texts] == ["N = 2"]
+
+
+def test_a_heatmap_whose_values_are_all_out_of_range_says_so(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_channels
+
+    # E = 3: finite, so the molecules count in N, and above the last bin.
+    flat = np.ones((2, 20))
+    project, _keys = build_store_with_channels(tmp_path, -200 * flat, 300 * flat)
+    section.set_project(project.path)
+    section.set_plot(HEATMAP)
+    texts = [t.get_text() for t in section.figure.axes[0].texts]
+    assert texts == ["N = 2", "No data in the range of the plot"]
+    assert _color_fields(section.figure) == [False]
+
+
+def test_a_synchronized_heatmap_with_no_transition_says_no_data(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_model
+
+    still = np.zeros((3, 30), dtype=int)
+    project, _keys = build_store_with_model(tmp_path, still, np.array([0.25, 0.75]))
+    section.set_project(project.path)
+    section.set_plot("population_transition_sync_histogram2d")
+    assert section.outcome.drawn, section.empty_text
+    assert _color_fields(section.figure) == [False]
+    assert "No data" in [t.get_text() for t in section.figure.axes[0].texts]
+
+
+def _box(artist):
+    return artist.get_window_extent()
+
+
+@pytest.mark.parametrize("layers", [1, 3])
+def test_the_note_of_an_alpha_shape_is_clear_of_the_outline_and_the_title(
+    section, dynamic_path, layers
+) -> None:
+    section.set_project(dynamic_path)
+    for k in range(1, layers):
+        section.add_series(PlotSeries(f"Layer {k}", None))
+    section.set_plot("population_fret_cloud_alpha_shape")
+    figure = section.figure
+    axes = figure.axes[0]
+    (note,) = [t for t in axes.texts if "α = " in t.get_text()]
+    for size in ((6.4, 4.8), (4.0, 3.0)):
+        figure.set_size_inches(size)
+        figure.draw_without_rendering()
+        assert not _box(note).overlaps(axes.bbox)
+        assert not _box(note).overlaps(_box(axes.title))
+        assert _box(axes.title).y1 <= figure.bbox.y1
+
+
+@pytest.mark.parametrize("plot_id", [HISTOGRAM, HEATMAP])
+def test_the_stamp_of_an_export_is_clear_of_the_axis_label(
+    section, dynamic_path, tmp_path, plot_id
+) -> None:
+    from tether.analysis.plot_export import export_figure
+
+    section.set_project(dynamic_path)
+    section.set_plot(plot_id)
+    figure = section.figure
+    export_figure(
+        figure,
+        tmp_path / "plot",
+        tether_export=f"plot:{plot_id}",
+        source="s",
+        parameters={},
+        formats=("png",),
+    )
+    figure.draw_without_rendering()
+    assert len(figure.texts) == 2
+    # Below it, not only beside it: a longer version or plot name would reach the label.
+    label = _box(figure.axes[0].xaxis.label)
+    assert all(_box(stamp).y1 < label.y0 for stamp in figure.texts)
