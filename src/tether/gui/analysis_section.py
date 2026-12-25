@@ -474,6 +474,12 @@ _STATE_LABELS = {"state": "State", "init_state": "From state", "final_state": "T
 #: The plot whose state is chosen by its E level (#1976): the dwell-time survival curve.
 _DWELL_PLOT = "population_dwell_times"
 
+#: The least height, in pixels, of the figure on the page: below it, the page scrolls (#662).
+_LEAST_FIGURE_HEIGHT = 200
+
+#: The least width, in pixels, of the molecule's name in the list behind a part of a plot (#662).
+_LEAST_NAME_WIDTH = 70
+
 #: The plot whose counts are of molecules by number of states, not of values in bins.
 _STATE_NUMBER_PLOT = "population_state_number"
 
@@ -949,7 +955,62 @@ def _preview_canvas() -> type:
             if not _isdeleted(self) and self.isVisible():
                 super()._draw_idle()
 
+        def wheelEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            event.ignore()  # the page scrolls, also under the figure
+
     return PreviewCanvas
+
+
+@cache
+def _figure_scroll() -> type:
+    """Return the scroll area of the figure's column (#662).
+
+    A small window scrolls the column, so that the selected part of a plot and its list of
+    molecules leave a readable figure. ``free`` is a widget in the column that never widens the
+    window: the area scrolls sideways when the window is narrower than it. ``fit`` receives the
+    width that there is for the column.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class FigureScroll(QtWidgets.QScrollArea):
+        def __init__(self, column: Any, free: Any, fit: Callable[[int], object]) -> None:
+            super().__init__()
+            self._free, self._fit = free, fit
+            self.setWidgetResizable(True)
+            self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)  # Tab goes to what is in it
+            self.setWidget(column)
+
+        def event(self, event: Any) -> bool:
+            if event.type() == QtCore.QEvent.Type.LayoutRequest:
+                self.follow()
+            return super().event(event)
+
+        def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().resizeEvent(event)
+            self._fit(self.viewport().width())
+
+        def follow(self) -> None:
+            """Take the smallest width of the column without ``free``."""
+            column = self.widget().layout()
+            items = [column.itemAt(i) for i in range(column.count())]
+            least = max(i.minimumSize().width() for i in items if i.widget() is not self._free)
+            if least != self.minimumWidth():
+                self.setMinimumWidth(least)
+            self._fit(self.viewport().width())
+
+        def show_whole(self, widget: Any) -> None:
+            """Scroll until ``widget`` shows, also when it was made visible just now."""
+            self.follow()
+            for layout in (widget.layout(), widget.parentWidget().layout()):
+                if layout is not None:
+                    layout.activate()
+            self.widget().layout().activate()
+            # What Qt sends after a change in the column: the area takes its new height.
+            QtWidgets.QApplication.sendEvent(self, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest))
+            self.ensureWidgetVisible(widget, 0, 0)
+
+    return FigureScroll
 
 
 class AnalysisSection:
@@ -1247,7 +1308,11 @@ class AnalysisSection:
         self._canvas_host = QtWidgets.QWidget()
         self._canvas_layout = QtWidgets.QVBoxLayout(self._canvas_host)
         self._canvas_layout.setContentsMargins(0, 0, 0, 0)
+        # A canvas asks for the size it has now: ask for none, or the page scrolls to keep it.
+        ignored = QtWidgets.QSizePolicy.Policy.Ignored
+        self._canvas_host.setSizePolicy(ignored, ignored)
         self._preview.addWidget(self._canvas_host)
+        self._preview.setMinimumHeight(_LEAST_FIGURE_HEIGHT)
         figure_column.addWidget(self._preview, 1)
         # The value under the pointer (#1975).
         self._hover = QtWidgets.QLabel()
@@ -1264,7 +1329,9 @@ class AnalysisSection:
         self._population.setWordWrap(True)
         self._population.setVisible(False)
         figure_column.addWidget(self._population)
-        row.addWidget(figure_side, 1)
+        self._figure_scroll = _figure_scroll()(figure_side, self._drill.widget, self._drill.fit)
+        self._figure_scroll.setObjectName("analysis-figure-scroll")
+        row.addWidget(self._figure_scroll, 1)
 
         self._plot_combo.currentIndexChanged.connect(self._on_plot_changed)
         self._model_combo.currentIndexChanged.connect(lambda _i: self.refresh())
@@ -1647,6 +1714,10 @@ class AnalysisSection:
     def population_text(self) -> str | None:
         """The population line under the figure, or ``None`` while it does not show (#1973)."""
         return self._population.text() or None
+
+    def scroll_to(self, widget: Any) -> None:
+        """Scroll the figure's column, in a small window, until ``widget`` shows."""
+        self._figure_scroll.show_whole(widget)
 
     @property
     def drill(self) -> PlotDrill:
@@ -3125,7 +3196,7 @@ class PlotDrill:
         open_molecule: Callable[[str], TraceDock | None] | None,
         back_to_plot: Callable[[], object] | None,
     ) -> None:
-        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+        from pyqtgraph.Qt import QtCore, QtGui, QtWidgets  # noqa: PLC0415
 
         self._section = weakref.proxy(section)
         self._open_molecule = open_molecule
@@ -3170,16 +3241,18 @@ class PlotDrill:
             self._words.append(to)
             fields.addWidget(to, axis, 2)
         row.addLayout(fields)
+        self._field_row = row
         self.show_button = self._button(
             "analysis-show-molecules", SHOW_MOLECULES_TEXT, self.list_molecules
         )
         self.show_button.setToolTip("List the molecules behind the selected part of the plot.")
         self.clear_button = self._button("analysis-clear-region", "Clear", self.clear)
         self.clear_button.setToolTip("Select no part of the plot.")
-        buttons = QtWidgets.QVBoxLayout()
-        buttons.addWidget(self.show_button)
-        buttons.addWidget(self.clear_button)
-        row.addLayout(buttons)
+        self._field_buttons = QtWidgets.QVBoxLayout()
+        self._field_buttons.addWidget(self.show_button)
+        self._field_buttons.addWidget(self.clear_button)
+        self._field_buttons.addStretch(1)
+        row.addLayout(self._field_buttons)
         row.addStretch(1)
         column.addLayout(row)
         self.summary = QtWidgets.QLabel()
@@ -3189,7 +3262,7 @@ class PlotDrill:
         column.addWidget(self.summary)
 
         self.results = QtWidgets.QWidget()
-        listed = QtWidgets.QHBoxLayout(self.results)
+        listed = self._list_row = QtWidgets.QHBoxLayout(self.results)
         listed.setContentsMargins(0, 0, 0, 0)
         self.table = QtWidgets.QTableWidget(0, 3)
         self.table.setObjectName("analysis-region-molecules")
@@ -3199,18 +3272,27 @@ class PlotDrill:
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setTabKeyNavigation(False)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        # A long name is cut in the middle, so that the numbers beside it always show.
+        self.table.setTextElideMode(QtCore.Qt.TextElideMode.ElideMiddle)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().height() + 6)
         self.table.setFixedHeight(140)  # the figure keeps the room; the list scrolls
-        self.table.setMinimumWidth(200)
         self.table.setMaximumWidth(420)
         self.table.itemActivated.connect(lambda _item: self.open_selected())
+        # Qt on macOS activates a row with Command+O and a double click, not with Enter.
+        for key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self.table)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(self.open_selected)
         listed.addWidget(self.table, 1)
         actions = QtWidgets.QVBoxLayout()
         self.open_button = self._button("analysis-open-trace", "Open trace", self.open_selected)
         self.open_button.setToolTip(
             "Open the selected molecule in Curate and correct, with its frames of the selected "
-            "part marked. A double click on the molecule does the same."
+            "part marked. A double click on the molecule, or Enter, does the same."
         )
         self.open_button.setVisible(open_molecule is not None)
         self.only_button = self._button(
@@ -3241,6 +3323,25 @@ class PlotDrill:
         button.setObjectName(name)
         button.clicked.connect(lambda _c=False: act())
         return button
+
+    def fit(self, width: int) -> None:
+        """Put the buttons beside the fields and the list, or below them when ``width`` is small.
+
+        So the smallest window shows the whole of both (#662).
+        """
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        across = QtWidgets.QBoxLayout.Direction.LeftToRight
+        down = QtWidgets.QBoxLayout.Direction.TopToBottom
+        beside = {}
+        for row, button in (
+            (self._field_row, self.show_button),
+            (self._list_row, self.others_button),
+        ):
+            needed = row.itemAt(0).minimumSize().width() + row.spacing() + button.sizeHint().width()
+            beside[row] = width >= needed
+            row.setDirection(across if beside[row] else down)
+        self._field_buttons.setDirection(down if beside[self._field_row] else across)
 
     # --- what is shown -------------------------------------------------------
 
@@ -3373,7 +3474,17 @@ class PlotDrill:
                 item = QtWidgets.QTableWidgetItem(text)
                 if column:
                     item.setTextAlignment(right)
+                else:
+                    item.setToolTip(text)
                 self.table.setItem(row, column, item)
+        # The least width that shows the numbers whole, and a part of the name.
+        header = self.table.horizontalHeader()
+        numbers = sum(
+            max(self.table.sizeHintForColumn(column), header.sectionSizeHint(column))
+            for column in (1, 2)
+        )
+        bar = self.table.verticalScrollBar().sizeHint().width()
+        self.table.setMinimumWidth(min(_LEAST_NAME_WIDTH + numbers + bar, 420))
         if molecules:
             ids = [m.molecule_id for m in molecules]
             self.table.setCurrentCell(ids.index(self._opened) if self._opened in ids else 0, 0)
@@ -3458,6 +3569,7 @@ class PlotDrill:
             self._on_field_edited()
         self._layer = None
         self._relist()
+        self._section.scroll_to(self.summary if self.results.isHidden() else self.results)
 
     def _relist(self) -> None:
         section, index = self._section, self._index()

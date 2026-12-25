@@ -342,6 +342,64 @@ def test_a_molecule_opens_with_its_events_marked_and_the_plot_comes_back(shell, 
     assert len(drill.overlay.boxes) == 1
 
 
+@pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
+@pytest.mark.parametrize("activates", [True, False], ids=["qt-activates", "as-on-macos"])
+def test_enter_in_the_list_opens_the_trace(qtbot, shell, monkeypatch, key, activates) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    with qtbot.waitExposed(shell.window):
+        shell.window.show()
+    page = shell.analysis_section
+    page.set_plot(E_HISTOGRAM)
+    page.drill.show_button.click()
+    opened = []
+    monkeypatch.setattr(page.drill, "_open_molecule", opened.append)
+    table = page.drill.table
+    table.setFocus()
+    qtbot.waitUntil(table.hasFocus)
+    # Qt on macOS sends no "activated" for this key.
+    table.blockSignals(not activates)
+    qtbot.keyClick(table, QtCore.Qt.Key.Key_Down)
+    qtbot.keyClick(table, getattr(QtCore.Qt.Key, key))
+    assert opened == [page.drill.found.molecules[1].molecule_id]  # once
+
+
+@pytest.mark.parametrize("plot_id", REGION_PLOTS)
+def test_the_list_never_widens_the_window(qtbot, page, plot_id) -> None:
+    page.set_plot(plot_id)
+    page.drill.show_button.click()
+    assert not page.drill.results.isHidden()
+    qtbot.wait(1)  # the layouts take the change
+    needed = page.widget.minimumSizeHint().width()
+    page.drill.widget.hide()
+    qtbot.wait(1)
+    assert page.widget.minimumSizeHint().width() == needed
+
+
+@pytest.mark.parametrize("plot_id", REGION_PLOTS)
+def test_a_small_window_shows_the_figure_and_the_list(qtbot, page, plot_id) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    page.set_plot(plot_id)
+    drill, table = page.drill, page.drill.table
+    page.widget.resize(660, 420)
+    qtbot.wait(1)  # the layouts take the size
+    drill.show_button.click()
+    qtbot.waitUntil(lambda: page.canvas.height() == 200)  # the least height
+    assert not table.visibleRegion().isEmpty()  # the page scrolled to the list
+    assert not drill.others_button.visibleRegion().isEmpty()
+    assert drill.only_button.y() > table.geometry().bottom()  # below the list, not cut off
+    header = table.horizontalHeader()
+    assert header.length() <= table.viewport().width()  # the numbers show whole
+    assert all(header.sectionSize(i) >= table.sizeHintForColumn(i) for i in (1, 2))
+
+    page.widget.resize(1400, 1200)
+    qtbot.waitUntil(lambda: drill.only_button.x() > table.geometry().right())
+    scroll = page.widget.findChild(QtWidgets.QScrollArea, "analysis-figure-scroll")
+    qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() == 0)
+    assert page.canvas.height() > 400
+
+
 def test_the_marks_are_of_the_opened_molecule_alone(shell, store) -> None:
     _path, keys, _states = store
     drill, dock = shell.analysis_section.drill, shell.trace_dock

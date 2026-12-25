@@ -194,8 +194,8 @@ You can select a part of a plot, see which molecules it comes from, and look at 
    figure.
 2. Choose **Show molecules**. The list shows each molecule with data in that part, the
    molecule with the most data first.
-3. Double-click a molecule, or select it and choose **Open trace**. **Curate and correct** opens
-   on that molecule. The frames of the selected part are marked on its trace.
+3. Double-click a molecule, or select it and press **Enter** or choose **Open trace**.
+   **Curate and correct** opens on that molecule. The frames of the selected part are marked on its trace.
 4. Choose **Back to the plot** above the trace. The same part is still selected.
 
 The line above the list gives the total of the part. It is the sum of the counts in the list:
