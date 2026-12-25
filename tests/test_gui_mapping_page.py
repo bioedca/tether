@@ -1049,6 +1049,27 @@ def test_the_smallest_window_shows_four_pairs_and_every_text(bench, qtbot) -> No
         assert label.height() >= label.heightForWidth(label.width())
 
 
+def test_folding_the_settings_away_does_not_make_the_window_higher(bench, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    page = bench.page
+    bench.load(off=True)
+    bench.fit()
+    splitter = page.dialog.findChild(QtWidgets.QSplitter)
+    for size in ((1190, 680), (1, 1)):
+        page.dialog.resize(*size)
+        qtbot.wait(1)
+        height = page.dialog.height()
+        shown = splitter.sizes()
+        splitter.moveSplitter(0, 1)  # as a drag of the bar to the left edge does
+        qtbot.wait(1)
+        assert splitter.sizes()[0] == 0
+        assert page.dialog.height() == height
+        splitter.setSizes(shown)
+        qtbot.wait(1)
+        assert page.dialog.height() == height
+
+
 @pytest.mark.parametrize("side", list(mp.CHANNEL_TEXTS))
 def test_no_channel_name_covers_a_spot_in_the_smallest_window(bench, qtbot, side) -> None:
     page = bench.page

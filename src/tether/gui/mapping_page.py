@@ -177,8 +177,11 @@ def _build_controls() -> Any:
     class _Controls(QtWidgets.QWidget):
         def event(self, event: Any) -> bool:
             handled = super().event(event)
-            if event.type() in changed and self.layout() is not None:
-                self.setMinimumHeight(self.layout().minimumHeightForWidth(self.width()))
+            layout = self.layout()
+            if event.type() in changed and layout is not None:
+                # Folded away, this side has no width, and each text would wrap to a tall column.
+                width = max(self.width(), layout.minimumSize().width())
+                self.setMinimumHeight(layout.minimumHeightForWidth(width))
             return handled
 
     return _Controls()
