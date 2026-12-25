@@ -34,8 +34,9 @@ user:
   time typed for it. These two buttons stay in view below the page while it scrolls;
 * on the open project, **links a missing source again** (#912) and **gives a missing frame
   time** (#911). A frame time from you shows as *from you, not verified* until **Confirm**.
-  The table names each movie by its file name; at the Expert detail level
-  ([`set_detail_level`][ImportPage.set_detail_level]) its tooltip gives the movie id.
+  Both tables name a file in the first column, and its tooltip gives the whole name (#2300).
+  At the Expert detail level ([`set_detail_level`][ImportPage.set_detail_level]) the tooltip
+  of a movie in the frame-time table gives the movie id too.
 
 Every step is a function of [`tether.services.movie_import`][] (ADR-0100), so this page adds
 no direct call into the core. The module imports no Qt at import time; the class imports it
@@ -1443,14 +1444,15 @@ class ImportPage:
         self._show_movie_ids()
 
     def set_detail_level(self, level: str) -> None:
-        """Show the movie id of each frame time in its tooltip at the ``"expert"`` level."""
+        """Add the movie id of each frame time to its tooltip at the ``"expert"`` level."""
         self._expert = level == "expert"
         self._show_movie_ids()
 
     def _show_movie_ids(self) -> None:
         for row, record in enumerate(self._frame_times):
             item = self._time_table.item(row, 0)
-            item.setToolTip(f"Movie id: {record.movie_id}" if self._expert else "")
+            movie_id = f"\nMovie id: {record.movie_id}" if self._expert else ""
+            item.setToolTip(item.text() + movie_id)
 
     def relink(self, source_id: str, new_path: str | Path) -> bool:
         """Link the source ``source_id`` to ``new_path`` on the worker; return if it started."""
@@ -1744,12 +1746,14 @@ def _select_row(table: Any, row: int | None) -> None:
 
 
 def _fill(table: Any, rows: Sequence[tuple[str, ...]]) -> None:
+    """Show ``rows``; the tooltip of a first cell is its whole text, which the column can cut."""
     from pyqtgraph.Qt import QtWidgets
 
     table.setRowCount(len(rows))
     for r, row in enumerate(rows):
         for c, text in enumerate(row):
             table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
+        table.item(r, 0).setToolTip(row[0])
 
 
 def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - a widget class

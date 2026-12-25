@@ -945,13 +945,28 @@ def test_the_frame_times_name_each_movie_by_its_file_and_the_id_is_for_experts(
     (time,) = page.frame_times
     item = page.time_table.item(0, 0)
     assert item.text() == "moved.tif" != time.movie_id
-    assert item.toolTip() == ""
+    assert item.toolTip() == "moved.tif"
     page.set_detail_level("expert")
-    assert page.time_table.item(0, 0).toolTip() == f"Movie id: {time.movie_id}"
+    assert page.time_table.item(0, 0).toolTip() == f"moved.tif\nMovie id: {time.movie_id}"
     page.set_project(project.path, None)  # a refresh keeps the level
-    assert page.time_table.item(0, 0).toolTip() == f"Movie id: {time.movie_id}"
+    assert page.time_table.item(0, 0).toolTip() == f"moved.tif\nMovie id: {time.movie_id}"
     page.set_detail_level("simple")
-    assert page.time_table.item(0, 0).toolTip() == ""
+    assert page.time_table.item(0, 0).toolTip() == "moved.tif"
+
+
+@needs_qt
+def test_the_tooltip_of_a_long_name_is_the_whole_name_in_both_project_tables(
+    page, tmp_path
+) -> None:
+    # #2300: the column cuts a long name, and two movies can start with the same words.
+    stems = ("made_up_construct_with_a_long_name_010", "made_up_construct_with_a_long_name_011")
+    project, files = _project_with_two_moved_movies(tmp_path, stems=stems)
+    names = [file.name for file in files]
+    page.set_project(project.path, None)
+    assert _tooltips(page.source_table) == _tooltips(page.time_table) == names
+    page.set_detail_level("expert")
+    assert _tooltips(page.source_table) == names
+    assert _tooltips(page.time_table) == [f"{file.name}\nMovie id: {file.stem}" for file in files]
 
 
 @needs_qt
@@ -1572,12 +1587,14 @@ def test_a_movie_pair_has_no_halves_row(page, qtbot, tmp_path) -> None:
 # --- the selection of the project's tables (#2200) -----------------------------------------
 
 
-def _project_with_two_moved_movies(tmp_path, name: str = "two.tether"):
-    """A project whose movies ``a.tif`` and ``b.tif`` have no stored record and are elsewhere."""
+def _project_with_two_moved_movies(tmp_path, name: str = "two.tether", stems=("a", "b")):
+    """A project whose movies, ``a.tif`` and ``b.tif``, have no stored record and are elsewhere."""
     project = build_project(tmp_path, name=name)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir(exist_ok=True)
-    files = [_write_movie(elsewhere / f"{stem}.tif", seed=ord(stem)) for stem in "ab"]
+    files = [
+        _write_movie(elsewhere / f"{stem}.tif", seed=seed) for seed, stem in enumerate(stems, 97)
+    ]
     with h5py.File(project.path, "r+") as f:
         table = f["movies/table"]
         table.resize((2,))
@@ -1593,6 +1610,10 @@ def _project_with_two_moved_movies(tmp_path, name: str = "two.tether"):
 
 def _names(table) -> list[str]:
     return [table.item(row, 0).text() for row in range(table.rowCount())]
+
+
+def _tooltips(table) -> list[str]:
+    return [table.item(row, 0).toolTip() for row in range(table.rowCount())]
 
 
 def _highlighted(table) -> list[str]:
