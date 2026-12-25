@@ -839,6 +839,10 @@ class FactorReviewDock:
         if self._switch.currentIndex() != index:
             self._switch.setCurrentIndex(index)
 
+    def focus_page_list(self) -> None:
+        """Put the keyboard focus on the list of the pages, the first control here (#2272)."""
+        self._switch.setFocus()
+
     @property
     def current_page(self) -> Any:
         """The page that shows."""

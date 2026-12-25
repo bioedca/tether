@@ -122,7 +122,8 @@ def _tab_round(shell, qtbot, start, key: str) -> list:
     """Press ``key`` from ``start`` until the focus is back there; return each stop.
 
     Every stop is a control of the window's own area or of a dock that is in sight: Qt puts a
-    dock that is behind another tab outside the window.
+    dock that is behind another tab outside the window, and a tab bar with nothing to choose
+    from too.
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -136,6 +137,8 @@ def _tab_round(shell, qtbot, start, key: str) -> list:
         assert focus not in stops, f"{key} went back to {focus} and never reached {start}"
         dock = _dock_of(focus)
         assert dock is None or shell.window.rect().intersects(dock.geometry()), dock.objectName()
+        if isinstance(focus, QtWidgets.QTabBar):
+            assert shell.window.rect().intersects(focus.geometry()), "a tab bar out of sight"
         stops.append(focus)
 
 
@@ -162,6 +165,60 @@ def test_tab_from_the_molecule_list_passes_over_a_dock_behind_another_tab(
     assert shell.factor_review._bt_table in stops
     assert browser not in {_dock_of(stop) for stop in stops}
     assert set(_tab_round(shell, qtbot, page, "Key_Backtab")) == set(stops)
+
+
+def test_tab_passes_over_the_tab_bar_that_a_closed_dock_leaves(section_shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    direct = QtCore.Qt.FindChildOption.FindDirectChildrenOnly
+    (bar,) = shell.window.findChildren(QtWidgets.QTabBar, options=direct)
+    assert bar in _tab_round(shell, qtbot, shell.molecule_list, "Key_Tab")  # it has two tabs
+    shell.factor_review_dock.close()
+    # Qt keeps the bar, not hidden, and moves it out of the window.
+    qtbot.waitUntil(lambda: not shell.window.rect().intersects(bar.geometry()))
+    assert not bar.isHidden()
+    for key in ("Key_Tab", "Key_Backtab"):
+        assert bar not in _tab_round(shell, qtbot, shell.molecule_list, key)
+    assert not bar.isHidden()
+
+
+@pytest.mark.parametrize("floating", [False, True])
+def test_review_factors_moves_the_focus_to_the_page_list(section_shell, qtbot, floating) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    dock = shell.factor_review_dock
+    dock.setFloating(floating)
+    shell.window.activateWindow()
+    shell.molecule_list.setFocus()
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is shell.molecule_list)
+    shell._act_factor_review.trigger()
+    page_list = shell.factor_review._switch
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is page_list)
+    # The keys go to the window that is active, which is the dock itself while it floats.
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.activeWindow() is page_list.window())
+    assert dock.isWindow() == floating
+
+
+def test_review_factors_leaves_the_focus_alone_with_no_project(section_shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", project=False)
+    _activate(shell, qtbot)
+    button = shell.start_page.open_button
+    button.setFocus()
+    shell.show_factor_review()
+    assert QtWidgets.QApplication.focusWidget() is button
+    assert shell.status_message == "Review factors: open or import a project first"
 
 
 @pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])

@@ -617,16 +617,18 @@ def _main_window() -> Any:
     """Return the main window, whose Tab passes over each dock behind another tab (#2140).
 
     Qt does not hide a dock whose tab is not the selected one. It moves the dock out of the
-    window, up and to the left, so Tab went on into the controls that nobody could see.
+    window, up and to the left, so Tab went on into the controls that nobody could see. The tab
+    bar of a group with fewer than two docks to show goes the same way (#2272).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     hidden = QtCore.Qt.WidgetAttribute.WA_WState_Hidden
+    direct = QtCore.Qt.FindChildOption.FindDirectChildrenOnly
 
-    def behind_a_tab(dock: Any) -> bool:
+    def out_of_sight(part: Any) -> bool:
         # The test Qt itself makes before it says that a dock became visible or invisible.
-        place = dock.geometry()
-        return not (dock.isHidden() or dock.isFloating()) and (
+        place = part.geometry()
+        return not (part.isHidden() or part.isWindow()) and (
             place.right() < 0 or place.bottom() < 0
         )
 
@@ -636,14 +638,18 @@ def _main_window() -> Any:
             # passes over what is marked as hidden. The mark alone sends no event and moves
             # nothing. To move the focus on from a control out of sight is no way round it:
             # a control can act when it loses the focus, as the movie viewer's fields do.
-            behind = [d for d in self.findChildren(QtWidgets.QDockWidget) if behind_a_tab(d)]
-            for dock in behind:
-                dock.setAttribute(hidden, True)
+            parts = [
+                *self.findChildren(QtWidgets.QDockWidget),
+                *self.findChildren(QtWidgets.QTabBar, options=direct),
+            ]
+            away = [part for part in parts if out_of_sight(part)]
+            for part in away:
+                part.setAttribute(hidden, True)
             try:
                 return super().focusNextPrevChild(forward)
             finally:
-                for dock in behind:
-                    dock.setAttribute(hidden, False)
+                for part in away:
+                    part.setAttribute(hidden, False)
 
     return _MainWindow()
 
@@ -9462,13 +9468,16 @@ class TetherShell:
     def show_factor_review(self) -> None:
         """Bring the Factor review dock to the front (Process → Review factors, #930).
 
-        With nothing loaded the dock stays hidden, and the status bar says why (#1931).
+        The keyboard goes with it, to the list of its pages (#2272). With nothing loaded the
+        dock stays hidden, and the status bar says why (#1931).
         """
         if self._held(self._factor_review_dock):
             self._status("Review factors: open or import a project first")
             return
         self._factor_review_dock.show()
         self._factor_review_dock.raise_()
+        self._factor_review_dock.activateWindow()  # a floating dock is a window of its own
+        self._factor_review.focus_page_list()
 
     @property
     def factor_review_dock(self) -> Any:
