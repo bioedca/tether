@@ -1105,6 +1105,9 @@ computer that several people share under one login. Decisions you make after tha
 new name. Decisions already recorded keep their name. Leave the field empty to go back to your
 login name. The application keeps the name for your next session on this computer.
 
+If the application refuses a name, for example because it contains a control character, the
+earlier name still applies. The status bar gives the reason until you click **Dismiss**.
+
 From a script, pass the name with
 `labeler=`. For example, this script un-rejects every rejected molecule in the project and
 credits the change to `your-name`. Close the Tether application window first. Then run the

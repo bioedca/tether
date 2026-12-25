@@ -828,6 +828,46 @@ def test_a_refused_curator_name_says_why_and_changes_nothing(qtbot, session_them
 
 @pytest.mark.gui
 @_needs_qt
+@pytest.mark.parametrize("way", ["escape", "close-button"])
+def test_a_refused_curator_name_typed_just_before_closing_leaves_its_reason(
+    qtbot, session_theme, tmp_path: Path, way: str
+) -> None:
+    # #2090: the field and its reason go away with the window, so the main window says why.
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    def close(dialog) -> None:
+        if way == "escape":
+            qtbot.keyClick(dialog.curator, QtCore.Qt.Key.Key_Escape)
+        else:
+            qtbot.mouseClick(dialog.close_button, QtCore.Qt.MouseButton.LeftButton)
+        assert not dialog.isVisible()
+
+    prefs_file = tmp_path / "p.json"
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        shell.set_curator_name("Bo")
+        dialog = _open(shell, qtbot)
+        dialog.curator.setText("ana\u202e")
+        close(dialog)
+        reason = "Curator name not changed: a curator name must not contain control characters"
+        assert shell.status_message == reason
+        # A warning, so the window keeps it at hand until the user dismisses it.
+        assert [message.text for message in shell.messages.held] == [reason]
+        assert shell.stored_curator_name == preferences.curator_name(prefs_file) == "Bo"
+        # The next open shows the name that applies, and a valid one is stored on closing.
+        dialog = _open(shell, qtbot)
+        assert dialog.curator.text() == "Bo"
+        assert dialog.curator_error.isHidden()
+        dialog.curator.setText("Ana Ruiz")
+        close(dialog)
+        assert shell.stored_curator_name == preferences.curator_name(prefs_file) == "Ana Ruiz"
+        assert shell.status_message == "New labels are written as Ana Ruiz"
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_detail_level_emits_one_signal_per_change_and_a_page_follows_it(
     qtbot, session_theme, tmp_path: Path
 ) -> None:
