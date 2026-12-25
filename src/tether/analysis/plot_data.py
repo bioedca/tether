@@ -92,7 +92,9 @@ class PlottedData:
     companions
         The keyword arguments drawn beside the data, by name: ``overlay`` (the model of a
         1-D histogram), ``cloud`` and ``time_dt`` (of an alpha shape). An argument the
-        caller did not pass is absent.
+        caller did not pass is absent. ``time_unit`` is ``"s"`` for a dwell-time figure
+        whose verified frame time is exactly one second, which its ``dt`` alone does not
+        tell from frames.
     """
 
     renderer: str
@@ -131,6 +133,11 @@ _Spec = tuple[dict[str, str], list[dict[str, object]]]
 def _time_unit(dt: float) -> str:
     """Name the unit of a time axis drawn at frame time ``dt``: seconds unless ``dt`` is 1."""
     return "s" if float(dt) != 1.0 else "frames"
+
+
+def _rate_unit(time: str) -> str:
+    """Name the unit of a rate on a time axis in ``time``, a [`_time_unit`][] (#941)."""
+    return "1/s" if time == "s" else "per frame"
 
 
 def _value_unit(density: bool) -> str:
@@ -233,8 +240,8 @@ def _transition_density(tdp: TransitionDensityPlot | SmoothedTransitionDensity) 
     return {MAIN_TABLE: (units, _cells(tdp.signal_edges, tdp.signal_edges, tdp.counts))}
 
 
-def _dwell(analysis: DwellTimeAnalysis) -> dict[str, _Spec]:
-    time = _time_unit(analysis.dt)
+def _dwell(analysis: DwellTimeAnalysis, time_unit: str | None = None) -> dict[str, _Spec]:
+    time = time_unit or _time_unit(analysis.dt)
     rows: list[dict[str, object]] = [
         {"time": float(t), "survival": float(s)}
         for t, s in zip(
@@ -254,7 +261,8 @@ def _dwell(analysis: DwellTimeAnalysis) -> dict[str, _Spec]:
     )
     tables["model"] = ({"curve": "", "x": time, "value": "fraction of dwells"}, model)
     params: list[dict[str, object]] = []
-    rate_unit = f"1/{'s' if time == 's' else 'frame'}"
+    rate_unit = _rate_unit(time)
+    see = f"see the unit column (rates: {rate_unit})"
     for k in range(np.asarray(fit.rates).shape[0]):
         params.append(
             {
@@ -293,9 +301,9 @@ def _dwell(analysis: DwellTimeAnalysis) -> dict[str, _Spec]:
             "model": "",
             "parameter": "",
             "unit": "",
-            "value": "see the unit column",
-            "stderr": "see the unit column",
-            "ci_halfwidth": "see the unit column",
+            "value": see,
+            "stderr": see,
+            "ci_halfwidth": see,
             "ci_level": "fraction",
         },
         params,
@@ -525,10 +533,11 @@ def _one(plotted: PlottedData, k: int, result: object, n_series: int) -> dict[st
         return tables
     if isinstance(result, AlphaShape):
         return _alpha_shape(result, companion("cloud"), companions.get("time_dt"))  # type: ignore[arg-type]
+    if isinstance(result, DwellTimeAnalysis):
+        return _dwell(result, companions.get("time_unit"))  # type: ignore[arg-type]
     builders: tuple[tuple[type, Any], ...] = (
         (Histogram2D, _histogram2d),
         (TransitionDensityPlot | SmoothedTransitionDensity, _transition_density),
-        (DwellTimeAnalysis, _dwell),
         (TransitionProbHistogram, _transition_prob),
         (StateNumberCounts, _state_number),
         (RawFretCloud, _cloud),

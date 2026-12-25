@@ -2343,6 +2343,16 @@ def _add_save_composition_parser(subparsers: argparse._SubParsersAction, summary
         default="apparent",
         help="the FRET efficiency a FRET-efficiency histogram is drawn in (default: apparent)",
     )
+    save.add_argument(
+        "--rate-unit",
+        choices=("s", "frame"),
+        default=None,
+        help=(
+            "the unit of the rates of a dwell-time plot: s for s^-1, refused while the frame "
+            "time of its movies is not verified, or frame (default: s^-1 where it is verified, "
+            "else per frame)"
+        ),
+    )
     save.add_argument("--force", action="store_true", help="replace an existing file")
 
 
@@ -2357,6 +2367,7 @@ def _save_composition_request(args: argparse.Namespace) -> SaveCompositionReques
         states=tuple(args.state or ()),
         overwrite=args.force,
         efficiency=args.efficiency,
+        settings=() if args.rate_unit is None else (f'rate_unit="{args.rate_unit}"',),
     )
 
 
@@ -2384,8 +2395,8 @@ def _add_open_composition_parser(subparsers: argparse._SubParsersAction, summary
             "Read a plot composition file, print its plot, project, parameters and layer "
             "list, and name each series whose project or molecules cannot be found. "
             "Exit codes: 0 every series can be drawn, 1 at least one cannot or the plot "
-            "cannot be drawn in corrected E as saved, 2 the file was refused (unreadable, "
-            "not a composition, or of another format version)."
+            "cannot be drawn in corrected E or with rates in s^-1 as saved, 2 the file was "
+            "refused (unreadable, not a composition, or of another format version)."
         ),
     )
     opened.add_argument("path", help="the composition file to read")
@@ -2411,6 +2422,9 @@ def _run_open_composition(args: argparse.Namespace) -> int:
         print(f"  {name}: {value}")
     if composition.efficiency != "apparent":
         print(f"  efficiency: {composition.efficiency} E")
+    rate_unit = dict(composition.settings).get("rate_unit")
+    if rate_unit is not None:
+        print(f"  rates: {'per frame' if rate_unit == 'frame' else 'in s^-1'}")
     gone = dict(result.missing)
     for series in composition.series:
         n = (
@@ -2426,9 +2440,10 @@ def _run_open_composition(args: argparse.Namespace) -> int:
     if result.missing:
         print(f"tether open-composition: {result.message()}", file=sys.stderr)
         failed = True
-    if result.efficiency_refusal is not None:
-        print(f"tether open-composition: {result.efficiency_refusal}", file=sys.stderr)
-        failed = True
+    for refusal in (result.efficiency_refusal, result.rate_refusal):
+        if refusal is not None:
+            print(f"tether open-composition: {refusal}", file=sys.stderr)
+            failed = True
     return 1 if failed else 0
 
 
