@@ -3083,18 +3083,28 @@ class TetherShell:
         self._act_extract_with_map.triggered.connect(self._channel_map.extract_with_map_dialog)
 
     def _add_key_action(
-        self, menu: Any, text: str, action: CurationAction, arg: int | None = None
+        self,
+        menu: Any,
+        text: str,
+        action: CurationAction,
+        arg: int | None = None,
+        *,
+        go_to_step: bool = False,
     ) -> Any:
         """Add an entry that dispatches a curation command, as the command's key does (#1932).
 
-        The entry needs traces, and its tooltip says so. It offers no **Go to this step** of
-        its own, since that item would come again after each of these entries.
+        The entry needs traces, and its tooltip says so. With ``go_to_step``, **Go to this
+        step** follows it. Only the last entry of a submenu asks for that (#2130): the item
+        would come again after each of these entries, and in the Curation menu itself another
+        entry of each group has it.
         """
         command = Command(action, arg)
         entry = menu.addAction(text)
         entry.triggered.connect(lambda: self._controller.dispatch(command))
         self._key_actions.append((entry, command))
-        menu.removeAction(self.require(entry, "traces").go_action)
+        gate = self.require(entry, "traces")
+        if not go_to_step:
+            menu.removeAction(gate.go_action)
         return entry
 
     def _sync_menu_keys(self) -> None:
@@ -3147,7 +3157,10 @@ class TetherShell:
         self._category_menu.aboutToShow.connect(self._sync_category_menu)
         self._category_menu.addSeparator()
         self._act_clear_category = self._add_key_action(
-            self._category_menu, "&Clear category", CurationAction.CLEAR_CATEGORY
+            self._category_menu,
+            "&Clear category",
+            CurationAction.CLEAR_CATEGORY,
+            go_to_step=True,
         )
         self._act_assign_category = menu.addAction("Assign category (&overflow)…")
         self._act_assign_category.triggered.connect(self.show_overflow_picker)
@@ -3201,12 +3214,15 @@ class TetherShell:
             menu, "Reset analysis &window", CurationAction.RESET_WINDOW
         )
         window_menu = menu.addMenu("Move a&nalysis window")
-        for action in CurationAction:
-            if action.value.startswith("window_"):
-                entry = self._add_key_action(
-                    window_menu, action_description(Command(action)), action
-                )
-                entry.setObjectName(action.value.replace("_", "-"))
+        moves = [action for action in CurationAction if action.value.startswith("window_")]
+        for action in moves:
+            entry = self._add_key_action(
+                window_menu,
+                action_description(Command(action)),
+                action,
+                go_to_step=action is moves[-1],
+            )
+            entry.setObjectName(action.value.replace("_", "-"))
         # The view of the traces.
         menu.addSeparator()
         # The way back from a zoom or a pan of the trace plots (#1957). Its key is the

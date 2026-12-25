@@ -614,8 +614,11 @@ Point at it to read all of it.
 
 A control that needs an earlier step is disabled. Its tooltip names the missing step and
 says what to do, and a screen reader reads the same text. To open the section of that step,
-click **Go to this step**. For a menu command it is the next item in the same menu. For a
-button it is next to the button.
+click **Go to this step**. For a button it is next to the button. For a menu command it is
+the next item in the same menu.
+
+In the **Curation** menu, some commands of a group share the item. In the submenus
+**Assign category** and **Move analysis window** it is the last item.
 
 While no project is open, the text is "Open or import a project first." The text for each
 step is:
