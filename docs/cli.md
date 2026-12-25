@@ -3595,8 +3595,8 @@ sources of that project ([#2204](https://github.com/bioedca/tether/issues/2204))
 
 - `0`: Tether wrote the package.
 - `1`: the package could not be written. Tether removes the part that it wrote.
-- `2`: bad command-line arguments, a folder that exists, a project that is not readable, a
-  package that is not complete, or a cloud placeholder without `--download`. Nothing was
+- `2`: bad command-line arguments, a folder that exists, a project that is not readable, or a
+  package that is not complete. Also a cloud placeholder without `--download`. Nothing was
   written.
 
 ### Example — write the package of two projects
