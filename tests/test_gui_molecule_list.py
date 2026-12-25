@@ -1340,6 +1340,9 @@ def test_new_rows_take_their_state_counts_and_the_sort_that_is_on(qapp) -> None:
         assert view.state_counts == (None, None, None)
     finally:
         view.close()
+        # With no parent the bar is a window, and its button would keep the focus (#2190).
+        view.order_bar.close()
+        view.order_bar.deleteLater()
         view.table.deleteLater()
         view.progress_row.deleteLater()
 

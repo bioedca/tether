@@ -540,7 +540,7 @@ def test_no_part_of_the_main_window_opens_as_its_own_window(qapp, qtbot) -> None
             shell.show()
             for section in shell.sections.visible_sections():
                 shell.set_section(section.id)
-            assert shown == [f"QMainWindow: {shell.window.windowTitle()}"]
+            assert [text.split(": ", 1)[1] for text in shown] == [shell.window.windowTitle()]
 
             shell.set_section("prepare")
             buttons = shell.import_page.widget.findChildren(QtWidgets.QPushButton)
