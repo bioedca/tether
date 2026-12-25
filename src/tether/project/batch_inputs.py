@@ -502,7 +502,9 @@ def describe_checkpoint(
     skipped; a partial one resumes at its first missing stage; an output that holds no
     extraction is replaced only with ``--overwrite``, and fails also with it when it holds
     labels, tags or an audit log (#2199); under ``policy="fail"`` a saved extraction over
-    its gate fails again, or is extracted again with ``--overwrite``.
+    its gate fails again, or is extracted again with ``--overwrite``. It fails also with
+    ``--overwrite`` when its project holds review or generation history, or when that
+    history cannot be read (#2218).
 
     With ``movie``, a saved extraction counts only when it was made from that movie,
     decided by the run's own identity check (the content checksum in ``/movies/table``,
@@ -547,9 +549,23 @@ def describe_checkpoint(
                 "(choose another destination, or move the existing project)"
             )
     if policy == batch.POLICY_FAIL and batch._stored_extraction_is_over_gate(output):
-        if overwrite:
-            return "exists, over the gate: will be extracted again (--overwrite)"
-        return "exists, over the gate: extract will fail again (policy=fail)"
+        if not overwrite:
+            return "exists, over the gate: extract will fail again (policy=fail)"
+        remedy = "(choose another destination, or move the existing project)"
+        try:
+            history = batch._checkpoint_has_review_or_generation_history(output)
+        except Exception as exc:
+            return (
+                "exists, over the gate: will fail; it cannot be checked for review or "
+                f"generation history: {exc} {remedy}"
+            )
+        if history:
+            return (
+                "exists, over the gate: will fail; it holds review or generation history "
+                "(labels, tags, an audit log or a later generation), which --overwrite would "
+                f"delete {remedy}"
+            )
+        return "exists, over the gate: will be extracted again (--overwrite)"
     remaining = []
     if not batch._is_corrected(output):
         remaining.append(batch.STAGE_CORRECT)

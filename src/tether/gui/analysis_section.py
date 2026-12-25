@@ -56,7 +56,8 @@ the plot, its layer list and its settings, with no data and no image (#1980).
 width, the frames a heatmap counts (or its full length; the figure says where it was cut), the
 limits of each axis, counts or density, and the smoothing of the transition-density plot. The
 Simple detail level shows the bins, the frames and the limits; the Expert level shows all, and
-a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). *Reset plot
+a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). The width of
+a bin shows at the Expert level only, because the number of bins already tells it. *Reset plot
 settings* gives each its default back. The selected layer's name can be edited, which the
 legend shows, and a color chosen for it, which each plot of
 [`COLOR_PLOTS`][tether.services.plots.COLOR_PLOTS] draws it in. Each change draws the plot
@@ -188,6 +189,7 @@ from tether.services.plots import (
     idealization_models,
     plot_spec,
     population_rows,
+    selected_keys,
     selection_presets,
     series_color,
     setting_defaults,
@@ -759,22 +761,6 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
-def _selected_keys(selection: Any, project: Path) -> set[str] | None:
-    """Return the keys a series selects in ``project``, or ``None`` for every molecule.
-
-    A saved selection names its frozen keys in its own project and none in another
-    (ADR-0124); a plain iterable of keys names those keys. Anything else is refused, and
-    the population line then says it could not be counted.
-    """
-    if selection is None:
-        return None
-    if hasattr(selection, "is_in") and hasattr(selection, "molecule_keys"):
-        return set(selection.molecule_keys) if selection.is_in(project) else set()
-    if isinstance(selection, str | bytes):
-        raise TypeError("a selection is not a bare string")
-    return {str(k) for k in selection}
-
-
 def _count_n(result: Any) -> int | None:
     """Return the N of one series' result as a count, or ``None`` when it reports none."""
     try:
@@ -900,14 +886,23 @@ def _preview_canvas() -> type:
     """Return the preview's canvas class: it draws the figure in the window theme's colours.
 
     Only the draw on the screen passes through ``draw``. ``Figure.savefig`` renders by itself,
-    so a file never takes the theme's colours (ADR-0174).
+    so a file never takes the theme's colours (ADR-0174). A draw that is due while the preview
+    is not on the screen stays due, and Matplotlib's ``paintEvent`` does it when Qt shows the
+    canvas (#2259).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
+    from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
         def draw(self) -> None:
             with theme.figure_colors(self.figure):
                 super().draw()
+
+        def _draw_idle(self) -> None:
+            # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted
+            # canvas anything raises, and an error out of a timer's slot can crash PySide.
+            if not _isdeleted(self) and self.isVisible():
+                super()._draw_idle()
 
     return PreviewCanvas
 
@@ -1673,11 +1668,11 @@ class AnalysisSection:
         if "time_bins" in values:
             values["full_length"] = chosen.get("time_bins") == FULL_LENGTH
         for name, field in self._setting_fields.items():
-            changed = {"bin_width": "bins", "full_length": "time_bins"}.get(name, name)
+            # "bin_width" is never in ``chosen``: a change of the bins shows in the Bins row,
+            # and a row that came up under it would push the axis limits down (#2150).
             self._settings_form.setRowVisible(
                 self._setting_rows[name],
-                name in values
-                and (self._expert or name not in _EXPERT_SETTINGS or changed in chosen),
+                name in values and (self._expert or name not in _EXPERT_SETTINGS or name in chosen),
             )
             if name not in values:
                 continue
@@ -2286,7 +2281,7 @@ class AnalysisSection:
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
         for series in self._series:
-            wanted = _selected_keys(series.selection, self._project)
+            wanted = selected_keys(self._project, series.selection)
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())
@@ -2566,6 +2561,8 @@ class AnalysisSection:
                 pixmap = QtGui.QPixmap(12, 12)
                 pixmap.fill(QtGui.QColor(series.color))
                 swatch = QtGui.QIcon(pixmap)
+                # Without its own pixmap, a selected row tints the color with the highlight.
+                swatch.addPixmap(pixmap, QtGui.QIcon.Mode.Selected)
             item.setIcon(swatch)
 
     def _on_stale_clicked(self, checked: bool) -> None:

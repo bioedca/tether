@@ -790,6 +790,60 @@ def test_the_theme_chooser_previews_the_entry_the_list_points_at(
 
 @pytest.mark.gui
 @_needs_qt
+def test_escape_on_the_open_theme_list_shows_the_saved_theme_again(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    # #2146: Qt hides the list on Esc without a call to hidePopup.
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        saved = dialog.theme_preview.pixmap().toImage()
+        entries = dialog.theme.view()
+        for _ in range(2):  # the list is one object that opens again
+            dialog.theme.showPopup()
+            assert entries.currentIndex().row() == dialog.theme.currentIndex()
+            qtbot.keyClick(entries, QtCore.Qt.Key.Key_End)
+            assert dialog.theme_preview.pixmap().toImage() != saved
+            qtbot.keyClick(entries, QtCore.Qt.Key.Key_Escape)
+            assert not entries.isVisible()
+            assert dialog.isVisible()
+            assert dialog.theme_preview.pixmap().toImage() == saved
+            assert dialog.theme_preview.accessibleDescription() == "A sample of the System theme"
+            assert dialog.theme.currentData() == session_theme.mode() == "system"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_open_theme_list_leaves_the_preview_in_view(
+    qtbot, session_theme, tmp_path: Path
+) -> None:
+    # #2146: the list opens with the theme in use over the box, so each one puts it elsewhere.
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        preview = dialog.theme_preview
+        assert preview.isVisible()
+        for index in range(dialog.theme.count()):
+            with QtCore.QSignalBlocker(dialog.theme):  # the box alone, not the window
+                dialog.theme.setCurrentIndex(index)
+            dialog.theme.showPopup()
+            entries = dialog.theme.view().window()
+            assert entries.isVisible()
+            area = QtCore.QRect(preview.mapToGlobal(QtCore.QPoint(0, 0)), preview.size())
+            assert not entries.frameGeometry().intersects(area), dialog.theme.itemText(index)
+            dialog.theme.hidePopup()
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_menu_change_shows_in_the_window_the_next_time_it_opens(
     qtbot, session_theme, tmp_path: Path
 ) -> None:
@@ -828,6 +882,46 @@ def test_a_refused_curator_name_says_why_and_changes_nothing(qtbot, session_them
 
 @pytest.mark.gui
 @_needs_qt
+@pytest.mark.parametrize("way", ["escape", "close-button"])
+def test_a_refused_curator_name_typed_just_before_closing_leaves_its_reason(
+    qtbot, session_theme, tmp_path: Path, way: str
+) -> None:
+    # #2090: the field and its reason go away with the window, so the main window says why.
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    def close(dialog) -> None:
+        if way == "escape":
+            qtbot.keyClick(dialog.curator, QtCore.Qt.Key.Key_Escape)
+        else:
+            qtbot.mouseClick(dialog.close_button, QtCore.Qt.MouseButton.LeftButton)
+        assert not dialog.isVisible()
+
+    prefs_file = tmp_path / "p.json"
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        shell.set_curator_name("Bo")
+        dialog = _open(shell, qtbot)
+        dialog.curator.setText("ana\u202e")
+        close(dialog)
+        reason = "Curator name not changed: a curator name must not contain control characters"
+        assert shell.status_message == reason
+        # A warning, so the window keeps it at hand until the user dismisses it.
+        assert [message.text for message in shell.messages.held] == [reason]
+        assert shell.stored_curator_name == preferences.curator_name(prefs_file) == "Bo"
+        # The next open shows the name that applies, and a valid one is stored on closing.
+        dialog = _open(shell, qtbot)
+        assert dialog.curator.text() == "Bo"
+        assert dialog.curator_error.isHidden()
+        dialog.curator.setText("Ana Ruiz")
+        close(dialog)
+        assert shell.stored_curator_name == preferences.curator_name(prefs_file) == "Ana Ruiz"
+        assert shell.status_message == "New labels are written as Ana Ruiz"
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_detail_level_emits_one_signal_per_change_and_a_page_follows_it(
     qtbot, session_theme, tmp_path: Path
 ) -> None:
@@ -859,6 +953,52 @@ def test_the_detail_level_emits_one_signal_per_change_and_a_page_follows_it(
         with pytest.raises(ValueError):
             shell.set_detail_level("advanced")
         assert seen == ["expert", "simple"]
+
+
+def _project_with_a_movie(tmp_path: Path) -> Path:
+    """A project with one movie, ``mov-1``."""
+    import numpy as np
+    import tifffile
+
+    from _movie_locate_store import project_with_movies
+
+    movie = tmp_path / "movie_1.tif"
+    tifffile.imwrite(movie, np.zeros((4, 16, 16), dtype=np.uint16), photometric="minisblack")
+    return project_with_movies(tmp_path, [movie])
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_import_dock_follows_the_detail_level_until_the_shell_closes(
+    qtbot, session_theme, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #2201: the tooltip of a movie in the frame-time table gives its id at Expert only.
+    from tether.gui import shell as shell_mod
+    from tether.gui.shell import TetherShell
+
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: "no viewer needed")
+    prefs_file = tmp_path / "p.json"
+    preferences.set_detail_level("expert", prefs_file)
+    path = _project_with_a_movie(tmp_path)
+
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        assert shell.load_project(path) is not None, shell.status_message
+        page = shell.import_page
+
+        def tooltip() -> str:
+            return page._time_table.item(0, 0).toolTip()
+
+        assert tooltip() == "Movie id: mov-1"  # Expert before the dock was built
+        shell.set_detail_level("simple")
+        assert tooltip() == ""
+        shell.set_detail_level("expert")
+        assert tooltip() == "Movie id: mov-1"
+        detail = shell.detail
+
+    # The detail object outlives the shell, and a change no longer reaches the closed page.
+    detail.set_level("simple")
+    assert page._expert
 
 
 @pytest.mark.gui

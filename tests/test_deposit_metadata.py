@@ -204,6 +204,8 @@ def test_each_list_error_names_its_item() -> None:
         "urn:lsid:ubio.org:namebank:11815",
         "4006381333931",  # EAN-13
         "A02-2009-000004BE-A",  # ISTC
+        "A02 2009 000004BE A",
+        "A022009000004BEA",
         "urn:nbn:de:101:1-201102033592",
         "https://example.org/data?id=1",
     ],
@@ -227,6 +229,10 @@ def test_an_identifier_of_each_listed_kind_passes(identifier: str) -> None:
         "0-306-40615-3",  # the check digit of the ISBN-10 is wrong
         "A02-2009-000004BE-B",  # the check digit of the ISTC is wrong
         "0000-0002-1825-0097",  # an ORCID iD is not a kind that the deposit API lists
+        "0000-0002-1826-5862",  # and its digits can also give the check character of an ISTC
+        "0000 0002 1826 5862",
+        "0840-8268-8668-4048",
+        "0000-0001-5000-007X",
     ],
 )
 def test_an_identifier_of_no_listed_kind_is_refused(identifier: str) -> None:

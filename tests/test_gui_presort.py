@@ -150,6 +150,41 @@ def test_file_order_restores_extraction_order_and_keeps_the_scores(qtbot, shell,
     assert shell.list_store_rows == ranked
 
 
+def test_space_on_the_focused_file_order_box_toggles_it_and_writes_no_label(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    """#1884: Space accepted the selected trace and left the box as it was."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import CurationController
+    from tether.project.labels import read_labels
+
+    project, keys = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    ranked = shell.list_store_rows
+    shell.molecule_list.setCurrentRow(3)
+    labels = len(read_labels(project.path))
+    dispatched: list[object] = []
+    real_dispatch = CurationController.dispatch
+    monkeypatch.setattr(
+        CurationController,
+        "dispatch",
+        lambda self, command: (dispatched.append(command), real_dispatch(self, command))[1],
+    )
+    box = shell.file_order_box
+    box.setFocus()
+
+    qtbot.keyClick(box, QtCore.Qt.Key.Key_Space)
+    assert box.isChecked()
+    assert list(shell.list_store_rows) == list(range(len(keys)))
+    qtbot.keyClick(box, QtCore.Qt.Key.Key_Space)
+    assert not box.isChecked()
+    assert shell.list_store_rows == ranked
+
+    assert dispatched == []
+    assert len(read_labels(project.path)) == labels
+
+
 # --- 4. no model --------------------------------------------------------------------------
 
 

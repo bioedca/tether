@@ -139,15 +139,43 @@ class ThresholdRejectResult:
 
 
 class ThresholdRejectIncomplete(CommandFailed):
-    """A write failed after the threshold reject wrote some rejects.
+    """A write of the threshold reject failed, maybe after it wrote some rejects.
 
-    ``written`` names the molecules rejected before the failure, so the caller can still
-    take them back in one step.
+    A reject writes its label first and its reject-log row second (ADR-0104), so the write
+    that failed can have stored the first without the second (#1895).
+
+    Attributes
+    ----------
+    written:
+        The ``molecule_key`` of each molecule whose label is now a reject, in the order
+        written, so the caller can still take them all back in one step.
+    logged:
+        Those of ``written`` whose reject-log row, with the reason, is stored too.
     """
 
-    def __init__(self, message: str, written: Sequence[str]) -> None:
+    def __init__(self, message: str, written: Sequence[str], logged: Sequence[str]) -> None:
         super().__init__(message)
         self.written = tuple(written)
+        self.logged = tuple(logged)
+
+
+def _stored_part(path: Path, key: str) -> tuple[bool, bool]:
+    """Whether ``key``, undecided before a reject that failed, has its label and its log row.
+
+    A store that cannot be read gives ``False`` for what it does not show.
+    """
+    from tether.project.labels import (  # noqa: PLC0415
+        CurationLabel,
+        curation_label_of,
+        reject_record_of,
+    )
+
+    label = False
+    try:
+        label = curation_label_of(path, key) == CurationLabel.REJECT
+        return label, label and reject_record_of(path, key) is not None
+    except Exception:  # noqa: BLE001 - the failure of the write is the one to report
+        return label, False
 
 
 def threshold_reject_held(
@@ -169,8 +197,9 @@ def threshold_reject_held(
     threshold that is not finite, a ``model`` that is blank or cannot be stored, a blank
     curator name, a key the project does not hold, and a molecule that is not undecided
     now. So a molecule that a person already accepted or rejected is never changed, and
-    the count that the person confirmed is the count written. A write that fails after the
-    first one raises [`ThresholdRejectIncomplete`][] with the molecules already rejected.
+    the count that the person confirmed is the count written. A write that fails raises
+    [`ThresholdRejectIncomplete`][] with the molecules that are rejected now, also the one
+    whose label was stored before its reject-log row failed.
     """
     from tether.project.labels import (  # noqa: PLC0415
         REJECT_REASON_THRESHOLD,
@@ -221,9 +250,12 @@ def threshold_reject_held(
                 labeler=labeler,
             )
         except Exception as exc:  # noqa: BLE001 - report what was written before the failure
+            done = len(written)
+            labelled, logged = _stored_part(path, key)
             raise ThresholdRejectIncomplete(
-                f"the reject of {key!r} failed after {len(written)} of {len(keys)}: {exc}",
-                written,
+                f"the reject of {key!r} failed after {done} of {len(keys)}: {exc}",
+                [*written, key] if labelled else written,
+                [*written, key] if logged else written,
             ) from exc
         written.append(key)
     return ThresholdRejectResult(
