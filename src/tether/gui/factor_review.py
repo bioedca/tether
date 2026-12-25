@@ -1012,8 +1012,8 @@ class FactorReviewDock:
             self._gm_reason.clear()
             if result is None:  # nothing to store: the choice was stored before (#2187)
                 self._status(
-                    f"The choice for the γ contributor {key} was stored already, and its pending "
-                    f"event is sent now (state {self._state})"
+                    f"The pending event is sent now (state {self._state}); the inclusion of the γ "
+                    f"contributor {key} was stored already"
                 )
                 return
             word = "Included" if include else "Excluded"
