@@ -8812,12 +8812,22 @@ class TetherShell:
             self._status("Conditions: load a project first")
             return
         dialog = None
+        # The dialog opens at the detail level of the window and follows a change of it
+        # while it is open (#2039). Simple is the dialog's own default.
+        expert_kwargs = {"expert": True} if self._detail.expert else {}
+
+        def _follow_level(_level: str) -> None:
+            if dialog is not None:
+                dialog.set_expert(self._detail.expert)
+
+        self._detail.changed.connect(_follow_level)
         try:
             dialog = ConditionValidationDialog(
                 self._conditions,
                 writer_guard=self._guard_conditions_write,
                 parent=self._window,
                 **self._labeler_kwargs(),
+                **expert_kwargs,
             )
             self._active_conditions_dialog = dialog
             dialog.exec()
@@ -8825,6 +8835,8 @@ class TetherShell:
             self._status(f"Conditions validation failed: {exc}")
             return
         finally:
+            # A closed dialog stays a child of the window: it must not read the project again.
+            self._detail.changed.disconnect(_follow_level)
             if self._active_conditions_dialog is dialog:
                 self._active_conditions_dialog = None
         self._sync_tag_completions()  # the dialog may have added condition tags (#634)

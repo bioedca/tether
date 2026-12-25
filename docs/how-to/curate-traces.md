@@ -897,8 +897,9 @@ Every molecule of the condition takes the new name. If the new details are the d
 another condition, Tether asks first. The two conditions become one only when you click
 **Yes**. The project logs each new name, with your curator name.
 
-The project file and the command line use technical terms for the same things. This list
-gives each word of the window and its technical term:
+The project file and the command line use technical terms for the same things. At the Expert
+detail level, the window shows these terms and the condition ids too. This list gives each word
+of the window and its technical term:
 
 - **named** is `ok`: the condition id of the molecules has its row in the conditions table.
 - **not named yet** is `dangling`: no row of the conditions table has that condition id.
@@ -1219,8 +1220,8 @@ folder, the default. It does not clear the folders you chose for each kind of fi
 project open, a save dialog starts in the folder of the project.
 
 **Detail level** is **Simple** or **Expert**, and Simple is the default. Expert is for more
-options and the full identifiers. In this version the application keeps the setting, but no
-page changes with it yet.
+options and the full identifiers. The pages and windows that follow the setting change at once,
+with no restart.
 
 When you start the application without a project, it opens the top project of
 **File → Open recent** again. Then it shows the section of the next step that `tether status`
