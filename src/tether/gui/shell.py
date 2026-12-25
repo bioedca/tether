@@ -5234,6 +5234,11 @@ class TetherShell:
             _name, state, category = self._similar_cells(hit.row)
             panel.update_row(i, state, category)
 
+    def _sync_similar_categories(self) -> None:
+        """Offer the stored list of the searched molecule's condition in the dock (#1893)."""
+        if self._similar is not None and self._similar_panel is not None:
+            self._similar_panel.update_categories(self._similar_categories(self._similar.row))
+
     def close_similar(self) -> None:
         """Close the search: the list gets the place the curator left back (#641)."""
         if self._similar_away:
@@ -10751,6 +10756,7 @@ class TetherShell:
                     self._sync_tag_completions()
                 elif entry.kind == CATEGORY_LIST:
                     self._cheatsheet.refresh()  # the number keys follow the list (#633)
+                    self._sync_similar_categories()
             else:
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
@@ -10973,6 +10979,7 @@ class TetherShell:
 
         if post:
             self._status(message)
+        self._sync_similar_categories()  # a rename that stopped part way changed the list
         names = self._current_category_names(condition_id)
         return CategoryEdit(ok=False, names=names, message=message)
 
@@ -10982,6 +10989,7 @@ class TetherShell:
 
         self._status(message)
         self._cheatsheet.refresh()
+        self._sync_similar_categories()
         return CategoryEdit(ok=True, names=tuple(names), message=message)
 
     def _record_category_list_undo(
