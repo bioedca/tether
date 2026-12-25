@@ -514,8 +514,9 @@ A fit refuses to replace two kinds of map file:
 A map needs at least 6 spots in each channel and 2 pairs. When a fit finds fewer, the window
 shows the spots that it did find and says what to change. No file is written.
 
-**To give the map default frame steps**, click **Change** beside **Default frame steps**. Add the
-steps, then fit the map. Each later movie gets these steps before the map splits it. Use
+**To give the map default frame steps**, click **Change** beside **Default frame steps**. The
+steps take the place of the pairs. Add the steps, then fit the map. The pairs then come back, as
+they do when you click **Done**. Each later movie gets these steps before the map splits it. Use
 them when your movies are stored turned or mirrored against the bead image. They do not change the
 bead image. A movie can have its own steps instead: see
 [Use a channel map](import-movies.md#use-a-channel-map).

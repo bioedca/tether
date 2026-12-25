@@ -372,8 +372,8 @@ class ImportPage:
         scroll.setWidget(content)
         layout = QtWidgets.QVBoxLayout(content)
         intro = QtWidgets.QLabel(
-            "Add movies, or drop movie files here. Set the channel layout and the frame "
-            "steps of each movie, and check them on the frame view before you apply them."
+            "Add movies, or drop movie files here. Set the channel layout and the "
+            "geometry steps of each movie, and check them on the frame view before you apply them."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
