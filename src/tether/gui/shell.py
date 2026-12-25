@@ -5272,8 +5272,9 @@ class TetherShell:
 
         The first write that fails stops the rest. The status then names its molecule and
         gives the category that is stored for it, which the list and the dock show too. The
-        status also names each molecule that was set but has no undo step, because its state
-        before or after the write could not be read or its write failed part way (#1898).
+        status also names each molecule that was set, or can have been set, but has no undo
+        step: its state before or after the write could not be read, or its write failed
+        part way (#1898).
         """
         from pyqtgraph.Qt import QtWidgets
 
@@ -5355,14 +5356,19 @@ class TetherShell:
                     self._molecule_view.update_rows(
                         [self._list_row(stored.row)], category=stored.category
                     )
-                now = next((m.category for m in rows if m.row == hit.row), None)
-                if now is None:
+                # Rows can share a key (the same file extracted twice), and the write can
+                # have reached only some of them.
+                now = list(dict.fromkeys(m.category for m in rows))
+                if not rows:
                     self._queue_states_refresh()
                     is_now = f"The stored category of {target} cannot be read"
+                elif len(now) > 1:
+                    listed = ", ".join(category or "none" for category in now)
+                    is_now = f"Its {len(rows)} stored rows have different categories ({listed})"
                 else:
-                    is_now = f"Its stored category is {now}" if now else "It has no category"
-                    if now == name and before != _category_state(rows):
-                        no_undo.append(target)
+                    is_now = f"Its stored category is {now[0]}" if now[0] else "It has no category"
+                if not rows or (name in now and before != _category_state(rows)):
+                    no_undo.append(target)
                 cause = str(exc).rstrip(".")
                 failure = (
                     f"{verb} stopped at {target}, after {done} of {count} {noun}. {is_now}. "

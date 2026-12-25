@@ -502,9 +502,54 @@ def test_a_bulk_category_that_stops_says_when_the_stored_one_cannot_be_read(
     _fail_category_write(monkeypatch, hits[0].molecule_key, stores=True)
     _fail_reads(monkeypatch, hits[0].molecule_key, {2, 3})  # both reads after the write
     assert shell.assign_similar_category("bound", confirm=False) == 0
-    assert f"The stored category of {names[0]} cannot be read. Cause: " in shell.status_message
+    # The write can have stored the category, and it has no undo step then.
+    assert shell.status_message == (
+        f"Category assignment stopped at {names[0]}, after 0 of 3 molecules. "
+        f"The stored category of {names[0]} cannot be read. Cause: the disk is full. "
+        f"Edit > Undo cannot take the category back for {names[0]}"
+    )
     # The list reads its states again once the project can be read, and the dock follows.
     qtbot.waitUntil(lambda: shell.similar_panel.rows()[0][3] == "bound", timeout=20000)
+
+
+def test_a_bulk_category_that_stops_between_two_rows_of_one_key_says_so(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    """Rows can share a key, and a failed write can have changed only the first (#1898)."""
+    import h5py
+
+    from tether.project import Project
+
+    project, _ = _store(tmp_path)
+
+    def set_field(row: int, field: str, value: str) -> None:
+        with h5py.File(project.path, "r+") as f:
+            table = f["molecules"]["table"]
+            record = table[row]
+            record[field] = value
+            table[row] = record
+
+    set_field(4, "molecule_key", _column(project.path, "molecule_key")[2])
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(shell._list_row(0))
+    shell.find_similar()
+    index = next(i for i, hit in enumerate(shell.similar_result.results) if hit.row == 4)
+    first = next(i for i, hit in enumerate(shell.similar_result.results) if hit.row == 2)
+
+    def write(self, *_args, **_kwargs):
+        set_field(2, "category", "bound")
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(Project, "set_category", write)
+    assert shell.assign_similar_category("bound", [index], confirm=False) == 0
+    rows = shell.similar_panel.rows()
+    assert (rows[first][3], rows[index][3]) == ("bound", "")  # each row as it is stored
+    name = rows[index][0]
+    assert shell.status_message == (
+        f"Category assignment stopped at {name}, after 0 of 1 molecule. "
+        "Its 2 stored rows have different categories (bound, none). Cause: the disk is full. "
+        f"Edit > Undo cannot take the category back for {name}"
+    )
 
 
 @pytest.mark.parametrize("unread", [1, 2], ids=["before", "after"])
