@@ -795,6 +795,8 @@ class MessagesPanel:
     (#1925). **Copy** puts the selected messages on the clipboard, or every message when none
     is selected, as [`Message.as_text`][tether.gui.messages.Message.as_text] lines.
 
+    The panel opens at its newest message, or at the one it was opened on (#2277).
+
     Parameters
     ----------
     center : MessageCenter
@@ -808,6 +810,7 @@ class MessagesPanel:
         self._center = center
         self._messages: list[Message] = []
         self._items: list[Any] = []
+        self._opened_on: Message | None = None
         self.widget = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(self.widget)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -838,6 +841,8 @@ class MessagesPanel:
         layout.addLayout(buttons)
         for message in center.history:
             self._add(message)
+        self._filter = _opening_filter(self)
+        self._table.installEventFilter(self._filter)
         center.subscribe(self._add)
         center.set_viewer(self.reveal)
 
@@ -878,10 +883,23 @@ class MessagesPanel:
         item.setExpanded(True)
         self._table.setCurrentItem(item)
         item.setSelected(True)
+        self._scroll_to(item)
+        self._opened_on = message
+        self._table.setFocus()
+
+    def _scroll_to(self, item: Any) -> None:
+        """Bring the row ``item`` into view, with its details where they fit."""
         last = item.child(item.childCount() - 1) if item.childCount() else item
         self._table.scrollToItem(last)
         self._table.scrollToItem(item)
-        self._table.setFocus()
+
+    def _settle(self) -> None:
+        """Scroll the panel that just opened to its message: the one asked for, or the newest."""
+        item = None if self._opened_on is None else self.item_of(self._opened_on)
+        if item is None and self._items:
+            item = self._items[-1]
+        if item is not None:
+            self._scroll_to(item)
 
     def _on_section_resized(self, column: int, _old: int, _new: int) -> None:
         if column == _TEXT_COLUMN:
@@ -965,6 +983,42 @@ def _wrapping_delegate(view: Any) -> Any:
             return size
 
     return _Wrapping(view)
+
+
+def _opening_filter(panel: MessagesPanel) -> Any:
+    """Build the filter of the panel's table: scroll to a message once the panel has opened.
+
+    The rows of a hidden table have no lasting places, so a scroll made then is lost (#2277).
+    """
+    from pyqtgraph.Qt import QtCore
+
+    held = weakref.ref(panel)  # weak, as in _status_bar_filter (#2095)
+    # The rows take their places while the panel is shown, so the scroll waits for that.
+    opening, closing = QtCore.QTimer(panel.table), QtCore.QTimer(panel.table)
+    opening.setSingleShot(True)
+    closing.setSingleShot(True)
+    opening.timeout.connect(panel._settle)
+
+    class _Filter(QtCore.QObject):
+        def eventFilter(self, _watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+            kind = event.type()
+            if event.spontaneous():  # the whole window was minimized or restored
+                return False
+            if kind == QtCore.QEvent.Type.Hide:
+                closing.start()
+            elif kind == QtCore.QEvent.Type.Show:
+                # A dock that floats, or docks again, hides and shows at once: the panel was
+                # not closed, and it stays where the person scrolled it.
+                if closing.isActive():
+                    closing.stop()
+                else:
+                    shown = held()
+                    if shown is not None:
+                        shown._opened_on = None  # reveal names its message after this
+                    opening.start()
+            return False
+
+    return _Filter(panel.table)
 
 
 def _status_bar_filter(center: MessageCenter) -> Any:
