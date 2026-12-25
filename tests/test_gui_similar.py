@@ -364,6 +364,134 @@ def test_the_assign_button_waits_for_a_selection(qtbot, shell, tmp_path) -> None
     assert "not in the condition's list" in shell.status_message
 
 
+def _offered(shell) -> list[str]:
+    box = shell.similar_panel.category_box
+    return [box.itemText(i) for i in range(box.count())]
+
+
+def _editor(shell, monkeypatch):
+    """Open the category editor of the selected molecule, its modal loop replaced."""
+    from tether.gui.category_editor import CategoryEditor
+
+    monkeypatch.setattr(CategoryEditor, "exec", lambda self: None)
+    editor = shell.show_category_editor()
+    assert editor is not None
+    return editor
+
+
+def test_the_category_box_follows_the_editor_and_undo(qtbot, shell, tmp_path, monkeypatch) -> None:
+    """A list change keeps the selected results and the chosen category (#1893)."""
+    project, _ = _store(tmp_path)
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(0)
+    shell.find_similar()
+    panel = shell.similar_panel
+    panel.select([1, 3])
+    panel.category_box.setCurrentIndex(CATEGORIES.index("free"))
+    editor = _editor(shell, monkeypatch)
+
+    editor.name_field.setText("blinking")
+    assert editor.add().ok
+    assert _offered(shell) == ["bound", "free", "blinking"]
+    assert panel.category_box.currentText() == "free"
+
+    # The chosen category stays chosen under its new name, which can be assigned.
+    editor.select("free")
+    editor.name_field.setText("unbound")
+    assert editor.rename().ok
+    assert _offered(shell) == ["bound", "unbound", "blinking"]
+    assert panel.category_box.currentText() == "unbound"
+    assert panel.selected() == [1, 3]
+    _answer(monkeypatch, "Yes")
+    panel.assign_button.click()
+    assert [panel.rows()[i][3] for i in (1, 3)] == ["unbound"] * 2
+    assert shell.undo() and shell.undo()  # one step for each molecule
+
+    editor.select("unbound")
+    assert editor.move(-1).ok
+    assert _offered(shell) == ["unbound", "bound", "blinking"]
+    assert panel.category_box.currentText() == "unbound"
+
+    editor.select("bound")
+    assert editor.remove().ok
+    assert _offered(shell) == ["unbound", "blinking"]
+
+    assert shell.undo()  # the removal
+    assert _offered(shell) == ["unbound", "bound", "blinking"]
+    assert shell.redo()
+    assert _offered(shell) == ["unbound", "blinking"]
+    assert panel.category_box.currentText() == "unbound"
+    assert panel.selected() == [1, 3]
+
+
+def test_the_assign_button_follows_the_category_list(qtbot, shell, tmp_path, monkeypatch) -> None:
+    """The button is on while the list has a name and results are selected (#1893)."""
+    project, _ = _store(tmp_path)
+    for condition_id in project.molecules_by_condition():
+        project.set_category_list(condition_id, [])
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(0)
+    shell.find_similar()
+    panel = shell.similar_panel
+    panel.select([0, 2])
+    assert _offered(shell) == [] and not panel.assign_button.isEnabled()
+    editor = _editor(shell, monkeypatch)
+
+    editor.name_field.setText("static")
+    assert editor.add().ok
+    assert _offered(shell) == ["static"] and panel.assign_button.isEnabled()
+    panel.select([])
+    assert not panel.assign_button.isEnabled()
+    panel.select([0, 2])
+    assert editor.remove().ok
+    assert _offered(shell) == [] and not panel.assign_button.isEnabled()
+    assert panel.selected() == [0, 2]
+
+
+def test_a_category_edit_without_a_search_or_of_another_condition(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    """The box shows the searched condition's list, and nothing once the search closed."""
+    project, _ = _store(tmp_path)
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(0)
+    editor = _editor(shell, monkeypatch)
+    editor.name_field.setText("before")
+    assert editor.add().ok  # no dock yet
+    shell.find_similar()
+    assert _offered(shell) == [*CATEGORIES, "before"]
+    # An edit bound to a condition that was not searched leaves the box alone.
+    shell._category_done(["other"], "Category 1 (other) added")
+    assert _offered(shell) == [*CATEGORIES, "before"]
+    shell.close_similar()
+    editor.name_field.setText("after")
+    assert editor.add().ok
+    assert _offered(shell) == []
+
+
+def test_a_rename_that_stops_part_way_still_shows_the_new_list(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.project import Project
+
+    project, keys = _store(tmp_path)
+    project.set_category(keys[0], "free")
+    _open(qtbot, shell, project.path)
+    shell.molecule_list.setCurrentRow(0)
+    shell.find_similar()
+    editor = _editor(shell, monkeypatch)
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(Project, "set_category", refuse)
+    editor.select("free")
+    editor.name_field.setText("unbound")
+    edit = editor.rename()
+    assert not edit.ok and "still have" in edit.message
+    assert _offered(shell) == ["bound", "unbound"] == list(edit.names)
+
+
 # --- 5. no result ------------------------------------------------------------------------------
 
 

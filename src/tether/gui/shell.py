@@ -3919,8 +3919,11 @@ class TetherShell:
 
     def _apply_rows(self, order: Sequence[int], selected: int | None) -> None:
         view = self._molecule_view
+        counts = view.state_counts
+        # Joined by the /molecules row, one per molecule: a key can name two rows (§7.10).
         by_store = {
-            self._store_rows[i]: (trace, view.state(i)) for i, trace in enumerate(self._traces)
+            self._store_rows[i]: (trace, view.state(i), counts[i])
+            for i, trace in enumerate(self._traces)
         }
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
@@ -3932,6 +3935,7 @@ class TetherShell:
             [by_store[row][1] for row in order],
             [scores.get(row) for row in order],
             traces=self._traces,
+            n_states=[by_store[row][2] for row in order],
         )
         self._show_recommended()
         self._wire_roundtrip()
@@ -5229,6 +5233,11 @@ class TetherShell:
         for i, hit in enumerate(result.results):
             _name, state, category = self._similar_cells(hit.row)
             panel.update_row(i, state, category)
+
+    def _sync_similar_categories(self) -> None:
+        """Offer the stored list of the searched molecule's condition in the dock (#1893)."""
+        if self._similar is not None and self._similar_panel is not None:
+            self._similar_panel.update_categories(self._similar_categories(self._similar.row))
 
     def close_similar(self) -> None:
         """Close the search: the list gets the place the curator left back (#641)."""
@@ -8808,12 +8817,22 @@ class TetherShell:
             self._status("Conditions: load a project first")
             return
         dialog = None
+        # The dialog opens at the detail level of the window and follows a change of it
+        # while it is open (#2039). Simple is the dialog's own default.
+        expert_kwargs = {"expert": True} if self._detail.expert else {}
+
+        def _follow_level(_level: str) -> None:
+            if dialog is not None:
+                dialog.set_expert(self._detail.expert)
+
+        self._detail.changed.connect(_follow_level)
         try:
             dialog = ConditionValidationDialog(
                 self._conditions,
                 writer_guard=self._guard_conditions_write,
                 parent=self._window,
                 **self._labeler_kwargs(),
+                **expert_kwargs,
             )
             self._active_conditions_dialog = dialog
             dialog.exec()
@@ -8821,6 +8840,8 @@ class TetherShell:
             self._status(f"Conditions validation failed: {exc}")
             return
         finally:
+            # A closed dialog stays a child of the window: it must not read the project again.
+            self._detail.changed.disconnect(_follow_level)
             if self._active_conditions_dialog is dialog:
                 self._active_conditions_dialog = None
         self._sync_tag_completions()  # the dialog may have added condition tags (#634)
@@ -10122,7 +10143,8 @@ class TetherShell:
             return False
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive and surface the failure
             self._keep_history_if_unchanged(key, before, read)
-            self._status(f"{verb} failed: {exc}")
+            self._show_stored_tags(project.path, key)
+            self._status(f"{verb} failed: {exc}")  # last, so a moved selection leaves it shown
             return False
         if written:
             step = f"tag “{name}”" if add else f"removal of tag “{name}”"
@@ -10148,6 +10170,23 @@ class TetherShell:
         self._sync_tag_completions()
         self._after_states_changed()
         return written
+
+    def _show_stored_tags(self, path: str | Path, key: str) -> None:
+        """Show the tags the project holds on every list row of molecule ``key`` (#1870).
+
+        A tag write that failed can have changed some of the molecule's rows, so the list
+        reads them again. When they cannot be read now, the next read of the states shows them.
+        """
+        stored = _read_or_none(lambda: {m.row: m.tags for m in stored_rows(path, (key,))})
+        if stored is None:
+            self._queue_states_refresh()
+            return
+        for row in self._molecule_view.rows_of_key(key):
+            tags = stored.get(self._store_row(row))
+            if tags is not None:
+                self._molecule_view.update_rows((row,), tags=tags)
+        self._sync_tag_completions()
+        self._after_states_changed()
 
     def _on_tag_added(self, tag: str) -> None:
         """Write the tag typed in the trace dock; the field keeps the focus for the next one."""
@@ -10717,6 +10756,7 @@ class TetherShell:
                     self._sync_tag_completions()
                 elif entry.kind == CATEGORY_LIST:
                     self._cheatsheet.refresh()  # the number keys follow the list (#633)
+                    self._sync_similar_categories()
             else:
                 self._queue_analysis_refresh()
                 self._queue_readiness_refresh()
@@ -10939,6 +10979,7 @@ class TetherShell:
 
         if post:
             self._status(message)
+        self._sync_similar_categories()  # a rename that stopped part way changed the list
         names = self._current_category_names(condition_id)
         return CategoryEdit(ok=False, names=names, message=message)
 
@@ -10948,6 +10989,7 @@ class TetherShell:
 
         self._status(message)
         self._cheatsheet.refresh()
+        self._sync_similar_categories()
         return CategoryEdit(ok=True, names=tuple(names), message=message)
 
     def _record_category_list_undo(

@@ -334,7 +334,8 @@ def add_correct_report_parser(subparsers: argparse._SubParsersAction, summary: s
         "report",
         summary,
         "Write the report of a review page: a JSON file and a PNG image beside it, the same "
-        "files that the page writes. Exit codes: 0 written, 1 failed, 2 refused.",
+        "files that the page writes. It never replaces the evidence of a stored approval. "
+        "Exit codes: 0 written, 1 failed, 2 refused (nothing written).",
     )
     report.add_argument("kind", choices=REPORT_KINDS, help="the page of the report")
     report.add_argument(
@@ -344,11 +345,28 @@ def add_correct_report_parser(subparsers: argparse._SubParsersAction, summary: s
         metavar="JSON",
         help="the .json file to write (default: a new file in the folder beside the project)",
     )
+    factor = report.add_argument_group(
+        "the factor of a decision",
+        "Only for the bleedthrough page, and all four together: the factor that tether correct "
+        "bleedthrough --report then confirms with this report as its evidence.",
+    )
+    factor.add_argument("--condition", default=None, help="the condition_id of the factor")
+    factor.add_argument("--alpha", type=float, default=None, help="the bleedthrough factor α")
+    factor.add_argument("--source", default=None, choices=FACTOR_SOURCES, help="the source of α")
+    factor.add_argument("--reference", default=None, help="the reference of the source")
 
 
 def correct_report_request(args: argparse.Namespace) -> CorrectReportRequest:
     """Build the ``correct report`` request from the parsed options."""
-    return CorrectReportRequest(project=args.project, kind=args.kind, output=args.output)
+    return CorrectReportRequest(
+        project=args.project,
+        kind=args.kind,
+        output=args.output,
+        condition=args.condition,
+        alpha=args.alpha,
+        source=args.source or "",
+        reference=args.reference or "",
+    )
 
 
 def run_correct_report(args: argparse.Namespace) -> int:
@@ -383,7 +401,8 @@ def add_correct_bleedthrough_parser(subparsers: argparse._SubParsersAction, summ
         "--report",
         default=None,
         metavar="JSON",
-        help="the report that is the evidence (default: write the bleedthrough report first)",
+        help="the report that is the evidence: of this project, with this factor (default: "
+        "write the bleedthrough report first)",
     )
     bt.add_argument(
         "--no-confirm",
@@ -540,7 +559,8 @@ def add_correct_approve_parser(subparsers: argparse._SubParsersAction, summary: 
         "--report",
         default=None,
         metavar="JSON",
-        help="the report that is the evidence (default: write the gamma report first)",
+        help="the report that is the evidence: of this project, with these factors (default: "
+        "write the gamma report first)",
     )
     approve.add_argument("--by", default=None, metavar="NAME", help=_BY_HELP)
 

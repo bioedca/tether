@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""What the application remembers between launches on this computer (#628, ADR-0122).
 
-The desktop application keeps eleven things from one session to the next:
+The desktop application keeps twelve things from one session to the next:
 
 * **Recent projects** — the last ten projects opened, newest first, for
   **File → Open recent**.
@@ -30,6 +30,8 @@ The desktop application keeps eleven things from one session to the next:
 * **Save folders** — the default work folder set in Preferences, and the folder last chosen in
   the save dialog of each kind of file, so that a save dialog starts there and not in the
   folder of a raw movie ([`DialogFolders`][], #1945).
+* **Molecule table columns** — the columns that the molecule table shows, and the widths of
+  its columns ([`molecule_columns`][], #1928). Unset means the default columns and widths.
 
 **The Preferences window.** [`PreferencesDialog`][] (**Edit → Preferences…**) shows the
 curator name, reopen at launch, theme, advance after accept or reject and detail level, with the
@@ -66,12 +68,14 @@ absolute paths), ``resume`` (an object from a project identity to a ``molecule_k
 ``advance_after_curation`` (a boolean), ``detail_level`` (``simple`` or ``expert``),
 ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
 absolute ``path``, an integer ``file_size`` and a number ``mtime``), ``sidecar_python``
-(an absolute path), ``work_folder`` (an absolute path) and ``last_folders`` (an object
-from a kind of file of [`FOLDER_KINDS`][] to an absolute folder). Each key is checked on
-its own when read: a key that is missing or not in that
-form reads as its default, and the other keys still read. A file that is not a JSON object
-of this ``schema`` reads as empty. Reading never raises, never creates a file and never
-creates a folder.
+(an absolute path), ``work_folder`` (an absolute path), ``last_folders`` (an object
+from a kind of file of [`FOLDER_KINDS`][] to an absolute folder) and ``molecule_columns``
+(an object with ``shown``, a list of column keys in table order, and ``widths``, an object
+from a column key to an integer from 1 to 4000, the [`MOLECULE_COLUMN_MAX_WIDTH`][], in
+pixels; a width not in that form is left out). Each key is checked on its own when read: a
+key that is missing or not in that form reads as its default, and the other keys still read.
+A file that is not a JSON object of this ``schema`` reads as empty. Reading never raises,
+never creates a file and never creates a folder.
 
 **One writer.** Every change goes through ``_update``: read the file, change one key, and
 replace the file atomically (a temporary file in the same folder, ``fsync``,
@@ -132,12 +136,14 @@ __all__ = [
     "DETAIL_LEVELS",
     "DIALOG_OBJECT_NAME",
     "FOLDER_KINDS",
+    "MOLECULE_COLUMN_MAX_WIDTH",
     "PREFERENCES_ENV",
     "PREFERENCES_FILENAME",
     "PREFERENCES_SCHEMA",
     "RECENT_PROJECTS_LIMIT",
     "MOVIE_LOCATIONS_LIMIT",
     "RESUME_LIMIT",
+    "StoredColumns",
     "StoredLayout",
     "DialogFolders",
     "StoredMovieLocation",
@@ -157,6 +163,7 @@ __all__ = [
     "is_usable_folder",
     "last_folder",
     "login_name",
+    "molecule_columns",
     "movie_location",
     "preferences_path",
     "project_identity",
@@ -164,6 +171,7 @@ __all__ = [
     "record_hint_shown",
     "record_last_folder",
     "record_layout",
+    "record_molecule_columns",
     "record_movie_location",
     "record_resume",
     "remove_recent_project",
@@ -1336,8 +1344,12 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
 
         def done(self, result: int) -> None:  # noqa: D102 - Qt override
             # Escape closes without a focus change, so commit a name typed but not left yet.
-            self._commit_curator()
+            stored = self._commit_curator()
             super().done(result)
+            if not stored:
+                # The reason under the field closes with the window. The shell refuses the name
+                # for the same reason and holds it in the status bar until Dismiss (#2090).
+                self._shell.set_curator_name(self.curator.text())
 
         def _update_action(self) -> Any | None:
             return self._shell.window.findChild(QtGui.QAction, _UPDATE_ACTION_NAME)
@@ -1388,19 +1400,21 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
                 action.setChecked(on)
             check(self.update_check, action is not None and action.isChecked())
 
-        def _commit_curator(self) -> None:
+        def _commit_curator(self) -> bool:
+            """Store a changed name; ``False`` when it is refused, with the reason shown."""
             text = self.curator.text().strip()
             if text == self._curator_shown.strip():
-                return
+                return True
             try:
                 validate_curator_name(text) if text else None
             except ValueError as exc:
                 self.curator_error.setText(f"Curator name not changed: {exc}")
                 self.curator_error.show()
-                return
+                return False
             self.curator_error.hide()
             if self._shell.set_curator_name(text or None):
                 self._curator_shown = text
+            return True
 
     return _PreferencesDialog
 
@@ -1416,7 +1430,9 @@ def PreferencesDialog(shell: Any, parent: Any | None = None) -> Any:  # noqa: N8
     the window, so the current section's hint shows; it is disabled when the shell shows no
     hints. Each change takes effect at once and is
     stored through the shell's own setter, so it is stored where its menu entry stores it and
-    the menu shows the same value. The update check is changed through **Help → Check for new
+    the menu shows the same value. A curator name that is refused changes nothing; the reason
+    shows under the field and, when the window closes, in the status bar (#2090). The update
+    check is changed through **Help → Check for new
     releases at startup**, the update notice's own action; a copy without that action shows
     the box disabled.
     """
