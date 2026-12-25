@@ -21,8 +21,11 @@ matrices and CIEDE2000 ≥ 10), applied against the white export background.
 
 from __future__ import annotations
 
+import base64
+import io
 import itertools
 import json
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -33,6 +36,7 @@ pytest.importorskip("scipy")
 
 from matplotlib.collections import LineCollection, QuadMesh  # noqa: E402
 from matplotlib.patches import Rectangle, StepPatch  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from _analysis_store import MEANS, build_store_with_model  # noqa: E402
 from test_gui_theme import _MACHADO, CVD_FLOOR, LINE_FLOOR, _ciede2000, _lab  # noqa: E402
@@ -281,7 +285,49 @@ def test_a_vector_file_holds_the_cells_of_each_heatmap_as_one_image(results, exp
     # Only the cells are images: the axes, the text and the lines are still shapes.
     assert svg.count('id="matplotlib.axis_') == 2 * len(fig.axes)
     assert svg.count('id="text_') >= 3
+    assert ('id="QuadContourSet_' in svg) == (kind in ("cloud", "succ"))
     assert b"/Type /Font" in pdf
+
+
+def _colours(rgba: np.ndarray) -> np.ndarray:
+    """The distinct 8-bit RGBA colours of an image, one row each (packed, so it is quick)."""
+    packed = np.unique(np.ascontiguousarray(rgba, dtype="uint8").view("uint32"))
+    return packed.view("uint8").reshape(-1, 4).astype(int)
+
+
+@pytest.mark.parametrize("figsize", [pe.DEFAULT_FIGSIZE, (4.8, 3.6)])
+@pytest.mark.parametrize("kind", HEATMAPS)
+def test_the_image_of_a_heatmap_is_sharp_and_has_the_colours_of_the_png(
+    results, tmp_path, kind, figsize
+):
+    fig = RENDER[kind](results[kind][0], figsize=figsize)
+    result = pe.export_figure(
+        fig,
+        tmp_path / kind,
+        tether_export="plot:t",
+        source="s",
+        parameters={},
+        formats=("svg", "png"),
+        created_utc=PINNED,
+    )
+    ax = fig.axes[0]
+    (mesh,) = [c for c in ax.collections if isinstance(c, QuadMesh)]
+    svg = result.paths["svg"].read_text(encoding="utf-8")
+    encoded = re.findall(r'<image [^>]*?base64,([^"]*)"', svg)[0]
+    image = np.asarray(Image.open(io.BytesIO(base64.b64decode(encoded))).convert("RGBA"))
+    # It has the pixels of the PNG: DEFAULT_EXPORT_DPI over the size of the axes, whatever
+    # the size of the figure. Each side is rounded out to whole pixels.
+    box = ax.get_window_extent()
+    size = np.array([box.height, box.width]) * pe.DEFAULT_EXPORT_DPI / fig.dpi
+    np.testing.assert_allclose(image.shape[:2], size, atol=4)
+    # Each pixel has the colour of one cell, never a mix of two, so the edges are sharp and
+    # no background shows. The two conversions to 8 bits can differ by one step.
+    drawn = _colours(image)
+    cells = _colours(mesh.to_rgba(mesh.get_array(), bytes=True))
+    steps = np.abs(drawn[:, None, :] - cells[None, :, :]).max(axis=2).min(axis=1)
+    assert steps.max() <= 1
+    png = _colours(np.asarray(Image.open(result.paths["png"]).convert("RGBA")))
+    assert {tuple(c) for c in drawn} <= {tuple(c) for c in png}
 
 
 def test_a_smoothed_tdp_is_one_series_but_never_one_of_several(results, tmp_path):

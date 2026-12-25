@@ -729,9 +729,14 @@ print(result.paths)              # {'pdf': ..., 'svg': ..., 'png': ...}
    `ValueError("at least one export format is required")`.
 2. `savefig` runs inside `rc_context({"svg.hashsalt": _SVG_HASHSALT})`, so the SVG element ids are
    stable across processes.
-3. If the cells were separate shapes, some programs would draw thin light lines between them. At
-   the default size and resolution, a heatmap is about 1,000 px wide. If it has more columns than
-   that, the image cannot show each one. The PNG has the same limit. A higher `dpi=` shows more.
+3. If the cells were separate shapes, some programs would draw thin light lines between them. So
+   an editor for PDF or SVG files shows the cells as one image: you cannot select or recolor one
+   cell there. Text, axes, contour lines and points stay shapes that you can edit.
+    - The image has the colors of the PNG and sharp edges between the cells. A program can still
+      smooth those edges when you zoom in a long way.
+    - At the default size and resolution, a heatmap is about 1,000 px wide. If it has more columns
+      than that, the image cannot show each one. The PNG has the same limit.
+    - A higher `dpi=` gives a finer image. A smaller figure at the same `dpi=` has fewer pixels.
 
 Tether stamps a plot export in **three** ways:
 
