@@ -554,6 +554,25 @@ def test_a_shortcut_dialog_stays_on_a_small_screen(launch, qapp, monkeypatch, na
 
 @pytest.mark.gui
 @_needs_qt
+def test_the_key_fields_hint_is_whole_in_the_smallest_editor(launch, qapp) -> None:
+    # #2146: how much room the field got came from the table, whose width differs by system.
+    from pyqtgraph.Qt import QtWidgets
+
+    editor = launch().show_keymap_editor()
+    editor.dialog.resize(editor.dialog.minimumSizeHint())
+    qapp.processEvents()
+    field = editor.capture_field
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    element = QtWidgets.QStyle.SubElement.SE_LineEditContents
+    room = field.style().subElementRect(element, option, field).width() - 4  # Qt's own margins
+    hint = field.placeholderText()
+    assert hint == "Click here, then press a key"
+    assert field.fontMetrics().horizontalAdvance(hint) <= room
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_sheet_moved_to_a_small_screen_stays_on_it(launch, qapp, monkeypatch) -> None:
     from types import SimpleNamespace
 
