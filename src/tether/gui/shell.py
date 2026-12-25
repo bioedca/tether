@@ -6181,7 +6181,6 @@ class TetherShell:
                 self._movie_switcher.blockSignals(True)
                 self._movie_switcher.setCurrentIndex(listed)
                 self._movie_switcher.blockSignals(False)
-            return False
         navigator = self._roundtrip
         site = self._roundtrip_site_of_row.get(row)
         if navigator is None or site is None:
