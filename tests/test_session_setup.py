@@ -5,7 +5,8 @@
 It lets the garbage collector read the session's heap only there, it hides a modal window that
 a test left open, it takes the keyboard focus from a hidden window, and it deletes what the
 test scheduled for deletion (#2095). It also runs the pytest-xdist workers of a session in
-shifts where the job asks, and it gives each numeric library one thread in those workers.
+shifts where the job asks, and it gives each numeric library one thread in those workers. All
+processes of a run have one folder for matplotlib (#2264).
 
 Each test here runs pytest on a small directory that holds a copy of that file, so the hook
 is the one every session loads, and the checks do not depend on what this session holds. In
@@ -278,13 +279,21 @@ def test_3_a_window_that_is_still_shown_has_kept_it():
     assert APP.focusWidget() is KEPT[1][1]
 """
 
-#: A plugin of the controller: it writes the name of each worker that has ended.
+#: A plugin of the controller: it writes the name of each worker that it starts, and of each
+#: one that has ended.
 _WORKERS_THAT_ENDED = """
 from pathlib import Path
 
 import pytest
 
+STARTED = Path(__file__).with_name("started.txt")
 ENDED = Path(__file__).with_name("ended.txt")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_newgateway(gateway):
+    with STARTED.open("a", encoding="utf-8") as out:
+        out.write(gateway.id + "\\n")
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -374,6 +383,12 @@ def _ran(tmp_path: Path) -> dict[str, set[str]]:
     return ran
 
 
+def _started(tmp_path: Path) -> list[str]:
+    """The workers that the controller of the inner session started."""
+    path = tmp_path / "started.txt"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
 #: The same for nine workers in three shifts: the second shift is gw3 to gw5 (#2122).
 _A_MODULE_IN_THREE_SHIFTS = _A_MODULE_IN_SHIFTS.replace(
     '("gw2", "gw3")', '("gw3", "gw4", "gw5")'
@@ -381,7 +396,12 @@ _A_MODULE_IN_THREE_SHIFTS = _A_MODULE_IN_SHIFTS.replace(
 
 
 def _run_in_workers(
-    tmp_path: Path, shifts: str, workers: int = 4, modules: str = "abcd", source: str = ""
+    tmp_path: Path,
+    shifts: str,
+    workers: int = 4,
+    modules: str = "abcd",
+    source: str = "",
+    dist: str = "load",
 ) -> subprocess.CompletedProcess:
     (tmp_path / "conftest.py").write_bytes(_CONFTEST.read_bytes())
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
@@ -390,7 +410,7 @@ def _run_in_workers(
         path = tmp_path / f"test_{name}.py"
         path.write_text(source or _A_MODULE_IN_SHIFTS, encoding="utf-8")
     cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "ended_workers", "-v"]
-    cmd += ["-n", str(workers), "--dist", "load", "--max-worker-restart", "0", str(tmp_path)]
+    cmd += ["-n", str(workers), "--dist", dist, "--max-worker-restart", "0", str(tmp_path)]
     env = {**os.environ, "TETHER_TEST_SHIFTS": shifts}
     return subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
 
@@ -445,6 +465,16 @@ def test_a_number_of_shifts_that_is_no_number_stops_the_session(tmp_path) -> Non
     proc = _run_in_workers(tmp_path, "two")
     assert proc.returncode != pytest.ExitCode.OK
     assert "TETHER_TEST_SHIFTS must be a whole number of shifts" in proc.stdout + proc.stderr
+    # A worker that is interrupted while it imports Qt can leave a crash dump (#2231).
+    assert _started(tmp_path) == []
+
+
+def test_another_distribution_ignores_a_number_of_shifts_that_is_no_number(tmp_path) -> None:
+    pytest.importorskip("xdist")
+    proc = _run_in_workers(tmp_path, "two", workers=2, modules="a", dist="loadscope")
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "12 passed" in proc.stdout
+    assert _started(tmp_path) == ["gw0", "gw1"]
 
 
 #: The variables that give each numeric library its number of threads.
@@ -553,3 +583,173 @@ def test_a_session_without_workers_sets_no_thread_count(tmp_path) -> None:
     """One process has the cores to itself, so its libraries keep their own thread counts."""
     seen = _thread_counts(tmp_path, _THE_THREAD_COUNTS_OF_A_PROCESS, workers=0)
     assert [process["set"] for process in seen] == [dict.fromkeys(_THREAD_COUNTS)]
+
+
+#: The variable that hands the folder of matplotlib from the first process of a run to the others.
+_MATPLOTLIB_FOLDER = "TETHER_TEST_MATPLOTLIB_FOLDER"
+
+#: One module of an inner session. Each test writes the matplotlib folder that its process has,
+#: and the one that a Python process it starts has.
+_THE_MATPLOTLIB_FOLDER_OF_A_PROCESS = """
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ASK = "import os; print(os.environ.get('MPLCONFIGDIR'))"
+
+
+@pytest.mark.parametrize("number", range(4))
+def test_it(number):
+    child = subprocess.run([sys.executable, "-c", ASK], capture_output=True, text=True, check=True)
+    folder = os.environ.get("MPLCONFIGDIR")
+    seen = {"process": os.getpid(), "folders": [folder, child.stdout.strip()]}
+    seen["is there"] = os.path.isdir(folder)
+    path = Path(__file__).with_name(f"folder-{Path(__file__).stem}-{number}.json")
+    path.write_text(json.dumps(seen), encoding="utf-8")
+"""
+
+#: Two workers that build the list of fonts at one time, in the folder that is still empty. On
+#: macOS the system names no font here, for the answer of ``system_profiler`` takes 14 to 20 s.
+_THE_FONT_LIST_IN_TWO_WORKERS = """
+import os
+import plistlib
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).parent
+ASK_THE_SYSTEM = subprocess.check_output
+
+
+def check_output(command, *args, **kwargs):
+    if command[0] == "system_profiler":
+        return plistlib.dumps([{"_items": []}])
+    return ASK_THE_SYSTEM(command, *args, **kwargs)
+
+
+@pytest.mark.parametrize("number", range(2))
+def test_it(number, monkeypatch):
+    import matplotlib
+
+    monkeypatch.setattr(subprocess, "check_output", check_output)
+
+    folder = Path(matplotlib.get_cachedir())
+    assert folder == Path(os.environ["MPLCONFIGDIR"]).resolve()
+    assert not list(folder.glob("fontlist-*.json"))
+    (HERE / f"ready-{number}").touch()
+    limit = time.monotonic() + 60
+    while len(list(HERE.glob("ready-*"))) < 2:
+        assert time.monotonic() < limit, "the other worker did not start"
+        time.sleep(0.01)
+
+    from matplotlib import font_manager
+
+    assert font_manager.findfont("DejaVu Sans")
+    (saved,) = folder.glob("fontlist-*.json")
+    (HERE / f"done-{number}").touch()
+    while len(list(HERE.glob("done-*"))) < 2:
+        assert time.monotonic() < limit, "the other worker did not finish"
+        time.sleep(0.01)
+    assert font_manager.json_load(saved).ttflist
+"""
+
+
+def _in_workers(count: int) -> list[str]:
+    return ["-p", "xdist", "-n", str(count), "--dist", "load", "--max-worker-restart", "0"]
+
+
+def _run_with_a_matplotlib_folder(
+    tmp_path: Path, options: list[str], modules: dict[str, str], **variables: str
+) -> tuple[subprocess.CompletedProcess, Path, Path]:
+    """Run an inner session of its own; return it, the person's folder and its temporary folder."""
+    inner, person, temporary = (tmp_path / name for name in ("inner", "person", "temporary"))
+    for folder in (inner, person, temporary):
+        folder.mkdir()
+    for name in ("conftest.py", "_pytest_processes.py"):
+        (inner / name).write_bytes(_CONFTEST.with_name(name).read_bytes())
+    (inner / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    for name, source in modules.items():
+        (inner / name).write_text(source, encoding="utf-8")
+    cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", *options, str(inner)]
+    # The inner session is a run of its own: it is no worker of this one, and it has no folder yet.
+    # No plugin of the environment is loaded, so each of its processes starts fast.
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name != _MATPLOTLIB_FOLDER and not name.startswith("PYTEST_XDIST_")
+    }
+    env |= {"TETHER_TEST_SHIFTS": "", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    env |= {"MPLCONFIGDIR": str(person)}
+    env |= dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary)) | variables
+    done = subprocess.run(cmd, cwd=inner, env=env, capture_output=True, text=True, timeout=600)
+    return done, person, temporary
+
+
+@pytest.mark.parametrize(
+    ("processes", "workers", "fast_exit", "at_least"),
+    [
+        pytest.param("", 0, "1", 1, id="one process"),
+        pytest.param("2", 0, "1", 2, id="two processes in turn"),
+        pytest.param("", 2, "1", 2, id="two workers"),
+        pytest.param("2", 2, "", 3, id="two processes in turn with two workers each"),
+    ],
+)
+def test_every_process_of_a_run_has_one_matplotlib_folder(
+    tmp_path, processes, workers, fast_exit, at_least
+) -> None:
+    """Else a macOS process builds the list of fonts again, for 14 to 20 s (#2264)."""
+    if workers:
+        pytest.importorskip("xdist")
+    options = _in_workers(workers) if workers else []
+    modules = {f"test_{name}.py": _THE_MATPLOTLIB_FOLDER_OF_A_PROCESS for name in "abcd"}
+    proc, person, temporary = _run_with_a_matplotlib_folder(
+        tmp_path,
+        options,
+        modules,
+        TETHER_PYTEST_PROCESSES=processes,
+        TETHER_PYTEST_FAST_EXIT=fast_exit,
+    )
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    paths = list((tmp_path / "inner").glob("folder-*.json"))
+    seen = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+    assert len(seen) == 16
+    assert len({entry["process"] for entry in seen}) >= at_least, seen
+    folders = {folder for entry in seen for folder in entry["folders"]}
+    assert len(folders) == 1 and all(entry["is there"] for entry in seen), seen
+    # It is a new folder and not the one the person has set, and the run has removed it.
+    (folder,) = folders
+    assert Path(folder).parent == temporary
+    assert not Path(folder).exists()
+    assert list(person.iterdir()) == []
+
+
+def test_a_run_that_a_test_starts_leaves_the_folder_to_the_outer_run(tmp_path) -> None:
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    proc, _, _ = _run_with_a_matplotlib_folder(
+        tmp_path,
+        [],
+        {"test_a.py": _THE_MATPLOTLIB_FOLDER_OF_A_PROCESS},
+        **{_MATPLOTLIB_FOLDER: str(outer)},
+    )
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    seen = json.loads((tmp_path / "inner" / "folder-test_a-0.json").read_text(encoding="utf-8"))
+    assert seen["folders"] == [str(outer)] * 2
+    assert outer.is_dir()
+
+
+def test_two_workers_that_build_the_font_list_at_one_time_both_can_read_it(tmp_path) -> None:
+    pytest.importorskip("xdist")
+    pytest.importorskip("matplotlib")
+    proc, person, _ = _run_with_a_matplotlib_folder(
+        tmp_path, _in_workers(2), {"test_a.py": _THE_FONT_LIST_IN_TWO_WORKERS}
+    )
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "2 passed" in proc.stdout
+    assert list(person.iterdir()) == []
