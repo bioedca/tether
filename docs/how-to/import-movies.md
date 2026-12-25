@@ -42,7 +42,8 @@ If the file does not record the frame time, you can give it before you extract:
 The origin then reads *from you*. To remove the value, delete the text and press Enter.
 
 With the keyboard, **Tab** goes to the next control of the panel and the arrow keys move inside a
-table. Go to the value and press **F2**, or **Return** on macOS, to type it.
+table. A line goes around the list, the table or the image that has the keyboard focus.
+Go to the value and press **F2**, or **Return** on macOS, to type it.
 
 A file that no reader opens stays out of
 the list. The message at the foot of the panel lists each such file on its own line, with
