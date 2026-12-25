@@ -1138,10 +1138,12 @@ def test_five_thousand_molecules_read_no_file_and_compute_values_lazily(shell, m
     shell.set_molecules(traces[:1], states[:1])
     shell.window.grab()
     shell.molecule_view.set_columns_shown(["name", "mean_e"])  # a value column in view
-    computed: list[int] = []
+    computed: list[str] = []
     real = molecule_list.trace_values
     monkeypatch.setattr(
-        molecule_list, "trace_values", lambda trace: computed.append(1) or real(trace)
+        molecule_list,
+        "trace_values",
+        lambda trace: computed.append(trace.molecule_key) or real(trace),
     )
     opened: list[object] = []
     real_file = h5py.File
@@ -1156,12 +1158,23 @@ def test_five_thousand_molecules_read_no_file_and_compute_values_lazily(shell, m
     shown_rows = table.viewport().height() // table.verticalHeader().defaultSectionSize() + 2
     # Only the rows drawn are computed, each once.
     assert 0 < len(computed) <= 6 * shown_rows
+    assert len(set(computed)) == len(computed)
     assert opened == []
 
     # A sort by a value is one batch: every value once, and a second sort computes none.
-    computed.clear()
-    sorted_once = min_runtime(lambda: shell.molecule_view.sort_by("mean_e"), repeats=1)
-    assert len(computed) <= n
+    # The first sort is timed as the best of five, because one sample can include time in
+    # which other test workers had the processor (#2325: 1.2 s on a busy Windows runner).
+    # Each of the five starts from traces with no computed value. The stored order comes back
+    # before the fill, since a fill with a sort on sorts the new rows itself.
+    first_sorts = []
+    for _ in range(5):
+        shell.molecule_view.reset_order()
+        shell.set_molecules(traces, states)
+        computed.clear()
+        first_sorts.append(min_runtime(lambda: shell.molecule_view.sort_by("mean_e"), repeats=1))
+        assert n - shown_rows <= len(computed) <= n  # the sort did the work it is timed for
+        assert len(set(computed)) == len(computed)
+    sorted_once = min(first_sorts)
     computed.clear()
     again = min_runtime(lambda: shell.molecule_view.sort_by("mean_e", descending=True), repeats=3)
     assert computed == []
