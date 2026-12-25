@@ -219,6 +219,12 @@ def add_package_create_parser(subparsers: argparse._SubParsersAction, summary: s
         metavar="FILE",
         help="a map file that a calibration of the projects used (repeat for each)",
     )
+    create.add_argument(
+        "--download",
+        action="store_true",
+        help="also read each file that a cloud provider keeps as a placeholder, which "
+        "downloads it; without it, a package with such a file is refused",
+    )
 
 
 def package_create_request(args: argparse.Namespace) -> PackageCreateRequest:
@@ -227,6 +233,7 @@ def package_create_request(args: argparse.Namespace) -> PackageCreateRequest:
         projects=tuple(args.projects),
         output=args.output,
         map_files=tuple(args.map_files or ()),
+        download=args.download,
     )
 
 

@@ -77,7 +77,8 @@ All molecules: 398 molecule(s), accepted and undecided; the plot draws 373 of 39
 ```
 
 Point to a series in **Layers** to see its population line as a tooltip. The status bar also
-names the plot and the count of each series.
+names the plot and the count of each series. If a plot cannot be drawn, the status bar says so,
+and the page gives the reason.
 
 Rejected molecules are left out, and the population line says how many. Choose
 **Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two plots

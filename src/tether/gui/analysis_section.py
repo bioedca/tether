@@ -801,6 +801,11 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
+def _not_drawn_message(outcome: PlotOutcome) -> str:
+    """Return the status line of a plot that could not be drawn; the page has the reason (#2210)."""
+    return f"{plot_spec(outcome.plot_id).title} — not drawn, and the page says why"
+
+
 def _count_n(result: Any) -> int | None:
     """Return the N of one series' result as a count, or ``None`` when it reports none."""
     try:
@@ -2428,8 +2433,11 @@ class AnalysisSection:
         self._drill.sync()
         self._sync_layer_texts()
         self._sync_buttons()
-        if announce and self._status is not None and outcome.drawn:
-            self._status(_drawn_message(outcome))
+        if announce and self._status is not None:
+            if outcome.drawn:
+                self._status(_drawn_message(outcome))
+            elif self._project is not None:
+                self._status(_not_drawn_message(outcome))
 
     def _on_hover(self, event: Any) -> None:
         """Write the value under the pointer in the value line; off the axes, how to read one."""
