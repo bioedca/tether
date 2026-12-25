@@ -211,17 +211,18 @@ def active_model_names(path: str | PathLike[str]) -> tuple[list[str], list[str]]
     """Return the model names of the active fits that a plot can read (a read).
 
     These are the active fits of whole versions, the newest selection first. The second list
-    has those with a stale mark. A ``vbfret`` fit is in neither, because its molecules share no
-    states.
+    has the stale ones. A ``vbfret`` fit is in neither, because its molecules share no states.
     """
     import h5py  # noqa: PLC0415
 
-    from tether.project.jobs import read_stale_marks  # noqa: PLC0415
-
     with h5py.File(path, "r") as f:
         names = _readable(f)
-    marked = {m.instance for m in read_stale_marks(path) if m.node == _NODE} if names else set()
-    return [n for n in names if n not in marked], [n for n in names if n in marked]
+    if not names:
+        return [], []
+    found = [c for c in read_scan_candidates(Path(path)) if c.instance in names]
+    reasons = stale_reasons(Path(path), found)
+    stale = {c.instance for c in found if reasons[c.name]}
+    return [n for n in names if n not in stale], [n for n in names if n in stale]
 
 
 def is_active_model_name(model_name: str) -> bool:

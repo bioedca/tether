@@ -919,7 +919,7 @@ def idealization_models(project: str | PathLike[str]) -> list[str]:
 
     The active fits of the shared models of its analysis sets come first (#939), each as
     ``scan_candidates/<name>``, because the active fit drives the plots (PRD §7.4). The models
-    under ``/idealization`` follow, sorted. An active fit with a stale mark is last.
+    under ``/idealization`` follow, sorted. A stale active fit is last.
     """
     from tether.project.idealize import list_idealizations  # noqa: PLC0415
     from tether.project.scan_active import active_model_names  # noqa: PLC0415

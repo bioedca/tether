@@ -125,6 +125,12 @@ def test_two_conditions_with_one_name_are_told_apart_by_their_keys() -> None:
         "two fitted parts: the condition 'WT' (p:1) and the condition 'WT' (p:2)",
     )
     assert _CONTEXT.differences(_CONTEXT) == ()
+    assert one != two and len({one, two}) == 2
+
+
+def test_a_condition_with_another_name_keeps_its_context() -> None:
+    old, new = (ScoreContext("vbconhmm", "ELBO", "s/v1", "p:1", n) for n in ("WT", "wild type"))
+    assert old == new and len({old, new}) == 1 and old.differences(new) == ()
 
 
 @pytest.mark.parametrize(
@@ -525,6 +531,16 @@ def test_a_plot_leaves_a_stale_active_fit_out_unless_it_is_asked_for(scanned) ->
     assert out.missing is None and out.molecules[0].molecule_ids == ()
     assert len(kept.molecules[0].molecule_ids) == 3
     assert out.staleness[0].stale == 3  # the rejected molecule is out for another reason
+
+
+def test_an_active_fit_whose_data_changed_is_last_with_no_new_version(scanned) -> None:
+    path, _ = scanned
+    compare.select(_select(path, "all_vbconhmm_K2"))
+    name = store._instance("all_vbconhmm_K2")
+    assert plots.idealization_models(path) == [name, MODEL]
+    _edit(path, "molecules", analysis_window=[(0, 6)])
+    assert jobs.read_stale_marks(path) == []  # nothing marked it, and it is stale all the same
+    assert plots.idealization_models(path) == [MODEL, name]
 
 
 def test_the_active_fit_of_a_condition_or_with_no_shared_states_is_not_a_model(

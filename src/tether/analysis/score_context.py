@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from tether.analysis.capabilities import model_family
 
@@ -52,8 +52,9 @@ class ScoreContext:
     version: str
     #: The part of the version that was fitted: ``""`` is all of it, else one condition.
     part: str = ""
-    #: The readable name of that part. Two parts with one name are still two parts.
-    part_label: str = "all"
+    #: The readable name of that part, for messages only: two parts can have one name, and one
+    #: part can get another name between two scans.
+    part_label: str = field(default="all", compare=False)
     #: The range the fit clipped the FRET values to, or ``None`` for no clipping. tMAVEN replaces
     #: the values outside it, so two ranges are two sets of data.
     clip: tuple[float, float] | None = None
