@@ -141,6 +141,7 @@ from tether.services.curation import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+    from datetime import datetime
     from os import PathLike
     from typing import Protocol
 
@@ -1041,14 +1042,28 @@ def _read_lock_recovery(path: str | PathLike[str]) -> Any | None:
         return None
 
 
-def _lock_refusal_text(path: str | PathLike[str], recovery: Any) -> str:
-    """The refusal text for ``recovery``'s current holder, as an open would report it."""
-    from tether.project import lock
+def _local_minute(when: datetime) -> str:
+    """``when`` to the minute in the time of this computer, with the name of its time zone."""
+    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
+        when = when.astimezone()
+    return when.strftime("%Y-%m-%d %H:%M %Z")
 
-    owner = recovery.owner
-    stale = owner is not None and owner.is_stale(timeout_s=lock.DEFAULT_STALENESS_TIMEOUT_S)
-    exc = lock.LockedError(owner, stale=stale, corrupt=recovery.corrupt, path=lock.lock_path(path))
-    return f"write lock unavailable: {exc}"
+
+def _lock_refusal_text(path: str | PathLike[str], holder: Any) -> str:
+    """Why the project at ``path`` cannot be written, naming who holds its lock (#2389).
+
+    ``holder`` is the recovery verdict, or the ``LockedError`` when there is none. Every
+    refresh of a lock stamps it again, so its time is when the holder was last active.
+    """
+    if holder.corrupt:
+        detail = "is locked: the lock file is corrupt (unknown owner)"
+    elif holder.owner is None:
+        detail = "is locked by another writer"
+    else:
+        owner = holder.owner
+        active = _local_minute(owner.acquired_at())
+        detail = f"is locked by {owner.user}@{owner.host} (last active {active})"
+    return f"write lock unavailable: {Path(path).name} {detail}"
 
 
 def _lock_reason(refusal: str, recovery: Any | None) -> str:
@@ -1069,7 +1084,7 @@ def _lock_reason(refusal: str, recovery: Any | None) -> str:
             "close that window to write here"
         )
     elif recovery.available_at is not None:
-        when = recovery.available_at.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+        when = _local_minute(recovery.available_at)
         hint = f"a takeover becomes possible at {when} if the holder stays idle"
     else:  # pragma: no cover - every NONE verdict carries one of the two facts above
         hint = "no takeover is available"
@@ -7354,6 +7369,7 @@ class TetherShell:
                     refusal = f"write lock unavailable: {exc}"
                     if isinstance(exc, LockedError):
                         recovery = _read_lock_recovery(proj_path)
+                        refusal = _lock_refusal_text(proj_path, recovery or exc)
                     read_only_reason = _lock_reason(refusal, recovery)
                     idealizer = None
                 else:
