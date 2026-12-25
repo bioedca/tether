@@ -26,7 +26,7 @@ is never stored in the project file. Like [`tether.gui.curation`][], it needs no
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -144,6 +144,10 @@ class UndoEntry:
     condition_id
         The condition whose list a [`CATEGORY_LIST`][] action changed; ``""`` for the other
         kinds.
+    redo_to
+        The state a redo writes, where it is not ``after``: a threshold reject that failed
+        part way can have stored a label without its reason, and a redo stores both (#2305).
+        ``None`` when a redo writes ``after``.
     """
 
     kind: EntryKind
@@ -154,6 +158,7 @@ class UndoEntry:
     after: Any
     keys: tuple[str, ...] = ()
     condition_id: str = ""
+    redo_to: Any = None
 
     @property
     def molecule_keys(self) -> tuple[str, ...]:
@@ -202,8 +207,13 @@ class UndoStack:
         self._redo.clear()
 
     def undone(self) -> UndoEntry:
-        """Move the [`undo_entry`][] to the redo list once its *before* state is written."""
+        """Move the [`undo_entry`][] to the redo list once its *before* state is written.
+
+        An entry with a ``redo_to`` takes it as its *after* state from here on.
+        """
         entry = self._undo.pop()
+        if entry.redo_to is not None:
+            entry = replace(entry, after=entry.redo_to, redo_to=None)
         self._redo.append(entry)
         return entry
 

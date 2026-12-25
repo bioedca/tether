@@ -268,6 +268,69 @@ def test_after_a_rename_every_molecule_keeps_its_category(
     assert _cheatsheet_rows(shell)["2"] == "Assign category 2 (docked)"
 
 
+@pytest.mark.parametrize("redo", [False, True])
+@pytest.mark.parametrize("written", [0, 1])
+def test_a_part_way_undo_or_redo_of_a_rename_names_each_molecule(
+    shell, qtbot, tmp_path, monkeypatch, redo, written
+) -> None:
+    # #2305: the list is written first, then each molecule that had the name.
+    from tether.project.core import Project
+
+    project, keys, (cid, _) = _loaded(shell, tmp_path)
+    for row in range(3):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_2")
+    assert shell.rename_category("a2", "docked").ok
+    if redo:
+        assert shell.undo()
+    write = Project.restore_categories
+
+    def refuse_one(self, key, *args, **kwargs):
+        if key == keys[written]:
+            raise OSError("the disk is full")
+        return write(self, key, *args, **kwargs)
+
+    monkeypatch.setattr(Project, "restore_categories", refuse_one)
+    assert not (shell.redo() if redo else shell.undo())
+
+    verb, old, new = ("Redo", "a2", "docked") if redo else ("Undo", "docked", "a2")
+    assert _names(project.path, cid)[1] == new
+    assert [_category(project, k) for k in keys] == [new] * written + [old] * (3 - written)
+    names = [shell.molecule_name(k) for k in keys]
+    done = f"1 written back ({names[0]}); " if written else ""
+    assert shell.status_message == (
+        f"{verb} rename of category “a2” to “docked” failed: {done}"
+        f"{3 - written} not written back ({', '.join(names[written:])}). "
+        "Cause: the disk is full. The category list is written back. "
+        f"The step is no longer on the {verb} list"
+    )
+    details = shell.messages.history[-1].details
+    assert len(details) == 3
+    assert all(key in line for key, line in zip(keys, details, strict=True))
+    assert shell.undo_stack.undo_count == shell.undo_stack.redo_count == 0
+
+
+def test_a_rename_undo_that_changed_nothing_names_no_molecule(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project.core import Project
+
+    project, keys, (cid, _) = _loaded(shell, tmp_path)
+    _press(qtbot, shell, "Key_2")
+    assert shell.rename_category("a2", "docked").ok
+
+    def refuse(self, *args, **kwargs):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(Project, "set_category_list", refuse)
+    assert not shell.undo()
+    assert _names(project.path, cid)[1] == _category(project, keys[0]) == "docked"
+    assert shell.status_message == (
+        "Undo rename of category “a2” to “docked” failed: the disk is full; "
+        "it is no longer on the Undo list"
+    )
+
+
 def test_reorder_keeps_each_molecules_category_and_moves_the_keys(
     shell, qtbot, tmp_path, monkeypatch
 ) -> None:

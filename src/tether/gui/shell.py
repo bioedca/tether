@@ -10064,6 +10064,7 @@ class TetherShell:
             return 0
         keys = [c.molecule_key for c in candidates]
         before = {k: _read_or_none(lambda k=k: curation_snapshot(project.path, k)) for k in keys}
+        model = model_identity(fit)
         failure: Exception | None = None
         logged: tuple[str, ...] = ()
         try:
@@ -10072,7 +10073,7 @@ class TetherShell:
                 project,
                 keys,
                 threshold=threshold,
-                model=model_identity(fit),
+                model=model,
                 by=self._curator_name,
             ).rejected
         except RequestRefused as exc:
@@ -10103,6 +10104,8 @@ class TetherShell:
             before,
             rows,
             f"threshold-reject of {len(written)} molecule{'s' if len(written) != 1 else ''}",
+            threshold=threshold,
+            model=model,
         )
         view = self._molecule_view
         for key in written:
@@ -10184,13 +10187,20 @@ class TetherShell:
         before: Mapping[str, Any],
         rows: Mapping[str, int],
         description: str,
+        *,
+        threshold: float,
+        model: str,
     ) -> None:
         """Put a threshold reject of ``keys`` on the undo list as one step (#643).
 
         ``before`` is each molecule's state before the action and ``rows`` its
         ``/molecules`` row. When a state cannot be read, the action is stored but cannot be
-        undone, and the entries of its molecules leave both lists.
+        undone, and the entries of its molecules leave both lists. A redo gives a molecule
+        whose reason was not stored the ``threshold`` and ``model`` of the action, never the
+        ``unspecified`` that its state reads (#2305).
         """
+        from tether.project.labels import REJECT_REASON_THRESHOLD, REJECT_REASON_UNSPECIFIED
+
         if not keys:
             return
         prior = tuple((key, before.get(key)) for key in keys)
@@ -10201,8 +10211,26 @@ class TetherShell:
             self._undo.clear_redo()
             self._sync_undo_actions()
             return
+        whole = tuple(
+            (
+                key,
+                dataclasses.replace(
+                    snap, reason=REJECT_REASON_THRESHOLD, note=model, value=float(threshold)
+                )
+                if snap.reason == REJECT_REASON_UNSPECIFIED
+                else snap,
+            )
+            for key, snap in after
+        )
         entry = UndoEntry(
-            CURATION_BULK, keys[0], rows[keys[0]], description, prior, after, keys=tuple(keys)
+            CURATION_BULK,
+            keys[0],
+            rows[keys[0]],
+            description,
+            prior,
+            after,
+            keys=tuple(keys),
+            redo_to=whole if whole != after else None,
         )
         self._undo.push(entry)
         self._sync_undo_actions()
@@ -10725,26 +10753,35 @@ class TetherShell:
     ) -> bool:
         """Name what a failed ``verb`` of a bulk step wrote and what it did not (#1895).
 
-        The stored state of each molecule is read again, so a molecule whose own write failed
+        A category rename is such a step too, for the molecules that had the name (#2305); its
+        list is written before them, so the message says when the list is written back. The
+        stored state of each molecule is read again, so a molecule whose own write failed
         part way is not counted as untouched. Returns ``False``, with nothing said, for an
-        action on one molecule and when no molecule of the step changed.
+        action on one molecule or on the category list alone, and when nothing of the step
+        changed.
         """
-        if entry.kind not in (CURATION_BULK, WINDOW_BULK):
+        rename = entry.kind == CATEGORY_LIST and bool(entry.keys)
+        if not rename and entry.kind not in (CURATION_BULK, WINDOW_BULK):
             return False
         old, new = (entry.before, entry.after) if verb == "Redo" else (entry.after, entry.before)
-        origin, target = dict(old), dict(new)
-        now = dict(_read_or_none(lambda: self._read_entry_state(project, entry)) or ())
-        if now == origin:
+        stored: Any = _read_or_none(lambda: self._read_entry_state(project, entry))
+        if stored == old:
             return False
+        end = f"The step is no longer on the {verb} list"
+        if rename:
+            if stored is not None and stored.names == new.names:
+                end = f"The category list is written back. {end}"
+            old, new, stored = old.rows, new.rows, stored and stored.rows
+        origin, target, now = dict(old), dict(new), dict(stored or ())
         written: list[str] = []
         bare: list[str] = []
         kept: list[str] = []
         other: list[str] = []
         for key in entry.keys:
             state = now.get(key)
-            if state is not None and state == target[key]:
+            if state is not None and state == target.get(key):
                 written.append(key)
-            elif state is not None and state == origin[key]:
+            elif state is not None and state == origin.get(key):
                 kept.append(key)
             elif (
                 entry.kind == CURATION_BULK
@@ -10761,10 +10798,10 @@ class TetherShell:
                 ("written back", written),
                 ("written back without a stored reason", bare),
                 ("not written back", kept),
-                ("in another state" if now else "in a state that is not known", other),
+                ("in a state that is not known" if stored is None else "in another state", other),
             ),
             cause,
-            f"The step is no longer on the {verb} list",
+            end,
         )
         return True
 
