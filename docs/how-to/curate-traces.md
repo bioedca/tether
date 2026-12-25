@@ -1219,7 +1219,7 @@ takes effect at once. The menu items of each setting still work, for example **V
 They show the same value as the window.
 
 **Theme** offers eight themes for the window, four light and four dark, and **System**. The
-picture under it shows a theme when you point at its name in the list. The window changes when you
+picture beside it shows a theme when you point at its name in the list. The window changes when you
 select the name. The plots and the movie viewer change with it.
 
 **Default work folder** is where a save dialog starts when no project is open. **Extract…**
