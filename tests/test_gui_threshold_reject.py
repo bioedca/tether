@@ -637,6 +637,46 @@ def test_a_reject_that_fails_on_its_log_row_names_and_undoes_every_changed_molec
 
 @pytest.mark.gui
 @_needs_qt
+def test_a_redo_stores_the_reason_that_the_failed_reject_did_not(
+    qtbot, shell, tmp_path, answer, monkeypatch
+) -> None:
+    # #2305: the molecule rejected without a reason row reads "unspecified", a reason that
+    # nobody gave. The redo stores the threshold and the model of the action for it too.
+    from tether.project.labels import curation_labels
+    from tether.services.ranking_reject import model_identity
+
+    project, _ = ranked_store(tmp_path, movies=1)
+    _open(qtbot, shell, project.path)
+    threshold = _threshold_for(shell, "mov-1", 3)
+    expected = _expected(shell, "mov-1", threshold)
+    with monkeypatch.context() as patch:
+        _fail_reject_log(patch, after=1)
+        assert shell.threshold_reject(threshold) == 2
+    logged = len(_reject_log(project.path))
+
+    assert shell.undo(), shell.status_message
+    assert shell.redo(), shell.status_message
+
+    new = [row for row in _reject_log(project.path)[logged:] if _text(row["event"]) == "reject"]
+    model = model_identity(shell._presort_fit)
+    assert [
+        (_text(row["molecule_key"]), _text(row["reason"]), _text(row["note"]), float(row["value"]))
+        for row in new
+    ] == [(key, "threshold", model, threshold) for key in expected[:2]]
+    log = [row for row in _reject_log(project.path) if _text(row["molecule_key"]) in expected]
+    assert "unspecified" not in {_text(row["reason"]) for row in log}
+
+    # The redone step is still one that an undo takes back, unless another edit came after it.
+    assert shell.undo() and shell.redo()
+    shell._curation_project.accept(expected[1])
+    assert not shell.undo()
+    assert "was changed since by an edit" in shell.status_message
+    now = curation_labels(project.path)
+    assert [now[k] for k in expected[:3]] == [-1, 1, 0]
+
+
+@pytest.mark.gui
+@_needs_qt
 @pytest.mark.parametrize("redo", [False, True])
 def test_a_part_way_undo_or_redo_names_what_it_wrote_and_overwrites_no_later_edit(
     qtbot, shell, tmp_path, answer, monkeypatch, redo
