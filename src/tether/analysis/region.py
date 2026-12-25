@@ -259,9 +259,9 @@ def _efficiencies(
 
 
 def _means(project: ProjectRef, model_name: str) -> np.ndarray:
-    from tether.project.idealize import read_idealization  # noqa: PLC0415
+    from tether.project.idealize import read_model_states  # noqa: PLC0415
 
-    return np.asarray(read_idealization(project, model_name).means, dtype=np.float64)
+    return np.asarray(read_model_states(project, model_name).means, dtype=np.float64)
 
 
 def _touched(edges: np.ndarray, given: tuple[float, float]) -> tuple[slice, tuple[float, float]]:
