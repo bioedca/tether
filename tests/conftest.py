@@ -163,13 +163,20 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 #: A pass of the garbage collector over the whole heap waits this many times as long as the
 #: last one took, so these passes take at most a sixth of a session.
 _FULL_PASS_WAIT = 5
+#: It also waits until the tests since the last one left this share of the objects that one kept
+#: (the interpreter has the same rule, with the same share, for its own full passes) ...
+_FULL_PASS_SHARE = 0.25
+#: ... or until this many times its length has gone by: a few objects can hold much memory.
+_FULL_PASS_LONGEST_WAIT = 50
 
 
 class _FullPass:
-    """The last pass over the whole heap: when it ended (``time.monotonic``) and its length."""
+    """The last pass over the whole heap, and what the tests after it left."""
 
-    ended = 0.0
-    took = 0.0
+    ended = 0.0  # time.monotonic
+    took = 0.0  # seconds
+    kept = 0  # objects that were alive after it
+    left = 0  # objects that the tests since then left alive
 
 
 def _read_the_whole_heap() -> None:
@@ -178,6 +185,16 @@ def _read_the_whole_heap() -> None:
     gc.collect()
     _FullPass.ended = time.monotonic()
     _FullPass.took = _FullPass.ended - started
+    _FullPass.kept, _FullPass.left = len(gc.get_objects()), 0
+
+
+def _a_full_pass_is_due() -> bool:
+    """Whether the next pass over the whole heap has waited long enough (#2094)."""
+    waited = time.monotonic() - _FullPass.ended
+    if waited < _FULL_PASS_WAIT * _FullPass.took:
+        return False
+    enough = _FullPass.left >= _FULL_PASS_SHARE * _FullPass.kept
+    return enough or waited >= _FULL_PASS_LONGEST_WAIT * _FullPass.took
 
 
 def _hide_modal_windows_left_open() -> None:
@@ -251,8 +268,9 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     the permanent generation (``gc.freeze``). A pass during the test, automatic or asked for,
     reads only what the test made, so a test still frees its own garbage as before. After the
     test the heap is unfrozen, and a pass over all of it runs here, on the main thread, where
-    no wait is open and no clock runs. That pass is not repeated before ``_FULL_PASS_WAIT``
-    times its own length has gone by.
+    no wait is open and no clock runs. ``_a_full_pass_is_due`` says when: with the wait of
+    ``_FULL_PASS_WAIT`` alone the passes took a sixth of every session, however little there was
+    to free (#2094), so a pass also waits until the tests have left enough new objects.
 
     Nothing is kept for good: what an earlier test left is freed by the next of these passes
     after it becomes garbage, where the collector alone freed it at a moment of its choosing.
@@ -272,8 +290,9 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     _hide_modal_windows_left_open()
     _take_the_focus_from_a_hidden_window()
     _delete_what_the_test_scheduled()
+    _FullPass.left += len(gc.get_objects())  # what is not frozen: this test made it
     gc.unfreeze()
-    if time.monotonic() - _FullPass.ended >= _FULL_PASS_WAIT * _FullPass.took:
+    if _a_full_pass_is_due():
         _read_the_whole_heap()
 
 
