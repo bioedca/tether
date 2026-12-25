@@ -3518,9 +3518,13 @@ class TetherShell:
         self._sync_start_page()
 
     @staticmethod
-    def _row_name(row: int, trace: TraceView) -> str:
-        """The name a list row shows for ``trace``: its own, else ``mol-<row>``."""
-        return trace.name or f"mol-{row}"
+    def _row_name(store_row: int, trace: TraceView) -> str:
+        """The name the list shows for ``trace``: its own, else ``mol-<store_row>``.
+
+        ``store_row`` is the trace's ``/molecules`` row, not its list row: the two differ
+        when the list is in the ranker's order (#2134).
+        """
+        return trace.name or f"mol-{store_row}"
 
     def molecule_name(self, key: str, row: int | None = None) -> str:
         """The name the molecule list shows for the molecule ``key`` (#1934).
@@ -5387,7 +5391,8 @@ class TetherShell:
             # active — so the live smoke sees NEXT/PREV firing, not just accept.
             # In a column sort the place is the row's place in the table, and the order is
             # named (#1928).
-            place = self._molecule_view.position_text(row, self._row_name(row, trace))
+            name = self._row_name(self._store_row(row), trace)
+            place = self._molecule_view.position_text(row, name)
             # A molecule no stored fit holds shows no idealized path: say why (#2132).
             shown = self._trace_dock.idealization_shown
             self._status(f"{place}; {no_path}" if no_path and shown else place)
@@ -6063,7 +6068,7 @@ class TetherShell:
         if not 0 <= row < len(self._traces):
             self._unavailable(feature, "no molecule is selected")
             return
-        label = self._row_name(row, self._traces[row])
+        label = self._row_name(self._store_row(row), self._traces[row])
         if self._roundtrip is None:
             self._unavailable(feature, self._roundtrip_error or "no movie is shown")
             return
