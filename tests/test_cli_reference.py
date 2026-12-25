@@ -83,6 +83,8 @@ _EXPECTED_OPTION_COUNTS = {
     "info": 2,
     "status": 2,
     "idealize": 12,
+    "scan run": 10,
+    "scan retry": 4,
     "metadata": 5,
     "export table": 5,
     "export traces": 5,
@@ -263,7 +265,7 @@ def test_every_subcommand_is_documented() -> None:
     (#923), the three export forms (#658), hand-off, return-leg and deeplasi-import
     (#1704), label reject (#1496), calibration-changed and calculate-again (#1840), the
     eight forms of correct (#656), lock recover (#1721), and the three forms of package and
-    five of deposit (#958).
+    five of deposit (#958), and the two forms of scan (#937).
 
     They are the entire headless product surface; a further subcommand added later must
     either be documented or this fails.
@@ -296,6 +298,8 @@ def test_every_subcommand_is_documented() -> None:
         "return-leg",
         "deeplasi-import",
         "label reject",
+        "scan run",
+        "scan retry",
         "mark-photobleach",
         "finish-curation",
         "reopen-curation",
