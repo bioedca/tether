@@ -151,6 +151,7 @@ def _widget_classes() -> dict[str, type]:
             self._table.setHorizontalHeaderLabels(list(COLUMNS))
             self._table.verticalHeader().setVisible(False)
             self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+            self._table.setTabKeyNavigation(False)  # Tab leaves the table (#2141)
             self._table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
             self._table.setWordWrap(True)
             header = self._table.horizontalHeader()

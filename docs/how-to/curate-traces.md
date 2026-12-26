@@ -232,6 +232,14 @@ Click the header of a column to sort the list by that column. Click it again to 
 other direction. Text sorts from A to Z first, and numbers from low to high first. Empty
 cells are always last. Molecules with the same value keep their order.
 
+You can also sort with the keyboard. Press **Tab** until the list has the focus. Then use the
+arrow keys with Shift:
+
+- Shift+Right and Shift+Left sort by the next or the previous column that the list shows.
+  After the last column comes the first one again.
+- Shift+Up sorts that column from A to Z, or from low to high. Shift+Down sorts it in
+  the other direction.
+
 A sort changes only what the list shows. It does not change the ranker's order. It writes
 nothing to the project, and it does not change the recommended molecules. While a column
 sorts the list, a line above the list names the order, for example
@@ -242,9 +250,9 @@ The arrow keys and **Next undecided molecule** go through the molecules in the o
 list shows. So does the move to the next molecule after an accept or a reject. The status bar
 says which order that is, for example `Molecule mol-7 (1/412, sorted by Score, high to low)`.
 
-The sort is done when you click. A later accept or reject does not move the row, so the
-list does not move under the selection. Click the header again to sort with the new
-values.
+The sort is done when you click or press the keys. A later accept or reject does not move the
+row, so the list does not move under the selection. Click the header again, or press Shift+Up
+or Shift+Down, to sort with the new values.
 
 ### Go to a molecule
 
@@ -373,6 +381,12 @@ Only the condition-owner curator saves the model. The application takes the mode
 when it loads the model. When another session holds the lock, **Retrain model** is off. The
 dock and its tooltip name the session that holds it. The model still sorts the list. A
 project that is open read-only cannot retrain either.
+
+When you [correct a condition](#name-the-conditions), the dock follows it. After you close the
+**Conditions** window, the dock shows the corrected condition and its model. **Retrain model**
+then trains that model. A loaded model sorts the next movies of its condition, and the movie
+that is open keeps its order. The model file of the old condition does not change. A retrain that
+was running for the old condition is not saved, and the dock says so.
 
 ### Seed a condition from another condition
 
@@ -916,7 +930,9 @@ molecules, its status and its tags. The status is one of these:
 - **not named yet**: the project does not keep its details yet. To name each of these
   conditions from its movie file names, click **Use the names from the file names**. When the
   file names cannot name a condition, it shows as *Unnamed condition 1*, *2* and so on. Name
-  it yourself.
+  it yourself. The **Files** column shows which movies it holds. It gives the name of one file
+  and the number of other files. When you name another condition, the *1* or *2* can change,
+  but the files do not. The column shows only while a condition has no name.
 - **needs checking**: its details changed after it was named. Name it again.
 
 To name a condition yourself, select it and click **Name this condition…**. You can also

@@ -28,13 +28,14 @@ reorders the rows it gives each molecule's number back with them, so the column 
 (#2061). A value that does not exist is an empty cell, never a zero.
 
 **Sorting changes the view only (#1928).** A click on a column header sorts the table by that
-column; a second click reverses it. An empty cell sorts last either way, and rows with the
-same value keep their stored order. The rows the shell gives
-([`MoleculeListView.populate`][]) are in the stored order, the ranker's for the pass, and a
-sort never changes it: a list row is still a stored row, the shell's row numbers mean what
-they meant, and nothing is written. **Ranker order** shows the stored order again. The sort
-is taken when it is asked for: a decision made afterwards does not move its row, so the table
-never shifts under the cursor. Next, Previous, the advance after a decision, "Next
+column; a second click reverses it. With the table focused, Shift+Left and Shift+Right sort by
+the column before or after, and Shift+Up and Shift+Down sort up or down (#2141). An empty cell
+sorts last either way, and rows with the same value keep their stored order. The rows the
+shell gives ([`MoleculeListView.populate`][]) are in the stored order, the ranker's for the
+pass, and a sort never changes it: a list row is still a stored row, the shell's row numbers
+mean what they meant, and nothing is written. **Ranker order** shows the stored order again. The
+sort is taken when it is asked for: a decision made afterwards does not move its row, so the
+table never shifts under the cursor. Next, Previous, the advance after a decision, "Next
 undecided" and "Go to recommended" walk the rows in the order the table shows, and
 [`MoleculeListView.order_text`][] says which order that is.
 
@@ -633,9 +634,14 @@ def _qt_classes() -> tuple[type, type]:
         ``currentRow``, ``setCurrentRow``, ``currentRowChanged``, ``count``, ``item``,
         ``setRowHidden`` and ``isRowHidden`` take and give stored rows, whatever order the
         table shows; the arrow keys move in the order shown.
+
+        The arrow keys with Shift ask for a sort (#2141): ``sortStepped`` gives ``-1`` or ``1``,
+        the column to the left or right, and ``sortTurned`` whether the order is descending.
         """
 
         currentRowChanged = QtCore.Signal(int)  # noqa: N815 - the list's signal name
+        sortStepped = QtCore.Signal(int)  # noqa: N815 - as the signal above
+        sortTurned = QtCore.Signal(bool)  # noqa: N815 - as the signal above
 
         def __init__(self, cell: Callable[[int, int, Any], Any]) -> None:
             super().__init__()
@@ -653,6 +659,10 @@ def _qt_classes() -> tuple[type, type]:
             self.setShowGrid(False)
             self.setAlternatingRowColors(True)
             self.setAccessibleName("Molecules")
+            self.setAccessibleDescription(
+                "Shift+Left and Shift+Right choose the column that sorts the list. Shift+Up and "
+                "Shift+Down choose the direction."
+            )
             rows = self.verticalHeader()
             rows.hide()
             # One row height for all rows: the view then lays out thousands of rows without
@@ -672,6 +682,19 @@ def _qt_classes() -> tuple[type, type]:
         def table_model(self) -> Any:
             """The item model, its rows in the order the table shows."""
             return self._model
+
+        def keyPressEvent(self, event: Any) -> None:  # noqa: N802 - Qt's name
+            keys, held = QtCore.Qt.Key, QtCore.Qt.KeyboardModifier
+            # macOS marks each arrow key as a keypad key, so only these modifiers count.
+            chord = held.ShiftModifier | held.ControlModifier | held.AltModifier | held.MetaModifier
+            if event.modifiers() & chord == held.ShiftModifier:
+                if event.key() in (keys.Key_Left, keys.Key_Right):
+                    self.sortStepped.emit(1 if event.key() == keys.Key_Right else -1)
+                    return
+                if event.key() in (keys.Key_Up, keys.Key_Down):
+                    self.sortTurned.emit(event.key() == keys.Key_Down)
+                    return
+            super().keyPressEvent(event)
 
         def _on_current(self, current: Any, _previous: Any) -> None:
             row = self._model.order[current.row()] if current.isValid() else -1
@@ -746,6 +769,27 @@ def _qt_classes() -> tuple[type, type]:
             return self._model.order[table_row]
 
     return _MoleculeModel, MoleculeTable
+
+
+@functools.cache
+def _go_to_field_class() -> type:
+    """Make the class of the **Go to molecule** field on first use (importing costs no Qt)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class _GoToField(QtWidgets.QLineEdit):
+        """A field that keeps its Enter.
+
+        A plain ``QLineEdit`` passes Enter on to its parent after ``returnPressed``. By then the
+        molecule list has the focus, so the curation keys took it as **Jump to movie spot**
+        (#2141).
+        """
+
+        def keyPressEvent(self, event: Any) -> None:  # noqa: N802 - Qt's name
+            super().keyPressEvent(event)
+            if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+                event.accept()
+
+    return _GoToField
 
 
 def MoleculeTable(cell: Callable[[int, int, Any], Any]) -> Any:  # noqa: N802 - a lazy class
@@ -837,6 +881,8 @@ class MoleculeListView:
         self._sync_order_controls()
         header = self._table.horizontalHeader()
         header.sectionClicked.connect(self._on_header_clicked)
+        self._table.sortStepped.connect(self._on_sort_stepped)
+        self._table.sortTurned.connect(self._on_sort_turned)
         header.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(
             lambda pos: self._columns_menu.popup(header.mapToGlobal(pos))
@@ -859,7 +905,7 @@ class MoleculeListView:
         bar = QtWidgets.QWidget()
         row = QtWidgets.QHBoxLayout(bar)
         row.setContentsMargins(0, 0, 0, 0)
-        self._go_to = QtWidgets.QLineEdit()
+        self._go_to = _go_to_field_class()()
         self._go_to.setAccessibleName("Go to molecule")
         self._go_to.setPlaceholderText("Go to molecule: number, name or id")
         self._go_to.setToolTip(
@@ -1344,6 +1390,23 @@ class MoleculeListView:
     def _on_header_clicked(self, index: int) -> None:
         key = COLUMNS[index].key
         descending = self._sort is not None and self._sort[0] == key and not self._sort[1]
+        self.sort_by(key, descending=descending)
+
+    def _on_sort_stepped(self, step: int) -> None:
+        """Sort by the shown column ``step`` places on, as a first click on its header does.
+
+        The last column leads to the first. With no sort, the first or the last column sorts.
+        """
+        shown = self.shown_columns()
+        if self._sort is not None and self._sort[0] in shown:
+            place = (shown.index(self._sort[0]) + step) % len(shown)
+        else:
+            place = 0 if step > 0 else -1
+        self.sort_by(shown[place])
+
+    def _on_sort_turned(self, descending: bool) -> None:
+        """Sort the sorted column, or the first one, in the direction asked for."""
+        key = self._sort[0] if self._sort is not None else self.shown_columns()[0]
         self.sort_by(key, descending=descending)
 
     def _sort_value(self, row: int, key: str) -> Any:
