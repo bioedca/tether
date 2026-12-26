@@ -1237,8 +1237,11 @@ for snapshot in read_result_snapshots("experiment.tether"):
 - **A second export.** A snapshot is never changed. The same recipe on the same set makes a snapshot
   with the same `snapshot_id` and the next `version`.
 - **A stale result.** When the set gets a new version, `snapshot.stale` says why the result is out
-  of date. The snapshot stays readable. A new fit with the same model name does not mark it yet
-  ([#2323](https://github.com/bioedca/tether/issues/2323)).
+  of date. A different fit with the same model name marks it too, also when you import that fit from
+  tMAVEN. The snapshot stays readable.
+- **A fit of a linked project.** A figure can draw a fit of a linked project. A new fit in that
+  project does not mark the snapshot, because the snapshot is in the project that owns the set.
+  After such a fit, export the figure again.
 - **Refusals.** A composition whose series are not from one frozen version is refused, because
   nothing could say what the result was made from. A composition that draws another E than the set
   is analyzed in is refused too. So a set in corrected E has no result of a plot that draws only
