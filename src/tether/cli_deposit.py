@@ -264,8 +264,10 @@ def run_package_create(args: argparse.Namespace) -> int:
         return code
     print(f"Wrote the package {result.output}: {result.files} files, {result.size} bytes")
     print(f"  manifest SHA-256: {result.manifest_sha256}")
-    for note in result.notes:
-        print(f"  note: {note}")
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    for note in result.notes:  # it holds names that the project stores
+        print(f"  note: {_printable(note)}")
     return 0
 
 

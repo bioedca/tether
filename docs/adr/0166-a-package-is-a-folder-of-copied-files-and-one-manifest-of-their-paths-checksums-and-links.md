@@ -286,5 +286,5 @@ after the freeze, and a stale result, are reported and do not stop the package. 
 what was analyzed, and the project copy states what the project holds now.
 
 **The verify.** `verify_package` plans these entries again from the project copies in the package.
-An entry must have the checksum and the links of that plan. Each entry of that plan must be in the
-manifest. An entry that no project copy stores is a problem.
+An entry must have the kind, the checksum and the links of that plan. Each entry of that plan must
+be in the manifest. An entry that no project copy stores is a problem.

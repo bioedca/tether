@@ -1208,7 +1208,7 @@ def _check_records(
                 chosen.setdefault(owner, _Chosen(copy)).add(record)
             except _PROJECT_ERRORS as exc:
                 problems.append(f"{path}: {owner} does not have the record ({exc})")
-    expected: dict[str, tuple[str, set[str]]] = {}
+    expected: dict[str, tuple[str, str, set[str]]] = {}
     for owner, records in chosen.items():
         try:
             links = read_project_links(records.owner)
@@ -1230,7 +1230,7 @@ def _check_records(
             continue
         problems += found
         for file in files:
-            held = expected.setdefault(file.path, (file.identity, set()))[1]
+            held = expected.setdefault(file.path, (file.kind, file.identity, set()))[2]
             held.update(_link_key(link) for link in file.links)
     for path in sorted(expected.keys() - entries.keys()):
         problems.append(f"{path} is a part of a record of the package, but not in the manifest")
@@ -1238,7 +1238,9 @@ def _check_records(
         if path not in expected:
             problems.append(f"{path} is no record of a whole project entry")
             continue
-        sha256, links_of = expected[path]
+        kind, sha256, links_of = expected[path]
+        if entry.kind != kind:
+            problems.append(f"{path} has the kind {entry.kind}, and it is a {kind}")
         if entry.sha256 != sha256:
             problems.append(f"{path} is not the record that its project stores")
         have = {_link_key(link) for link in entry.links}

@@ -184,6 +184,9 @@ def test_verify_checks_the_checksum_and_the_links_of_each_record(two, tmp_path) 
         e["analysis_set"]["links"] = []
         e["result_snapshot"]["links"] = []
 
+    def other_kind(_, e) -> None:
+        e["result_table"]["kind"] = "analysis_set"
+
     def version_1(data, _) -> None:
         data["version"] = 1
 
@@ -195,6 +198,7 @@ def test_verify_checks_the_checksum_and_the_links_of_each_record(two, tmp_path) 
         (other_version, "does not have the record"),
         (other_name, "the project copies do not confirm it"),
         (no_links, "is no record of a whole project entry"),
+        (other_kind, "has the kind analysis_set, and it is a result_table"),
         (version_1, "the manifest is version 1, and an entry of it needs 2"),
     ):
         problems = _change(out, change)
