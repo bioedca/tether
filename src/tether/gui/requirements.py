@@ -8,7 +8,8 @@ helper, [`RequirementGate`][], then does the same four things for every section:
 
 * it disables the control while the stage is not done (ready, or not needed);
 * it sets the tooltip, and for a widget the accessible description, to the text of
-  [`requirement_status`][], which names the missing step and what to do;
+  [`requirement_status`][], which names the missing step and what to do; a long text takes
+  several lines in the tooltip ([`reason_tooltip`][], #2320);
 * it offers the action **Go to this step**, which opens the section of that stage;
 * it gives the control its earlier tooltip and description again once the stage is done.
 
@@ -47,6 +48,7 @@ Both take the keyboard focus, because they are enabled while the control is not.
 
 from __future__ import annotations
 
+import html
 import textwrap
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -66,6 +68,7 @@ __all__ = [
     "RequirementStatus",
     "STATE_REQUIREMENTS",
     "StateRequirement",
+    "reason_tooltip",
     "requirement_status",
     "set_menu_reason",
     "state_requirement_reason",
@@ -92,7 +95,8 @@ REASON_LINE_PROPERTY = "tetherReasonLine"
 #: The Qt dynamic property of a menu entry that holds why it is grey, or ``""`` (#2288).
 _REASON_PROPERTY = "tetherReason"
 
-#: The most characters in one line of a menu's reason. A menu is as wide as its longest item.
+#: The most characters in one line of a reason, in a menu and in a tooltip. Each is as wide as
+#: its longest line.
 _REASON_LINE_CHARS = 70
 
 
@@ -233,6 +237,26 @@ def state_requirement_reason(control: str, state: str) -> str | None:
     return f"Not available: {requirement.control} needs {requirement.needs}. {state_line(state)}"
 
 
+def _reason_lines(reason: str) -> list[str]:
+    """Return ``reason`` in lines of at most `_REASON_LINE_CHARS` characters."""
+    return textwrap.wrap(reason, _REASON_LINE_CHARS, break_on_hyphens=False)
+
+
+def reason_tooltip(reason: str) -> str:
+    """Return the tooltip that shows ``reason`` as it is, a long one in several lines (#2320).
+
+    Qt wraps a plain tooltip only at the width of the screen, so the line breaks are in the
+    text. Qt reads a tooltip as markup when it looks like it, for example for a file named
+    ``<b>x</b>``. Only such a reason is escaped, and shown as preformatted rich text.
+    """
+    from pyqtgraph.Qt import QtGui
+
+    text = "\n".join(_reason_lines(reason))
+    if not QtGui.Qt.mightBeRichText(text):
+        return text
+    return f"<div style='white-space:pre'>{html.escape(text)}</div>"
+
+
 def set_menu_reason(entry: Any, reason: str) -> None:
     """Show in each menu of ``entry`` why it is grey, or nothing more for ``""`` (#2288).
 
@@ -262,7 +286,7 @@ def _sync_reason_lines(menu: Any) -> None:
         elif reason := action.property(_REASON_PROPERTY):
             first.setdefault(reason, action)
     for reason, entry in first.items():
-        for text in textwrap.wrap(reason, _REASON_LINE_CHARS, break_on_hyphens=False):
+        for text in _reason_lines(reason):
             line = QtGui.QAction(text.replace("&", "&&"), menu)  # a lone & marks a mnemonic
             # On macOS Qt moves an item to the application menu for a word such as "Settings".
             line.setMenuRole(QtGui.QAction.MenuRole.NoRole)
@@ -396,7 +420,7 @@ class RequirementGate:
         self._status = status
         control = self._control
         control.setEnabled(status.met)
-        control.setToolTip(status.reason or self._tooltip)
+        control.setToolTip(reason_tooltip(status.reason) if status.reason else self._tooltip)
         control.setStatusTip(status.reason or self._status_tip)
         if self._is_widget:
             control.setAccessibleDescription(status.reason or self._description)

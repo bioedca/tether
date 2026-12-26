@@ -526,6 +526,11 @@ def test_each_menu_of_disabled_curation_entries_offers_the_missing_step(shell, t
 # --- a menu says itself why its entries are grey (#2288) ---------------------
 
 
+def _tip_words(entry) -> str:
+    """The words of the tooltip of ``entry``; a long reason takes several lines (#2320)."""
+    return entry.toolTip().replace("\n", " ")
+
+
 def _reasons(menu) -> list[tuple[str, str]]:
     """Each reason that ``menu`` shows, with the text of the entry under it."""
     from tether.gui.requirements import REASON_LINE_PROPERTY
@@ -559,7 +564,7 @@ def test_a_menu_of_grey_entries_says_why_once_in_the_menu(shell, tmp_path) -> No
             assert len(texts) == len(set(texts))
             for action in menu.actions():
                 if action.property(REQUIREMENT_PROPERTY) and not action.isEnabled():
-                    assert action.toolTip() in texts, action.text()
+                    assert _tip_words(action) in texts, action.text()
         return [[reason for reason, _entry in _reasons(menu)] for menu in menus]
 
     assert shown() == [[NO_PROJECT_TEXT]] * 4
@@ -569,9 +574,9 @@ def test_a_menu_of_grey_entries_says_why_once_in_the_menu(shell, tmp_path) -> No
     bare = tmp_path / "no-traces.tether"
     Project.create(bare)
     assert shell.load_project(bare) is not None
-    traces = shell._act_accept.toolTip()
+    traces = _tip_words(shell._act_accept)
     assert "“trace generation” is not started" in traces
-    correction = shell.correction_pass_action.toolTip()
+    correction = _tip_words(shell.correction_pass_action)
     assert shown() == [[traces], [correction, traces], [traces], [traces]]
 
     traced = tmp_path / "traces"
@@ -581,7 +586,7 @@ def test_a_menu_of_grey_entries_says_why_once_in_the_menu(shell, tmp_path) -> No
     assert in_submenus == [[], []]
     assert in_process == [correction]
     assert set(in_curation) == {
-        entry.toolTip()
+        _tip_words(entry)
         for entry in (shell._act_threshold_reject, shell._act_go_recommended)
         if not entry.isEnabled()
     }
