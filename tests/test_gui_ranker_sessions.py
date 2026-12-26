@@ -1,9 +1,12 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Ranker dock's model sessions follow a corrected condition (#1892).
+"""The Ranker dock's model sessions follow a corrected condition and the project's lock.
+
+In a project that another session holds, the dock gives the reason of the read-only banner, also
+after the banner judged the lock again (#2416).
 
 The dock keeps one model session for each condition of the open project (#640). **Process →
-Conditions…** can give molecules another ``condition_id``. The rules under test:
+Conditions…** can give molecules another ``condition_id`` (#1892). The rules under test:
 
 1. After a re-key, the dock shows the corrected condition and its model, the old condition's
    session is closed, and a retrain trains and saves the corrected condition's model.
@@ -18,6 +21,7 @@ All tests run headless over real ``.tether`` stores and the real Conditions wind
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import threading
 from collections.abc import Callable
@@ -278,6 +282,92 @@ def test_a_correction_during_the_first_sort_renews_the_offer(
     assert shell.ranker_panel.button("retrain").isEnabled()
     assert all(score is not None for score in shell.molecule_view.scores)
     _retrain(qtbot, shell)
+
+
+# --- a locked project ---------------------------------------------------------------------
+
+
+def _locked(path):
+    """Hold the lock of ``path`` as another user's session that was active 10 minutes ago."""
+    from tether.project import lock
+
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    return lock.acquire(path, identity=kim, now=_ago(minutes=10))
+
+
+def _ago(**ago: float) -> dt.datetime:
+    return dt.datetime.now(dt.UTC) - dt.timedelta(**ago)
+
+
+def _assert_dock_gives(shell, reason: str) -> None:
+    panel = shell.ranker_panel
+    assert shell.read_only_banner.text() == f"Read-only project: {reason}"
+    assert panel.condition_model_text.splitlines()[-1] == f"Retrain unavailable: {reason}."
+    assert panel.offer_text.endswith(f"etrain unavailable: {reason}.")
+    for key in ("retrain", "seed"):
+        assert not panel.button(key).isEnabled()
+        assert panel.button(key).toolTip() == f"Not available: {reason}"
+    assert panel.button("load").isEnabled() and panel.button("finish").isEnabled()
+
+
+def test_the_dock_gives_the_reason_of_the_banner_of_a_locked_project(
+    qtbot, shell, tmp_path
+) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    held = _locked(project.path)
+    try:
+        _open(qtbot, shell, project.path)
+        _select(shell, 0)
+        assert shell.finish_movie()  # the line that offers a retrain gives the reason too
+        reasons = [shell.read_only_reason]
+        _assert_dock_gives(shell, reasons[-1])
+        # A newer time, then a holder that is idle past the timeout.
+        for now in (_ago(minutes=5), _ago(hours=1)):
+            held = lock.refresh(project.path, held, now=now)
+            shell._recheck_lock_recovery()
+            reasons.append(shell.read_only_reason)
+            _assert_dock_gives(shell, reasons[-1])
+    finally:
+        assert lock.release(project.path, held)
+    said = shell.status_message
+    shell._recheck_lock_recovery()
+    reasons.append(shell.read_only_reason)
+    _assert_dock_gives(shell, reasons[-1])
+    assert len(set(reasons)) == 4, reasons
+    assert "Take over… is available" in reasons[2]
+    assert reasons[3] == "the lock was released; open the project again to write"
+    assert shell.status_message == said  # a check in the background says nothing new
+
+
+def test_a_condition_with_its_own_reason_keeps_it_when_the_lock_changes(
+    qtbot, shell, tmp_path
+) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    held = _locked(project.path)
+    try:
+        _open(qtbot, shell, project.path)
+        _select(shell, 0)
+        (session,) = shell.model_sessions.values()
+        session.unavailable = "the model is locked by ana@lab-3"
+        shell._show_condition_model(shell.molecule_list.currentRow())
+        text = shell.ranker_panel.condition_model_text
+        assert text.endswith("Retrain unavailable: the model is locked by ana@lab-3.")
+        before = shell.read_only_reason
+
+        held = lock.refresh(project.path, held, now=_ago(minutes=5))
+        shell._recheck_lock_recovery()
+
+        assert shell.read_only_reason != before
+        assert shell.ranker_panel.condition_model_text == text
+        # The project's lock comes first in the tooltip, and it is the banner's reason.
+        tip = shell.ranker_panel.button("retrain").toolTip()
+        assert tip == f"Not available: {shell.read_only_reason}"
+    finally:
+        assert lock.release(project.path, held)
 
 
 # --- 4. no correction ---------------------------------------------------------------------

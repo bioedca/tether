@@ -7763,8 +7763,25 @@ class TetherShell:
             refusal = _lock_refusal_text(self._project_path, recovery)
             self._lock_refusal = refusal
             reason = _lock_reason(refusal, recovery)
+        before = self._curation_read_only_reason
         self._set_read_only_reason(reason)
         self._set_lock_recovery(recovery)
+        if before is not None and reason != before:
+            self._renew_ranker_reason(before, reason)
+
+    def _renew_ranker_reason(self, before: str, reason: str) -> None:
+        """Give the Ranker dock the new ``reason`` of the locked project (#2416).
+
+        Each model session, and the line that offers a retrain, took the reason when it was
+        made. A session with another reason than ``before`` keeps its own.
+        """
+        for session in self._model_sessions.values():
+            if session.unavailable == before:
+                session.unavailable = reason
+        panel = self._ranker_panel
+        if panel is not None and before in panel.offer_text:
+            panel.set_offer(panel.offer_text.replace(before, reason))
+        self._show_condition_model(self._molecule_list.currentRow())
 
     def recover_project_lock(self) -> Project | None:
         """Take a lock left by a stopped session of this user here, and reopen writable.
