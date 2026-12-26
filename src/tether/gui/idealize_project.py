@@ -458,7 +458,9 @@ def fit_project(
     result: IdealizeResult | ConditionFitsResult
     if fit.stale_only:
         names = fit.model_names or _names_to_refit(project, fit.method)
-        if len(names) > 1:
+        # With names given it runs again the failed refits of a run of several, whose table
+        # takes the result, also of only one.
+        if fit.model_names or len(names) > 1:
             result = _refit_each(project, fit, names, run, checkpoint, progress)
         else:
             result = run(_refit_request(project, fit, names[0]))

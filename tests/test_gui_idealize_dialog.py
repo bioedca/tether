@@ -784,6 +784,39 @@ def test_a_failed_condition_is_run_again_by_itself(window, store, qtbot) -> None
 
 @pytest.mark.gui
 @_needs_qt
+def test_a_failed_refit_is_run_again_in_the_same_table(shell, store, qtbot, monkeypatch) -> None:  # noqa: F811
+    from tether.services import idealize as service
+
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+    _fit(store, conditions=(A, B), nstates=2)
+    _make_stale(store, 0, 2)
+    assert shell.load_project(store.path) is not None
+    dialog = shell.show_idealize_dialog()
+    dialog._stale_only.setChecked(True)
+
+    def fail(condition) -> None:
+        if condition == A:
+            raise ValueError("no fit")
+
+    store.sidecar.before = fail
+    dialog.ok_button.click()
+    _wait_for_the_fit(shell, qtbot)
+    table = dialog.results_table
+    assert [row[STATE] for row in _cells(table)] == ["saved", "failed: no fit"]
+
+    store.sidecar.before = lambda _condition: None
+    store.sidecar.fitted.clear()
+    dialog.retry_button.click()
+    _wait_for_the_fit(shell, qtbot)
+    assert store.sidecar.fitted == [(A, 2)]
+    assert [row[STATE] for row in _cells(table)] == ["saved", "saved"]
+    assert dialog.retry_button.isHidden()
+    table.selectRow(1)
+    assert dialog.analyze_button.isEnabled()
+
+
+@pytest.mark.gui
+@_needs_qt
 @pytest.mark.parametrize(
     ("at", "message", "summary"),
     [
