@@ -3693,8 +3693,10 @@ class PlotDrill:
             self._refuse(
                 f"Tether cannot open the trace of {name}",
                 "this molecule is not in the molecule list of Curate and correct",
-                "open this project again with File → Open project…, then press "
-                f"{SHOW_MOLECULES_TEXT}",
+                # To open the project again resets the page: its layers and its settings go.
+                "press Save composition… to keep the layers and the settings. Open this project "
+                "again with File → Open project…, and press Open composition…. Then select this "
+                f"part again and press {SHOW_MOLECULES_TEXT}",
             )
             return False
         if self._marks is None:

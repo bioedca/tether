@@ -729,21 +729,36 @@ def test_the_marks_follow_the_time_axis(qtbot) -> None:
     assert marks.bands[0].spans == [(0.75, 1.75)]
 
 
-def test_a_molecule_the_list_does_not_have_is_not_opened(shell) -> None:
+def test_a_molecule_the_list_does_not_have_is_not_opened(shell, store, tmp_path) -> None:
     page = shell.analysis_section
     page.set_plot(E_HISTOGRAM)
+    page.set_setting("bins", 20)
+    _set_fields(page, 0.6, 0.95)
     page.drill.show_button.click()
+    page.drill.only_button.click()
+    listed, labels = _names(page), page.series_labels
     assert shell.open_molecule("mol-" + "0" * 32) is None
     assert shell.section == "analyze"
-    page.drill._open_molecule = lambda _id: None
-    assert not page.drill.open_selected()
-    name = _names(page)[0]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(page.drill, "_open_molecule", lambda _id: None)
+        assert not page.drill.open_selected()
     _check_refusal(
         shell,
-        f"Tether cannot open the trace of {name}.",
+        f"Tether cannot open the trace of {listed[0]}.",
         "this molecule is not in the molecule list of Curate and correct.",
-        "open this project again with File → Open project…, then press Show molecules.",
+        "press Save composition… to keep the layers and the settings. Open this project again "
+        "with File → Open project…, and press Open composition…. Then select this part again and "
+        "press Show molecules.",
     )
+    # The steps of the message lead back to the same list, on the same plot.
+    page.save_composition(tmp_path / "layers.json")
+    shell.load_project(store[0])
+    assert page.series_labels == [ALL_MOLECULES] and page.settings == {}
+    page.open_composition(tmp_path / "layers.json")
+    assert page.series_labels == labels and page.settings == {"bins": 20}
+    _set_fields(page, 0.6, 0.95)
+    page.drill.show_button.click()
+    assert _names(page) == listed and page.drill.open_selected()
 
 
 def test_the_page_alone_opens_no_trace(page) -> None:
