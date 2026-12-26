@@ -4966,13 +4966,15 @@ class TetherShell:
         ([`write_seed_held`][tether.services.ranking_seed.write_seed_held]); then the
         condition's model is fitted on the ranker's worker, as **Retrain model** fits it, and
         saved with the seed's record. Refused, with a status message: a read-only project,
-        idealization running, a flagged seed with no override, or nothing to seed. Returns
-        whether the fit started.
+        idealization running, a flagged seed with no override, nothing to seed, or a model
+        whose lock another session holds
+        ([`seed_model_lock`][tether.services.ranking_seed.seed_model_lock]). A refused seed
+        writes no label. Returns whether the fit started.
         """
         from tether.gui.messages import Level
         from tether.services import CommandFailed, RequestRefused
         from tether.services.ranking import fit_retrain, read_retrain
-        from tether.services.ranking_seed import write_seed_held
+        from tether.services.ranking_seed import seed_model_lock, write_seed_held
 
         verb = "Seed"
         advisory = dialog.advisory
@@ -4989,17 +4991,19 @@ class TetherShell:
             return False
         project, nonce = writable
         try:
-            self._guard_session_write(project, nonce)
-            written = write_seed_held(
-                project,
-                dialog.source,
-                cid,
-                advisory,
-                override=dialog.override,
-                **({} if self._curator_name is None else {"by": self._curator_name}),
-            )
+            with seed_model_lock(session):  # before the labels: the fit needs it (#1994)
+                self._guard_session_write(project, nonce)
+                written = write_seed_held(
+                    project,
+                    dialog.source,
+                    cid,
+                    advisory,
+                    override=dialog.override,
+                    **({} if self._curator_name is None else {"by": self._curator_name}),
+                )
         except RequestRefused as exc:
             self._status(f"{verb} refused: {exc}", Level.WARNING)
+            self._show_condition_model(self._molecule_list.currentRow())
             return False
         except CommandFailed as exc:
             self._status(f"{verb} failed: {exc}", Level.WARNING)
@@ -8583,7 +8587,7 @@ class TetherShell:
             return
         title = self._sections.get(section_id).title
         self._hint_card = help_links.hint_card(
-            self._window, title, hint, lambda: self._status(f"The {title} hint is hidden")
+            self._section_stack, title, hint, lambda: self._status(f"The {title} hint is hidden")
         )
         self._place_hint()
         self._hint_card.show()
@@ -8592,7 +8596,7 @@ class TetherShell:
         if self._hint_card is not None:
             from tether.gui.help_links import place_hint_card
 
-            place_hint_card(self._hint_card, self._window, self._section_stack)
+            place_hint_card(self._hint_card, self._section_stack)
 
     @property
     def first_use_hints(self) -> bool:
