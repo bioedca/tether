@@ -137,6 +137,8 @@ __all__ = [
     "check_settings",
     "compose_plot",
     "idealization_models",
+    "is_replaced_active_fit",
+    "new_active_fit",
     "plot_spec",
     "population_rows",
     "rate_refusal",
@@ -946,10 +948,40 @@ def plot_spec(plot_id: str) -> PlotSpec:
 
 
 def idealization_models(project: str | PathLike[str]) -> list[str]:
-    """Return the names of the models under ``/idealization`` of ``project``, sorted."""
-    from tether.project.idealize import list_idealizations  # noqa: PLC0415
+    """Return the names of the models of ``project`` that a plot can read.
 
-    return list_idealizations(project)
+    The active fits of the shared models of its analysis sets come first (#939), each as
+    ``scan_candidates/<name>``, because the active fit drives the plots (PRD §7.4). The models
+    under ``/idealization`` follow, sorted. A stale active fit is last.
+    """
+    from tether.project.idealize import list_idealizations  # noqa: PLC0415
+    from tether.project.scan_active import active_model_names  # noqa: PLC0415
+
+    current, stale = active_model_names(project)
+    return [*current, *list_idealizations(project), *stale]
+
+
+def new_active_fit(models: Sequence[str], listed: Sequence[str]) -> str | None:
+    """Return the active fit that was selected since the models ``listed`` were read, or ``None``.
+
+    ``models`` is what [`idealization_models`][] returns now. The newest selection is first
+    there, and a stale one is never a new active fit.
+    """
+    from tether.project.scan_active import is_active_model_name  # noqa: PLC0415
+
+    first = models[0] if models else ""
+    return first if is_active_model_name(first) and first not in listed else None
+
+
+def is_replaced_active_fit(project: str | PathLike[str], model_name: str) -> bool:
+    """Whether ``model_name`` was an active fit until another one took its place (#939).
+
+    A plot can still read it by name, as an opened composition does. It is not in
+    [`idealization_models`][], because a new plot reads the active fit.
+    """
+    from tether.project.scan_active import is_replaced_active_model  # noqa: PLC0415
+
+    return is_replaced_active_model(project, model_name)
 
 
 def state_levels(project: str | PathLike[str], model_name: str) -> list[float | None]:
@@ -1119,6 +1151,14 @@ def _missing_states(spec: PlotSpec, options: Mapping[str, Any], n_states: int) -
                 f"the states 0 to {n_states - 1}; {_STATE_WORDS[name]} {value} is not one."
             )
     return None
+
+
+def _models(project: str | PathLike[str]) -> list[str]:
+    """Return the names of [`idealization_models`][], in another order and with no data read."""
+    from tether.project.idealize import list_idealizations  # noqa: PLC0415
+    from tether.project.scan_active import readable_model_names  # noqa: PLC0415
+
+    return [*readable_model_names(project), *list_idealizations(project)]
 
 
 def _missing_model(spec: PlotSpec, models: Sequence[str], model_name: str | None) -> str | None:
@@ -1744,7 +1784,8 @@ def compose_plot(
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
     if spec.needs_model:
-        missing = _missing_model(spec, idealization_models(project), model_name)
+        replaced = model_name is not None and is_replaced_active_fit(project, model_name)
+        missing = None if replaced else _missing_model(spec, _models(project), model_name)
         if missing is not None:
             return PlotOutcome(plot_id, missing=missing)
         options["model_name"] = model_name
@@ -1759,6 +1800,11 @@ def compose_plot(
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
         if spec.id == "population_model_gaussian_overlay":
             warnings = _overlay_warnings(staleness)
+        if replaced:
+            warnings = (
+                *warnings,
+                f"{model_name!r} is not the active fit: another fit was selected after it.",
+            )
     resolved: tuple[SeriesFrameTime, ...] = ()
     per_frame_only: str | None = None
     if spec.time_keyword is not None:

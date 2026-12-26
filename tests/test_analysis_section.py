@@ -38,6 +38,8 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   row, a heatmap with nothing to count says "No data" and draws no color field, and the note of
   the alpha shape and the stamp of an export lie on no other text or line (#2150);
 * a project selects the same model when it opens, whatever project was open before (#2209);
+* an open plot follows the selection of an active fit, and an opened composition keeps the fit
+  that it was saved with (#939);
 * the line on the molecules of the layers opens the project once, whatever their number (#2306).
 """
 
@@ -52,6 +54,9 @@ import numpy as np
 import pytest
 
 import test_shell_idealize_project as fits
+from test_scan import _request as _scan_request
+from test_scan import frozen  # noqa: F401
+from test_scan import sidecar as scan_sidecar  # noqa: F401
 from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotOutcome, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -459,6 +464,99 @@ def test_a_project_selects_the_same_model_whatever_was_open_before(
     assert section.model_name == models[-1]
     section.set_project(path)
     assert section.model_name == "added"
+
+
+def test_an_open_plot_follows_the_active_fit_and_a_composition_keeps_its_own(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+) -> None:
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+    stored = "m"  # the model of this project under /idealization
+    fit = "scan_candidates/all_vbconhmm_K{}".format
+
+    def select(nstates: int) -> None:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    assert section.model_name == stored
+    select(3)
+    section.refresh()
+    assert section.model_name == fit(3) and section.outcome.drawn
+    assert section.model_change_text == f"Plot now uses model {fit(3)} (previously {stored})."
+    saved = tmp_path / "saved.json"
+    assert section.save_composition(saved) is not None
+    select(2)
+    section.refresh()
+    assert section.model_name == fit(2) and section.outcome.drawn
+    # A choice of the person stays until the next selection.
+    section.set_model(stored)
+    section.refresh()
+    assert section.model_name == stored and section.model_change_text is None
+
+    section.open_composition(saved)
+    assert section.model_name == fit(3) and section.outcome.drawn
+    assert "is not the active fit" in section.stale_warning_text
+    select(1)
+    section.refresh()
+    assert section.model_name == fit(3) and section.model_change_text is None
+    section.set_model(fit(1))
+    section.refresh()
+    listed = [section.model_combo.itemText(i) for i in range(section.model_combo.count())]
+    assert listed == [fit(1), stored]
+
+
+def test_a_replaced_fit_leaves_the_list_when_another_model_is_chosen(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+    qtbot,
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+    combo = section.model_combo
+
+    def select(nstates: int) -> None:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+
+    def listed() -> list[str]:
+        return [combo.itemText(i) for i in range(combo.count())]
+
+    select(3)
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    replaced, stored = listed()
+    saved = tmp_path / "saved.json"
+    assert section.save_composition(saved) is not None
+    select(2)
+    section.open_composition(saved)
+    active = "scan_candidates/all_vbconhmm_K2"
+    assert listed() == [active, stored, replaced] and section.model_name == replaced
+    # The same model chosen again: the composition keeps its fit.
+    combo.activated.emit(combo.currentIndex())
+    section.refresh()
+    assert section.model_name == replaced and section.outcome.drawn
+    # Another one, chosen with the keyboard as a person does.
+    qtbot.keyClick(combo, QtCore.Qt.Key.Key_Home)
+    assert section.model_name == active and section.outcome.drawn
+    assert listed() == [active, stored]
+    assert "is not the active fit" not in (section.stale_warning_text or "")
 
 
 def test_a_project_opened_after_another_draws_a_plot_that_reads_its_model(

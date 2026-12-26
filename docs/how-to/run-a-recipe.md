@@ -95,6 +95,9 @@ tether run recipe.json --resume
 ```
 
 The approval records your name, the report it was based on, and the recipe that asked for it.
+For the active fit, an approval alone is not enough: a person must select one of the fits
+([active fits](../reference/tether-format.md#active-fits)).
+
 The steps that reach these approvals come with the map, correction and fit pages. Until then,
 no recipe step stops.
 

@@ -166,12 +166,15 @@ def _text(value: object) -> str:
 # --- what a scan fits ---------------------------------------------------------------------------
 
 
-def scan_version(path: str | Path, set_id: str, version: int | None = None) -> AnalysisSetVersion:
+def scan_version(
+    path: str | Path, set_id: str, version: int | None = None, *, check_data: bool = True
+) -> AnalysisSetVersion:
     """Return the latest version of the set ``set_id`` when a scan can use it (a read).
 
     Raises ``ValueError`` when the set has no version or ``version`` is not its latest one,
     and [`AnalysisSetOutdated`][tether.project.analysis_sets.AnalysisSetOutdated] when the data
-    of a project changed after the freeze.
+    of a project changed after the freeze. ``check_data=False`` leaves that last check out: a
+    selection needs only the data of its own candidate, which [`stale_reasons`][] checks.
     """
     versions = read_analysis_set_versions(path, set_id)
     if not versions:
@@ -182,7 +185,7 @@ def scan_version(path: str | Path, set_id: str, version: int | None = None) -> A
             f"version {version} is not the latest version of the analysis set "
             f"{latest.definition.name!r}: scan version {latest.version}"
         )
-    changes = latest.changes()
+    changes = latest.changes() if check_data else ()
     if changes:
         label = f"version {latest.version} of the analysis set {latest.definition.name!r}"
         raise AnalysisSetOutdated(label, changes)
@@ -546,10 +549,21 @@ def stale_reasons(
     """
     from tether.project.jobs import read_stale_marks  # noqa: PLC0415
 
+    candidates = list(candidates)
     marks = {m.instance: m.event for m in read_stale_marks(path) if m.node == _NODE}
     links = read_project_links(path)
     latest: dict[str, int] = {}
-    stores: dict[str, Any] = {}
+    wanted: dict[str, set[str]] = {}
+    for c in candidates:
+        for ref, molecule_id, _ in c.molecules:
+            wanted.setdefault(ref, set()).add(molecule_id)
+    # One project at a time: a fit can span linked projects that do not fit in memory together.
+    changed: dict[tuple[str, str], list[str]] = {}
+    for ref, ids in wanted.items():
+        store = _open_store(Path(path), ref, links, ids)
+        for c in candidates:
+            rows = [(i, h) for r, i, h in c.molecules if r == ref]
+            changed[c.name, ref] = _changed(store, rows) if rows else []
     out = {}
     for c in candidates:
         why = []
@@ -561,20 +575,19 @@ def stale_reasons(
         elif c.instance in marks:
             why.append(marks[c.instance])
         for ref in dict.fromkeys(ref for ref, _, _ in c.molecules):
-            if ref not in stores:
-                stores[ref] = _open_store(Path(path), ref, links)
-            why += _changed(stores[ref], [(i, h) for r, i, h in c.molecules if r == ref])
+            why += changed[c.name, ref]
         out[c.name] = tuple(why)
     return out
 
 
-def _open_store(owner: Path, ref: str, links: Mapping[str, Any]) -> tuple[str, Any]:
-    """Return the name of a project and its rows and traces, or why they cannot be read."""
-    from tether.imaging.extract import read_molecules, read_traces  # noqa: PLC0415
+def _open_store(
+    owner: Path, ref: str, links: Mapping[str, Any], ids: Collection[str]
+) -> tuple[str, Any]:
+    """Return the name of a project and the rows and traces of ``ids``, or why it cannot be read."""
     from tether.project.analysis_sets import _is_linked, _unavailable  # noqa: PLC0415
 
     if ref == OWNER:
-        return "this project", (read_molecules(owner), read_traces(owner))
+        return "this project", _rows_of(owner, ids)
     if ref not in links:
         return ref, "is not linked"
     path = links[ref].path
@@ -582,9 +595,26 @@ def _open_store(owner: Path, ref: str, links: Mapping[str, Any]) -> tuple[str, A
         why = _unavailable(path)
         if why is None and not _is_linked(path, links[ref]):
             why = "is not the project that was linked: its checksum differs"
-        return path.name, why or (read_molecules(path), read_traces(path))
+        return path.name, why or _rows_of(path, ids)
     except OSError as exc:
         return path.name, f"cannot be read ({exc})"
+
+
+def _rows_of(path: Path, ids: Collection[str]) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Read the rows from the first to the last of ``ids``, and only the layers that a fit reads."""
+    import h5py  # noqa: PLC0415
+
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.idealize import _resolve_quantity  # noqa: PLC0415
+
+    table = read_molecules(path)
+    at = [n for n, i in enumerate(table["molecule_id"]) if _text(i) in ids]
+    span = slice(at[0], at[-1] + 1) if at else slice(0)
+    with h5py.File(path, "r") as f:
+        layers = f["traces"]
+        return table[span], {
+            k: layers[k][span] for k in _resolve_quantity(_QUANTITY) if k in layers
+        }
 
 
 def _changed(store: tuple[str, Any], rows: list[tuple[str, str]]) -> list[str]:

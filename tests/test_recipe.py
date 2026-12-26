@@ -334,9 +334,10 @@ def test_a_policy_states_every_value_or_is_refused(change, message) -> None:
         rc.check_policy(data)
 
 
-def test_best_score_cannot_rank_a_family_that_has_no_score() -> None:
+@pytest.mark.parametrize("family", ["kmeans", "K-means", "kmeans_vbhmm"])
+def test_best_score_cannot_rank_a_family_that_has_no_score(family) -> None:
     with pytest.raises(rc.RecipeError, match="no score"):
-        rc.check_policy({**_EXAMPLES[3], "family": "kmeans"})
+        rc.check_policy({**_EXAMPLES[3], "family": family})
 
 
 def test_a_gamma_range_is_two_increasing_positive_numbers() -> None:

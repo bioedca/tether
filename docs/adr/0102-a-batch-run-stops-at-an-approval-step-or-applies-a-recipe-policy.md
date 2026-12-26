@@ -209,3 +209,62 @@ name the record: the values' source or the version, the person and the time.
 
 **Not chosen:** an option of `tether run` that names the step to pass over, and no change at all
 with a new recipe for the later steps.
+
+## Amendment, 2026-12-25 — `fit.select` selects one candidate of a model scan (#939)
+
+**The problem.** Section 1 names the subject of `fit.select` as "the analysis set and the score context". A
+version of an analysis set has one active fit for its shared model and one for each condition that is fitted
+separately (PRD §7.4; the maintainer, desk card `b4-condition-fits-active`, 2026-12-24, option "each"). The
+family and the score belong to the fit that is selected, not to the thing that needs a fit. And a recorded
+approval names a step and a subject, but not which fit a person chose.
+
+**The subject.** The subject of `fit.select` is the version of the analysis set and the part of it that was
+fitted: `<set_id>/v<version>` for the shared model, and `<set_id>/v<version>/<part>` for one condition or
+condition group. A new version has a new subject, so it needs a new selection. A selection checks the data of
+its own candidate only, so it does not need the linked projects of the other conditions.
+
+**What is recorded.** A selection writes two rows in one step: the approval of section 4, and a row of
+`/settings/active_fits` with the version, the part, the name of the candidate and the time of the approval.
+The latest row of a version and part is the active fit. The name of a person is only in the approval, so
+section 6 needs no change. The dataset is additive and append-only, and `SCHEMA_VERSION` does not change.
+The evidence is a JSON report of every candidate of that version and part: its context, its score, its rank
+in that context, and each reason that it has no rank or is stale. No later report replaces the evidence of a
+selection or of an approval: it gets the next free name, such as `fits-2.json`. A recipe names one report path,
+and it can select more than once, so a refusal would stop it for good.
+
+**`tether approve … fit.select` selects nothing.** It names no fit. A run that stopped at this step continues
+after a person selected a candidate, and stops again after an approval alone. The command that selects one is
+\#944.
+
+**The score context.** Two fits have one score context when these are equal:
+
+- the model family;
+- the type of the score;
+- the version of the analysis set and the fitted part;
+- the data of each fitted molecule: its traces, its window and its factors. A version of an apparent set does
+  not record the traces, so they can change with no new version, and a later scan then fits other values;
+- the range that the fit clipped the FRET values to. tMAVEN replaces the values outside that range before it
+  fits, so two ranges are two sets of data, and their scores cannot be compared.
+
+A request to rank fits of two contexts is refused with what differs. A family with no score (k-means) has no
+rank in any context. A raw likelihood is shown, but it has no rank, because it does not fall as states are
+added. The capability record of a family
+(`tether.analysis.capabilities`, #938) says which kind it is.
+
+**How a policy selects.** It reads the current candidates of the version and part; a stale one takes no part.
+
+- `best-score` takes the best score of `family`. When the candidates of the family are in more than one
+  context, for example two clip ranges, the rule approves nothing, also when only one of them has a score.
+  Equal scores give the fit with fewer states.
+- `model` takes the fit of `family` that a scan made for `n_states`. When there are several, it takes the best
+  score of their context, and approves nothing when they have more than one context or no score.
+- When the rule approves nothing, `otherwise` applies as in section 3.
+- When the version and part already have an active fit that is current, the step is approved, and the policy
+  does not replace the choice. A stale active fit approves nothing.
+
+For `vbfret` the score is the sum over the molecules of the best score of each one up to the state count. More
+states seldom lower it, so `best-score` tends to the largest count of the scan. `model` is the better rule for
+that family.
+
+**Not chosen:** the candidate name as part of the subject, because then no reader could ask whether a version
+has its approval; and a new field in the approval record, because the other three steps have no use for it.
