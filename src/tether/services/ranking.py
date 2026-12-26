@@ -69,7 +69,7 @@ and its command-line route is a later issue.
 from __future__ import annotations
 
 import math
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -449,13 +449,25 @@ def default_model_path(project_path: str | Path, condition_id: str) -> Path:
 
 
 def _owner_text(exc: BaseException) -> str:
+    """Return why this session cannot save the model, naming the session that can (#2374).
+
+    ``exc`` is the ``LockedError``. Every refresh of a lock stamps it again, so its time is when
+    the holder last renewed it. It is given in the time of this computer.
+    """
+    from tether.project.lock import DEFAULT_STALENESS_TIMEOUT_S  # noqa: PLC0415
+
     owner = getattr(exc, "owner", None)
     if owner is None:
         return "another session holds the model's lock"
-    stale = "; stale" if getattr(exc, "stale", False) else ""
+    when = owner.acquired_at()
+    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
+        when = when.astimezone()
+    renewed = when.strftime("%Y-%m-%d %H:%M %Z")
+    if getattr(exc, "stale", False):
+        renewed += f", more than {DEFAULT_STALENESS_TIMEOUT_S / 60:.0f} minutes ago"
     return (
-        f"{owner.user}@{owner.host} holds the model's lock (since {owner.timestamp}{stale}): "
-        "only the condition-owner curator saves the model"
+        f"{owner.user}@{owner.host} holds the model's lock (last renewed {renewed}), "
+        "and only that session can save the model"
     )
 
 

@@ -250,6 +250,32 @@ def test_a_lock_that_cannot_be_taken_or_kept_says_why(tmp_path, monkeypatch) -> 
     assert ranking._owner_text(corrupt) == "another session holds the model's lock"
 
 
+@pytest.mark.parametrize(("minutes", "stale"), [(5, False), (45, True)])
+def test_the_holder_of_the_model_lock_is_named_with_a_local_time(tmp_path, minutes, stale) -> None:
+    """Who holds the lock and when it was last renewed, in this computer's time (#2374)."""
+    import datetime as dt
+
+    from tether.project import lock
+
+    # As another time zone writes it, so a time that is not converted shows.
+    zone = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    renewed = dt.datetime.now(zone) - dt.timedelta(minutes=minutes)
+    path = tmp_path / "m.tethermodel"
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    held = lock.acquire(path, identity=kim, now=renewed)
+    try:
+        with pytest.raises(lock.LockedError) as refused:
+            lock.acquire(path)
+    finally:
+        assert lock.release(path, held)
+    clock = renewed.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    age = ", more than 30 minutes ago" if stale else ""
+    assert ranking._owner_text(refused.value) == (
+        f"kim@lab-2 holds the model's lock (last renewed {clock}{age}), "
+        "and only that session can save the model"
+    )
+
+
 def test_a_file_changed_since_the_open_is_not_retrained(tmp_path) -> None:
     from tether.ml.persistence import save_model
     from tether.project.condition_model import train_condition_model

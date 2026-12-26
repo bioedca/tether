@@ -2775,6 +2775,7 @@ class TetherShell:
         none: outside its states the reason says what it needs and what to do next (#1966).
         ``refusal`` is the rule of the control's command (#1840, #898), read with no lock.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.gui.requirements import state_requirement_reason
         from tether.services.corrections import correction_state_name
 
@@ -2789,7 +2790,7 @@ class TetherShell:
                 state = state_requirement_reason(control, correction_state_name(project.path))
                 if state is not None:
                     return state
-            why = refusal(project.path)
+            why = refusal_words(refusal(project.path))
         except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
             why = f"the project could not be read: {exc}"
         return None if why is None else f"Not available: {why}."
@@ -2843,6 +2844,7 @@ class TetherShell:
         The event is one small row in the project file, so it runs here and not on the
         background service. A refusal is a status message and writes nothing.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.gui.messages import Level
         from tether.services.base import ServiceError
 
@@ -2868,7 +2870,7 @@ class TetherShell:
             text = send(project, guard)
         except ServiceError as exc:
             self._refresh_project_lock()
-            self._status(f"{what} failed: {exc}", Level.ERROR)
+            self._status(f"{what} failed: {refusal_words(str(exc))}", Level.ERROR)
             self.refresh_readiness()
             return False
         self.refresh_readiness()
@@ -2929,6 +2931,7 @@ class TetherShell:
         is two small rows in the project file, so it runs here and not on the background
         service. A refusal is a status message and writes nothing.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.gui.messages import Level
         from tether.services.base import ServiceError
         from tether.services.review import finish_corrected_review
@@ -2955,7 +2958,7 @@ class TetherShell:
             snapshot = finish_corrected_review(project, by=self.curator_name, write_guard=guard)
         except ServiceError as exc:
             self._refresh_project_lock()
-            self._status(f"Finish review failed: {exc}", Level.ERROR)
+            self._status(f"Finish review failed: {refusal_words(str(exc))}", Level.ERROR)
             self.refresh_readiness()
             return False
         self.refresh_readiness()
@@ -8419,6 +8422,7 @@ class TetherShell:
         readiness read; while that read fails, its corrected E stays off. Analyze reads the
         store itself.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.services.corrections import corrected_view_refusal
 
         if self._project_path is None:
@@ -8426,7 +8430,7 @@ class TetherShell:
         elif self._readiness is None:
             refusal = _UNREAD_CORRECTION_STATE_TEXT
         else:
-            refusal = corrected_view_refusal(self._readiness.correction_state)
+            refusal = refusal_words(corrected_view_refusal(self._readiness.correction_state))
         trace_refusal = refusal
         if refusal is None:
             if self._traces_layer == "raw":
@@ -9362,13 +9366,14 @@ class TetherShell:
         [`PASS_STATES`][tether.services.corrections.PASS_STATES] and no manual factor
         ([`pass_refusal`][tether.services.corrections.pass_refusal], read now, with no lock).
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.services.corrections import pass_refusal
 
         reason = self._correction_write_unavailable()
         if reason is not None or self._curation_project is None:
             return reason
         try:
-            return pass_refusal(self._curation_project.path)
+            return refusal_words(pass_refusal(self._curation_project.path))
         except Exception as exc:  # noqa: BLE001 - a state that cannot be read refuses the pass
             return f"the correction state could not be read: {exc}"
 
@@ -9475,7 +9480,7 @@ class TetherShell:
 
     def _finish_correction_pass(self, outcome: TaskOutcome) -> None:
         """Apply a finished correction pass on the main thread: show it, or say why not."""
-        from tether.gui.corrected_review import state_words
+        from tether.gui.corrected_review import refusal_words, state_words
         from tether.gui.corrections import BANNER_FAILURE
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
@@ -9487,7 +9492,8 @@ class TetherShell:
             # A lost lock is one way to fail: the refresh turns the window read-only then,
             # and does nothing while the lock is still held.
             self._refresh_project_lock()
-            self._status(f"Correction pass failed: {outcome.error}", Level.ERROR)
+            why = refusal_words(str(outcome.error))
+            self._status(f"Correction pass failed: {why}", Level.ERROR)
             return
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # a changed correction method makes a fit stale (#1423)
@@ -9774,6 +9780,7 @@ class TetherShell:
         service bound to the session lock, as [`run_correction_pass`][] does. A refusal is a
         status message and starts nothing.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.services.corrections import apply_override, override_refusal
 
         verb = "Enter α and γ"
@@ -9783,12 +9790,14 @@ class TetherShell:
         project = self._curation_project
         if reason is None and project is not None:
             try:
-                reason = override_refusal(
-                    project.path,
-                    condition_id=condition_id,
-                    alpha=alpha,
-                    gamma=gamma,
-                    source=source,
+                reason = refusal_words(
+                    override_refusal(
+                        project.path,
+                        condition_id=condition_id,
+                        alpha=alpha,
+                        gamma=gamma,
+                        source=source,
+                    )
                 )
             except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
                 reason = f"the project could not be read: {exc}"
@@ -9841,7 +9850,7 @@ class TetherShell:
 
     def _finish_manual_factors(self, outcome: TaskOutcome) -> None:
         """Apply finished manual factors on the main thread: say what changed, or why not."""
-        from tether.gui.corrected_review import state_words
+        from tether.gui.corrected_review import refusal_words, state_words
         from tether.gui.corrections import condition_label
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
@@ -9852,7 +9861,8 @@ class TetherShell:
         if outcome.state is not TaskState.DONE:
             self._refresh_project_lock()
             self.sync_correction_failure_banner()
-            self._status(f"Enter α and γ failed: {outcome.error}", Level.ERROR)
+            why = refusal_words(str(outcome.error))
+            self._status(f"Enter α and γ failed: {why}", Level.ERROR)
             return
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # a changed factor makes a fit stale (#1423)
@@ -9928,6 +9938,7 @@ class TetherShell:
         after a write that succeeded. A refusal before the write, or a failed write, is a
         status message; the dock and the banner read the project again either way (#930).
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
@@ -9951,7 +9962,7 @@ class TetherShell:
         def settle(error: object | None, result: Any = None) -> None:
             if error is not None:
                 self._refresh_project_lock()
-                self._status(f"{label} failed: {error}", Level.ERROR)
+                self._status(f"{label} failed: {refusal_words(str(error))}", Level.ERROR)
             self._queue_readiness_refresh()
             self._queue_states_refresh()  # a changed factor makes a fit stale (#1423)
             self._refresh_corrections()

@@ -381,10 +381,10 @@ least one accept and one reject of the condition. The dock says how many labels 
 Sometimes the model is saved but the project cannot record it. The dock then says so. The
 new model still sorts the next movies.
 
-Only the condition-owner curator saves the model. The application takes the model file's lock
-when it loads the model. When another session holds the lock, **Retrain model** is off. The
-dock and its tooltip name the session that holds it. The model still sorts the list. A
-project that is open read-only cannot retrain either.
+Only the session that holds the model's lock can save the model. The application takes the
+lock when it loads the model. When another session holds the lock, **Retrain model** is off.
+The dock and its tooltip name that session and say when it last renewed the lock. The model
+still sorts the list. A project that is open read-only cannot retrain either.
 
 When you [correct a condition](#name-the-conditions), the dock follows it. After you close the
 **Conditions** window, the dock shows the corrected condition and its model. **Retrain model**
