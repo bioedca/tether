@@ -5747,7 +5747,8 @@ class TetherShell:
         project stores none). The panel's Qt window becomes a dock of Curate and correct.
 
         Returns a note for the open's status message when a recorded movie file cannot be
-        shown, or the panel cannot be built here, else ``None``. A movie whose ``uri`` is
+        shown, or the panel cannot be built here, else ``None``. With no panel and every file
+        there, the note is the panel's reason alone, without a count. A movie whose ``uri`` is
         empty records no file, so it is listed (disabled) without a note. A movie whose
         spots cannot be placed (no channel geometry recorded) is shown without spots, and
         its switcher entry says so.
@@ -5797,6 +5798,8 @@ class TetherShell:
                 for row in openable:
                     switcher.setItemData(row, note, QtCore.Qt.ItemDataRole.ToolTipRole)
                     self._disable_movie_row(row)
+                if not_shown:  # a count covers every movie without a panel (#2382)
+                    not_shown += [self._project_movies[row] for row in openable]
             else:
                 not_shown += self._add_movies(panel, openable, movies.aperture_radius, kept)
                 self._attach_movie_panel(panel)
