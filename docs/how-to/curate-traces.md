@@ -420,6 +420,11 @@ reject. These labels go to the label log of the project with the source `cross-c
 They do not change the accept or reject state of a molecule. Your own label of a molecule
 replaces its seed label.
 
+Only the session that holds the lock of the new condition's model can save that model. When
+another session holds the lock, the application refuses the seed and writes no label. The message
+names the session that holds the lock. After that session ends, open the project again and seed
+the condition.
+
 Then the application fits the model of the new condition and saves it. The fit uses the seed
 labels and your labels. Each seed label has the weight w₀ / (1 + n), where n is the number of
 your labels of the condition.
