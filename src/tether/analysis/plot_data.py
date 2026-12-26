@@ -55,6 +55,7 @@ from tether.analysis.histogram import (
     PerConditionHistograms,
     TransitionSyncHistogram2D,
 )
+from tether.analysis.replicates import ReplicateInterval
 from tether.analysis.state_number import StateNumberCounts
 from tether.analysis.successive import SuccessiveFrameCloud
 from tether.analysis.tdp import SmoothedTransitionDensity, TransitionDensityPlot
@@ -92,7 +93,9 @@ class PlottedData:
     companions
         The keyword arguments drawn beside the data, by name: ``overlay`` (the model of a
         1-D histogram), ``cloud`` and ``time_dt`` (of an alpha shape). An argument the
-        caller did not pass is absent. ``time_unit`` is ``"s"`` for a dwell-time figure
+        caller did not pass is absent. ``intervals`` holds the replicate intervals of each
+        series, when [`draw_intervals`][tether.analysis.interval_plot.draw_intervals] drew them.
+        ``time_unit`` is ``"s"`` for a dwell-time figure
         whose verified frame time is exactly one second, which its ``dt`` alone does not
         tell from frames.
     """
@@ -110,7 +113,8 @@ class DataTable:
     ----------
     name
         `MAIN_TABLE` for the marks of the figure, otherwise the table's own name
-        (``model``, ``fit``, ``density``, ``levels``, ``points``, ``centroids``).
+        (``model``, ``fit``, ``density``, ``levels``, ``points``, ``centroids``,
+        ``intervals``, ``replicates``).
     columns
         The column names, in order.
     units
@@ -512,6 +516,63 @@ def _successive(cloud: SuccessiveFrameCloud) -> dict[str, _Spec]:
     return tables
 
 
+def _interval_axis(
+    result: object, interval: ReplicateInterval, time_unit: str | None
+) -> tuple[str, np.ndarray]:
+    """Say what the values of ``interval`` are read along: its name, and its positions."""
+    if interval.statistic == "survival" and isinstance(result, DwellTimeAnalysis):
+        return f"dwell time ({time_unit or _time_unit(result.dt)})", result.tau
+    if interval.statistic == "state number" and isinstance(result, StateNumberCounts):
+        return "number of occupied states", result.states
+    if interval.statistic == "histogram" and isinstance(result, Histogram1D):
+        return "bin center (E)", result.bin_centers
+    if interval.statistic == "transition probability" and isinstance(
+        result, TransitionProbHistogram
+    ):
+        return "bin center (probability)", result.centers
+    return interval.statistic.split()[0], np.arange(interval.estimate.size)
+
+
+def _intervals(
+    result: object, intervals: Sequence[ReplicateInterval], time_unit: str | None = None
+) -> dict[str, _Spec]:
+    """Build the tables of the intervals of a series, and of each replicate alone."""
+    units = {"statistic": "", "level": "", "x_is": "", "x": "as x_is says"}
+    value = "of the statistic"
+    rows: list[dict[str, object]] = []
+    single: list[dict[str, object]] = []
+    for interval in intervals:
+        axis, positions = _interval_axis(result, interval, time_unit)
+        for i, x in enumerate(np.asarray(positions).tolist()):
+            at = {
+                "statistic": interval.statistic,
+                "level": interval.level.value,
+                "x_is": axis,
+                "x": x,
+            }
+            limits = (
+                {}
+                if interval.low is None or interval.high is None
+                else {
+                    "ci_low": float(interval.low[i]),
+                    "ci_high": float(interval.high[i]),
+                }
+            )
+            seen = not interval.not_observed[i]
+            rows.append({**at, "value": float(interval.estimate[i]), **limits, "observed": seen})
+            single += [
+                {**at, "replicate": name, "value": float(values[i])}
+                for name, values in zip(interval.replicates, interval.replicate_values, strict=True)
+            ]
+    return {
+        "intervals": (
+            {**units, "value": value, "ci_low": value, "ci_high": value, "observed": "1 or 0"},
+            rows,
+        ),
+        "replicates": ({**units, "replicate": "", "value": value}, single),
+    }
+
+
 def _one(plotted: PlottedData, k: int, result: object, n_series: int) -> dict[str, _Spec]:
     """Build the tables of the ``k``-th of ``n_series`` series of a figure."""
     companions = plotted.companions
@@ -584,7 +645,11 @@ def data_tables(plotted: PlottedData) -> tuple[DataTable, ...]:
         series = [(None, data)]
     merged: dict[str, _Spec] = {}
     for k, (label, result) in enumerate(series):
-        for name, (units, rows) in _one(plotted, k, result, len(series)).items():
+        built = _one(plotted, k, result, len(series))
+        if "intervals" in plotted.companions:
+            unit = plotted.companions.get("time_unit")
+            built.update(_intervals(result, plotted.companions["intervals"][k], unit))  # type: ignore[arg-type,index]
+        for name, (units, rows) in built.items():
             if label is not None:
                 units = {"series": "", **units}
                 rows = [{"series": label, **row} for row in rows]

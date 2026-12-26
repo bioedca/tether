@@ -1723,6 +1723,13 @@ tether.analysis.histogram
 tether.analysis.kinetics
     two_state_rate_constants n_iter DEFAULT_HMM_MAX_ITER
     two_state_rate_constants tol DEFAULT_HMM_TOL
+tether.analysis.replicates
+    population_intervals ci_level DEFAULT_CI_LEVEL
+    population_intervals n_resamples DEFAULT_BOOTSTRAP_RESAMPLES
+    population_intervals seed DEFAULT_SEED
+    replicate_interval ci_level DEFAULT_CI_LEVEL
+    replicate_interval n_resamples DEFAULT_BOOTSTRAP_RESAMPLES
+    replicate_interval seed DEFAULT_SEED
 tether.analysis.state_number
     state_number_counts states_low DEFAULT_STATE_NUMBER_LOW
 tether.analysis.tdp

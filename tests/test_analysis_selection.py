@@ -31,7 +31,8 @@ from tether.analysis.selection import MoleculeSelection, resolve_selection  # no
 
 REPO = Path(__file__).resolve().parents[1]
 
-#: The population entry points: the fifteen of #369, and the successive-frame cloud (#710).
+#: The population entry points: the fifteen of #369, the successive-frame cloud (#710), and the
+#: replicate intervals (#947).
 ENTRY_POINTS = (
     "population_apparent_e_histogram",
     "population_apparent_e_histogram_ci",
@@ -49,9 +50,10 @@ ENTRY_POINTS = (
     "population_transition_sync_histogram2d",
     "population_model_gaussian_overlay",
     "population_successive_frame_cloud",
+    "population_intervals",
 )
 
-#: The six that read ``/idealization`` and so take ``include_stale``.
+#: The seven that read ``/idealization`` and so take ``include_stale``.
 READS_IDEALIZATION = frozenset(
     {
         "population_dwell_times",
@@ -60,6 +62,7 @@ READS_IDEALIZATION = frozenset(
         "population_transition_prob_histogram",
         "population_transition_sync_histogram2d",
         "population_model_gaussian_overlay",
+        "population_intervals",
     }
 )
 
@@ -105,6 +108,9 @@ def _call(name: str, project, **kwargs):  # noqa: ANN001, ANN202
         return fn(project, "vbconhmm", **kwargs)
     if name == "population_transition_prob_histogram":
         return fn(project, "vbconhmm", 0, 1, **kwargs)
+    if name == "population_intervals":
+        result = ta.population_state_number(project, "vbconhmm", **kwargs)
+        return fn(project, result, model_name="vbconhmm", min_replicates=2, **kwargs)
     if name == "population_anticorrelation_events":
         return fn(project, window=4, **kwargs)
     if name == "population_apparent_e_histogram_ci":
@@ -138,8 +144,8 @@ def test_the_fifteen_are_every_population_entry_point() -> None:
         n for n in ta.__all__ if n.startswith("population_") or n.startswith("per_condition_")
     }
     assert exported == set(ENTRY_POINTS)
-    assert len(ENTRY_POINTS) == 16
-    assert set(ENTRY_POINTS) >= READS_IDEALIZATION and len(READS_IDEALIZATION) == 6
+    assert len(ENTRY_POINTS) == 17
+    assert set(ENTRY_POINTS) >= READS_IDEALIZATION and len(READS_IDEALIZATION) == 7
 
 
 @pytest.mark.parametrize("name", ENTRY_POINTS)

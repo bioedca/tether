@@ -1347,6 +1347,7 @@ def render_histogram1d(
     ax.set_xlabel(_e_axis_label(first))
     ax.set_ylabel("Density" if first.density else "Counts")
     ax.set_title(title)
+    _note_molecule_bands(ax, [h for _, h in series])
     _series_legend(ax, handles, loc="upper left", fontsize=8, frameon=False)
     _record_series(
         fig,
@@ -1373,6 +1374,39 @@ def _refuse_corrected_overlay(
                 "a model overlay cannot be drawn on a corrected-E histogram: "
                 "the model's states were fitted on apparent E"
             )
+
+
+#: The font size of the lines under a title, and the height of one of them, in points.
+_NOTE_SIZE, _NOTE_LINE = 7.0, 10.5
+_NOTE_GID = "tether-note-under-title"
+
+
+def _note_under_title(ax: Any, lines: Iterable[str]) -> None:
+    """Add small ``lines`` between the title and the axes, where they cover no data."""
+    (note,) = [t for t in ax.texts if t.get_gid() == _NOTE_GID] or [
+        ax.annotate(
+            "",
+            xy=(0.5, 1.0),
+            xycoords="axes fraction",
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=_NOTE_SIZE,
+            gid=_NOTE_GID,
+        )
+    ]
+    text = [*note.get_text().split("\n"), *lines] if note.get_text() else list(lines)
+    note.set_text("\n".join(text))
+    ax.set_title(ax.get_title(), pad=6.0 + _NOTE_LINE * len(text))
+
+
+def _note_molecule_bands(ax: Any, hists: Iterable[Histogram1D | HistogramBootstrapCI]) -> None:
+    """Say what a bootstrap band is an interval of: it knows nothing of replicates (ADR-0180)."""
+    levels = dict.fromkeys(h.ci_level for h in hists if isinstance(h, HistogramBootstrapCI))
+    if levels:
+        said = ", ".join(f"{level:.0%}" for level in levels)
+        _note_under_title(ax, [f"Pointwise {said} CI of molecules (technical variation only)"])
 
 
 def _overlay_records(overlays: Sequence[ModelGaussianOverlay | None]) -> list[dict[str, object]]:
@@ -1433,6 +1467,8 @@ def _one_histogram1d(
     ax.set_xlabel(_e_axis_label(base))
     ax.set_ylabel("Density" if base.density else "Counts")
     ax.set_title(title)
+    if ci is not None:
+        _note_molecule_bands(ax, [ci])
     n_mol = base.n_molecules
     if n_mol is not None:
         ax.annotate(
