@@ -11,10 +11,11 @@ explicit ``molecule_keys``). The ``/traces`` layer names are schema-frozen
 
 from __future__ import annotations
 
+import hashlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
@@ -33,6 +34,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "QUANTITY_KEYS",
     "ReadCohort",
+    "ReadRow",
     "fresh_selection",
     "record_reads",
     "resolve_quantity",
@@ -45,17 +47,52 @@ __all__ = [
 ]
 
 
+class ReadRow(NamedTuple):
+    """Which molecule one returned array is of, and the stored frame it starts at (#662).
+
+    ``row`` is its row in ``/molecules``.
+    """
+
+    row: int
+    molecule_id: str
+    molecule_key: str
+    first_frame: int
+
+
 @dataclass
 class ReadCohort:
     """The ``molecule_id`` values that the readers of this module returned (#2121).
 
     ``uncorrected_ids`` are those that ``windowed_channels_with_factors`` returned with no
     valid correction, which a histogram of corrected E leaves out. They are not in
-    ``molecule_ids``.
+    ``molecule_ids``. ``rows`` has one [`ReadRow`][] for each returned array, in the same
+    order, so a caller can tell which molecule an array is of (#662). ``fingerprint`` tells
+    two reads apart by what they returned.
     """
 
     molecule_ids: set[str] = field(default_factory=set)
     uncorrected_ids: set[str] = field(default_factory=set)
+    rows: list[ReadRow] = field(default_factory=list)
+    _hash: Any = field(default_factory=hashlib.sha256, repr=False, compare=False)
+
+    def note(self, *parts: object) -> None:
+        """Add ``parts``, arrays or plain values, to what ``fingerprint`` covers."""
+        for part in parts:
+            if isinstance(part, np.ndarray):
+                self._hash.update(f"{part.dtype.str}{part.shape}".encode())
+                self._hash.update(np.ascontiguousarray(part).tobytes())
+            else:
+                self._hash.update(f"{part!r};".encode())
+
+    @property
+    def fingerprint(self) -> str:
+        """The SHA-256 of all that was read: equal for two reads that returned the same data.
+
+        It covers, for each returned molecule in order, its ``molecule_id``, its first frame
+        and its arrays, and also the correction factors and the state means that were read. So
+        it changes when two molecules trade their data, which no pooled count shows.
+        """
+        return str(self._hash.hexdigest())
 
 
 # The cohort that the readers add to. A ContextVar, not a module global, so two threads that
@@ -79,10 +116,14 @@ def record_reads() -> Iterator[ReadCohort]:
         _COHORT.reset(token)
 
 
-def _note_read(molecule_id: object) -> None:
+def _note_read(molecules: np.ndarray, row: int, first_frame: int, *arrays: np.ndarray) -> None:
     cohort = _COHORT.get()
     if cohort is not None:
-        cohort.molecule_ids.add(_to_str(molecule_id))
+        molecule_id = _to_str(molecules["molecule_id"][row])
+        cohort.molecule_ids.add(molecule_id)
+        key = _to_str(molecules["molecule_key"][row])
+        cohort.rows.append(ReadRow(int(row), molecule_id, key, first_frame))
+        cohort.note(molecule_id, first_frame, *arrays)
 
 
 def resolve_quantity(quantity: str) -> tuple[str, str]:
@@ -200,6 +241,8 @@ def windowed_channels_with_factors(
             uncorrected = _to_str(record["molecule_id"])
             cohort.molecule_ids.discard(uncorrected)
             cohort.uncorrected_ids.add(uncorrected)
+        if cohort is not None:
+            cohort.note(factors)
         out.append((donor, acceptor, factors))
     return out
 
@@ -251,7 +294,7 @@ def _windowed_rows(
         donor = np.asarray(donor_all[i, lo:hi], dtype=np.float64)
         acceptor = np.asarray(acceptor_all[i, lo:hi], dtype=np.float64)
         out.append((molecules[i], donor, acceptor))
-        _note_read(molecules["molecule_id"][i])
+        _note_read(molecules, i, lo, donor, acceptor)
     return out
 
 
@@ -394,7 +437,7 @@ def windowed_state_and_channels(
         donor_win = np.asarray(donor_all[j, lo:hi], dtype=np.float64)
         acceptor_win = np.asarray(acceptor_all[j, lo:hi], dtype=np.float64)
         out.append((state_win, donor_win, acceptor_win))
-        _note_read(mid)
+        _note_read(molecules, j, lo, state_win, donor_win, acceptor_win)
     return out
 
 
@@ -480,5 +523,8 @@ def windowed_states(
             continue
         lo, hi = int(valid[0]), int(valid[-1]) + 1
         out.append(np.asarray(state_full[lo:hi], dtype=np.int64))
-        _note_read(mid)
+        _note_read(molecules, j, lo, out[-1])
+    cohort = _COHORT.get()
+    if cohort is not None:  # the levels that a caller gives the states
+        cohort.note(stored.means)
     return out

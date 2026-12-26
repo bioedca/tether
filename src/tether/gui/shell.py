@@ -1289,6 +1289,9 @@ class TetherShell:
             go_to_corrections=lambda: self.go_to_corrections(),
             # The offer of a plot whose molecules lack a fit (#1978).
             idealize_now=lambda: self.idealize_for_plot(),
+            # The molecules behind a part of a plot, and the way back (#662).
+            open_molecule=lambda molecule_id: self.open_molecule(molecule_id),
+            back_to_plot=lambda: self.set_section(ANALYZE_SECTION),
         )
         # The static overlap-view seam: molecule_key -> patch + NN distance. None (no
         # project) leaves the dock unbuilt; make_store_overlap(project) wires the real
@@ -5240,6 +5243,19 @@ class TetherShell:
                 row = self._list_row(stored.row)
                 return None if row < 0 else row
         return None
+
+    def open_molecule(self, molecule_id: str) -> Any:
+        """Show the molecule ``molecule_id`` in Curate and correct (#662).
+
+        Return the trace dock that shows it, or ``None``, with nothing changed, when no list
+        row is that molecule.
+        """
+        row = self._row_of_id(molecule_id)
+        if row is None:
+            return None
+        self.set_section(CURATE_SECTION)
+        self._select_shown(row)
+        return self._trace_dock
 
     def _remember_molecule_columns(self, shown: tuple[str, ...], widths: dict[str, int]) -> None:
         """Keep the molecule table's shown columns and widths for the next launch."""
