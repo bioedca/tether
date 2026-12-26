@@ -280,10 +280,13 @@ def test_a_path_no_file_can_have_reads_as_missing_and_raises_nothing(tmp_path) -
 
 
 @pytest.fixture
-def page(qtbot):
+def page(qapp, qtbot):
+    """The page alone, in the style that the application installs (#2408)."""
     pytest.importorskip("pytestqt")
+    from tether.gui import theme
     from tether.gui.import_page import ImportPage
 
+    theme.install(qapp)
     used: list = []
     lines: list[str] = []
     built = ImportPage(status=lines.append, use_movie=lambda p, t, f: used.append((p, t, f)))
@@ -866,11 +869,13 @@ def _type_frame_time(page, text: str) -> None:
 
 
 @needs_qt
-def test_both_outputs_stay_in_view_at_a_dock_height_of_700_px(qtbot) -> None:
+def test_both_outputs_stay_in_view_at_a_dock_height_of_700_px(qapp, qtbot) -> None:
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui import theme
     from tether.gui.import_page import ImportPage
 
+    theme.install(qapp)
     page = ImportPage(status=lambda _t: None, use_movie=lambda *_a: None)
     qtbot.addWidget(page.widget)
     page.widget.resize(480, 700)

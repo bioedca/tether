@@ -20,6 +20,7 @@ from tether.services import (
     batch,
     bleach_windows,
     compositions,
+    condition_fits,
     correction_commands,
     correction_events,
     curation,
@@ -111,6 +112,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=idealize.IdealizeResult,
         run=idealize.run,
         summary="fit the molecules of a .tether project, or refit its stale models",
+    ),
+    ServiceCommand(
+        name="idealize --each-condition",
+        request_type=condition_fits.ConditionFitsRequest,
+        result_type=condition_fits.ConditionFitsResult,
+        run=condition_fits.run,
+        summary="fit each condition of a .tether project separately, as a model of its own",
     ),
     ServiceCommand(
         name="scan run",

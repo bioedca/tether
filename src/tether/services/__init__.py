@@ -35,6 +35,7 @@ from tether.services.compositions import (
     SaveCompositionRequest,
     SaveCompositionResult,
 )
+from tether.services.condition_fits import ConditionFitsRequest, ConditionFitsResult
 from tether.services.correction_commands import (
     CorrectApplyRequest,
     CorrectApplyResult,
@@ -123,6 +124,8 @@ __all__ = [
     "CalibrationChangedRequest",
     "CalibrationChangedResult",
     "CommandFailed",
+    "ConditionFitsRequest",
+    "ConditionFitsResult",
     "CorrectApplyRequest",
     "CorrectApplyResult",
     "CorrectApproveRequest",

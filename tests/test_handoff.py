@@ -51,6 +51,7 @@ from tether.imaging.register import PolyTransform2D  # noqa: E402
 from tether.imaging.split import ChannelGeometry  # noqa: E402
 from tether.io.filename import parse_filename  # noqa: E402
 from tether.io.schema import build_manifest, create_project, diff_manifest, introspect  # noqa: E402
+from tether.project import jobs  # noqa: E402
 from tether.project.core import Project  # noqa: E402
 from tether.project.handoff import (  # noqa: E402
     ClassChange,
@@ -67,6 +68,7 @@ from tether.project.idealize import (  # noqa: E402
     stale_molecule_keys,
     write_idealization_model,
 )
+from tether.project.snapshots import read_drawn_fit  # noqa: E402
 
 _PARSED = parse_filename("Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif")
 _WINDOW = 21
@@ -1393,6 +1395,36 @@ def test_import_model_non_destructive_refuses_clobber(tmp_path):
     )
     np.testing.assert_array_equal(read_idealization(proj, "dup").means, other_means)
     assert list_idealizations(proj) == ["dup"]
+
+
+def test_import_model_over_a_drawn_one_marks_its_result_stale(tmp_path):
+    """The import uses the one writer of a model, so it sets the mark of edge 25 (#2323)."""
+    donor, acceptor = _step_trace(2, 20), _step_trace(2, 20) * 0.5
+    proj, _keys = _build_store(tmp_path / "p.tether", donor, acceptor)
+    ret = _returning_smd(tmp_path / "ret.hdf5", donor, acceptor)
+
+    def import_model(means: list[float]) -> None:
+        levels = np.array(means)
+        model = _write_tmaven_model(
+            tmp_path / "m.hdf5",
+            idealized=_model_idealized(20, 2, levels),
+            means=levels,
+            model_type="vb",
+        )
+        apply_reconcile(
+            proj, ret, model_path=model, model_name="imp", import_idealization=True, overwrite=True
+        )
+
+    import_model([0.5])
+    drawn = read_drawn_fit(proj.path, "imp")
+    jobs.record_inputs_in(
+        proj.path, "result_snapshot", "res-1/v1", {("fit", drawn.instance): drawn.sha256}
+    )
+    import_model([0.4])  # the same identity: only the values differ
+    assert jobs.read_stale_marks(proj.path) == []
+    import_model([0.3, 0.7])
+    (mark,) = jobs.read_stale_marks(proj.path)
+    assert (mark.node, mark.instance, mark.edge) == ("result_snapshot", "res-1/v1", 25)
 
 
 def test_import_model_drops_unmatched(tmp_path):
