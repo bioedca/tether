@@ -233,6 +233,18 @@ def test_each_condition_gets_a_model_of_its_own_molecules(store) -> None:
     assert result.n_no_condition == 1 and not result.problem()
 
 
+def test_a_label_longer_than_a_file_name_is_fitted_and_refitted(store) -> None:
+    construct = "long construct " * 20
+    rekey_condition(store.path, A, ConditionKey(construct_variant=construct))
+    request = store.request(conditions=(construct,), nstates=2)
+    (saved,) = service.run(request).conditions
+    assert (saved.state, saved.reason) == ("saved", "") and len(saved.model_name) > 255
+    before = store.model(saved.model_name)
+    core.reidealize(Project.open(store.path), saved.model_name, _runner=store.sidecar)
+    assert store.model(saved.model_name).molecule_ids == before.molecule_ids
+    assert store.rows(saved.model_name) == ROWS[A]
+
+
 def test_a_fixed_state_count_is_the_same_for_each_condition(store) -> None:
     result = service.run(store.request(nstates=2, method="ebhmm"))
     assert store.sidecar.fitted == [(A, 2), (B, 2), (C, 2)]

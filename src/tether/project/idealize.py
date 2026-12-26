@@ -698,7 +698,10 @@ def idealize_molecules(
     )
     try:
         scratch.mkdir(parents=True, exist_ok=True)
-        smd_path = scratch / f"{path.stem}.{model_name}.idealize-in.hdf5"
+        # Not the names themselves: a model name can be longer than a file name can be, and can
+        # hold a character that Windows does not allow in one.
+        tag = hashlib.sha256(f"{path.stem}/{model_name}".encode()).hexdigest()[:16]
+        smd_path = scratch / f"{tag}.idealize-in.hdf5"
         write_smd(
             smd_path,
             raw,
