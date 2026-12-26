@@ -644,8 +644,8 @@ def condition_labels(path: str | Path) -> dict[str, str]:
     """Return a readable label for each condition that a molecule is in (a read, #2222).
 
     The label is the construct. Where two conditions would have the same label, each of them
-    also gets its other fields, and its ``condition_id`` when those are equal too. A condition
-    with no ``/conditions`` row yet is read from the file name of its movie, as
+    also gets its other fields, and its ``condition_id`` when the labels are still the same.
+    A condition with no ``/conditions`` row yet is read from the file name of its movie, as
     [`sync_conditions`][] does; one that no file name gives keeps its id as its label. The
     conditions are in the order of their first molecule.
     """
@@ -659,11 +659,21 @@ def condition_labels(path: str | Path) -> dict[str, str]:
     keys |= _witness_keys(sources, stored_ids, keys)
     ids = [cid for cid in dict.fromkeys(stored_ids) if cid]
     words = [(*condition_words(keys.get(cid), cid), cid) for cid in ids]
-    levels = [[" ".join(filter(None, w[:n])) for w in words] for n in (1, 2, 3)]
-    return {
-        cid: next((t[i] for t in levels if t.count(t[i]) == 1), levels[-1][i])
-        for i, cid in enumerate(ids)
-    }
+    used = [1] * len(ids)  # how many of its words each label has
+    while True:
+        labels = [" ".join(filter(None, w[:n])) for w, n in zip(words, used, strict=True)]
+        # A longer label can be the construct of another condition, so all are compared again.
+        # Of the conditions with one label, those with the fewest words get more.
+        fewest: dict[str, int] = {}
+        for label, n in zip(labels, used, strict=True):
+            fewest[label] = min(n, fewest.get(label, n))
+        longer = [
+            n < len(words[i]) and n == fewest[label] and labels.count(label) > 1
+            for i, (label, n) in enumerate(zip(labels, used, strict=True))
+        ]
+        if not any(longer):
+            return dict(zip(ids, labels, strict=True))
+        used = [n + more for n, more in zip(used, longer, strict=True)]
 
 
 def aggregate_molecules_by_condition(path: str | Path) -> dict[str, list[str]]:

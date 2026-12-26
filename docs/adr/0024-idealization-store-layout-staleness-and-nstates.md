@@ -140,10 +140,12 @@ refit with an earlier version drops them.
 
 **The name.** The default name of the model is the label and the method, such as `WT_vbconhmm`. The
 label is the construct. When two conditions have the same construct, each label also has the other
-fields of its condition, and the `condition_id` when those are the same too. A character other than
-a letter, a digit, `_`, `.`, `+` or `-` becomes `-`. When two conditions still get the same name,
-the later one gets the next free number. The name does not hold the `condition_id` in other cases,
-because this ID changes when a person corrects the condition. The caller can give another name. The
+fields of its condition, and the `condition_id` when the labels are still the same. So no two
+conditions of a project have the same label. The name does not hold the `condition_id` in other
+cases, because this ID changes when a person corrects the condition.
+
+A character other than a letter, a digit, `_`, `.`, `+` or `-` becomes `-`. When two conditions then
+get the same name, the later one gets the next free number. The caller can give another name. The
 attributes, not the name, say which condition a model is for.
 
 **A name in use.** A run refuses it before the first fit, unless the caller chooses one of two ways:

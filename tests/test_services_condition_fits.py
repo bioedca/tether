@@ -188,6 +188,19 @@ def test_a_label_uses_the_other_fields_only_where_two_would_be_equal(store) -> N
     assert labels[PARSED.condition_id] == PARSED.key.construct_variant != ""
 
 
+def test_a_longer_label_is_not_the_construct_of_another_condition(store) -> None:
+    keys = [
+        ConditionKey(construct_variant="WT", ligand="Mg"),
+        ConditionKey(construct_variant="WT", ligand="Ca"),
+        ConditionKey(construct_variant="WT Mg", dye="Cy3"),
+    ]
+    for key in keys:
+        register_condition(store.path, key)
+    ids = [key.condition_id() for key in keys]
+    _edit(store.path, condition_id=[*ids, "", "", "", "", ""])
+    assert list(condition_labels(store.path).values()) == ["WT Mg", "WT Ca", "WT Mg Cy3"]
+
+
 # --- the run --------------------------------------------------------------------------------
 
 
