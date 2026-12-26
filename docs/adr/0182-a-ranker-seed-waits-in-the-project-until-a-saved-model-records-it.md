@@ -65,16 +65,21 @@ that was moved names its new path.
 
 **The states.** A row starts as `waiting`. When a model with the record has been saved, the row
 becomes `recorded`. Each earlier waiting row of the same condition then becomes `replaced`,
-because a model has one seed record and the newest seed counts. No row is removed.
+because a model has one seed record and the newest seed counts. An earlier row whose labels a
+correction has taken to another condition is not replaced: it still waits. No row is removed.
 
 **The write order.** The row is written first, then the labels. A crash between the two leaves a
-row with no labels. It never leaves seed labels whose record is lost.
+row with no labels. It never leaves seed labels whose record is lost. The project's writer lock
+is held from the first write to the last, so a takeover comes before both or after both.
 
 **Whose seed it is.** A waiting row counts for a condition while a molecule that is in the
-condition **now** has, as its latest provisional label, one that this seed wrote (the same
-timestamp and seeded condition in `/labels`). This rule has four results:
+condition **now**, and that nobody has accepted or rejected, has, as its latest provisional
+label, one that this seed wrote (the same timestamp and seeded condition in `/labels`). This rule
+has five results:
 
 - a row whose labels were never written counts for no condition;
+- a seed whose molecules all have a decision counts for no condition, because a fit trains on the
+  decisions and not on the seed;
 - when the Conditions window corrects a condition, the seed goes with its molecules;
 - a subset with none of the seeded molecules, or a personal copy with no `/labels`, has no seed
   that waits;
