@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -749,6 +750,103 @@ def test_a_palette_theme_is_stored_and_applied_at_the_next_start(
         assert window_colour() == expected
     finally:
         shell.close()
+
+
+def _drawn_colors(label) -> set[str]:
+    """Each color that the drawn ``label`` holds."""
+    image = label.grab().toImage()
+    return {
+        image.pixelColor(x, y).name() for y in range(image.height()) for x in range(image.width())
+    }
+
+
+@pytest.fixture
+def linked_labels(qapp, qtbot, session_theme, tmp_path: Path):
+    """The label with a link of five windows, each in its real window in the dark theme (#2391)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.about import AboutDialog
+    from tether.gui.extraction import ExtractionSection
+    from tether.gui.idealize_project import FitFacts, IdealizeProjectDialog
+    from tether.gui.import_page import ImportPage
+    from tether.gui.update_notice import UpdateNotice
+
+    session_theme.install(qapp)
+    session_theme.set_mode("dark")
+    about = AboutDialog()
+    facts = FitFacts(conditions=(), accepted={None: 2}, models={}, sidecar_problem="none found")
+    idealize = IdealizeProjectDialog(facts)
+    imports = ImportPage(status=lambda _text: None)
+    extraction = ExtractionSection(status=lambda _text: None)
+    window = QtWidgets.QMainWindow()
+    notice = UpdateNotice(
+        window,
+        help_menu=window.menuBar().addMenu("&Help"),
+        settings_file=tmp_path / "settings.json",
+        override_file=tmp_path / "disable-update-check",
+    )
+    for widget in (about.dialog, idealize.dialog, imports.widget, extraction.widget, window):
+        qtbot.addWidget(widget)
+    imports.guide_link.show()
+    check = SimpleNamespace(donor_side_check=SimpleNamespace(verdict="mixed"))
+    extraction._show_donor_side("Donor side, inconclusive: a mixed check.", check)
+    notice._show_message("report", "The update failed.", link=True)
+    yield {
+        "about": next(
+            label for label in about.dialog.findChildren(QtWidgets.QLabel) if "<a " in label.text()
+        ),
+        "idealize": idealize.dialog.findChild(QtWidgets.QLabel, "idealize-project-install-guide"),
+        "import": imports.guide_link,
+        "extraction": extraction.donor_side_label,
+        "update": notice._label,
+    }
+    extraction.close()
+    imports.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_links_of_open_windows_follow_a_change_of_theme(session_theme, linked_labels) -> None:
+    # #2391: a label keeps the link color that was in force when its text was first drawn.
+    def said() -> dict[str, tuple[object, ...]]:
+        return {
+            name: (label.text(), label.accessibleName(), label.textFormat())
+            for name, label in linked_labels.items()
+        }
+
+    def drawn_in(link: str) -> list[str]:
+        return [name for name, label in linked_labels.items() if link in _drawn_colors(label)]
+
+    every, first = list(linked_labels), said()
+    assert all('href="https://' in text for text, *_rest in first.values())
+    link = session_theme.current().state("info")
+    assert drawn_in(link) == every
+    for mode in ("light", "dark"):
+        before, link = link, session_theme.set_mode(mode).state("info")
+        assert drawn_in(before) == [], mode
+        assert drawn_in(link) == every, mode
+        assert said() == first
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("text_format", ["PlainText", "AutoText"])
+def test_a_change_of_theme_leaves_a_plain_label_alone(
+    qapp, qtbot, session_theme, text_format: str
+) -> None:
+    # #2391: setting a text again drops its selection, so a kept one shows nothing was set.
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    session_theme.install(qapp)
+    session_theme.set_mode("dark")
+    label = QtWidgets.QLabel("map a<b and <a c")
+    qtbot.addWidget(label)
+    label.setTextFormat(QtCore.Qt.TextFormat[text_format])
+    label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.setSelection(0, 3)
+    session_theme.set_mode("light")
+    assert label.text() == "map a<b and <a c"
+    assert label.selectedText() == "map"
 
 
 @pytest.mark.gui
