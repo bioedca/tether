@@ -3994,6 +3994,12 @@ download and check these files, give `--download`. An earlier report that is a p
 not read either: without `--download`, the check refuses that path for `--report`
 ([#1899](https://github.com/bioedca/tether/issues/1899)).
 
+**Changed data.** The text has a `note` line when the data changed after an analysis set was
+frozen, or when a result is stale. In the JSON report, the field `notes` lists these notes. The
+list is empty when nothing changed. A note does not stop the package and does not change the exit
+code
+([#2431](https://github.com/bioedca/tether/issues/2431)).
+
 **The limits are an estimate.** Tether compares the package with the limits that Zenodo
 documented on the date in the output. Zenodo can change them, and your draft can have more
 storage. The check does not read the storage of a draft.

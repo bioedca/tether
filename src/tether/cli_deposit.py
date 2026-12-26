@@ -367,6 +367,8 @@ def run_package_check(args: argparse.Namespace) -> int:
                 print(f"  {name}: {item}")
         if check.placeholders:
             print("  To download and check the files not on this disk, give --download.")
+        for note in check.notes:  # it holds names that the project stores
+            print(f"  note: {_escaped(note)}")
         limits = check.limits
         print(
             f"Size: {check.size} bytes in {check.files} files (one Zenodo record takes "
