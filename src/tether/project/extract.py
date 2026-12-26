@@ -184,6 +184,7 @@ from tether.io.pair import PAIR_ROLES, MoviePairError, check_pair, pair_sha256
 from tether.io.tdat import read_detection_settings
 from tether.project._guarded_publish import (
     guarded_project_write,
+    is_abandoned_reservation,
     publish_staged_project,
     require_publish_guard,
 )
@@ -2029,7 +2030,8 @@ def extract_movie(
         unreadable/compressed movie, a missing or undecodable ``.tmap``, map file or
         ``.tdat`` (or a ``.tdat`` with an unsupported detection mode), both a
         ``.tmap`` and a map file, a
-        pre-existing output without ``overwrite`` or without a ``publish_guard``,
+        pre-existing output without ``overwrite`` (unless it is the empty file that a
+        killed publish left, #1874), or with it but without a ``publish_guard``,
         an un-splittable frame (a channel layout whose rectangles are outside the
         frame, or a frame too small to cut in two), a channel layout given together
         with a ``.tmap``, too few
@@ -2048,10 +2050,13 @@ def extract_movie(
     _check_condition_and_frame_time(condition, frame_time)
     if condition is not None:
         condition = condition.strip()
-    if output_path.exists() and not overwrite:
+    # A killed publish's empty file is no project: the publish below replaces it (#1874).
+    abandoned = not overwrite and is_abandoned_reservation(output_path)
+    if output_path.exists() and not (overwrite or abandoned):
         raise ExtractionError(f"output exists: {output_path} (use overwrite=True / --overwrite)")
     try:
-        require_publish_guard(output_path, publish_guard)
+        if not abandoned:
+            require_publish_guard(output_path, publish_guard)
     except PublishGuardRequiredError as exc:
         raise ExtractionError(str(exc)) from exc
 
