@@ -15,7 +15,8 @@ under test, one or more tests each:
 5. The fit runs on a worker that holds no file: the list is usable, and a curation write
    is stored, before the scores arrive; then the list sorts once.
 6. The Ranker dock shows the values ``compute_features`` returned for the selected molecule,
-   with the score and the two flags.
+   with the score and the two flags. Each name shows whole, and the dock is no wider for it
+   (#2345).
 7. The rows still read their own store rows after the sort: a fresh read of the states,
    an undo and the stored windows land on the right molecule.
 8. A selection stays inside the §11.2 per-trace budget with the dock open.
@@ -279,6 +280,60 @@ def test_the_dock_shows_the_values_compute_features_returned(qtbot, shell, tmp_p
     flags = shell.ranker_panel.flag_text
     assert "second molecule in the aperture" in flags
     assert "acceptor-then-donor bleach: not computed by this version" in flags
+
+
+def _cut_names(table) -> list[str]:
+    """The names of the table's first column that their cell is too narrow or too low for."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    margin = table.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_FocusFrameHMargin) + 1
+    width = table.columnWidth(0) - 2 * margin
+    wrap = int(QtCore.Qt.TextFlag.TextWordWrap)
+    cut = []
+    for row in range(table.rowCount()):
+        name = table.item(row, 0).text()
+        needs = table.fontMetrics().boundingRect(QtCore.QRect(0, 0, width, 10_000), wrap, name)
+        if needs.width() > width or needs.height() > table.rowHeight(row):
+            cut.append(name)
+    return cut
+
+
+def test_each_feature_name_shows_whole_in_the_default_dock(qtbot, shell, tmp_path) -> None:
+    from tether.services.ranking import FEATURE_DISPLAY
+
+    project, _ = ranked_store(tmp_path)
+    shell.window.show()
+    _open(qtbot, shell, project.path)
+    table = shell.ranker_panel._table
+    names = [label for label, _unit in FEATURE_DISPLAY.values()]
+    for row in (1, 4):
+        shell.molecule_list.setCurrentRow(row)
+        shell.ranker_panel.widget.grab()  # lays the table out, as a paint does
+        assert [name for name, _value, _unit in shell.ranker_panel.rows()] == names
+        assert _cut_names(table) == []
+        assert table.horizontalScrollBar().maximum() == 0  # every column is in view
+    assert [table.item(r, 0).toolTip() for r in range(table.rowCount())] == names
+
+
+def test_the_names_do_not_widen_the_dock_and_follow_its_width(qtbot) -> None:
+    from tether.gui.ranker_panel import RankerPanel
+    from tether.services.ranking import FEATURE_DISPLAY, FeatureValue
+
+    panel = RankerPanel()
+    qtbot.addWidget(panel.widget)
+    empty = panel.widget.minimumSizeHint().width()
+    values = [FeatureValue(n, *shown, -1.234e-05) for n, shown in FEATURE_DISPLAY.items()]
+    panel.show_molecule(0.5, values)
+    panel.widget.show()
+    least = panel.widget.minimumSizeHint().width()
+    assert least == empty
+    for width in (least, 2 * least, least):
+        panel.widget.resize(width, 700)
+        panel.widget.grab()
+        assert _cut_names(panel._table) == []
+    panel._table.hide()  # the other parts of the dock ask for as much width as it has
+    panel.widget.widget().layout().activate()
+    assert panel.widget.minimumSizeHint().width() == least
 
 
 # --- 7. each row keeps its own store row --------------------------------------------------
