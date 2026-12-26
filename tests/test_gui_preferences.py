@@ -216,10 +216,14 @@ def test_the_side_widths_of_a_layout_round_trip_and_a_bad_one_is_left_out(prefs:
     assert layout is not None and layout.side_widths == widths
 
     data = json.loads(prefs.read_text(encoding="utf-8"))
-    data["layout"]["side_widths"] = {"curate": {"left": 0, "right": 640}, "prepare": [504]}
+    data["layout"]["side_widths"] = {
+        "curate": {"left": 0, "right": 640},
+        "prepare": [504],
+        "analyze": {"left": 10**11},  # Qt cannot take it
+    }
     prefs.write_text(json.dumps(data), encoding="utf-8")
     layout = stored_layout(prefs)
-    assert layout is not None and layout.side_widths == {"curate": {"right": 640}}
+    assert layout is not None and layout.side_widths == {"curate": {"right": 640}, "analyze": {}}
 
 
 def test_the_curator_name_defaults_to_the_login_and_can_be_set_and_unset(prefs: Path) -> None:

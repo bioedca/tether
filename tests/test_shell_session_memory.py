@@ -1395,7 +1395,7 @@ def restart(launch, qapp, monkeypatch):
     shrinks a restored window to the screen, and that of the tests is 800 px wide."""
     from pyqtgraph.Qt import QtWidgets
 
-    def _restart(first, project: Path):
+    def _restart(first, project: Path, section: str = "curate"):
         size = first.window.size()
         first.close()
         monkeypatch.setattr(
@@ -1404,6 +1404,7 @@ def restart(launch, qapp, monkeypatch):
             lambda window, _geometry: (window.resize(size), True)[1],
         )
         second = launch()
+        second.set_section(section)
         second.show()
         _settle(qapp)
         assert second.load_project(project) is not None
@@ -1491,11 +1492,12 @@ def test_each_section_gets_its_own_dock_widths_back_after_a_restart(
     assert second.browser_dock.width() == browser
 
 
+@pytest.mark.parametrize("opens_in", ["curate", "prepare"])
 def test_a_layout_stored_without_section_widths_keeps_those_of_curate(
-    launch, restart, prefs, tmp_path, qapp, desktop_screen
+    launch, restart, prefs, tmp_path, qapp, desktop_screen, opens_in
 ) -> None:
     """A version before #2289 stored the layout: Curate shows as it was, and the Import dock
-    gets the width it needs."""
+    gets the width it needs, also when a start opens in Prepare."""
     import json
 
     from tether.gui.shell import TetherShell
@@ -1517,12 +1519,16 @@ def test_a_layout_stored_without_section_widths_keeps_those_of_curate(
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(TetherShell, "_save_layout", save_as_before)
-        second = restart(first, project)
-    assert second.browser_dock.width() == browser
-    second.set_section("prepare")
-    _settle(qapp)
+        second = restart(first, project, opens_in)
+    if opens_in == "curate":
+        assert second.browser_dock.width() == browser
+        second.set_section("prepare")
+        _settle(qapp)
     (dock,) = second.section_docks("prepare")
     assert dock.width() >= _needed_width(second, dock) > browser
+    # Closed from Prepare: the next start still has the width of Curate, seen before or not.
+    third = restart(second, project)
+    assert third.browser_dock.width() == browser
 
 
 def test_a_dock_built_later_keeps_the_widths_of_a_restored_layout(

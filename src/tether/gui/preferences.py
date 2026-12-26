@@ -616,12 +616,20 @@ def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
     )
 
 
+#: The widest stored side dock area, in pixels: the largest width that Qt gives a widget.
+_SIDE_MAX_WIDTH = 16777215
+
+
 def _side_widths(value: object) -> dict[str, dict[str, int]] | None:
-    """Return the widths of ``value`` that are whole pixels above 0, or ``None`` for no object."""
+    """Return the widths of ``value`` from 1 to `_SIDE_MAX_WIDTH`, or ``None`` for no object."""
     if not isinstance(value, dict):
         return None
     return {
-        section: {side: width for side, width in sides.items() if type(width) is int and width > 0}
+        section: {
+            side: width
+            for side, width in sides.items()
+            if type(width) is int and 0 < width <= _SIDE_MAX_WIDTH
+        }
         for section, sides in value.items()
         if isinstance(sides, dict)
     }

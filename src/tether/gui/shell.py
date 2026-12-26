@@ -7151,6 +7151,10 @@ class TetherShell:
         if not self._window.isVisible() or self._holds(section_id):
             return
         self._fitted_sections.add(section_id)
+        if section_id != CURATE_SECTION and self._section_widths.get(CURATE_SECTION) == {}:
+            # A layout stored before #2289, with Curate not shown yet: the sides still have the
+            # widths that Qt restored, and this section is about to change them.
+            self._section_widths[CURATE_SECTION] = self._side_widths(section_id)
         if section_id in self._section_widths:
             self._set_side_widths(section_id, self._section_widths[section_id])
             return
