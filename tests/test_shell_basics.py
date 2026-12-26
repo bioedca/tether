@@ -936,7 +936,7 @@ def test_the_s_key_and_menu_item_hide_and_show_the_idealized_path(shell, qtbot, 
         (int(QtCore.Qt.Key.Key_S.value), 0)
     ]
     action = shell._act_show_idealized
-    assert action.text() == _menu_key_text("Show &idealized path", "S")
+    assert action.text() == _menu_key_text("Show ideali&zed path", "S")
     assert action.isCheckable() and action.isChecked() and action.isEnabled()
     dock = shell.trace_dock
     n = dock.trace.n_frames
