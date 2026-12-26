@@ -110,7 +110,7 @@ class MapCreateRequest(Request):
     bead pair that a person left out of the fit by its donor position, ``"X,Y"`` in pixels
     of the donor channel ([`pair_key`][tether.imaging.beadmap.pair_key]). The name means the
     nearest matched pair within the pairing tolerance (2 px, PRD §11.2); one with no pair
-    there changes nothing (#917).
+    there changes nothing (#917), and with ``accept`` the acceptance is not recorded (#2349).
 
     ``project`` is the ``.tether`` project that records the map's acceptance. With
     ``accept`` the person ``by`` accepts the map there (``None`` reads the name as
@@ -183,7 +183,9 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     replaces a file, so a map another session saves at ``output`` while this one is
     fitted is kept, and this run is refused. A map over the RMS gate is still saved:
     it carries its low-confidence verdict, as the native fit does (§7.1). The report
-    ([`report_paths`][]) is moved into place after the map, by the same rule.
+    ([`report_paths`][]) is moved into place after the map, by the same rule. With
+    ``accept`` and a removed pair that the fit does not have, both are written for the
+    person to look at, and the run then fails with no acceptance recorded (#2349).
 
     An ``overwrite`` replacement holds the output's writer lock
     ([`publish_lock`][tether.project.lock.publish_lock]) as ``tether extract
@@ -314,6 +316,8 @@ def run(request: MapCreateRequest, *, approvals: Any = None) -> MapCreateResult:
     finally:
         for path in (tmp, tmp_report, tmp_png):
             path.unlink(missing_ok=True)
+    if request.accept:
+        _refuse_lost_pairs(request, result.evidence)
     accepted = _accept(request, asset, report, gate=gate, actor=actor, map_sha256=digest)
     made = _result(asset, output, report, png, accepted)
     return dataclasses.replace(made, evidence=result.evidence)
@@ -508,6 +512,19 @@ def _check_acceptance(request: MapCreateRequest, approvals: ApprovalGate | None)
     if not name.strip():
         raise RequestRefused("an acceptance needs the name of the person (--by)")
     return name
+
+
+def _refuse_lost_pairs(request: MapCreateRequest, evidence: BeadEvidence) -> None:
+    """Refuse to accept a map that still holds a pair the person asked to remove (#2349)."""
+    from tether.imaging.beadmap import pair_key  # noqa: PLC0415
+
+    # One pair can be written in two ways ("12,7.5" and "12, 7.50"); the fit takes it once.
+    lost = current_names(evidence, {pair_key(name) for name in request.removed_pairs})[1]
+    if lost:
+        raise CommandFailed(
+            f"the map is written to {request.output}, but its acceptance is not recorded: "
+            f"the fit has no matched pair to remove at {' or '.join(lost)}"
+        )
 
 
 def _accept(
