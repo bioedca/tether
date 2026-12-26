@@ -636,7 +636,8 @@ and Ctrl+3 for Analyze. On macOS, use Cmd.
 
 The section bar also shows the next step that `tether status` gives for the open project.
 Click **Go to** on the bar to open the section of that step. A project made from imported
-traces opens in **Curate and correct**.
+traces opens in **Curate and correct**. While a background task runs, the bar keeps its step.
+The window reads the next step again when the task ends.
 
 In the section of the next step, the bar has no **Go to** button. It names the control to use
 instead, such as the keys that accept and reject. In a narrow window, a long step ends in "…".
