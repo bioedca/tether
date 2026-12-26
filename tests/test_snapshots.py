@@ -5,8 +5,9 @@
 Locks the acceptance criteria of #943: an export writes a snapshot with its fields; the trace
 ids, the windows, the correction version and the fit are found from it; a snapshot does not
 change and a new export makes a new version; a new version of the set marks it stale and it
-stays readable; the files and the snapshot are written together or not at all. The stores come
-from the shared test-only builders; nothing here is a scientific oracle.
+stays readable; the files and the snapshot are written together or not at all. #2323 adds the
+mark of a fit that is made again under the same name. The stores come from the shared
+test-only builders; nothing here is a scientific oracle.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from tether.analysis.saved_selection import SavedSelection  # noqa: E402
 from tether.io.schema import SCHEMA_VERSION, TABLE  # noqa: E402
 from tether.project import Project, jobs, lock  # noqa: E402
 from tether.project import analysis_sets as sets  # noqa: E402
+from tether.project import idealize as fits  # noqa: E402
 from tether.project import readiness as rd  # noqa: E402
 from tether.project import snapshots as snap  # noqa: E402
 from tether.project.correction_states import AnalysisMode  # noqa: E402
@@ -265,6 +267,134 @@ def test_a_change_of_the_membership_marks_the_snapshot_and_it_stays_readable(
     # A figure of the old version is stale from the start, so it replaces nothing.
     assert _export(project, plots[1], tmp_path / "out").snapshot.stale.edge == 24
     assert f"Result snapshot {second.instance}" in listed()
+
+
+def _refit(project: Project, *, guard=None, overwrite: bool = True, **changes) -> None:
+    """Write the stored model again under its name, with ``changes``, as a fit does."""
+    old = dict(vars(fits.read_idealization(project, MODEL)))
+    old["selected_by"] = old.pop("nstates_selected_by")
+    fits.write_idealization_model(
+        project.path, dtype="FRET", overwrite=overwrite, write_guard=guard, **(old | changes)
+    )
+
+
+def _tdp_snapshot(project: Project, keys: list[str], folder: Path) -> snap.ResultSnapshot:
+    version = _frozen(project, _definition(keys))
+    composition = _composition(project, version, plot=TDP, model_name=MODEL)
+    return _export(project, composition, folder).snapshot
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+def test_a_new_fit_with_the_same_name_marks_the_snapshot_and_it_stays_readable(
+    owner, tmp_path, guarded
+) -> None:
+    project, keys = owner
+    version = _frozen(project, _definition(keys))
+    drawn = _export(
+        project, _composition(project, version, plot=TDP, model_name=MODEL), tmp_path / "out"
+    ).snapshot
+    no_fit = _export(project, _composition(project, version), tmp_path / "out").snapshot
+    _refit(project, guard=project._assert_writable if guarded else None, model_type="another")
+
+    marked, unmarked = snap.read_result_snapshots(project.path)
+    assert (marked.stale.edge, marked.stale.upstream_instance) == (25, MODEL)
+    assert replace(marked, stale=None) == drawn
+    assert marked.table("data") == drawn.table("data")
+    assert unmarked == no_fit
+    assert fits.read_idealization(project, MODEL).model_type == "another"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"nstates": 3},
+        {"selected_by": "imported"},
+        {"intensity_quantity": "raw"},
+        {"input_hashes": ["a", "b", "c", "d"]},
+    ],
+    ids=lambda c: next(iter(c)),
+)
+def test_each_part_of_the_identity_of_a_fit_marks_the_snapshot(owner, tmp_path, changes) -> None:
+    project, keys = owner
+    old = _tdp_snapshot(project, keys, tmp_path / "out")
+    _refit(project, **changes)
+    assert snap.read_drawn_fit(project.path, MODEL).sha256 != old.fits[0].sha256
+    assert snap.read_result_snapshot(project.path, 1).stale.edge == 25
+
+
+def test_a_fit_with_the_same_identity_marks_nothing(owner, tmp_path) -> None:
+    project, keys = owner
+    old = _tdp_snapshot(project, keys, tmp_path / "out")
+    _refit(project, created_utc="2027-01-01T00:00:00+00:00", app_version="later", elbo=2.0)
+    now = snap.read_drawn_fit(project.path, MODEL)
+    assert (now.sha256, now.app_version) == (old.fits[0].sha256, "later")
+    assert snap.read_result_snapshots(project.path) == [old]
+
+
+def test_a_refit_that_is_refused_or_not_published_marks_nothing(owner, tmp_path) -> None:
+    project, keys = owner
+    old = _tdp_snapshot(project, keys, tmp_path / "out")
+    fit = snap.read_drawn_fit(project.path, MODEL)
+    with pytest.raises(FileExistsError, match="already exists"):
+        _refit(project, overwrite=False, model_type="another")
+
+    def lost_when_the_copy_is_complete() -> None:
+        for copy in project.path.parent.glob(".*.idealization.tmp"):
+            with h5py.File(copy, "r") as f:
+                if f["idealization"][MODEL].attrs["type"] == "another":
+                    assert jobs.read_stale_marks(copy)
+                    raise RuntimeError("the lock was lost")
+
+    with pytest.raises(RuntimeError, match="the lock was lost"):
+        _refit(project, guard=lost_when_the_copy_is_complete, model_type="another")
+    assert snap.read_result_snapshots(project.path) == [old]
+    assert snap.read_drawn_fit(project.path, MODEL) == fit
+
+
+def test_a_stop_of_a_refit_in_place_leaves_the_mark_and_the_old_model(
+    owner, tmp_path, monkeypatch
+) -> None:
+    project, keys = owner
+    old = _tdp_snapshot(project, keys, tmp_path / "out")
+
+    def stop(*_args) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(fits, "_fill_model_group", stop)
+    with pytest.raises(KeyboardInterrupt):
+        _refit(project, model_type="another")
+    assert snap.read_drawn_fit(project.path, MODEL) == old.fits[0]
+    assert snap.read_result_snapshot(project.path, 1).stale.edge == 25
+
+
+def test_a_fit_that_is_replaced_after_the_figure_was_drawn_marks_the_new_snapshot(
+    owner, tmp_path, monkeypatch
+) -> None:
+    project, keys = owner
+    save = service.save_result_snapshot
+
+    def refit_then_save(*args, **kwargs):
+        _refit(project, model_type="another")
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(service, "save_result_snapshot", refit_then_save)
+    assert _tdp_snapshot(project, keys, tmp_path / "out").stale.edge == 25
+
+
+def test_a_new_fit_in_a_linked_project_sets_no_mark(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    members = {OWNER: tuple(keys), ref: tuple(theirs)}
+    version = _frozen(project, _definition(keys, members=members))
+    composition = _composition(other, version, plot=TDP, model_name=MODEL)
+    old = _export(project, composition, tmp_path / "out").snapshot
+    assert old.fits[0].instance == f"{ref}/{MODEL}"
+    # The writer of the linked project cannot write to the owner: docs/reference/exports.md.
+    _refit(other, model_type="another")
+    # A fit of the owner with the same name is another fit, so it marks nothing either.
+    _refit(project, model_type="another")
+    assert snap.read_result_snapshots(project.path) == [old]
 
 
 def test_a_snapshot_that_was_changed_by_hand_is_refused(owner, tmp_path) -> None:

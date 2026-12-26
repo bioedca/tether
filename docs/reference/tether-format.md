@@ -1919,8 +1919,10 @@ readable when its files are gone.
   `<snapshot_id>/v<version>` of the node `result_snapshot`, and its identity is
   `<version>:<document_sha256>`. Its [recorded inputs](#jobs-recorded-inputs-and-stale-marks) are
   the version of the analysis set and each fit.
-- **Stale snapshots.** A new version of the set marks each snapshot of an earlier version. The
-  snapshot stays readable. A new snapshot from an earlier version is marked when it is made.
+- **Stale snapshots.** A new version of the set marks each snapshot of an earlier version. A new fit
+  with the name of a drawn fit of the same project marks the snapshot when its `sha256` differs. The
+  snapshot stays readable. A new snapshot from an earlier version, or from a fit that was replaced
+  since, is marked when it is made.
 - **Names.** A subset export with `curator_alias` aliases the `actor` of a person.
 - **Subsets.** A subset export has each row of `result_snapshots`. It has the group `v<version>` of
   tables only when it has every molecule of the `series` of that snapshot.
