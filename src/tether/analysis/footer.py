@@ -76,8 +76,8 @@ class SeriesReplicates:
     label
         The name of the series.
     movies
-        The movie of each molecule that was read for the series, by ``molecule_id``. The
-        movie is the technical replicate. It is ``""`` for a molecule with no linked movie.
+        The movie of each molecule that was read for the series, by ``molecule_id``. It is
+        ``""`` for a molecule with no linked movie.
     biological
         The biological replicate of each movie that has one.
     drawn
@@ -86,6 +86,10 @@ class SeriesReplicates:
         transition-density plot.
     analysis_set
         The analysis-set version that the series draws, as ``name, version N``, or ``None``.
+    technical
+        The technical replicate of a movie that is not one of its own. Two movies with one
+        ``technical`` id count as one movie: the same file, twice in the project. The level
+        still needs a biological replicate for each of the two, as it does for the intervals.
     """
 
     label: str
@@ -93,6 +97,7 @@ class SeriesReplicates:
     biological: Mapping[str, str] = field(default_factory=dict)
     drawn: int | None = None
     analysis_set: str | None = None
+    technical: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def nested(self) -> bool:
@@ -261,6 +266,7 @@ def _replicates(series: Sequence[SeriesReplicates]) -> list[str]:
             "",
             {molecule: movie for s in same for molecule, movie in s.movies.items()},
             {m: name for s in same for m, name in s.biological.items() if m not in without},
+            technical={m: file for s in same for m, file in s.technical.items()},
         )
         sentences.append(f"{len(same)} of the {len(series)} series: {_level(total)}.")
     return sentences
@@ -268,7 +274,8 @@ def _replicates(series: Sequence[SeriesReplicates]) -> list[str]:
 
 def _level(series: SeriesReplicates) -> str:
     """Return the replicate level of one series, with its counts."""
-    movies = {m for m in series.movies.values() if m}
+    linked = {m for m in series.movies.values() if m}
+    movies = {series.technical.get(m, m) for m in linked}
     n = len(series.movies)
     counts = [_count(len(movies), "movie")] if movies else []
     counts.append(_count(n, "molecule"))
@@ -279,13 +286,13 @@ def _level(series: SeriesReplicates) -> str:
     if unlinked and movies:
         notes.append(f"{unlinked} with no linked movie")
     if series.nested:
-        named = {series.biological[m] for m in movies}
+        named = {series.biological[m] for m in linked}
         counts.insert(0, _count(len(named), "biological replicate"))
         level = NESTED
     elif movies:
         level = TECHNICAL_ONLY
-        without = sum(m not in series.biological for m in movies)
-        if without < len(movies):
+        without = len({series.technical.get(m, m) for m in linked - series.biological.keys()})
+        if any(m in series.biological for m in linked):
             notes.append(
                 f"{without} of the movies {'has' if without == 1 else 'have'} no biological "
                 "replicate"

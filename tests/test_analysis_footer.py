@@ -76,6 +76,26 @@ def test_a_series_is_nested_only_when_every_movie_has_a_biological_replicate() -
 
 
 @pytest.mark.parametrize(
+    ("biological", "text"),
+    [
+        ({"a": "1"}, f"{ft.TECHNICAL_ONLY}: 1 movie, 3 molecules (1 of the movies has no"),
+        ({"a": "1", "b": "1"}, f"{ft.NESTED}: 1 biological replicate, 1 movie, 3 molecules."),
+        ({"a": "1", "b": "2"}, f"{ft.NESTED}: 2 biological replicates, 1 movie, 3 molecules."),
+    ],
+)
+@pytest.mark.parametrize("n_series", [1, ft.SERIES_LISTED + 1])
+def test_one_file_twice_in_a_project_needs_a_biological_replicate_for_each(
+    biological, text, n_series
+) -> None:
+    """The file counts as one movie, but one assignment does not cover both of its movies."""
+    file = {"a": "file", "b": "file"}
+    series = [ft.SeriesReplicates("WT", TWO, biological, technical=file)] * n_series
+    footer = ft.figure_footer(_facts(*series))
+    assert text in footer
+    assert (ft.NESTED in footer) is (len(biological) == 2)
+
+
+@pytest.mark.parametrize(
     ("movies", "text"),
     [
         ({"m1": ""}, "No linked movie, so the replicates are not known: 1 molecule."),

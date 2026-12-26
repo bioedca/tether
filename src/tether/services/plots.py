@@ -1670,15 +1670,14 @@ def _series_replicates(
     """Return the replicates of one series, from the molecules that were read for it (#946)."""
     from tether.analysis.footer import SeriesReplicates  # noqa: PLC0415
 
-    # Two movies of one file are one technical replicate.
-    same = assigned.technical
-    movies = {m: same.get(cohort.movie_ids[m], cohort.movie_ids[m]) for m in cohort.molecule_ids}
-    biological = {same.get(m, m): name for m, name in assigned.biological.items()}
+    movies = {molecule: cohort.movie_ids[molecule] for molecule in cohort.molecule_ids}
     version = _set_version(entry)
     named = None if version is None else f"{version.definition.name}, version {version.version}"
     counted = result[0] if isinstance(result, tuple) else result  # the histogram of the overlay
     drawn = getattr(counted, "n_molecules", None)
-    return SeriesReplicates(entry.label, movies, biological, drawn, named)
+    return SeriesReplicates(
+        entry.label, movies, assigned.biological, drawn, named, assigned.technical
+    )
 
 
 def _default_footer(

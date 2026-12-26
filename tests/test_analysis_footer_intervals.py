@@ -239,6 +239,18 @@ def test_an_interval_that_cannot_be_made_gives_its_reason(rare) -> None:
     assert "CIs" not in outcome.footer and "unreliable" not in outcome.footer
 
 
+def test_the_footer_and_the_intervals_agree_on_a_file_that_is_twice_in_the_project(rare) -> None:
+    """One of its two movies has no biological replicate, so neither calls the series nested."""
+    path, preparations = rare
+    biological = {m: name for m, name in preparations.biological.items() if m != "m1"}
+    given = ReplicateAssignment(biological, technical={"m0": "sha", "m1": "sha"})
+    series = [PlotSeries("all")]
+    outcome = compose_plot(path, HISTOGRAM, series, intervals=True, replicates=given)
+    assert "No error bars: 1 movie with no biological replicate." in outcome.footer
+    assert "1 of the movies has no biological replicate" in outcome.footer
+    assert ft.NESTED not in outcome.footer
+
+
 # --- the sentences themselves -------------------------------------------------------------------
 
 
