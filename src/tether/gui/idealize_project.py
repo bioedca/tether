@@ -1466,7 +1466,7 @@ class IdealizeProjectDialog:
         self._analyze.clicked.connect(self._show_in_analyze)
 
         layout = QtWidgets.QVBoxLayout(dialog)
-        layout.addWidget(self._choose_page)
+        layout.addWidget(self._choose_page, 1)
         layout.addWidget(self._replaces)
         if self._conditions is not None:
             layout.addWidget(self._conditions.existing)
@@ -1477,6 +1477,12 @@ class IdealizeProjectDialog:
         layout.addWidget(self._elapsed)
         layout.addWidget(self._summary)
         layout.addWidget(self._results, 1)
+        # Takes the free height where neither of the two is shown, as during a fit.
+        layout.addItem(
+            QtWidgets.QSpacerItem(
+                0, 0, QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding
+            )
+        )
         layout.addWidget(buttons)
         # Enter starts the fit (#2141). A button is the dialog's default only once it is in the
         # dialog: made the default before, Qt gave Enter to the first button, **Locate…**.
