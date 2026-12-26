@@ -65,6 +65,7 @@ from tether.project.labels import CurationLabel
 from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS
 
 __all__ = [
+    "OMITTED_WITH_ALIAS",
     "USER_NAME_FIELDS",
     "ExportResult",
     "export_deeplasi_txt",
@@ -707,6 +708,11 @@ PATH_ATTRS: frozenset[str] = frozenset({"artifact_path"})
 #: ``tests/test_export_subset_aliases.py`` fails until it is.
 JSON_USER_KEYS: dict[str, str] = {"owner": "user"}
 
+#: Datasets that a copy with ``curator_alias`` **leaves out** (#1989). Today this is the
+#: deposit metadata record (ADR-0166): its authors are real names with their affiliations and
+#: ORCID iDs, and it serves a deposit, which copies the project itself and not this copy.
+OMITTED_WITH_ALIAS: frozenset[str] = frozenset({"/settings/deposit_metadata"})
+
 
 def _name_fields(dtype: np.dtype) -> list[str]:
     """The fields in ``dtype`` that can store a user name."""
@@ -898,8 +904,9 @@ def _copy_group_aliased(
 
     A name-bearing dataset is built from its aliased rows (never copied and then
     overwritten, because HDF5 does not reclaim the old string bytes), and a path in
-    [`PATH_ATTRS`][] is written as its file name only; everything else is copied
-    verbatim with [`h5py.Group.copy`][].
+    [`PATH_ATTRS`][] is written as its file name only. A dataset of
+    [`OMITTED_WITH_ALIAS`][] is left out; everything else is copied verbatim with
+    [`h5py.Group.copy`][].
     """
     import h5py  # noqa: PLC0415
 
@@ -911,6 +918,8 @@ def _copy_group_aliased(
         if f"{src_group.name}/{member}" in left_out:  # type: ignore[attr-defined]
             continue
         item = src_group[member]  # type: ignore[index]
+        if item.name in OMITTED_WITH_ALIAS:
+            continue
         if isinstance(item, h5py.Group):
             _copy_group_aliased(item, dst_group, aliases, left_out)
         elif isinstance(item, h5py.Dataset) and (
@@ -1051,8 +1060,9 @@ def _copy_verbatim_groups(
     Preserves ``/conditions`` (+ its per-condition category lists and re-key audit),
     ``/settings`` (extraction provenance), ``/calibration``, and ``/models`` intact —
     small metadata that keeps the subset self-describing and referentially complete.
-    With ``aliases`` the copy replaces the user names in those metadata groups. The
-    candidates of a model scan stay behind ([`_SUBSET_LEFT_OUT`][]).
+    With ``aliases`` the copy replaces the user names in those metadata groups and leaves
+    out the datasets of [`OMITTED_WITH_ALIAS`][]. The candidates of a model scan stay
+    behind ([`_SUBSET_LEFT_OUT`][]).
     """
     from tether.project.snapshots import tables_to_leave_out  # noqa: PLC0415
 
@@ -1336,7 +1346,8 @@ def export_subset_tether(
     ``<curator_alias>-1``, ``<curator_alias>-2``, … in the order first met, so one
     person keeps one alias and multi-curator analysis still works. A full path in
     ``PATH_ATTRS`` can include the user name. Only its file name is kept, such as for
-    the model file of each ``/models`` reference. The provenance records that aliasing
+    the model file of each ``/models`` reference. The deposit metadata record, whose
+    authors are real names, is left out (#1989). The provenance records that aliasing
     was used and the number of names replaced. The source registry (#912) is copied, and a
     registry path outside the project's folder keeps only its file name, so the copy holds
     no absolute private path from it. The option does not remove
