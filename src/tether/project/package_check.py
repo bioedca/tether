@@ -295,6 +295,8 @@ def check_package(
     projects: Iterable[str | os.PathLike[str]],
     *,
     map_files: Iterable[str | os.PathLike[str]] = (),
+    analysis_sets: Iterable[str] = (),
+    results: Iterable[str] = (),
     located: Mapping[tuple[str | os.PathLike[str], str], str | os.PathLike[str]] | None = None,
     download: bool = False,
     limits: RecordLimits = ZENODO_RECORD_LIMITS,
@@ -304,8 +306,8 @@ def check_package(
 ) -> PackageCheck:
     """Check the package of ``projects`` before it is written or uploaded (FR-DEPOSIT-2).
 
-    The plan is [`plan_package`][tether.project.package.plan_package] with ``map_files``
-    and ``located`` (the project and the source id of a
+    The plan is [`plan_package`][tether.project.package.plan_package] with ``map_files``,
+    ``analysis_sets``, ``results`` (#1853) and ``located`` (the project and the source id of a
     [`MissingSource`][tether.project.package.MissingSource], and the file found again for
     it). Each source of the plan is then read once with the link-again step of #638,
     [`check_relocated`][tether.services.movie_locations.check_relocated], against the
@@ -348,7 +350,13 @@ def check_package(
         cancel.raise_if_cancelled()
     projects, map_files = tuple(projects), tuple(map_files)
     plan = plan_package(
-        projects, map_files=map_files, located=located, download=download, cancel=cancel
+        projects,
+        map_files=map_files,
+        analysis_sets=analysis_sets,
+        results=results,
+        located=located,
+        download=download,
+        cancel=cancel,
     )
     # A source with the recorded checksum and the name of another enters the package once,
     # but each of them is read: an intact copy never hides a changed one (#958).

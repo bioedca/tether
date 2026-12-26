@@ -387,9 +387,11 @@ def outcome_message(fit: ProjectFit, result: IdealizeResult) -> str:
         refit = next((r for r in result.refits if r.model_name == fit.method), None)
         if stored is None or refit is None:
             return f"Idealize project: no molecule of the {fit.method} model is stale"
+        skipped = refit.n_rows - stored.n_molecules
         return (
             f"Refitted the {fit.method} model ({label}): {stored.nstates} states, "
-            f"{stored.n_molecules} molecules fitted, {refit.n_stale} of them stale"
+            f"{stored.n_molecules} molecules fitted{_stale_part(refit.n_stale, skipped)}"
+            + (f", {skipped} skipped" if skipped else "")
         )
     if stored is None:
         return "Idealize project: no model was written"
@@ -525,6 +527,17 @@ def _skipped_line(skipped: Mapping[str, int]) -> str:
     return f"Skipped: {', '.join(parts)}." if parts else "Skipped: none."
 
 
+def _stale_part(n_stale: int, skipped: int) -> str:
+    """Return the words on the stale molecules of a refit, after its count of molecules fitted.
+
+    A molecule that the refit *skipped* can be one of the stale ones, so they are then not
+    said to be among the fitted ones (#2348).
+    """
+    if skipped:
+        return f"; {n_stale} {'was' if n_stale == 1 else 'were'} stale before the refit"
+    return f", {n_stale} of them stale"
+
+
 def fit_summary(fit: ProjectFit, result: IdealizeResult, skipped: Mapping[str, int]) -> str:
     """Return the summary the dialog ends with (#1971).
 
@@ -538,8 +551,9 @@ def fit_summary(fit: ProjectFit, result: IdealizeResult, skipped: Mapping[str, i
         if stored is None or refit is None:
             return f"No molecule of the {fit.method} model was stale, so nothing was refitted."
         return (
-            f"Refitted {stored.n_molecules} molecules with {label}, {refit.n_stale} of them "
-            f"stale. Model {stored.model_name}: {stored.nstates} states.\n"
+            f"Refitted {stored.n_molecules} molecules with {label}"
+            f"{_stale_part(refit.n_stale, sum(skipped.values()))}. "
+            f"Model {stored.model_name}: {stored.nstates} states.\n"
             f"{_skipped_line(skipped)}"
         )
     if stored is None:
