@@ -511,6 +511,8 @@ class ModelSession:
         self.unavailable: str | None = (
             None if writable else (read_only_reason or "the project is open read-only")
         )
+        #: The ``unavailable`` that a model file which is not loaded set, else ``None`` (#2386).
+        self._file_refused: str | None = None
         self._writable = writable
         self._stack = ExitStack()
         self._writer: ModelWriter | None = None
@@ -578,6 +580,45 @@ class ModelSession:
             "loads one only after you choose it with Load model…"
         )
 
+    def _refuse_file(self, problem: str, unavailable: str) -> None:
+        """Keep why the file at ``path`` is not used, until it is loaded or gone (#2386)."""
+        self.problem = problem
+        if self.unavailable is None:
+            self.unavailable = self._file_refused = unavailable
+
+    def _refuse_untrusted(self) -> str:
+        """Keep that the file is not trusted, and return the reason."""
+        problem = self._untrusted_text()
+        self._refuse_file(
+            problem,
+            "the model file is not loaded; load it first (Load model…)"
+            if self.model is None
+            else "the model file changed after it was loaded; load it again (Load model…)",
+        )
+        return problem
+
+    def recheck(self) -> bool:
+        """End a refusal for a model file that was not loaded, once that file is gone (#2386).
+
+        The session is then as a new one with no file: an earlier version that it had loaded is
+        dropped with its lock, because no fit can continue it. Looks for the file only while the
+        session keeps such a refusal; a file that cannot be looked for keeps it. Returns whether
+        the refusal ended.
+        """
+        if self._file_refused is None:
+            return False
+        try:
+            self.path.stat()
+        except FileNotFoundError:
+            if self.unavailable == self._file_refused:  # not a later reason, such as a lock
+                self.close()
+                self.model = self.sha256 = self.unavailable = None
+            self.problem = self._file_refused = None
+            return True
+        except OSError:
+            pass
+        return False
+
     def _load(self, *, trust_file: bool = False) -> None:
         from tether.ml.persistence import PortableModelError, load_model  # noqa: PLC0415
         from tether.project.lock import LockError  # noqa: PLC0415
@@ -598,8 +639,7 @@ class ModelSession:
         if digest is None:
             return
         if not (trust_file or self.trusts(digest)):
-            self.problem = self._untrusted_text()
-            self.unavailable = self.unavailable or "load the model file first (Load model…)"
+            self._refuse_untrusted()
             return
         try:
             if self._take_lock():
@@ -654,28 +694,39 @@ class ModelSession:
         Returns ``(parent, None)``, where ``parent`` is ``None`` for a first fit, or
         ``(None, reason)`` when this session cannot fit the condition's model: another session
         holds the lock, or the file is not trusted, cannot be read or is of another condition.
-        A file that is not trusted is not unpickled.
+        A file that is not trusted is not unpickled. When the file is not trusted or is of
+        another condition, the session keeps the reason in ``problem`` and ``unavailable`` until
+        [`recheck`][] finds no file (#2386), and does not keep a lock that this call took.
         """
         from tether.ml.persistence import PortableModelError  # noqa: PLC0415
         from tether.project.lock import LockError  # noqa: PLC0415
         from tether.project.model_artifact import artifact_sha256  # noqa: PLC0415
 
+        held = self.owner
         try:
             if not self.trusts(artifact_sha256(self.path)):
-                return None, self._untrusted_text()
+                return None, self._refuse_untrusted()
         except OSError as exc:
             return None, str(exc)
         if not self._take_lock():
             return None, self.unavailable or "the model's lock is not held"
         assert self._writer is not None
         if not self.trusts(self._writer.base_sha256):  # it changed before the lock was taken
-            return None, self._untrusted_text()
+            if not held:
+                self.close()
+            return None, self._refuse_untrusted()
         try:
             parent = self._writer.load()
         except (LockError, OSError, PortableModelError) as exc:
             return None, str(exc)
         if parent is not None and parent.condition_id != self.condition_id:
-            return None, f"{self.path} is the model of another condition"
+            if not held:
+                self.close()
+            problem = f"{self.path} is the model of another condition"
+            self._refuse_file(
+                problem, "the model file is of another condition; load another one (Load model…)"
+            )
+            return None, problem
         return parent, None
 
     def refresh(self) -> None:

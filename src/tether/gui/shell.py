@@ -4140,7 +4140,7 @@ class TetherShell:
             problem = f"The values of this molecule cannot be shown: {exc}"
             panel.show_problem(problem)
             self._status(f"Ranker: {problem}", Level.WARNING)
-        self._show_condition_model(row)
+        self._show_condition_model(row, selected=True)
 
     # --- the condition's model: load, retrain, save (#640) --------------------
 
@@ -4285,8 +4285,11 @@ class TetherShell:
             return "Idealize in progress; wait for it to finish"
         return None
 
-    def _show_condition_model(self, row: int) -> None:
+    def _show_condition_model(self, row: int, *, selected: bool = False) -> None:
         """Show the model of the condition of list row ``row`` and the state of its actions.
+
+        ``selected`` says that the curator selected the row now: a refusal for a model file
+        then ends when that file is gone (#2386).
 
         It never raises, for the same reason as [`_show_ranker_row`][]: when the model cannot
         be shown, the area and a message say so, and every action is off (#1885).
@@ -4299,6 +4302,9 @@ class TetherShell:
         try:
             cid = self._condition_of_row(row)
             session = self._model_sessions.get(cid) if cid is not None else None
+            ended = selected and session is not None and session.recheck()
+            if ended and self._retrain_movie is not None:  # its offer named the file that is gone
+                self._offer_retrain(self._retrain_movie)
             text = "" if session is None else session.summary()
             seed = self._seed_text(session)
             actions = self._model_actions(session)
@@ -4605,8 +4611,12 @@ class TetherShell:
         from tether.gui.messages import Level
 
         text = f"Retrain unavailable: {reason}."
+        cid = self._condition_of_row(self._molecule_list.currentRow())
+        session = self._model_sessions.get(cid) if cid is not None else None
         if self._ranker_panel is not None:
-            self._ranker_panel.set_offer(text)
+            # The model area gives the reason for a refused file: the dock says it once (#2386).
+            shown = session is not None and session.problem == reason
+            self._ranker_panel.set_offer("" if shown else text)
         self._status(f"Ranker: {text}", Level.WARNING)
         self._show_condition_model(self._molecule_list.currentRow())
 
@@ -4845,6 +4855,8 @@ class TetherShell:
             except Exception as exc:  # noqa: BLE001 - the model is in use; only the record failed
                 note = f" The project does not record it: {exc}."
         self._resort_by_model(cid)
+        if self._retrain_movie is not None:
+            self._offer_retrain(self._retrain_movie)  # it can say that this file is not loaded
         self._status(
             f"Ranker: the model of condition {cid} is {new.path}. The next movies are sorted by "
             f"it; the movie that is open keeps its order.{note}"

@@ -354,6 +354,10 @@ you choose it. To load it, select **Load model…** and choose the file. Choose 
 file from a person that you trust. The application trusts the chosen version of the file
 until you quit it. It also trusts each model that it saves.
 
+A model file can also appear after you open the project. **Seed from another condition…** and
+**Retrain model** do not use such a file. The dock then says why, and both buttons are off.
+Load the file, or remove it and select another molecule of the condition.
+
 When a model file changes after you chose it, choose it again. A loaded model sorts the
 movies of its condition. **Load model…** can also choose another file. That model sorts the
 next movies, and the movie that is open keeps its order. A writable project then records the
