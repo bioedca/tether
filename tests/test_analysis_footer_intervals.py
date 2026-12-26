@@ -142,7 +142,9 @@ def test_the_figure_export_of_analyze_carries_the_limits_in_each_format(rare, tm
     # A PNG file has no text to read, so look for ink in each line of the footer.
     image = imread(result.paths["png"])
     (label,) = [t for t in outcome.figure.findobj(Text) if t.get_text().startswith(outcome.footer)]
-    outcome.figure.savefig(tmp_path / "same.png", dpi=image.shape[0] / 4.8)
+    outcome.figure.set_dpi(provenance["parameters"]["dpi"])  # the pixels of the file
+    outcome.figure.draw_without_rendering()
+    assert outcome.figure.bbox.height == image.shape[0]
     box = label.get_window_extent()
     lines = label._get_wrapped_text().count("\n") + 1
     assert lines >= 5
