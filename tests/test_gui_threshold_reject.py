@@ -842,6 +842,16 @@ def test_exclude_rejected_is_on_and_decides_the_project_fit(
     assert shell.molecule_view.filter_key == "all"
 
 
+def _keys_of(project, request, accepted_only) -> list[str]:
+    """The ``molecule_key`` of each molecule that the ``idealize`` command takes for *request*."""
+    from tether.services.idealize import fit_scope
+
+    scope = fit_scope(project, request.conditions)
+    key_of = {row.molecule_id: row.molecule_key for row in scope.rows}
+    taken = scope.taken(accepted_only=accepted_only, include_rejected=request.include_rejected)
+    return [key_of[molecule_id] for molecule_id in taken]
+
+
 def test_a_fit_with_rejected_molecules_takes_them_too(tmp_path, monkeypatch) -> None:
     from tether.gui.idealize_project import ProjectFit, fit_project
     from tether.services import idealize as service
@@ -849,8 +859,9 @@ def test_a_fit_with_rejected_molecules_takes_them_too(tmp_path, monkeypatch) -> 
     project, keys = ranked_store(tmp_path, movies=1)
     seen = {}
 
-    def run_held(request, _project, *, molecule_keys, **_kwargs):
-        seen["keys"], seen["include_rejected"] = list(molecule_keys), request.include_rejected
+    def run_held(request, _project, *, accepted_only, **_kwargs):
+        seen["keys"] = _keys_of(project, request, accepted_only)
+        seen["include_rejected"] = request.include_rejected
         return service.IdealizeResult(project=project.path)
 
     monkeypatch.setattr(service, "run_held", run_held)
@@ -953,8 +964,8 @@ def test_a_fit_with_rejected_molecules_alone_starts_when_they_are_included(
         project.reject(key)
     seen = {}
 
-    def run_held(request, _project, *, molecule_keys, **_kwargs):
-        seen["keys"] = list(molecule_keys)
+    def run_held(request, _project, *, accepted_only, **_kwargs):
+        seen["keys"] = _keys_of(project, request, accepted_only)
         return service.IdealizeResult(project=project.path)
 
     monkeypatch.setattr(service, "run_held", run_held)

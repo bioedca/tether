@@ -30,7 +30,7 @@ from tether.idealize_choices import IDEALIZE_METHODS
 from tether.services.base import CommandFailed, Request, RequestRefused, ServiceError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     import numpy as np
 
@@ -41,13 +41,16 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "METHODS",
     "FitFacts",
+    "FitRow",
+    "FitScope",
     "IdealizeRequest",
     "IdealizeResult",
     "ModelFacts",
     "ModelRefit",
     "SidecarUnavailable",
     "StoredPath",
-    "accepted_keys",
+    "fit_scope",
+    "fit_scopes",
     "parse_nstates_grid",
     "read_fit_facts",
     "run",
@@ -212,43 +215,114 @@ def _probe(supervision: SidecarSupervision) -> ProbeResult:
 _runner: Any = None
 
 
-def _selected_keys(project: Any, conditions: tuple[str, ...]) -> list[str] | None:
-    if not conditions:
-        return None
-    by_condition = project.molecules_by_condition()
-    missing = [c for c in conditions if c not in by_condition]
-    if missing:
-        known = ", ".join(by_condition) or "none"
-        raise RequestRefused(f"no condition {', '.join(missing)} in the project (known: {known})")
-    keys: list[str] = []
-    for condition in dict.fromkeys(conditions):
-        keys.extend(by_condition[condition])
-    return list(dict.fromkeys(keys))
+@dataclasses.dataclass(frozen=True)
+class FitRow:
+    """One row of ``/molecules`` as a fit judges it, by its unique ``molecule_id`` (#2221).
 
-
-def _without_left_out(project: Any, keys: list[str] | None) -> tuple[list[str] | None, int]:
-    """Drop the undecided molecules a finished curation leaves out (#1927, ADR-0171).
-
-    Without a selection (``keys`` is ``None``) the fit takes every molecule that is not
-    rejected, so the undecided ones a finish leaves out are taken away from that set. Returns
-    the keys and how many undecided molecules were left out; with no finish that leaves any
-    out, ``keys`` comes back unchanged.
+    ``state`` is ``"accepted"``, ``"rejected"`` or, for an undecided molecule, what the
+    curation of its movie says (ADR-0171): ``"kept"`` or ``"left_out"`` when a finish in
+    force keeps it or leaves it out, ``"open"`` when the curation is not finished.
     """
-    from tether.imaging.extract import read_molecules
-    from tether.project.curation_finishes import undecided_rule_of
 
-    rule = undecided_rule_of(project.path, keys)
-    if not rule.left_out:
-        return keys, 0
-    if keys is None:
-        keys = list(
-            dict.fromkeys(
-                k.decode() if isinstance(k, bytes) else str(k)
-                for k in read_molecules(project.path)["molecule_key"]
+    molecule_id: str
+    molecule_key: str
+    condition_id: str
+    state: str
+
+
+@dataclasses.dataclass(frozen=True)
+class FitScope:
+    """The rows of a project, or of some of its conditions, that a fit chooses from.
+
+    Each row is judged by itself. A ``molecule_key`` can name several rows (PRD §7.10), and
+    one of them can be in another condition or have another label (#2221).
+    """
+
+    rows: tuple[FitRow, ...]
+
+    def ids(self, *states: str) -> tuple[str, ...]:
+        """Return the ``molecule_id`` of each row in one of ``states``, in the order of ``rows``."""
+        return tuple(r.molecule_id for r in self.rows if r.state in states)
+
+    def taken(self, *, accepted_only: bool = False, include_rejected: bool = False) -> list[str]:
+        """Return the ``molecule_id`` of each row that a fit takes, in the order it fits them.
+
+        ``tether idealize`` takes every molecule that is not rejected, without the undecided
+        ones that a finished curation leaves out. With ``accepted_only``, the rule of the
+        application, an undecided molecule joins the accepted ones only when a finished
+        curation keeps it. ``include_rejected`` adds the rejected ones.
+        """
+        rejected = ("rejected",) if include_rejected else ()
+        if not accepted_only:
+            return list(self.ids("accepted", "kept", "open", *rejected))
+        # The application fits the kept ones after the accepted ones, in the order of keys.
+        kept = sorted((r for r in self.rows if r.state == "kept"), key=lambda r: r.molecule_key)
+        return [*self.ids("accepted"), *(r.molecule_id for r in kept), *self.ids(*rejected)]
+
+
+def _fit_rows(project: Project) -> list[FitRow]:
+    """Judge each row of ``/molecules``, in store order (a read)."""
+    from tether.imaging.extract import read_molecules
+    from tether.project.curation_finishes import Undecided, finishes_in_force
+
+    def text(value: object) -> str:
+        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+    of_rule = {Undecided.KEEP: "kept", Undecided.LEAVE_OUT: "left_out"}
+    molecules = read_molecules(project.path)
+    finishes = finishes_in_force(project.path)
+    rows = []
+    for row in molecules[
+        ["molecule_id", "molecule_key", "condition_id", "movie_id", "curation_label"]
+    ]:
+        label = int(row["curation_label"])
+        if label:
+            state = "accepted" if label > 0 else "rejected"
+        else:
+            finish = finishes.get(text(row["movie_id"]))
+            state = "open" if finish is None else of_rule.get(finish.undecided, "open")
+        rows.append(
+            FitRow(
+                text(row["molecule_id"]),
+                text(row["molecule_key"]),
+                text(row["condition_id"]),
+                state,
             )
         )
-    kept = [k for k in keys if k not in rule.left_out]
-    return kept, len(keys) - len(kept)
+    return rows
+
+
+def fit_scope(project: Project, conditions: Sequence[str] = ()) -> FitScope:
+    """Read the rows a fit of *project*, or of only its *conditions*, chooses from.
+
+    The one selection of every fit (#2221): [`run`][] and [`run_held`][] call it again under
+    the project's lock when the fit starts. With *conditions*, the rows are in the order of
+    the conditions given; else in store order. Raises
+    [`RequestRefused`][tether.services.base.RequestRefused] for a condition that no molecule
+    of the project is in.
+    """
+    rows = _fit_rows(project)
+    if not conditions:
+        return FitScope(tuple(rows))
+    known = list(dict.fromkeys(r.condition_id for r in rows if r.condition_id))
+    missing = [c for c in conditions if c not in known]
+    if missing:
+        names = ", ".join(known) or "none"
+        raise RequestRefused(f"no condition {', '.join(missing)} in the project (known: {names})")
+    wanted = dict.fromkeys(conditions)
+    return FitScope(tuple(r for c in wanted for r in rows if r.condition_id == c))
+
+
+def fit_scopes(project: Project, conditions: Sequence[str] = ()) -> dict[str | None, FitScope]:
+    """Read the [`FitScope`][] of the whole project (``None``) and of each of *conditions*.
+
+    One read of the project for all of them. A condition that no molecule is in has no rows.
+    """
+    rows = _fit_rows(project)
+    scopes: dict[str | None, FitScope] = {None: FitScope(tuple(rows))}
+    for condition in conditions:
+        scopes[condition] = FitScope(tuple(r for r in rows if r.condition_id == condition))
+    return scopes
 
 
 def _refuse_bad_model_name(name: str, core: Any) -> None:
@@ -330,7 +404,7 @@ def _plan(request: IdealizeRequest) -> _Plan:
 
 
 def _precheck(
-    request: IdealizeRequest, plan: _Plan, project: Any, *, keys_given: bool
+    request: IdealizeRequest, plan: _Plan, project: Any
 ) -> tuple[list[str], IdealizeResult | None]:
     """Refuse what the project refuses, before the sidecar or the lock is touched.
 
@@ -344,8 +418,7 @@ def _precheck(
                 f"{request.project} already has the model {plan.model_name!r}; pass "
                 "overwrite to replace it or name another model"
             )
-        if not keys_given:
-            _selected_keys(project, request.conditions)  # refuse an unknown condition
+        fit_scope(project, request.conditions)  # refuse an unknown condition
         return [], None
     if request.model_name is not None and request.model_name not in existing:
         raise RequestRefused(f"{request.project} has no model {request.model_name!r}")
@@ -380,7 +453,7 @@ def _fit(
     project: Any,
     names: list[str],
     *,
-    molecule_keys: list[str] | None,
+    accepted_only: bool = False,
     write_guard: Callable[[], None] | None,
     on_fit: Callable[[int, int], None] | None,
     runner_fn: Any = None,
@@ -410,20 +483,15 @@ def _fit(
         if not request.stale_only:
             # Under the lock, so the fit takes the molecules in the conditions now; the
             # selection before the probe only refused an unknown condition.
-            keys = (
-                molecule_keys
-                if molecule_keys is not None
-                else _selected_keys(project, request.conditions)
-            )
-            left_out = 0
-            if molecule_keys is None:
-                keys, left_out = _without_left_out(project, keys)
+            scope = fit_scope(project, request.conditions)
             total[0] = 1 if request.nstates is not None else len(plan.grid)
             fitted = supervise_idealize(
                 core.idealize_molecules,
                 project,
-                keys,
                 supervision=supervision,
+                molecule_ids=scope.taken(
+                    accepted_only=accepted_only, include_rejected=request.include_rejected
+                ),
                 model_type=plan.method,
                 nstates=request.nstates,
                 nstates_grid=plan.grid,
@@ -431,12 +499,13 @@ def _fit(
                 sidecar_python=supervision.sidecar_python,
                 timeout=supervision.timeout,
                 overwrite=request.overwrite,
-                include_rejected=request.include_rejected,
+                include_rejected=True,  # the scope has judged each row: take exactly these
                 require_held_lock=True,
                 write_guard=write_guard,
                 seed=request.seed,
                 **runner,
             )
+            left_out = len(scope.ids("left_out"))
             return IdealizeResult(project=project.path, fitted=fitted, undecided_left_out=left_out)
         # Under the lock, so the models refitted are the ones stale now.
         if request.model_name is None:
@@ -502,7 +571,7 @@ def run(request: IdealizeRequest) -> IdealizeResult:
         project.list_idealizations()
     except (OSError, ValueError) as exc:
         raise RequestRefused(f"cannot open {request.project}: {exc}") from exc
-    names, unchanged = _precheck(request, plan, project, keys_given=False)
+    names, unchanged = _precheck(request, plan, project)
     if unchanged is not None:
         return unchanged
     _require_sidecar(plan)
@@ -511,9 +580,7 @@ def run(request: IdealizeRequest) -> IdealizeResult:
     except LockError as exc:
         raise CommandFailed(f"cannot take the lock of {request.project}: {exc}") from exc
     try:
-        return _fit(
-            request, plan, project, names, molecule_keys=None, write_guard=None, on_fit=None
-        )
+        return _fit(request, plan, project, names, write_guard=None, on_fit=None)
     finally:
         project.release_lock()
 
@@ -522,7 +589,7 @@ def run_held(
     request: IdealizeRequest,
     project: Project,
     *,
-    molecule_keys: list[str] | None = None,
+    accepted_only: bool = False,
     write_guard: Callable[[], None] | None = None,
     on_fit: Callable[[int, int], None] | None = None,
     _runner: Any = None,
@@ -535,16 +602,18 @@ def run_held(
     began (``require_held_lock``). The checks, the probe and the fits are those of
     [`run`][], with the same errors, so the same request stores the same model.
 
-    ``molecule_keys`` replaces the selection by ``conditions`` (the window passes the
-    accepted molecules). ``write_guard`` runs immediately before each model is written,
-    after its sidecar fits: when it raises, that model is not written. ``on_fit`` is
-    called as ``on_fit(done, total)`` before each sidecar fit, ``done`` being the fits
-    already started and ``total`` the fits planned (a restart of the sidecar fits again,
-    so ``done`` can reach ``total``); an error it raises stops the run before that fit.
-    ``_runner`` replaces the module's private sidecar test seam for this run.
+    With ``accepted_only`` the fit takes only the accepted molecules (of ``conditions``) and
+    the undecided ones that a finished curation keeps, the rule of the application; else it
+    takes what [`run`][] takes ([`FitScope.taken`][tether.services.idealize.FitScope.taken]).
+    ``write_guard`` runs immediately before each model is written, after its sidecar fits:
+    when it raises, that model is not written. ``on_fit`` is called as
+    ``on_fit(done, total)`` before each sidecar fit, ``done`` being the fits already started
+    and ``total`` the fits planned (a restart of the sidecar fits again, so ``done`` can
+    reach ``total``); an error it raises stops the run before that fit. ``_runner`` replaces
+    the module's private sidecar test seam for this run.
     """
     plan = _plan(request)
-    names, unchanged = _precheck(request, plan, project, keys_given=molecule_keys is not None)
+    names, unchanged = _precheck(request, plan, project)
     if unchanged is not None:
         return unchanged
     _require_sidecar(plan)
@@ -553,7 +622,7 @@ def run_held(
         plan,
         project,
         names,
-        molecule_keys=molecule_keys,
+        accepted_only=accepted_only,
         write_guard=write_guard,
         on_fit=on_fit,
         runner_fn=_runner,
@@ -577,7 +646,7 @@ class FitFacts:
     """What the application's "Idealize project…" shows before a fit (#625).
 
     ``accepted`` maps ``None`` (every condition) and each condition ID to its number of
-    accepted molecule keys. ``conditions`` is empty unless the project holds several.
+    accepted molecules. ``conditions`` is empty unless the project holds several.
     ``sidecar_problem`` is [`sidecar_problem`][]'s answer.
     """
 
@@ -603,37 +672,20 @@ def sidecar_problem(sidecar_python: str | None = None) -> str | None:
     return None
 
 
-def accepted_keys(project: Project, condition: str | None = None) -> list[str]:
-    """Return the ``molecule_key`` of each accepted row (``curation_label`` > 0), in order.
-
-    Each key appears once. With ``condition``, only the keys of that condition
-    ([`Project.molecules_by_condition`][tether.project.core.Project.molecules_by_condition]).
-    """
-    from tether.imaging.extract import read_molecules
-
-    molecules = read_molecules(project.path)
-    keys: list[str] = []
-    for key, label in zip(molecules["molecule_key"], molecules["curation_label"], strict=True):
-        if int(label) > 0:
-            keys.append(key.decode() if isinstance(key, bytes) else str(key))
-    keys = list(dict.fromkeys(keys))
-    if condition is None:
-        return keys
-    members = set(project.molecules_by_condition().get(condition, ()))
-    return [k for k in keys if k in members]
-
-
 def read_fit_facts(project: Project) -> FitFacts:
     """Read the conditions, the accepted counts, the models and the sidecar of *project*."""
     from tether.project import idealize as core
 
-    by_condition = project.molecules_by_condition()
-    conditions = tuple(by_condition) if len(by_condition) > 1 else ()
-    every = accepted_keys(project)
-    accepted: dict[str | None, int] = {None: len(every)}
-    for condition in conditions:
-        members = set(by_condition[condition])
-        accepted[condition] = sum(1 for k in every if k in members)
+    rows = _fit_rows(project)
+    conditions = tuple(dict.fromkeys(r.condition_id for r in rows if r.condition_id))
+    if len(conditions) == 1:
+        conditions = ()
+    accepted: dict[str | None, int] = dict.fromkeys((None, *conditions), 0)
+    for row in rows:
+        if row.state == "accepted":
+            accepted[None] += 1
+            if row.condition_id in accepted:
+                accepted[row.condition_id] += 1
     models: dict[str, ModelFacts] = {}
     for name in project.list_idealizations():
         stored = core.read_idealization(project, name)
