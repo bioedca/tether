@@ -273,10 +273,8 @@ _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
     "normalized": ("Normalized intensity", ""),
 }
 _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
-#: The opacity (0-255) of the paper behind the FRET panel's note (#2159). In the light and the
-#: dark theme the note's text keeps a contrast of 4.5 over a line that passes behind it, and the
-#: line still shows.
-_NOTE_PAPER_ALPHA = 153
+_NOTE_MARGIN = 2  # pixels around the text of the FRET panel's note
+_PLOT_GAP = 6  # pixels between the plots, the gap that Qt's Fusion style gives
 #: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
 #: spikes do not catch the eye, but still there to read.
 _MUTED_E_OPACITY = 0.3
@@ -989,6 +987,10 @@ class TraceDock:
         vbox.addWidget(self._legend)
 
         self._graphics = pg.GraphicsLayoutWidget()
+        # A gap that is not set is one the layout takes from the application's style, and Qt
+        # keeps a pointer to that style after setStyle deletes it. The next read of the gap
+        # then can end the process (#2313).
+        self._graphics.ci.layout.setSpacing(_PLOT_GAP)
         vbox.addWidget(self._graphics)
 
         # The reason of the shown molecule's reject, and the control that chooses another
@@ -1029,11 +1031,16 @@ class TraceDock:
         # uncorrected-ratio excursions beyond 0-1 rather than have them hidden.
         self._fret_plot.setMouseEnabled(x=True, y=True)
 
-        # The FRET panel's note (#362): anchored to the view box's top-left corner, so it
-        # stays in place while the x-linked time axis pans or zooms.
+        # The FRET panel's note (#362): at the panel's top left, in a strip of its own above
+        # the plot (#2313), so no line passes behind it and it covers none. _set_fret_note
+        # makes the strip. No layout holds the note, so a long one does not widen the plot, and
+        # _place_fret_note moves it when the plot moves: the E axis beside it gets wider or
+        # narrower with its values.
         self._fret_note = pg.LabelItem("", justify="left")
-        self._fret_note.setParentItem(self._fret_plot.getViewBox())
-        self._fret_note.anchor(itemPos=(0, 0), parentPos=(0, 0), offset=(6, 2))
+        self._fret_note.item.document().setDocumentMargin(_NOTE_MARGIN)
+        self._fret_note.setParentItem(self._fret_plot)
+        self._fret_note_strip = 0.0  # the height of the strip in pixels
+        self._fret_plot.getViewBox().geometryChanged.connect(self._place_fret_note)
         self._fret_note.setVisible(False)
         self._fret_note_text: str | None = None
 
@@ -2259,14 +2266,19 @@ class TraceDock:
         self._fret_note_text = text
         # The label takes HTML, and a model's name can hold any character.
         shown = html.escape(text or "", quote=False).replace("\n", "<br>")
-        if text is not None:  # readable over a trace or a path, which still shows through
-            red, green, blue, alpha = theme.rgba(
-                self._theme.color("plot-background"), _NOTE_PAPER_ALPHA
-            )
-            paper = f"rgba({red}, {green}, {blue}, {alpha})"
-            shown = f'<span style="background-color: {paper}">{shown}</span>'
         self._fret_note.setText(shown, color=self._theme.color("text"), size="9pt")
         self._fret_note.setVisible(text is not None)
+        # The strip is a wider gap above the FRET row, so all rows of plots give height to it
+        # and the E histogram stays level with the trace.
+        height = self._fret_note.item.boundingRect().height()
+        self._fret_note_strip = 0.0 if text is None else height
+        self._graphics.ci.layout.setRowSpacing(0, _PLOT_GAP + self._fret_note_strip)
+        self._place_fret_note()
+
+    def _place_fret_note(self) -> None:
+        """Put the note in the strip above the FRET plot, at the plot's left edge."""
+        corner = (self._fret_plot.getViewBox().geometry().left(), -self._fret_note_strip)
+        self._fret_note.anchor(itemPos=(0, 0), parentPos=(0, 0), offset=corner)
 
     def _fret_note_for(self, trace: TraceView) -> str | None:
         """The note the FRET panel shows for ``trace`` on the current side (#362)."""
