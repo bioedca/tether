@@ -35,7 +35,11 @@ from tether.imaging.extract import read_molecules, write_extraction  # noqa: E40
 from tether.io.filename import ConditionKey  # noqa: E402
 from tether.project import idealize as core  # noqa: E402
 from tether.project import lock  # noqa: E402
-from tether.project.conditions import condition_labels, register_condition  # noqa: E402
+from tether.project.conditions import (  # noqa: E402
+    condition_labels,
+    register_condition,
+    rekey_condition,
+)
 from tether.project.core import Project  # noqa: E402
 from tether.services import RequestRefused, SidecarUnavailable, recipe  # noqa: E402
 from tether.services import condition_fits as service  # noqa: E402
@@ -199,6 +203,17 @@ def test_a_longer_label_is_not_the_construct_of_another_condition(store) -> None
     ids = [key.condition_id() for key in keys]
     _edit(store.path, condition_id=[*ids, "", "", "", "", ""])
     assert list(condition_labels(store.path).values()) == ["WT Mg", "WT Ca", "WT Mg Cy3"]
+
+
+def test_a_corrected_condition_is_in_the_plan_once(store) -> None:
+    # The correction moves the molecules and leaves the row of the earlier condition.
+    corrected = ConditionKey(construct_variant="WT", ligand="Mg")
+    rekey_condition(store.path, A, corrected)
+    plan = service.read_plan(store.request(), Project.open(store.path))
+    assert [c.condition_id for c in plan.conditions] == [corrected.condition_id(), B, C, D]
+    assert [c.label for c in plan.conditions] == ["WT", "M 1", "C", "D"]
+    with pytest.raises(RequestRefused, match="no condition"):
+        service.read_plan(store.request(conditions=(A,)), Project.open(store.path))
 
 
 # --- the run --------------------------------------------------------------------------------

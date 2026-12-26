@@ -328,10 +328,13 @@ def read_plan(
     """Return what *request* would fit in *project* now (a read, for a preview).
 
     ``accepted_only`` is the rule of the application for the molecules, as in
-    [`run_held`][]. A condition with no eligible molecule is in the plan as skipped. Raises
-    [`RequestRefused`][tether.services.base.RequestRefused] for an option or a condition that
-    is not valid. It does not refuse a name: [`ConditionPlan.existing`][] and
-    [`ConditionPlan.replace_refusal`][] say what a run would refuse.
+    [`run_held`][]. A condition whose molecules are all left out is in the plan as skipped.
+    A condition that no molecule is in is not in the plan, and is refused by name, as in
+    [`fit_scope`][tether.services.idealize.fit_scope]: a corrected condition leaves such a row
+    in ``/conditions``. Raises [`RequestRefused`][tether.services.base.RequestRefused] for an
+    option or a condition that is not valid. It does not refuse a name:
+    [`ConditionPlan.existing`][] and [`ConditionPlan.replace_refusal`][] say what a run would
+    refuse.
     """
     from tether.project.conditions import condition_labels
     from tether.project.idealize import read_model_origins

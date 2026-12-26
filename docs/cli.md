@@ -3314,8 +3314,9 @@ condition. It exits `1`. To run only the failed conditions again, name each one 
 The command stops at a lost lock, or when the sidecar can no longer start, because each later fit
 would fail too. The conditions that it did not reach are `not started`.
 
-**A condition with no molecule to fit is `skipped`.** That is not a failure. The last line of the
-table counts the molecules that have no condition. No fit takes them. When the movies of one
+**A condition whose molecules are all left out is `skipped`.** That is not a failure. The table does
+not have a condition that no molecule is in, such as the earlier ID of a corrected condition. The
+last line of the table counts the molecules that have no condition. No fit takes them. When the movies of one
 condition have different frame times, the command prints a warning and fits them.
 
 The command prints the apparent-E warning when it saved at least one model.
