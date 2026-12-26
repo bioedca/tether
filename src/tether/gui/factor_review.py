@@ -208,6 +208,9 @@ class FactorReviewDock:
         outer.setContentsMargins(0, 0, 0, 0)
         self._switch = QtWidgets.QComboBox()
         self._switch.setAccessibleName("Factor review page")
+        # The curation keys leave the list alone, as they do the "Show molecules" list: Up and
+        # Down choose the page and Space opens the list, and no label is written (#2272).
+        self._switch.setProperty("tetherTextEntry", True)
         outer.addWidget(self._switch)
         self._stack = QtWidgets.QStackedWidget()
         outer.addWidget(self._stack, 1)
@@ -849,6 +852,16 @@ class FactorReviewDock:
         index = self._switch.findData(kind)
         if self._switch.currentIndex() != index:
             self._switch.setCurrentIndex(index)
+
+    def focus_page_list(self) -> None:
+        """Put the keyboard focus on the list of the pages, the first control here (#2272).
+
+        A command moves the focus here, and the reason says so: with it, Qt draws the focus
+        mark of the list, which it leaves out after the mouse chose the command.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        self._switch.setFocus(QtCore.Qt.FocusReason.ShortcutFocusReason)
 
     @property
     def current_page(self) -> Any:

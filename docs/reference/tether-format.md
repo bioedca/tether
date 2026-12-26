@@ -227,6 +227,7 @@ Tether rejects a file that is missing one as not a project. Do not assume that a
 | `/settings/review_snapshots` | absent | `finish_review` (`src/tether/project/review_snapshots.py`), which **Finish review** and `tether finish-review` call |
 | `/settings/curation_finishes` | absent | `finish_curation` / `reopen_curation` (`src/tether/project/curation_finishes.py`), which **Finish curation**, **Reopen curation**, `tether finish-curation` and `tether reopen-curation` call |
 | `/settings/analysis_sets`, `/settings/analysis_set_versions`, `/settings/analysis_set_projects` | absent | `save_analysis_set` / `freeze_analysis_set` / `link_project` and `relink_project` (`src/tether/project/analysis_sets.py`) |
+| `/settings/result_snapshots`, `/settings/result_snapshot_tables` | absent | `save_result_snapshot` (`src/tether/project/snapshots.py`), which `export_result` (`src/tether/services/snapshots.py`) calls |
 | `/settings/scan_candidates/<name>` | absent | `write_scan_candidate` (`src/tether/project/scan.py`), which `tether scan run` and `tether scan retry` call |
 | `/settings/active_fits` | absent | `select_active_fit` (`src/tether/project/scan_active.py`) |
 | `/models/<condition_id>` | no | `record_model_reference` (`src/tether/project/model_artifact.py`) |
@@ -1196,12 +1197,13 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with twenty exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
+with twenty-two exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
 `gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions`,
-`review_snapshots`, `curation_finishes`, `analysis_sets`, `analysis_set_versions` and `active_fits`
-are datasets.
-`analysis_set_projects` is a group of datasets, and `scan_candidates` is a group of model groups.
+`review_snapshots`, `curation_finishes`, `analysis_sets`, `analysis_set_versions`,
+`result_snapshots` and `active_fits` are datasets. `analysis_set_projects` is a group of datasets,
+`result_snapshot_tables` is a group of groups of datasets, and `scan_candidates` is a group of model
+groups.
 
 | Child | Written by | Lifecycle |
 |---|---|---|
@@ -1228,6 +1230,8 @@ are datasets.
 | `analysis_sets` | `tether.project.analysis_sets` | A **dataset**: the append-only revisions of each analysis set, created when it is first needed ([analysis sets](#analysis-sets), ADR-0178). |
 | `analysis_set_versions` | `tether.project.analysis_sets` | A **dataset**: the append-only frozen versions of the analysis sets, created when it is first needed. |
 | `analysis_set_projects` | `tether.project.analysis_sets` | A group with one **dataset** for each other project that a set refers to. Linking a moved project again replaces its path. |
+| `result_snapshots` | `tether.project.snapshots` | A **dataset**: the append-only result snapshots, one for each exported result, created when it is first needed ([result snapshots](#result-snapshots), ADR-0178). |
+| `result_snapshot_tables` | `tether.project.snapshots` | A group with one group `v<version>` for each result snapshot. It holds the data tables of the result, and they are never changed. |
 | `scan_candidates` | `tether.project.scan` | A group with one **group** for each candidate of a model scan, created when it is first needed ([candidates of a model scan](#candidates-of-a-model-scan), ADR-0181). A candidate never changes. |
 | `active_fits` | `tether.project.scan_active` | A **dataset**: the append-only selections of the active fits, created when it is first needed ([active fits](#active-fits)). |
 
@@ -1858,6 +1862,70 @@ project. A project with no movie has the ids of its molecules there. Its attribu
   from an earlier version of the set.
 - **Names.** A subset export with `curator_alias` aliases the `actor` of a person, and it keeps
   only the file name of `artifact_path`.
+
+### Result snapshots
+
+A result snapshot says what one exported figure was made from
+([#943](https://github.com/bioedca/tether/issues/943),
+[ADR-0178](../adr/0178-an-analysis-set-is-a-record-of-its-owning-project-with-frozen-versions.md)).
+The project that owns the analysis set stores it.
+
+`/settings/result_snapshots` holds one row for each snapshot. No row is changed or removed:
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `version` | `i8` | scalar | — | — | The number of the snapshot in the project: 1, 2, … It is never reused. |
+| `snapshot_id` | `str:utf-8` | scalar | — | — | The result, `res-` and 32 hex characters (note 1). |
+| `document` | `str:utf-8` | scalar | — | — | The snapshot, as JSON (below). |
+| `document_sha256` | `str:utf-8` | scalar | — | — | The SHA-256 of that JSON text. A read checks it. |
+| `by` | `str:utf-8` | scalar | — | — | `person` or `policy`. |
+| `actor` | `str:utf-8` | scalar | — | — | The person's name, or the policy text of the recipe. |
+| `timestamp` | `str:utf-8` | scalar | — | — | When the row was written (ISO-8601 UTC). |
+| `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+The JSON text has sorted keys and no spaces. Its keys:
+
+| Key | Meaning |
+|---|---|
+| `analysis_set` | The `set_id`, the `version` and the `sha256` of the frozen version of the [analysis set](#analysis-sets). It gives the analysis windows and the correction version. |
+| `fits` | One entry for each fit that the figure drew (below). The list is empty when the plot reads no fit. |
+| `recipe` | What to draw: `plot`, `project`, `series`, `model_name`, `states`, `efficiency` and the `settings` that are not the defaults. `project` is a project reference, as in the analysis set. |
+| `settings` | All display settings that the figure was drawn with, the defaults included. |
+| `series` | The `label` of each series, and the `molecule_ids` of the molecules that were read for it. |
+| `tables`, `figures` | Each data table by its name, and each figure file by its format (note 2). |
+| `provenance` | The [provenance file](exports.md#provenance-file) of the export (note 2). |
+| `footer` | The footer text of the figure. |
+| `created_utc` | The time that the figure and its files carry (ISO-8601 UTC). |
+
+The keys of one entry of `fits`:
+
+| Key | Meaning |
+|---|---|
+| `project` | The project that holds the fit, by its reference. |
+| `model_name`, `model_type`, `nstates`, `intensity_quantity` | The fit, as in [`/idealization`](#idealization-one-subgroup-per-fitted-model). |
+| `created_utc`, `app_version` | When the fit was made, and by which Tether version. |
+| `inputs_sha256` | The SHA-256 of a JSON list of `[molecule_id, input_provenance_hash]` pairs, sorted. |
+| `sha256` | The SHA-256 of `inputs_sha256` with the model type, the number of states, how that number was chosen and the `intensity_quantity`. |
+
+**Notes**
+
+1. The `snapshot_id` is made from the SHA-256 of the `set_id` and the `recipe`. So a second export
+   of the same recipe on the same set has the same `snapshot_id` and a new `version`.
+2. A file is described by its name with no folder (`file`), its `size` in bytes and its `sha256`.
+
+`/settings/result_snapshot_tables/v<version>/<table name>` holds the bytes of one CSV data table as
+a `u1` array with gzip compression. A read checks the `sha256` of the table. So a result stays
+readable when its files are gone.
+
+- **What a snapshot records in the dependency graph.** A snapshot is the instance
+  `<snapshot_id>/v<version>` of the node `result_snapshot`, and its identity is
+  `<version>:<document_sha256>`. Its [recorded inputs](#jobs-recorded-inputs-and-stale-marks) are
+  the version of the analysis set and each fit.
+- **Stale snapshots.** A new version of the set marks each snapshot of an earlier version. The
+  snapshot stays readable. A new snapshot from an earlier version is marked when it is made.
+- **Names.** A subset export with `curator_alias` aliases the `actor` of a person.
+- **Subsets.** A subset export has each row of `result_snapshots`. It has the group `v<version>` of
+  tables only when it has every molecule of the `series` of that snapshot.
 
 ### Candidates of a model scan
 

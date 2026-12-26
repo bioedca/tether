@@ -50,7 +50,7 @@ from typing import TYPE_CHECKING, Any
 
 from tether.gui.messages import Place, RefusalMessage, show_refusal
 from tether.services.idealize import METHODS as IDEALIZE_METHODS
-from tether.services.idealize import FitFacts, accepted_keys, read_fit_facts
+from tether.services.idealize import FitFacts, fit_scopes, read_fit_facts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -77,7 +77,6 @@ __all__ = [
     "fit_refusal",
     "fit_summary",
     "format_elapsed",
-    "kept_keys",
     "kept_note",
     "located_sidecar",
     "outcome_message",
@@ -241,14 +240,8 @@ def accepted_counts(project: Project, conditions: Sequence[str]) -> dict[str | N
     The same counts as [`read_fit_facts`][tether.services.idealize.read_fit_facts], read again
     when curation changes behind an open dialog.
     """
-    every = accepted_keys(project)
-    counts: dict[str | None, int] = {None: len(every)}
-    if conditions:
-        by_condition = project.molecules_by_condition()
-        for condition in conditions:
-            members = set(by_condition.get(condition, ()))
-            counts[condition] = sum(1 for key in every if key in members)
-    return counts
+    scopes = fit_scopes(project, conditions)
+    return {condition: len(scope.ids("accepted")) for condition, scope in scopes.items()}
 
 
 def scope_note(rule: UndecidedRule | None, include_rejected: bool) -> str:
@@ -263,17 +256,6 @@ def scope_note(rule: UndecidedRule | None, include_rejected: bool) -> str:
         return "Fitted: accepted and rejected." if include_rejected else "Fitted: accepted only."
     text = rule.text(undecided_join=False, include_rejected=include_rejected)
     return f"Fitted: {text}."
-
-
-def kept_keys(project: Project, condition: str | None = None) -> list[str]:
-    """Return the undecided molecules that a finished curation keeps, in key order (#1927).
-
-    With *condition*, only those of that condition. They join the accepted molecules of a fit.
-    """
-    from tether.services.curation_finish import undecided_rules
-
-    rules = undecided_rules(project, () if condition is None else (condition,))
-    return sorted(rules[condition].kept)
 
 
 def fit_refusal(
@@ -355,36 +337,32 @@ def fit_project(
             model_name=fit.method,
             sidecar_python=fit.sidecar_python,
         )
-        keys = None
     else:
         request = service.IdealizeRequest(
             project=str(project.path),
             method=fit.method,
             nstates=fit.nstates,
+            conditions=() if fit.condition is None else (fit.condition,),
+            # The Exclude rejected box is off (#643): the rejected molecules join the fit.
+            include_rejected=fit.include_rejected,
             overwrite=True,
             sidecar_python=fit.sidecar_python,
         )
-        # The undecided molecules a finished curation keeps join the accepted ones (#1927).
-        accepted = accepted_keys(project, fit.condition)
-        keys = list(dict.fromkeys([*accepted, *kept_keys(project, fit.condition)]))
-        where = "" if fit.condition is None else f" in condition {fit.condition}"
-        if fit.include_rejected:
-            # The Exclude rejected box is off (#643): the rejected molecules join the fit.
-            from tether.services.ranking_reject import rejected_keys
-
-            request = dataclasses.replace(request, include_rejected=True)
-            keys = list(dict.fromkeys([*keys, *rejected_keys(project, fit.condition)]))
-            if not keys:
+        # Read here only to say what to do when there is nothing to fit. The command chooses
+        # the molecules again when the fit starts (#2221).
+        scope = fit_scopes(project, request.conditions)[fit.condition]
+        if not scope.taken(accepted_only=True, include_rejected=fit.include_rejected):
+            where = "" if fit.condition is None else f" in condition {fit.condition}"
+            if fit.include_rejected:
                 raise ValueError(
                     f"no molecule is accepted or rejected{where}; curate molecules first"
                 )
-        elif not keys:
             raise ValueError(f"no molecule is accepted{where}; accept molecules first")
     checkpoint()
     result = service.run_held(
         request,
         project,
-        molecule_keys=keys,
+        accepted_only=True,
         write_guard=before_write,
         on_fit=on_fit,
         _runner=_runner,
@@ -514,42 +492,26 @@ def skipped_molecules(
     """Count the molecules of *fit*'s selection that the stored model left out, by reason.
 
     *keys* are the ``molecule_key`` of every molecule of the project (the window's list). The
-    selection is all of them, or those of the condition. Each is classed by the services'
-    [`accepted_keys`][tether.services.idealize.accepted_keys] and
-    [`rejected_keys`][tether.services.ranking_reject.rejected_keys]. A refit leaves out only
-    the members that a new trace generation moved
-    ([`refit_membership`][tether.project.idealize.refit_membership]). A key is counted once.
+    selection is all of them, or those of the condition. Each molecule is classed by its own
+    row ([`fit_scopes`][tether.services.idealize.fit_scopes]), so two that share a key count
+    as two (#2221). A refit leaves out only the members that a new trace generation moved
+    ([`refit_membership`][tether.project.idealize.refit_membership]).
     """
     if fit.stale_only:
         refit = next((r for r in result.refits if r.model_name == fit.method), None)
-        moved = 0 if refit is None else len(refit.moved_keys)
+        if refit is None or refit.refit is None:
+            return {}
+        moved = refit.n_rows - refit.refit.n_molecules
         return {"moved": moved} if moved else {}
-    from tether.services.curation_finish import undecided_rules
-    from tether.services.ranking_reject import rejected_keys
-
     stored = stored_model(result)
-    fitted = set() if stored is None else set(stored.molecule_keys)
-    members = (
-        None
-        if fit.condition is None
-        else set(project.molecules_by_condition().get(fit.condition, ()))
-    )
-    accepted = set(accepted_keys(project))
-    rejected = set(rejected_keys(project))
-    left_out = undecided_rules(project)[None].left_out
+    fitted = set() if stored is None else set(stored.molecule_ids)
+    listed = set(keys)
+    conditions = () if fit.condition is None else (fit.condition,)
     counts: dict[str, int] = {}
-    for key in dict.fromkeys(keys):
-        if key in fitted or (members is not None and key not in members):
+    for row in fit_scopes(project, conditions)[fit.condition].rows:
+        if row.molecule_id in fitted or row.molecule_key not in listed:
             continue
-        reason = (
-            "rejected"
-            if key in rejected
-            else "accepted"
-            if key in accepted
-            else "left_out"
-            if key in left_out
-            else "undecided"
-        )
+        reason = "undecided" if row.state in ("open", "kept") else row.state
         counts[reason] = counts.get(reason, 0) + 1
     return counts
 

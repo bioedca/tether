@@ -11,6 +11,8 @@ path, and a dwell time or a transition read from it is an artifact of that assig
   the two tMAVEN mixtures that only a hand-off import can bring in;
 * [`missing_requirement`][]: the routing rule. For a fit and an output it returns ``None``
   (available) or the requirement that is missing, in the words a refusal shows;
+* [`missing_frame_interval`][]: the rule for the unit of a rate. A rate in s⁻¹ needs a
+  verified frame interval, whatever the fit (#941);
 * [`parity_mark`][]: the one source of the mark [`NO_PARITY_EVIDENCE`][];
 * [`capability_table`][]: the table of the reference pages.
 
@@ -22,6 +24,7 @@ does not know what it lacks; it has the mark, because Tether has no check of it 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 __all__ = [
@@ -30,6 +33,7 @@ __all__ = [
     "OUTPUTS",
     "ModelFamily",
     "capability_table",
+    "missing_frame_interval",
     "missing_requirement",
     "model_family",
     "parity_mark",
@@ -251,6 +255,43 @@ def require_output(model_type: str, model_name: str, output: str) -> None:
     missing = missing_requirement(model_type, output)
     if missing is not None:
         raise ValueError(f"model {model_name!r}: {missing}")
+
+
+def missing_frame_interval(intervals: Mapping[str, float | None]) -> str | None:
+    """Return why a rate in s⁻¹ is not available, or ``None`` when it is (#941).
+
+    A rate from a wrong frame time is a wrong number that looks correct, so only a verified
+    frame interval turns a rate per frame into one in s⁻¹. The mix of different intervals
+    is not this rule's: a plot refuses it (#376).
+
+    Parameters
+    ----------
+    intervals
+        The verified frame interval of each series, in seconds, by the name of the series;
+        ``None`` for a series with none.
+
+    Returns
+    -------
+    str or None
+        ``None`` when each series has a verified interval. Otherwise one clause that names
+        the series with none, for a disabled control or a refusal.
+
+    Examples
+    --------
+    >>> from tether.analysis.capabilities import missing_frame_interval
+    >>> missing_frame_interval({"WT": 0.1}) is None
+    True
+    >>> missing_frame_interval({"WT": None})
+    "a rate in s⁻¹ needs a verified frame interval, and 'WT' has none"
+    """
+    without = [repr(name) for name, interval in intervals.items() if interval is None]
+    if intervals and not without:
+        return None
+    named = f"{', '.join(without)} {'has' if len(without) == 1 else 'have'}"
+    return (
+        "a rate in s⁻¹ needs a verified frame interval, and "
+        f"{named if without else 'there is'} none"
+    )
 
 
 def parity_mark(model_type: str) -> str | None:

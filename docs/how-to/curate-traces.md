@@ -183,7 +183,9 @@ hide or show the path and its lines. This changes the view only. The path stays 
 
 A table of the **Factor review** dock is different while it has the focus. There,
 **Up arrow** and **Down arrow** choose a row of the table. **Left arrow** and
-**Right arrow** still change the molecule.
+**Right arrow** still change the molecule. **Process → Review factors** opens the dock and moves
+the focus to the list of its pages. **Up arrow** and
+**Down arrow** then choose a page, and **Space** opens the list. The molecule stays the same.
 
 ### See the state of each molecule
 
@@ -446,7 +448,8 @@ each of its molecules back its earlier state.
 
 A write can fail part way, for example when the disk is full. Then the status bar gives the
 molecules that are rejected and those that are not. A molecule can also be rejected with no
-stored reason. The undo takes back every molecule that is rejected.
+stored reason. The undo takes back every molecule that is rejected. A redo after it stores the
+missing reason, with the threshold and the model of the action.
 
 **Threshold-reject…** is off until the ranker's scores arrive. Point at it to see why.
 
@@ -537,6 +540,10 @@ The **Movie** panel follows the list. When you select a molecule, the panel show
 molecule's own movie and puts its donor spot in the center. If the molecule is in another
 movie, the panel changes to that movie, and the **Movie** box names it.
 
+When no movie is shown, the project has no **Movie** panel. The **Movie** box then names the
+movie of the selected molecule. When the cause is the movie file, the reason follows the name,
+for example `movie_011.tif (file missing)`.
+
 After you move the view or choose another movie, go back to the spot of the selected molecule:
 
 1. Select the molecule in the list.
@@ -614,8 +621,11 @@ Point at it to read all of it.
 
 A control that needs an earlier step is disabled. Its tooltip names the missing step and
 says what to do, and a screen reader reads the same text. To open the section of that step,
-click **Go to this step**. For a menu command it is the next item in the same menu. For a
-button it is next to the button.
+click **Go to this step**. For a button it is next to the button. For a menu command it is
+the next item in the same menu.
+
+In the **Curation** menu, some commands of a group share the item. In the submenus
+**Assign category** and **Move analysis window** it is the last item.
 
 While no project is open, the text is "Open or import a project first." The text for each
 step is:
@@ -1014,11 +1024,13 @@ Undo does not take back a correction pass, an idealization, an import or a chang
 Sometimes Tether cannot read a molecule's state around an action, or a write fails part way.
 Then Tether keeps what was stored and removes that molecule's actions from both lists.
 
-The undo or redo of a threshold reject writes several molecules, and it can fail part way. So
-can that of **Mark photobleach for all molecules**. Then the status bar gives the molecules
-that were written back and those that were not. It names at most ten of each. The **Messages**
-panel names them all under the message. The action leaves the lists, so correct the other
-molecules by hand.
+The undo or redo of some actions writes several molecules, and it can fail part way. These are a
+threshold reject, **Mark photobleach for all molecules** and the rename of a category. Then the
+status bar gives the molecules that were written back and those that were not. It names at most
+ten of each. The **Messages** panel names them all under the message. The action leaves the
+lists, so correct the other molecules by hand.
+
+A rename writes the category list first, and the message says when the list is written back.
 
 An import or a bulk reject can also change a molecule after an action on the list. Then the
 undo of that action does not run. The status bar says so, and the molecule's actions leave
@@ -1194,7 +1206,8 @@ folder.
 
 The application copies the traces, the movies and the curation state into that file. Then it
 opens the file, and you can write it. It only reads the locked project. The window title and
-the status bar say `Personal copy of movie.tether`.
+the status bar say `Personal copy of movie.tether`. You can save the copy in another folder: it
+still finds the movies of the project where they are.
 
 Accept, reject and undo work as usual, and each decision goes into the curation log of your
 copy. The copy does not take the curation log of the project or its ranker models. Other
@@ -1214,6 +1227,9 @@ the application shows what the merge does:
 Click **Merge** to write, or **Cancel** to write nothing. The merge only adds rows to the
 curation log. It never changes or removes a row. A molecule that you had not decided takes the
 decision of the copy. A molecule where the two decisions differ keeps your decision.
+
+After the merge, the molecule list, the plot in **Analyze** and the next step show the merged
+labels.
 
 If a copy changed after the preview, the merge writes nothing. Then choose the copies again.
 

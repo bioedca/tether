@@ -2416,7 +2416,8 @@ plot builder.
 
 ```text
 tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--model MODEL]
-                        [--state NAME=K] [--efficiency {apparent,corrected}] [--force]
+                        [--state NAME=K] [--efficiency {apparent,corrected}]
+                        [--rate-unit {s,frame}] [--force]
                         path
 ```
 
@@ -2429,6 +2430,7 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 | `--model MODEL` | none | The idealization model that a model-derived plot reads. |
 | `--state NAME=K` | none | A state option of the plot: `state`, `init_state` or `final_state`. Give it once for each option. |
 | `--efficiency {apparent,corrected}` | `apparent` | The FRET efficiency that a FRET-efficiency histogram is drawn in (note 3). |
+| `--rate-unit {s,frame}` | s⁻¹ where the frame time is verified, else per frame | The unit of the rates of `population_dwell_times` (note 4). |
 | `--force` | off | Replace a file that exists (note 2). |
 
 1. A `SPEC` is `all`, for every molecule of the project, or a preset: `condition=VALUE`,
@@ -2443,6 +2445,11 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 3. Only `population_apparent_e_histogram` and `population_apparent_e_histogram_ci` can be
    drawn in corrected E. Any other plot given `corrected` is refused. The file keeps the
    choice, and *Corrected E* in the Analyze section sets it.
+4. `s` gives rates in s⁻¹ and times in seconds. `frame` gives rates per frame and times in
+   frames. Tether refuses `s` when a movie of the plot has no
+   [verified frame time](#tether-metadata), or when its movies have different frame times. The
+   message is the one that the Analyze section shows. Without the option, the file states no
+   unit. *Rates in s⁻¹* in the Analyze section sets it.
 
 The saved file has the mode of any new file under your umask, such as 0644 under umask 022 and
 0600 under umask 077.
@@ -2453,9 +2460,10 @@ The saved file has the mode of any new file under your umask, such as 0644 under
 - `1`: the write failed.
 - `2`: Tether refused before any write. The file exists and `--force` is not given, or the
   project cannot be found. Or the plot, a preset value or a state option is unknown to the plot.
-  Or two series have one name. Tether never replaces the project, or a file that is neither a
-  plot composition nor empty, also with `--force`. Or, with `--force`, the file is empty and
-  another save is still writing it, or it is empty and Tether cannot open it to check.
+  Or `--rate-unit s` is not available. Or two series have one name. Tether never replaces the
+  project, or a file that is neither a plot composition nor empty, also with `--force`. Or, with
+  `--force`, the file is empty and another save is still writing it, or it is empty and Tether
+  cannot open it to check.
 
 ### Example — save a dwell-time plot of every molecule
 
@@ -2486,6 +2494,10 @@ version 1 or 2 keeps no such choice, so it opens in apparent E. Tether reads the
 of the project for a file saved in corrected E. When that state does not allow corrected E,
 stderr says why, and the application refuses to open the file.
 
+Tether prints `rates: in s^-1` or `rates: per frame` for a file that states the unit of its rates.
+When the file states s⁻¹ and it is not available now, stderr says why, and the application refuses
+to open the file.
+
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
@@ -2495,7 +2507,7 @@ series out of the layer list and never draws it.
 - `0`: Tether read the file, and every series can be drawn.
 - `1`: Tether read the file, and at least one series cannot be drawn. stderr names each one and
   what is missing. Or the file is saved in corrected E, and the correction state does not allow
-  it now.
+  it now. Or the file states rates in s⁻¹, and they are not available now.
 - `2`: Tether refused the file. It cannot be read, it is not a plot composition, or it is of a
   format version that this Tether does not read.
 
@@ -3090,7 +3102,7 @@ out/movie_010.tether
   Analyze
     analysis sets: not available in this version (#935)
     fits: stale (1 model)
-    results: not available in this version (#943)
+    results: not available in this version (#944)
   Deposit
     deposit: not available in this version (#956)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
@@ -3218,6 +3230,12 @@ uses the consensus VB-HMM and an automatic state count. It stores the model unde
 method, so the default fit is the model `vbconhmm`. This is the same fit as
 `idealize_molecules` in Python with the same options.
 
+**Each molecule is chosen by itself.** The command reads the condition and the curation label of
+each molecule, and fits it by its unique `molecule_id`. Two molecules can have the same
+`molecule_key`. A fit of one condition does not take a molecule of another condition with the same
+key. After the fit, the command checks that the fit holds exactly the molecules it chose. If it
+does not, the command stores nothing and exits `1`.
+
 **The sidecar.** The fit runs in the tMAVEN sidecar, which the command finds as `tether batch`
 does. Before it writes anything, the command checks that the sidecar can start. When the sidecar
 cannot start, the command says why, exits `3` and does not change the project.
@@ -3236,7 +3254,9 @@ after it takes the lock. So it also refits a change that another writer made bef
 
 **After a new trace generation, a refit finds each molecule by its key.** A new extraction of a
 movie gives each of its molecules a new `molecule_id`. The refit finds a molecule of the model by
-its `molecule_id`, or else by its `molecule_key`. A molecule that did not move keeps its key.
+its `molecule_id`, or else by its `molecule_key`. A molecule that did not move keeps its key. When
+several molecules have that key, the refit takes one only if its traces and settings are exactly
+those of the fit. Otherwise it treats the molecule as moved.
 
 A molecule that moved has a new key. So the refit leaves it out, and the command names it on a
 line `N moved in a new trace generation, not refitted: <keys>`. When no molecule of a model is
@@ -3480,8 +3500,9 @@ pixel size and the channel roles (which half is the donor). Each value has an **
 - `unknown`: there is no value.
 
 A frame time is **verified** only when it comes from the file, or when you confirm it in a second
-call. A value that you type stays not verified until you confirm it. Tether stores this flag now.
-Rate calculations do not check it yet. That is planned work.
+call. A value that you type stays not verified until you confirm it. The Analyze section, `tether
+save-composition` and `tether open-composition` permit rates in s⁻¹ only when the frame time of
+each movie of the plot is verified. Without that, the rates are per frame.
 
 ```text
 tether metadata [-h] [--movie MOVIE_ID] [--frame-time SECONDS] [--pixel-size UM]
