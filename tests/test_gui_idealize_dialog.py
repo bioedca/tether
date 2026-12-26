@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The "Idealize project…" dialog: **Locate…** (#2148), and what Enter does (#2141).
+"""The "Idealize project…" dialog: **Locate…** (#2148), Enter (#2141), a refit's texts (#2348).
 
-The tests of **Locate…** check which Python it takes, and what it says.
+The tests of **Locate…** check which Python it takes, and what it says. Those of a refit
+check what the dialog and the status line say about the molecules it left out.
 
 The interpreters here are fake files, and no process starts. ``sys.executable`` is replaced,
 so that a test states which environment Tether runs in.
@@ -221,3 +222,73 @@ def test_enter_on_a_focused_button_still_presses_it(qtbot, monkeypatch) -> None:
     _enter()
 
     assert ran == ["file window"]
+
+
+# --- what a refit says about the molecules it left out (#2348) ---------------------------
+
+
+def _refitted(*, rows: int, stale: int, fitted: int):
+    """What the dialog and the status line say of a refit that put *fitted* of *rows* back."""
+    import numpy as np
+
+    from tether.gui.idealize_project import (
+        ProjectFit,
+        fit_summary,
+        outcome_message,
+        skipped_molecules,
+    )
+    from tether.project.idealize import StoredIdealization
+    from tether.services.idealize import IdealizeResult, ModelRefit
+
+    ids = [f"m{i}" for i in range(fitted)]
+    paths = np.zeros((fitted, 4))
+    model = StoredIdealization(
+        model_name="vbconhmm",
+        model_type="vbconhmm",
+        nstates=2,
+        means=np.array([0.3, 0.7]),
+        variances=None,
+        tmatrix=None,
+        norm_tmatrix=None,
+        elbo=None,
+        idealized=paths,
+        state_paths=paths.astype("int64"),
+        molecule_keys=ids,
+        molecule_ids=ids,
+        input_hashes=ids,
+        intensity_quantity="corrected",
+        nstates_selected_by="fixed",
+        elbo_by_nstates=None,
+        app_version="0",
+        created_utc="",
+    )
+    fit = ProjectFit(stale_only=True)
+    refit = ModelRefit("vbconhmm", n_rows=rows, n_stale=stale, refit=model)
+    result = IdealizeResult(Path("p.tether"), refits=(refit,))
+    skipped = skipped_molecules(None, fit, result, ids)  # a refit does not read the project
+    return fit_summary(fit, result, skipped), outcome_message(fit, result)
+
+
+@pytest.mark.parametrize(
+    ("stale", "before"),
+    [(1, "1 was stale before the refit"), (2, "2 were stale before the refit")],
+)
+def test_a_refit_does_not_count_a_skipped_molecule_as_refitted(stale, before) -> None:
+    summary, status = _refitted(rows=3, stale=stale, fitted=2)
+    assert summary == (
+        f"Refitted 2 molecules with consensus VB-HMM; {before}. Model vbconhmm: 2 states.\n"
+        "Skipped: 1 moved by a new trace generation."
+    )
+    assert status == (
+        "Refitted the vbconhmm model (consensus VB-HMM): 2 states, 2 molecules fitted; "
+        f"{before}, 1 skipped"
+    )
+
+
+def test_a_refit_of_every_molecule_says_how_many_of_them_were_stale() -> None:
+    summary, status = _refitted(rows=3, stale=1, fitted=3)
+    assert summary == (
+        "Refitted 3 molecules with consensus VB-HMM, 1 of them stale. Model vbconhmm: "
+        "2 states.\nSkipped: none."
+    )
+    assert status.endswith("2 states, 3 molecules fitted, 1 of them stale")
