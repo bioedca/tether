@@ -3064,9 +3064,10 @@ class TetherShell:
 
         def finished(outcome: TaskOutcome) -> None:
             line = done(outcome)
+            # A lost lock turns the window read-only here. After a write that succeeded, the
+            # project is then opened anew below, so the window still shows the grown file.
+            self._refresh_project_lock()
             if outcome.state is not TaskState.DONE:
-                # A lost lock is one way to fail: the refresh turns the window read-only then.
-                self._refresh_project_lock()
                 return
             quantity = self._intensity_quantity
             if self.load_project(project.path, intensity_quantity=quantity) is None:
