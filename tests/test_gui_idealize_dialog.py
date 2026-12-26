@@ -520,6 +520,15 @@ def test_a_name_in_use_is_asked_about_before_the_run(qtbot, store) -> None:  # n
     answers[REPLACE].click()
     assert dialog.replaces == "The project already has the model WT_vbconhmm."
     assert dialog.choice().on_existing == REPLACE and dialog.ok_button.isEnabled()
+    # A shared fit, and a refit, have no such choice: the question goes, and comes back.
+    _molecules(dialog).setCurrentIndex(SHARED)
+    assert answers[KEEP].parent().isHidden()
+    assert dialog.replaces == "The fit replaces the stored vbconhmm model."
+    _molecules(dialog).setCurrentIndex(EACH)
+    dialog._stale_only.setChecked(True)
+    assert answers[KEEP].parent().isHidden()
+    dialog._stale_only.setChecked(False)
+    assert not answers[KEEP].parent().isHidden() and answers[REPLACE].isChecked()
 
     # A fit of the whole project is never replaced. The answer goes, and another is needed.
     _type(_name(dialog, 0), "vbconhmm")

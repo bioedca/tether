@@ -1131,6 +1131,7 @@ class _ConditionChoices:
         self.stop()
         self._problem = ""
         if self.mode == _SHARED:
+            self._plan = None  # so no name in use is asked about: a shared fit has no such choice
             return
         try:
             every = self._read_plan(fit)
