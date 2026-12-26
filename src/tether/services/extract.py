@@ -38,6 +38,7 @@ __all__ = [
     "PublishResult",
     "check_adapter",
     "held_movie_id",
+    "no_movie_reason",
     "publish_into_project",
     "run",
 ]
@@ -401,6 +402,31 @@ def held_movie_id(
     for row in rows:
         if text(row["sha256"]).lower() == sha256.lower():
             return text(row["movie_id"])
+    return None
+
+
+def no_movie_reason(project: str | Path) -> str | None:
+    """Return why ``project`` can take no movie at all, or ``None`` when it can (#352).
+
+    A movie's rows follow the raw traces, backgrounds and image patches of the molecules that
+    the project holds. An analysis-only import has none, nor has a subset exported without its
+    raw layers, so the core refuses a movie for them before any work
+    ([`assert_appendable`][tether.imaging.extract.assert_appendable]). This asks the core. A
+    file that cannot be read now gives ``None``: the extraction then says what is wrong.
+    """
+    from tether.imaging.extract import assert_appendable
+
+    try:
+        assert_appendable(project)
+    except ValueError as exc:
+        if isinstance(exc.__cause__, OSError):
+            return None
+        return (
+            f"{Path(project).name} does not hold the raw traces and image patches of its "
+            "molecules, so no movie can go into it. An analysis-only import is such a project."
+        )
+    except (OSError, KeyError):
+        return None
     return None
 
 

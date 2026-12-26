@@ -43,7 +43,7 @@ from tether.project.conditions import read_condition_keys, validate_conditions  
 from tether.project.core import Project  # noqa: E402
 from tether.project.movie_metadata import read_movie_metadata  # noqa: E402
 from tether.services import CommandFailed, ExtractRequest, RequestRefused  # noqa: E402
-from tether.services.extract import held_movie_id, publish_into_project  # noqa: E402
+from tether.services.extract import held_movie_id, no_movie_reason, publish_into_project  # noqa: E402
 from tether.services.feature_values import feature_coverage  # noqa: E402
 
 _WINDOW = 21
@@ -265,3 +265,16 @@ def test_a_project_holds_a_movie_by_its_content_not_its_name(session, tmp_path) 
     assert held_movie_id(project.path, copy) is not None
     assert held_movie_id(project.path, _movie_b(tmp_path)) is None
     assert held_movie_id(tmp_path / "absent.tether", copy) is None
+
+
+def test_a_project_without_the_raw_layers_of_its_molecules_takes_no_movie(
+    session, tmp_path
+) -> None:
+    project, _guard = session
+    assert no_movie_reason(project.path) is None
+    with h5py.File(project.path, "r+") as f:
+        del f["traces/donor_raw"]
+    reason = no_movie_reason(project.path)
+    assert reason.startswith("experiment.tether does not hold the raw traces and image patches")
+    # A file that cannot be read is no such project: the extraction says what is wrong with it.
+    assert no_movie_reason(tmp_path / "missing.tether") is None

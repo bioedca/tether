@@ -44,7 +44,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   the movie into that project, with no save dialog (#352). The window runs that write under
   its session lock (``publish``), and the molecule list and the plots then show the grown
   project. A movie that the project holds already gets a new trace generation there, and the
-  window opens the reconciliation of #923. **New project** keeps the run described above.
+  window opens the reconciliation of #923. **New project** keeps the run described above. A
+  project that can take no movie, such as an analysis-only import, leaves **New project** as
+  the one choice, and the page says why.
 * The **Project** group also asks once for the two
   values the project needs from the user (#1951): the **Condition** name, required, which the
   run writes as the condition's row so it is never *dangling*, and the **Frame time**, filled
@@ -866,6 +868,8 @@ class ExtractionSection:
         self._open_path: Path | None = None
         self._open_writable = False
         self._open_refusal: str | None = None
+        # Why its file can take no movie at all, read when it opens: an analysis-only import.
+        self._no_movie_reason: str | None = None
         self._destination_gate: Any = None
         self._open_mapping = open_mapping
         # The dialog that waits for the answer on an over-gate registration (#351), or None.
@@ -1196,14 +1200,23 @@ class ExtractionSection:
         ``path`` is ``None`` with no project open. ``writable`` says whether this window can
         write it. ``refusal`` is why no movie can be added to it now: the read-only reason, or
         that a background task runs; ``None`` when one can. A project that opens writable
-        chooses **Add to the open project**; without one, **New project** is chosen. A
-        task that runs changes no choice.
+        chooses **Add to the open project**; without one, **New project** is chosen, and also
+        with a project whose file can take no movie
+        ([`no_movie_reason`][tether.services.extract.no_movie_reason]). A task that runs
+        changes no choice.
         """
+        from tether.services.extract import no_movie_reason
+
         path = None if path is None else Path(path)
         changed = (path, writable) != (self._open_path, self._open_writable)
-        self._open_path, self._open_writable, self._open_refusal = path, writable, refusal
+        self._open_path, self._open_writable = path, writable
+        if changed:
+            # Read here only: a task that runs can be replacing the file.
+            self._no_movie_reason = no_movie_reason(path) if path and writable else None
+        self._open_refusal = refusal or self._no_movie_reason
         if changed:
             into = path is not None and writable and self._publish is not None
+            into = into and self._no_movie_reason is None
             (self._add_choice if into else self._new_choice).setChecked(True)
         self._sync_destination()
 
@@ -1228,6 +1241,8 @@ class ExtractionSection:
                 f"The movie goes into {name}. If {name} holds it already, it gets a new trace "
                 "generation, and the molecules that did not move keep their labels."
             )
+        elif self._no_movie_reason is not None:
+            text = self._no_movie_reason
         elif name is not None and not self._open_writable and self._open_refusal is not None:
             text = f"Not into {name}: {self._open_refusal}"
         else:

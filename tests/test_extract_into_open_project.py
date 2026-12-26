@@ -9,8 +9,11 @@ real window, and reads the store after it:
 * the window owns the file that is at the project's path after the publish, and no other
   window of the process can claim that path during the publish or after it;
 * a session lock lost during the run refuses the publish and leaves the project as it was;
+* a lock lost after the movie is in the project keeps the result, and the window shows the
+  grown project;
 * a background task or a read-only project refuses the publish, with the reason that the
   window shows for its other writes;
+* a project whose molecules have no raw traces takes no movie, and the page says why;
 * a registration over its gate asks first, and writes nothing until the user accepts it;
 * a movie that the project holds gets a new trace generation, and its reconciliation opens.
 """
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import importlib.util
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -177,6 +181,49 @@ def test_a_lock_lost_during_the_run_leaves_the_project_as_it_was(shell, qtbot, m
     assert page.new_choice.isChecked()
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["still held", "free again"])
+def test_a_lock_lost_after_the_movie_is_in_still_shows_the_grown_project(
+    shell, qtbot, monkeypatch, held
+) -> None:
+    from tether.services import feature_values
+
+    path = shell.project_path
+    n_before = shell.molecule_list.count()
+    real = feature_values.compute_feature_values
+    other = lock.LockIdentity(user="other", host="elsewhere", pid=4242)
+
+    theirs = []
+
+    def loses_the_lock(*args, **kwargs):
+        # The movie is in the project now. Another writer takes the lock before the next write.
+        theirs.append(lock.steal_lock(path, identity=other)[0])
+        if not held:
+            lock.release(path, theirs[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(feature_values, "compute_feature_values", loses_the_lock)
+    page = shell.extraction
+    page._features_box.setChecked(True)
+    assert page.add_to_project() is True
+    _wait(qtbot, shell)
+
+    added = page.last_result.summary.n_molecules
+    assert page.result_label.text().startswith("Added ")
+    assert "Feature values not computed: " in page.result_label.text()
+    # The list and the plots show what is on disk, also when this window can write it no more.
+    assert len(_read(path)["molecules"]) == n_before + added
+    assert shell.molecule_list.count() == n_before + added
+    assert shell.analysis_section.outcome.results[0][1].n_molecules == n_before + added
+    if held:
+        assert shell.curation_project is None and shell.read_only_reason
+        assert not page.add_choice.isEnabled() and page.new_choice.isChecked()
+        assert lock.release(path, theirs[0]) is True  # their lock was left alone
+    else:
+        assert shell.curation_project._assert_held_lock() == lock.read_lock(path).nonce
+        assert shell.read_only_reason is None
+        assert page.add_choice.isEnabled() and page.add_choice.isChecked()
+
+
 def test_a_window_closed_during_the_run_leaves_a_whole_project_and_no_lock(
     shell, qtbot, monkeypatch
 ) -> None:
@@ -304,6 +351,34 @@ def test_a_project_that_another_writer_holds_takes_no_movie(section_shell, tmp_p
         assert reason in shell.messages.latest.text
     finally:
         lock.release(path, held)
+
+
+def test_a_project_without_raw_traces_takes_no_movie(shell, section_shell, tmp_path) -> None:
+    from tether.idealize import read_smd
+    from tether.project.analysis_import import import_analysis_only_project
+
+    imported = tmp_path / "imported.tether"
+    smd = Path(__file__).parent / "fixtures" / "smd_4mol.hdf5"
+    import_analysis_only_project(imported, source=read_smd(smd), source_name=smd.name)
+    page = shell.extraction
+    appendable = shell.project_path
+    assert page.add_choice.isChecked()
+
+    shell.load_project(imported)
+    assert shell.curation_project is not None  # this window can write it, as before
+    assert not page.add_choice.isEnabled()
+    assert page.new_choice.isChecked() and not page.adds_to_open_project
+    reason = page.destination_note.text()
+    assert reason.startswith("imported.tether does not hold the raw traces and image patches")
+    assert page.add_choice.toolTip() == f"Not available: {reason}"
+    assert page.add_choice.accessibleDescription() == page.add_choice.toolTip()
+    before = imported.read_bytes()
+    assert page.add_to_project() is False
+    assert imported.read_bytes() == before
+
+    # A project of a movie takes the next one again.
+    shell.load_project(appendable)
+    assert page.add_choice.isEnabled() and page.add_choice.isChecked()
 
 
 def test_a_movie_of_the_project_gets_a_new_generation_and_its_reconciliation_opens(

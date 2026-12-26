@@ -625,6 +625,8 @@ You cannot choose **Add to the open project** in these cases, and its tooltip gi
 - No project is open.
 - The project is read-only, for example because another computer has it open.
 - A background task runs, for example an idealization.
+- The project does not hold the raw traces and image patches of its molecules. An analysis-only
+  import is such a project, and so is a subset that was exported without its raw layers.
 
 ### Add a movie from the command line
 
