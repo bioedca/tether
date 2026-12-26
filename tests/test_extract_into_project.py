@@ -43,7 +43,11 @@ from tether.project.conditions import read_condition_keys, validate_conditions  
 from tether.project.core import Project  # noqa: E402
 from tether.project.movie_metadata import read_movie_metadata  # noqa: E402
 from tether.services import CommandFailed, ExtractRequest, RequestRefused  # noqa: E402
-from tether.services.extract import held_movie_id, no_movie_reason, publish_into_project  # noqa: E402
+from tether.services.extract import (  # noqa: E402
+    held_movie_id,
+    no_movie_reason,
+    publish_into_project,
+)
 from tether.services.feature_values import feature_coverage  # noqa: E402
 
 _WINDOW = 21

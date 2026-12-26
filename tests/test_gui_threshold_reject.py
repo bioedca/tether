@@ -274,19 +274,6 @@ def test_a_store_that_cannot_be_read_fails_before_any_write(tmp_path, monkeypatc
     assert len(_labels(project.path)) == n_labels
 
 
-def test_rejected_keys_lists_each_rejected_molecule_once_in_order(tmp_path, monkeypatch) -> None:
-    from tether.services.ranking_reject import rejected_keys
-
-    project, keys = ranked_store(tmp_path, movies=1)
-    # ranked_store rejects the bad ones of the first six rows: rows 1, 3 and 5.
-    assert rejected_keys(project) == [keys[1], keys[3], keys[5]]
-    # With a condition, only its members.
-    groups = {"A": (keys[0], keys[3], keys[5]), "B": (keys[1],)}
-    monkeypatch.setattr(type(project), "molecules_by_condition", lambda _self: groups)
-    assert rejected_keys(project, "A") == [keys[3], keys[5]]
-    assert rejected_keys(project, "C") == []
-
-
 def test_the_texts_state_the_count() -> None:
     from tether.gui.threshold_reject import confirm_text, count_text, score_histogram
 
@@ -991,14 +978,37 @@ def test_a_fit_with_rejected_molecules_alone_starts_when_they_are_included(
         fit_project(project, ProjectFit(nstates=2, include_rejected=True))
 
 
-def test_rejected_counts_count_each_condition(tmp_path, monkeypatch) -> None:
+def _set_conditions(path, conditions, *, same_key=()) -> None:
+    """Put each row of ``/molecules`` in its condition; the rows ``same_key`` share one key."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"]
+        molecules = table[:]
+        molecules["condition_id"] = conditions
+        for row in same_key:
+            molecules["molecule_key"][row] = molecules["molecule_key"][same_key[0]]
+        table[:] = molecules
+
+
+def test_rejected_counts_count_each_condition(tmp_path) -> None:
     from tether.services.ranking_reject import rejected_counts
 
-    project, keys = ranked_store(tmp_path, movies=1)
-    groups = {"A": [keys[0], keys[3], keys[5]], "B": [keys[1]]}
-    monkeypatch.setattr(type(project), "molecules_by_condition", lambda _self: groups)
+    project, _keys = ranked_store(tmp_path, movies=1)
+    # ranked_store rejects the bad ones of the first six rows: rows 1, 3 and 5.
+    _set_conditions(project.path, ["A", "B", "A", "A", "A", "A", "B", "B", "B", "B"])
     assert rejected_counts(project, ("A", "B", "C")) == {None: 3, "A": 2, "B": 1, "C": 0}
     assert rejected_counts(project) == {None: 3}
+
+
+def test_rejected_counts_judge_each_molecule_by_its_own_row(tmp_path) -> None:
+    """A ``molecule_key`` can name several rows (PRD §7.10), also in two conditions (#2348)."""
+    from tether.services.ranking_reject import rejected_counts
+
+    project, _keys = ranked_store(tmp_path, movies=1)
+    # Rows 1 and 3 are rejected, in A; row 6 is undecided, in B. The three share one key.
+    _set_conditions(project.path, ["A"] * 6 + ["B"] * 4, same_key=(1, 3, 6))
+    assert rejected_counts(project, ("A", "B")) == {None: 3, "A": 3, "B": 0}
 
 
 @pytest.mark.gui
@@ -1019,4 +1029,29 @@ def test_the_fit_dialog_allows_rejected_molecules_alone_once_the_box_is_off(
     assert dialog.reason == ""
     shell.exclude_rejected_box.setChecked(True)
     assert dialog.reason == "No molecule is accepted. Accept molecules first."
+    dialog.dialog.reject()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_fit_dialog_offers_no_run_for_a_rejected_molecule_of_another_condition(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.gui.idealize_project import ProjectFit
+    from tether.services import idealize as service
+
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_a: None)
+    project, _keys = ranked_store(tmp_path, movies=1)
+    # Row 6 is undecided, in B, and has the key of row 1, which is rejected, in A (#2348).
+    _set_conditions(project.path, ["A"] * 6 + ["B"] * 4, same_key=(1, 6))
+    assert shell.load_project(project.path) is not None
+    shell.exclude_rejected_box.setChecked(False)
+    dialog = shell.show_idealize_dialog()
+    dialog.set_choice(ProjectFit(condition="A"))
+    assert dialog.ok_button.isEnabled()
+    dialog.set_choice(ProjectFit(condition="B"))
+    assert dialog.reason == (
+        "No molecule is accepted or rejected in condition B. Curate molecules first."
+    )
+    assert not dialog.ok_button.isEnabled()
     dialog.dialog.reject()
