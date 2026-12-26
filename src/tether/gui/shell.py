@@ -1063,11 +1063,14 @@ def _local_minute(when: datetime) -> str:
     return when.strftime("%Y-%m-%d %H:%M %Z")
 
 
-def _lock_refusal_text(path: str | PathLike[str], holder: Any) -> str:
+def _lock_refusal_text(
+    path: str | PathLike[str], holder: Any, what: str = "write lock unavailable"
+) -> str:
     """Why the project at ``path`` cannot be written, naming who holds its lock (#2389).
 
     ``holder`` is the recovery verdict, or the ``LockedError`` when there is none. Every
     refresh of a lock stamps it again, so its time is when the holder was last active.
+    ``what`` opens the sentence with what happened.
     """
     if holder.corrupt:
         detail = "is locked: the lock file is corrupt (unknown owner)"
@@ -1077,7 +1080,7 @@ def _lock_refusal_text(path: str | PathLike[str], holder: Any) -> str:
         owner = holder.owner
         active = _local_minute(owner.acquired_at())
         detail = f"is locked by {owner.user}@{owner.host} (last active {active})"
-    return f"write lock unavailable: {Path(path).name} {detail}"
+    return f"{what}: {Path(path).name} {detail}"
 
 
 def _lock_reason(refusal: str, recovery: Any | None) -> str:
@@ -1099,7 +1102,9 @@ def _lock_reason(refusal: str, recovery: Any | None) -> str:
         )
     elif recovery.available_at is not None:
         when = _local_minute(recovery.available_at)
-        hint = f"a takeover becomes possible at {when} if the holder stays idle"
+        hint = f"a takeover becomes possible at {when}"
+        if owner is not None:  # with no readable record, the time is from the file's age
+            hint += " if the holder stays idle"
     else:  # pragma: no cover - every NONE verdict carries one of the two facts above
         hint = "no takeover is available"
     return f"{refusal}; {hint}"
@@ -7824,7 +7829,8 @@ class TetherShell:
         try:
             taken, ousted = lock.recover_lock(path, recovery)
         except LockedError as exc:
-            self._status(f"{label} refused: the lock changed ({exc})")
+            what = f"{label} refused because the lock changed"
+            self._status(_lock_refusal_text(path, exc, what))
             self._recheck_lock_recovery()
             return None
         except OSError as exc:
@@ -7869,7 +7875,8 @@ class TetherShell:
             if recovery.owner is None
             else (
                 f"{recovery.owner.user}@{recovery.owner.host} holds this lock "
-                f"(pid {recovery.owner.pid}, last refreshed {recovery.owner.timestamp})."
+                f"(pid {recovery.owner.pid}, "
+                f"last active {_local_minute(recovery.owner.acquired_at())})."
             )
         )
         text, ok = QtWidgets.QInputDialog.getText(
@@ -8166,7 +8173,10 @@ class TetherShell:
             self._reject_active_conditions_dialog()
             self._drop_idealize_choice()
             self._curation_project = None
-            self._set_read_only_reason(f"session lock lost: {exc}")
+            lost = f"session lock lost: {exc}"
+            if isinstance(exc, LockedError):
+                lost = _lock_refusal_text(project.path, exc, "session lock lost")
+            self._set_read_only_reason(lost)
             self._import_page.set_project(self._project_path, None)
             self._idealizer = None
             self._conditions = None
