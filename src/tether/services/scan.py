@@ -673,7 +673,8 @@ def scan_table(path: str | Path, scan_ids: set[str] | None = None) -> tuple[Scan
 
     One row for each fit, in the order the scan made them. A fit with no candidate has a row
     too, with no score. A fit that was run again after the traces changed is compared only with
-    the fits of the same traces. When there is no other such fit, it is not marked as the best.
+    the fits of the same traces. Beside fits of other traces, a fit that is alone with its traces
+    is not marked as the best.
     """
     from tether.analysis.capabilities import model_family
     from tether.project.jobs import read_jobs

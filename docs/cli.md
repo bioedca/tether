@@ -3521,8 +3521,9 @@ changed, the fit fails, and the message says why. Run a new scan then.
 
 For a set of apparent E, a new correction does not count as such a change, so the fit runs on the
 changed traces. Tether does not compare it with the earlier fits of the scan. It marks a fit as
-`best` only among the fits of the same traces, so one family can have two. A fit with no other fit
-of its traces has no `best`. To compare all the state counts, run a new scan.
+`best` only among the fits of the same traces, so one family can have two. When a family has fits
+of different traces, a fit that is alone with its traces has no `best`. To compare all the state
+counts, run a new scan.
 
 ### Example — run the failed fit again
 
