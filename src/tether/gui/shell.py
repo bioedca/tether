@@ -671,16 +671,18 @@ def _main_window() -> Any:
     """Return the main window, whose Tab passes over each dock behind another tab (#2140).
 
     Qt does not hide a dock whose tab is not the selected one. It moves the dock out of the
-    window, up and to the left, so Tab went on into the controls that nobody could see.
+    window, up and to the left, so Tab went on into the controls that nobody could see. The tab
+    bar of a group with fewer than two docks to show goes the same way (#2272).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     hidden = QtCore.Qt.WidgetAttribute.WA_WState_Hidden
+    direct = QtCore.Qt.FindChildOption.FindDirectChildrenOnly
 
-    def behind_a_tab(dock: Any) -> bool:
+    def out_of_sight(part: Any) -> bool:
         # The test Qt itself makes before it says that a dock became visible or invisible.
-        place = dock.geometry()
-        return not (dock.isHidden() or dock.isFloating()) and (
+        place = part.geometry()
+        return not (part.isHidden() or part.isWindow()) and (
             place.right() < 0 or place.bottom() < 0
         )
 
@@ -690,14 +692,18 @@ def _main_window() -> Any:
             # passes over what is marked as hidden. The mark alone sends no event and moves
             # nothing. To move the focus on from a control out of sight is no way round it:
             # a control can act when it loses the focus, as the movie viewer's fields do.
-            behind = [d for d in self.findChildren(QtWidgets.QDockWidget) if behind_a_tab(d)]
-            for dock in behind:
-                dock.setAttribute(hidden, True)
+            parts = [
+                *self.findChildren(QtWidgets.QDockWidget),
+                *self.findChildren(QtWidgets.QTabBar, options=direct),
+            ]
+            away = [part for part in parts if out_of_sight(part)]
+            for part in away:
+                part.setAttribute(hidden, True)
             try:
                 return super().focusNextPrevChild(forward)
             finally:
-                for dock in behind:
-                    dock.setAttribute(hidden, False)
+                for part in away:
+                    part.setAttribute(hidden, False)
 
     return _MainWindow()
 
@@ -3068,18 +3074,28 @@ class TetherShell:
         self._act_extract_with_map.triggered.connect(self._channel_map.extract_with_map_dialog)
 
     def _add_key_action(
-        self, menu: Any, text: str, action: CurationAction, arg: int | None = None
+        self,
+        menu: Any,
+        text: str,
+        action: CurationAction,
+        arg: int | None = None,
+        *,
+        go_to_step: bool = False,
     ) -> Any:
         """Add an entry that dispatches a curation command, as the command's key does (#1932).
 
-        The entry needs traces, and its tooltip says so. It offers no **Go to this step** of
-        its own, since that item would come again after each of these entries.
+        The entry needs traces, and its tooltip says so. With ``go_to_step``, **Go to this
+        step** follows it. Only the last entry of a submenu asks for that (#2130): the item
+        would come again after each of these entries, and in the Curation menu itself another
+        entry of each group has it.
         """
         command = Command(action, arg)
         entry = menu.addAction(text)
         entry.triggered.connect(lambda: self._controller.dispatch(command))
         self._key_actions.append((entry, command))
-        menu.removeAction(self.require(entry, "traces").go_action)
+        gate = self.require(entry, "traces")
+        if not go_to_step:
+            menu.removeAction(gate.go_action)
         return entry
 
     def _sync_menu_keys(self) -> None:
@@ -3132,7 +3148,10 @@ class TetherShell:
         self._category_menu.aboutToShow.connect(self._sync_category_menu)
         self._category_menu.addSeparator()
         self._act_clear_category = self._add_key_action(
-            self._category_menu, "&Clear category", CurationAction.CLEAR_CATEGORY
+            self._category_menu,
+            "&Clear category",
+            CurationAction.CLEAR_CATEGORY,
+            go_to_step=True,
         )
         self._act_assign_category = menu.addAction("Assign category (&overflow)…")
         self._act_assign_category.triggered.connect(self.show_overflow_picker)
@@ -3186,12 +3205,15 @@ class TetherShell:
             menu, "Reset analysis &window", CurationAction.RESET_WINDOW
         )
         window_menu = menu.addMenu("Move a&nalysis window")
-        for action in CurationAction:
-            if action.value.startswith("window_"):
-                entry = self._add_key_action(
-                    window_menu, action_description(Command(action)), action
-                )
-                entry.setObjectName(action.value.replace("_", "-"))
+        moves = [action for action in CurationAction if action.value.startswith("window_")]
+        for action in moves:
+            entry = self._add_key_action(
+                window_menu,
+                action_description(Command(action)),
+                action,
+                go_to_step=action is moves[-1],
+            )
+            entry.setObjectName(action.value.replace("_", "-"))
         # The view of the traces.
         menu.addSeparator()
         # The way back from a zoom or a pan of the trace plots (#1957). Its key is the
@@ -6091,8 +6113,9 @@ class TetherShell:
         if not failed and state(movies.movies) == state(self._project_movies):
             return False
         note = self._rewire_movies(movies)
-        shown = sum(movie.available for movie in movies.movies)
-        self._status(f"Movies read again: {shown} can be shown" + (f"; {note}" if note else ""))
+        # The movies in the panel now, not those whose file is there: one can fail to open.
+        shown = len(self._movie_rows)
+        self._status(f"Movies read again: {shown} shown" + (f"; {note}" if note else ""))
         return True
 
     def _pick_unavailable_movie(self, feature: str, movies: list[Any]) -> Any | None:
@@ -6246,7 +6269,16 @@ class TetherShell:
         self._wire_frame_link(panel)
 
     def _focus_movie(self, row: int) -> bool:
-        """Show list row ``row``'s molecule in the movie panel; ``False`` if it has no spot."""
+        """Show list row ``row``'s molecule in the movie panel; ``False`` if it has no spot.
+
+        With no panel, the movie switcher names the molecule's movie instead (#2346).
+        """
+        if self._movie_panel is None:
+            listed = self._movie_switcher.findData(self._traces[row].movie_id)
+            if listed >= 0:
+                self._movie_switcher.blockSignals(True)
+                self._movie_switcher.setCurrentIndex(listed)
+                self._movie_switcher.blockSignals(False)
         navigator = self._roundtrip
         site = self._roundtrip_site_of_row.get(row)
         if navigator is None or site is None:
@@ -7817,11 +7849,11 @@ class TetherShell:
         preview. The merge runs under the session lock
         ([`merge_held`][tether.services.merge_curation.merge_held]) and only while the preview
         is still what the person saw: a file that changed since then stops it before any
-        write. The merge is append-only, and a
-        molecule where two curators disagree keeps this project's decision. Afterwards the
-        list shows the new states and the status line says what was added and which ranker
-        models need a retrain. The undo list is emptied, also when a later file fails after
-        earlier files merged: its entries were recorded before the merge changed the labels.
+        write. The merge is append-only, and a molecule where two curators disagree keeps this
+        project's decision. Afterwards the list, the Analyze plot and the readiness show the
+        new states, and the status line says what was added and which ranker models need a
+        retrain. The undo list is emptied, also when a later file fails after earlier files
+        merged: its entries were recorded before the merge changed the labels.
         Returns the [`MergeOutcome`][tether.services.merge_curation.MergeOutcome], or
         ``None`` with a status message.
         """
@@ -7869,15 +7901,29 @@ class TetherShell:
         except CommandFailed as exc:
             # The files before the failed one stay merged, so the undo list is stale too.
             self._clear_undo()
+            self._refresh_after_merge()
             self._status(f"Merge labels failed: {exc}")
-            self._states_refresh_due = True
-            self._refresh_states_if_due()
             return None
         self._clear_undo()
-        self._states_refresh_due = True
-        self._refresh_states_if_due()
+        self._refresh_after_merge()
         self._status(outcome_text(outcome, len(sources)))
         return outcome
+
+    def _refresh_after_merge(self) -> None:
+        """Show the merged labels in the list, on Analyze and in the readiness (#1883).
+
+        An adopted reject leaves the analysis population, and a merge can put a finished
+        review back. While Analyze shows, its plot is drawn at once and without a summary:
+        the queued redraw would put its summary over what the merge says.
+        """
+        self._states_refresh_due = True
+        self._refresh_states_if_due()
+        if self._section == ANALYZE_SECTION:
+            self._analysis_refresh_timer.stop()
+            self._analysis_section.refresh(announce=False)
+        else:
+            self._queue_analysis_refresh()
+        self._queue_readiness_refresh()
 
     # --- session-lock state (read-only) ---------------------------------------
     #
@@ -9626,13 +9672,16 @@ class TetherShell:
     def show_factor_review(self) -> None:
         """Bring the Factor review dock to the front (Process → Review factors, #930).
 
-        With nothing loaded the dock stays hidden, and the status bar says why (#1931).
+        The keyboard goes with it, to the list of its pages (#2272). With nothing loaded the
+        dock stays hidden, and the status bar says why (#1931).
         """
         if self._held(self._factor_review_dock):
             self._status("Review factors: open or import a project first")
             return
         self._factor_review_dock.show()
         self._factor_review_dock.raise_()
+        self._factor_review_dock.activateWindow()  # a floating dock is a window of its own
+        self._factor_review.focus_page_list()
 
     @property
     def factor_review_dock(self) -> Any:
@@ -10224,6 +10273,7 @@ class TetherShell:
             return 0
         keys = [c.molecule_key for c in candidates]
         before = {k: _read_or_none(lambda k=k: curation_snapshot(project.path, k)) for k in keys}
+        model = model_identity(fit)
         failure: Exception | None = None
         logged: tuple[str, ...] = ()
         try:
@@ -10232,7 +10282,7 @@ class TetherShell:
                 project,
                 keys,
                 threshold=threshold,
-                model=model_identity(fit),
+                model=model,
                 by=self._curator_name,
             ).rejected
         except RequestRefused as exc:
@@ -10263,6 +10313,8 @@ class TetherShell:
             before,
             rows,
             f"threshold-reject of {len(written)} molecule{'s' if len(written) != 1 else ''}",
+            threshold=threshold,
+            model=model,
         )
         view = self._molecule_view
         for key in written:
@@ -10344,13 +10396,20 @@ class TetherShell:
         before: Mapping[str, Any],
         rows: Mapping[str, int],
         description: str,
+        *,
+        threshold: float,
+        model: str,
     ) -> None:
         """Put a threshold reject of ``keys`` on the undo list as one step (#643).
 
         ``before`` is each molecule's state before the action and ``rows`` its
         ``/molecules`` row. When a state cannot be read, the action is stored but cannot be
-        undone, and the entries of its molecules leave both lists.
+        undone, and the entries of its molecules leave both lists. A redo gives a molecule
+        whose reason was not stored the ``threshold`` and ``model`` of the action, never the
+        ``unspecified`` that its state reads (#2305).
         """
+        from tether.services.ranking_reject import with_threshold_reason
+
         if not keys:
             return
         prior = tuple((key, before.get(key)) for key in keys)
@@ -10361,8 +10420,19 @@ class TetherShell:
             self._undo.clear_redo()
             self._sync_undo_actions()
             return
+        whole = tuple(
+            (key, with_threshold_reason(snap, threshold=threshold, model=model))
+            for key, snap in after
+        )
         entry = UndoEntry(
-            CURATION_BULK, keys[0], rows[keys[0]], description, prior, after, keys=tuple(keys)
+            CURATION_BULK,
+            keys[0],
+            rows[keys[0]],
+            description,
+            prior,
+            after,
+            keys=tuple(keys),
+            redo_to=whole if whole != after else None,
         )
         self._undo.push(entry)
         self._sync_undo_actions()
@@ -10885,26 +10955,35 @@ class TetherShell:
     ) -> bool:
         """Name what a failed ``verb`` of a bulk step wrote and what it did not (#1895).
 
-        The stored state of each molecule is read again, so a molecule whose own write failed
+        A category rename is such a step too, for the molecules that had the name (#2305); its
+        list is written before them, so the message says when the list is written back. The
+        stored state of each molecule is read again, so a molecule whose own write failed
         part way is not counted as untouched. Returns ``False``, with nothing said, for an
-        action on one molecule and when no molecule of the step changed.
+        action on one molecule or on the category list alone, and when nothing of the step
+        changed.
         """
-        if entry.kind not in (CURATION_BULK, WINDOW_BULK):
+        rename = entry.kind == CATEGORY_LIST and bool(entry.keys)
+        if not rename and entry.kind not in (CURATION_BULK, WINDOW_BULK):
             return False
         old, new = (entry.before, entry.after) if verb == "Redo" else (entry.after, entry.before)
-        origin, target = dict(old), dict(new)
-        now = dict(_read_or_none(lambda: self._read_entry_state(project, entry)) or ())
-        if now == origin:
+        stored: Any = _read_or_none(lambda: self._read_entry_state(project, entry))
+        if stored == old:
             return False
+        end = f"The step is no longer on the {verb} list"
+        if rename:
+            if stored is not None and stored.names == new.names:
+                end = f"The category list is written back. {end}"
+            old, new, stored = old.rows, new.rows, stored and stored.rows
+        origin, target, now = dict(old), dict(new), dict(stored or ())
         written: list[str] = []
         bare: list[str] = []
         kept: list[str] = []
         other: list[str] = []
         for key in entry.keys:
             state = now.get(key)
-            if state is not None and state == target[key]:
+            if state is not None and state == target.get(key):
                 written.append(key)
-            elif state is not None and state == origin[key]:
+            elif state is not None and state == origin.get(key):
                 kept.append(key)
             elif (
                 entry.kind == CURATION_BULK
@@ -10921,10 +11000,10 @@ class TetherShell:
                 ("written back", written),
                 ("written back without a stored reason", bare),
                 ("not written back", kept),
-                ("in another state" if now else "in a state that is not known", other),
+                ("in a state that is not known" if stored is None else "in another state", other),
             ),
             cause,
-            f"The step is no longer on the {verb} list",
+            end,
         )
         return True
 
