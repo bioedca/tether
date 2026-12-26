@@ -482,6 +482,73 @@ def test_the_event_filter_predicate_gates_dispatch(qapp) -> None:
     assert CurationEventFilter(CurationController()).active is True
 
 
+# --- a menu of disabled curation entries says which step is missing (#2130) --
+
+
+def _go_items(actions) -> list:
+    """The **Go to this step** items among ``actions`` that show."""
+    from tether.gui.requirements import GO_TO_STEP_TEXT
+
+    return [a for a in actions if a.isVisible() and a.text().startswith(GO_TO_STEP_TEXT)]
+
+
+def _groups(menu) -> list[list]:
+    """The items of ``menu`` that show, one list for each group between two separators."""
+    groups: list[list] = [[]]
+    for action in menu.actions():
+        if action.isSeparator():
+            groups.append([])
+        elif action.isVisible():
+            groups[-1].append(action)
+    return groups
+
+
+def _curation_submenus(shell) -> dict[str, object]:
+    from pyqtgraph.Qt import QtWidgets
+
+    menu = shell.section_menus("curate")[0]
+    return {_plain(m.title()): m for m in menu.findChildren(QtWidgets.QMenu)}
+
+
+def test_each_menu_of_disabled_curation_entries_offers_the_missing_step(shell, tmp_path) -> None:
+    """A menu item has no description, so the item is how a screen reader finds the reason."""
+    from _gui_harness import build_project
+    from tether.gui.requirements import REQUIREMENT_PROPERTY
+    from tether.project import Project
+
+    menu = shell.section_menus("curate")[0]
+    submenus = _curation_submenus(shell)
+    assert list(submenus) == ["Assign category", "Move analysis window"]
+
+    bare = tmp_path / "no-traces.tether"
+    Project.create(bare)
+    assert shell.load_project(bare) is not None
+    for title, submenu in submenus.items():
+        submenu.aboutToShow.emit()
+        (go,) = _go_items(submenu.actions())
+        assert go.text() == "Go to this step: trace generation", title
+        # It is the last item, and the only one that a user can choose.
+        assert submenu.actions()[-1] is go, title
+        assert [a for a in submenu.actions() if a.isEnabled() and not a.isSeparator()] == [go]
+        shell.set_section("curate")
+        go.trigger()
+        assert shell.section == "prepare", title
+    for group in _groups(menu):
+        needs_traces = [a for a in group if a.property(REQUIREMENT_PROPERTY) == "traces"]
+        assert not any(a.isEnabled() for a in needs_traces)
+        offered = _go_items(group)
+        assert bool(offered) is bool(needs_traces), [a.text() for a in group]
+        places = [group.index(a) for a in offered]
+        assert all(b - a > 1 for a, b in zip(places, places[1:], strict=False))
+
+    traced = tmp_path / "traces"
+    traced.mkdir()
+    assert shell.load_project(build_project(traced).path) is not None
+    for shown in (menu, *submenus.values()):
+        shown.aboutToShow.emit()
+        assert _go_items(shown.actions()) == []
+
+
 # --- the cheat-sheet lists the keys that act in the current section ---------
 
 

@@ -3102,7 +3102,7 @@ out/movie_010.tether
   Analyze
     analysis sets: not available in this version (#935)
     fits: stale (1 model)
-    results: not available in this version (#943)
+    results: not available in this version (#944)
   Deposit
     deposit: not available in this version (#956)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
@@ -3230,6 +3230,12 @@ uses the consensus VB-HMM and an automatic state count. It stores the model unde
 method, so the default fit is the model `vbconhmm`. This is the same fit as
 `idealize_molecules` in Python with the same options.
 
+**Each molecule is chosen by itself.** The command reads the condition and the curation label of
+each molecule, and fits it by its unique `molecule_id`. Two molecules can have the same
+`molecule_key`. A fit of one condition does not take a molecule of another condition with the same
+key. After the fit, the command checks that the fit holds exactly the molecules it chose. If it
+does not, the command stores nothing and exits `1`.
+
 **The sidecar.** The fit runs in the tMAVEN sidecar, which the command finds as `tether batch`
 does. Before it writes anything, the command checks that the sidecar can start. When the sidecar
 cannot start, the command says why, exits `3` and does not change the project.
@@ -3248,7 +3254,9 @@ after it takes the lock. So it also refits a change that another writer made bef
 
 **After a new trace generation, a refit finds each molecule by its key.** A new extraction of a
 movie gives each of its molecules a new `molecule_id`. The refit finds a molecule of the model by
-its `molecule_id`, or else by its `molecule_key`. A molecule that did not move keeps its key.
+its `molecule_id`, or else by its `molecule_key`. A molecule that did not move keeps its key. When
+several molecules have that key, the refit takes one only if its traces and settings are exactly
+those of the fit. Otherwise it treats the molecule as moved.
 
 A molecule that moved has a new key. So the refit leaves it out, and the command names it on a
 line `N moved in a new trace generation, not refitted: <keys>`. When no molecule of a model is

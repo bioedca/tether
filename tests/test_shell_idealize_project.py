@@ -301,14 +301,18 @@ def test_a_fit_stores_what_idealize_molecules_stores_under_its_method(
 
 
 def test_a_fit_by_condition_takes_the_accepted_molecules_of_that_condition(
-    tmp_path, sidecar, monkeypatch
+    tmp_path, sidecar
 ) -> None:
+    import h5py
+
     from tether.gui.idealize_project import fit_project
 
     project, keys = _store(tmp_path, n=4)
     project.accept(keys[3])
-    by_condition = {"A": [keys[0], keys[1]], "B": [keys[2], keys[3]]}
-    monkeypatch.setattr(type(project), "molecules_by_condition", lambda _self: by_condition)
+    with h5py.File(project.path, "r+") as f:
+        rows = f["molecules/table"][()]
+        rows["condition_id"] = ["A", "A", "B", "B"]
+        f["molecules/table"][...] = rows
     facts = service.read_fit_facts(project)
     assert facts.conditions == ("A", "B")
     assert facts.accepted == {None: 2, "A": 1, "B": 1}

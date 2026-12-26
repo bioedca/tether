@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("h5py")
+h5py = pytest.importorskip("h5py")
 
 from test_curation_finishes import _rows, _store  # noqa: E402, PLC2701
 from tether.cli import _format_idealize, main  # noqa: E402
@@ -63,16 +63,25 @@ def test_status_moves_past_curation_and_reopen_brings_it_back(tmp_path: Path, ca
 
 
 def test_idealize_leaves_out_what_a_finish_leaves_out(tmp_path: Path) -> None:
-    path, keys = _store(tmp_path)
+    path, keys = _store(tmp_path)  # molecule 1 is rejected, 2 and 3 are undecided in mov-1
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"]
+        rows = table[()]
+        rows["condition_id"] = ["A"] * 3 + ["B"] * (len(keys) - 3)
+        table[...] = rows
     project = Project(path)
-    assert ideal._without_left_out(project, None) == (None, 0)
+
+    def chosen(*conditions: str) -> tuple[list[str], int]:
+        scope = ideal.fit_scope(project, conditions)
+        key_of = {row.molecule_id: row.molecule_key for row in scope.rows}
+        return [key_of[mid] for mid in scope.taken()], len(scope.ids("left_out"))
+
+    assert chosen() == ([keys[0], *keys[2:]], 0)
     with project.write_lock():
         cf.finish_curation(project, "mov-1", cf.Undecided.LEAVE_OUT, Actor.person("A"))
         cf.finish_curation(project, "mov-2", cf.Undecided.KEEP, Actor.person("A"))
-    kept, left_out = ideal._without_left_out(project, None)
-    assert left_out == 2 and set(kept) == set(keys) - set(keys[2:4])
-    chosen, n = ideal._without_left_out(project, keys[3:])
-    assert (chosen, n) == (keys[4:], 1)
+    assert chosen() == ([keys[0], *keys[4:]], 2)
+    assert chosen("B") == (keys[4:], 1)
 
 
 def test_the_idealize_report_says_how_many_undecided_were_left_out(tmp_path: Path) -> None:

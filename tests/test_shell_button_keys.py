@@ -218,3 +218,68 @@ def test_an_auto_default_button_is_clicked_once_on_enter(shell, qtbot, monkeypat
 
     assert pressed == [True]
     assert dispatched == []
+
+
+# --- Enter in Go to molecule (#2141) --------------------------------------------------
+
+
+def _enter_in_go_to(shell, qtbot, text: str, key: str) -> None:
+    """Type ``text`` in **Go to molecule** of the active window and press ``key`` there."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _activate
+
+    _activate(shell, qtbot)
+    field = shell.molecule_view.go_to_field
+    field.setFocus()
+    assert QtWidgets.QApplication.focusWidget() is field
+    qtbot.keyClicks(field, text)
+    qtbot.keyClick(field, _key(key))
+
+
+@pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
+def test_enter_in_go_to_molecule_only_selects_the_molecule(shell, qtbot, tmp_path, key) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+
+    _enter_in_go_to(shell, qtbot, "2", key)
+
+    assert shell.molecule_list.currentRow() == 2
+    assert shell.controller.history == []
+    assert shell.status_message == "Molecule mol-2 (3/3)"
+
+    # The key goes on repeating while it is held, and the list has the focus now.
+    table = QtWidgets.QApplication.focusWidget()
+    assert table is shell.molecule_list
+    held = QtGui.QKeyEvent(
+        QtCore.QEvent.Type.KeyPress,
+        int(_key(key)),
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        "\r",
+        True,
+    )
+    QtWidgets.QApplication.sendEvent(table, held)
+    assert shell.controller.history == []
+    assert shell.status_message == "Molecule mol-2 (3/3)"
+
+    # A new press on the list still jumps.
+    _press(qtbot, table, key)
+    assert [c.action.value for c in shell.controller.history] == ["jump"]
+
+
+@pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
+def test_enter_in_go_to_molecule_with_no_match_only_searches(shell, qtbot, tmp_path, key) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    row = shell.molecule_list.currentRow()
+
+    _enter_in_go_to(shell, qtbot, "nothing", key)
+
+    assert shell.molecule_list.currentRow() == row
+    assert shell.controller.history == []
+    assert shell.status_message == "Go to molecule: no molecule has the name or id 'nothing'"
+    assert QtWidgets.QApplication.focusWidget() is shell.molecule_view.go_to_field

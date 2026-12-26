@@ -84,7 +84,7 @@ STAGES: tuple[tuple[str, str, str, int | None], ...] = (
     ("corrections", "corrections", "curate", None),
     ("analysis_sets", "analysis sets", "analyze", 935),
     ("fits", "fits", "analyze", None),
-    ("results", "results", "analyze", 943),
+    ("results", "results", "analyze", 944),
     ("deposit", "deposit", "deposit", 956),
 )
 
@@ -109,6 +109,10 @@ _NODE_STAGE = {
 
 #: The node whose instances are ``<set id>/v<number>`` (``tether.project.analysis_sets``).
 _SET_VERSION = "analysis_set_version"
+
+#: The nodes whose instances are ``<id>/v<number>``: a later version of one id replaces an
+#: earlier one. The other one is a result snapshot (``tether.project.snapshots``).
+_VERSIONED = (_SET_VERSION, "result_snapshot")
 
 #: The job of one fit of a model scan (`tether.services.scan.ScanFitRequest`).
 _SCAN_FIT = "scan fit"
@@ -574,6 +578,8 @@ def _outstanding(marks: list[Any], recorded: list[Any]) -> list[Any]:
 
     An analysis-set version is replaced by any later, unmarked version of its set (#934):
     each version of a set is a new instance, and its members are what a new version changes.
+    A result snapshot is replaced by a later, unmarked snapshot of the same result (#943), so
+    a figure that is made again never hides that another figure of the set is stale.
     """
     first: dict[tuple[str, str], Any] = {}
     for m in marks:
@@ -584,24 +590,24 @@ def _outstanding(marks: list[Any], recorded: list[Any]) -> list[Any]:
             (r.upstream_node, r.upstream_instance)
         )
 
-    versions: dict[str, tuple[str, int]] = {}
+    versions: dict[tuple[str, str], tuple[str, int]] = {}
     for r in recorded:
         for node, instance in ((r.node, r.instance), (r.upstream_node, r.upstream_instance)):
-            set_id, _, number = instance.rpartition("/v")
-            if node == _SET_VERSION and number.isdecimal():
-                versions[instance] = (set_id, int(number))
+            own_id, _, number = instance.rpartition("/v")
+            if node in _VERSIONED and number.isdecimal():
+                versions[node, instance] = (own_id, int(number))
 
-    def later_versions(instance: str) -> set[str]:
-        set_id, number = versions.get(instance, ("", 0))
+    def later_versions(node: str, instance: str) -> set[str]:
+        own_id, number = versions.get((node, instance), ("", 0))
         return {
             v
-            for v, (other, n) in versions.items()
-            if other == set_id and n > number and (_SET_VERSION, v) not in first
+            for (kind, v), (other, n) in versions.items()
+            if kind == node and other == own_id and n > number and (node, v) not in first
         }
 
     def replacements(node: str, instance: str, seen: frozenset = frozenset()) -> set[str]:
-        if node == _SET_VERSION:
-            return later_versions(instance)
+        if node == _SET_VERSION or (node, instance) in versions:
+            return later_versions(node, instance)
         mark = first.get((node, instance))
         if mark is None or (node, instance) in seen:
             return set()

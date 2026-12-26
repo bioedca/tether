@@ -179,6 +179,7 @@ class KeymapEditor:
         self._table.setHorizontalHeaderLabels(["Action", "Key"])
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setTabKeyNavigation(False)  # Tab leaves the table (#2141)
         self._table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self._table.currentCellChanged.connect(lambda *_: self._clear_pending())

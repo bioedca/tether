@@ -1001,11 +1001,13 @@ class CurationEventFilter:
             # The current section has no curation keys (#342): the key keeps its
             # native meaning there and never reaches the controller.
             return False
-        # One physical hold must not append repeated accept/reject provenance rows.
+        # One physical hold must not append repeated accept/reject provenance rows, and Enter
+        # held in **Go to molecule**, which moves the focus to the list, must not jump (#2141).
         # Navigation still repeats so a curator can keep moving through the list.
         if event.isAutoRepeat() and command.action in {
             CurationAction.ACCEPT,
             CurationAction.REJECT,
+            CurationAction.JUMP,
         }:
             self._consumed_press_keys.add(key)
             return True

@@ -30,7 +30,10 @@ the gate imports Qt only when it is made, as the rest of ``tether.gui`` does.
 
 A screen reader reads a disabled widget's accessible description. A menu item has no
 accessible description in Qt, so for a menu action the gate puts **Go to this step** in the
-same menu, directly after the action: its name names the step. A widget gets the same action
+same menu, directly after the action: its name names the step. The entries of the curation
+keys would repeat it, so the shell takes it out after most of them (#1932): each group of the
+**Curation** menu has it after another entry, and the submenus **Assign category** and
+**Move analysis window** have it once, as their last item (#2130). A widget gets the same action
 on a tool button from [`RequirementGate.make_go_button`][], which the section puts next to
 the control.
 Both take the keyboard focus, because they are enabled while the control is not.

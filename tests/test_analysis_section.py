@@ -1008,6 +1008,38 @@ def test_the_apparent_e_banner_follows_the_plots_declaration(section, modelled, 
     assert (section.apparent_e_warning_text is not None) is reads_e
 
 
+def _drawn_colors(widget) -> set[str]:
+    """Each colour that the drawn ``widget`` holds."""
+    image = widget.grab().toImage()
+    return {
+        image.pixelColor(x, y).name() for y in range(image.height()) for x in range(image.width())
+    }
+
+
+def test_the_link_of_the_apparent_e_warning_follows_the_theme(
+    qapp, section, modelled, window_theme
+) -> None:
+    """#2302: a label keeps the link color that was in force when its text was first drawn."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import theme
+
+    theme.install(qapp)
+    path, _keys = modelled
+    active = window_theme("dark")
+    section.set_project(path)
+    section.set_plot("population_apparent_e_histogram")
+    section.widget.show()
+    label = section.widget.findChild(QtWidgets.QLabel, "analysis-apparent-e-text")
+    text, link = label.text(), active.state("info")
+    assert link in _drawn_colors(label)
+    for name in ("light", "dark"):
+        before, link = link, window_theme(name).state("info")
+        drawn = _drawn_colors(label)
+        assert link in drawn and before not in drawn, name
+    assert label.text() == text
+
+
 # --- a finished curation (#1927, ADR-0171) ---------------------------------------------------
 
 

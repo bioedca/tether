@@ -2423,7 +2423,14 @@ class AnalysisSection:
         self._hover.setText(text or HOVER_IDLE)
 
     def _on_theme_changed(self, _active: theme.Theme) -> None:
-        """Draw the preview again in the new theme's colours; the plot is not made again."""
+        """Draw the preview again in the new theme's colours; the plot is not made again.
+
+        A `QLabel` keeps the link color its text was first drawn with, and setting the same
+        text again does nothing. So the apparent-E warning is cleared first (#2302).
+        """
+        text = self._apparent_label.text()
+        self._apparent_label.clear()
+        self._apparent_label.setText(text)
         if self._canvas is not None:
             self._canvas.draw_idle()
 

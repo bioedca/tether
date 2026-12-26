@@ -5,7 +5,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # 0136 — A new extraction of a movie is a new trace generation, and the previous one is archived unchanged
 
-- **Status:** accepted; amended 2026-11-23 by #1284 (item 10: the refit membership, the condition across an empty generation, corrected analysis after a generation)
+- **Status:** accepted; amended 2026-11-23 by #1284 (item 10: the refit membership, the condition across an empty generation, corrected analysis after a generation) and 2026-12-25 by #2221 (item 11: a refit with a shared key)
 - **Date:** 2026-11-19
 - **Deciders:** bioedca (issue #921 approved 2026-11-19; cards C5 option A and A1 option B, 2026-11-14)
 - **PRD anchor:** §5 (data model), §9.1 (additive-only schema), §7.1, §7.5 (FR-ML), §11.2
@@ -166,6 +166,13 @@ when a project is copied without its siblings, as ADR-0126 found for jobs.
       out of CALIBRATION_APPROVED for changed evidence, so there the marks are what stop the
       old approval: *finish review* reads them and refuses until the factors are approved
       again. In the other states nothing is written.
+11. **Amendment (#2221, 2026-12-25): a refit with a shared key.** A `molecule_key` is not unique
+    (PRD §7.10), so in item 10 the key could find the molecule of another condition. When more free
+    rows carry the key than members need one, `refit_membership` now takes a row only if the choice
+    is clear. The choice is clear when exactly one of these rows still holds the input that the
+    member was fitted on. The stored `input_hash` of the member shows this: it covers the trace, the
+    window and the applied corrections. Otherwise the member counts as moved: the refit leaves it
+    out and names its key, as in item 10. With no shared key, nothing changes.
 
 ### Consequences
 
@@ -184,7 +191,8 @@ when a project is copied without its siblings, as ADR-0126 found for jobs.
 - Follow-up: the reconciliation page (#923); the GUI publish (#352), the background extraction
   (#354) and the extraction queue (#645) call `reextract_movie` for a movie the project holds.
 - Tests: `tests/test_trace_generations.py`, the backup-and-migrate test of oracle (f) among them; `scripts/dump_schema.py --check` with the regenerated
-  golden; `tests/test_generation_follow_ups.py` for the amendment of item 10.
+  golden; `tests/test_generation_follow_ups.py` for the amendment of item 10;
+  `tests/test_project_idealize.py` for the amendment of item 11.
 
 ## More information
 

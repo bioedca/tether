@@ -97,6 +97,7 @@ __all__ = [
     "SimilarTrace",
     "SimilarTraces",
     "combined_fit",
+    "conditions_by_row",
     "default_model_path",
     "feature_values",
     "fit_presort",
@@ -258,6 +259,16 @@ def _molecule_rows(path: Path) -> tuple[dict[str, int], dict[int, str]]:
         {_text(mid): row for row, mid in enumerate(ids)},
         {row: _text(cid) for row, cid in enumerate(conditions)},
     )
+
+
+def conditions_by_row(project_path: str | Path) -> dict[int, str]:
+    """Return the ``condition_id`` of each ``/molecules`` row, as the project holds it now.
+
+    For a [`PresortRead`][] made before a condition was corrected or merged (#1892): its
+    ``condition_of_row`` names the old condition. Read-only: the project is closed again
+    before this returns.
+    """
+    return _molecule_rows(Path(project_path))[1]
 
 
 def read_presort(project_path: str | Path) -> PresortRead:
@@ -637,6 +648,36 @@ class ModelSession:
             lines.append(f"Retrain unavailable: {self.unavailable}.")
         return "\n".join(lines)
 
+    def take_parent(self) -> tuple[PortableRankerModel | None, str | None]:
+        """Take the model file's lock and load the model that the next fit retrains.
+
+        Returns ``(parent, None)``, where ``parent`` is ``None`` for a first fit, or
+        ``(None, reason)`` when this session cannot fit the condition's model: another session
+        holds the lock, or the file is not trusted, cannot be read or is of another condition.
+        A file that is not trusted is not unpickled.
+        """
+        from tether.ml.persistence import PortableModelError  # noqa: PLC0415
+        from tether.project.lock import LockError  # noqa: PLC0415
+        from tether.project.model_artifact import artifact_sha256  # noqa: PLC0415
+
+        try:
+            if not self.trusts(artifact_sha256(self.path)):
+                return None, self._untrusted_text()
+        except OSError as exc:
+            return None, str(exc)
+        if not self._take_lock():
+            return None, self.unavailable or "the model's lock is not held"
+        assert self._writer is not None
+        if not self.trusts(self._writer.base_sha256):  # it changed before the lock was taken
+            return None, self._untrusted_text()
+        try:
+            parent = self._writer.load()
+        except (LockError, OSError, PortableModelError) as exc:
+            return None, str(exc)
+        if parent is not None and parent.condition_id != self.condition_id:
+            return None, f"{self.path} is the model of another condition"
+        return parent, None
+
     def refresh(self) -> None:
         """Refresh the lock of a long session; a lost lock makes the session read-only."""
         from tether.project.lock import LockError  # noqa: PLC0415
@@ -783,7 +824,6 @@ def read_retrain(
     ``reason``, for example how many labels a first fit still needs. ``seed`` is carried to
     the fit, which records it on the model (#644).
     """
-    from tether.ml.persistence import PortableModelError  # noqa: PLC0415
     from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
         _identity,
@@ -792,27 +832,12 @@ def read_retrain(
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
-    from tether.project.model_artifact import artifact_sha256  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
-    untrusted = RetrainRead(cid, reason=session._untrusted_text())
-    try:
-        if not session.trusts(artifact_sha256(session.path)):
-            return untrusted
-    except OSError as exc:
-        return RetrainRead(cid, reason=str(exc))
-    if not session._take_lock():
-        return RetrainRead(cid, reason=session.unavailable or "the model's lock is not held")
-    assert session._writer is not None
-    if not session.trusts(session._writer.base_sha256):  # it changed before the lock was taken
-        return untrusted
-    try:
-        parent = session._writer.load()
-    except (LockError, OSError, PortableModelError) as exc:
-        return RetrainRead(cid, reason=str(exc))
-    if parent is not None and parent.condition_id != cid:
-        return RetrainRead(cid, reason=f"{session.path} is the model of another condition")
+    parent, refused = session.take_parent()
+    if refused is not None:
+        return RetrainRead(cid, reason=refused)
     try:
         # This session's own project lock, not only "no other writer": a lock that another
         # writer took and released since is refused, as the other curation writes do (§5.4).
