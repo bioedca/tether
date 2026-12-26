@@ -67,6 +67,8 @@ def _yes(value: bool) -> str:
 
 def summary_fields(result: CorrectionPassResult) -> tuple[tuple[str, str], ...]:
     """Return each field of the pass's summary as a ``(label, value)`` row, in order."""
+    from tether.gui.corrected_review import state_words
+
     s = result.summary
     return (
         ("Molecules examined", str(s.n_molecules)),
@@ -76,7 +78,7 @@ def summary_fields(result: CorrectionPassResult) -> tuple[tuple[str, str], ...]:
         ("Total correction failure", _yes(s.total_failure)),
         ("Apparent E only (by choice)", _yes(s.apparent_e_only)),
         ("Source", s.source),
-        ("Correction state", result.state),
+        ("Correction state", state_words(result.state)),
     )
 
 
@@ -192,12 +194,8 @@ def failure_banner_text(failure: CorrectionFailure) -> str:
     else:
         what = "Corrections unavailable: a factor is missing or not valid."
     state = {
-        "CALIBRATION_BLOCKED": (
-            " The correction state is CALIBRATION_BLOCKED, so corrected analysis waits."
-        ),
-        "BLEEDTHROUGH_REQUIRED": (
-            " The correction state is BLEEDTHROUGH_REQUIRED: no valid leakage factor α."
-        ),
+        "CALIBRATION_BLOCKED": " The corrections are blocked, so corrected analysis waits.",
+        "BLEEDTHROUGH_REQUIRED": " There is no valid leakage factor α yet.",
     }.get(failure.state, "")
     return (
         f"{what}{state} Load a donor-only sample, or enter α and γ for a condition with "
