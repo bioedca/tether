@@ -82,7 +82,7 @@ _EXPECTED_OPTION_COUNTS = {
     "run": 2,
     "info": 2,
     "status": 2,
-    "idealize": 12,
+    "idealize": 14,
     "scan run": 10,
     "scan retry": 4,
     "metadata": 5,

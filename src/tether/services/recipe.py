@@ -51,6 +51,7 @@ from tether.services.base import (
     request_to_mapping,
 )
 from tether.services.batch import BatchRequest, BatchResult
+from tether.services.condition_fits import SAVED, ConditionFitsResult
 from tether.services.correction_commands import CORRECT_RUN, CorrectPassResult
 from tether.services.correction_commands import PERSON_ONLY as _CORRECT_PERSON_ONLY
 from tether.services.deeplasi import DeepLasiImportRequest
@@ -988,6 +989,7 @@ _CHECKED_RESULTS = (
     DepositReconcileResult,
     DepositStatusResult,
     ScanResult,
+    ConditionFitsResult,
 )
 
 #: The message of a step that ran with a stage deferred (``tether batch`` exit 3).
@@ -1003,7 +1005,8 @@ def _result_outcome(result: Any) -> tuple[str, bool]:
     correction failure for which ``tether correct run`` exits ``5`` (PRD §7.2, #656). A
     ``package`` or ``deposit`` result that names a problem has failed too: a package source
     that is missing or has another checksum, a draft that is not whole after an upload, or a
-    deposit that could not be read (#958). So has a scan with a fit that was not stored.
+    deposit that could not be read (#958). So has a scan with a fit that was not stored, and
+    a fit of each condition with one that was not saved.
     """
     if isinstance(result, CorrectPassResult) and result.total_failure():
         failed = result.failure.conditions if result.failure is not None else ()
@@ -1024,8 +1027,8 @@ def _result_fitted(result: Any) -> bool:
     ``stale_only`` run, the rule by which ``tether idealize`` warns; a ``stale_only`` run
     that refit nothing did not. A ``batch`` result did when the idealize stage of a movie
     completed in this pass: a stage skipped at its checkpoint, deferred, blocked or failed
-    fitted nothing in it. A scan did when it stored a candidate (#937). No other command fits
-    a model.
+    fitted nothing in it. A scan did when it stored a candidate (#937), and a fit of each
+    condition when it saved one of them (#2222). No other command fits a model.
     """
     from tether.services.idealize import IdealizeResult  # noqa: PLC0415
 
@@ -1033,6 +1036,8 @@ def _result_fitted(result: Any) -> bool:
         return result.fitted is not None or any(r.refit is not None for r in result.refits)
     if isinstance(result, ScanResult):
         return len(result.failed) < len(result.fits)
+    if isinstance(result, ConditionFitsResult):
+        return bool(result.in_state(SAVED))
     if isinstance(result, BatchResult):
         from tether.project.batch import STAGE_IDEALIZE, STATUS_DONE  # noqa: PLC0415
 

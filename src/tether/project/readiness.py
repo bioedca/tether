@@ -122,6 +122,7 @@ _COMMAND_STAGE = {
     "extract": "traces",
     "batch": "traces",
     "idealize": "fits",
+    "idealize --each-condition": "fits",
     _SCAN_FIT: "fits",
     "map": "map",
 }

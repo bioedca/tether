@@ -1719,7 +1719,8 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract`, of `idealize` and of `map`, and of `return-leg` with `apply`,
+- the `project` of `reextract`, of `idealize`, of `idealize --each-condition` and of `map`, and of
+  `return-leg` with `apply`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
@@ -1759,6 +1760,11 @@ The run stops when a step defers a stage. If the step has a job, Tether stores t
 `failed`. `--resume` runs that step again. So the checkpoint of the command can finish the
 deferred stage before the next recipe step starts. Tether reads relative paths from the folder of
 the recipe file.
+
+**A step that fits each condition.** An `idealize --each-condition` step fails when one of its
+conditions was not saved. The models that it saved stay in the project, so `--resume` finds their
+names in use. Give the step `"on_existing": "replace"`. It then fits each condition again and
+replaces only its own earlier fits.
 
 **Refused recipes.** Tether refuses a recipe before anything runs when it is not valid. These
 make a recipe not valid:
@@ -3187,7 +3193,10 @@ Fit a hidden Markov model to the traces of a project that exists, without a Pyth
 project can come from `tether extract`, or be one that you curated or corrected after
 `tether batch`. The fit gives a small set of FRET states and the state of each molecule at each
 frame. Tether stores it in the project as an idealization model. With `--stale-only`, the command
-refits each model whose inputs changed after its fit. [Idealize traces into FRET
+refits each model whose inputs changed after its fit.
+
+With `--each-condition`, it [fits each condition separately](#fit-each-condition-separately).
+[Idealize traces into FRET
 states](how-to/idealize.md) explains the methods and what to do with the result.
 
 The fit reads apparent E, so the command prints the
@@ -3198,6 +3207,7 @@ tether idealize [-h] [--method {vbconhmm,ebhmm}] [--nstates N | --nstates-grid L
                 [--model-name NAME] [--condition ID] [--include-rejected] [--overwrite]
                 [--seed N] [--stale-only] [--max-restarts N]
                 [--sidecar-timeout SECONDS] [--sidecar-python PATH]
+                [--each-condition] [--keep-both]
                 project
 ```
 
@@ -3211,15 +3221,17 @@ tether idealize [-h] [--method {vbconhmm,ebhmm}] [--nstates N | --nstates-grid L
 | `--method {vbconhmm,ebhmm}` | `vbconhmm` | The fit. `vbconhmm` is the consensus VB-HMM, one shared model across all molecules, and `ebhmm` is ebFRET. |
 | `--nstates N` | automatic | Fit exactly N states. Without it, the command fits each state count of `--nstates-grid` and keeps the one with the largest ELBO. |
 | `--nstates-grid LIST` | `1,2,3,4` | The state counts that the automatic choice tries, comma-separated, for example `2,3,4,5`. Do not give it with `--nstates`. |
-| `--model-name NAME` | the method | Store the fit as `/idealization/NAME`, where NAME is one name with no `/`. With `--stale-only`, refit only this model. |
-| `--condition ID` | all molecules | Fit only the molecules of this condition ID, which `tether info` lists. Give it again for more conditions. |
+| `--model-name NAME` | the method | Store the fit as `/idealization/NAME`, where NAME is one name with no `/`. With `--stale-only`, refit only this model. With `--each-condition`, give it with exactly one `--condition`. |
+| `--condition ID` | all molecules | Fit only the molecules of this condition ID, which `tether info` lists. Give it again for more conditions. With `--each-condition`, a label such as `WT` is accepted too. |
 | `--include-rejected` | off | Also fit the molecules marked rejected. Without it, the command leaves them out. |
-| `--overwrite` | off | Replace a model of the same name. Without it, the command refuses and fits nothing. |
+| `--overwrite` | off | Replace a model of the same name. Without it, the command refuses and fits nothing. With `--each-condition`, it replaces only an earlier fit of the same condition with the same method. |
 | `--seed N` | unseeded | Seed every fit, so the same project, options and seed give the same model on the same build. The project does not store the seed. |
 | `--stale-only` | off | Refit each model that has a stale molecule, with the settings stored in the model. Leave the other models as they are (note 1). |
 | `--max-restarts N` | `3` | Restart a fit up to N times after a sidecar crash or time-out. `0` disables restarts. |
 | `--sidecar-timeout SECONDS` | `1800` | The sidecar time-out of each fit, in seconds. |
 | `--sidecar-python PATH` | `$TETHER_SIDECAR_PYTHON` | The sidecar interpreter for the fit. |
+| `--each-condition` | off | Fit each condition separately, as a model of its own. With `--condition`, fit only those conditions. |
+| `--keep-both` | off | With `--each-condition`, give a new model the next free number when its name is in use. Do not give it with `--overwrite`. |
 
 **Notes**
 
@@ -3270,16 +3282,72 @@ refitted`, and leaves it as it is, stale or not. Tether refuses such a model nam
 The command stores the fit. It does not select an *active fit*. Comparing fits and selecting
 one is planned work.
 
-**Exit codes:**
+### Fit each condition separately
 
-- `0`: Tether stored the fit, or `--stale-only` found nothing stale.
-- `1`: the fit failed, or the command could not take the lock.
+Without `--each-condition`, the command makes one model, also when you give several conditions.
+All the molecules then share the states and the kinetics of that model. With `--each-condition`,
+the command makes one fit for each condition, one after another. Each fit takes only the molecules
+of its condition, and finds its own states and kinetics. With an automatic state count, each
+condition gets its own number of states.
+
+**The names.** A model gets the label of its condition and the method as its name, such as
+`WT_vbconhmm`. The label is the construct. When two conditions have the same construct, their
+labels also have the other fields of the condition, such as the ligand. A character that a model
+name cannot have becomes `-`. To give another name, use `--model-name` with one `--condition`.
+
+**The record.** Each model stores the condition that it was made for. A fit without
+`--each-condition` stores it too, when you give exactly one `--condition`.
+
+**When a name is in use,** the command refuses the run before the first fit. You have two choices:
+
+- `--keep-both` changes no stored model. The new model gets the next free number, such as
+  `WT_vbconhmm_2`.
+- `--overwrite` replaces a model only when it stores the same condition and the same method. It
+  never replaces a fit of the whole project, an imported model, or a model that stores no condition.
+
+A model that an earlier version of Tether made stores no condition. When you correct a field of a
+condition, the condition gets a new ID. So its earlier fit is then a fit of another condition, and
+`--overwrite` refuses to replace it. Use `--keep-both` in these cases.
+
+**When a fit fails,** the command keeps the models that it saved, and goes on with the next
+condition. It exits `1`. To run only the failed conditions again, name each one with `--condition`.
+The command stops at a lost lock, or when the sidecar can no longer start, because each later fit
+would fail too. The conditions that it did not reach are `not started`.
+
+**A condition whose molecules are all left out is `skipped`.** That is not a failure. The table does
+not have a condition that no molecule is in, such as the earlier ID of a corrected condition. The
+last line of the table counts the molecules that have no condition. No fit takes them. When the movies of one
+condition have different frame times, the command prints a warning and fits them.
+
+The command prints the apparent-E warning when it saved at least one model.
+
+```console
+$ tether idealize study.tether --each-condition --seed 1
+study.tether: 3 of 4 conditions fitted (vbconhmm)
+  condition  state    molecules  states  model
+  WT         saved    184        3       WT_vbconhmm
+  M 1        saved    97         2       M-1_vbconhmm
+  C          saved    120        3       C_vbconhmm
+  D          skipped  -          -       -
+  not fitted: 6 molecule(s) with no condition
+```
+
+The numbers above are an example, not a reference result.
+
+### Exit codes of `tether idealize`
+
+- `0`: Tether stored the fit, or `--stale-only` found nothing stale. With `--each-condition`,
+  Tether stored a fit for each condition that has a molecule to fit.
+- `1`: the fit failed, or the command could not take the lock. With `--each-condition`, at least one
+  condition has no saved model. The saved models stay.
 - `2`: bad command-line arguments, or a refusal to start. These are the refusals:
     - an unknown condition,
     - a model that exists, without `--overwrite`,
     - a project that cannot be opened,
     - fit options with `--stale-only`,
-    - an imported model named with `--stale-only`.
+    - an imported model named with `--stale-only`,
+    - a model that `--each-condition` cannot replace,
+    - `--each-condition` when no condition has a molecule to fit.
 - `3`: the sidecar was not available, and the command wrote nothing.
 
 ### Example — fit a project, then refit it after a correction
@@ -4278,13 +4346,15 @@ setups. After it finishes, each of these commands adds one warning line to stder
 The warning is advisory. It does not change stdout or the exit code. A command that fitted
 nothing, such as `tether idealize --stale-only` with no stale model, prints no warning. A
 `tether idealize` that fails prints none either, even when it refit a model before the failure.
+With `--each-condition`, it prints the warning when it saved a model, also when another one failed.
 
 `tether batch` also writes the mode into its JSONL structured log. The record of each
 idealization that finished carries `"analysis_mode": "apparent"`. A skipped, failed or deferred
 idealization fitted nothing in that run, so its record has no mode.
 
 `tether run` prints the warning once, as soon as a step ends that fitted a model in this run.
-That is an `idealize` step that fitted or refit a model, or a `batch` step that idealized a movie.
+That is an `idealize` step that fitted or refit a model, an `idealize --each-condition` step that
+saved one, or a `batch` step that idealized a movie.
 A scan step that stored a candidate counts too. Such a step counts also when it failed after the fit. For example, its checkpoint could
 not be written, or another movie of the batch failed.
 
@@ -4320,6 +4390,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether batch` | `tether.services.batch.BatchRequest` (version 1) | `tether.services.batch.BatchResult` | run the extract -> correct -> idealize pipeline over many movies |
 | `tether import` | `tether.services.import_movies.ImportRequest` (version 1) | `tether.services.import_movies.ImportResult` | append movies to a .tether project with extraction, and print their sources |
 | `tether idealize` | `tether.services.idealize.IdealizeRequest` (version 1) | `tether.services.idealize.IdealizeResult` | fit the molecules of a .tether project, or refit its stale models |
+| `tether idealize --each-condition` | `tether.services.condition_fits.ConditionFitsRequest` (version 1) | `tether.services.condition_fits.ConditionFitsResult` | fit each condition of a .tether project separately, as a model of its own |
 | `tether scan run` | `tether.services.scan.ScanRequest` (version 1) | `tether.services.scan.ScanResult` | fit an analysis set with each of several model families and state counts |
 | `tether scan retry` | `tether.services.scan.ScanRetryRequest` (version 1) | `tether.services.scan.ScanResult` | run again the fits of model scans that were not stored |
 | `tether compute-feature-values` | `tether.services.feature_values.ComputeFeatureValuesRequest` (version 1) | `tether.services.feature_values.ComputeFeatureValuesResult` | compute the feature values that the ranker and the similar-trace search read |

@@ -63,7 +63,7 @@ from tether.io.filename import ConditionKey, parse_filename
 from tether.io.schema import CONDITIONS_DTYPE, TABLE
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Container, Iterable, Mapping
 
     import numpy as np
 
@@ -84,6 +84,8 @@ __all__ = [
     "add_condition_tag",
     "aggregate_molecules_by_condition",
     "compare_category_lists",
+    "condition_labels",
+    "condition_words",
     "copy_category_list",
     "preview_rekey",
     "read_category_list",
@@ -526,6 +528,23 @@ def register_condition(
         return row[0].copy()
 
 
+def _witness_keys(
+    source_files: Iterable[str], stored_ids: Iterable[str], known: Container[str]
+) -> dict[str, ConditionKey]:
+    """The key of each referenced id not in ``known``, from its first faithful witness.
+
+    A witness is a molecule whose ``source_filename`` parses back to its ``condition_id``.
+    """
+    keys: dict[str, ConditionKey] = {}
+    for src, cid in zip(source_files, stored_ids, strict=True):
+        if not cid or cid in known or cid in keys:
+            continue
+        parsed = parse_filename(src)
+        if parsed.condition_id == cid:
+            keys[cid] = parsed.key
+    return keys
+
+
 def sync_conditions(path: str | Path) -> ConditionSyncSummary:
     """Materialize the ``/conditions`` rows referenced by ``/molecules`` (PRD §5.1).
 
@@ -554,14 +573,7 @@ def sync_conditions(path: str | Path) -> ConditionSyncSummary:
         cond_table = f[_CONDITIONS][TABLE]
         existing_ids = {_to_str(c) for c in cond_table["condition_id"][:]}
 
-        # First-seen faithful witness per not-yet-materialized referenced id.
-        witness_key: dict[str, ConditionKey] = {}
-        for src, cid in zip(source_files, stored_ids, strict=True):
-            if not cid or cid in existing_ids or cid in witness_key:
-                continue
-            parsed = parse_filename(src)
-            if parsed.condition_id == cid:
-                witness_key[cid] = parsed.key
+        witness_key = _witness_keys(source_files, stored_ids, existing_ids)
 
         referenced = {cid for cid in stored_ids if cid}
         unresolved = referenced - existing_ids - set(witness_key)
@@ -607,6 +619,61 @@ def read_condition_keys(path: str | Path) -> dict[str, ConditionKey]:
     """
     rows = read_conditions(path)
     return {_to_str(rows["condition_id"][i]): _row_to_key(rows[i]) for i in range(rows.shape[0])}
+
+
+def condition_words(key: ConditionKey | None, condition_id: str) -> tuple[str, str]:
+    """Return the construct of a condition (its id when it has none) and its other fields."""
+    if key is None:
+        return condition_id, ""
+
+    def number(value: float | None, unit: str) -> str:
+        return "" if value is None else f"{value:g}{unit}"
+
+    others = (
+        key.dye,
+        key.ligand,
+        number(key.ligand_concentration, key.ligand_concentration_unit),
+        key.buffer,
+        number(key.temperature_c, "C"),
+        number(key.laser_power, "laser"),
+    )
+    return key.construct_variant or condition_id, " ".join(w for w in others if w)
+
+
+def condition_labels(path: str | Path) -> dict[str, str]:
+    """Return a readable label for each condition that a molecule is in (a read, #2222).
+
+    The label is the construct. Where two conditions would have the same label, each of them
+    also gets its other fields, and its ``condition_id`` when the labels are still the same.
+    A condition with no ``/conditions`` row yet is read from the file name of its movie, as
+    [`sync_conditions`][] does; one that no file name gives keeps its id as its label. The
+    conditions are in the order of their first molecule.
+    """
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(Path(path), "r") as f:
+        table = f[_MOLECULES][TABLE]
+        sources = [_to_str(s) for s in table["source_filename"][:]]
+        stored_ids = [_to_str(c) for c in table["condition_id"][:]]
+    keys = read_condition_keys(path)
+    keys |= _witness_keys(sources, stored_ids, keys)
+    ids = [cid for cid in dict.fromkeys(stored_ids) if cid]
+    words = [(*condition_words(keys.get(cid), cid), cid) for cid in ids]
+    used = [1] * len(ids)  # how many of its words each label has
+    while True:
+        labels = [" ".join(filter(None, w[:n])) for w, n in zip(words, used, strict=True)]
+        # A longer label can be the construct of another condition, so all are compared again.
+        # Of the conditions with one label, those with the fewest words get more.
+        fewest: dict[str, int] = {}
+        for label, n in zip(labels, used, strict=True):
+            fewest[label] = min(n, fewest.get(label, n))
+        longer = [
+            n < len(words[i]) and n == fewest[label] and labels.count(label) > 1
+            for i, (label, n) in enumerate(zip(labels, used, strict=True))
+        ]
+        if not any(longer):
+            return dict(zip(ids, labels, strict=True))
+        used = [n + more for n, more in zip(used, longer, strict=True)]
 
 
 def aggregate_molecules_by_condition(path: str | Path) -> dict[str, list[str]]:

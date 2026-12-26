@@ -36,7 +36,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
     from tether.idealize.supervisor import ProbeResult, SidecarSupervision
     from tether.project.core import Project
-    from tether.project.idealize import StoredIdealization
+    from tether.project.idealize import FitCondition, StoredIdealization
 
 __all__ = [
     "METHODS",
@@ -78,7 +78,8 @@ class IdealizeRequest(Request):
     of state counts (``None`` is
     [`NSTATES_GRID_DEFAULT`][tether.project.idealize.NSTATES_GRID_DEFAULT]).
     ``conditions`` limits the fit to the molecules of those condition IDs (empty = every
-    molecule). ``None`` in a supervision field means the
+    molecule), as one model; a model of one condition records it (#2222). ``None`` in a
+    supervision field means the
     [`SidecarSupervision`][tether.idealize.supervisor.SidecarSupervision] default (§11.2).
 
     With ``stale_only`` the command refits each model that has a stale molecule, with the
@@ -228,6 +229,7 @@ class FitRow:
     molecule_key: str
     condition_id: str
     state: str
+    movie_id: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -287,6 +289,7 @@ def _fit_rows(project: Project) -> list[FitRow]:
                 text(row["molecule_key"]),
                 text(row["condition_id"]),
                 state,
+                text(row["movie_id"]),
             )
         )
     return rows
@@ -438,6 +441,17 @@ def _precheck(
     return names, None
 
 
+def _condition_of(project: Any, conditions: Sequence[str]) -> FitCondition | None:
+    """Return the condition that a fit of *conditions* records: the one it takes, or none."""
+    from tether.project.conditions import condition_labels
+    from tether.project.idealize import FitCondition
+
+    if len(set(conditions)) != 1:
+        return None
+    condition_id = conditions[0]
+    return FitCondition(condition_id, condition_labels(project.path)[condition_id])
+
+
 def _fits_of(stored: StoredIdealization) -> int:
     """How many sidecar fits a refit of *stored* runs (as `reidealize` chooses them)."""
     from tether.project import idealize as core
@@ -485,6 +499,7 @@ def _fit(
             # selection before the probe only refused an unknown condition.
             scope = fit_scope(project, request.conditions)
             total[0] = 1 if request.nstates is not None else len(plan.grid)
+            condition = _condition_of(project, request.conditions)
             fitted = supervise_idealize(
                 core.idealize_molecules,
                 project,
@@ -503,6 +518,7 @@ def _fit(
                 require_held_lock=True,
                 write_guard=write_guard,
                 seed=request.seed,
+                condition=condition,
                 **runner,
             )
             left_out = len(scope.ids("left_out"))
