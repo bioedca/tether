@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -307,6 +308,51 @@ def test_a_project_of_the_set_that_moved_is_found_among_the_given_ones(two, tmp_
     out, manifest = _write(tmp_path, [owner.path, moved / "two.tether"], analysis_sets=["WT/v1"])
     assert len(_kind(manifest, "project")) == 2
     assert P.verify_package(out) == ()
+
+
+def test_a_moved_project_is_used_when_its_old_file_cannot_be_read(
+    two, tmp_path, monkeypatch
+) -> None:
+    owner, other, _ = two
+    moved = tmp_path / "moved"
+    shutil.copytree(other.path.parent, moved)
+    given = [owner.path, moved / "two.tether"]
+    name = {"analysis_sets": ["WT/v1"]}
+
+    def projects(plan: P.PackagePlan) -> set[Path]:
+        return {f.source for f in plan.files if f.kind == "project"}
+
+    _cloud(monkeypatch, other.path)
+    plan = P.plan_package(given, download=False, **name)
+    assert plan.complete and projects(plan) == set(given)
+    monkeypatch.undo()
+    other.path.write_bytes(other.path.read_bytes()[:900])
+    plan = P.plan_package(given, **name)
+    assert plan.complete and projects(plan) == set(given)
+    # A move is not a change of the data, and a change at the new path is seen.
+    assert plan.notes == ()
+    _edit(moved / "two.tether", "molecules", analysis_window=[(2, 6)])
+    (note,) = P.plan_package(given, **name).notes
+    assert note.endswith("two.tether: the window of 1 molecule(s) changed")
+    # With no other file of the project, the one that cannot be read is named.
+    (problem,) = P.plan_package([owner.path], **name).missing
+    assert "two.tether" in problem and "cannot be read" in problem
+
+
+def test_one_project_given_at_two_paths_holds_its_set_one_time(two, tmp_path) -> None:
+    owner, _, version = two
+    paths = [owner.path, owner.path.with_name("a.tether")]
+    os.link(*paths)
+    if os.name != "nt":  # a link to a file needs a right there that not each user has
+        paths.append(tmp_path / "a.tether")
+        paths[-1].symlink_to(owner.path)
+        shutil.copy(owner.path.with_name("one.tif"), tmp_path)
+    for name in ("WT/v1", version.instance):
+        plan = P.plan_package(paths, analysis_sets=[name])
+        assert plan.complete, plan
+        assert sum(f.kind == "analysis_set" for f in plan.files) == 1
+    P.write_package(plan, tmp_path / "pkg")
+    assert P.verify_package(tmp_path / "pkg") == ()
 
 
 def test_a_name_of_no_record_or_of_two_is_refused(two, tmp_path, monkeypatch) -> None:

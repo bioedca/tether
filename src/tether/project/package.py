@@ -340,6 +340,7 @@ def _choose_records(
     and not raised, while a project was not read.
     """
     from tether.project.analysis_sets import (  # noqa: PLC0415
+        _same_file,
         read_analysis_set_versions,
         read_analysis_sets,
     )
@@ -348,7 +349,13 @@ def _choose_records(
 
     held: dict[str, list[tuple[Path, frozenset[str], Any]]] = {"analysis set": [], "result": []}
     unread: dict[Path, str] = {}
-    for path in paths:
+    files: list[Path] = []
+    # One file at two paths is read one time, and not at a link to it: the paths of the other
+    # projects that it stores start at its own folder.
+    for path in sorted(paths, key=Path.is_symlink):
+        if any(_same_file(path, p) for p in files):
+            continue
+        files.append(path)
         if not download and is_placeholder(path):
             unread[path] = "a cloud provider keeps its data"
             continue
@@ -386,26 +393,27 @@ def _choose_records(
 def _member_path(link: ProjectLink, given: Iterable[Path], download: bool) -> Path | None:
     """Return the file of a linked project: at its stored path, or one of ``given``.
 
-    A file that cannot be read, or that is a placeholder, is returned at the stored path only:
-    the plan then lists it with the reason.
+    A file that cannot be read, or that is a placeholder, is returned at the stored path only,
+    and only when no other path has the project: the plan then lists it with the reason.
     """
     from tether.project.analysis_sets import _is_linked, _same_file  # noqa: PLC0415
     from tether.services.movie_locations import is_placeholder  # noqa: PLC0415
 
     given = list(given)
     stored = next((p for p in given if _same_file(p, link.path)), link.path)
+    unread = None
     for path in dict.fromkeys((stored, *given)):
         if not path.is_file():
             continue
+        unknown = not download and is_placeholder(path)
         try:
-            found = (download or not is_placeholder(path)) and _is_linked(path, link)
-        except _PROJECT_ERRORS:
-            found = False
-            if path == stored:
+            if not unknown and _is_linked(path, link):
                 return path
-        if found or (path == stored and not download and is_placeholder(path)):
-            return path
-    return None
+        except _PROJECT_ERRORS:
+            unknown = True
+        if unknown and path == stored:
+            unread = path
+    return unread
 
 
 def _member_paths(
@@ -549,11 +557,14 @@ def _record_files(
     return files, problems
 
 
-def _changes_of(chosen: _Chosen) -> list[str]:
-    """Say what changed since each set was frozen and each result was exported."""
+def _changes_of(chosen: _Chosen, members: Mapping[str, Path]) -> list[str]:
+    """Say what changed since each set was frozen and each result was exported.
+
+    ``members`` gives the file of each project by reference, which can be at a new path.
+    """
     notes = []
     for v in chosen.sets.values():
-        if changes := v.changes():
+        if changes := v.changes(members):
             notes.append(
                 f"the data changed after version {v.version} of the analysis set "
                 f"{v.definition.name!r} was frozen: " + "; ".join(changes)
@@ -775,7 +786,7 @@ def plan_package(
         packed = {ref: (path, places[path]) for ref, path in found.items()}
         try:
             record_files, problems = _record_files(records, packed, movies)
-            notes += _changes_of(records)
+            notes += _changes_of(records, found)
         except _PROJECT_ERRORS as exc:
             missing.append(f"{records.owner.name}: a record cannot be read ({exc})")
             continue
