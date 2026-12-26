@@ -13,7 +13,8 @@ Locks :mod:`tether.services.merge_curation` and the two library functions it add
 * a file that is not a split of the project is refused before anything is written;
 * a merge writes the one read of each file that it previewed, under the writer lock, and a
   merge that stops part of the way says what it wrote (#1891);
-* a personal copy comes from one read of the project and appears only when complete (#1891).
+* a personal copy comes from one read of the project and appears only when complete (#1891);
+* a personal copy in another folder names the same movies and source files (#1883).
 
 Needs h5py (base lock) for the ``.tether`` store.
 """
@@ -145,6 +146,116 @@ def test_a_file_made_during_the_copy_is_kept(tmp_path, monkeypatch) -> None:
     with pytest.raises(RequestRefused, match="choose a new name"):
         merge_curation.create_personal_copy(project.path, target)
     assert target.read_bytes() == b"keep"
+
+
+def _movie_file(path: Path, seed: int) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(np.random.default_rng(seed).bytes(64))
+    return path
+
+
+def _set_paths(path: Path, uris: list[str]) -> None:
+    """Record ``uris`` in ``/movies``, one for each row."""
+    with h5py.File(path, "r+") as f:
+        table = f["movies"]["table"][:]
+        for row, uri in enumerate(uris):
+            table["uri"][row] = uri
+        f["movies"]["table"][:] = table
+
+
+def _stored(path: Path, group: str, field: str) -> list[str]:
+    with h5py.File(path, "r") as f:
+        return [_text(value) for value in f[group]["table"][field]]
+
+
+def test_a_copy_in_another_folder_keeps_its_movies(tmp_path) -> None:
+    """A relative path is read from the folder of the file that holds it (#1883)."""
+    from _movie_locate_store import project_with_movies
+    from tether.project.core import Project
+    from tether.project.sources import read_sources, register_source, relink_source
+    from tether.services.merge_curation import create_personal_copy
+    from tether.services.movies import read_project_movies
+
+    lab = tmp_path / "lab"
+    beside = _movie_file(lab / "beside.tif", 1)
+    outside = _movie_file(tmp_path / "raw" / "outside.tif", 2)
+    absolute = _movie_file(tmp_path / "raw" / "absolute.tif", 3)
+    moved = _movie_file(lab / "old" / "moved.tif", 4)
+    path = project_with_movies(lab, [beside, outside, absolute, moved])
+    _set_paths(path, ["beside.tif", "../raw/outside.tif", str(absolute), "old/moved.tif"])
+    now = moved.rename(tmp_path / "raw" / "moved.tif")
+    beads = _movie_file(lab / "beads" / "beads.tif", 5)
+    project = Project.open(path)
+    with project.write_lock():
+        relink_source(project, "movie:mov-4", now)
+        register_source(project, beads, role="bead_video")
+    held = read_project_movies(path).movies
+    assert [movie.available for movie in held] == [True] * 4
+    before = _sha(path)
+
+    mine = tmp_path / "home" / "ana"
+    mine.mkdir(parents=True)
+    copy = create_personal_copy(path, mine / "mine.tether").path
+
+    movies = read_project_movies(copy).movies
+    assert [movie.unavailable for movie in movies] == [None] * 4
+    files = [beside, outside, absolute, now]
+    assert [movie.path.resolve() for movie in movies] == [file.resolve() for file in files]
+    assert _stored(copy, "movies", "uri") == [
+        "../../lab/beside.tif",
+        "../../raw/outside.tif",
+        str(absolute),  # an absolute path stays as it is
+        "../../lab/old/moved.tif",  # also where no file is now: /movies names the same place
+    ]
+    named = {r.original_name: r.resolve(copy).resolve() for r in read_sources(copy) if r.stored}
+    assert named == {"moved.tif": now.resolve(), "beads.tif": beads.resolve()}
+    assert _sha(path) == before
+
+
+def test_a_copy_beside_the_project_keeps_each_path_as_stored(tmp_path) -> None:
+    from _movie_locate_store import project_with_movies
+    from tether.services.merge_curation import create_personal_copy
+
+    files = [_movie_file(tmp_path / "raw" / f"m{i}.tif", i) for i in range(3)]
+    path = project_with_movies(tmp_path, files)
+    uris = ["./raw/m0.tif", "", "C:\\data\\m.tif"]
+    _set_paths(path, uris)
+    copy = create_personal_copy(path, tmp_path / "mine.tether").path
+    assert _stored(copy, "movies", "uri") == uris
+
+
+def test_a_copy_elsewhere_leaves_a_path_that_names_no_place_in_the_project(tmp_path) -> None:
+    """No path recorded, and an absolute path of another system, are not relative paths."""
+    from _movie_locate_store import project_with_movies
+    from tether.services.merge_curation import create_personal_copy
+
+    files = [_movie_file(tmp_path / "raw" / f"m{i}.tif", i) for i in range(3)]
+    path = project_with_movies(tmp_path, files)
+    uris = ["", "C:\\data\\m.tif", "/data/m.tif"]
+    _set_paths(path, uris)
+    (tmp_path / "ana").mkdir()
+    copy = create_personal_copy(path, tmp_path / "ana" / "mine.tether").path
+    assert _stored(copy, "movies", "uri") == uris
+
+
+def test_a_copy_elsewhere_names_a_movie_found_from_the_current_folder(
+    tmp_path, monkeypatch
+) -> None:
+    """A project from before #1282 can hold a path from the folder its extraction ran in."""
+    from _movie_locate_store import project_with_movies
+    from tether.services.merge_curation import create_personal_copy
+    from tether.services.movies import read_project_movies
+
+    movie = _movie_file(tmp_path / "work" / "raw" / "m.tif", 1)
+    path = project_with_movies(tmp_path, [movie])
+    _set_paths(path, ["raw/m.tif"])
+    (tmp_path / "ana").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    copy = create_personal_copy(path, tmp_path / "ana" / "mine.tether").path
+    monkeypatch.chdir(tmp_path)
+    assert _stored(copy, "movies", "uri") == ["../work/raw/m.tif"]
+    (found,) = read_project_movies(copy).movies
+    assert found.available
 
 
 def test_a_personal_copy_has_the_permissions_of_a_new_file(tmp_path) -> None:

@@ -19,6 +19,7 @@ import pytest
 pytest.importorskip("numpy")
 pytest.importorskip("h5py")
 
+import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 
 from _analysis_store import (  # noqa: E402
@@ -116,6 +117,16 @@ def _store(tmp_path: Path, name: str = "p.tether", **kwargs) -> Path:
     return project.path
 
 
+def _edit(path: Path, **columns) -> None:
+    """Write whole columns of ``/molecules/table`` into the file."""
+    with h5py.File(path, "r+") as f:
+        table = f["molecules"]["table"]
+        rows = table[()]
+        for name, values in columns.items():
+            rows[name] = values
+        table[...] = rows
+
+
 def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -197,27 +208,124 @@ def test_a_condition_limits_the_fit_and_an_unknown_one_is_refused(tmp_path, side
 
 
 def test_a_condition_is_resolved_again_under_the_lock(tmp_path, sidecar, monkeypatch):
-    # Another writer changes the condition's members while the sidecar probe runs (here,
-    # by standing in for the membership read). The fit takes the members read under the
-    # lock, not the ones read before the probe.
-    from tether.project import conditions as conditions_module
-
+    # Another writer changes the condition's members while the sidecar probe runs. The fit
+    # takes the members read under the lock, not the ones read before the probe.
     path = _store(tmp_path)
     (condition,) = _conditions(path)
     members = _conditions_members(path)[condition]
 
     def probe_while_another_writer_rekeys(supervision):
-        monkeypatch.setattr(
-            conditions_module,
-            "aggregate_molecules_by_condition",
-            lambda _path: {condition: members[:2]},
-        )
+        _edit(path, condition_id=[condition, condition, "cond-other", "cond-other"])
         return ProbeResult(True, "fake sidecar")
 
     monkeypatch.setattr(service, "_probe", probe_while_another_writer_rekeys)
     assert cli.main(["idealize", str(path), "--condition", condition]) == 0
     assert [c["keys"] for c in sidecar.calls] == [members[:2]] * len(sidecar.calls)
     assert core.read_idealization(path, "vbconhmm").n_molecules == 2
+
+
+# --- two molecules that share a molecule_key (#2221) -----------------------------------
+
+
+def _shared_key_store(tmp_path: Path, labels=(1, 1, 1, 1)) -> tuple[Path, list[str]]:
+    """Molecules 0 and 1 in condition A, 2 and 3 in B; 0 and 2 share one ``molecule_key``."""
+    path = _store(tmp_path)
+    table = read_molecules(path)
+    keys = [to_str(k) for k in table["molecule_key"]]
+    _edit(
+        path,
+        molecule_key=[keys[0], keys[1], keys[0], keys[3]],
+        condition_id=["cond-A", "cond-A", "cond-B", "cond-B"],
+        curation_label=labels,
+    )
+    return path, [to_str(i) for i in table["molecule_id"]]
+
+
+def _fitted(path: Path, ids: list[str], name: str) -> list[int]:
+    """The rows that the stored model holds, from the project opened again."""
+    from tether.project.core import Project
+
+    stored = core.read_idealization(Project.open(path), name)
+    return [ids.index(mid) for mid in stored.molecule_ids]
+
+
+def test_a_fit_of_one_condition_holds_only_its_own_molecules(tmp_path, sidecar) -> None:
+    path, ids = _shared_key_store(tmp_path)
+    for name in ("A", "B"):
+        argv = ["idealize", str(path), "--condition", f"cond-{name}", "--model-name", name]
+        assert cli.main(argv) == 0
+    assert _fitted(path, ids, "A") == [0, 1]
+    assert _fitted(path, ids, "B") == [2, 3]
+    both = ["--condition", "cond-B", "--condition", "cond-A", "--model-name", "both"]
+    assert cli.main(["idealize", str(path), *both]) == 0
+    assert _fitted(path, ids, "both") == [2, 3, 0, 1]  # in the order of the conditions
+
+
+def test_the_label_of_each_row_decides_and_not_the_one_of_its_key(tmp_path, sidecar) -> None:
+    # Row 0 is accepted. Row 2 has its key: rejected first, then undecided.
+    path, ids = _shared_key_store(tmp_path, labels=(1, 1, -1, 1))
+    assert cli.main(["idealize", str(path)]) == 0
+    assert _fitted(path, ids, "vbconhmm") == [0, 1, 3]
+    _edit(path, curation_label=(1, 1, 0, 1))
+    from tether.services.curation_finish import FinishCurationRequest
+    from tether.services.curation_finish import run as finish
+
+    finish(FinishCurationRequest(project=str(path), undecided="leave-out", by="A. Curator"))
+    result = service.run(service.IdealizeRequest(project=str(path), overwrite=True))
+    assert _fitted(path, ids, "vbconhmm") == [0, 1, 3]
+    assert result.undecided_left_out == 1
+
+
+@pytest.mark.parametrize(
+    ("label", "include_rejected", "taken"),
+    [
+        (0, False, {None: [0, 1, 3], "cond-A": [0, 1], "cond-B": [3]}),
+        (-1, False, {None: [0, 1, 3], "cond-A": [0, 1], "cond-B": [3]}),
+        (-1, True, {None: [0, 1, 3, 2], "cond-A": [0, 1], "cond-B": [3, 2]}),
+    ],
+)
+def test_the_application_rule_fits_accepted_rows_only(
+    tmp_path, sidecar, label, include_rejected, taken
+) -> None:
+    from tether.project.core import Project
+
+    path, ids = _shared_key_store(tmp_path, labels=(1, 1, label, 1))
+    project = Project.open(path)
+    for condition, rows in taken.items():
+        request = service.IdealizeRequest(
+            project=str(path),
+            nstates=2,
+            conditions=() if condition is None else (condition,),
+            include_rejected=include_rejected,
+            overwrite=True,
+        )
+        project.acquire_lock()
+        try:
+            service.run_held(request, project, accepted_only=True)
+        finally:
+            project.release_lock()
+        assert _fitted(path, ids, "vbconhmm") == rows
+
+
+def test_a_fit_of_other_molecules_than_the_chosen_ones_is_not_saved(
+    tmp_path, sidecar, monkeypatch, capsys
+) -> None:
+    path, ids = _shared_key_store(tmp_path)
+
+    def another_molecule(smd_path, **kwargs):
+        with h5py.File(smd_path, "r+") as f:
+            f.visititems(
+                lambda name, item: (
+                    item.__setitem__(0, ids[3]) if name.endswith("molecule_id") else None
+                )
+            )
+        return sidecar(smd_path, **kwargs)
+
+    monkeypatch.setattr(service, "_runner", another_molecule)
+    before = _digest(path)
+    assert cli.main(["idealize", str(path), "--condition", "cond-A", "--nstates", "2"]) == 1
+    assert "nothing was saved" in capsys.readouterr().err
+    assert core.list_idealizations(path) == [] and _digest(path) == before
 
 
 def _conditions_members(path: Path) -> dict[str, list[str]]:

@@ -122,7 +122,8 @@ def _tab_round(shell, qtbot, start, key: str) -> list:
     """Press ``key`` from ``start`` until the focus is back there; return each stop.
 
     Every stop is a control of the window's own area or of a dock that is in sight: Qt puts a
-    dock that is behind another tab outside the window.
+    dock that is behind another tab outside the window, and a tab bar with nothing to choose
+    from too.
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -136,6 +137,8 @@ def _tab_round(shell, qtbot, start, key: str) -> list:
         assert focus not in stops, f"{key} went back to {focus} and never reached {start}"
         dock = _dock_of(focus)
         assert dock is None or shell.window.rect().intersects(dock.geometry()), dock.objectName()
+        if isinstance(focus, QtWidgets.QTabBar):
+            assert shell.window.rect().intersects(focus.geometry()), "a tab bar out of sight"
         stops.append(focus)
 
 
@@ -162,6 +165,97 @@ def test_tab_from_the_molecule_list_passes_over_a_dock_behind_another_tab(
     assert shell.factor_review._bt_table in stops
     assert browser not in {_dock_of(stop) for stop in stops}
     assert set(_tab_round(shell, qtbot, page, "Key_Backtab")) == set(stops)
+
+
+def test_tab_passes_over_the_tab_bar_that_a_closed_dock_leaves(section_shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    direct = QtCore.Qt.FindChildOption.FindDirectChildrenOnly
+    (bar,) = shell.window.findChildren(QtWidgets.QTabBar, options=direct)
+    assert bar in _tab_round(shell, qtbot, shell.molecule_list, "Key_Tab")  # it has two tabs
+    shell.factor_review_dock.close()
+    # Qt keeps the bar, not hidden, and moves it out of the window.
+    qtbot.waitUntil(lambda: not shell.window.rect().intersects(bar.geometry()))
+    assert not bar.isHidden()
+    for key in ("Key_Tab", "Key_Backtab"):
+        assert bar not in _tab_round(shell, qtbot, shell.molecule_list, key)
+    assert not bar.isHidden()
+
+
+@pytest.mark.parametrize("floating", [False, True])
+def test_review_factors_moves_the_focus_to_the_page_list(section_shell, qtbot, floating) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    dock = shell.factor_review_dock
+    dock.setFloating(floating)
+    shell.window.activateWindow()
+    shell.molecule_list.setFocus()
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is shell.molecule_list)
+    shell._act_factor_review.trigger()
+    page_list = shell.factor_review._switch
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.focusWidget() is page_list)
+    # The keys go to the window that is active, which is the dock itself while it floats.
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.activeWindow() is page_list.window())
+    assert dock.isWindow() == floating
+
+
+def test_the_page_list_shows_its_focus_with_no_key_pressed(section_shell, qtbot) -> None:
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    page_list = shell.factor_review._switch
+    shell.factor_review_dock.raise_()
+    shell.molecule_list.setFocus()
+    plain = page_list.grab().toImage()
+    shell.show_factor_review()
+    assert page_list.hasFocus()
+    assert page_list.grab().toImage() != plain
+    shell.molecule_list.setFocus()
+    assert page_list.grab().toImage() == plain
+
+
+def test_the_keys_act_on_the_page_list_after_review_factors(section_shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    shell.molecule_list.setCurrentRow(1)
+    shell.show_factor_review()
+    page_list, before = shell.factor_review._switch, len(shell.controller.history)
+    qtbot.keyClick(page_list, QtCore.Qt.Key.Key_Down)
+    assert shell.factor_review.current_page is shell.factor_review.gamma_page
+    qtbot.keyClick(page_list, QtCore.Qt.Key.Key_Up)
+    assert shell.factor_review.current_page is shell.factor_review.bleedthrough_page
+    qtbot.keyClick(page_list, QtCore.Qt.Key.Key_Space)
+    assert page_list.view().isVisible()
+    page_list.hidePopup()
+    assert shell.molecule_list.currentRow() == 1
+    assert len(shell.controller.history) == before  # no curation command, so no label
+
+
+def test_review_factors_leaves_the_focus_alone_with_no_project(section_shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", project=False)
+    _activate(shell, qtbot)
+    button = shell.start_page.open_button
+    button.setFocus()
+    shell.show_factor_review()
+    assert QtWidgets.QApplication.focusWidget() is button
+    assert shell.status_message == "Review factors: open or import a project first"
 
 
 @pytest.mark.parametrize("kind", ["bleedthrough", "gamma"])
@@ -502,6 +596,108 @@ def test_a_change_of_a_frozen_factor_is_off_and_writes_no_report(shell, qtbot, t
     assert sorted((tmp_path / "g-reports").iterdir()) == reports
 
 
+@pytest.fixture
+def no_space(monkeypatch):
+    """Return a context in which each event of the correction states fails: the disk is full."""
+    from contextlib import contextmanager
+
+    from tether.project import correction_states as cs
+
+    def fail(*_args, **_kwargs):
+        raise OSError("no space left on device")
+
+    @contextmanager
+    def failing():
+        with monkeypatch.context() as patch:
+            patch.setattr(cs, "send_event", fail)
+            yield
+
+    return failing
+
+
+def test_a_confirmation_that_stores_nothing_writes_no_report_and_says_so(shell, tmp_path) -> None:
+    """#2187: the values that are confirmed already write no file, as in ``tether correct``."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    review._bt_table.selectRow(0)  # the confirmed factor fills the form
+    stored = path.read_bytes()
+    for _ in range(2):
+        assert review.confirm_factor(), shell.messages.latest.text
+        text = shell.messages.latest.text
+        assert text.startswith("Nothing stored: the bleedthrough factor of cond-a"), text
+        assert "version 1" in text and "GAMMA_REVIEW" in text and "event" not in text
+    assert not (tmp_path / "g-reports").exists()
+    assert path.read_bytes() == stored
+
+    review._bt_alpha.setText("0.12")  # a change is stored, with its report
+    assert review.confirm_factor(), shell.messages.latest.text
+    assert shell.messages.latest.text.startswith("Confirmed the bleedthrough factor of cond-a")
+    assert len(list((tmp_path / "g-reports").iterdir())) == 2
+
+
+def test_a_repeated_confirmation_sends_the_event_that_failed(shell, tmp_path, no_space) -> None:
+    """#2187: with nothing to store and no new report, the pending event is still sent."""
+    from test_leakage_factors import _store
+    from tether.project import correction_states as cs
+    from tether.project.leakage_factors import SOURCE_LITERATURE, current_leakage_factors
+
+    path = tmp_path / "b.tether"
+    _store(path, [A, A])
+    _locked(
+        path,
+        lambda p: cs.send_event(p, cs.CorrectionEvent.FINISH_INITIAL_CURATION, cs.Actor.person()),
+    )
+    review = _open(shell, path)
+    review._bt_alpha.setText("0.08")
+    review._bt_source.setCurrentText(SOURCE_LITERATURE)
+    review._bt_reference.setText("Lee 2005")
+    with no_space():
+        assert not review.confirm_factor()
+    assert current_leakage_factors(path)[A].confirmed
+    assert _state(path) == "BLEEDTHROUGH_REQUIRED"
+    kept = sorted((tmp_path / "b-reports").iterdir())
+
+    assert review.confirm_factor(), shell.messages.latest.text
+    assert _state(path) == "GAMMA_REVIEW"
+    text = shell.messages.latest.text
+    assert text.startswith("Nothing stored") and "pending event is sent now" in text, text
+    assert sorted((tmp_path / "b-reports").iterdir()) == kept
+
+
+def test_a_confirmation_reads_the_project_again_before_it_decides(shell, tmp_path) -> None:
+    """#2187: a factor stored after the page was read is a change, so the form's is stored."""
+    from tether.project.leakage_factors import SOURCE_LITERATURE, current_leakage_factors
+    from tether.services.correction_factors import set_bleedthrough_factor_held
+
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    review._bt_table.selectRow(0)  # version 1 fills the form
+    newer = {"alpha": 0.12, "source": SOURCE_LITERATURE, "reference": "Lee 2005"}
+    given = tmp_path / "given.json"
+    set_bleedthrough_factor_held(shell.curation_project, A, **newer, report=given)
+    assert review._bleedthrough.conditions[0].factor.version == 1  # the page shows the old one
+    assert review.confirm_factor(), shell.messages.latest.text
+    factor = current_leakage_factors(path)[A]
+    assert (factor.version, factor.confirmed) == (3, True)
+    assert factor.alpha == pytest.approx(0.1)
+    assert len(list((tmp_path / "g-reports").iterdir())) == 2
+
+
+def test_a_project_that_cannot_be_read_is_not_confirmed(shell, tmp_path, monkeypatch) -> None:
+    from tether.services import correction_evidence as ce
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+    review._bt_table.selectRow(0)
+
+    def fail(*_args):
+        raise OSError("the file is open for writing")
+
+    monkeypatch.setattr(ce, "bleedthrough_evidence", fail)
+    assert not review.confirm_factor()
+    assert "the file is open for writing" in shell.messages.latest.text
+    assert not (tmp_path / "g-reports").exists()
+
+
 # --- the gamma page ----------------------------------------------------------------------------
 
 
@@ -646,6 +842,57 @@ def test_too_many_exclusions_block_the_project_and_the_view_gives_the_ways_out(
     assert _state(path) == "GAMMA_REVIEW"
 
 
+def test_include_sends_the_pending_event_of_a_stored_inclusion(
+    shell, qtbot, tmp_path, no_space
+) -> None:
+    """#2187: Include is on for an included contributor only while its event is pending."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    for row in range(3):  # twelve contributors and a minimum of ten: the third blocks
+        review._gm_table.selectRow(row)
+        review._gm_reason.setText("noisy step")
+        assert review.set_contributor(include=False), shell.messages.latest.text
+        _wait(shell, qtbot)
+    review._gm_table.selectRow(0)
+    with no_space():
+        assert review.set_contributor(include=True), shell.messages.latest.text
+        _wait(shell, qtbot)
+    assert _state(path) == "CALIBRATION_BLOCKED"
+    assert review._gm_table.item(0, 7).text() == "yes"  # the inclusion is stored
+
+    review._gm_table.selectRow(5)  # included from the start: no event waits for it
+    assert not review._gm_include.isEnabled()
+    assert "the contributor is included" in review._gm_include.toolTip()
+    assert "an exclusion needs a reason" in review._gm_decide_hint.text()
+    review._gm_table.selectRow(0)
+    assert review._gm_include.isEnabled()
+    assert "Include sends" in review._gm_decide_hint.text()
+
+    assert review.set_contributor(include=True), shell.messages.latest.text
+    _wait(shell, qtbot)
+    assert _state(path) == "GAMMA_REVIEW"
+    assert "pending event is sent now" in shell.messages.latest.text
+    assert not review._gm_include.isEnabled()  # nothing waits any more
+    assert "the contributor is included" in review._gm_include.toolTip()
+    assert not review.set_contributor(include=True)
+
+
+def test_include_is_off_with_the_reason_when_the_project_cannot_be_read(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from tether.services import correction_evidence as ce
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+
+    def fail(*_args):
+        raise OSError("the file is open for writing")
+
+    monkeypatch.setattr(ce, "pending_inclusion", fail)
+    review._gm_table.selectRow(0)
+    assert not review._gm_include.isEnabled()
+    assert "the file is open for writing" in review._gm_include.toolTip()
+
+
 def test_a_total_failure_offers_the_override_with_a_value_and_a_source(shell, qtbot, tmp_path):
     from test_shell_correction_failure import _store
 
@@ -674,3 +921,342 @@ def test_the_page_report_equals_the_report_of_the_qt_free_function(shell, tmp_pa
     for mine, theirs in zip(page, direct, strict=True):
         assert mine.read_bytes() == theirs.read_bytes()
     assert "Saved the" in shell.messages.latest.text
+
+
+def _bytes(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(folder.iterdir())}
+
+
+def test_save_report_never_replaces_the_evidence_of_an_approval(shell, qtbot, tmp_path) -> None:
+    """#2207: the files that an approval recorded stay as they are; another file is replaced."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    assert review.approve(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    folder = tmp_path / "g-reports"
+    (evidence,) = folder.glob("gamma-*.json")
+    image = evidence.with_suffix(".png")
+    kept = _bytes(folder)
+
+    # The JSON is the evidence; then only the image beside a name with no suffix is.
+    for target, named in ((evidence, evidence), (evidence.with_suffix(""), image)):
+        assert review.save_report("bleedthrough", target) == []
+        assert _bytes(folder) == kept
+        assert shell.messages.latest.text == (
+            f"The bleedthrough report was not saved: {named} is the evidence of a stored "
+            "approval. Choose another file name."
+        )
+
+    other = tmp_path / "other.json"
+    other.write_text("an older report", encoding="utf-8")
+    other.with_suffix(".png").write_bytes(b"an older image")
+    assert review.save_report("bleedthrough", other) == [other, other.with_suffix(".png")]
+    assert json.loads(other.read_text(encoding="utf-8"))["report"] == "bleedthrough"
+    assert other.with_suffix(".png").read_bytes().startswith(b"\x89PNG")
+    assert "Saved the bleedthrough report" in shell.messages.latest.text
+
+
+@pytest.mark.parametrize("error", [KeyError, OSError, ValueError])
+def test_save_report_writes_nothing_when_the_approvals_cannot_be_read(
+    shell, tmp_path, monkeypatch, error
+) -> None:
+    from tether.project import approvals
+
+    review = _open(shell, _gamma_project(tmp_path, [A] * 12))
+    target = tmp_path / "other.json"
+    target.write_text("an older report", encoding="utf-8")
+
+    def refuse(_path):
+        raise error("the store refused")
+
+    monkeypatch.setattr(approvals, "read_approvals", refuse)
+    assert review.save_report("gamma", target) == []
+    assert target.read_text(encoding="utf-8") == "an older report"
+    assert not target.with_suffix(".png").exists()
+    text = shell.messages.latest.text
+    assert f"cannot check {target} against the approvals" in text and "the store refused" in text
+
+
+# --- the reads that the window starts by itself (#2340) ----------------------------------------
+
+
+@pytest.fixture
+def quick_timers(shell):
+    """The two timers that read the project end after 10 ms, not after a pause of up to 1 s."""
+    for timer in (shell._readiness_refresh_timer, shell._analysis_refresh_timer):
+        timer.setInterval(10)
+    return shell
+
+
+@pytest.fixture
+def project_reads(shell, monkeypatch):
+    """Count the opens of a project file on the main thread while a task of the window runs."""
+    import threading
+
+    import h5py
+
+    reads: list[str] = []
+    real = h5py.File.__init__
+
+    def opened(self, name, *args, **kwargs):
+        main = threading.current_thread() is threading.main_thread()
+        if main and shell.is_idealizing and str(name).endswith(".tether"):
+            reads.append(str(name))
+        real(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(h5py.File, "__init__", opened)
+    return reads
+
+
+@pytest.fixture
+def running_task(shell, qtbot):
+    """Return a context in which a background task runs; it ends when the context ends."""
+    import threading
+    from contextlib import contextmanager
+
+    @contextmanager
+    def running():
+        end = threading.Event()
+        started = shell._tasks.start(end.wait, 20, label="A write", on_finished=lambda _: None)
+        assert started is not None
+        try:
+            yield
+        finally:
+            end.set()
+        _wait(shell, qtbot)
+
+    return running
+
+
+def test_an_exclusion_that_blocks_the_project_is_stored_when_the_readiness_timer_ends(
+    quick_timers, qtbot, tmp_path, monkeypatch
+) -> None:
+    """#2340: HDF5 refuses the event of the exclusion while the window reads the project."""
+    import threading
+    from concurrent.futures import wait
+
+    import h5py
+
+    from tether.project import correction_states as cs
+    from tether.services import status
+
+    shell = quick_timers
+    path = _gamma_project(tmp_path, [A] * 12)
+    with h5py.File(path, "r+") as f:  # with a map and no undecided molecule, γ is the next step
+        f["calibration"].create_group("map-1")
+        movies = f["movies"]["table"][:]
+        movies["calibration_id"] = "map-1"
+        f["movies"]["table"][...] = movies
+    review = _open(shell, path)
+    for trace in shell._traces:
+        shell.curation_project.accept(trace.molecule_key)
+    for row in range(2):
+        review._gm_table.selectRow(row)
+        review._gm_reason.setText("noisy step")
+        assert review.set_contributor(include=False), shell.messages.latest.text
+        _wait(shell, qtbot)
+    qtbot.waitUntil(lambda: not shell._readiness_refresh_timer.isActive(), timeout=5_000)
+    assert "review the γ contributors" in shell.next_step_text
+
+    writing, go_on = threading.Event(), threading.Event()
+    real_append, real_status = cs._append, status.project_status
+
+    def append(*args, **kwargs):
+        writing.set()
+        assert go_on.wait(20)
+        return real_append(*args, **kwargs)
+
+    def read(project):
+        future = shell._tasks.future
+        if future is not None:  # the file is open to read until the write has ended
+            with h5py.File(project, "r"):
+                go_on.set()
+                wait([future], timeout=20)
+        return real_status(project)
+
+    monkeypatch.setattr(cs, "_append", append)
+    monkeypatch.setattr(status, "project_status", read)
+    review._gm_table.selectRow(2)  # twelve contributors and a minimum of ten: the third blocks
+    review._gm_reason.setText("noisy step")
+    try:
+        assert review.set_contributor(include=False), shell.messages.latest.text
+        assert writing.wait(20)
+        with qtbot.waitSignal(shell._readiness_refresh_timer.timeout, timeout=5_000):
+            shell._queue_readiness_refresh()
+    finally:
+        go_on.set()
+    _wait(shell, qtbot)
+    assert "failed" not in shell.messages.latest.text, shell.messages.latest.text
+    assert _state(path) == "CALIBRATION_BLOCKED"
+    qtbot.waitUntil(lambda: "add γ evidence" in shell.next_step_text, timeout=5_000)
+
+
+def test_the_timers_read_the_project_only_after_a_running_task(
+    quick_timers, qtbot, tmp_path, project_reads, running_task, monkeypatch
+) -> None:
+    """#2340: the readiness, the row states and the Analyze plot follow once the task ends."""
+    shell = quick_timers
+    _open(shell, _gamma_project(tmp_path, [A] * 12))
+    done: list[str] = []
+    for owner, name in ((shell, "refresh_readiness"), (shell.analysis_section, "refresh")):
+        real = getattr(owner, name)
+        monkeypatch.setattr(
+            owner, name, lambda *a, real=real, name=name, **k: done.append(name) or real(*a, **k)
+        )
+    with running_task():
+        shell._queue_states_refresh()
+        shell._queue_analysis_refresh()
+        for timer in (shell._readiness_refresh_timer, shell._analysis_refresh_timer):
+            for _ in range(2):  # it starts again each time it ends
+                qtbot.waitSignal(timer.timeout, timeout=5_000).wait()
+        assert done == [] and project_reads == []
+        assert shell._states_refresh_due
+    qtbot.waitUntil(lambda: len(done) == 2, timeout=5_000)
+    assert sorted(done) == ["refresh", "refresh_readiness"]
+    assert not shell._states_refresh_due and project_reads == []
+    assert not shell._readiness_refresh_timer.isActive()
+
+
+def test_the_first_sort_of_the_ranker_waits_for_a_running_task(
+    quick_timers, qtbot, tmp_path, project_reads, running_task, monkeypatch
+) -> None:
+    """#2340: the sort selects the molecule again, which reads its stored path."""
+    from test_services_ranking import ranked_store
+    from tether.services import ranking
+
+    shell = quick_timers
+    project, keys = ranked_store(tmp_path, movies=1)
+    last_first = {row: len(keys) - row for row in range(len(keys))}
+    fit = ranking.PresortFit(
+        rank_by_row=last_first, score_by_row=dict.fromkeys(last_first, 0.5), n_train=6, n_good=3
+    )
+    monkeypatch.setattr(ranking, "fit_presort", lambda _read: fit)  # the real fit takes seconds
+    assert shell.load_project(project.path) is not None
+    in_file_order = shell.list_store_rows
+    with running_task():
+        qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20_000)
+        assert shell.list_store_rows == in_file_order and project_reads == []
+    qtbot.waitUntil(lambda: shell.list_store_rows != in_file_order, timeout=5_000)
+    assert project_reads == []
+
+
+def test_the_text_of_a_seeded_model_reads_nothing_while_a_task_runs(
+    shell, tmp_path, project_reads, running_task, monkeypatch
+) -> None:
+    """#2340: a retrain that ends during a write shows the model with the rows last read."""
+    from types import SimpleNamespace
+
+    from tether.services import ranking_seed
+
+    _open(shell, _gamma_project(tmp_path, [A] * 12))
+    condition = shell._condition_of_row(0)
+    # A seed takes a fit of the ranker, so the model here is a stand-in with a seed.
+    model = SimpleNamespace(seed=object(), source_projects=())
+    shell._model_sessions[condition] = SimpleNamespace(
+        model=model,
+        condition_id=condition,
+        unavailable=None,
+        summary=lambda: "",
+        close=lambda: None,
+    )
+    counted: list[frozenset[int]] = []
+    waiting = {3}
+    real = ranking_seed.condition_counts
+
+    def counts(states, conditions, of, pending):
+        counted.append(pending)
+        return real(states, conditions, of, pending)
+
+    monkeypatch.setattr(ranking_seed, "condition_counts", counts)
+    monkeypatch.setattr(ranking_seed, "pending_rows", lambda _path: frozenset(waiting))
+    monkeypatch.setattr(ranking_seed, "seed_summary", lambda *_: "the seed")
+    shell._show_condition_model(0)
+    waiting.add(5)  # a read during the task would find it
+    with running_task():
+        shell._show_condition_model(0)
+    shell._show_condition_model(0)
+    assert counted == [{3}, {3}, {3, 5}] and project_reads == []
+    assert "the seed" in shell.ranker_panel.condition_model_text
+
+
+def _locate_during_a_task(shell, qtbot, tmp_path, monkeypatch, running_task) -> Path:
+    """Open a project whose movie moved, and locate the movie while a task runs."""
+    import numpy as np
+    import tifffile
+
+    from _movie_locate_store import project_with_movies
+    from tether.gui import shell as shell_module
+
+    monkeypatch.setattr(shell_module, "_movie_panel_unavailable", lambda: "no OpenGL here")
+    movie = tmp_path / "movie_1.tif"
+    tifffile.imwrite(
+        movie, np.arange(1024, dtype=np.uint16).reshape(4, 16, 16), photometric="minisblack"
+    )
+    path = project_with_movies(tmp_path, [movie])
+    moved = tmp_path / "moved" / movie.name
+    moved.parent.mkdir()
+    movie.rename(moved)
+    assert shell.load_project(path) is not None
+    assert len(shell.unavailable_movies()) == 1
+    with running_task():
+        assert shell.locate_movie("mov-1", moved)
+        qtbot.waitUntil(lambda: not shell._movie_tasks.busy, timeout=10_000)
+        assert "read again when the running task ends" in shell.status_message
+        assert len(shell.unavailable_movies()) == 1
+    return path
+
+
+def test_a_located_movie_shows_once_a_running_task_has_ended(
+    quick_timers, qtbot, tmp_path, monkeypatch, project_reads, running_task
+) -> None:
+    """#2340: the end of a locate reads the project's movies again."""
+    pytest.importorskip("tifffile")
+    shell = quick_timers
+    _locate_during_a_task(shell, qtbot, tmp_path, monkeypatch, running_task)
+    qtbot.waitUntil(lambda: not shell.unavailable_movies(), timeout=5_000)
+    assert "1 movie(s) found" in shell.status_message and project_reads == []
+
+
+@pytest.mark.parametrize("then", ["close the project", "open another"])
+def test_a_read_that_waits_is_dropped_with_its_project(
+    shell, qtbot, tmp_path, monkeypatch, running_task, then
+) -> None:
+    """#2340: the project changes before the timer ends, so the read never runs."""
+    pytest.importorskip("tifffile")
+    from _movie_locate_store import project_with_movies
+
+    shell._readiness_refresh_timer.setInterval(600_000)
+    first = _locate_during_a_task(shell, qtbot, tmp_path, monkeypatch, running_task)
+    assert len(shell._held_reads) == 1
+    if then == "close the project":
+        assert shell.close_project()
+    else:
+        other = project_with_movies(
+            tmp_path, [tmp_path / "moved" / "movie_1.tif"], name="other.tether"
+        )
+        assert other != first and shell.load_project(other) is not None
+    assert shell._held_reads == []
+    shell._run_queued_readiness_refresh()
+    assert not any("movie(s) found" in m.text for m in shell.messages.history)
+
+
+def test_a_read_that_fails_after_the_task_does_not_stop_the_others(
+    quick_timers, qtbot, tmp_path, running_task, monkeypatch
+) -> None:
+    """#2340: the reads that waited run one after another, then the readiness and the states."""
+    shell = quick_timers
+    _open(shell, _gamma_project(tmp_path, [A] * 12))
+    done: list[str] = []
+
+    def fail():
+        raise RuntimeError("the panel cannot be built")
+
+    monkeypatch.setattr(shell, "refresh_readiness", lambda: done.append("readiness"))
+    with running_task():
+        shell._queue_states_refresh()
+        assert not shell._read_when_free(fail)
+        assert not shell._read_when_free(lambda: done.append("the next one"))
+    qtbot.waitUntil(lambda: not shell._states_refresh_due, timeout=5_000)
+    assert done == ["the next one", "readiness"]
+    text = "The window could not follow the last change: the panel cannot be built"
+    assert text in [m.text for m in shell.messages.history]

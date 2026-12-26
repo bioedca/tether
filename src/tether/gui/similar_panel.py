@@ -51,6 +51,9 @@ _SCOPE_WORDS = {"movie": "its movie", "condition": "its condition in this projec
 #: The columns of the result table.
 COLUMNS = ("Molecule", "Distance", "State", "Category")
 
+#: The rows that the result table always has the height for (#2144).
+_LEAST_ROWS = 3
+
 
 def distance_text(distance: float) -> str:
     """Return the text of a standardized distance, for example ``"1.234"``."""
@@ -94,10 +97,10 @@ def header_text(
             + "."
         )
     if n_unsearchable:
-        were = "molecule has" if n_unsearchable == 1 else "molecules have"
+        one = n_unsearchable == 1
         lines.append(
-            f"{n_unsearchable} {were} an undefined feature value, so no distance, "
-            "and they are not listed."
+            f"{n_unsearchable} {'molecule has' if one else 'molecules have'} a missing or "
+            f"undefined feature value, so no distance, and {'is' if one else 'are'} not listed."
         )
     return "\n".join(lines)
 
@@ -133,12 +136,14 @@ class SimilarPanel:
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        from tether.gui.ranker_panel import COMPUTE_NOW, COMPUTE_TIP, scrolled_panel
+
         self._open_result = open_result
         self._change_scope = change_scope
         self._assign = assign
-        self._widget = QtWidgets.QWidget()
+        # The panel scrolls where the dock is lower than its text and a few results (#2144).
+        self._widget, layout = scrolled_panel()
         self._widget.setAccessibleName("Similar traces")
-        layout = QtWidgets.QVBoxLayout(self._widget)
 
         scope_row = QtWidgets.QHBoxLayout()
         scope_row.addWidget(QtWidgets.QLabel("Search in"))
@@ -161,7 +166,6 @@ class SimilarPanel:
         # In place of the header when there is no result; Compute now shows with it when
         # molecules lack their feature values (#1967).
         from tether.gui.messages import EmptyState
-        from tether.gui.ranker_panel import COMPUTE_NOW, COMPUTE_TIP
 
         self._empty = EmptyState(
             "Similar traces header",
@@ -182,7 +186,15 @@ class SimilarPanel:
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         # Rows are picked with the mouse; the keys stay the curation keys (PRD §7.3).
         self._table.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
-        self._table.horizontalHeader().setStretchLastSection(True)
+        columns = self._table.horizontalHeader()
+        # As wide as their text, and the category takes the rest, so that a narrow dock needs
+        # no sideways scroll (#2144).
+        columns.setSectionResizeMode(columns.ResizeMode.ResizeToContents)
+        columns.setSectionResizeMode(len(COLUMNS) - 1, columns.ResizeMode.Stretch)
+        rows = self._table.verticalHeader().defaultSectionSize() * _LEAST_ROWS
+        self._table.setMinimumHeight(
+            columns.sizeHint().height() + rows + 2 * self._table.frameWidth()
+        )
         self._table.cellClicked.connect(lambda row, _column: self._open_result(row))
         layout.addWidget(self._table, stretch=1)
 
@@ -299,9 +311,7 @@ class SimilarPanel:
             self._empty.show(header, offer=offer_compute)
         else:
             self._empty.hide()
-        index = self._scope.findData(scope)
-        if index >= 0:
-            self._scope.setCurrentIndex(index)
+        self.show_scope(scope)
         table = self._table
         table.clearSelection()
         table.setRowCount(len(rows))
@@ -311,6 +321,12 @@ class SimilarPanel:
         self._category.clear()
         self._category.addItems(list(categories))
         self._sync_assign()
+
+    def show_scope(self, scope: str) -> None:
+        """Name ``scope`` in the scope box, with no new search (#1898)."""
+        index = self._scope.findData(scope)
+        if index >= 0:
+            self._scope.setCurrentIndex(index)
 
     def update_row(self, index: int, state: str, category: str) -> None:
         """Show result ``index``'s new curation state and category."""

@@ -254,6 +254,35 @@ def test_the_report_names_the_removed_pairs(tmp_path) -> None:
     assert report["quality"]["n_pairs"] == second.n_pairs == first.n_pairs - 1
 
 
+def test_the_marks_of_the_report_are_told_apart(tmp_path) -> None:
+    """A removed pair is no shade of the acceptor's orange, and a line hides no dot (#2244)."""
+    import colorsys
+
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    def rgb(name: str) -> np.ndarray:
+        color = maps.EVIDENCE_COLORS[name]
+        return np.array([int(color[i : i + 2], 16) for i in (1, 3, 5)])
+
+    hues = [colorsys.rgb_to_hsv(*rgb(name) / 255)[0] for name in ("removed", "acceptor")]
+    apart = abs(hues[0] - hues[1])
+    assert min(apart, 1 - apart) > 1 / 6  # of the circle of hues: another color, not a shade
+
+    evidence = maps.run(_request(tmp_path)).evidence
+    figure = Figure(figsize=(6, 4), dpi=600)  # large enough for a dot of some pixels
+    axes = figure.subplots()
+    canvas = FigureCanvasAgg(figure)
+    maps._draw_evidence(axes, evidence)
+    canvas.draw()
+    picture = np.asarray(canvas.buffer_rgba())
+    worst = int(np.argmax(evidence.residuals))
+    spot = evidence.in_frame("acceptor", evidence.acceptor_pairs[[worst]])
+    x, y = axes.transData.transform(spot)[0]
+    seen = picture[int(picture.shape[0] - y), int(x), :3].astype(int)
+    assert np.abs(seen - rgb("acceptor")).max() < 10
+
+
 def test_a_resumed_run_does_not_take_a_map_of_other_settings(tmp_path) -> None:
     request = _request(tmp_path)
     made = maps.run(request)
@@ -312,6 +341,28 @@ def test_accept_map_writes_the_row_of_the_command_line(tmp_path, project) -> Non
     for field in ("step", "by", "actor", "recipe_sha256", "recipe_version"):
         assert getattr(page_row, field) == getattr(cli_row, field), field
     assert set(page_row.report) == set(cli_row.report) == {"m.json", "m.png"}
+
+
+def test_a_map_that_misses_a_removed_pair_is_written_and_not_accepted(tmp_path) -> None:
+    """A mistyped position never gives an accepted map that still holds the pair (#2349)."""
+    project = tmp_path / "exp.tether"
+    Project.create(project)
+    x, y = (float(v) for v in _DONOR[0])
+    asked = _request(tmp_path, project=str(project), accept=True, by="Ana")
+    lost = dataclasses.replace(asked, removed_pairs=(f"{x},{y}", "1.00,2.0", "3,1"))
+    with pytest.raises(CommandFailed, match="acceptance is not recorded.* at 1,2 or 3,1$"):
+        maps.run(lost)
+    assert read_approvals(project) == []
+    written = load_map_asset(tmp_path / "m.npz")  # the map and its report are there to look at
+    assert written.quality["n_pairs"] == len(_DONOR) - 1
+    report = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert report["map_id"] == written.map_id and (tmp_path / "m.png").is_file()
+
+    # Every name finds its pair, one of them written in two ways: accepted as before.
+    found = dataclasses.replace(asked, removed_pairs=(f"{x},{y}", f"{x}, {y:.3f}"), overwrite=True)
+    made = maps.run(found)
+    assert made.accepted_by == "person" and made.n_pairs == len(_DONOR) - 1
+    assert [row.subject for row in read_approvals(project)] == [made.map_id]
 
 
 def test_accept_map_refuses_what_the_person_did_not_look_at(tmp_path, project) -> None:

@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -751,6 +752,103 @@ def test_a_palette_theme_is_stored_and_applied_at_the_next_start(
         shell.close()
 
 
+def _drawn_colors(label) -> set[str]:
+    """Each color that the drawn ``label`` holds."""
+    image = label.grab().toImage()
+    return {
+        image.pixelColor(x, y).name() for y in range(image.height()) for x in range(image.width())
+    }
+
+
+@pytest.fixture
+def linked_labels(qapp, qtbot, session_theme, tmp_path: Path):
+    """The label with a link of five windows, each in its real window in the dark theme (#2391)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.about import AboutDialog
+    from tether.gui.extraction import ExtractionSection
+    from tether.gui.idealize_project import FitFacts, IdealizeProjectDialog
+    from tether.gui.import_page import ImportPage
+    from tether.gui.update_notice import UpdateNotice
+
+    session_theme.install(qapp)
+    session_theme.set_mode("dark")
+    about = AboutDialog()
+    facts = FitFacts(conditions=(), accepted={None: 2}, models={}, sidecar_problem="none found")
+    idealize = IdealizeProjectDialog(facts)
+    imports = ImportPage(status=lambda _text: None)
+    extraction = ExtractionSection(status=lambda _text: None)
+    window = QtWidgets.QMainWindow()
+    notice = UpdateNotice(
+        window,
+        help_menu=window.menuBar().addMenu("&Help"),
+        settings_file=tmp_path / "settings.json",
+        override_file=tmp_path / "disable-update-check",
+    )
+    for widget in (about.dialog, idealize.dialog, imports.widget, extraction.widget, window):
+        qtbot.addWidget(widget)
+    imports.guide_link.show()
+    check = SimpleNamespace(donor_side_check=SimpleNamespace(verdict="mixed"))
+    extraction._show_donor_side("Donor side, inconclusive: a mixed check.", check)
+    notice._show_message("report", "The update failed.", link=True)
+    yield {
+        "about": next(
+            label for label in about.dialog.findChildren(QtWidgets.QLabel) if "<a " in label.text()
+        ),
+        "idealize": idealize.dialog.findChild(QtWidgets.QLabel, "idealize-project-install-guide"),
+        "import": imports.guide_link,
+        "extraction": extraction.donor_side_label,
+        "update": notice._label,
+    }
+    extraction.close()
+    imports.close()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_links_of_open_windows_follow_a_change_of_theme(session_theme, linked_labels) -> None:
+    # #2391: a label keeps the link color that was in force when its text was first drawn.
+    def said() -> dict[str, tuple[object, ...]]:
+        return {
+            name: (label.text(), label.accessibleName(), label.textFormat())
+            for name, label in linked_labels.items()
+        }
+
+    def drawn_in(link: str) -> list[str]:
+        return [name for name, label in linked_labels.items() if link in _drawn_colors(label)]
+
+    every, first = list(linked_labels), said()
+    assert all('href="https://' in text for text, *_rest in first.values())
+    link = session_theme.current().state("info")
+    assert drawn_in(link) == every
+    for mode in ("light", "dark"):
+        before, link = link, session_theme.set_mode(mode).state("info")
+        assert drawn_in(before) == [], mode
+        assert drawn_in(link) == every, mode
+        assert said() == first
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("text_format", ["PlainText", "AutoText"])
+def test_a_change_of_theme_leaves_a_plain_label_alone(
+    qapp, qtbot, session_theme, text_format: str
+) -> None:
+    # #2391: setting a text again drops its selection, so a kept one shows nothing was set.
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    session_theme.install(qapp)
+    session_theme.set_mode("dark")
+    label = QtWidgets.QLabel("map a<b and <a c")
+    qtbot.addWidget(label)
+    label.setTextFormat(QtCore.Qt.TextFormat[text_format])
+    label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.setSelection(0, 3)
+    session_theme.set_mode("light")
+    assert label.text() == "map a<b and <a c"
+    assert label.selectedText() == "map"
+
+
 @pytest.mark.gui
 @_needs_qt
 def test_the_theme_chooser_previews_the_entry_the_list_points_at(
@@ -818,6 +916,38 @@ def test_escape_on_the_open_theme_list_shows_the_saved_theme_again(
 
 @pytest.mark.gui
 @_needs_qt
+@pytest.mark.parametrize("desktop", ["light", "dark"])
+def test_the_preview_names_a_chosen_theme_that_has_the_same_colors(
+    qtbot, session_theme, monkeypatch, tmp_path: Path, desktop: str
+) -> None:
+    # #2409: the list closes before the choice counts, and System to Light is no theme change.
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    # The patch ends before session_theme does, so no dark window is left for the next test.
+    with monkeypatch.context() as patch, TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        patch.setattr(session_theme, "system_theme_name", lambda: desktop)
+        qtbot.addWidget(shell.window)
+        shell.set_theme_mode("system")
+        dialog = _open(shell, qtbot)
+        entries = dialog.theme.view()
+        for mode in (desktop, "system"):
+            before = dialog.theme_preview.pixmap().toImage()
+            row = dialog.theme.findData(mode)
+            dialog.theme.showPopup()
+            entries.setCurrentIndex(dialog.theme.model().index(row, 0))
+            qtbot.keyClick(entries, QtCore.Qt.Key.Key_Return)
+            assert not entries.isVisible()
+            assert dialog.theme.currentData() == session_theme.mode() == mode
+            label = dialog.theme.itemText(row)
+            assert dialog.theme_preview.accessibleDescription() == f"A sample of the {label} theme"
+            # The colors are the same, so only the title can make the picture another one.
+            assert dialog.theme_preview.pixmap().toImage() != before
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_the_open_theme_list_leaves_the_preview_in_view(
     qtbot, session_theme, tmp_path: Path
 ) -> None:
@@ -878,6 +1008,100 @@ def test_a_refused_curator_name_says_why_and_changes_nothing(qtbot, session_them
         assert not dialog.curator_error.isHidden()
         assert "control characters" in dialog.curator_error.text()
         assert shell.stored_curator_name is None
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("stored", ["Bo", None])
+def test_the_reason_for_a_refused_curator_name_goes_when_the_stored_name_is_back(
+    qtbot, session_theme, tmp_path: Path, stored: str | None
+) -> None:
+    # #2267: the name that applies was left out of the check, so the reason stayed beside it.
+    from tether.gui.shell import TetherShell
+
+    prefs_file = tmp_path / "p.json"
+    with TetherShell(preferences_file=prefs_file) as shell:
+        qtbot.addWidget(shell.window)
+        shell.set_curator_name(stored)
+        dialog = _open(shell, qtbot)
+        before, said = prefs_file.read_bytes(), shell.status_message
+        dialog.curator.setText("ana\u202e")
+        dialog.curator.editingFinished.emit()
+        assert not dialog.curator_error.isHidden()
+        dialog.curator.setText(stored or "")
+        dialog.curator.editingFinished.emit()
+        assert dialog.curator_error.isHidden()
+        # The stored name is as it was, and it was not stored again.
+        assert shell.stored_curator_name == stored
+        assert prefs_file.read_bytes() == before
+        assert shell.status_message == said
+
+
+def _leave_the_name_field_with(dialog, name: str) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    dialog.curator.setText(name)
+    dialog.curator.editingFinished.emit()
+    QtWidgets.QApplication.processEvents()
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("way", ["stored-name", "reopened", "made-lower-first"])
+def test_the_window_grows_for_the_reason_of_a_refused_name_and_shrinks_after_it(
+    qtbot, session_theme, tmp_path: Path, way: str
+) -> None:
+    # #2335: the rows below the reason gave up their height, and the theme preview was cut.
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        # Qt opens a window at the height it asks for, up to two thirds of the screen.
+        room = dialog.screen().availableGeometry().height() * 2 // 3
+        assert dialog.height() >= min(room, dialog.heightForWidth(dialog.width()))
+        if way == "made-lower-first":
+            dialog.resize(dialog.minimumSize())
+        opened = dialog.size()
+        _leave_the_name_field_with(dialog, "ana\u202e")
+        assert dialog.theme_preview.height() == dialog.theme_preview.sizeHint().height()
+        assert dialog.height() >= dialog.heightForWidth(dialog.width())
+        assert dialog.height() > opened.height()
+        # A second refusal does not add to the first one.
+        grown = dialog.size()
+        _leave_the_name_field_with(dialog, "bo\u202e")
+        assert dialog.size() == grown
+        if way == "reopened":
+            dialog.close()
+            dialog = _open(shell, qtbot)
+        else:
+            _leave_the_name_field_with(dialog, "")
+        assert dialog.curator_error.isHidden()
+        assert dialog.size() == opened
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("when", ["before", "while-the-reason-shows"])
+def test_the_reason_of_a_refused_name_never_makes_the_users_size_smaller(
+    qtbot, session_theme, tmp_path: Path, when: str
+) -> None:
+    from tether.gui.shell import TetherShell
+
+    with TetherShell(preferences_file=tmp_path / "p.json") as shell:
+        qtbot.addWidget(shell.window)
+        dialog = _open(shell, qtbot)
+        if when == "before":
+            dialog.resize(dialog.width() + 40, dialog.height() + 200)
+            chosen = dialog.size()
+        _leave_the_name_field_with(dialog, "ana\u202e")
+        if when != "before":
+            dialog.resize(dialog.width() + 40, dialog.height())  # only wider
+            chosen = dialog.size()
+        assert dialog.size() == chosen
+        _leave_the_name_field_with(dialog, "")
+        assert dialog.curator_error.isHidden()
+        assert dialog.size() == chosen
 
 
 @pytest.mark.gui
@@ -972,7 +1196,8 @@ def _project_with_a_movie(tmp_path: Path) -> Path:
 def test_the_import_dock_follows_the_detail_level_until_the_shell_closes(
     qtbot, session_theme, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # #2201: the tooltip of a movie in the frame-time table gives its id at Expert only.
+    # #2201: the tooltip of a movie in the frame-time table gives its id at Expert only, below
+    # its whole name, which it gives at both levels (#2300).
     from tether.gui import shell as shell_mod
     from tether.gui.shell import TetherShell
 
@@ -989,11 +1214,11 @@ def test_the_import_dock_follows_the_detail_level_until_the_shell_closes(
         def tooltip() -> str:
             return page._time_table.item(0, 0).toolTip()
 
-        assert tooltip() == "Movie id: mov-1"  # Expert before the dock was built
+        assert tooltip() == "movie_1.tif\nMovie id: mov-1"  # Expert before the dock was built
         shell.set_detail_level("simple")
-        assert tooltip() == ""
+        assert tooltip() == "movie_1.tif"
         shell.set_detail_level("expert")
-        assert tooltip() == "Movie id: mov-1"
+        assert tooltip() == "movie_1.tif\nMovie id: mov-1"
         detail = shell.detail
 
     # The detail object outlives the shell, and a change no longer reaches the closed page.

@@ -232,6 +232,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0177](0177-the-merge-queue-screens-for-a-code-scanning-result-and-tests-a-failed-front-once-more.md) | The merge queue screens for a code-scanning result and tests a failed front once more | accepted; amends [ADR-0135](0135-a-merge-queue-of-our-own-tests-each-pull-request-on-the-ones-ahead-of-it.md) on the removal of a failed front candidate | §12.6 (CI merge gate) |
 | [0178](0178-an-analysis-set-is-a-record-of-its-owning-project-with-frozen-versions.md) | An analysis set is a record of its owning project, with frozen versions | accepted | §7.7 (analysis sets), §7.13 (FR-WORKFLOW-6) |
 | [0179](0179-a-correction-report-names-its-project-and-the-factors-of-its-decision.md) | A correction report names its project and the factors of its decision | accepted | §7.2 (FR-CORRECT, the correction states), §7.13 (FR-WORKFLOW, approvals) |
+| [0181](0181-a-model-scan-is-one-job-for-each-fit-and-its-candidates-are-stored-apart-from-the-models.md) | A model scan is one job for each fit, and its candidates are stored apart from the models | accepted | §7.4 (model scan), §11.2 (model scan settings) |
 
 <!-- gen:adr-index end -->
 

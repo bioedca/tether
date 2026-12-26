@@ -60,9 +60,7 @@ _CLEAR = (_START, _WINDOW, _BROWSER)
 #: count; the issue that works on the page does so.
 _GAPS: dict[tuple[str, str, str], int] = {
     ("dialog CheatSheetOverlay", "name", "QTableWidget"): 1,
-    ("dialog CheatSheetOverlay", "trap", "QTableWidget"): 1,
     ("dialog ConditionValidationDialog", "name", "QTableWidget"): 1,
-    ("dialog ConditionValidationDialog", "trap", "QTableWidget"): 1,
     ("dialog DeepLasiWizardDialog", "name", "QComboBox"): 6,
     ("dialog DeepLasiWizardDialog", "name", "QLineEdit"): 6,
     ("dialog DeepLasiWizardDialog", "name", "QTableWidget"): 2,
@@ -70,15 +68,12 @@ _GAPS: dict[tuple[str, str, str], int] = {
     ("dialog GenerationReconcilePage", "name", "QTreeWidget"): 1,
     ("dialog IdealizeProjectDialog", "focus", "idealize-project-install-guide"): 1,
     ("dialog IdealizeProjectDialog", "name", "QSpinBox"): 1,
-    ("dialog JobsPanel", "trap", "QTableWidget"): 1,
     ("dialog KeymapEditor", "name", "QTableWidget"): 1,
-    ("dialog KeymapEditor", "trap", "QTableWidget"): 1,
     ("dialog OverflowCategoryPicker", "name", "QListWidget"): 1,
     ("dialog ReconcileDialog", "name", "QCheckBox"): 2,
     ("dialog ReconcileDialog", "name", "QTableWidget"): 1,
     ("dialog ReconcileDialog", "tooltip", "QCheckBox"): 2,
     ("dialog ReconcileDialog", "trap", "QTableWidget"): 1,
-    ("dialog SeedDialog", "trap", "QTableWidget"): 1,
     ("dock curate-factor-review", "name", "QTableWidget"): 2,
     ("dock curate-factor-review", "name", "factor-review-gamma-trace"): 1,
     ("dock curate-overlap", "name", "GraphicsLayoutWidget"): 1,
@@ -91,7 +86,6 @@ _GAPS: dict[tuple[str, str, str], int] = {
     ("dock curate-similar-traces", "focus", "QTableWidget"): 1,
     ("dock prepare-import", "focus", "Open the guide Import movies"): 1,
     ("dock prepare-import", "name", "PlotWidget"): 1,
-    ("dock prepare-import", "trap", "QTableWidget"): 3,
     ("page analyze", "name", "QComboBox"): 1,
     ("page analyze", "name", "QSpinBox"): 3,
     ("page analyze", "name", "analysis-layers"): 1,
@@ -666,6 +660,74 @@ _ON_SHELL = {
 def test_every_dialog_of_the_gui_is_walked() -> None:
     walked = {name.split()[0] for name in (*_ON_WINDOW, *_ON_SHELL)}
     assert walked == _made_dialogs()
+
+
+def _seed_dialog_with_rows(parent: Any) -> Any:
+    """The seed dialog of a drift report: with none, as the walk builds it, the table is hidden."""
+    from tether.gui.seed_dialog import SeedDialog
+    from tether.ml.drift import DriftReport, FeatureDrift
+    from tether.services.ranking_seed import SeedAdvisory
+
+    drift = FeatureDrift("patch_mean", 0.9, 0.001, 9, 9, tested=True, drifted=True)
+    model = SimpleNamespace(n_train=4, n_good=2, condition_id="A")
+    source = SimpleNamespace(path=Path("a.model"), model=model, condition_id="A")
+    report = DriftReport((drift, drift), 0.05)
+    return SeedDialog(source, SeedAdvisory("A", "B", report), parent=parent)
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CheatSheetOverlay",
+        "ConditionValidationDialog",
+        "JobsPanel",
+        "KeymapEditor",
+        "SeedDialog",
+    ],
+)
+def test_tab_and_shift_tab_leave_the_table_of_a_dialog(section_shell, qtbot, name) -> None:
+    """Real key presses, from the focus the dialog opens with (#2141)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.tasks import TaskRunner
+
+    app = QtWidgets.QApplication
+    shell = section_shell(movie=False)
+    if name == "JobsPanel":
+        runner = TaskRunner()
+        for job in ("Fit the project", "Fit it again"):
+            shell.jobs.begin(job, runner.submit(lambda: None))
+        runner.shutdown()
+    builders = {**_ON_SHELL, "SeedDialog": lambda shell: _seed_dialog_with_rows(shell.window)}
+    made = builders[name](shell)
+    dialog = made if isinstance(made, QtWidgets.QDialog) else made.dialog
+    with qtbot.waitActive(dialog):
+        dialog.show()
+        dialog.activateWindow()
+    (table,) = dialog.findChildren(QtWidgets.QTableWidget)
+    assert table.isVisible() and table.rowCount() * table.columnCount() > 1
+
+    def press(key: Any) -> Any:
+        qtbot.keyClick(app.focusWidget(), key)
+        return app.focusWidget()
+
+    tab, back = QtCore.Qt.Key.Key_Tab, QtCore.Qt.Key.Key_Backtab
+    stops = 0
+    while app.focusWidget() is not table:
+        press(tab)
+        stops += 1
+        assert stops < 30, "Tab never reaches the table"
+    # With a current cell, a table that keeps Tab moves to the next cell.
+    table.setCurrentCell(0, 0)
+    after = press(tab)
+    assert after is not table and after.window() is dialog
+    assert press(back) is table
+    table.setCurrentCell(0, 1)
+    before = press(back)
+    assert before is not table and before.window() is dialog
+    dialog.close()
 
 
 @pytest.mark.gui

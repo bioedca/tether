@@ -718,7 +718,14 @@ sidecar, as a fit of the whole project: **Process → Idealize project…** (the
 `tmaven.maven.maven_class` → imports states/dwells into a model named for its method. It runs in the background with
 progress and a cancel that leaves the project unchanged, and "Refit stale only" refits a model whose molecules are
 stale with the settings it stored ([#625](https://github.com/bioedca/tether/issues/625)); it is the same fit as
-`tether idealize`. Auto state-count selection **shall** use max ELBO, with a fixed state count as the manual override.
+`tether idealize`. It **shall** also fit each condition separately, one fit after another, on the command line
+([#2222](https://github.com/bioedca/tether/issues/2222)) and in the dialog
+([#2223](https://github.com/bioedca/tether/issues/2223)). Each condition then has its own state count and its own
+model, named for its condition and its method, and these fits never replace the whole-project fit. A cancel or a
+failure keeps the models already saved. The dialog fills in the same name for a fit of one condition, and the user can
+edit it. A fit of one condition **shall** take exactly the molecules of that condition, each by its unique
+`molecule_id` ([#2221](https://github.com/bioedca/tether/issues/2221)).
+Auto state-count selection **shall** use max ELBO, with a fixed state count as the manual override.
 Per-trace vbFRET is not a method the application offers; it stays a headless fit through `tether.idealize.run_vbfret`,
 and #545 keeps its parity evidence (§9.6). **In-app idealization is a hard requirement; a hand-off-only MVP is not
 acceptable** (see §10).
@@ -755,7 +762,8 @@ a *model scan*: the user selects model families × state counts K, with their pr
 convergence settings; each fit is one background job (FR-WORKFLOW-5), and every candidate fit is stored with its
 effective settings ([#937](https://github.com/bioedca/tether/issues/937); the page is
 [#940](https://github.com/bioedca/tether/issues/940)). The reference for the scan is the maintainer's script
-`tmaven_state_scan.py` (one family × K, which the scan extends to many families × K).
+`tmaven_state_scan.py` (one family × K, which the scan extends to many families × K). A scan **shall** fit a version of
+an analysis set as one shared model (the default) or each selected condition on its own.
 
 - **Families.** The scan **shall** offer all modelers of the pinned tMAVEN. A family that has no parity check against
   standalone tMAVEN carries the mark **"no parity evidence"** in the page, in each result and in the figure footer
@@ -767,11 +775,14 @@ effective settings ([#937](https://github.com/bioedca/tether/issues/937); the pa
   other modelers are [#936](https://github.com/bioedca/tether/issues/936), and their parity evidence is
   [#948](https://github.com/bioedca/tether/issues/948) to [#950](https://github.com/bioedca/tether/issues/950).
 - **Comparison.** Fits **shall** be compared only inside one score context: the same data and the same score
-  ([#939](https://github.com/bioedca/tether/issues/939)). The ELBO stages and the likelihood types are labelled.
+  ([#939](https://github.com/bioedca/tether/issues/939)). Fits of different conditions hold different molecules, so they
+  are never ranked against each other. The ELBO stages and the likelihood types are labelled.
   K-means has no likelihood, and a raw maximum-likelihood value alone does not select K; a selection criterion is
   offered only where it is valid. The max-ELBO auto selection above stays the rule for the VB families.
-- **Active fit.** The user selects one active fit and the alternatives stay stored. The active fit drives the plots,
-  and a stale fit never supplies a current result.
+- **Active fit.** The user selects one active fit for the shared model, and one for each condition that is fitted
+  separately. The alternatives stay stored. The active fit of the shared model drives the plots until a plot can name
+  a fit for each layer ([#2225](https://github.com/bioedca/tether/issues/2225)), and a stale fit never supplies a
+  current result.
 - **Capabilities.** Each fit **shall** state what it supports ([#938](https://github.com/bioedca/tether/issues/938)).
   With no ordered state path, the dwell and TDP controls stay unavailable; with no supported transition output, the
   HMM rate controls stay unavailable; a mixture fit does not get HMM capabilities by finishing. Rates in s⁻¹ need a
@@ -1707,6 +1718,7 @@ enforcing test and fixture in [`docs/validation.md`](validation.md#the-validatio
 | Successive-frame FRET cloud (§7.7) | grid of 200 × 200 nodes on [0, 1] on both axes; Gaussian kernel bandwidth 0.05 (apparent-E units, both axes); contour coverages 10 %, 20 %, …, 90 %; k-means with 4 centroids, the best of 5 k-means++ starts, at most 100 iterations, seed 0 | FRET_cloud scripts, Eduardo Campos Chavez, 2025, unpublished (`FRET_cloud_contours_centroids.m`, SHA-256 in `scripts/reference/matlab/pins.toml`); the seed and the iteration cap are Tether's (ADR-0105) |
 | Transition-density smoothing as displayed (`TDP_SMOOTH_BINS`, §7.7) | Gaussian, σ = 2 bins on both axes, applied to the drawn image only and stated on the plot; `0` draws the counts; the counts, and an exported data table, are never smoothed | Tether (#1975): with a few hundred transitions, the raw counts fill single pixels, and 2 bins joins neighboring peaks without merging them; `tether.services.plots` |
 | Time-vs-signal heatmap length (`HEATMAP_COVERAGE`, §7.7) | the frames that 0.5 of a series' molecules reach (the longest over the series, one range for all), unless the user sets the frames shown or the full length; later frames are not counted, and the plot states the cut | Tether (#1975): the common length of the traces; `tether.services.plots` |
+| Unit of the rates of the dwell-time survival (`rate_unit`, §7.7) | s⁻¹ (`s`) where each molecule of the plot is of a movie with the same verified frame time (#911), else per frame (`frame`) — selectable `{s, frame}`; `s` where it is not available is refused, and a mix of frame times is refused in both units; the unit is in each label and in the data table | Tether (#941; [ADR-0124](adr/0124-the-plot-builder-s-composition-unit-renderer-and-staleness-and-frame-time-policies.md)): a rate in s⁻¹ is only as good as the frame time it is divided by; `tether.services.plots` |
 | Lock staleness timeout | ≈ 30 min (wall-clock), then steal-confirm | Tether OneDrive policy (§5.4, §7.10) |
 | Update check (`DEFAULT_TIMEOUT_S`) | **off** until the first-run question is answered yes (ADR-0095 store); then one `GET` of `releases/latest` per application start, queued after the window is built and run on a background thread; timeout **5 s**; no retry; every failure silent | Tether (§7.12; ADR-0060, ADR-0095); `tether.gui.update_check`, #248 |
 | Update verification (`TRUSTED_ROOT_TIMEOUT_S`, `VERIFY_TIMEOUT_S`) | `gh attestation trusted-root` may take **30 s**, then the check is abandoned in silence (*could not run*); each offline `gh` call, `--version` and `attestation verify` (which hashes the installer), may take **120 s**, then the update is refused; the attestations `GET` uses the update check's timeout | Tether (§7.12; ADR-0060); `tether.gui.update_verify`, #333 |
@@ -1720,6 +1732,7 @@ enforcing test and fixture in [`docs/validation.md`](validation.md#the-validatio
 | Idealization parity transition-matrix ceiling (frozen 2026-11-15) | largest entry-wise absolute difference of the row-normalized transition matrices ≤ 0.0001 (consensus VB-HMM) and ≤ 0.0441 (ebFRET) | Tether (§7.4, §9 M6); measured worst case × 1.5, rounded up to 1e-4 and never below it (20 fits each on the pinned build; worst 3.9e-9 and 0.0294); no provisional default. Evidence `schema/parity_tolerance.json` `$.transition_matrix`; rationale ADR-0110 |
 | Idealization state-count selection (M2) | auto = max-ELBO over `nstates ∈ {1, 2, 3, 4}` (default model `vbconhmm`); explicit `nstates` = manual per-trace override | Tether (§7.4, §9 M2; ADR-0024); max-evidence (ELBO) VB-HMM model selection [Bronson2009] |
 | Idealization fit seed | default `None` = unseeded (tMAVEN draws its starting points from operating-system entropy, its own behaviour); a non-negative integer seeds both random streams of the fit (Numba's generator and NumPy's re-seeds) so the same SMD, settings and seed give the same model on one build; the ebFRET parity gate fits seeds 1 and 2 | Tether (§7.4, §9 M6; ADR-0075; `run_vbfret(seed=)`) |
+| Model scan settings (`ScanRequest`) | scope `version`, one shared model — selectable `{version, condition}`; `nrestarts` 5, `maxiters` 100, `converge` 1e-8, `clip` on with `clip_min` −1 and `clip_max` 2; priors `beta` 0.25, `a` 2.5 (0.1 for `vbgmm`), `b` 0.01, `pi` 1, and `alpha` 1 for the HMM families; when no seed is given, one is drawn and stored | Tether (§7.4, #937; ADR-0181); each setting default is that of the pinned tMAVEN (`controllers/modeler/modeler.py`), and a test compares them |
 | Analysis-set defaults (`AnalysisSetDefinition`) | molecule filter `not_rejected`: each molecule that is not rejected, without the undecided ones that a finished curation leaves out — selectable `{not_rejected, accepted}`; scope `pooled` — selectable `{pooled, per_movie}`; `kinetic` on, so the movies of a set need one frame time — off for a set that no time or rate is read from | Tether (§7.7, #934; ADR-0178); the default filter is card B2, option B, of the plan (#890), with the undecided molecules as in ADR-0171 |
 | Active-learning "recommended next" badges (`DEFAULT_RECOMMEND_COUNT`) | 5 undecided, scored molecules per movie, the most informative first; set when the movie opens and kept for its pass; never reorders | Tether default (§7.5, #642): the model is retrained only at the video boundary, so a few badges keep the cue a cue and give **Go to recommended** a next pick after one label |
 | Cold-start seed weight w₀ / decay law | w₀ ≈ 0.3 (human = 1.0); effective weight w = w₀ / (1 + n_human), recomputed each retrain | Tether (§5.1 `/labels`, §7.5, §9 M5) |

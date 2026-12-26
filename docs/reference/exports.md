@@ -555,7 +555,7 @@ must agree and both patch channels must be present.
 | `/idealization/{model}` | Each model, filtered on **`molecule_id`**, the unique UUID, not the non-unique `molecule_key` (note 1). The `n_molecules` attribute of the group is rewritten to the kept count. |
 | `/labels` | Rows whose `molecule_key` is in the selection. |
 | `/labels/reject_log` | Rows whose `molecule_key` is in the selection, so each reject keeps its reason. Absent when the source has no log or no selected molecule has a row. |
-| `/conditions`, `/settings`, `/calibration`, `/models` | Copied verbatim. |
+| `/conditions`, `/settings`, `/calibration`, `/models` | Copied verbatim, without `/settings/scan_candidates` and some data tables of [result snapshots](#a-figure-with-its-result-snapshot) (below). |
 | `/calibration_windows` | Rows whose `molecule_id` is in the selection, in the order of the project file. So the latest row of each molecule still holds. Each molecule reads the same calibration window and source (`set`) as in the project, the windows the copied γ evidence was computed from. A project stamped before schema version 4 has no rows to copy. |
 
 **Notes**
@@ -570,7 +570,9 @@ must agree and both patch channels must be present.
 | Dropped | Note |
 |---|---|
 | `/movies` **rows** | The subset is movie-less by definition. The group exists, because the skeleton is frozen, but it has **zero rows** (note 1). |
+| The data tables of a result snapshot whose figure read a molecule outside the selection | The snapshot itself travels. It says which molecules, fit and files the figure had. |
 | `/features` | Present but empty. [`_SUBSET_VERBATIM_GROUPS`](https://github.com/bioedca/tether/blob/main/src/tether/project/export.py) deliberately leaves out the ML features of each molecule. |
+| `/settings/scan_candidates` | The [candidates of a model scan](tether-format.md#candidates-of-a-model-scan). A candidate holds the state path of every molecule of its fit, also of those not exported. |
 | Raw **and** background traces, when `include_raw=False` | The four layers travel together or not at all (note 2). |
 | Idealization models whose input layers are absent, or none of whose molecules were selected | Listed in `skipped_idealization_models` of the provenance file. A model fitted on `raw` is skipped when `include_raw=False`. |
 
@@ -629,6 +631,11 @@ A path can name the user too, for example a model file in a home folder. With th
 in `tether.project.export.PATH_ATTRS` keeps only its file name. Today that is the `artifact_path` of
 each `/models/<condition_id>` reference. So the reference in the copy names the model file but not
 its folder.
+
+With the option, the copy leaves out the deposit metadata record (`/settings/deposit_metadata`).
+The record holds the authors of a deposit, with their affiliations and ORCID iDs. A deposit package
+copies the project itself, so it does not need the record in this copy. Without the option, the copy
+keeps the record. `tether.project.export.OMITTED_WITH_ALIAS` lists each dataset that is left out.
 
 Tether writes each table that holds names directly from its aliased rows, so those fields store
 only their new values. The count covers the names in the records selected for export. It excludes a
@@ -860,6 +867,11 @@ When a fit does not have what the output needs, the function raises `ValueError`
 section shows the same reason in place of the plot. For example: `a dwell-time analysis needs an
 ordered state path, and a fit of type 'vbgmm' has none`.
 
+The unit of a rate has a rule of its own, for a fit of any family. The Analyze section and the
+command line give a rate in s⁻¹ only when the frame time of each movie is verified
+([how-to](../how-to/analyze.md#rates-in-s1-or-per-frame)). A Python function takes the `dt` that you
+pass, so you must check it yourself.
+
 The table shows what the fits of each model family supply. `tether.analysis.capabilities` holds the
 records, and `capability_table()` makes this table from them. "Model type" lists the sidecar keys of
 the family, then the type name that tMAVEN writes. The two families without a sidecar key can come
@@ -1076,7 +1088,8 @@ the series `label` and the `selection` that you gave in `parameters["series"]`. 
 a stored fit adds the `# parity_evidence:` line ([above](#what-each-fit-can-be-used-for)).
 
 `units` names the unit of each column. A time axis is in seconds when the result has a frame time
-other than `1.0`, and in frames otherwise, as on the figure. Read a table with
+other than `1.0`, and in frames otherwise, as on the figure. The table of a dwell-time fit also names
+the unit of its rates there. Read a table with
 `pandas.read_csv(path, comment="#")`. Add `float_precision="round_trip"` to get back the exact
 values written.
 
@@ -1143,7 +1156,7 @@ frame time of the result, as the `units` line says.
 | | | `value` | fraction | A fraction of dwells. |
 | | `fit` | `model` | — | The fit model. |
 | | | `parameter` | — | `rate_1`, `rate_2`, …, `amplitude_1`, …, `beta` (the stretched model) and `r_squared`. |
-| | | `unit` | — | The unit of the parameter: `1/s` or `1/frame` for a rate, and `dimensionless` otherwise. |
+| | | `unit` | — | The unit of the parameter: `1/s` or `per frame` for a rate, and `dimensionless` otherwise. |
 | | | `value`, `stderr`, `ci_halfwidth` | the unit in `unit` | The estimate, its standard error (1 σ) and the half-width of its confidence interval. |
 | | | `ci_level` | fraction | The confidence level of `ci_halfwidth`. |
 | `render_transition_prob` | `data` | `bin_left`, `bin_right` | dimensionless | The bin edges of the transition probability per molecule. |
@@ -1190,8 +1203,58 @@ frame time of the result, as the `units` line says.
 | | | `peak_frame` | frames | The frame of the peak. |
 | | | `peak_magnitude` | dimensionless | The peak \|lag-0\| Pearson correlation. |
 
-Three later additions are not in these files yet: the result snapshot, the figure footer and the
-interval method. Each adds its part when it lands.
+Two later additions are not in these files yet: the figure footer and the interval method. Each adds
+its part when it lands. The next section says which export also stores a result snapshot.
+
+### A figure with its result snapshot
+
+`tether.services.snapshots.export_result` exports a figure of a frozen version of an analysis set.
+It calls `export_figure` with `data_csv=True`, and it stores a **result snapshot** in the project
+that owns the set ([#943](https://github.com/bioedca/tether/issues/943)). The files and the
+snapshot are written together, or not at all. The caller holds the writer lock of that project.
+
+`composition` is a `tether.services.compositions.PlotComposition`. The selection of each of its
+series is a frozen version, or one series of it. `actor` is a
+`tether.project.correction_states.Actor`: the person who exports.
+
+```python
+from tether.project.core import Project
+from tether.project.snapshots import read_result_snapshots
+from tether.services.snapshots import export_result
+
+project = Project.open("experiment.tether")
+project.acquire_lock()
+try:
+    result = export_result(project, composition, "figures/histogram", actor)
+finally:
+    project.release_lock()
+
+for snapshot in read_result_snapshots("experiment.tether"):
+    print(snapshot.version, snapshot.recipe["plot"], snapshot.stale)
+```
+
+- **What a snapshot holds.** It names the version of the analysis set, the molecules that were read
+  and each fit that was drawn. It also holds the plot recipe, the footer, the data tables, and the
+  name, the size and the SHA-256 of each file ([fields](tether-format.md#result-snapshots)).
+- **What it gives back.** `snapshot.molecules()` gives the trace ids and the analysis windows.
+  `snapshot.analysis_set()` gives the correction version of each project, and
+  `snapshot.table("data")` gives a data table.
+- **A second export.** A snapshot is never changed. The same recipe on the same set makes a snapshot
+  with the same `snapshot_id` and the next `version`.
+- **A stale result.** When the set gets a new version, `snapshot.stale` says why the result is out
+  of date. The snapshot stays readable. A new fit with the same model name does not mark it yet
+  ([#2323](https://github.com/bioedca/tether/issues/2323)).
+- **Refusals.** A composition whose series are not from one frozen version is refused, because
+  nothing could say what the result was made from. A composition that draws another E than the set
+  is analyzed in is refused too. So a set in corrected E has no result of a plot that draws only
+  apparent E, such as the transition-density plot.
+- **A project that changes during the export.** The figure of a project that another program changes
+  while it is drawn is refused, and nothing is written. Export it again.
+- **A subset of the project.** A [subset export](#3-subset-tether) carries each snapshot. It carries the
+  data tables only when it has every molecule that the figure read. Otherwise `snapshot.table` raises
+  `KeyError`.
+- **Two exports to the same names.** The second one waits for the first. It raises `TimeoutError`
+  when the first one does not end in time.
 
 <a id="provenance-sidecar"></a>
 

@@ -65,6 +65,7 @@ from tether.project.labels import CurationLabel
 from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS
 
 __all__ = [
+    "OMITTED_WITH_ALIAS",
     "USER_NAME_FIELDS",
     "ExportResult",
     "export_deeplasi_txt",
@@ -509,6 +510,10 @@ _IDEALIZATION_PER_MOLECULE: frozenset[str] = frozenset(
 #: the §7.9 subset embed set (patches/coordinates/corrected/idealization/provenance).
 _SUBSET_VERBATIM_GROUPS: tuple[str, ...] = ("conditions", "settings", "calibration", "models")
 
+#: The members of those groups that a subset does not carry. A candidate of a model scan
+#: (ADR-0181) holds the state path of every molecule of its fit, also of those not exported.
+_SUBSET_LEFT_OUT: frozenset[str] = frozenset({"/settings/scan_candidates"})
+
 
 def _selected_keys(molecules: np.ndarray, rows: list[int]) -> set[str]:
     """The set of ``molecule_key`` values carried by the selected store rows."""
@@ -703,6 +708,11 @@ PATH_ATTRS: frozenset[str] = frozenset({"artifact_path"})
 #: ``tests/test_export_subset_aliases.py`` fails until it is.
 JSON_USER_KEYS: dict[str, str] = {"owner": "user"}
 
+#: Datasets that a copy with ``curator_alias`` **leaves out** (#1989). Today this is the
+#: deposit metadata record (ADR-0166): its authors are real names with their affiliations and
+#: ORCID iDs, and it serves a deposit, which copies the project itself and not this copy.
+OMITTED_WITH_ALIAS: frozenset[str] = frozenset({"/settings/deposit_metadata"})
+
 
 def _name_fields(dtype: np.dtype) -> list[str]:
     """The fields in ``dtype`` that can store a user name."""
@@ -868,13 +878,35 @@ def _source_user_names(
     return names
 
 
-def _copy_group_aliased(src_group: object, dst_parent: object, aliases: _CuratorAliases) -> None:
-    """Copy ``src_group`` under ``dst_parent``, writing name-bearing datasets aliased.
+def _copy_group_without(src_group: object, dst_parent: object, left_out: frozenset[str]) -> None:
+    """Copy ``src_group`` under ``dst_parent``, except the members at the paths ``left_out``.
+
+    They are never copied and then deleted, because HDF5 does not reclaim the old bytes.
+    """
+    name = src_group.name  # type: ignore[attr-defined]
+    if not any(path.startswith(f"{name}/") for path in left_out):
+        src_group.file.copy(src_group, dst_parent, name=name.rsplit("/", 1)[-1])  # type: ignore[attr-defined]
+        return
+    dst_group = dst_parent.create_group(name.rsplit("/", 1)[-1])  # type: ignore[attr-defined]
+    dst_group.attrs.update(src_group.attrs)  # type: ignore[attr-defined]
+    for member in src_group.values():  # type: ignore[attr-defined]
+        if member.name not in left_out:
+            _copy_group_without(member, dst_group, left_out)
+
+
+def _copy_group_aliased(
+    src_group: object,
+    dst_parent: object,
+    aliases: _CuratorAliases,
+    left_out: frozenset[str] = frozenset(),
+) -> None:
+    """Copy ``src_group`` without ``left_out``, writing name-bearing datasets aliased.
 
     A name-bearing dataset is built from its aliased rows (never copied and then
     overwritten, because HDF5 does not reclaim the old string bytes), and a path in
-    [`PATH_ATTRS`][] is written as its file name only; everything else is copied
-    verbatim with [`h5py.Group.copy`][].
+    [`PATH_ATTRS`][] is written as its file name only. A dataset of
+    [`OMITTED_WITH_ALIAS`][] is left out; everything else is copied verbatim with
+    [`h5py.Group.copy`][].
     """
     import h5py  # noqa: PLC0415
 
@@ -883,9 +915,13 @@ def _copy_group_aliased(src_group: object, dst_parent: object, aliases: _Curator
     for key, val in src_group.attrs.items():  # type: ignore[attr-defined]
         dst_group.attrs[key] = _copied_attr(key, val, aliases)
     for member in src_group:  # type: ignore[attr-defined]
+        if f"{src_group.name}/{member}" in left_out:  # type: ignore[attr-defined]
+            continue
         item = src_group[member]  # type: ignore[index]
+        if item.name in OMITTED_WITH_ALIAS:
+            continue
         if isinstance(item, h5py.Group):
-            _copy_group_aliased(item, dst_group, aliases)
+            _copy_group_aliased(item, dst_group, aliases, left_out)
         elif isinstance(item, h5py.Dataset) and (
             _has_names(item.dtype) or PATH_ATTRS.intersection(item.attrs)
         ):
@@ -1016,23 +1052,31 @@ def _copy_label_reviews(
     generations.append_label_reviews(dst, review_events)
 
 
-def _copy_verbatim_groups(src: object, dst: object, aliases: _CuratorAliases | None) -> None:
+def _copy_verbatim_groups(
+    src: object, dst: object, aliases: _CuratorAliases | None, selected_ids: set[str]
+) -> None:
     """Replace the fresh subset's empty metadata groups with the source's verbatim.
 
     Preserves ``/conditions`` (+ its per-condition category lists and re-key audit),
     ``/settings`` (extraction provenance), ``/calibration``, and ``/models`` intact —
     small metadata that keeps the subset self-describing and referentially complete.
-    With ``aliases`` the copy replaces the user names in those metadata groups.
+    With ``aliases`` the copy replaces the user names in those metadata groups and leaves
+    out the datasets of [`OMITTED_WITH_ALIAS`][]. The candidates of a model scan stay
+    behind ([`_SUBSET_LEFT_OUT`][]).
     """
+    from tether.project.snapshots import tables_to_leave_out  # noqa: PLC0415
+
+    # The tables of a result snapshot stay behind when its figure read another molecule (#943).
+    left_out = _SUBSET_LEFT_OUT | tables_to_leave_out(src, selected_ids)
     for grp in _SUBSET_VERBATIM_GROUPS:
         if grp not in src:
             continue
         if grp in dst:
             del dst[grp]
         if aliases is None:
-            src.copy(grp, dst, name=grp)
+            _copy_group_without(src[grp], dst, left_out)
         else:
-            _copy_group_aliased(src[grp], dst, aliases)
+            _copy_group_aliased(src[grp], dst, aliases, left_out)
 
 
 def _copy_sources(
@@ -1245,7 +1289,9 @@ def export_subset_tether(
     ``/idealization`` model (filtered to the exported molecules), the ``/labels``
     provenance rows and their ``/labels/reject_log`` reasons, their
     ``/calibration_windows`` rows (#1471), and the
-    ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim. The
+    ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim, without
+    the candidates of a model scan (``/settings/scan_candidates``, ADR-0181) and the data
+    tables of a result snapshot whose figure read a molecule outside the subset. The
     source **raw** traces are embedded only when ``include_raw=True``.
 
     Movie-less & raw-reconstructability (§5.4). The subset carries **no** ``/movies``
@@ -1300,7 +1346,8 @@ def export_subset_tether(
     ``<curator_alias>-1``, ``<curator_alias>-2``, … in the order first met, so one
     person keeps one alias and multi-curator analysis still works. A full path in
     ``PATH_ATTRS`` can include the user name. Only its file name is kept, such as for
-    the model file of each ``/models`` reference. The provenance records that aliasing
+    the model file of each ``/models`` reference. The deposit metadata record, whose
+    authors are real names, is left out (#1989). The provenance records that aliasing
     was used and the number of names replaced. The source registry (#912) is copied, and a
     registry path outside the project's folder keeps only its file name, so the copy holds
     no absolute private path from it. The option does not remove
@@ -1423,7 +1470,7 @@ def export_subset_tether(
                 n_labels = _copy_labels(dst, kept_labels, aliases)
                 n_reject_log = _copy_reject_log(dst, kept_reject_log, aliases)
                 _copy_label_reviews(src, dst, selected_ids, kept_indices)
-                _copy_verbatim_groups(src, dst, aliases)
+                _copy_verbatim_groups(src, dst, aliases, selected_ids)
                 _copy_calibration_windows(dst, kept_windows, aliases)
                 _copy_sources(src, dst, aliases, path, out_path)
                 # Embedded provenance (§7.9): stamp the subset's own root attributes so

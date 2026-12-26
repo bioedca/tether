@@ -63,7 +63,8 @@ import hashlib
 import json
 import math
 import os
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -80,7 +81,7 @@ from tether.idealize.driver import (
     run_vbfret,
     states_from_idealized,
 )
-from tether.idealize.smd import write_smd
+from tether.idealize.smd import DEFAULT_GROUP, write_smd
 from tether.idealize_choices import IDEALIZE_METHODS
 from tether.imaging.extract import read_molecules, read_traces
 from tether.project._guarded_publish import _replace_project
@@ -368,31 +369,58 @@ def _select_rows(
         rows = []
         for k in wanted:
             rows.extend(by_key[k])
-    if not include_rejected:
-        from tether.project.labels import CurationLabel
-
-        rows = [
-            row
-            for row in rows
-            if int(molecules["curation_label"][row]) != int(CurationLabel.REJECT)
-        ]
-    return rows
+    return _without_rejected(molecules, rows, include_rejected)
 
 
-def _rows_by_id(molecules: np.ndarray, molecule_ids: list[str]) -> list[int]:
-    """Row indices (store order) of exactly the rows whose ``molecule_id`` is listed.
+def _rows_by_id(
+    molecules: np.ndarray, molecule_ids: Sequence[str], *, include_rejected: bool
+) -> list[int]:
+    """Row indices (caller's order) of exactly the rows whose ``molecule_id`` is listed.
 
-    The re-fit selection of an existing model. Unlike a ``molecule_key``, the
-    ``molecule_id`` is unique per row (§7.10), so a rejected row that shares a key
-    with a member is not pulled into the cohort. A listed id absent from
-    ``/molecules`` is an error, as a missing key is in ``_select_rows``.
+    Unlike a ``molecule_key``, the ``molecule_id`` is unique per row (§7.10), so a row
+    that shares a key with a listed one is not pulled in (#2221). A listed id absent from
+    ``/molecules`` is an error, as a missing key is in ``_select_rows``, and so is an id
+    listed twice. Rejected rows are excluded unless explicitly included, as there.
     """
-    wanted = set(molecule_ids)
-    ids = [_to_str(i) for i in molecules["molecule_id"]]
-    missing = sorted(wanted.difference(ids))
+    wanted = list(molecule_ids)
+    repeated = sorted({mid for mid, n in Counter(wanted).items() if n > 1})
+    if repeated:
+        raise ValueError(f"molecule_ids lists {repeated} more than once")
+    row_by_id = {_to_str(mid): row for row, mid in enumerate(molecules["molecule_id"])}
+    missing = [mid for mid in wanted if mid not in row_by_id]
     if missing:
         raise KeyError(f"no molecule with molecule_id(s) {missing} in the store")
-    return [row for row, mid in enumerate(ids) if mid in wanted]
+    return _without_rejected(molecules, [row_by_id[mid] for mid in wanted], include_rejected)
+
+
+def _without_rejected(molecules: np.ndarray, rows: list[int], include_rejected: bool) -> list[int]:
+    """``rows`` without the rejected ones, unless ``include_rejected`` (PRD §7.5)."""
+    if include_rejected:
+        return rows
+    from tether.project.labels import CurationLabel
+
+    labels = molecules["curation_label"]
+    return [row for row in rows if int(labels[row]) != int(CurationLabel.REJECT)]
+
+
+def _require_chosen_molecules(smd_path: Path, chosen: list[str]) -> None:
+    """Refuse a fit whose input holds other molecules than ``chosen``, row for row (#2221).
+
+    The sidecar fits the rows of the SMD, so its ``molecule_id`` values, read back after the
+    fit, are the molecules of the model. Called before anything is written to the project.
+    Only the ids are read, so a large project needs no second copy of its traces here.
+    """
+    import h5py
+
+    with h5py.File(smd_path, "r") as f:
+        stored = f.get(f"{DEFAULT_GROUP}/tether/molecule_id")
+        fitted = [] if stored is None else [_to_str(x) for x in stored[()]]
+    if fitted != chosen:
+        others = len(set(fitted).symmetric_difference(chosen))
+        raise ValueError(
+            f"the fit does not hold the {len(chosen)} molecules that were chosen "
+            f"({others} differ, or their order does); nothing was saved"
+        )
 
 
 def _windows(molecules: np.ndarray, rows: list[int]) -> tuple[np.ndarray, np.ndarray]:
@@ -451,6 +479,7 @@ def idealize_molecules(
     project: Project | str | PathLike[str],
     molecule_keys: list[str] | None = None,
     *,
+    molecule_ids: Sequence[str] | None = None,
     model_type: str = MODEL_TYPE_DEFAULT,
     nstates: int | None = None,
     nstates_grid: tuple[int, ...] = NSTATES_GRID_DEFAULT,
@@ -466,7 +495,6 @@ def idealize_molecules(
     write_guard: Callable[[], None] | None = None,
     seed: int | None = None,
     _runner: Callable[..., IdealizationResult] = run_vbfret,
-    _molecule_ids: list[str] | None = None,
 ) -> StoredIdealization:
     """Idealize selected molecules and write ``/idealization/{model_name}``.
 
@@ -477,7 +505,13 @@ def idealize_molecules(
     molecule_keys:
         The molecules to idealize (``None`` = every eligible extracted molecule).
         Rejected rows are omitted unless ``include_rejected=True``. Order is store
-        order; a duplicate ``molecule_key`` (§7.10) idealizes each matching row.
+        order; a duplicate ``molecule_key`` (§7.10) idealizes each matching row, also
+        one of another condition or label. To fit exact rows, give ``molecule_ids``.
+    molecule_ids:
+        The molecules to idealize by their unique ``molecule_id``, in the order given
+        (#2221). Each id names one row, so no other row that shares its ``molecule_key``
+        is fitted. Rejected rows are omitted unless ``include_rejected=True``. Give keys or
+        ids, not both.
     model_type:
         A sidecar model key (default ``"vbconhmm"``; see
         [`tether.idealize.run_vbfret`][]). A per-trace key (``"vbfret"``) is
@@ -531,11 +565,13 @@ def idealize_molecules(
     Raises
     ------
     ValueError
-        Empty selection, unknown ``intensity_quantity``, a store without the
-        requested trace layer, a per-trace ``model_type`` (``"vbfret"``, refused
-        before any fit), or a fitted model with no finite state mean.
+        Empty selection, ``molecule_keys`` and ``molecule_ids`` together, an id listed
+        twice, unknown ``intensity_quantity``, a store without the requested trace layer,
+        a fit that does not hold the chosen molecules (nothing is written), a per-trace
+        ``model_type`` (``"vbfret"``, refused before any fit), or a fitted model with no
+        finite state mean.
     KeyError
-        A requested ``molecule_key`` absent from ``/molecules``.
+        A requested ``molecule_key`` or ``molecule_id`` absent from ``/molecules``.
     FileExistsError
         ``/idealization/{model_name}`` exists and ``overwrite`` is False.
     tether.project.lock.LockedError
@@ -551,6 +587,8 @@ def idealize_molecules(
             "and /idealization stores one shared set of state means, so the project cannot "
             "store it yet. Fit it with tether.idealize.run_vbfret instead."
         )
+    if molecule_keys is not None and molecule_ids is not None:
+        raise ValueError("select the molecules by molecule_keys or by molecule_ids, not by both")
 
     proj = project if isinstance(project, _Project) else _Project.open(project)
     path = proj.path
@@ -579,9 +617,8 @@ def idealize_molecules(
                 f"(intensity_quantity={intensity_quantity!r})"
             )
 
-    if _molecule_ids is not None:
-        # reidealize's exact stored cohort; rejection does not filter it.
-        rows = _rows_by_id(molecules, _molecule_ids)
+    if molecule_ids is not None:
+        rows = _rows_by_id(molecules, molecule_ids, include_rejected=include_rejected)
     else:
         rows = _select_rows(molecules, molecule_keys, include_rejected=include_rejected)
     if not rows:
@@ -662,6 +699,7 @@ def idealize_molecules(
             elbo_by_nstates = None
             selected_by = "fixed"
 
+        _require_chosen_molecules(smd_path, sel_ids)
         # The sidecar fit may run for many minutes. Ownership can change while it
         # is outside the process, so re-check immediately before opening HDF5 r+.
         writer_guard()
@@ -744,6 +782,66 @@ def _idealized_and_paths(result: IdealizationResult) -> tuple[np.ndarray, np.nda
     )
     paths = states_from_idealized(idealized, means)
     return idealized, paths
+
+
+def _fill_model_group(
+    g: Any, model: StoredIdealization, dtype: str, extra_attrs: Mapping[str, object] | None
+) -> None:
+    """Write the attributes and datasets of one model into its new, empty group ``g``.
+
+    The one place that knows the layout of a stored model (ADR-0024). A candidate of a model
+    scan has the same layout in a group of its own (ADR-0181).
+    """
+    import h5py
+
+    str_dt = h5py.string_dtype(encoding="utf-8")
+    g.attrs["type"] = model.model_type
+    g.attrs["nstates"] = int(model.nstates)
+    g.attrs["dtype"] = dtype
+    g.attrs["intensity_quantity"] = model.intensity_quantity
+    g.attrs["nstates_selected_by"] = model.nstates_selected_by
+    g.attrs["n_molecules"] = len(model.molecule_keys)
+    g.attrs["app_version"] = model.app_version
+    g.attrs["created_utc"] = model.created_utc
+    if model.elbo is not None:
+        g.attrs["elbo"] = model.elbo
+    if model.elbo_by_nstates is not None:
+        # Serialize a non-finite score (the -inf sentinel) as JSON null, so the
+        # attr is always valid JSON; read_idealization maps null back to -inf.
+        g.attrs["elbo_by_nstates"] = json.dumps(
+            {str(k): (v if math.isfinite(v) else None) for k, v in model.elbo_by_nstates.items()}
+        )
+    for key, value in (extra_attrs or {}).items():
+        g.attrs[key] = value
+
+    g.create_dataset("mean", data=np.asarray(model.means, dtype="float64"))
+    if model.variances is not None:
+        g.create_dataset("var", data=np.asarray(model.variances, dtype="float64"))
+    if model.tmatrix is not None:
+        g.create_dataset("tmatrix", data=np.asarray(model.tmatrix, dtype="float64"))
+    if model.norm_tmatrix is not None:
+        g.create_dataset("norm_tmatrix", data=np.asarray(model.norm_tmatrix, dtype="float64"))
+    # Appendix-D.2 population-model members (PRD §10). Written only when the fit
+    # produced them; a threshold/k-means model has no rate matrix or priors.
+    if model.rates is not None:
+        g.create_dataset("rates", data=np.asarray(model.rates, dtype="float64"))
+    if model.pi is not None:
+        g.create_dataset("pi", data=np.asarray(model.pi, dtype="float64"))
+    if model.frac is not None:
+        g.create_dataset("frac", data=np.asarray(model.frac, dtype="float64"))
+    if model.priors:
+        pg = g.create_group("priors")
+        for name, arr in model.priors.items():
+            pg.create_dataset(name, data=np.asarray(arr, dtype="float64"))
+    g.create_dataset(
+        "idealized", data=np.asarray(model.idealized, dtype="float64"), compression="gzip"
+    )
+    g.create_dataset(
+        "state_path", data=np.asarray(model.state_paths, dtype="int64"), compression="gzip"
+    )
+    g.create_dataset("molecule_key", data=list(model.molecule_keys), dtype=str_dt)
+    g.create_dataset("molecule_id", data=list(model.molecule_ids), dtype=str_dt)
+    g.create_dataset("input_hash", data=list(model.input_hashes), dtype=str_dt)
 
 
 def write_idealization_model(
@@ -843,7 +941,30 @@ def write_idealization_model(
                 f"extra_attrs may not override canonical model attrs: {sorted(clashing)}"
             )
 
-    str_dt = h5py.string_dtype(encoding="utf-8")
+    stored = StoredIdealization(
+        model_name=model_name,
+        model_type=model_type,
+        nstates=nstates,
+        means=means,
+        variances=variances,
+        tmatrix=tmatrix,
+        norm_tmatrix=norm_tmatrix,
+        elbo=elbo,
+        idealized=idealized,
+        state_paths=state_paths,
+        molecule_keys=molecule_keys,
+        molecule_ids=molecule_ids,
+        input_hashes=input_hashes,
+        intensity_quantity=intensity_quantity,
+        nstates_selected_by=selected_by,
+        elbo_by_nstates=elbo_by_nstates,
+        app_version=app_version,
+        created_utc=created_utc,
+        rates=rates,
+        pi=pi,
+        frac=frac,
+        priors=priors,
+    )
     canonical_path = Path(path)
     guarded_stage: Path | None = None
     write_path = canonical_path
@@ -877,53 +998,7 @@ def write_idealization_model(
             if staging in parent:
                 del parent[staging]  # clean up a prior aborted write
             g = parent.create_group(staging)
-            g.attrs["type"] = model_type
-            g.attrs["nstates"] = int(nstates)
-            g.attrs["dtype"] = dtype
-            g.attrs["intensity_quantity"] = intensity_quantity
-            g.attrs["nstates_selected_by"] = selected_by
-            g.attrs["n_molecules"] = len(molecule_keys)
-            g.attrs["app_version"] = app_version
-            g.attrs["created_utc"] = created_utc
-            if elbo is not None:
-                g.attrs["elbo"] = elbo
-            if elbo_by_nstates is not None:
-                # Serialize a non-finite score (the -inf sentinel) as JSON null, so the
-                # attr is always valid JSON; read_idealization maps null back to -inf.
-                g.attrs["elbo_by_nstates"] = json.dumps(
-                    {str(k): (v if math.isfinite(v) else None) for k, v in elbo_by_nstates.items()}
-                )
-            for key, value in (extra_attrs or {}).items():
-                g.attrs[key] = value
-
-            g.create_dataset("mean", data=np.asarray(means, dtype="float64"))
-            if variances is not None:
-                g.create_dataset("var", data=np.asarray(variances, dtype="float64"))
-            if tmatrix is not None:
-                g.create_dataset("tmatrix", data=np.asarray(tmatrix, dtype="float64"))
-            if norm_tmatrix is not None:
-                g.create_dataset("norm_tmatrix", data=np.asarray(norm_tmatrix, dtype="float64"))
-            # Appendix-D.2 population-model members (PRD §10). Written only when the fit
-            # produced them; a threshold/k-means model has no rate matrix or priors.
-            if rates is not None:
-                g.create_dataset("rates", data=np.asarray(rates, dtype="float64"))
-            if pi is not None:
-                g.create_dataset("pi", data=np.asarray(pi, dtype="float64"))
-            if frac is not None:
-                g.create_dataset("frac", data=np.asarray(frac, dtype="float64"))
-            if priors:
-                pg = g.create_group("priors")
-                for name, arr in priors.items():
-                    pg.create_dataset(name, data=np.asarray(arr, dtype="float64"))
-            g.create_dataset(
-                "idealized", data=np.asarray(idealized, dtype="float64"), compression="gzip"
-            )
-            g.create_dataset(
-                "state_path", data=np.asarray(state_paths, dtype="int64"), compression="gzip"
-            )
-            g.create_dataset("molecule_key", data=list(molecule_keys), dtype=str_dt)
-            g.create_dataset("molecule_id", data=list(molecule_ids), dtype=str_dt)
-            g.create_dataset("input_hash", data=list(input_hashes), dtype=str_dt)
+            _fill_model_group(g, stored, dtype, extra_attrs)
 
             # Swap inside the staging project. For a guarded write the canonical
             # project has not been opened or mutated by this process.
@@ -1153,56 +1228,62 @@ def read_idealization(
     path = project.path if isinstance(project, _Project) else Path(project)
     with h5py.File(path, "r") as f:
         g = _model_group(f, model_name, path)
-        stamp = _read_stamp(g)
+        return _stored_model(g, model_name, f"{Path(path).name}, model {model_name!r}")
 
-        def _opt(name: str) -> np.ndarray | None:
-            return np.asarray(g[name][()], dtype="float64") if name in g else None
 
-        where = f"{Path(path).name}, model {model_name!r}"
-        elbo_json = g.attrs.get("elbo_by_nstates")
-        elbo_by_nstates = (
-            # A JSON null is the -inf sentinel a non-finite score was serialized as.
-            {
-                int(k): (float(v) if v is not None else float("-inf"))
-                for k, v in json.loads(elbo_json).items()
-            }
-            if elbo_json is not None
-            else None
-        )
-        # The Appendix-D.2 ``priors/`` subgroup (population-model hyperparameters):
-        # every dataset in it, or None for a model that carries no priors.
-        priors: dict[str, np.ndarray] | None = None
-        if "priors" in g and isinstance(g["priors"], h5py.Group):
-            pg = g["priors"]
-            priors = {
-                name: np.asarray(pg[name][()], dtype="float64")
-                for name in pg
-                if isinstance(pg[name], h5py.Dataset)
-            } or None
-        return StoredIdealization(
-            model_name=model_name,
-            model_type=_to_str(g.attrs.get("type", "")),
-            nstates=int(g.attrs["nstates"]),
-            means=_opt("mean"),
-            variances=_opt("var"),
-            tmatrix=_opt("tmatrix"),
-            norm_tmatrix=_opt("norm_tmatrix"),
-            elbo=float(g.attrs["elbo"]) if "elbo" in g.attrs else None,
-            idealized=_read_path(g, "idealized", "float64", where) if "idealized" in g else None,
-            state_paths=_read_path(g, "state_path", "int64", where),
-            molecule_keys=[_to_str(k) for k in g["molecule_key"][()]],
-            molecule_ids=stamp.molecule_ids,
-            input_hashes=stamp.input_hashes,
-            intensity_quantity=stamp.intensity_quantity,
-            nstates_selected_by=_to_str(g.attrs.get("nstates_selected_by", "fixed")),
-            elbo_by_nstates=elbo_by_nstates,
-            app_version=_to_str(g.attrs.get("app_version", "")),
-            created_utc=_to_str(g.attrs.get("created_utc", "")),
-            rates=_opt("rates"),
-            pi=_opt("pi"),
-            frac=_opt("frac"),
-            priors=priors,
-        )
+def _stored_model(g: Any, model_name: str, where: str) -> StoredIdealization:
+    """The model of one open group with the layout of `_fill_model_group`; ``where`` names it."""
+    import h5py
+
+    stamp = _read_stamp(g)
+
+    def _opt(name: str) -> np.ndarray | None:
+        return np.asarray(g[name][()], dtype="float64") if name in g else None
+
+    elbo_json = g.attrs.get("elbo_by_nstates")
+    elbo_by_nstates = (
+        # A JSON null is the -inf sentinel a non-finite score was serialized as.
+        {
+            int(k): (float(v) if v is not None else float("-inf"))
+            for k, v in json.loads(elbo_json).items()
+        }
+        if elbo_json is not None
+        else None
+    )
+    # The Appendix-D.2 ``priors/`` subgroup (population-model hyperparameters):
+    # every dataset in it, or None for a model that carries no priors.
+    priors: dict[str, np.ndarray] | None = None
+    if "priors" in g and isinstance(g["priors"], h5py.Group):
+        pg = g["priors"]
+        priors = {
+            name: np.asarray(pg[name][()], dtype="float64")
+            for name in pg
+            if isinstance(pg[name], h5py.Dataset)
+        } or None
+    return StoredIdealization(
+        model_name=model_name,
+        model_type=_to_str(g.attrs.get("type", "")),
+        nstates=int(g.attrs["nstates"]),
+        means=_opt("mean"),
+        variances=_opt("var"),
+        tmatrix=_opt("tmatrix"),
+        norm_tmatrix=_opt("norm_tmatrix"),
+        elbo=float(g.attrs["elbo"]) if "elbo" in g.attrs else None,
+        idealized=_read_path(g, "idealized", "float64", where) if "idealized" in g else None,
+        state_paths=_read_path(g, "state_path", "int64", where),
+        molecule_keys=[_to_str(k) for k in g["molecule_key"][()]],
+        molecule_ids=stamp.molecule_ids,
+        input_hashes=stamp.input_hashes,
+        intensity_quantity=stamp.intensity_quantity,
+        nstates_selected_by=_to_str(g.attrs.get("nstates_selected_by", "fixed")),
+        elbo_by_nstates=elbo_by_nstates,
+        app_version=_to_str(g.attrs.get("app_version", "")),
+        created_utc=_to_str(g.attrs.get("created_utc", "")),
+        rates=_opt("rates"),
+        pi=_opt("pi"),
+        frac=_opt("frac"),
+        priors=priors,
+    )
 
 
 def stale_molecule_keys(project: Project | str | PathLike[str], model_name: str) -> list[str]:
@@ -1324,9 +1405,10 @@ class RefitMembersMoved(UserWarning):
     """A refit left out members of the stored model that moved (#1284, ADR-0136).
 
     A member moved when its ``molecule_id`` is gone from ``/molecules`` (a new trace
-    generation replaced it) and no current row carries its ``molecule_key``: the new
-    extraction found it more than ``match_px`` away, so the molecule has a new key and
-    no fit of its own. [`reidealize`][] warns with this class and fits the rest.
+    generation replaced it) and no current row is surely it. Either no row carries its
+    ``molecule_key``, because the new extraction found it more than ``match_px`` away, or
+    several rows do and none holds the input that the member was fitted on (#2221).
+    [`reidealize`][] warns with this class and fits the rest.
     """
 
 
@@ -1335,8 +1417,8 @@ class RefitMembers:
     """The current rows a refit of a stored model fits (#1284, ADR-0136).
 
     ``molecule_ids`` are the current ``molecule_id`` values of the members, in store
-    order; ``moved_keys`` are the ``molecule_key`` values of the members no current row
-    holds, in model order, without repeats.
+    order; ``moved_keys`` are the ``molecule_key`` values of the members with no sure
+    current row, in model order, without repeats.
     """
 
     molecule_ids: tuple[str, ...]
@@ -1350,43 +1432,64 @@ def refit_membership(project: Project | str | PathLike[str], model_name: str) ->
     A new trace generation gives each molecule a new ``molecule_id`` (ADR-0136), so a
     member whose id is gone is found by its ``molecule_key``: a molecule that did not
     move keeps its key. Each current row answers one member at most, and a row found by
-    its id is not taken again by a key. A member found neither way moved, and its key is
-    reported in ``moved_keys``; it is never silently dropped. The rows are found
-    whatever their curation label: a stored cohort keeps its rejected members.
+    its id is not taken again by a key. A key can name several rows (§7.10). When more
+    free rows carry it than members need one, a member gets a row only if exactly that row
+    still holds the input the member was fitted on, by [`input_provenance_hash`][] (#2221).
+    A member with no sure row is reported in ``moved_keys``; it is never silently dropped.
+    The rows are found whatever their curation label: a stored cohort keeps its rejected
+    members.
     """
     import h5py
 
     from tether.project.core import Project as _Project
 
     path = project.path if isinstance(project, _Project) else Path(project)
-    with h5py.File(path, "r") as f:  # only the two membership datasets, not the state paths
+    with h5py.File(path, "r") as f:  # only the membership datasets, not the state paths
         g = _model_group(f, model_name, path)
-        stored_ids = [_to_str(x) for x in g["molecule_id"][()]]
+        stamp = _read_stamp(g)
         stored_keys = [_to_str(x) for x in g["molecule_key"][()]]
-    return _members_of(path, stored_ids, stored_keys)
+    return _members_of(path, stamp, stored_keys)
 
 
-def _members_of(path: Path, stored_ids: list[str], stored_keys: list[str]) -> RefitMembers:
-    """[`refit_membership`][] over a model's stored ids and keys, already read."""
+def _members_of(
+    path: Path, stored: StoredIdealization | StalenessStamp, stored_keys: list[str]
+) -> RefitMembers:
+    """[`refit_membership`][] over a model's stored ids, input hashes and keys, already read."""
     molecules = read_molecules(path)
+    stored_ids = stored.molecule_ids
     ids = [_to_str(m) for m in molecules["molecule_id"]]
-    keys = [_to_str(k) for k in molecules["molecule_key"]]
     row_by_id = {mid: row for row, mid in enumerate(ids)}
     taken = {row_by_id[mid] for mid in stored_ids if mid in row_by_id}
-    rows_by_key: dict[str, list[int]] = {}
-    for row, key in enumerate(keys):
-        if row not in taken:
-            rows_by_key.setdefault(key, []).append(row)
-    moved: list[str] = []
-    for mid, key in zip(stored_ids, stored_keys, strict=True):
-        if mid in row_by_id:
+    lost = [
+        (key, recorded)
+        for mid, key, recorded in zip(stored_ids, stored_keys, stored.input_hashes, strict=True)
+        if mid not in row_by_id
+    ]
+    needed = Counter(key for key, _ in lost)
+    free: dict[str, list[int]] = {key: [] for key in needed}
+    for row, key in enumerate(map(_to_str, molecules["molecule_key"])):
+        if key in free and row not in taken:
+            free[key].append(row)
+    moved = {key for key, rows in free.items() if len(rows) < needed[key]}
+    unclear = {key for key, rows in free.items() if len(rows) > needed[key]}
+    for key in free.keys() - unclear:
+        taken.update(free[key])
+    # Of too many rows, only the ones that still hold the input of a lost member.
+    traces = read_traces(path) if unclear else {}
+    for (key, recorded), count in Counter(lost).items():
+        if key not in unclear:
             continue
-        free = rows_by_key.get(key)
-        if free:
-            taken.add(free.pop(0))
-        elif key not in moved:
-            moved.append(key)
-    return RefitMembers(tuple(ids[row] for row in sorted(taken)), tuple(moved))
+        rows = [ids[row] for row in free[key]]
+        stamp = StalenessStamp(rows, [recorded] * len(rows), stored.intensity_quantity)
+        same = set(rows).difference(_stale_rows(molecules, traces, stamp))
+        if len(same) == count:
+            taken.update(row_by_id[mid] for mid in same)
+        else:
+            moved.add(key)
+    return RefitMembers(
+        tuple(ids[row] for row in sorted(taken)),
+        tuple(dict.fromkeys(key for key, _ in lost if key in moved)),
+    )
 
 
 def live_molecule_keys(project: Project | str | PathLike[str], model_name: str) -> list[str]:
@@ -1445,7 +1548,7 @@ def reidealize(
 
     stored = read_idealization(project, model_name)
     path = project.path if isinstance(project, _Project) else Path(project)
-    members = _members_of(path, list(stored.molecule_ids), list(stored.molecule_keys))
+    members = _members_of(path, stored, list(stored.molecule_keys))
     if members.moved_keys:
         warnings.warn(
             f"{len(members.moved_keys)} member(s) of the model {model_name!r} moved in a "
@@ -1453,7 +1556,6 @@ def reidealize(
             RefitMembersMoved,
             stacklevel=2,
         )
-    keys = list(dict.fromkeys(stored.molecule_keys))
     if stored.nstates_selected_by == "fixed":
         nstates: int | None = stored.nstates
         nstates_grid = NSTATES_GRID_DEFAULT
@@ -1467,7 +1569,7 @@ def reidealize(
     extra = {} if _runner is None else {"_runner": _runner}
     return idealize_molecules(
         project,
-        keys,
+        molecule_ids=members.molecule_ids,
         model_type=stored.model_type,
         nstates=nstates,
         nstates_grid=nstates_grid,
@@ -1481,6 +1583,5 @@ def reidealize(
         include_rejected=True,
         require_held_lock=require_held_lock,
         write_guard=write_guard,
-        _molecule_ids=list(members.molecule_ids),
         **extra,
     )

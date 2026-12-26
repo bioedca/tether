@@ -40,6 +40,13 @@ movies have **different** frame times, or series that differ from each other, ar
 with the reason; nothing is averaged or defaulted. The ``dt`` each series used and where it
 came from travel into an export's provenance ([`SeriesFrameTime.record`][]).
 
+**The unit of a rate** (#941). A plot that draws a rate ([`RATE_PLOTS`][]) draws it in s⁻¹
+only when each series has a verified frame time. Otherwise it is drawn per frame, and
+``PlotOutcome.rate_refusal`` says why s⁻¹ is not available: the one text that the Analyze
+section, ``save-composition`` and ``open-composition`` show ([`rate_refusal`][]). The setting
+``rate_unit`` chooses the unit: ``"frame"`` draws a rate per frame although the frame time is
+verified, and ``"s"``, when it is given, refuses the plot rather than draw it per frame.
+
 **Apparent or corrected E** (#362). The FRET-efficiency histograms ([`EFFICIENCY_PLOTS`][])
 can pool corrected E in place of apparent E: the corrected side of the application's
 apparent/corrected toggle. [`compose_plot`][] takes ``efficiency`` and draws corrected E only
@@ -89,9 +96,11 @@ import importlib
 import inspect
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
+
+from tether.services.base import ServiceError
 
 if TYPE_CHECKING:
     from os import PathLike
@@ -111,6 +120,8 @@ __all__ = [
     "HEATMAP_COVERAGE",
     "PLOTS",
     "PRESET_TITLES",
+    "RATE_PLOTS",
+    "RATE_UNITS",
     "SETTING_LIMITS",
     "STALE_REASON",
     "TDP_SMOOTH_BINS",
@@ -128,6 +139,7 @@ __all__ = [
     "idealization_models",
     "plot_spec",
     "population_rows",
+    "rate_refusal",
     "selected_keys",
     "selection_presets",
     "series_color",
@@ -280,19 +292,23 @@ class SeriesFrameTime:
     ``dt`` is the verified frame time, in seconds, that every movie of the series shares, or
     ``None`` when they have none: the series is then drawn in frames with the population
     function's ``1.0`` default. ``movie_ids`` are the movies the series' molecules come from,
-    sorted. ``given`` is ``False`` when the caller passed no frame times at all.
+    sorted. ``given`` is ``False`` when the caller passed no frame times at all, and
+    ``per_frame`` is ``True`` when the setting ``rate_unit`` asked for frames (#941).
     """
 
     label: str
     dt: float | None
     movie_ids: tuple[str, ...]
     given: bool = True
+    per_frame: bool = False
 
     @property
     def source(self) -> str:
         """Where ``dt`` came from, in the words an export's provenance records."""
         if self.dt is not None:
             return "verified frame time of the series' movies (#911 record)"
+        if self.per_frame:
+            return "rates per frame were chosen; drawn in frames"
         if not self.given:
             return "no frame times were given; drawn in frames"
         if not self.movie_ids:
@@ -352,7 +368,8 @@ class PlotOutcome:
     per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
     otherwise. ``molecules`` holds one [`SeriesMolecules`][] per series, in the same order,
     when a figure was drawn. ``settings`` holds the display settings the figure was drawn
-    with, the defaults included ([`setting_defaults`][], #1975).
+    with, the defaults included ([`setting_defaults`][], #1975). ``rate_refusal`` says why a
+    plot of [`RATE_PLOTS`][] cannot be drawn in s⁻¹ now, and is ``None`` when it can (#941).
     """
 
     plot_id: str
@@ -365,6 +382,7 @@ class PlotOutcome:
     molecules: tuple[SeriesMolecules, ...] = ()
     include_rejected: bool = False
     settings: Mapping[str, Any] = field(default_factory=dict)
+    rate_refusal: str | None = None
 
     @property
     def drawn(self) -> bool:
@@ -736,6 +754,12 @@ _BY_ID: dict[str, PlotSpec] = {spec.id: spec for spec in PLOTS}
 #: The plots with a time axis or a rate, which take their ``dt`` from the movies (#376).
 TIME_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.time_keyword)
 
+#: The plots that draw a rate: in s⁻¹ with a verified frame time, else per frame (#941).
+RATE_PLOTS: frozenset[str] = frozenset({"population_dwell_times"})
+
+#: The values of the setting ``rate_unit`` of a plot of [`RATE_PLOTS`][].
+RATE_UNITS: tuple[str, ...] = ("s", "frame")
+
 #: The plots that can be drawn in corrected E as well as apparent E (#362).
 EFFICIENCY_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.efficiency_choice)
 
@@ -831,7 +855,9 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
       is the renderer's own. They cut the view, never the data;
     * ``density`` — draw a probability density (``True``) or counts;
     * ``smooth`` — the Gaussian width, in bins, of the transition-density plot as drawn
-      ([`TDP_SMOOTH_BINS`][]); ``0`` draws the counts.
+      ([`TDP_SMOOTH_BINS`][]); ``0`` draws the counts;
+    * ``rate_unit`` — ``"s"``, a rate in s⁻¹ and its times in seconds, or ``"frame"``, both
+      in frames (#941). The default is in s⁻¹ where that is available, else per frame.
     """
     plot_spec(plot_id)
     defaults: dict[str, Any] = {}
@@ -844,6 +870,8 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
         defaults["density"] = bool(_function_default(plot_id, "density"))
     if plot_id == _TDP:
         defaults["smooth"] = TDP_SMOOTH_BINS
+    if plot_id in RATE_PLOTS:
+        defaults["rate_unit"] = "s"
     return defaults
 
 
@@ -894,6 +922,9 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
         elif name == "density":
             if type(value) is not bool:
                 raise ValueError(f"the setting 'density' is true or false, not {value!r}")
+        elif name == "rate_unit":
+            if value not in RATE_UNITS:
+                raise ValueError(f"the setting 'rate_unit' is 's' or 'frame', not {value!r}")
         elif name != "time_bins" or value != FULL_LENGTH:
             whole = name != "smooth"
             least, most = (1 if whole else 0), SETTING_LIMITS[name]
@@ -996,19 +1027,28 @@ def population_rows(
 
 
 def selected_keys(
-    project: str | PathLike[str], selection: MoleculeSelection | Iterable[str] | None
-) -> frozenset[str] | None:
-    """Return the keys that a series selects in ``project``, or ``None`` for every molecule.
+    project: str | PathLike[str], selections: Iterable[MoleculeSelection | Iterable[str] | None]
+) -> Iterator[frozenset[str] | None]:
+    """Yield the keys that each of ``selections`` takes in ``project``, or ``None`` for every one.
 
     Read-only (#2081). The keys come from
     [`resolve_selection`][tether.analysis.selection.resolve_selection], the one path that the
     population functions read a selection by, so the population line counts each selection
     that a plot can draw, and refuses what a plot refuses.
-    """
-    from tether.analysis.selection import resolve_selection  # noqa: PLC0415
 
-    keys = resolve_selection(selection, project)
-    return None if keys is None else frozenset(keys)
+    The project is opened one time for all the selections, at the first one that must ask it
+    for its keys (#2306). A selection is read only when its keys are taken, so one that a
+    plot refuses raises after the keys of those before it.
+    """
+    from tether.analysis.selection import MoleculeSelection, resolve_selection  # noqa: PLC0415
+    from tether.project.core import Project  # noqa: PLC0415
+
+    opened: Project | None = None
+    for selection in selections:
+        if opened is None and isinstance(selection, MoleculeSelection):
+            opened = Project.open(project)
+        keys = resolve_selection(selection, project if opened is None else opened)
+        yield None if keys is None else frozenset(keys)
 
 
 def value_selections(project: str | PathLike[str]) -> dict[str, tuple[SavedSelection, ...]]:
@@ -1191,7 +1231,7 @@ def _series_movies(
     model-derived population functions read — and leaves out those whose fit is stale unless
     the series includes them, with the population functions' one freshness rule
     (``fresh_selection``, ADR-0109). A molecule with no linked movie (an analysis-only
-    import) names none.
+    import) counts as the movie ``""``, whose frame time nobody knows (#941).
     """
     import numpy as np  # noqa: PLC0415
 
@@ -1222,7 +1262,6 @@ def _series_movies(
             tuple(
                 sorted(
                     {m for k, m in zip(keys, movies, strict=True) if wanted is None or k in wanted}
-                    - {""}
                 )
             )
         )
@@ -1468,8 +1507,9 @@ def _resolve_frame_times(
 
     Returns one [`SeriesFrameTime`][] per series and ``None``, or the reason the plot is
     refused: a series whose movies have different frame times (one with none counts as
-    different), or series whose frame times differ from each other, since one figure has
-    one time axis. Nothing is averaged and no default is put in its place (#376).
+    different, and so do molecules with no linked movie), or series whose frame times differ
+    from each other, since one figure has one time axis. Nothing is averaged and no default
+    is put in its place (#376).
     """
     if frame_times is None:
         return tuple(SeriesFrameTime(e.label, None, (), given=False) for e in series), None
@@ -1479,14 +1519,16 @@ def _resolve_frame_times(
         values = {movie: frame_times.get(movie) for movie in movie_ids}
         distinct = set(values.values())
         if len(distinct) > 1:
-            listed = ", ".join(f"{m}: {_seconds(v)}" for m, v in values.items())
+            listed = ", ".join(
+                f"{m or 'molecules with no movie'}: {_seconds(v)}" for m, v in values.items()
+            )
             return tuple(resolved), (
                 f"{spec.title} cannot be drawn for {entry.label!r}: its molecules come from "
                 f"movies with different frame times ({listed}). Times and rates are not "
                 "averaged across frame times; make one selection for each frame time."
             )
         dt = distinct.pop() if distinct else None
-        resolved.append(SeriesFrameTime(entry.label, dt, movie_ids))
+        resolved.append(SeriesFrameTime(entry.label, dt, tuple(filter(None, movie_ids))))
     if len({entry.dt for entry in resolved}) > 1:
         listed = ", ".join(f"{e.label!r}: {_seconds(e.dt)}" for e in resolved)
         return tuple(resolved), (
@@ -1510,12 +1552,81 @@ def _label_seconds(figure: Figure) -> None:
     The renderers tell seconds from frames by ``dt != 1.0``, so a verified one-second frame
     time would be drawn with a frame axis whose numbers are seconds. The numbers are the
     same either way; only the words are put right, on the figure the preview shows and an
-    export writes.
+    export writes, and the unit in the data tables of the dwell times (#941).
     """
+    export = _plot_export()
+    plotted = getattr(figure, export._PLOTTED_ATTR)
+    if plotted.renderer == "render_dwell_survival":
+        plotted.companions["time_unit"] = "s"
+        frames, seconds = export._RATE_WORDS["frames"], export._RATE_WORDS["s"]
+        for text in (text for ax in figure.axes for text in ax.texts):
+            lines = text.get_text().split("\n")
+            text.set_text(
+                "\n".join(
+                    n.removesuffix(frames) + seconds if n.endswith(frames) else n for n in lines
+                )
+            )
     for ax in figure.axes:
         label = _SECONDS_LABELS.get(ax.get_xlabel())
         if label is not None:
             ax.set_xlabel(label)
+
+
+def _rate_reason(spec: PlotSpec, frame_times: Sequence[SeriesFrameTime]) -> str | None:
+    """Return why the rates of ``spec`` are not available in s⁻¹, or ``None`` (#941)."""
+    if spec.id not in RATE_PLOTS:
+        return None
+    from tether.analysis.capabilities import missing_frame_interval  # noqa: PLC0415
+
+    missing = missing_frame_interval({entry.label: entry.dt for entry in frame_times})
+    if missing is None:
+        return None
+    return (
+        f"{spec.title}: {missing}. Its times are in frames and its rates per frame, not per "
+        "second, until you confirm the frame time of its movies on the Import dock or with "
+        "tether metadata --confirm-frame-time."
+    )
+
+
+def _verified_frame_times(project: str | PathLike[str]) -> dict[str, float | None]:
+    """Return each movie's verified frame time in seconds, or ``None`` (the #911 record).
+
+    The rule of the application's own reader: a movie whose record is damaged has none.
+    """
+    from tether.services.movie_import import read_frame_times_each  # noqa: PLC0415
+
+    records, damaged = read_frame_times_each(project)
+    times: dict[str, float | None] = {
+        r.movie_id: r.seconds if r.verified and _number(r.seconds) and r.seconds > 0 else None
+        for r in records
+    }
+    return {**times, **dict.fromkeys(damaged)}
+
+
+def rate_refusal(
+    project: str | PathLike[str],
+    plot_id: str,
+    series: Sequence[PlotSeries],
+    *,
+    model_name: str | None = None,
+) -> str | None:
+    """Return why ``plot_id`` over ``series`` cannot be drawn with rates in s⁻¹, or ``None``.
+
+    The rule and the words of [`compose_plot`][], for a command that draws nothing (#941):
+    a series with no verified frame time, and a mix of frame times (#376). It reads the
+    verified frame times from ``project``. A plot that draws no rate gives ``None``.
+    """
+    spec = plot_spec(plot_id)
+    if spec.id not in RATE_PLOTS:
+        return None
+    try:
+        resolved, refusal = _resolve_frame_times(
+            spec, project, series, model_name, _verified_frame_times(project)
+        )
+    except (ServiceError, OSError, ValueError, KeyError) as exc:
+        reason = exc.args[0] if exc.args else type(exc).__name__
+        return f"{spec.title} cannot be drawn: {reason}"
+    return refusal or _rate_reason(spec, resolved)
 
 
 def _frame_warnings(frame_times: Sequence[SeriesFrameTime]) -> tuple[str, ...]:
@@ -1592,8 +1703,9 @@ def compose_plot(
     from it (#376). A series whose movies share one frame time is drawn in seconds with it;
     one with none is drawn in frames with a warning in ``warnings``; a series whose movies
     differ, or series that differ from each other, are refused with the reason in
-    ``missing``. Without ``frame_times`` every series is drawn in frames, and its record says
-    no frame times were given.
+    ``missing``. The setting ``rate_unit`` chooses frames for a plot of [`RATE_PLOTS`][], or
+    refuses one that cannot be drawn in s⁻¹ (#941). Without ``frame_times`` every series is
+    drawn in frames, and its record says no frame times were given.
 
     Each series is computed by the entry's population function with its selection as
     ``molecule_keys``, its ``include_stale`` passed through to a function that reads a model
@@ -1648,6 +1760,7 @@ def compose_plot(
         if spec.id == "population_model_gaussian_overlay":
             warnings = _overlay_warnings(staleness)
     resolved: tuple[SeriesFrameTime, ...] = ()
+    per_frame_only: str | None = None
     if spec.time_keyword is not None:
         try:
             resolved, refusal = _resolve_frame_times(
@@ -1662,8 +1775,21 @@ def compose_plot(
             reason = exc.args[0] if exc.args else type(exc).__name__
             refusal = f"{spec.title} cannot be drawn: {reason}"
         if refusal is not None:
-            return PlotOutcome(plot_id, missing=refusal, staleness=staleness)
-        warnings = (*warnings, *_frame_warnings(resolved))
+            in_seconds = refusal if spec.id in RATE_PLOTS else None
+            return PlotOutcome(
+                plot_id, missing=refusal, staleness=staleness, rate_refusal=in_seconds
+            )
+        per_frame_only = _rate_reason(spec, resolved)
+        if per_frame_only is None:
+            warnings = (*warnings, *_frame_warnings(resolved))
+        elif given.get("rate_unit") == "s":
+            return PlotOutcome(
+                plot_id, missing=per_frame_only, staleness=staleness, rate_refusal=per_frame_only
+            )
+        else:
+            warnings = (*warnings, per_frame_only)
+        if given.get("rate_unit") == "frame":
+            resolved = tuple(replace(entry, dt=None, per_frame=True) for entry in resolved)
     dt = resolved[0].dt if resolved else None
     lengths: list[list[int]] = []
     if spec.id == _HEATMAP:
@@ -1672,6 +1798,8 @@ def compose_plot(
             lengths = _trace_lengths(project, series, include_rejected=include_rejected)
         given["time_bins"] = _heatmap_frames(lengths, given.get("time_bins"))
     drawn_with = {**setting_defaults(plot_id), **given}
+    if "rate_unit" in drawn_with:
+        drawn_with["rate_unit"] = "frame" if dt is None else "s"
     words = {"bins": _BIN_KEYWORDS.get(plot_id, ("",))[0]}
     options["keywords"] = {
         words.get(name, name): value
@@ -1732,4 +1860,5 @@ def compose_plot(
         molecules=tuple(molecules),
         include_rejected=include_rejected,
         settings=drawn_with,
+        rate_refusal=per_frame_only,
     )

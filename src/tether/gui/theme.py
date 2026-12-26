@@ -442,6 +442,29 @@ def _apply(active: Theme) -> None:
     app = _state["app"]
     app.setPalette(_palette(active))
     app.setStyleSheet(_style_sheet(active))
+    _draw_links_again(app)
+
+
+def _draw_links_again(app: Any) -> None:
+    """Give the links of each open label the link color of the theme in force.
+
+    A ``QLabel`` keeps the link color its text was first drawn with, and setting the same
+    text again does nothing. So the text is cleared first (#2302, #2391). A label that Qt
+    draws as plain text is left alone, also when its text holds ``<a ``.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    formats = QtCore.Qt.TextFormat
+    for widget in app.allWidgets():
+        if not isinstance(widget, QtWidgets.QLabel):
+            continue
+        text, text_format = widget.text(), widget.textFormat()
+        if "<a " not in text or text_format == formats.PlainText:
+            continue
+        if text_format == formats.AutoText and not QtGui.Qt.mightBeRichText(text):
+            continue
+        widget.clear()
+        widget.setText(text)
 
 
 def _palette(active: Theme) -> QtGui.QPalette:
@@ -554,7 +577,9 @@ def heading_font(point_size: float | None = None) -> QtGui.QFont:
 
 
 def style_graphics(graphics: Any, active: Theme | None = None) -> None:
-    """Colour a ``pyqtgraph.GraphicsLayoutWidget`` and every plot in it from ``active``.
+    """Colour a pyqtgraph widget and every plot in it from ``active``.
+
+    ``graphics`` is a ``GraphicsLayoutWidget``, or a ``PlotWidget`` with its one plot.
 
     Sets the background, the axis lines and labels (``plot-axis``), the grid lines
     (``plot-grid``, at full opacity so the token is the colour seen), the title and
@@ -565,7 +590,8 @@ def style_graphics(graphics: Any, active: Theme | None = None) -> None:
     active = active or current()
     axis, grid, text = active.color("plot-axis"), active.color("plot-grid"), active.color("text")
     graphics.setBackground(active.color("plot-background"))
-    for item in list(graphics.ci.items):
+    single = isinstance(graphics, pg.PlotWidget)
+    for item in [graphics.getPlotItem()] if single else list(graphics.ci.items):
         if not isinstance(item, pg.PlotItem):
             continue
         for name in ("left", "bottom", "right", "top"):

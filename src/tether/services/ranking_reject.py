@@ -15,6 +15,8 @@ dialog uses these functions:
   and the threshold in ``value`` (ADR-0104), so the reject log tells it apart from a
   manual reject, and the ranker trains on it at the full human weight (PRD §7.5, the
   weight of each label follows its source).
+* [`with_threshold_reason`][] gives the state that a redo writes for a molecule whose reject
+  was stored without its reason.
 * [`rejected_keys`][] reads the rejected molecules that a project fit includes when the
   **Exclude rejected** box is off.
 
@@ -26,7 +28,7 @@ import the core only when they run.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +37,7 @@ from tether.services.base import CommandFailed, RequestRefused
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-    from tether.services.curation import MoleculeState
+    from tether.services.curation import CurationSnapshot, MoleculeState
     from tether.services.ranking import PresortFit
 
 __all__ = [
@@ -47,6 +49,7 @@ __all__ = [
     "rejected_keys",
     "threshold_candidates",
     "threshold_reject_held",
+    "with_threshold_reason",
 ]
 
 
@@ -265,6 +268,26 @@ def threshold_reject_held(
         labeler=labeler,
         rejected=tuple(written),
     )
+
+
+def with_threshold_reason(
+    snapshot: CurationSnapshot, *, threshold: float, model: str
+) -> CurationSnapshot:
+    """``snapshot`` with the reason a threshold reject gives, where none was stored (#2305).
+
+    A threshold reject that fails part way can leave a molecule rejected with no reason row.
+    Its state then reads ``"unspecified"``, a reason that nobody gave. This gives the state
+    that the whole reject would have left, for a redo to write: the reason ``"threshold"``,
+    the ``threshold`` and the ``model``. A state that names its reason comes back as it is.
+    """
+    from tether.project.labels import (  # noqa: PLC0415
+        REJECT_REASON_THRESHOLD,
+        REJECT_REASON_UNSPECIFIED,
+    )
+
+    if snapshot.reason != REJECT_REASON_UNSPECIFIED:
+        return snapshot
+    return replace(snapshot, reason=REJECT_REASON_THRESHOLD, note=model, value=float(threshold))
 
 
 def rejected_keys(project: Any, condition: str | None = None) -> list[str]:

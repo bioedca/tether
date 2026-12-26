@@ -37,7 +37,8 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 * a change of the bins moves no other setting, a layer's swatch keeps its color in a selected
   row, a heatmap with nothing to count says "No data" and draws no color field, and the note of
   the alpha shape and the stamp of an export lie on no other text or line (#2150);
-* a project selects the same model when it opens, whatever project was open before (#2209).
+* a project selects the same model when it opens, whatever project was open before (#2209);
+* the line on the molecules of the layers opens the project once, whatever their number (#2306).
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ import numpy as np
 import pytest
 
 import test_shell_idealize_project as fits
-from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotSeries
+from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotOutcome, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 pytestmark = [
@@ -1009,6 +1010,38 @@ def test_the_apparent_e_banner_follows_the_plots_declaration(section, modelled, 
     assert (section.apparent_e_warning_text is not None) is reads_e
 
 
+def _drawn_colors(widget) -> set[str]:
+    """Each colour that the drawn ``widget`` holds."""
+    image = widget.grab().toImage()
+    return {
+        image.pixelColor(x, y).name() for y in range(image.height()) for x in range(image.width())
+    }
+
+
+def test_the_link_of_the_apparent_e_warning_follows_the_theme(
+    qapp, section, modelled, window_theme
+) -> None:
+    """#2302: a label keeps the link color that was in force when its text was first drawn."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import theme
+
+    theme.install(qapp)
+    path, _keys = modelled
+    active = window_theme("dark")
+    section.set_project(path)
+    section.set_plot("population_apparent_e_histogram")
+    section.widget.show()
+    label = section.widget.findChild(QtWidgets.QLabel, "analysis-apparent-e-text")
+    text, link = label.text(), active.state("info")
+    assert link in _drawn_colors(label)
+    for name in ("light", "dark"):
+        before, link = link, window_theme(name).state("info")
+        drawn = _drawn_colors(label)
+        assert link in drawn and before not in drawn, name
+    assert label.text() == text
+
+
 # --- a finished curation (#1927, ADR-0171) ---------------------------------------------------
 
 
@@ -1146,6 +1179,42 @@ def test_a_project_with_molecules_opens_with_its_plot_drawn(section, modelled) -
     section.add_series(_saved(section.project, "early", keys[:2]))
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     assert section.series_labels == [ALL_MOLECULES, "early", "All molecules (2)"]
+
+
+def test_a_plot_that_cannot_be_drawn_writes_its_own_status_line(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_channels
+
+    channels = np.random.default_rng(1).uniform(1, 2, (2, 4, 20))
+    path = build_store_with_channels(tmp_path, *channels)[0].path  # no fit
+    messages: list[str] = []
+    section._status = messages.append
+    section.set_plot("population_dwell_times")
+    assert not section.outcome.drawn and messages == []  # no project is open
+    section.set_plot("population_apparent_e_histogram")
+    section.set_project(path)
+    assert section.outcome.drawn and messages == []  # opening keeps the project's message
+    section.refresh()
+    assert messages == ["FRET-efficiency histogram (A1) — All molecules: 4 molecule(s)"]
+    # One line: it names the plot and points to the page, and leaves the reason there (#2210).
+    section.set_plot("population_dwell_times")
+    line = "Dwell-time survival (B2) — not drawn, and the page says why"
+    assert not section.outcome.drawn and messages[1:] == [line]
+    assert "needs an idealization model" in section.empty_text
+    # A silent draw stays silent.
+    section.refresh(announce=False)
+    section.set_project(path)
+    assert not section.outcome.drawn and messages[1:] == [line]
+
+
+@pytest.mark.parametrize("spec", PLOTS, ids=lambda spec: spec.id)
+def test_the_line_of_a_plot_that_is_not_drawn_is_information(spec) -> None:
+    from tether.gui.analysis_section import _not_drawn_message
+    from tether.gui.messages import Level, classify
+
+    # The status bar holds a warning until it is dismissed, so no plot's line may be one.
+    line = _not_drawn_message(PlotOutcome(spec.id, missing="refused"))
+    assert line == f"{spec.title} — not drawn, and the page says why"
+    assert classify(line) is Level.INFO
 
 
 def test_a_project_with_no_molecules_opens_with_no_layer(section, tmp_path) -> None:
@@ -1337,6 +1406,62 @@ def test_a_selection_that_only_names_its_keys_for_a_project_is_counted(section, 
         "(Exclude rejected is on in Curate and correct); the plot draws all 2.",
         "listed: 1 molecule(s), accepted and undecided; the plot draws all 1.",
     ]
+
+
+def test_the_population_line_opens_the_project_once_for_all_its_layers(
+    section, labelled, monkeypatch
+) -> None:
+    from tether.project import Project
+    from tether.project import analysis_sets as sets
+    from tether.project.correction_states import Actor, AnalysisMode
+
+    path, keys = labelled
+    person, project = Actor.person("A. Curator"), Project.open(path)
+    chosen = {sets.OWNER: tuple(keys[1:])}
+    definition = sets.AnalysisSetDefinition("WT", AnalysisMode.APPARENT, chosen)
+    project.acquire_lock()
+    saved = sets.save_analysis_set(project, definition, person)
+    version = sets.freeze_analysis_set(project, saved.set_id, person)
+    project.release_lock()
+    opened = []
+    real = Project.open.__func__
+    monkeypatch.setattr(
+        Project,
+        "open",
+        classmethod(lambda cls, *args, **kw: opened.append(args) or real(cls, *args, **kw)),
+    )
+
+    def opens() -> int:
+        """How often one count of the layers opens the project."""
+        opened.clear()
+        section._count_populations(section.outcome)
+        return len(opened)
+
+    _open(section, path)
+    section.add_series(PlotSeries("all", None))
+    section.add_series(PlotSeries("listed", [keys[1]]))
+    assert opens() == 0  # neither asks the project for its keys
+    section.add_series(_saved(path, "saved 0", keys[:1]))
+    assert opens() == 1
+    section.add_series(PlotSeries("frozen", version))
+    for n in range(1, 5):
+        section.add_series(_saved(path, f"saved {n}", keys[:n]))
+    assert len(section.series) == 8
+    assert opens() == 1
+    # Each layer still counts its own molecules (#2081).
+    assert section.outcome.drawn, section.empty_text
+    assert [p.selected for p in section.populations] == [4, 1, 1, 3, 1, 2, 3, 4]
+
+
+def test_a_selection_that_is_refused_leaves_the_keys_of_those_before_it(labelled) -> None:
+    from tether.services.plots import selected_keys
+
+    path, keys = labelled
+    taken = selected_keys(path, [None, _saved(path, "one", keys[:1]).selection, "k0"])
+    assert next(taken) is None
+    assert next(taken) == {keys[0]}
+    with pytest.raises(TypeError, match="not a bare str"):
+        next(taken)
 
 
 def test_a_plot_that_draws_fewer_says_how_many_it_left_out_and_why(section, stale_modelled) -> None:

@@ -25,6 +25,7 @@ issue has not landed yet is reported as [`NOT_AVAILABLE_TEXT`][], never as ready
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from enum import StrEnum
@@ -83,7 +84,7 @@ STAGES: tuple[tuple[str, str, str, int | None], ...] = (
     ("corrections", "corrections", "curate", None),
     ("analysis_sets", "analysis sets", "analyze", 935),
     ("fits", "fits", "analyze", None),
-    ("results", "results", "analyze", 943),
+    ("results", "results", "analyze", 944),
     ("deposit", "deposit", "deposit", 956),
 )
 
@@ -109,12 +110,29 @@ _NODE_STAGE = {
 #: The node whose instances are ``<set id>/v<number>`` (``tether.project.analysis_sets``).
 _SET_VERSION = "analysis_set_version"
 
+#: The nodes whose instances are ``<id>/v<number>``: a later version of one id replaces an
+#: earlier one. The other one is a result snapshot (``tether.project.snapshots``).
+_VERSIONED = (_SET_VERSION, "result_snapshot")
+
+#: The job of one fit of a model scan (`tether.services.scan.ScanFitRequest`).
+_SCAN_FIT = "scan fit"
+
 #: The stage that the job of each service command (ADR-0100) works on.
-_COMMAND_STAGE = {"extract": "traces", "batch": "traces", "idealize": "fits", "map": "map"}
+_COMMAND_STAGE = {
+    "extract": "traces",
+    "batch": "traces",
+    "idealize": "fits",
+    _SCAN_FIT: "fits",
+    "map": "map",
+}
 
 #: The ``nstates_selected_by`` of a fit imported from standalone tMAVEN (#367 handoff).
 _IMPORTED = "imported"
 _REFIT_ACTION = "refit the stale models (tether idealize PROJECT --stale-only)"
+_RESCAN_ACTION = (
+    "freeze a new version of the analysis set, if its latest one is out of date, and scan it "
+    "again (tether scan run PROJECT SET)"
+)
 
 #: What to do next in each correction state of G03; ``""`` where nothing is left to do.
 _CORRECTION_ACTIONS = {
@@ -346,6 +364,19 @@ def _store_facts(path: Path) -> tuple[bool, int, int, frozenset[str]]:
     return analysis_only, len(mapped), low, imported
 
 
+def _candidate_reasons(path: Path) -> dict[str, tuple[str, ...]]:
+    """Return why each candidate of a model scan is stale, by its instance (#2314).
+
+    The one rule is [`tether.project.scan.stale_reasons`][], which also refuses a candidate as
+    the active fit. The reasons of a current candidate are empty.
+    """
+    from tether.project import scan  # noqa: PLC0415
+
+    candidates = scan.read_scan_candidates(path)
+    reasons = scan.stale_reasons(path, candidates)
+    return {c.instance: reasons[c.name] for c in candidates}
+
+
 def _prepare_stages(
     summary: ProjectSummary, analysis_only: bool, n_mapped: int, n_low: int
 ) -> dict[str, tuple[StageState, str, str]]:
@@ -466,8 +497,17 @@ def _corrections_stage(status: CorrectionStatus) -> tuple[StageState, str, str]:
     return StageState.IN_PROGRESS, detail, action
 
 
-def _fits_stage(summary: ProjectSummary, imported: frozenset[str]) -> tuple[StageState, str, str]:
+def _fits_stage(
+    summary: ProjectSummary, imported: frozenset[str], candidates: dict[str, tuple[str, ...]]
+) -> tuple[StageState, str, str]:
     models = summary.idealizations
+    if not models and candidates:
+        # A scan ends the fitting; the choice of the active fit is #939.
+        detail = _plural(len(candidates), "scan candidate")
+        n_stale = sum(bool(why) for why in candidates.values())
+        if n_stale == len(candidates):
+            return StageState.STALE, detail, _RESCAN_ACTION
+        return StageState.READY, f"{detail}, {n_stale} stale" if n_stale else detail, ""
     if not models:
         return StageState.NOT_STARTED, "no fit", "fit the molecules (tether idealize PROJECT)"
     detail = _plural(len(models), "model")
@@ -499,19 +539,39 @@ def _job_status(job: JobRecord) -> JobStatus:
 
 
 def _jobs_to_retry(jobs: list[JobRecord]) -> list[JobRecord]:
-    """Keep unsuccessful jobs whose latest attempt is still outstanding."""
+    """Keep unsuccessful jobs whose latest attempt is still outstanding.
+
+    A later job of the same command replaces an unsuccessful one. A fit of a model scan is
+    replaced only by a later fit of the same set, condition, family and state count, or by a scan
+    of a later version of the set, because a fit of an earlier version cannot run again
+    (ADR-0181).
+    """
     # The store writes UTC timestamps at fixed precision, so they sort in time order.
-    finished: dict[str, str] = {}
+    finished: dict[tuple[object, ...], str] = {}
+    scanned: dict[str, int] = {}
+    fits = {j.job_id: json.loads(j.request)["fields"] for j in jobs if j.command == _SCAN_FIT}
+    for fit in fits.values():
+        set_id = fit["analysis_set"]
+        scanned[set_id] = max(scanned.get(set_id, 0), fit["version"])
+
+    def work(job: JobRecord) -> tuple[object, ...]:
+        fit = fits.get(job.job_id, {})
+        fields = ("analysis_set", "condition", "family", "nstates")
+        return (job.command, *(fit.get(name) for name in fields))
+
     for job in jobs:
         if job.state == "done":
-            finished[job.command] = max(finished.get(job.command, ""), job.ended_utc)
+            finished[work(job)] = max(finished.get(work(job), ""), job.ended_utc)
 
     pending: list[JobRecord] = []
     for job in jobs:
         if job.state not in ("failed", "interrupted"):
             continue
         attempt = job.ended_utc or job.started_utc
-        if attempt and finished.get(job.command, "") > attempt:
+        if attempt and finished.get(work(job), "") > attempt:
+            continue
+        fit = fits.get(job.job_id)
+        if fit is not None and fit["version"] < scanned[fit["analysis_set"]]:
             continue
         pending.append(job)
     return pending
@@ -536,6 +596,8 @@ def _outstanding(marks: list[Any], recorded: list[Any]) -> list[Any]:
 
     An analysis-set version is replaced by any later, unmarked version of its set (#934):
     each version of a set is a new instance, and its members are what a new version changes.
+    A result snapshot is replaced by a later, unmarked snapshot of the same result (#943), so
+    a figure that is made again never hides that another figure of the set is stale.
     """
     first: dict[tuple[str, str], Any] = {}
     for m in marks:
@@ -546,24 +608,24 @@ def _outstanding(marks: list[Any], recorded: list[Any]) -> list[Any]:
             (r.upstream_node, r.upstream_instance)
         )
 
-    versions: dict[str, tuple[str, int]] = {}
+    versions: dict[tuple[str, str], tuple[str, int]] = {}
     for r in recorded:
         for node, instance in ((r.node, r.instance), (r.upstream_node, r.upstream_instance)):
-            set_id, _, number = instance.rpartition("/v")
-            if node == _SET_VERSION and number.isdecimal():
-                versions[instance] = (set_id, int(number))
+            own_id, _, number = instance.rpartition("/v")
+            if node in _VERSIONED and number.isdecimal():
+                versions[node, instance] = (own_id, int(number))
 
-    def later_versions(instance: str) -> set[str]:
-        set_id, number = versions.get(instance, ("", 0))
+    def later_versions(node: str, instance: str) -> set[str]:
+        own_id, number = versions.get((node, instance), ("", 0))
         return {
             v
-            for v, (other, n) in versions.items()
-            if other == set_id and n > number and (_SET_VERSION, v) not in first
+            for (kind, v), (other, n) in versions.items()
+            if kind == node and other == own_id and n > number and (node, v) not in first
         }
 
     def replacements(node: str, instance: str, seen: frozenset = frozenset()) -> set[str]:
-        if node == _SET_VERSION:
-            return later_versions(instance)
+        if node == _SET_VERSION or (node, instance) in versions:
+            return later_versions(node, instance)
         mark = first.get((node, instance))
         if mark is None or (node, instance) in seen:
             return set()
@@ -708,6 +770,8 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     store = Path(path)
     try:
         analysis_only, n_mapped, n_low, imported = _store_facts(store)
+        # A project with a model reads the stage from its models, so it skips this comparison.
+        candidates = {} if summary.idealizations else _candidate_reasons(store)
         correction = correction_states.read_correction_state(store)
         finished = any(
             t.event is correction_states.CorrectionEvent.FINISH_INITIAL_CURATION
@@ -762,6 +826,13 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
                     "(their traces, window or correction factors)",
                 )
             )
+    if candidates and all(candidates.values()):
+        node = _node_name(graph, "fit")
+        stale.extend(
+            StaleItem("fits", f"{node} {instance}", "; ".join(why))
+            for instance, why in candidates.items()
+            if ("fit", instance) not in marked
+        )
     if correction.state is correction_states.CorrectionState.CALIBRATION_STALE:
         stale.append(
             StaleItem("corrections", "correction state", "the calibration evidence changed")
@@ -770,8 +841,10 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     computed = _prepare_stages(summary, analysis_only, n_mapped, n_low)
     computed["curation"] = _curation_stage(summary, finished, rule, open_movies)
     computed["corrections"] = _corrections_stage(correction)
-    computed["fits"] = _fits_stage(summary, imported)
+    computed["fits"] = _fits_stage(summary, imported, candidates)
     stale_stages = {s.stage for s in stale}
+    if candidates:  # the stage counts the stale ones itself, and one current one is enough
+        stale_stages.discard("fits")
     running = {j.stage for j in job_records if j.state == "running"}
     stages: list[StageReadiness] = []
     for key, name, section, issue in STAGES:
