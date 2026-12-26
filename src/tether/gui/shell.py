@@ -12687,7 +12687,6 @@ class TetherShell:
         self._detail.changed.disconnect(self._import_page.set_detail_level)
         self._import_page.close()
         self._busy_indicator.stop()
-        self._messages.close()
         theme.unsubscribe(self._apply_menu_icons)
         self._molecule_view.close()
         self._start_page.close()
@@ -12733,6 +12732,7 @@ class TetherShell:
         if self._ranker_panel is not None:
             self._ranker_panel.close()
         self._reset_movie_panel()
+        self._messages.close()  # after the takedown, which can write a line to the log (#2196)
         self._trace_dock.close()
         if close_window:
             self._window.close()

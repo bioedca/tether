@@ -1195,8 +1195,7 @@ def test_a_movie_panel_that_fails_to_close_does_not_stop_the_rest(
     assert shell.curation_project is not None
     dock, readers = shell.movie_dock, list(shell._movie_readers)
     assert dock is not None and readers
-    logged: list[str] = []
-    monkeypatch.setattr(shell.messages, "log", lambda text, *_args, **_kwargs: logged.append(text))
+    log_file = shell.messages.log_file  # none once the window has closed
 
     if way == "close-project":
         assert shell.close_project()
@@ -1217,7 +1216,9 @@ def test_a_movie_panel_that_fails_to_close_does_not_stop_the_rest(
     assert shell.movie_panel is None and shell.movie_dock is None
     assert dock not in shell.section_docks("curate")
     assert all(reader._closed for reader in readers)
-    assert [line.partition(": ")[2] for line in logged] == [
+    said = "The movie viewer did not close cleanly: "
+    logged = log_file.read_text(encoding="utf-8").splitlines()
+    assert [line.partition(said)[2] for line in logged if said in line] == [
         "RuntimeError: no canvas",
         "RuntimeError: OpenGL got errors (Check before draw)",
         "RuntimeError: the viewer did not close",
