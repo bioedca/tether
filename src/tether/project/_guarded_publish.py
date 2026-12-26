@@ -152,7 +152,7 @@ def publish_staged_project(
 
 
 def _publish_state(destination: str | Path) -> tuple[object, ...]:
-    """What another writer of ``destination`` changes: the file, its contents or its lock."""
+    """Return what another writer changes: the file, its contents and its lock record."""
     try:
         entry = os.stat(destination)
     except OSError:
@@ -420,9 +420,10 @@ def guarded_project_write(
     [`holding`][tether.project.lock.holding] on the record that ``<project>.lock``
     carries, so a steal by another process that starts after the check waits until the
     replace has ended (#1744, ADR-0112). A corrupt record is refused there. A project
-    with no ``<project>.lock`` has no lock to hold, and publishes on the check alone.
-    When Windows refuses the replace because another program has the project open, the
-    check and the replace run again for at most 3 s before the write fails (#2370).
+    with no ``<project>.lock`` has no lock to hold, and publishes on the check alone,
+    inside the lifecycle guard that a claim of that lock takes. When Windows refuses the
+    replace because another program has the project open, the check and the replace run
+    again for at most 3 s before the write fails (#2370).
 
     The canonical file's identity ([`file_identity`][tether.project.lock.file_identity])
     is taken before the copy and checked again before the publish. If another writer
