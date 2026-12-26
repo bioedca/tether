@@ -47,6 +47,7 @@ __all__ = [
     "MEANS",
     "PARSED",
     "WINDOW",
+    "build_replicate_store",
     "build_store_with_channels",
     "build_store_with_model",
     "distinct_patches",
@@ -342,3 +343,40 @@ def build_store_with_channels(
 
     keys = [to_str(k) for k in read_molecules(path)["molecule_key"]]
     return Project.open(path), keys
+
+
+def build_replicate_store(
+    tmp_path: Path,
+    *,
+    n_movies: int = 6,
+    per_movie: int = 6,
+    n_frames: int = 120,
+    seed: int = 5,
+    rare: bool = False,
+) -> tuple[Project, list[str]]:
+    """A two-state store with ``per_movie`` molecules in each of ``n_movies`` movies.
+
+    Each movie has its own switching probabilities, so the movies differ. Returns the project
+    and its ``movie_id`` values, ``m0`` and up. ``rare`` gives the model two states more: state 2
+    holds 2 % of the frames, in two movies of each three, and no molecule visits state 3.
+    """
+    rng = np.random.default_rng(seed)
+    movies = np.repeat(np.arange(n_movies), per_movie)
+    leave = rng.uniform(0.08, 0.35, size=(n_movies, 2))[movies]
+    states = np.zeros((movies.size, n_frames), dtype="int64")
+    states[:, 0] = rng.integers(0, 2, movies.size)
+    for t in range(1, n_frames):
+        now = states[:, t - 1]
+        states[:, t] = now ^ (rng.random(movies.size) < leave[np.arange(movies.size), now])
+    means = [0.2, 0.8]
+    if rare:
+        means += [0.5, 0.95]
+        frames = round(0.03 * per_movie * n_frames)
+        first = np.arange(n_movies) * per_movie
+        states[first[np.arange(n_movies) % 3 != 2], :frames] = 2
+    project, _keys = build_store_with_model(tmp_path, states, np.array(means))
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["movie_id"] = [f"m{m}".encode() for m in movies]
+        f["molecules"]["table"][:] = table
+    return project, [f"m{m}" for m in range(n_movies)]
