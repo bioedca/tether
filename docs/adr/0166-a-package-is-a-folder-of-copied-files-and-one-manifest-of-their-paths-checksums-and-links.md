@@ -267,7 +267,7 @@ package. The snapshot has their names, sizes and checksums.
 | Rel | On | What it names |
 |---|---|---|
 | `record` | `analysis_set`, `result_snapshot` | The `project` entry that stores the record. With `set_id`, `set_version` and `name`, or with `snapshot_id` and `snapshot_version` |
-| `member` | `analysis_set`, `result_snapshot` | A `project` entry that takes part in the set, or that the figure shows, with its `ref` in the set |
+| `member` | `analysis_set`, `result_snapshot` | A `project` entry that takes part in the set, or that the figure shows, with its `ref` in the set, and the `owner`: the `project` entry that gives the `ref` its meaning |
 | `movie` | `analysis_set`, `result_snapshot` | A movie of the molecules: the `project` entry and the `source_id` of its source registry (#912) |
 | `analysis_set` | `result_snapshot` | The `entry` of the analysis set that the result was made from |
 | `result` | `analysis_set` | The `entry` of a result of the package that was made from the set |

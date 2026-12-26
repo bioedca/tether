@@ -475,7 +475,10 @@ def _record_files(
 
     def made_from(refs: Iterable[str], used: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
         """Return the links to the projects ``refs`` and to the ``(ref, movie)`` pairs."""
-        links = [{"rel": "member", "project": members[ref][1], "ref": ref} for ref in refs]
+        links = [
+            {"rel": "member", "project": members[ref][1], "ref": ref, "owner": owner}
+            for ref in refs
+        ]
         for ref, movie in sorted(set(used)):
             path, place = members[ref]
             sources = movies[place].get(movie, ())
@@ -1199,7 +1202,7 @@ def _check_records(
     problems: list[str] = []
     chosen: dict[str, _Chosen] = {}
     named = {
-        (link.get("project"), link.get("ref"))
+        (link.get("owner"), link.get("ref"), link.get("project"))
         for entry in entries.values()
         for link in entry.links
         if link.get("rel") == "member"
@@ -1225,8 +1228,9 @@ def _check_records(
             links = read_project_links(records.owner)
             members = {OWNER: (records.owner, owner)}
             for ref in records.references:
-                # Of two copies of one project, the one that the manifest names.
-                places = sorted(movies, key=lambda p: (((p, ref) not in named), p))
+                # Of two copies of one project, the one that the manifest names for this owner:
+                # a copy of the owner has the same ``ref``, and can have another member file.
+                places = sorted(movies, key=lambda p: (((owner, ref, p) not in named), p))
                 for place in places if ref != OWNER else ():
                     if _is_linked(package / place, links[ref]):
                         members[ref] = (package / place, place)

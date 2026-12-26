@@ -26,6 +26,7 @@ from tether.cli import main  # noqa: E402
 from tether.io.schema import TABLE  # noqa: E402
 from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project import package as P  # noqa: E402
+from tether.project.core import Project  # noqa: E402
 from tether.project.export import export_subset_tether  # noqa: E402
 from tether.project.package_check import check_package  # noqa: E402
 from tether.project.snapshots import read_result_snapshot  # noqa: E402
@@ -56,10 +57,10 @@ def two(tmp_path: Path):
     return owner, other, version
 
 
-def _export(owner, version, folder: Path):
+def _export(owner, version, folder: Path, label: str = "all"):
     """Export a figure of the owner's molecules; the result snapshot is in the owner."""
     folder.mkdir(exist_ok=True)
-    series = (PlotSeries("all", version),)
+    series = (PlotSeries(label, version),)
     composition = PlotComposition(TDP, str(owner.path), series, model_name=MODEL)
     with owner.write_lock():
         out = export_result(owner, composition, folder / "fig", ME, formats=("svg",))
@@ -95,10 +96,11 @@ def test_a_frozen_set_enters_with_each_project_that_takes_part(two, tmp_path) ->
     (ref,) = set(version.projects) - {OWNER}
     record = {"rel": "record", "project": places["one.tether"], "name": "WT"}
     record |= {"set_id": version.set_id, "set_version": "1"}
+    member = {"rel": "member", "owner": places["one.tether"]}
     expected = [
         record,
-        {"rel": "member", "project": places["one.tether"], "ref": OWNER},
-        {"rel": "member", "project": places["two.tether"], "ref": ref},
+        member | {"project": places["one.tether"], "ref": OWNER},
+        member | {"project": places["two.tether"], "ref": ref},
         {"rel": "movie", "project": places["one.tether"], "source_id": "movie:mov-one"},
         {"rel": "movie", "project": places["two.tether"], "source_id": "movie:mov-two"},
     ]
@@ -127,7 +129,7 @@ def test_a_result_enters_with_its_tables_and_its_analysis_set(two, tmp_path) -> 
         {"rel": "record", "project": project, "snapshot_id": result.snapshot_id}
         | {"snapshot_version": "1"},
         {"rel": "analysis_set", "entry": of_set.path},
-        {"rel": "member", "project": project, "ref": OWNER},
+        {"rel": "member", "project": project, "ref": OWNER, "owner": project},
         {"rel": "movie", "project": project, "source_id": "movie:mov-one"},
     ]
     assert sorted(map(P._link_key, entry.links)) == sorted(map(P._link_key, expected))
@@ -337,6 +339,28 @@ def test_a_moved_project_is_used_when_its_old_file_cannot_be_read(
     # With no other file of the project, the one that cannot be read is named.
     (problem,) = P.plan_package([owner.path], **name).missing
     assert "two.tether" in problem and "cannot be read" in problem
+
+
+def test_each_copy_of_an_owner_keeps_its_own_copy_of_a_member(two, tmp_path) -> None:
+    """Two owners with one ``ref``, each with its own file of the linked project."""
+    owner, other, version = two
+    for folder in (owner.path.parent, other.path.parent):
+        shutil.copytree(folder, tmp_path / "copy" / folder.name)
+    copy = Project.open(tmp_path / "copy" / "day1" / "one.tether")
+    theirs = tmp_path / "copy" / "day2" / "two.tether"
+    _edit(theirs, "molecules", analysis_window=[(2, 6)])
+    (held,) = sets.read_analysis_set_versions(copy.path, version.set_id)
+    # Two results of one set, so the entry of the set names both owners and both members.
+    names = [
+        _export(owner, version, tmp_path / "out").instance,
+        _export(copy, held, tmp_path / "out2", label="copy").instance,
+    ]
+    out, manifest = _write(tmp_path, [owner.path, copy.path], results=names)
+    projects = {e.path for e in _kind(manifest, "project")}
+    (entry,) = _kind(manifest, "analysis_set")
+    named = {(link["owner"], link["project"]) for link in entry.links if link["rel"] == "member"}
+    assert len(projects) == 4 and {project for _, project in named} == projects
+    assert P.verify_package(out) == ()
 
 
 def test_one_project_given_at_two_paths_holds_its_set_one_time(two, tmp_path) -> None:
