@@ -1198,9 +1198,8 @@ class TetherShell:
         # The rows whose carried label waits for review, as `_seed_text` last read them.
         self._pending_label_rows: frozenset[int] = frozenset()
         self._seed_dialog: Any | None = None
-        # The record of each seed written in this run whose model is not saved yet: the next
-        # Retrain model of that condition in that project records it (#644). A reload of the
-        # same project keeps it; Close project drops it.
+        # The seed of each condition that waits in the open project for a model to record it
+        # (#644, #1992), as the last read found it.
         self._pending_seeds: dict[str, Any] = {}
         self._open_movie: str | None = None
         self._retrain_movie: str | None = None
@@ -4238,13 +4237,19 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
 
     def _read_prior_keys(self, path: Path) -> None:
-        """Read which molecules carry a provisional prior, for the seed weight (#644)."""
-        from tether.services.ranking_seed import prior_keys
+        """Read which molecules carry a provisional prior, and which seeds wait (#644, #1992)."""
+        from tether.gui.messages import Level
+        from tether.services.ranking_seed import prior_keys, waiting_seeds
 
         try:
             self._prior_keys = prior_keys(path)
         except Exception:  # noqa: BLE001 - the model area then counts no prior in this project
             self._prior_keys = {}
+        try:
+            self._pending_seeds = waiting_seeds(path)
+        except Exception as exc:  # noqa: BLE001 - the project is open; only this read failed
+            self._pending_seeds = {}
+            self._status(f"Ranker: the waiting seeds cannot be read: {exc}", Level.WARNING)
 
     def _close_model_sessions(self, *, keep: bool = False) -> None:
         """Release each model file's lock; ``keep`` keeps the models for the pre-sort."""
@@ -4331,19 +4336,23 @@ class TetherShell:
         panel.set_actions(actions)
 
     def _seed_text(self, session: Any) -> str:
-        """The seed lines of the model area: the mark and the current weight (#644)."""
+        """The seed lines of the model area: the mark, the weight, a waiting seed (#644, #1992)."""
         from tether.services.ranking_seed import (
             condition_counts,
             pending_rows,
+            pending_seed_text,
             seed_summary,
             seed_weight_now,
         )
 
         model = None if session is None else session.model
         read = self._presort_read
-        if model is None or model.seed is None or read is None or self._project_path is None:
+        if session is None:
             return ""
         cid = session.condition_id
+        waiting = pending_seed_text(self._pending_seeds.get(cid), model)
+        if model is None or model.seed is None or read is None or self._project_path is None:
+            return waiting
         # A carried label that waits for review does not train, so it is not counted. The rows
         # last read stand while a background task runs: a retrain can end meanwhile (#2340).
         if not self._project_in_use():
@@ -4359,7 +4368,7 @@ class TetherShell:
         weight = seed_weight_now(
             model, self._project_path, open_n_human=n_human, open_n_seed=n_seed
         )
-        return seed_summary(model, weight)
+        return "\n".join(filter(None, (seed_summary(model, weight), waiting)))
 
     def _at_movie(self, movie: str | None) -> None:
         """A selection in another movie ends the movie before it: offer to retrain (#640)."""
@@ -4654,9 +4663,7 @@ class TetherShell:
         if reason is not None:
             self._retrain_refused(reason)
             return False
-        # A seed whose first fit did not finish is recorded by the fit that uses its labels.
-        seed = self._pending_seed(cid) if session.model is None else None
-        read = read_retrain(session, self._curation_project, video_id=movie, seed=seed)
+        read = read_retrain(session, self._curation_project, video_id=movie)
         if read.reason is not None:
             self._retrain_refused(read.reason)
             return False
@@ -4683,12 +4690,10 @@ class TetherShell:
         return True
 
     def _pending_seed(self, cid: str) -> Any | None:
-        """The record of a seed of ``cid`` in the open project whose model is not saved yet."""
-        record = self._pending_seeds.get(cid)
-        if record is None or self._project_path is None:
-            return None
-        same = Path(record.project) == Path(self._project_path).absolute()
-        return record if same else None
+        """The waiting seed of ``cid`` that its next fit records, else ``None`` (#1992)."""
+        session = self._model_sessions.get(cid)
+        model = None if session is None else session.model
+        return self._pending_seeds.get(cid) if model is None or model.seed is None else None
 
     def cancel_retrain(self) -> bool:
         """Ask a running retrain to stop; the saved model stays as it is."""
@@ -4707,9 +4712,10 @@ class TetherShell:
             self._follow_corrected_conditions()
         session = self._model_sessions.get(cid)
         level = Level.WARNING
+        waiting = self._pending_seed(cid) is not None  # before a save settles it
         kept = (
             " The seed labels stay; Retrain model fits on them and records the seed."
-            if self._pending_seed(cid) is not None
+            if waiting
             else ""
         )
         if outcome.state is TaskState.CANCELLED:
@@ -4740,11 +4746,11 @@ class TetherShell:
             if session.model is outcome.value:
                 level = Level.WARNING if note else Level.INFO
                 self._retrain_movie = None
-                seeded = self._pending_seed(cid) is not None
-                self._pending_seeds.pop(cid, None)
+                if waiting and self._project_path is not None:
+                    self._read_prior_keys(self._project_path)
                 done = (
                     f"seeded from condition {outcome.value.seed.source_condition}"
-                    if (kind == "seed" or seeded) and outcome.value.seed is not None
+                    if (kind == "seed" or waiting) and outcome.value.seed is not None
                     else "retrained"
                 )
                 text = (
@@ -5041,14 +5047,13 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive; a lost lock refuses
             self._status(f"{verb} failed: {exc}", Level.WARNING)
             return False
-        self._pending_seeds[cid] = written.record
         if self._project_path is not None:
             self._read_prior_keys(self._project_path)
         done = (
             f"{written.n_labels} seed labels of condition {cid} written ({written.n_accept} "
             f"accept, {written.n_reject} reject) at weight {written.weight:.4g}"
         )
-        read = read_retrain(session, project, video_id=None, seed=written.record)
+        read = read_retrain(session, project, video_id=None)
         if read.reason is not None:
             self._seed_unfitted(f"{done}, and the model was not fitted: {read.reason}")
             return False
@@ -5074,8 +5079,8 @@ class TetherShell:
     def _seed_unfitted(self, text: str) -> None:
         """Say that the seed labels are written and the model is not fitted yet (#644).
 
-        The labels stay as provisional priors: the next **Retrain model** of this run fits on
-        them and records the seed.
+        The labels stay as provisional priors, and the project keeps the seed's record: the
+        next **Retrain model** that finishes fits on them and records the seed (#1992).
         """
         from tether.gui.messages import Level
 
@@ -7664,8 +7669,7 @@ class TetherShell:
         self._failure_declined = None
         # The project being replaced keeps the molecule it shows now (#628).
         self._remember_position()
-        if not reusing_session:  # another project, or this one opened anew: as Close project
-            self._pending_seeds = {}
+        self._pending_seeds = {}  # read again with the model sessions
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)

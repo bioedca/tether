@@ -634,8 +634,10 @@ its folder.
 
 With the option, the copy leaves out the deposit metadata record (`/settings/deposit_metadata`).
 The record holds the authors of a deposit, with their affiliations and ORCID iDs. A deposit package
-copies the project itself, so it does not need the record in this copy. Without the option, the copy
-keeps the record. `tether.project.export.OMITTED_WITH_ALIAS` lists each dataset that is left out.
+copies the project itself, so it does not need the record in this copy. The copy also leaves out the
+records of the ranker seeds (`/settings/pending_seeds`), because each one holds the full path of a
+model file. Without the option, the copy keeps both.
+`tether.project.export.OMITTED_WITH_ALIAS` lists each dataset that is left out.
 
 Tether writes each table that holds names directly from its aliased rows, so those fields store
 only their new values. The count covers the names in the records selected for export. It excludes a

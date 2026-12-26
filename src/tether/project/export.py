@@ -708,10 +708,13 @@ PATH_ATTRS: frozenset[str] = frozenset({"artifact_path"})
 #: ``tests/test_export_subset_aliases.py`` fails until it is.
 JSON_USER_KEYS: dict[str, str] = {"owner": "user"}
 
-#: Datasets that a copy with ``curator_alias`` **leaves out** (#1989). Today this is the
+#: Datasets that a copy with ``curator_alias`` **leaves out** (#1989). Today these are the
 #: deposit metadata record (ADR-0166): its authors are real names with their affiliations and
-#: ORCID iDs, and it serves a deposit, which copies the project itself and not this copy.
-OMITTED_WITH_ALIAS: frozenset[str] = frozenset({"/settings/deposit_metadata"})
+#: ORCID iDs, and it serves a deposit, which copies the project itself and not this copy; and
+#: the records of the ranker seeds (ADR-0182), each with the full path of a model file.
+OMITTED_WITH_ALIAS: frozenset[str] = frozenset(
+    {"/settings/deposit_metadata", "/settings/pending_seeds"}
+)
 
 
 def _name_fields(dtype: np.dtype) -> list[str]:
@@ -835,13 +838,17 @@ class _CuratorAliases:
 
 
 def _iter_name_datasets(group: object) -> list[object]:
-    """Every compound dataset under ``group`` that carries a name field."""
+    """Every compound dataset under ``group`` that an aliased copy takes and that has names."""
     import h5py  # noqa: PLC0415
 
     found: list[object] = []
 
     def visit(_name: str, obj: object) -> None:
-        if isinstance(obj, h5py.Dataset) and _has_names(obj.dtype):
+        if (
+            isinstance(obj, h5py.Dataset)
+            and obj.name not in OMITTED_WITH_ALIAS
+            and _has_names(obj.dtype)
+        ):
             found.append(obj)
 
     group.visititems(visit)  # type: ignore[attr-defined]

@@ -1,0 +1,117 @@
+<!--
+SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+# 0182 — A ranker seed waits in the project until a saved model records it
+
+- **Status:** accepted
+- **Date:** 2026-12-26
+- **Deciders:** bioedca (issue #1992, approved in the Sprint D2 charter
+  [#2179](https://github.com/bioedca/tether/issues/2179); the record itself is approved on its
+  own Decision Desk card at the pull request's head)
+- **PRD anchor:** §7.5 (cross-condition seed), §5 (data model)
+- **Milestone:** none (Sprint D2, charter [#2179](https://github.com/bioedca/tether/issues/2179))
+- **Issue:** [#1992](https://github.com/bioedca/tether/issues/1992); builds on
+  [ADR-0035](0035-portable-model-persistence.md) (the model file),
+  [ADR-0036](0036-label-weighting-cold-start-decay.md) (the seed weight),
+  [ADR-0121](0121-each-lock-takeover-leaves-a-record-in-the-project.md) and
+  [ADR-0126](0126-jobs-and-stale-marks-are-stored-in-the-project.md) (records under `/settings`)
+
+## Context and problem statement
+
+A curator can seed the ranker of a condition from the model of another condition (#644). The seed
+writes provisional labels to `/labels`. Then the first model of the condition is fitted on them,
+and its manifest keeps the `SeedRecord`: the source file and its SHA-256, the drift verdict, the
+override, the curator and the time.
+
+The first fit does not always finish. It is refused when every seed label is an accept, and the
+curator can cancel it. The labels then stay in the project, but no model holds the record. Pull
+request #1984 kept the record in the memory of the application, so it was lost when the project
+closed. A model fitted later trained on the seed labels and did not say so.
+
+Where does the record wait, which fit takes it, and when does it stop waiting?
+
+## Decision drivers
+
+- A model that trains on seed labels names the seed, however many sessions lie between the two.
+- A record is in a model once. After that, the model carries it from one retrain to the next.
+- A model file that the curator loads keeps its own seed record.
+- The schema is additive-only (ADR-0005). An older project opens as before, and an older Tether
+  reads a project that has the record.
+- HDF5 `r+` is not transactional, so the write order decides what a crash leaves (ADR-0023).
+
+## Considered options
+
+1. **A dataset `/settings/pending_seeds`, with one row for each seed and a state.**
+2. **Attributes on `/labels`, or new fields in its rows.** The record is then beside the labels.
+3. **A model file with no fit in it**, which holds only the seed record.
+4. **A row that is deleted when a model has the record.**
+
+## Decision outcome
+
+Option 1, in `src/tether/project/pending_seeds.py`.
+
+Option 2 changes a frozen table, or puts a record of one condition on a table of all conditions.
+Option 3 makes a model file that cannot sort a trace, and an older Tether refuses it as damaged.
+Option 4 leaves no trace of a seed that no model on this computer has any more, and a deletion
+that is cut short can lose the rows that still wait.
+
+**The row.** `/settings/pending_seeds` is a resizable 1-D compound dataset under the frozen
+`/settings` container. The first seed creates it. Each row has the fields of `SeedRecord` except
+`project`, and four more: `condition_id` (the condition that was seeded), `state`, `state_utc` and
+`app_version`. `project` is not stored, because it is the file that holds the row. So a project
+that was moved names its new path.
+
+**The states.** A row starts as `waiting`. When a model with the record has been saved, the row
+becomes `recorded`. Each earlier waiting row of the same condition then becomes `replaced`,
+because a model has one seed record and the newest seed counts. No row is removed.
+
+**The write order.** The row is written first, then the labels. A crash between the two leaves a
+row with no labels. It never leaves seed labels whose record is lost.
+
+**Whose seed it is.** A waiting row counts for a condition while a molecule that is in the
+condition **now** has, as its latest provisional label, one that this seed wrote (the same
+timestamp and seeded condition in `/labels`). This rule has four results:
+
+- a row whose labels were never written counts for no condition;
+- when the Conditions window corrects a condition, the seed goes with its molecules;
+- a subset with none of the seeded molecules, or a personal copy with no `/labels`, has no seed
+  that waits;
+- when two seeded conditions are merged, the newest seed counts, and the other one waits.
+
+**Which fit records it.** `read_retrain` gives the waiting seed of the condition to the fit when
+the model on disk has no seed record, or when there is no model. That includes a model that
+**Load model…** chose: its retrain trains on the seed labels, so it records their seed. When the
+loaded model has a seed record of its own, that record stays, and the waiting seed stays in the
+project. The **Ranker** dock says that a seed waits, or that the project keeps it.
+
+**When it is settled.** `save_retrain` sets the state after the model is saved. If that write
+fails, the model still has the record. A later fit carries it forward from the model, and the
+next save sets the state.
+
+**Schema version: no change.** The dataset is absent from a new project, so
+`schema/schema_frozen.json` does not change and `scripts/dump_schema.py --check` passes. An older
+Tether ignores the dataset. A model that it fits on the seed labels has no seed record, and the
+next retrain in a newer Tether adds it.
+
+### Consequences
+
+- Good: the provenance of a seed no longer depends on one session of the application.
+- Good: the application has no memory of its own to keep in step. It reads the project.
+- Trade-off: a model has one seed record. A model that trains on the labels of two seeds names
+  one of them. The project keeps the other as `waiting`.
+- Trade-off: a row holds a curator's name and the full path of a file. A copy for sharing
+  (`curator_alias`, #620) leaves the dataset out, as it does the deposit metadata. The labels stay
+  in the copy, with aliases, and a model that is fitted there does not name their seed.
+- Trade-off: to find the condition of a waiting seed, Tether reads `/labels` once. A project
+  with no waiting seed does not pay for this.
+
+## More information
+
+- Code: `src/tether/project/pending_seeds.py`, `read_retrain` and `save_retrain` in
+  `src/tether/services/ranking.py`, `write_seed_held` in `src/tether/services/ranking_seed.py`.
+- Tests: `tests/test_project_pending_seeds.py`, `tests/test_services_ranking_seed.py`,
+  `tests/test_gui_ranker_seed.py`.
+- Docs: [`docs/reference/tether-format.md`](../reference/tether-format.md) and
+  [`docs/how-to/curate-traces.md`](../how-to/curate-traces.md).
