@@ -41,6 +41,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.analysis.rate_bounds
 
+::: tether.analysis.region
+
 ::: tether.analysis.replicates
 
 ::: tether.analysis.saved_selection
