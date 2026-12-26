@@ -33,14 +33,21 @@ accessible description in Qt, so for a menu action the gate puts **Go to this st
 same menu, directly after the action: its name names the step. The entries of the curation
 keys would repeat it, so the shell takes it out after most of them (#1932): each group of the
 **Curation** menu has it after another entry, and the submenus **Assign category** and
-**Move analysis window** have it once, as their last item (#2130). A widget gets the same action
-on a tool button from [`RequirementGate.make_go_button`][], which the section puts next to
-the control.
+**Move analysis window** have it once, as their last item (#2130).
+
+The menu itself says why its entries are grey (#2288), because the macOS menu bar shows no
+tooltip and the status bar never shows the text of a disabled entry. [`set_menu_reason`][]
+puts the reason above the first entry it is for, as disabled text, once for all the entries
+of that menu with the same reason. The gate calls it for a menu action.
+
+A widget gets **Go to this step** on a tool button from
+[`RequirementGate.make_go_button`][], which the section puts next to the control.
 Both take the keyboard focus, because they are enabled while the control is not.
 """
 
 from __future__ import annotations
 
+import textwrap
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -51,6 +58,7 @@ __all__ = [
     "GO_TO_STEP_TEXT",
     "NO_PROJECT_TEXT",
     "PROJECT_OPEN",
+    "REASON_LINE_PROPERTY",
     "REQUIREMENTS",
     "REQUIREMENT_PROPERTY",
     "Requirement",
@@ -59,6 +67,7 @@ __all__ = [
     "STATE_REQUIREMENTS",
     "StateRequirement",
     "requirement_status",
+    "set_menu_reason",
     "state_requirement_reason",
 ]
 
@@ -76,6 +85,15 @@ PROJECT_OPEN = "project"
 #: The Qt dynamic property that a gated control carries: the stage key of its requirement.
 #: The ratchet test of #898 reads it to find the disabled controls with no requirement.
 REQUIREMENT_PROPERTY = "tetherRequirement"
+
+#: The Qt dynamic property of a menu item that is a line of a reason, and no command (#2288).
+REASON_LINE_PROPERTY = "tetherReasonLine"
+
+#: The Qt dynamic property of a menu entry that holds why it is grey, or ``""`` (#2288).
+_REASON_PROPERTY = "tetherReason"
+
+#: The most characters in one line of a menu's reason. A menu is as wide as its longest item.
+_REASON_LINE_CHARS = 70
 
 
 @dataclass(frozen=True)
@@ -215,6 +233,44 @@ def state_requirement_reason(control: str, state: str) -> str | None:
     return f"Not available: {requirement.control} needs {requirement.needs}. {state_line(state)}"
 
 
+def set_menu_reason(entry: Any, reason: str) -> None:
+    """Show in each menu of ``entry`` why it is grey, or nothing more for ``""`` (#2288).
+
+    The reason is text above the first entry of the menu that has it, so it shows once for
+    all the entries with the same reason. It is disabled items of the menu, one for each
+    line, because the native menu bar of macOS shows no widget and no line break.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    if (entry.property(_REASON_PROPERTY) or "") == reason:
+        return
+    entry.setProperty(_REASON_PROPERTY, reason)
+    for menu in entry.associatedObjects():
+        if isinstance(menu, QtWidgets.QMenu):
+            _sync_reason_lines(menu)
+
+
+def _sync_reason_lines(menu: Any) -> None:
+    """Make the lines of ``menu`` again from the reasons its entries hold now."""
+    from pyqtgraph.Qt import QtGui
+
+    first: dict[str, Any] = {}
+    for action in menu.actions():
+        if action.property(REASON_LINE_PROPERTY):
+            menu.removeAction(action)
+            action.deleteLater()
+        elif reason := action.property(_REASON_PROPERTY):
+            first.setdefault(reason, action)
+    for reason, entry in first.items():
+        for text in textwrap.wrap(reason, _REASON_LINE_CHARS, break_on_hyphens=False):
+            line = QtGui.QAction(text.replace("&", "&&"), menu)  # a lone & marks a mnemonic
+            # On macOS Qt moves an item to the application menu for a word such as "Settings".
+            line.setMenuRole(QtGui.QAction.MenuRole.NoRole)
+            line.setProperty(REASON_LINE_PROPERTY, True)
+            line.setEnabled(False)
+            menu.insertAction(entry, line)
+
+
 class RequirementGate:
     """The one helper that disables a control until its requirement is met (#898).
 
@@ -344,6 +400,8 @@ class RequirementGate:
         control.setStatusTip(status.reason or self._status_tip)
         if self._is_widget:
             control.setAccessibleDescription(status.reason or self._description)
+        else:
+            set_menu_reason(control, status.reason)
         title = None if status.section is None else self._section_title(status.section)
         self._target = status.section if title is not None else None
         offered = self._target is not None
