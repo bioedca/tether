@@ -569,6 +569,20 @@ def _plot_entry_delegate(view: Any, description_role: int, reason_role: int) -> 
     return _PlotEntry(view)
 
 
+def _layer_row_delegate(view: Any) -> Any:
+    """Return the delegate that keeps each row of ``view`` as wide as the list (#2410).
+
+    The list makes a row as wide as its size hint asks, and then cuts it with no ellipsis.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class _LayerRow(QtWidgets.QStyledItemDelegate):
+        def sizeHint(self, option: Any, index: Any) -> Any:  # noqa: N802 - Qt override
+            return QtCore.QSize(0, super().sizeHint(option, index).height())
+
+    return _LayerRow(view)
+
+
 def _unique(label: str, taken: set[str]) -> str:
     """``label``, or ``label (2)``, ``label (3)``… when a series already has that name."""
     if label not in taken:
@@ -983,6 +997,10 @@ class AnalysisSection:
         self._unfitted: dict[str, int] = {}
         # The model an **Idealize now…** fit changed the plot to, and the one before (#1978).
         self._model_change: tuple[str, str] | None = None
+        # For the states that a plot reads: the model and its number of states at the last draw
+        # (``None``: not read). Then the states that a change of the model reset (#2410).
+        self._states_read: dict[tuple[str, ...], tuple[str | None, int | None]] = {}
+        self._state_reset: tuple[dict[str, int], str] | None = None
         self._guide_url = about.docs_page_url(APPARENT_E_GUIDE)
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
@@ -1102,6 +1120,9 @@ class AnalysisSection:
         form.addWidget(QtWidgets.QLabel("Layers"))
         self._layers = QtWidgets.QListWidget()
         self._layers.setObjectName("analysis-layers")
+        # A row that is too long ends in an ellipsis, and its tooltip has the whole text (#2410).
+        self._layers.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._layers.setItemDelegate(_layer_row_delegate(self._layers))
         form.addWidget(self._layers, 1)
 
         buttons = QtWidgets.QHBoxLayout()
@@ -2320,6 +2341,7 @@ class AnalysisSection:
         self._reload_models(reset_states=False)
         self._sync_plot_tip()
         spec = plot_spec(self.plot_id)
+        self._reset_missing_states(spec.state_defaults())
         states = {name: box.value() for name, box in self._state_boxes.items()}
         self._rule_words, self._rule_left_out = {}, {}
         try:
@@ -2528,14 +2550,21 @@ class AnalysisSection:
             self._idealize_now()
 
     def _sync_model_change(self) -> None:
-        """Say which model the plot changed to, while it is the one the plot reads."""
+        """Say which model the plot changed to and which states it reset, while both hold."""
         if self._model_change is not None and self._model_change[0] != self.model_name:
             self._model_change = None  # another model was chosen since
         change = self._model_change if plot_spec(self.plot_id).needs_model else None
-        self._model_change_label.setText(
-            "" if change is None else f"Plot now uses model {change[0]} (previously {change[1]})."
-        )
-        self._model_change_label.setVisible(change is not None)
+        lines = []
+        if change is not None:
+            lines.append(f"Plot now uses model {change[0]} (previously {change[1]}).")
+        if self._state_reset is not None:
+            states, words = self._state_reset
+            if any(self._state_boxes[name].value() != value for name, value in states.items()):
+                self._state_reset = None  # another state was chosen since
+            elif tuple(states) == plot_spec(self.plot_id).states:
+                lines.append(words)
+        self._model_change_label.setText("\n".join(lines))
+        self._model_change_label.setVisible(bool(lines))
 
     def _sync_unfitted(self) -> None:
         """Count each layer's molecules with no fit in the model, and offer to fit them."""
@@ -2676,6 +2705,41 @@ class AnalysisSection:
         self._levels_key, self._levels = key, sorted(levels, key=order)
         return self._levels
 
+    def _reset_missing_states(self, defaults: Mapping[str, int]) -> None:
+        """Give the plot its starting states when its model changed to one without a chosen state.
+
+        ``defaults`` holds the states that the plot reads. The model changed when it has another
+        name or another number of states than at the last draw of these states (#2410). So a
+        state that a person or an opened composition gives to the same model is not changed: the
+        preview says why it cannot be drawn. A model without the starting states changes nothing.
+        """
+        if not defaults:
+            return
+        # A composition can name a model that the project does not have yet.
+        name = self.model_name if self._pinned_model is None else self._pinned_model[0]
+        key = tuple(defaults)
+        n_states = len(self._state_levels())
+        if not n_states:  # not read, so the next draw compares with what the last one read
+            self._states_read.setdefault(key, (name, None))
+            return
+        before = self._states_read.get(key)
+        self._states_read[key] = (name, n_states)
+        if before in (None, (name, None), (name, n_states)):
+            return
+        self._state_reset = None
+        chosen = {self._state_boxes[state].value() for state in defaults}
+        missing = sorted(value for value in chosen if value >= n_states)
+        if not missing or max(defaults.values()) >= n_states:
+            return
+        for state, value in defaults.items():
+            blocker = self._state_boxes[state].blockSignals(True)
+            self._state_boxes[state].setValue(value)
+            self._state_boxes[state].blockSignals(blocker)
+        lacking = " or ".join(f"state {value}" for value in missing)
+        now = ", ".join(f"{_STATE_LABELS[state]} {value}" for state, value in defaults.items())
+        words = f"Model {name} does not have {lacking}. The plot now uses: {now}."
+        self._state_reset = (dict(defaults), words)
+
     def _sync_state_choice(self) -> None:
         """Fill the E-level chooser from the model, and select the state the plot reads."""
         combo = self._state_choice
@@ -2727,7 +2791,8 @@ class AnalysisSection:
     def _sync_layer_texts(self) -> None:
         """Write each layer row: the name, the rule of a finished curation, the stale badge.
 
-        The row's tooltip is the layer's population line (#1973).
+        The row's tooltip is the layer's population line (#1973). When the row says more than
+        the name, the whole row is above that line, because the list can cut its end (#2410).
         """
         badges = {entry.label: entry.badge() for entry in self._outcome.staleness}
         from pyqtgraph.Qt import QtGui  # noqa: PLC0415
@@ -2739,8 +2804,10 @@ class AnalysisSection:
                 continue
             # The rule of a finished curation, then the stale badge (#1927, #375).
             extras = [self._rule_words.get(series.label), badges.get(series.label)]
-            item.setText(" — ".join([series.label, *(e for e in extras if e is not None)]))
-            item.setToolTip(lines.get(series.label, ""))
+            text = " — ".join([series.label, *(e for e in extras if e is not None)])
+            item.setText(text)
+            tip = [text] if text != series.label else []
+            item.setToolTip("\n".join([*tip, *filter(None, [lines.get(series.label)])]))
             swatch = QtGui.QIcon()
             if series.color is not None:
                 pixmap = QtGui.QPixmap(12, 12)
@@ -2809,6 +2876,8 @@ class AnalysisSection:
                 self._model_combo.blockSignals(blocker)
         if not reset_states:
             return
+        self._states_read.clear()
+        self._state_reset = None
         for name, value in {"state": 0, "init_state": 0, "final_state": 1}.items():
             box = self._state_boxes[name]
             blocker = box.blockSignals(True)

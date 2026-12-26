@@ -239,7 +239,8 @@ model in **Idealization model**. A fit from a menu does not change the model of 
 **Dwell-time survival** draws one state of the fit. **State** lists each state by its E
 level, the lowest first, for example `E ≈ 0.35 (state 1)`. The level is the mean that the fit
 found for the state, in apparent E. The number in brackets is the state's index, which the
-figure title and a saved composition use.
+figure title and a saved composition use. If a new model lacks the chosen
+state, the plot returns to its first states and a line says so.
 
 A line above the figure counts the dwells and the molecules behind each series' curve. Where a
 fit is drawn, it also gives the R² of the fit, for example:
