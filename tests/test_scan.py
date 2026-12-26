@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import shutil
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,13 +39,15 @@ from tether.idealize.driver import SidecarError  # noqa: E402
 from tether.idealize.supervisor import ProbeResult  # noqa: E402
 from tether.imaging.extract import read_molecules, read_traces  # noqa: E402
 from tether.io.filename import parse_filename  # noqa: E402
-from tether.project import Project, jobs, lock  # noqa: E402
+from tether.project import Project, approvals, jobs, lock  # noqa: E402
+from tether.project import _guarded_publish as publish  # noqa: E402, PLC2701
 from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project import idealize as core  # noqa: E402
 from tether.project import readiness as rd  # noqa: E402
 from tether.project import scan as store  # noqa: E402
 from tether.project import scan_active as active  # noqa: E402
 from tether.project.conditions import register_condition  # noqa: E402
+from tether.project.correction_states import _transition_lock  # noqa: E402, PLC2701
 from tether.project.export import export_subset_tether  # noqa: E402
 from tether.project.labels import reject  # noqa: E402
 from tether.services import recipe  # noqa: E402
@@ -553,6 +556,68 @@ def test_a_name_that_a_model_takes_during_the_fit_is_refused(frozen, sidecar) ->
     (fit,) = service.run(_request(path, nstates=(2,))).fits
     assert fit.state == "failed" and "already has a fit named" in fit.error
     assert store.read_scan_candidates(path) == []
+
+
+def test_an_approval_that_another_thread_records_while_a_fit_is_stored_stays(
+    frozen, sidecar, monkeypatch
+) -> None:
+    path, _ = frozen
+    evidence = path.with_name("map.json")
+    evidence.write_text("{}", encoding="utf-8")
+    copy, others = publish.copy2, []
+    with _locked(Project.open(path)) as project:
+
+        def copy_then_approve(source, stage):
+            copy(source, stage)
+            if not str(stage).endswith(".scan.tmp"):
+                return
+            other = threading.Thread(
+                target=approvals.record_approval,
+                args=(project,),
+                kwargs={
+                    "step": "map.accept",
+                    "subject": f"map-{len(others)}",
+                    "by": "person",
+                    "actor": "B",
+                    "report": evidence,
+                },
+                daemon=True,
+            )
+            others.append(other)
+            other.start()
+            other.join(timeout=0.3)  # never without a limit: it waits until the fit is stored
+
+        monkeypatch.setattr(publish, "copy2", copy_then_approve)
+        result = service.run_held(_request(path, nstates=(1, 2)), project)
+        for other in others:
+            other.join(timeout=10)
+            assert not other.is_alive()
+    assert result.failed == () and len(store.read_scan_candidates(path)) == len(others) == 2
+    assert {a.subject for a in approvals.read_approvals(path)} == {"map-0", "map-1"}
+
+
+def test_a_thread_that_has_the_transition_lock_can_record_an_approval(frozen) -> None:
+    path, _ = frozen
+    evidence = path.with_name("map.json")
+    evidence.write_text("{}", encoding="utf-8")
+    with _locked(Project.open(path)) as project:
+
+        def approve() -> None:
+            with _transition_lock(path):
+                approvals.record_approval(
+                    project,
+                    step="map.accept",
+                    subject="map-1",
+                    by="person",
+                    actor="B",
+                    report=evidence,
+                )
+
+        writer = threading.Thread(target=approve, daemon=True)  # a test that hangs still ends
+        writer.start()
+        writer.join(timeout=10)
+        assert not writer.is_alive()
+    assert [a.subject for a in approvals.read_approvals(path)] == ["map-1"]
 
 
 def test_the_settings_of_a_scan_reach_the_fit_and_are_stored(frozen, sidecar) -> None:
