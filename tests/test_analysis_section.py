@@ -3281,6 +3281,23 @@ def test_a_change_of_model_behind_another_plot_starts_the_states_again(section, 
     assert section.model_change_text.startswith("Model two does not have state 2.")
 
 
+def test_each_plot_keeps_the_line_about_its_own_states(section, two_models) -> None:
+    path, _keys = two_models
+    section.set_project(path)
+    section.set_plot(_PROBABILITY)
+    section.set_model(MODEL)
+    section.state_boxes["init_state"].setValue(2)
+    section.set_plot(_DWELL)
+    section.state_boxes["state"].setValue(2)
+    section.set_model("two")
+    dwell = "Model two does not have state 2. The plot now uses: State 0."
+    assert section.model_change_text == dwell
+    section.set_plot(_PROBABILITY)
+    assert section.model_change_text == dwell.replace("State 0", "From state 0, To state 1")
+    section.set_plot(_DWELL)
+    assert section.model_change_text == dwell
+
+
 def test_the_same_model_fitted_again_with_fewer_states_starts_the_states_again(
     section, two_models
 ) -> None:

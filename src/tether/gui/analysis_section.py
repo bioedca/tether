@@ -1000,7 +1000,7 @@ class AnalysisSection:
         # For the states that a plot reads: the model and its number of states at the last draw
         # (``None``: not read). Then the states that a change of the model reset (#2410).
         self._states_read: dict[tuple[str, ...], tuple[str | None, int | None]] = {}
-        self._state_reset: tuple[dict[str, int], str] | None = None
+        self._state_resets: dict[tuple[str, ...], tuple[list[int], str]] = {}
         self._guide_url = about.docs_page_url(APPARENT_E_GUIDE)
         self._project: Path | None = None
         self._series: list[PlotSeries] = []
@@ -2557,12 +2557,13 @@ class AnalysisSection:
         lines = []
         if change is not None:
             lines.append(f"Plot now uses model {change[0]} (previously {change[1]}).")
-        if self._state_reset is not None:
-            states, words = self._state_reset
-            if any(self._state_boxes[name].value() != value for name, value in states.items()):
-                self._state_reset = None  # another state was chosen since
-            elif tuple(states) == plot_spec(self.plot_id).states:
+        states = plot_spec(self.plot_id).states
+        if states in self._state_resets:
+            values, words = self._state_resets[states]
+            if [self._state_boxes[name].value() for name in states] == values:
                 lines.append(words)
+            else:
+                del self._state_resets[states]  # another state was chosen since
         self._model_change_label.setText("\n".join(lines))
         self._model_change_label.setVisible(bool(lines))
 
@@ -2726,7 +2727,7 @@ class AnalysisSection:
         self._states_read[key] = (name, n_states)
         if before in (None, (name, None), (name, n_states)):
             return
-        self._state_reset = None
+        self._state_resets.pop(key, None)
         chosen = {self._state_boxes[state].value() for state in defaults}
         missing = sorted(value for value in chosen if value >= n_states)
         if not missing or max(defaults.values()) >= n_states:
@@ -2738,7 +2739,7 @@ class AnalysisSection:
         lacking = " or ".join(f"state {value}" for value in missing)
         now = ", ".join(f"{_STATE_LABELS[state]} {value}" for state, value in defaults.items())
         words = f"Model {name} does not have {lacking}. The plot now uses: {now}."
-        self._state_reset = (dict(defaults), words)
+        self._state_resets[key] = (list(defaults.values()), words)
 
     def _sync_state_choice(self) -> None:
         """Fill the E-level chooser from the model, and select the state the plot reads."""
@@ -2877,7 +2878,7 @@ class AnalysisSection:
         if not reset_states:
             return
         self._states_read.clear()
-        self._state_reset = None
+        self._state_resets.clear()
         for name, value in {"state": 0, "init_state": 0, "final_state": 1}.items():
             box = self._state_boxes[name]
             blocker = box.blockSignals(True)
