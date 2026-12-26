@@ -17,7 +17,7 @@ dialog uses these functions:
   weight of each label follows its source).
 * [`with_threshold_reason`][] gives the state that a redo writes for a molecule whose reject
   was stored without its reason.
-* [`rejected_keys`][] reads the rejected molecules that a project fit includes when the
+* [`rejected_counts`][] counts the rejected molecules that a project fit includes when the
   **Exclude rejected** box is off.
 
 Like [`tether.services.ranking`][], these are plain functions and not registered service
@@ -46,7 +46,6 @@ __all__ = [
     "ThresholdRejectResult",
     "model_identity",
     "rejected_counts",
-    "rejected_keys",
     "threshold_candidates",
     "threshold_reject_held",
     "with_threshold_reason",
@@ -290,39 +289,16 @@ def with_threshold_reason(
     return replace(snapshot, reason=REJECT_REASON_THRESHOLD, note=model, value=float(threshold))
 
 
-def rejected_keys(project: Any, condition: str | None = None) -> list[str]:
-    """Return the ``molecule_key`` of each rejected row (``curation_label`` < 0), in order.
-
-    Each key appears once. With ``condition``, only the keys of that condition. The project
-    fit takes these with its accepted molecules when the **Exclude rejected** box is off
-    (#643).
-    """
-    from tether.imaging.extract import read_molecules  # noqa: PLC0415
-
-    molecules = read_molecules(project.path)
-    keys: list[str] = []
-    for key, label in zip(molecules["molecule_key"], molecules["curation_label"], strict=True):
-        if int(label) < 0:
-            keys.append(key.decode() if isinstance(key, bytes) else str(key))
-    keys = list(dict.fromkeys(keys))
-    if condition is None:
-        return keys
-    members = set(project.molecules_by_condition().get(condition, ()))
-    return [k for k in keys if k in members]
-
-
 def rejected_counts(project: Any, conditions: Sequence[str] = ()) -> dict[str | None, int]:
-    """Count the rejected molecule keys of *project*: ``None`` for all, then each condition.
+    """Count the rejected molecules of *project*: ``None`` for all, then each condition.
 
     The counts beside the accepted ones of
     [`FitFacts`][tether.services.idealize.FitFacts], so **Idealize project…** can start a fit
-    of rejected molecules alone when the **Exclude rejected** box is off (#643).
+    of rejected molecules alone when the **Exclude rejected** box is off (#643). Each molecule
+    counts by its own row ([`fit_scopes`][tether.services.idealize.fit_scopes]), as the fit
+    takes it, so two that share a ``molecule_key`` count as two (#2348).
     """
-    every = rejected_keys(project)
-    counts: dict[str | None, int] = {None: len(every)}
-    if conditions:
-        by_condition = project.molecules_by_condition()
-        for condition in conditions:
-            members = set(by_condition.get(condition, ()))
-            counts[condition] = sum(1 for k in every if k in members)
-    return counts
+    from tether.services.idealize import fit_scopes  # noqa: PLC0415
+
+    scopes = fit_scopes(project, conditions)
+    return {condition: len(scope.ids("rejected")) for condition, scope in scopes.items()}
