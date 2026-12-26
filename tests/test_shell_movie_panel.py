@@ -1495,6 +1495,53 @@ def test_on_the_simple_movie_canvas_a_curation_key_is_the_shells_and_not_naparis
     np.testing.assert_array_equal(panel.donor_layer.data, donor)
 
 
+def _frame_field(shell):
+    """Return napari's field for the frame number, which is beside its frame slider."""
+    return shell.movie_panel.viewer.window._qt_viewer.dims.slider_widgets[0].curslice_label
+
+
+@needs_napari
+@needs_gl
+def test_with_a_movie_open_tab_goes_through_the_movie_dock_and_leaves_it(
+    section_shell, qtbot
+) -> None:
+    from test_gui_factor_review import _tab_round
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=True)
+    _activate(shell, qtbot)
+    # Each round fails at the first control that it reaches twice before the list (#2246).
+    forward = _tab_round(shell, qtbot, shell.molecule_list, "Key_Tab")
+    back = _tab_round(shell, qtbot, shell.molecule_list, "Key_Backtab")
+    panel = shell.movie_panel
+    for stops in (forward, back):
+        assert {panel.contrast_slider, panel.fit_button, _frame_field(shell)} <= set(stops)
+    assert set(forward) == set(back)
+
+
+@needs_napari
+@needs_gl
+def test_enter_in_the_frame_number_shows_that_frame_and_leaves_the_field(
+    section_shell, qtbot
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=True)
+    _activate(shell, qtbot)
+    panel, field = shell.movie_panel, _frame_field(shell)
+    frame = panel.current_frame + 2
+    field.setFocus()
+    field.selectAll()
+    qtbot.keyClicks(field, str(frame))
+    qtbot.keyClick(field, QtCore.Qt.Key.Key_Return)
+    assert panel.current_frame == frame
+    # The viewer has the focus again. The key is not also Jump to movie spot, which gives the
+    # focus to the Trace dock.
+    assert QtWidgets.QApplication.focusWidget() is panel.viewer.window._qt_viewer.dims
+
+
 def test_the_import_dock_holds_no_napari_viewer(section_shell) -> None:
     shell = section_shell("prepare")
     page = shell.import_page

@@ -748,6 +748,55 @@ class NapariMoviePanel:
         self._key_targets = (qt_viewer.canvas.native, qt_viewer, window)
         for target in self._key_targets:
             target.installEventFilter(self._key_filter)
+        self._tame_frame_fields()
+
+    def _tame_frame_fields(self) -> None:
+        """Let Tab leave the fields of the frame slider, and keep their Enter (#2246).
+
+        napari 0.5.6 ends each edit of the frame number and of the axis name with
+        ``qt_dims.setFocus()``. Qt also ends the edit of a field that loses the focus, so the
+        dims widget took the focus back from the next control, and Tab went round in the dock.
+        Now it takes the focus only while no widget has it: after Enter, for which napari
+        clears the focus of the field first.
+        """
+        from qtpy.QtCore import QEvent, QObject, Qt
+        from qtpy.QtWidgets import QApplication, QWidget
+
+        qt_dims = self._qt_viewer.dims
+
+        def _focus_when_free() -> None:
+            if QApplication.focusWidget() is None:
+                QWidget.setFocus(qt_dims)
+
+        qt_dims.setFocus = _focus_when_free
+
+        class _FieldEnter(QObject):
+            """Give Enter to the field alone.
+
+            A line edit ignores Enter after its edit ends, so Qt passes the key to the parent
+            widget. The field has lost the focus by then, and the Tether window took the key as
+            **Jump to movie spot**.
+            """
+
+            def eventFilter(self, watched: object, event: QEvent) -> bool:  # noqa: N802
+                if event.type() != QEvent.Type.KeyPress or event.key() not in (
+                    Qt.Key.Key_Return,
+                    Qt.Key.Key_Enter,
+                ):
+                    return False
+                watched.event(event)
+                event.accept()
+                return True
+
+        self._field_filter = _FieldEnter(self.qt_window)
+        self._watch_frame_fields()
+        # Last, so after napari has built the fields again for the new number of axes.
+        self._viewer.dims.events.ndim.connect(self._watch_frame_fields, position="last")
+
+    def _watch_frame_fields(self, _event: object = None) -> None:
+        for slider in self._qt_viewer.dims.slider_widgets:
+            for field in (slider.curslice_label, slider.axis_label):
+                field.installEventFilter(self._field_filter)
 
     @staticmethod
     def _allowed_key(event: object) -> bool:
@@ -1066,9 +1115,11 @@ class NapariMoviePanel:
         self.disconnect_spot_clicks()
         self.disconnect_frame_changed()
         self._viewer.dims.events.current_step.disconnect(self._on_dims_step)
+        self._viewer.dims.events.ndim.disconnect(self._watch_frame_fields)
         for target in self._key_targets:
             target.removeEventFilter(self._key_filter)
         self._key_filter.deleteLater()
+        self._field_filter.deleteLater()
         if self._switcher is not None:
             self._switcher.deleteLater()
             self._switcher = None
