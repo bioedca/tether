@@ -1207,7 +1207,7 @@ def render_histogram1d(
     | Sequence[tuple[str, Histogram1D | HistogramBootstrapCI]],
     *,
     overlay: ModelGaussianOverlay | Sequence[ModelGaussianOverlay | None] | None = None,
-    title: str = "FRET-efficiency histogram (A1)",
+    title: str = "FRET-efficiency histogram",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the A1 1-D population FRET-efficiency histogram (Appendix C A1).
@@ -1238,7 +1238,7 @@ def render_histogram1d(
         sum. With a series sequence, pass one overlay (or ``None``) per series,
         in series order. The default ``None`` draws no overlay.
     title : str, optional
-        The axes title. The default is ``"FRET-efficiency histogram (A1)"``.
+        The axes title. The default is ``"FRET-efficiency histogram"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches).
@@ -1347,6 +1347,7 @@ def render_histogram1d(
     ax.set_xlabel(_e_axis_label(first))
     ax.set_ylabel("Density" if first.density else "Counts")
     ax.set_title(title)
+    _note_molecule_bands(ax, [h for _, h in series])
     _series_legend(ax, handles, loc="upper left", fontsize=8, frameon=False)
     _record_series(
         fig,
@@ -1375,6 +1376,39 @@ def _refuse_corrected_overlay(
             )
 
 
+#: The font size of the lines under a title, and the height of one of them, in points.
+_NOTE_SIZE, _NOTE_LINE = 7.0, 10.5
+_NOTE_GID = "tether-note-under-title"
+
+
+def _note_under_title(ax: Any, lines: Iterable[str]) -> None:
+    """Add small ``lines`` between the title and the axes, where they cover no data."""
+    (note,) = [t for t in ax.texts if t.get_gid() == _NOTE_GID] or [
+        ax.annotate(
+            "",
+            xy=(0.5, 1.0),
+            xycoords="axes fraction",
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=_NOTE_SIZE,
+            gid=_NOTE_GID,
+        )
+    ]
+    text = [*note.get_text().split("\n"), *lines] if note.get_text() else list(lines)
+    note.set_text("\n".join(text))
+    ax.set_title(ax.get_title(), pad=6.0 + _NOTE_LINE * len(text))
+
+
+def _note_molecule_bands(ax: Any, hists: Iterable[Histogram1D | HistogramBootstrapCI]) -> None:
+    """Say what a bootstrap band is an interval of: it knows nothing of replicates (ADR-0180)."""
+    levels = dict.fromkeys(h.ci_level for h in hists if isinstance(h, HistogramBootstrapCI))
+    if levels:
+        said = ", ".join(f"{level:.0%}" for level in levels)
+        _note_under_title(ax, [f"Pointwise {said} CI of molecules (technical variation only)"])
+
+
 def _overlay_records(overlays: Sequence[ModelGaussianOverlay | None]) -> list[dict[str, object]]:
     """The model overlay of each series, as its provenance record (``None`` when none).
 
@@ -1388,7 +1422,7 @@ def _one_histogram1d(
     hist: Histogram1D | HistogramBootstrapCI,
     *,
     overlay: ModelGaussianOverlay | None = None,
-    title: str = "FRET-efficiency histogram (A1)",
+    title: str = "FRET-efficiency histogram",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_histogram1d`` has always drawn."""
@@ -1433,6 +1467,8 @@ def _one_histogram1d(
     ax.set_xlabel(_e_axis_label(base))
     ax.set_ylabel("Density" if base.density else "Counts")
     ax.set_title(title)
+    if ci is not None:
+        _note_molecule_bands(ax, [ci])
     n_mol = base.n_molecules
     if n_mol is not None:
         ax.annotate(
@@ -1462,7 +1498,7 @@ def _one_histogram1d(
 def render_histogram2d(
     hist: Histogram2D | Sequence[tuple[str, Histogram2D]],
     *,
-    title: str = "Time-vs-signal heatmap (A2)",
+    title: str = "Time-vs-signal heatmap",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the A2 2-D time-vs-signal occupancy heatmap (Appendix C A2).
@@ -1484,7 +1520,7 @@ def render_histogram2d(
         otherwise. Apparent FRET efficiency is unitless.
     title : str, optional
         The axes title, or for several series the figure title above the panels. The
-        default is ``"Time-vs-signal heatmap (A2)"``.
+        default is ``"Time-vs-signal heatmap"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches) for one heatmap, and a size that fits
@@ -1571,7 +1607,7 @@ def render_histogram2d(
 def _one_histogram2d(
     hist: Histogram2D,
     *,
-    title: str = "Time-vs-signal heatmap (A2)",
+    title: str = "Time-vs-signal heatmap",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_histogram2d`` has always drawn."""
@@ -1634,7 +1670,7 @@ def render_transition_density(
         | Sequence[tuple[str, TransitionDensityPlot | SmoothedTransitionDensity]]
     ),
     *,
-    title: str = "Transition-density plot (B1)",
+    title: str = "Transition-density plot",
     figsize: tuple[float, float] | None = None,
     color_scale: str = DEFAULT_TDP_COLOR_SCALE,
 ) -> Figure:
@@ -1663,7 +1699,7 @@ def render_transition_density(
         efficiency is unitless.
     title : str, optional
         The axes title, or for several series the figure title above the panels. The
-        default is ``"Transition-density plot (B1)"``.
+        default is ``"Transition-density plot"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches) for one density, and a size that fits
@@ -1778,7 +1814,7 @@ def render_transition_density(
 def _one_transition_density(
     tdp: TransitionDensityPlot | SmoothedTransitionDensity,
     *,
-    title: str = "Transition-density plot (B1)",
+    title: str = "Transition-density plot",
     figsize: tuple[float, float] | None = None,
     color_scale: str = DEFAULT_TDP_COLOR_SCALE,
 ) -> Figure:
@@ -1888,7 +1924,7 @@ def render_dwell_survival(
         which.
     title : str or None, optional
         The axes title. The default ``None`` uses
-        ``"Dwell survival — state <state> (B2)"``, or ``"Dwell survival (B2)"`` for
+        ``"Dwell survival — state <state>"``, or ``"Dwell survival"`` for
         several series.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
@@ -1991,7 +2027,7 @@ def render_dwell_survival(
         notes.append(note)
     unit = "Dwell time (s)" if series[0][1].dt != 1.0 else "Dwell time (frames)"
     ax.set_ylabel("Survival $S(t)$")
-    ax.set_title(title if title is not None else "Dwell survival (B2)")
+    ax.set_title(title if title is not None else "Dwell survival")
     _series_legend(ax, handles, loc="upper right", fontsize=7, frameon=False)
     ax.annotate(
         "\n".join(notes),
@@ -2036,7 +2072,7 @@ def _one_dwell_survival(
     tau = np.asarray(analysis.tau, dtype="float64")
     survival = np.asarray(analysis.survival, dtype="float64")
     fit = analysis.fit
-    heading = title if title is not None else f"Dwell survival — state {analysis.state} (B2)"
+    heading = title if title is not None else f"Dwell survival — state {analysis.state}"
 
     fig = _new_figure(figsize)
     if fit is not None and fit.success:
@@ -2122,7 +2158,7 @@ def render_transition_prob(
         draws the same figure as the bare histogram. A probability is unitless.
     title : str or None, optional
         The axes title. The default ``None`` uses
-        ``"Transition-probability P(init → final) (B3)"``.
+        ``"Transition-probability P(init → final)"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches).
@@ -2200,7 +2236,7 @@ def render_transition_prob(
     ax.set_xlim(first.prob_range)
     ax.set_xlabel(f"{pair} per molecule")
     ax.set_ylabel("Density" if first.density else "Counts")
-    ax.set_title(title if title is not None else f"Transition-probability {pair} (B3)")
+    ax.set_title(title if title is not None else f"Transition-probability {pair}")
     _series_legend(ax, handles, loc="upper left", fontsize=8, frameon=False)
     _record_series(fig, series, display=_overlay_display(fig, len(series)))
     return fig
@@ -2218,7 +2254,7 @@ def _one_transition_prob(
     heading = (
         title
         if title is not None
-        else f"Transition-probability $P({hist.init_state}\\to{hist.final_state})$ (B3)"
+        else f"Transition-probability $P({hist.init_state}\\to{hist.final_state})$"
     )
 
     fig = _new_figure(figsize)
@@ -2252,7 +2288,7 @@ def _one_transition_prob(
 def render_state_number(
     counts: StateNumberCounts | Sequence[tuple[str, StateNumberCounts]],
     *,
-    title: str = "State-number distribution (C1)",
+    title: str = "State-number distribution",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the C1 state-number bar chart: molecules by number of occupied states.
@@ -2270,7 +2306,7 @@ def render_state_number(
         or an ordered sequence of ``(label, distribution)`` series. A one-series
         sequence draws the same figure as the bare distribution.
     title : str, optional
-        The axes title. The default is ``"State-number distribution (C1)"``.
+        The axes title. The default is ``"State-number distribution"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches).
@@ -2346,7 +2382,7 @@ def render_state_number(
 def _one_state_number(
     counts: StateNumberCounts,
     *,
-    title: str = "State-number distribution (C1)",
+    title: str = "State-number distribution",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_state_number`` has always drawn."""
@@ -2703,7 +2739,7 @@ def _count(n: int, noun: str) -> str:
 def render_per_condition_histograms(
     overlay: PerConditionHistograms | Sequence[tuple[str, PerConditionHistograms]],
     *,
-    title: str = "Per-condition FRET-efficiency histograms (A1)",
+    title: str = "Per-condition FRET-efficiency histograms",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the §7.7 per-condition overlay: every condition's A1 histogram on one axis.
@@ -2732,7 +2768,7 @@ def render_per_condition_histograms(
         draws the same figure as the bare overlay. Apparent FRET efficiency is unitless.
     title : str, optional
         The axes title, or for several series the figure title above the panels. The
-        default is ``"Per-condition FRET-efficiency histograms (A1)"``.
+        default is ``"Per-condition FRET-efficiency histograms"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches) for one overlay, and a size that fits
@@ -2812,7 +2848,7 @@ def render_per_condition_histograms(
 def _one_per_condition_histograms(
     overlay: PerConditionHistograms,
     *,
-    title: str = "Per-condition FRET-efficiency histograms (A1)",
+    title: str = "Per-condition FRET-efficiency histograms",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_per_condition_histograms`` has always drawn."""
@@ -2882,7 +2918,7 @@ def _sync_state_label(state: int) -> str:
 def render_transition_sync_histogram2d(
     hist: TransitionSyncHistogram2D | Sequence[tuple[str, TransitionSyncHistogram2D]],
     *,
-    title: str = "Transition-synchronized heatmap (A2b)",
+    title: str = "Transition-synchronized heatmap",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the A2 post-synchronized heatmap: occupancy around the selected transitions.
@@ -2911,7 +2947,7 @@ def render_transition_sync_histogram2d(
         otherwise. Apparent FRET efficiency is unitless.
     title : str, optional
         The axes title, or for several series the figure title above the panels. The
-        default is ``"Transition-synchronized heatmap (A2b)"``.
+        default is ``"Transition-synchronized heatmap"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches) for one heatmap, and a size that fits
@@ -3004,7 +3040,7 @@ def render_transition_sync_histogram2d(
 def _one_transition_sync_histogram2d(
     hist: TransitionSyncHistogram2D,
     *,
-    title: str = "Transition-synchronized heatmap (A2b)",
+    title: str = "Transition-synchronized heatmap",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_transition_sync_histogram2d`` has always drawn."""

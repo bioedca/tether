@@ -492,7 +492,7 @@ def test_the_state_line_names_the_next_action(shell, tmp_path) -> None:
     for label in (review._bt_state, review._gm_state, review._bl_state):
         text = label.text()
         assert text.startswith("Corrections: the γ evidence waits for your review"), text
-        assert "(GAMMA_REVIEW)" in text and "Next: " in text and "Approve" in text
+        assert "GAMMA_REVIEW" not in text and "Next: " in text and "Approve" in text
 
 
 # --- the bleedthrough page ---------------------------------------------------------------------
@@ -535,6 +535,10 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
     assert json.loads(report.read_text(encoding="utf-8"))["decision"]["factors"] == [named]
     assert _state(path) == "BLEEDTHROUGH_REQUIRED"  # cond-b still has no factor
     assert "Lee 2005" in [review._bt_table.item(0, c).text() for c in range(7)]
+
+    said = shell.messages.latest.text
+    assert said.startswith("Confirmed the bleedthrough factor of ")
+    assert said.endswith("). Corrections: the leakage factor α waits for your confirmation")
 
     review._bt_condition.setCurrentIndex(review._bt_condition.findData(B))
     review._bt_alpha.setText("0.07")
@@ -625,7 +629,8 @@ def test_a_confirmation_that_stores_nothing_writes_no_report_and_says_so(shell, 
         assert review.confirm_factor(), shell.messages.latest.text
         text = shell.messages.latest.text
         assert text.startswith("Nothing stored: the bleedthrough factor of cond-a"), text
-        assert "version 1" in text and "GAMMA_REVIEW" in text and "event" not in text
+        assert "version 1" in text and "event" not in text
+        assert text.endswith("Corrections: the γ evidence waits for your review"), text
     assert not (tmp_path / "g-reports").exists()
     assert path.read_bytes() == stored
 
@@ -661,6 +666,7 @@ def test_a_repeated_confirmation_sends_the_event_that_failed(shell, tmp_path, no
     assert _state(path) == "GAMMA_REVIEW"
     text = shell.messages.latest.text
     assert text.startswith("Nothing stored") and "pending event is sent now" in text, text
+    assert text.endswith("Corrections: the γ evidence waits for your review"), text
     assert sorted((tmp_path / "b-reports").iterdir()) == kept
 
 
@@ -808,6 +814,9 @@ def test_approve_freezes_the_factors_with_the_page_report(shell, qtbot, tmp_path
     (approval,) = [a for a in approvals.read_approvals(path) if a.step == "gamma.approve"]
     assert set(approval.report) == {report.name, report.with_suffix(".png").name}
     assert version.version == 1
+    assert shell.messages.latest.text == (
+        "Approved the correction factors as version 1; they are not applied yet"
+    )
     assert not review._gm_approve.isEnabled()
     assert "CALIBRATION_APPROVED" in review._gm_hint.text()
 
@@ -829,7 +838,8 @@ def test_too_many_exclusions_block_the_project_and_the_view_gives_the_ways_out(
     shell.refresh_readiness()
     assert review.current_page is review.blocked_page
     text = review._bl_reason.text()
-    assert "CALIBRATION_BLOCKED" in text and "insufficient" in text
+    assert " The corrections are blocked, so corrected analysis waits. " in text
+    assert "CALIBRATION_BLOCKED" not in text and "insufficient" in text
     assert "(1) new evidence" in text and "(2) an override that is valid and has a source" in text
     assert review._bl_donor_only.isEnabled()
     assert not review._bl_override.isEnabled()  # no condition failed: nothing to override
@@ -871,7 +881,9 @@ def test_include_sends_the_pending_event_of_a_stored_inclusion(
     assert review.set_contributor(include=True), shell.messages.latest.text
     _wait(shell, qtbot)
     assert _state(path) == "GAMMA_REVIEW"
-    assert "pending event is sent now" in shell.messages.latest.text
+    text = shell.messages.latest.text
+    assert "pending event is sent now" in text
+    assert text.endswith("Corrections: the γ evidence waits for your review"), text
     assert not review._gm_include.isEnabled()  # nothing waits any more
     assert "the contributor is included" in review._gm_include.toolTip()
     assert not review.set_contributor(include=True)
@@ -975,3 +987,288 @@ def test_save_report_writes_nothing_when_the_approvals_cannot_be_read(
     assert not target.with_suffix(".png").exists()
     text = shell.messages.latest.text
     assert f"cannot check {target} against the approvals" in text and "the store refused" in text
+
+
+# --- the reads that the window starts by itself (#2340) ----------------------------------------
+
+
+@pytest.fixture
+def quick_timers(shell):
+    """The two timers that read the project end after 10 ms, not after a pause of up to 1 s."""
+    for timer in (shell._readiness_refresh_timer, shell._analysis_refresh_timer):
+        timer.setInterval(10)
+    return shell
+
+
+@pytest.fixture
+def project_reads(shell, monkeypatch):
+    """Count the opens of a project file on the main thread while a task of the window runs."""
+    import threading
+
+    import h5py
+
+    reads: list[str] = []
+    real = h5py.File.__init__
+
+    def opened(self, name, *args, **kwargs):
+        main = threading.current_thread() is threading.main_thread()
+        if main and shell.is_idealizing and str(name).endswith(".tether"):
+            reads.append(str(name))
+        real(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(h5py.File, "__init__", opened)
+    return reads
+
+
+@pytest.fixture
+def running_task(shell, qtbot):
+    """Return a context in which a background task runs; it ends when the context ends."""
+    import threading
+    from contextlib import contextmanager
+
+    @contextmanager
+    def running():
+        end = threading.Event()
+        started = shell._tasks.start(end.wait, 20, label="A write", on_finished=lambda _: None)
+        assert started is not None
+        try:
+            yield
+        finally:
+            end.set()
+        _wait(shell, qtbot)
+
+    return running
+
+
+def test_an_exclusion_that_blocks_the_project_is_stored_when_the_readiness_timer_ends(
+    quick_timers, qtbot, tmp_path, monkeypatch
+) -> None:
+    """#2340: HDF5 refuses the event of the exclusion while the window reads the project."""
+    import threading
+    from concurrent.futures import wait
+
+    import h5py
+
+    from tether.project import correction_states as cs
+    from tether.services import status
+
+    shell = quick_timers
+    path = _gamma_project(tmp_path, [A] * 12)
+    with h5py.File(path, "r+") as f:  # with a map and no undecided molecule, γ is the next step
+        f["calibration"].create_group("map-1")
+        movies = f["movies"]["table"][:]
+        movies["calibration_id"] = "map-1"
+        f["movies"]["table"][...] = movies
+    review = _open(shell, path)
+    for trace in shell._traces:
+        shell.curation_project.accept(trace.molecule_key)
+    for row in range(2):
+        review._gm_table.selectRow(row)
+        review._gm_reason.setText("noisy step")
+        assert review.set_contributor(include=False), shell.messages.latest.text
+        _wait(shell, qtbot)
+    qtbot.waitUntil(lambda: not shell._readiness_refresh_timer.isActive(), timeout=5_000)
+    assert "review the γ contributors" in shell.next_step_text
+
+    writing, go_on = threading.Event(), threading.Event()
+    real_append, real_status = cs._append, status.project_status
+
+    def append(*args, **kwargs):
+        writing.set()
+        assert go_on.wait(20)
+        return real_append(*args, **kwargs)
+
+    def read(project):
+        future = shell._tasks.future
+        if future is not None:  # the file is open to read until the write has ended
+            with h5py.File(project, "r"):
+                go_on.set()
+                wait([future], timeout=20)
+        return real_status(project)
+
+    monkeypatch.setattr(cs, "_append", append)
+    monkeypatch.setattr(status, "project_status", read)
+    review._gm_table.selectRow(2)  # twelve contributors and a minimum of ten: the third blocks
+    review._gm_reason.setText("noisy step")
+    try:
+        assert review.set_contributor(include=False), shell.messages.latest.text
+        assert writing.wait(20)
+        with qtbot.waitSignal(shell._readiness_refresh_timer.timeout, timeout=5_000):
+            shell._queue_readiness_refresh()
+    finally:
+        go_on.set()
+    _wait(shell, qtbot)
+    assert "failed" not in shell.messages.latest.text, shell.messages.latest.text
+    assert _state(path) == "CALIBRATION_BLOCKED"
+    qtbot.waitUntil(lambda: "add γ evidence" in shell.next_step_text, timeout=5_000)
+
+
+def test_the_timers_read_the_project_only_after_a_running_task(
+    quick_timers, qtbot, tmp_path, project_reads, running_task, monkeypatch
+) -> None:
+    """#2340: the readiness, the row states and the Analyze plot follow once the task ends."""
+    shell = quick_timers
+    _open(shell, _gamma_project(tmp_path, [A] * 12))
+    done: list[str] = []
+    for owner, name in ((shell, "refresh_readiness"), (shell.analysis_section, "refresh")):
+        real = getattr(owner, name)
+        monkeypatch.setattr(
+            owner, name, lambda *a, real=real, name=name, **k: done.append(name) or real(*a, **k)
+        )
+    with running_task():
+        shell._queue_states_refresh()
+        shell._queue_analysis_refresh()
+        for timer in (shell._readiness_refresh_timer, shell._analysis_refresh_timer):
+            for _ in range(2):  # it starts again each time it ends
+                qtbot.waitSignal(timer.timeout, timeout=5_000).wait()
+        assert done == [] and project_reads == []
+        assert shell._states_refresh_due
+    qtbot.waitUntil(lambda: len(done) == 2, timeout=5_000)
+    assert sorted(done) == ["refresh", "refresh_readiness"]
+    assert not shell._states_refresh_due and project_reads == []
+    assert not shell._readiness_refresh_timer.isActive()
+
+
+def test_the_first_sort_of_the_ranker_waits_for_a_running_task(
+    quick_timers, qtbot, tmp_path, project_reads, running_task, monkeypatch
+) -> None:
+    """#2340: the sort selects the molecule again, which reads its stored path."""
+    from test_services_ranking import ranked_store
+    from tether.services import ranking
+
+    shell = quick_timers
+    project, keys = ranked_store(tmp_path, movies=1)
+    last_first = {row: len(keys) - row for row in range(len(keys))}
+    fit = ranking.PresortFit(
+        rank_by_row=last_first, score_by_row=dict.fromkeys(last_first, 0.5), n_train=6, n_good=3
+    )
+    monkeypatch.setattr(ranking, "fit_presort", lambda _read: fit)  # the real fit takes seconds
+    assert shell.load_project(project.path) is not None
+    in_file_order = shell.list_store_rows
+    with running_task():
+        qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20_000)
+        assert shell.list_store_rows == in_file_order and project_reads == []
+    qtbot.waitUntil(lambda: shell.list_store_rows != in_file_order, timeout=5_000)
+    assert project_reads == []
+
+
+def test_the_text_of_a_seeded_model_reads_nothing_while_a_task_runs(
+    shell, tmp_path, project_reads, running_task, monkeypatch
+) -> None:
+    """#2340: a retrain that ends during a write shows the model with the rows last read."""
+    from types import SimpleNamespace
+
+    from tether.services import ranking_seed
+
+    _open(shell, _gamma_project(tmp_path, [A] * 12))
+    condition = shell._condition_of_row(0)
+    # A seed takes a fit of the ranker, so the model here is a stand-in with a seed.
+    model = SimpleNamespace(seed=object(), source_projects=())
+    shell._model_sessions[condition] = SimpleNamespace(
+        model=model,
+        condition_id=condition,
+        unavailable=None,
+        summary=lambda: "",
+        close=lambda: None,
+    )
+    counted: list[frozenset[int]] = []
+    waiting = {3}
+    real = ranking_seed.condition_counts
+
+    def counts(states, conditions, of, pending):
+        counted.append(pending)
+        return real(states, conditions, of, pending)
+
+    monkeypatch.setattr(ranking_seed, "condition_counts", counts)
+    monkeypatch.setattr(ranking_seed, "pending_rows", lambda _path: frozenset(waiting))
+    monkeypatch.setattr(ranking_seed, "seed_summary", lambda *_: "the seed")
+    shell._show_condition_model(0)
+    waiting.add(5)  # a read during the task would find it
+    with running_task():
+        shell._show_condition_model(0)
+    shell._show_condition_model(0)
+    assert counted == [{3}, {3}, {3, 5}] and project_reads == []
+    assert "the seed" in shell.ranker_panel.condition_model_text
+
+
+def _locate_during_a_task(shell, qtbot, tmp_path, monkeypatch, running_task) -> Path:
+    """Open a project whose movie moved, and locate the movie while a task runs."""
+    import numpy as np
+    import tifffile
+
+    from _movie_locate_store import project_with_movies
+    from tether.gui import shell as shell_module
+
+    monkeypatch.setattr(shell_module, "_movie_panel_unavailable", lambda: "no OpenGL here")
+    movie = tmp_path / "movie_1.tif"
+    tifffile.imwrite(
+        movie, np.arange(1024, dtype=np.uint16).reshape(4, 16, 16), photometric="minisblack"
+    )
+    path = project_with_movies(tmp_path, [movie])
+    moved = tmp_path / "moved" / movie.name
+    moved.parent.mkdir()
+    movie.rename(moved)
+    assert shell.load_project(path) is not None
+    assert len(shell.unavailable_movies()) == 1
+    with running_task():
+        assert shell.locate_movie("mov-1", moved)
+        qtbot.waitUntil(lambda: not shell._movie_tasks.busy, timeout=10_000)
+        assert "read again when the running task ends" in shell.status_message
+        assert len(shell.unavailable_movies()) == 1
+    return path
+
+
+def test_a_located_movie_shows_once_a_running_task_has_ended(
+    quick_timers, qtbot, tmp_path, monkeypatch, project_reads, running_task
+) -> None:
+    """#2340: the end of a locate reads the project's movies again."""
+    pytest.importorskip("tifffile")
+    shell = quick_timers
+    _locate_during_a_task(shell, qtbot, tmp_path, monkeypatch, running_task)
+    qtbot.waitUntil(lambda: not shell.unavailable_movies(), timeout=5_000)
+    assert "1 movie(s) found" in shell.status_message and project_reads == []
+
+
+@pytest.mark.parametrize("then", ["close the project", "open another"])
+def test_a_read_that_waits_is_dropped_with_its_project(
+    shell, qtbot, tmp_path, monkeypatch, running_task, then
+) -> None:
+    """#2340: the project changes before the timer ends, so the read never runs."""
+    pytest.importorskip("tifffile")
+    from _movie_locate_store import project_with_movies
+
+    shell._readiness_refresh_timer.setInterval(600_000)
+    first = _locate_during_a_task(shell, qtbot, tmp_path, monkeypatch, running_task)
+    assert len(shell._held_reads) == 1
+    if then == "close the project":
+        assert shell.close_project()
+    else:
+        other = project_with_movies(
+            tmp_path, [tmp_path / "moved" / "movie_1.tif"], name="other.tether"
+        )
+        assert other != first and shell.load_project(other) is not None
+    assert shell._held_reads == []
+    shell._run_queued_readiness_refresh()
+    assert not any("movie(s) found" in m.text for m in shell.messages.history)
+
+
+def test_a_read_that_fails_after_the_task_does_not_stop_the_others(
+    quick_timers, qtbot, tmp_path, running_task, monkeypatch
+) -> None:
+    """#2340: the reads that waited run one after another, then the readiness and the states."""
+    shell = quick_timers
+    _open(shell, _gamma_project(tmp_path, [A] * 12))
+    done: list[str] = []
+
+    def fail():
+        raise RuntimeError("the panel cannot be built")
+
+    monkeypatch.setattr(shell, "refresh_readiness", lambda: done.append("readiness"))
+    with running_task():
+        shell._queue_states_refresh()
+        assert not shell._read_when_free(fail)
+        assert not shell._read_when_free(lambda: done.append("the next one"))
+    qtbot.waitUntil(lambda: not shell._states_refresh_due, timeout=5_000)
+    assert done == ["the next one", "readiness"]
+    text = "The window could not follow the last change: the panel cannot be built"
+    assert text in [m.text for m in shell.messages.history]
