@@ -249,12 +249,50 @@ def test_the_first_use_hint_does_not_cover_the_question(qtbot, asking_shell) -> 
     card = shell.hint_card
     assert card is not None
     qtbot.waitUntil(
-        lambda: not card.geometry().intersects(_in_window(shell, notice.bar)), timeout=2000
+        lambda: not _in_window(shell, card).intersects(_in_window(shell, notice.bar)), timeout=2000
     )
-    below = card.y()
+    below = _in_window(shell, card).y()
     notice.answer(False)
     # With the question gone the page moves up, and the hint with it.
-    qtbot.waitUntil(lambda: card.y() < below, timeout=2000)
+    qtbot.waitUntil(lambda: _in_window(shell, card).y() < below, timeout=2000)
+
+
+def _over_the_card(shell) -> set[str]:
+    """What a click on the first-use hint reaches that is not the hint, by class name."""
+    from pyqtgraph.Qt import QtCore
+
+    card, window = shell.hint_card, shell.window
+    rows = range(1, card.height(), 8)
+    points = [QtCore.QPoint(x, y) for x in range(1, card.width(), 8) for y in rows]
+    hits = [window.childAt(card.mapTo(window, point)) for point in points]
+    return {type(w).__name__ for w in hits if w is not card and not card.isAncestorOf(w)}
+
+
+def test_the_first_use_hint_stays_over_the_page_when_a_dock_tab_is_selected(
+    qtbot, asking_shell, tmp_path
+) -> None:
+    """#2189: Qt raises the central widget of the window each time a dock tab is selected."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _store
+
+    shell, notice = asking_shell
+    assert shell.load_project(_store(tmp_path).path) is not None
+    [tabs] = [
+        bar
+        for bar in shell.window.findChildren(QtWidgets.QTabBar)
+        if bar.isVisible() and "Factor review" in [bar.tabText(i) for i in range(bar.count())]
+    ]
+    assert notice.asking and _over_the_card(shell) == set()
+    shell.show_factor_review()
+    assert _over_the_card(shell) == set()
+    tabs.setCurrentIndex(1 - tabs.currentIndex())
+    assert _over_the_card(shell) == set()
+    notice.answer(False)
+    qtbot.waitUntil(lambda: not notice.bar.isVisible(), timeout=2000)
+    assert _over_the_card(shell) == set()
+    shell.show_factor_review()
+    assert _over_the_card(shell) == set()
 
 
 def test_reset_layout_in_a_maximized_window_leaves_the_question_in_place(

@@ -619,18 +619,23 @@ def test_dont_show_again_hides_the_hint(hinted, qtbot) -> None:
     assert shell.hint_card is None
 
 
+def _right(widget, window) -> int:
+    """The right edge of ``widget`` in the coordinates of ``window``."""
+    return widget.mapTo(window, widget.rect().topRight()).x()
+
+
 def test_the_hint_sits_over_the_top_right_of_the_page(hinted, qtbot) -> None:
     shell = hinted()
     _shown(shell, qtbot)
     card = shell.hint_card
     central = shell.window.centralWidget()
     right = central.mapTo(shell.window, central.rect().topRight()).x()
-    assert card.geometry().right() <= right
+    assert _right(card, shell.window) <= right
     assert card.width() <= 380
     shell.window.resize(shell.window.width() + 100, shell.window.height())
     qtbot.waitUntil(
         lambda: (
-            card.geometry().right() <= central.mapTo(shell.window, central.rect().topRight()).x()
+            _right(card, shell.window) <= central.mapTo(shell.window, central.rect().topRight()).x()
         )
     )
 
@@ -654,8 +659,8 @@ def test_each_hint_shows_its_whole_text(hinted, qtbot) -> None:
     window, page = shell.window, shell.section_stack
 
     def on_page(card) -> bool:
-        shown = page.rect().translated(page.mapTo(window, page.rect().topLeft()))
-        return window.rect().contains(card.geometry()) and shown.contains(card.geometry())
+        shown = card.rect().translated(card.mapTo(window, card.rect().topLeft()))
+        return window.rect().contains(shown) and page.rect().contains(card.geometry())
 
     sections = ("curate", "prepare", "analyze")  # The window opens in the first one.
     assert set(sections) == set(help_links.SECTION_HINTS)
@@ -681,16 +686,16 @@ def test_a_hint_follows_the_width_of_its_page(qtbot, section_id) -> None:
     qtbot.addWidget(window)
     page = QtWidgets.QWidget(window)
     hint = help_links.SECTION_HINTS[section_id]
-    card = help_links.hint_card(window, section_id, hint, lambda: None)
+    card = help_links.hint_card(page, section_id, hint, lambda: None)
     heights = []
     for width in (800, 240, 800):
         window.resize(width, 600)
         page.resize(width, 600)
-        help_links.place_hint_card(card, window, page)
+        help_links.place_hint_card(card, page)
         card.show()
         window.show()
         assert _whole_text(card), width
-        assert page.geometry().contains(card.geometry()), width
+        assert page.rect().contains(card.geometry()), width
         heights.append(card.height())
     assert heights[0] == heights[2] < heights[1]
 
