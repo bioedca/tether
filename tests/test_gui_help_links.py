@@ -675,6 +675,57 @@ def test_each_hint_shows_its_whole_text(hinted, qtbot) -> None:
         assert _whole_text(card), section_id
 
 
+def _on_page(widget, page):
+    """The place of ``widget`` in the coordinates of ``page``."""
+    return widget.rect().translated(widget.mapTo(page, widget.rect().topLeft()))
+
+
+@pytest.mark.parametrize("project_first", [True, False])
+def test_the_analyze_hint_leaves_the_notices_free(hinted, qtbot, tmp_path, project_first) -> None:
+    """#2211: the card covers no notice above the figure, whichever shows first."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _store
+
+    project = _store(tmp_path)
+    shell = hinted()
+    _shown(shell, qtbot)
+    if project_first:
+        assert shell.load_project(project.path) is not None
+    shell.set_section("analyze")
+    if not project_first:
+        assert shell.load_project(project.path) is not None
+    section, page, card = shell.analysis_section, shell.section_stack, shell.hint_card
+    text = section.widget.findChild(QtWidgets.QLabel, "analysis-apparent-e-text")
+    # Another notice of the page, which is under the warning: the card leaves it free too.
+    other = section.widget.findChild(QtWidgets.QLabel, "analysis-stale-warning")
+
+    def covered() -> list[str]:
+        """Each notice that the card covers, or that does not show."""
+        shown = {"text": text, "button": section.go_to_corrections_button}
+        if not other.isHidden():
+            shown["other"] = other
+        return [
+            name
+            for name, widget in shown.items()
+            if not widget.isVisible() or _on_page(widget, page).intersects(card.geometry())
+        ]
+
+    for width, height in ((1280, 800), (1536, 900), (1920, 1080), (900, 800)):
+        shell.window.resize(width, height)
+        assert shell.window.width() == max(width, shell.window.minimumSizeHint().width())
+        qtbot.waitUntil(lambda: not covered(), timeout=2000)
+        assert page.rect().contains(card.geometry()), width
+        before = card.y()
+        other.setText("A notice of this page")
+        other.show()
+        qtbot.waitUntil(lambda before=before: card.y() > before, timeout=2000)
+        assert covered() == [], width
+        assert page.rect().contains(card.geometry()), width
+        other.hide()
+        qtbot.waitUntil(lambda before=before: card.y() == before, timeout=2000)
+
+
 @pytest.mark.parametrize("section_id", ["analyze", "curate", "prepare"])
 def test_a_hint_follows_the_width_of_its_page(qtbot, section_id) -> None:
     """A narrow page wraps the text to more lines, and a wide one gives the height back."""
