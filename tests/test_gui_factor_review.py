@@ -492,7 +492,7 @@ def test_the_state_line_names_the_next_action(shell, tmp_path) -> None:
     for label in (review._bt_state, review._gm_state, review._bl_state):
         text = label.text()
         assert text.startswith("Corrections: the γ evidence waits for your review"), text
-        assert "(GAMMA_REVIEW)" in text and "Next: " in text and "Approve" in text
+        assert "GAMMA_REVIEW" not in text and "Next: " in text and "Approve" in text
 
 
 # --- the bleedthrough page ---------------------------------------------------------------------
@@ -535,6 +535,10 @@ def test_a_factor_is_confirmed_only_with_a_source_and_its_report_is_the_evidence
     assert json.loads(report.read_text(encoding="utf-8"))["decision"]["factors"] == [named]
     assert _state(path) == "BLEEDTHROUGH_REQUIRED"  # cond-b still has no factor
     assert "Lee 2005" in [review._bt_table.item(0, c).text() for c in range(7)]
+
+    said = shell.messages.latest.text
+    assert said.startswith("Confirmed the bleedthrough factor of ")
+    assert said.endswith("). Corrections: the leakage factor α waits for your confirmation")
 
     review._bt_condition.setCurrentIndex(review._bt_condition.findData(B))
     review._bt_alpha.setText("0.07")
@@ -625,7 +629,8 @@ def test_a_confirmation_that_stores_nothing_writes_no_report_and_says_so(shell, 
         assert review.confirm_factor(), shell.messages.latest.text
         text = shell.messages.latest.text
         assert text.startswith("Nothing stored: the bleedthrough factor of cond-a"), text
-        assert "version 1" in text and "GAMMA_REVIEW" in text and "event" not in text
+        assert "version 1" in text and "event" not in text
+        assert text.endswith("Corrections: the γ evidence waits for your review"), text
     assert not (tmp_path / "g-reports").exists()
     assert path.read_bytes() == stored
 
@@ -661,6 +666,7 @@ def test_a_repeated_confirmation_sends_the_event_that_failed(shell, tmp_path, no
     assert _state(path) == "GAMMA_REVIEW"
     text = shell.messages.latest.text
     assert text.startswith("Nothing stored") and "pending event is sent now" in text, text
+    assert text.endswith("Corrections: the γ evidence waits for your review"), text
     assert sorted((tmp_path / "b-reports").iterdir()) == kept
 
 
@@ -808,6 +814,9 @@ def test_approve_freezes_the_factors_with_the_page_report(shell, qtbot, tmp_path
     (approval,) = [a for a in approvals.read_approvals(path) if a.step == "gamma.approve"]
     assert set(approval.report) == {report.name, report.with_suffix(".png").name}
     assert version.version == 1
+    assert shell.messages.latest.text == (
+        "Approved the correction factors as version 1; they are not applied yet"
+    )
     assert not review._gm_approve.isEnabled()
     assert "CALIBRATION_APPROVED" in review._gm_hint.text()
 
@@ -829,7 +838,8 @@ def test_too_many_exclusions_block_the_project_and_the_view_gives_the_ways_out(
     shell.refresh_readiness()
     assert review.current_page is review.blocked_page
     text = review._bl_reason.text()
-    assert "CALIBRATION_BLOCKED" in text and "insufficient" in text
+    assert " The corrections are blocked, so corrected analysis waits. " in text
+    assert "CALIBRATION_BLOCKED" not in text and "insufficient" in text
     assert "(1) new evidence" in text and "(2) an override that is valid and has a source" in text
     assert review._bl_donor_only.isEnabled()
     assert not review._bl_override.isEnabled()  # no condition failed: nothing to override
@@ -871,7 +881,9 @@ def test_include_sends_the_pending_event_of_a_stored_inclusion(
     assert review.set_contributor(include=True), shell.messages.latest.text
     _wait(shell, qtbot)
     assert _state(path) == "GAMMA_REVIEW"
-    assert "pending event is sent now" in shell.messages.latest.text
+    text = shell.messages.latest.text
+    assert "pending event is sent now" in text
+    assert text.endswith("Corrections: the γ evidence waits for your review"), text
     assert not review._gm_include.isEnabled()  # nothing waits any more
     assert "the contributor is included" in review._gm_include.toolTip()
     assert not review.set_contributor(include=True)

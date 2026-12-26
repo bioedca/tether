@@ -1034,8 +1034,34 @@ class NapariMoviePanel:
         """Return an RGBA screenshot of the canvas as a numpy array."""
         return self._viewer.screenshot(canvas_only=canvas_only)
 
+    def stop_drawing(self) -> None:
+        """Stop the canvas for good: the first step of taking the panel down (#2196).
+
+        A host that has docked [`qt_window`][] calls this before it moves the window. Qt
+        destroys the OpenGL context of the canvas when its window goes to another top-level
+        window, and it can draw the canvas again at once with a new context. The programs,
+        buffers and textures of vispy belong to the old one, so on macOS that draw ended the
+        process. A canvas backend of vispy with no canvas ignores each draw, resize and input
+        event. Calling this again does nothing.
+        """
+        self._qt_viewer.canvas.native._vispy_canvas = None
+
     def close(self) -> None:
         """Close the viewer and release its window (and the switcher, if built)."""
+        try:
+            self._close_viewer()
+        finally:
+            # vispy makes the OpenGL context of its canvas current and never releases it. The
+            # garbage collector can free that context on a worker thread, and Qt then keeps a
+            # pointer to it on this thread and crashes at the next window it destroys (#2037).
+            from qtpy.QtGui import QOpenGLContext
+
+            context = QOpenGLContext.currentContext()
+            if context is not None:
+                context.doneCurrent()
+
+    def _close_viewer(self) -> None:
+        self.stop_drawing()
         theme.unsubscribe(self.apply_theme)
         self.disconnect_spot_clicks()
         self.disconnect_frame_changed()
@@ -1047,14 +1073,6 @@ class NapariMoviePanel:
             self._switcher.deleteLater()
             self._switcher = None
         self._viewer.close()
-        # vispy makes the OpenGL context of its canvas current and never releases it. The
-        # garbage collector can free that context on a worker thread, and Qt then keeps a
-        # pointer to it on this thread and crashes at the next window it destroys (#2037).
-        from qtpy.QtGui import QOpenGLContext
-
-        context = QOpenGLContext.currentContext()
-        if context is not None:
-            context.doneCurrent()
 
     def __enter__(self) -> NapariMoviePanel:
         return self

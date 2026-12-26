@@ -884,7 +884,7 @@ class ExtractionSection:
         intro = QtWidgets.QLabel(
             "Choose a movie and its options, preview each extraction stage, then extract the "
             "movie into a new project. To make a project from a folder of Deep-LASI files, "
-            "choose Import → Deep-LASI bundle…."
+            "choose Deep-LASI bundle… in the Import menu."
         )
         intro.setWordWrap(True)
         outer.addWidget(heading)

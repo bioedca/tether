@@ -43,6 +43,7 @@ from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project import idealize as core  # noqa: E402
 from tether.project import readiness as rd  # noqa: E402
 from tether.project import scan as store  # noqa: E402
+from tether.project import scan_active as active  # noqa: E402
 from tether.project.conditions import register_condition  # noqa: E402
 from tether.project.export import export_subset_tether  # noqa: E402
 from tether.project.labels import reject  # noqa: E402
@@ -50,6 +51,7 @@ from tether.services import recipe  # noqa: E402
 from tether.services import scan as service  # noqa: E402
 from tether.services.base import CommandFailed, RequestRefused  # noqa: E402
 from tether.services.idealize import IdealizeRequest, SidecarUnavailable  # noqa: E402
+from tether.services.plots import idealization_models  # noqa: E402
 
 _TMAVEN_TYPES = {
     "vbconhmm": "vb Consensus HMM",
@@ -579,9 +581,12 @@ def test_the_table_has_the_columns_of_the_script(frozen, sidecar) -> None:
     assert len(by) == 15 and all(tuple(v) == service.TABLE_COLUMNS for v in by.values())
     for family in service.FAMILIES:
         rows = [by[family, k] for k in (1, 2, 3)]
-        assert [r["best"] for r in rows] == [False, True, False]
-        scale = 4 if family in ("kmeans_vbhmm", "vbfret") else 1  # the sum over 4 molecules
-        assert [r["delta_from_best"] for r in rows] == [-20.0 * scale, 0.0, -2.0 * scale]
+        scored = family != "kmeans_vbhmm"  # its state counts have no score to compare (#939)
+        assert [r["best"] for r in rows] == [False, scored, False]
+        scale = 4 if family == "vbfret" else 1  # the sum over 4 molecules
+        delta = [-20.0 * scale, 0.0, -2.0 * scale] if scored else [None] * 3
+        assert [r["delta_from_best"] for r in rows] == delta
+        assert all(r["score"] is not None for r in rows)
         assert {r["score_type"] for r in rows} == {rules._SCORE_TYPES[_TMAVEN_TYPES[family]]}
         assert {(r["n_molecules"], r["n_frames"]) for r in rows} == {(4, 32)}
     assert by["vbconhmm", 2]["sd_source"] == "model"
@@ -780,16 +785,23 @@ def test_a_marked_candidate_is_listed_once(tmp_path, sidecar) -> None:
 def test_a_subset_export_leaves_the_candidates_behind(frozen, sidecar, tmp_path) -> None:
     path, version = frozen
     service.run(_request(path, nstates=(2,)))
+    with _locked(Project.open(path)) as project:
+        report = tmp_path / "fits.json"
+        report.write_text("{}", encoding="utf-8")
+        active.select_active_fit(project, "all_vbconhmm_K2", by="person", actor="A", report=report)
+    left_out = {"scan_candidates", "active_fits"}
     with h5py.File(path, "r") as f:
         members = set(f["settings"])
-    assert "scan_candidates" in members
+    assert left_out < members
     for name, options in (("plain", {}), ("shared", {"curator_alias": "curator"})):
         out = tmp_path / f"{name}.tether"
         keys = [version.molecules[0].molecule_key]
         export_subset_tether(path, out, molecule_keys=keys, **options)
         with h5py.File(out, "r") as f:
-            assert set(f["settings"]) == members - {"scan_candidates"}
+            assert set(f["settings"]) == members - left_out
         assert store.read_scan_candidates(out) == []
+        assert active.read_active_fits(out) == {}
+        assert idealization_models(out) == [MODEL]
 
 
 def test_a_recipe_step_that_scans_fails_with_a_fit_that_was_not_stored(frozen, sidecar) -> None:

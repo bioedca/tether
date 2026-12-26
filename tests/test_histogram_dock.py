@@ -100,7 +100,7 @@ def test_the_a1_y_label_follows_density_or_count() -> None:
 def test_the_a1_figure_names_how_many_molecules_went_in() -> None:
     ax = plot_spec(A1).render([(ALL_MOLECULES, _sample_histogram())]).axes[0]
     assert "N = 3" in [t.get_text() for t in ax.texts]
-    assert ax.get_title() == "FRET-efficiency histogram (A1)"
+    assert ax.get_title() == "FRET-efficiency histogram"
 
 
 def test_an_empty_pool_draws_zero_bars(tmp_path) -> None:
@@ -149,7 +149,7 @@ def test_the_section_draws_the_population_histogram_of_the_store(qtbot, tmp_path
         np.testing.assert_allclose(edges, expected.bin_edges)
         np.testing.assert_allclose(values, expected.counts)
         assert expected.n_molecules == 2  # the rejected molecule is left out
-        assert messages[-1] == "FRET-efficiency histogram (A1) — All molecules: 2 molecule(s)"
+        assert messages[-1] == "FRET-efficiency histogram — All molecules: 2 molecule(s)"
 
 
 @pytest.mark.gui
@@ -167,5 +167,5 @@ def test_removing_the_last_series_blanks_the_preview(qtbot, tmp_path) -> None:
         assert section.figure is None
         assert section.canvas is None
         assert section.empty_text == (
-            "FRET-efficiency histogram (A1): add a selection to the layer list to draw it."
+            "FRET-efficiency histogram: add a selection to the layer list to draw it."
         )

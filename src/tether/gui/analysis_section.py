@@ -212,6 +212,8 @@ from tether.services.plots import (
     check_settings,
     compose_plot,
     idealization_models,
+    is_replaced_active_fit,
+    new_active_fit,
     plot_region,
     plot_spec,
     population_rows,
@@ -384,9 +386,6 @@ _TWO_STATE_PLOTS = frozenset(
     }
 )
 
-#: The PRD's code at the end of a registry title, such as ``(A2b)`` (#1974).
-_PRD_CODE = re.compile(r"\s*\(([A-Z]\d+[a-z]?)\)$")
-
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
 
@@ -505,12 +504,6 @@ STATE_CHOICE_TIP = (
     "Each state of the idealization model by its apparent E level, the mean the model "
     "fitted for it, lowest first. The number in brackets is the state's index."
 )
-
-
-def _name_and_code(title: str) -> tuple[str, str | None]:
-    """Split a registry title into the plot's name and its PRD code, if it has one (#1974)."""
-    match = _PRD_CODE.search(title)
-    return (title, None) if match is None else (title[: match.start()], match.group(1))
 
 
 def _plot_list(before_open: Callable[[], None]) -> Any:
@@ -1099,7 +1092,7 @@ class AnalysisSection:
         self._export_folder: Path | None = None
         self._closed = False
         # The model an opened composition names (``None``: none), held until a person
-        # chooses one, so a rebuilt model list never picks a model in its place.
+        # chooses another one, so a rebuilt model list never picks a model in its place.
         self._pinned_model: tuple[str | None] | None = None
         # The shell's requirement gates of Add selection and Remove (#1505), once handed over.
         self._gates: tuple[Any, ...] = ()
@@ -1149,7 +1142,7 @@ class AnalysisSection:
             heading.setFont(font)
             entries.appendRow(heading)
             for plot_id in plot_ids:
-                entry = QtGui.QStandardItem(_name_and_code(plot_spec(plot_id).title)[0])
+                entry = QtGui.QStandardItem(plot_spec(plot_id).title)
                 entry.setEditable(False)
                 entry.setData(plot_id, QtCore.Qt.ItemDataRole.UserRole)
                 entry.setData(PLOT_DESCRIPTIONS[plot_id], self._description_role)
@@ -1363,8 +1356,7 @@ class AnalysisSection:
         row.addWidget(self._figure_scroll, 1)
 
         self._plot_combo.currentIndexChanged.connect(self._on_plot_changed)
-        self._model_combo.currentIndexChanged.connect(lambda _i: self.refresh())
-        self._model_combo.activated.connect(self._unpin_model)
+        self._model_combo.currentIndexChanged.connect(self._on_model_chosen)
         for box in self._state_boxes.values():
             box.valueChanged.connect(lambda _v: self.refresh())
         self._state_choice.currentIndexChanged.connect(self._on_state_chosen)
@@ -2304,13 +2296,12 @@ class AnalysisSection:
         try:
             self._plot_combo.setCurrentIndex(self._plot_combo.findData(spec.id))
             self._sync_plot_controls()
+            # A composition that names no model draws none: never the model left chosen.
+            name = composition.model_name
+            self._pinned_model = (name,) if spec.needs_model else None
             self._reload_models(reset_states=True)
-            self._pinned_model = None
             self._model_change = None  # the file chose the model of this plot
             if spec.needs_model:
-                # A composition that names no model draws none: never the model left chosen.
-                name = composition.model_name
-                self._pinned_model = (name,)
                 index = -1 if name is None else self._model_combo.findText(name)
                 self._model_combo.setCurrentIndex(index)
                 if name is not None and index < 0:
@@ -2393,7 +2384,7 @@ class AnalysisSection:
 
         if self._project is None:
             return
-        words = _name_and_code(plot_spec(self.plot_id).title)[0].lower()
+        words = plot_spec(self.plot_id).title.lower()
         name = f"{self._project.stem}-{re.sub(r'[^a-z0-9]+', '-', words).strip('-')}"
         folder = self._export_folder or self._project.absolute().parent
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
@@ -2731,7 +2722,7 @@ class AnalysisSection:
         lines = [f"{PLOT_DESCRIPTIONS[plot_id]}.", *([f"{reason}."] if reason else [])]
         combo.setItemData(row, reason, self._reason_role)
         combo.setItemData(row, " ".join(lines), QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
-        code = _name_and_code(plot_spec(plot_id).title)[1]
+        code = plot_spec(plot_id).code
         if self._expert and code is not None:
             lines.append(f"PRD code: {code}.")
         combo.setItemData(row, "\n".join(lines), QtCore.Qt.ItemDataRole.ToolTipRole)
@@ -2894,21 +2885,30 @@ class AnalysisSection:
         self._stale_box.blockSignals(blocker)
         self._notice.setText("Select a series in the layer list to include its stale fits.")
 
-    def _unpin_model(self, _index: int) -> None:
-        """Release the opened composition's model: a person chose one."""
+    def _on_model_chosen(self, _index: int) -> None:
+        """Release the opened composition's model, because a person chose another one, and draw.
+
+        The release comes first, so the draw takes a replaced active fit out of the list (#939).
+        """
         self._pinned_model = None
+        self.refresh()
 
     def _reload_models(self, *, reset_states: bool) -> None:
         models: list[str] = []
         self._no_model = False
+        pinned = None if self._pinned_model is None else self._pinned_model[0]
         if self._project is not None:
             try:
                 models = idealization_models(self._project)
                 self._no_model = not models
+                missing = pinned if pinned is not None and pinned not in models else None
+                if missing is not None and is_replaced_active_fit(self._project, missing):
+                    models.append(missing)  # an opened composition keeps its own fit (#939)
             except Exception:  # noqa: BLE001 - an unreadable project lists no model
                 models = []
         current = self._model_combo.currentText()
         listed = [self._model_combo.itemText(i) for i in range(self._model_combo.count())]
+        new = new_active_fit(models, listed) if listed else None
         if models != listed:
             blocker = self._model_combo.blockSignals(True)
             try:
@@ -2917,9 +2917,13 @@ class AnalysisSection:
                 if self._pinned_model is not None:
                     # An opened composition's model: chosen when the project has it, and
                     # otherwise no model, even when a model was added since (#1465 review).
-                    (pinned,) = self._pinned_model
                     index = models.index(pinned) if pinned in models else -1
                     self._model_combo.setCurrentIndex(index)
+                elif new is not None:
+                    # The active fit drives the plots, so an open plot follows a selection.
+                    self._model_combo.setCurrentIndex(models.index(new))
+                    if current:
+                        self._model_change = (new, current)
                 elif current in models:
                     self._model_combo.setCurrentIndex(models.index(current))
                 elif listed:

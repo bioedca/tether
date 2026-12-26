@@ -65,7 +65,7 @@ import math
 import os
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from shutil import copy2, rmtree
@@ -99,6 +99,8 @@ __all__ = [
     "MODEL_TYPE_DEFAULT",
     "MODEL_TYPE_EBHMM",
     "NSTATES_GRID_DEFAULT",
+    "FitCondition",
+    "ModelOrigin",
     "ModelStates",
     "RefitMembers",
     "RefitMembersMoved",
@@ -110,6 +112,7 @@ __all__ = [
     "list_idealizations",
     "live_molecule_keys",
     "read_idealization",
+    "read_model_origins",
     "read_model_states",
     "read_staleness_stamp",
     "refit_membership",
@@ -152,8 +155,23 @@ _RESERVED_MODEL_ATTRS = frozenset(
         "created_utc",
         "elbo",
         "elbo_by_nstates",
+        "condition_id",
+        "condition_label",
     }
 )
+
+
+@dataclass(frozen=True)
+class FitCondition:
+    """The one condition that a model was fitted for, as it was at the fit (#2222).
+
+    ``condition_id`` changes when a person corrects the condition, and ``label`` is the
+    readable label of [`tether.project.conditions.condition_labels`][] at the fit. A model
+    keeps both as they were.
+    """
+
+    condition_id: str
+    label: str
 
 
 @dataclass(frozen=True)
@@ -200,6 +218,9 @@ class StoredIdealization:
     pi: np.ndarray | None = None
     frac: np.ndarray | None = None
     priors: dict[str, np.ndarray] | None = None
+    #: The one condition the model was fitted for (#2222). ``None`` for a fit of the whole
+    #: project or of several conditions, an imported model and a model older than #2222.
+    condition: FitCondition | None = None
 
     @property
     def n_molecules(self) -> int:
@@ -231,6 +252,15 @@ class ModelStates:
 
     nstates: int
     means: np.ndarray | None
+
+
+@dataclass(frozen=True)
+class ModelOrigin:
+    """Which fit made a stored model: its method, its condition, and whether it was imported."""
+
+    model_type: str
+    condition: FitCondition | None
+    imported: bool
 
 
 def input_trace_hash(donor: np.ndarray, acceptor: np.ndarray, quantity: str) -> str:
@@ -494,6 +524,7 @@ def idealize_molecules(
     require_held_lock: bool = False,
     write_guard: Callable[[], None] | None = None,
     seed: int | None = None,
+    condition: FitCondition | None = None,
     _runner: Callable[..., IdealizationResult] = run_vbfret,
 ) -> StoredIdealization:
     """Idealize selected molecules and write ``/idealization/{model_name}``.
@@ -556,6 +587,9 @@ def idealize_molecules(
         settings and seed give the same model on the same build (ADR-0075). ``None``
         (default) keeps tMAVEN's own unseeded behaviour. The seed is not stored in the
         model.
+    condition:
+        The one condition the molecules were chosen from, which the model records (#2222).
+        It selects nothing. ``None`` (default) records no condition.
 
     Returns
     -------
@@ -664,7 +698,10 @@ def idealize_molecules(
     )
     try:
         scratch.mkdir(parents=True, exist_ok=True)
-        smd_path = scratch / f"{path.stem}.{model_name}.idealize-in.hdf5"
+        # Not the names themselves: a model name can be longer than a file name can be, and can
+        # hold a character that Windows does not allow in one.
+        tag = hashlib.sha256(f"{path.stem}/{model_name}".encode()).hexdigest()[:16]
+        smd_path = scratch / f"{tag}.idealize-in.hdf5"
         write_smd(
             smd_path,
             raw,
@@ -727,6 +764,7 @@ def idealize_molecules(
             selected_by=selected_by,
             elbo_by_nstates=elbo_by_nstates,
             overwrite=overwrite,
+            condition=condition,
             write_guard=persist_guard,
         )
     finally:
@@ -738,12 +776,24 @@ def _refuse_existing(path: Path, model_name: str, overwrite: bool) -> None:
     """Raise before any sidecar work if the model exists and overwrite is False."""
     import h5py
 
+    _refuse_candidate_name(model_name)
     with h5py.File(path, "r") as f:
         exists = IDEALIZATION_GROUP in f and model_name in f[IDEALIZATION_GROUP]
     if exists and not overwrite:
         raise FileExistsError(
             f"/idealization/{model_name} already exists in {path.name} "
             "(pass overwrite=True to replace it)"
+        )
+
+
+def _refuse_candidate_name(model_name: str) -> None:
+    """Raise ``ValueError`` for the name of a scan candidate, which no model can have (#939)."""
+    from tether.project.scan_active import is_active_model_name
+
+    if is_active_model_name(model_name):
+        raise ValueError(
+            f"{model_name!r} names a candidate of a model scan, and a candidate is never "
+            "fitted again in its place; run the scan again"
         )
 
 
@@ -811,6 +861,9 @@ def _fill_model_group(
         g.attrs["elbo_by_nstates"] = json.dumps(
             {str(k): (v if math.isfinite(v) else None) for k, v in model.elbo_by_nstates.items()}
         )
+    if model.condition is not None:
+        g.attrs["condition_id"] = model.condition.condition_id
+        g.attrs["condition_label"] = model.condition.label
     for key, value in (extra_attrs or {}).items():
         g.attrs[key] = value
 
@@ -844,6 +897,38 @@ def _fill_model_group(
     g.create_dataset("input_hash", data=list(model.input_hashes), dtype=str_dt)
 
 
+def _mark_results_of_replaced_fit(
+    path: Path,
+    model: StoredIdealization,
+    overwrite: bool,
+    write_guard: Callable[[], None] | None,
+) -> None:
+    """Mark stale each result snapshot in ``path`` that drew another fit named as ``model``.
+
+    ``model`` is about to be written there. The mark is that of edge 25 of ADR-0103 (#2323). A
+    snapshot that drew a fit with the same identity gets none, and neither does a write that
+    is refused because the name is taken.
+    """
+    import h5py
+
+    from tether.project.jobs import mark_stale_in
+    from tether.project.snapshots import fit_identity
+
+    if not overwrite:
+        with h5py.File(path, "r") as f:
+            if IDEALIZATION_GROUP in f and model.model_name in f[IDEALIZATION_GROUP]:
+                return
+    _inputs, identity = fit_identity(
+        model_type=model.model_type,
+        nstates=model.nstates,
+        selected_by=model.nstates_selected_by,
+        intensity_quantity=model.intensity_quantity,
+        molecule_ids=model.molecule_ids,
+        input_hashes=model.input_hashes,
+    )
+    mark_stale_in(path, "fit", model.model_name, identity, write_guard=write_guard)
+
+
 def write_idealization_model(
     path: Path,
     *,
@@ -871,6 +956,7 @@ def write_idealization_model(
     pi: np.ndarray | None = None,
     frac: np.ndarray | None = None,
     priors: dict[str, np.ndarray] | None = None,
+    condition: FitCondition | None = None,
     extra_attrs: dict[str, object] | None = None,
     write_guard: Callable[[], None] | None = None,
 ) -> None:
@@ -896,9 +982,15 @@ def write_idealization_model(
     (recoverable by re-running the write) — HDF5 has no atomic in-file rename-over, so
     this bounds the exposure rather than eliminating it. ``elbo`` must already be
     finite-guarded by the caller (``None`` for a non-finite/absent value; recorded as
-    absent rather than as an out-of-range float attr). ``extra_attrs`` carries any
+    absent rather than as an out-of-range float attr). ``condition`` is the one condition the
+    model was fitted for (#2222), stored as two attributes. ``extra_attrs`` carries any
     writer-specific provenance (e.g. the importer's source SMD/model paths + match
     counts) and **may not override a canonical attr** (`_RESERVED_MODEL_ATTRS`).
+
+    Each result snapshot of this project that drew another fit with the name ``model_name``
+    gets a stale mark (edge 25 of ADR-0103, #2323). With ``write_guard`` the mark and the model
+    are published together, or not at all. Without it the mark is written first, so a crash
+    can leave a mark with the old model, and never the new model without its mark.
 
     Raises ``ValueError`` if the row-aligned inputs (``molecule_ids`` / ``input_hashes``
     / ``idealized`` / ``state_paths``) disagree with ``molecule_keys`` in length, or if
@@ -919,6 +1011,7 @@ def write_idealization_model(
     """
     import h5py
 
+    _refuse_candidate_name(model_name)
     n = len(molecule_keys)
     idealized = np.asarray(idealized)
     state_paths = np.asarray(state_paths)
@@ -964,6 +1057,7 @@ def write_idealization_model(
         pi=pi,
         frac=frac,
         priors=priors,
+        condition=condition,
     )
     canonical_path = Path(path)
     guarded_stage: Path | None = None
@@ -988,6 +1082,8 @@ def write_idealization_model(
     try:
         if write_guard is not None:
             write_guard()
+        # Before the model: a write in place that stops here leaves a mark too many (#2323).
+        _mark_results_of_replaced_fit(write_path, stored, overwrite, write_guard)
         with h5py.File(write_path, "r+") as f:
             parent = f.require_group(IDEALIZATION_GROUP)
             if model_name in parent and not overwrite:  # re-checked under the write handle
@@ -1032,6 +1128,7 @@ def _write_model(
     selected_by: str,
     elbo_by_nstates: dict[int, float] | None,
     overwrite: bool,
+    condition: FitCondition | None = None,
     write_guard: Callable[[], None] | None = None,
 ) -> StoredIdealization:
     """Write a fitted model subgroup (via [`write_idealization_model`][]) and
@@ -1086,6 +1183,7 @@ def _write_model(
         pi=pi,
         frac=frac,
         priors=priors,
+        condition=condition,
         write_guard=write_guard,
     )
 
@@ -1112,6 +1210,7 @@ def _write_model(
         pi=pi,
         frac=frac,
         priors=priors,
+        condition=condition,
     )
 
 
@@ -1135,8 +1234,47 @@ def list_idealizations(project: Project | str | PathLike[str]) -> list[str]:
         return sorted(k for k in f[IDEALIZATION_GROUP] if not k.endswith(_WRITING_SUFFIX))
 
 
+def read_model_origins(project: Project | str | PathLike[str]) -> dict[str, ModelOrigin]:
+    """Return the [`ModelOrigin`][] of each model under ``/idealization`` (a read, #2222).
+
+    Only attributes are read, so a project with large models costs no more.
+    """
+    import h5py
+
+    from tether.project.core import Project as _Project
+
+    path = project.path if isinstance(project, _Project) else Path(project)
+    names = list_idealizations(path)
+    with h5py.File(path, "r") as f:
+        attrs = {name: f[IDEALIZATION_GROUP][name].attrs for name in names}
+        return {
+            name: ModelOrigin(
+                _to_str(a.get("type", "")),
+                _fit_condition(a),
+                _to_str(a.get("nstates_selected_by", "")) == "imported",
+            )
+            for name, a in attrs.items()
+        }
+
+
+def _fit_condition(attrs: Any) -> FitCondition | None:
+    """The condition a model records, or ``None``."""
+    condition_id = _to_str(attrs.get("condition_id", ""))
+    if not condition_id:
+        return None
+    return FitCondition(condition_id, _to_str(attrs.get("condition_label", "")))
+
+
 def _model_group(f: Any, model_name: str, path: str | PathLike[str]) -> Any:
-    """The open ``/idealization/{model_name}`` group, or ``KeyError`` if it is absent."""
+    """The open ``/idealization/{model_name}`` group, or ``KeyError`` if it is absent.
+
+    ``scan_candidates/<name>`` is a candidate that is, or was, the active fit of a shared model
+    (#939). One that was never selected is absent here.
+    """
+    from tether.project.scan_active import active_model_group, is_active_model_name
+
+    if is_active_model_name(model_name):
+        return active_model_group(f, model_name, path)
     if IDEALIZATION_GROUP not in f or model_name not in f[IDEALIZATION_GROUP]:
         raise KeyError(f"no /idealization/{model_name} in {Path(path).name}")
     return f[IDEALIZATION_GROUP][model_name]
@@ -1228,7 +1366,19 @@ def read_idealization(
     path = project.path if isinstance(project, _Project) else Path(project)
     with h5py.File(path, "r") as f:
         g = _model_group(f, model_name, path)
-        return _stored_model(g, model_name, f"{Path(path).name}, model {model_name!r}")
+        stored = _stored_model(g, model_name, f"{Path(path).name}, model {model_name!r}")
+        if "project" not in g:
+            return stored
+        # An active fit can hold molecules of linked projects: keep the ones of this project.
+        own = [i for i, ref in enumerate(g["project"][()]) if _to_str(ref) == "owner"]
+        return replace(
+            stored,
+            idealized=None if stored.idealized is None else stored.idealized[own],
+            state_paths=stored.state_paths[own],
+            molecule_keys=[stored.molecule_keys[i] for i in own],
+            molecule_ids=[stored.molecule_ids[i] for i in own],
+            input_hashes=[stored.input_hashes[i] for i in own],
+        )
 
 
 def _stored_model(g: Any, model_name: str, where: str) -> StoredIdealization:
@@ -1283,6 +1433,7 @@ def _stored_model(g: Any, model_name: str, where: str) -> StoredIdealization:
         pi=_opt("pi"),
         frac=_opt("frac"),
         priors=priors,
+        condition=_fit_condition(g.attrs),
     )
 
 
@@ -1312,8 +1463,16 @@ def _stale_keys_for(
     """Staleness recompute for an **already-loaded** model (the shared body of
     [`stale_molecule_keys`][] and [`live_molecule_keys`][], so the model is read
     once). Returns the molecule keys of the rows [`stale_row_ids`][] reports,
-    de-duplicated in first-seen order.
+    de-duplicated in first-seen order. An active fit (#939) is stale as a whole, by the
+    rules of its scan candidate (ADR-0181).
     """
+    from tether.project.core import Project as _Project
+    from tether.project.scan_active import active_model_is_stale, is_active_model_name
+
+    if is_active_model_name(stored.model_name):
+        path = project.path if isinstance(project, _Project) else project
+        stale_model = active_model_is_stale(path, stored.model_name)
+        return list(dict.fromkeys(stored.molecule_keys)) if stale_model else []
     stale_ids = set(stale_row_ids(project, stored))
     stale: list[str] = []
     for key, mid in zip(stored.molecule_keys, stored.molecule_ids, strict=True):
@@ -1539,6 +1698,7 @@ def reidealize(
     member a new trace generation gave a new ``molecule_id``, by its ``molecule_key``
     (ADR-0136). A member that moved is left out with a [`RefitMembersMoved`][] warning
     that names its key; when no member is left, the refit is refused (``ValueError``).
+    The new model records the condition that the stored one records (#2222).
     ``_runner`` is the same private sidecar test seam as [`idealize_molecules`][], and
     ``require_held_lock`` and ``write_guard`` are forwarded to it.
     """
@@ -1583,5 +1743,6 @@ def reidealize(
         include_rejected=True,
         require_held_lock=require_held_lock,
         write_guard=write_guard,
+        condition=stored.condition,
         **extra,
     )
