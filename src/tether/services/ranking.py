@@ -814,8 +814,6 @@ def read_retrain(
         project._assert_held_lock()
         recompute_label_weights(project)
         training = condition_training_for(parent, project, condition_id=cid)
-        own = parent is not None and parent.seed is not None
-        seed = None if own else pending_seeds(project.path).get(cid)
     except (
         OSError,
         KeyError,
@@ -825,6 +823,14 @@ def read_retrain(
         LockError,
     ) as exc:
         return RetrainRead(cid, parent=parent, reason=str(exc).strip("'\""))
+    seed = None
+    if parent is None or parent.seed is None:
+        try:
+            seed = pending_seeds(project.path).get(cid)
+        except (OSError, KeyError, ValueError) as exc:
+            # No fit without it: the model would train on the seed's labels and not say so.
+            reason = f"the waiting seed of the condition cannot be read: {exc}"
+            return RetrainRead(cid, parent=parent, reason=reason)
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:
         return RetrainRead(

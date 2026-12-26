@@ -572,6 +572,11 @@ def test_a_seed_that_a_save_could_not_settle_is_settled_by_the_next_save(
     def broken(*args, **kwargs):
         raise OSError("disk full")
 
+    with monkeypatch.context() as patch:  # no fit trains on the labels and leaves the seed out
+        patch.setattr(module, "pending_seeds", broken)
+        reason = ranking.read_retrain(session, held, video_id=None).reason
+    assert reason == "the waiting seed of the condition cannot be read: disk full"
+
     with monkeypatch.context() as patch, caplog.at_level("WARNING", "tether.services.ranking"):
         patch.setattr(module, "settle_seed", broken)
         ranking.save_retrain(session, ranking.fit_retrain(read), held)
