@@ -262,7 +262,8 @@ def test_the_action_is_enabled_from_the_correction_state(
 
     action = shell.correction_pass_action
     assert not action.isEnabled()
-    assert state_words(state) in action.toolTip()
+    # A long reason takes several lines in the tooltip (#2320).
+    assert state_words(state) in action.toolTip().replace("\n", " ")
     assert state not in action.toolTip()  # no name of a state (#2142)
     assert shell.run_correction_pass() is False
     assert not shell.is_idealizing
