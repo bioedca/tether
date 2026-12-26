@@ -2219,7 +2219,8 @@ class ExtractionSection:
         from tether.gui.tasks import TaskState
 
         if outcome.state is not TaskState.DONE:
-            line = f"Extraction failed: {outcome.error} ({inputs.into.name} is as it was)"
+            error = preview_service.window_error(outcome.error)
+            line = f"Extraction failed: {error} ({inputs.into.name} is as it was)"
             self._result_label.setText(line)
             self._status(line)
             return line

@@ -251,6 +251,38 @@ def test_the_other_writes_wait_while_a_movie_is_added(shell, qtbot, monkeypatch)
     assert shell.extraction.add_choice.isEnabled()
 
 
+def test_an_accepted_map_waits_while_a_movie_is_added_and_goes_into_the_grown_project(
+    shell, qtbot, monkeypatch, tmp_path
+) -> None:
+    """**Accept map** (#917) writes in place: a record made during the add would be lost."""
+    from test_gui_mapping_page import _write_beads  # noqa: PLC0415
+    from tether.project.approvals import read_approvals
+
+    actions = shell.channel_map
+    monkeypatch.setattr(actions, "_ask_map_file", lambda _source: (str(tmp_path / "m.npz"), True))
+    mapping = actions.open_mapping()
+    assert mapping.set_bead_file(_write_beads(tmp_path / "beads.tif"))
+    qtbot.waitUntil(lambda: not mapping.busy, timeout=30_000)
+    assert mapping.fit()
+    qtbot.waitUntil(lambda: not mapping.busy and not actions.busy, timeout=30_000)
+
+    extracted, go = _hold_after(monkeypatch, "_run_pipeline")
+    assert shell.extraction.add_to_project() is True
+    try:
+        qtbot.waitUntil(extracted.is_set, timeout=20_000)
+        assert mapping.accept() is False
+        assert mapping.message.startswith("Not accepted.")
+        assert "a background task is running" in shell.status_message
+    finally:
+        go.set()
+    _wait(qtbot, shell)
+    assert read_approvals(shell.project_path) == []
+
+    assert mapping.accept() is True, mapping.message
+    assert [row.step for row in read_approvals(shell.project_path)] == ["map.accept"]
+    assert len(_read(shell.project_path)["movies"]) == 2
+
+
 def test_a_project_that_another_writer_holds_takes_no_movie(section_shell, tmp_path) -> None:
     path = _project_with_a(tmp_path)
     foreign = lock.LockIdentity(user="other", host="elsewhere", pid=4242)
@@ -309,6 +341,25 @@ def test_a_movie_without_a_condition_name_is_not_added(shell) -> None:
     page._extract_button.click()
     assert page._error_label.text() == "Not extracted: name the condition under Project first"
     assert not page.busy and not shell.is_idealizing
+    assert shell.project_path.read_bytes() == before
+
+
+def test_a_damaged_map_file_is_named_without_its_command_line_option(
+    shell, qtbot, tmp_path
+) -> None:
+    """The window has no ``--map`` option, so the reason does not name one (#2198)."""
+    before = shell.project_path.read_bytes()
+    damaged = tmp_path / "beads.npz"
+    damaged.write_bytes(b"not a map")
+    shell.extraction.set_registration("map-file", damaged)
+
+    assert shell.extraction.add_to_project() is True
+    _wait(qtbot, shell)
+
+    assert shell.extraction.result_label.text() == (
+        "Extraction failed: could not use the channel map file beads.npz: the file is damaged or "
+        "not a channel map of Tether (experiment.tether is as it was)"
+    )
     assert shell.project_path.read_bytes() == before
 
 
