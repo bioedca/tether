@@ -1495,6 +1495,20 @@ def test_on_the_simple_movie_canvas_a_curation_key_is_the_shells_and_not_naparis
     np.testing.assert_array_equal(panel.donor_layer.data, donor)
 
 
+def _active_shell(section_shell, qtbot):
+    """Return a shell in Curate, shown and active, whose movie viewer draws nothing.
+
+    These tests read the focus and the frame, not a pixel. With the offscreen platform under
+    Xvfb, the Linux leg of CI, the first draw of a shown canvas ends in ``GL_INVALID_VALUE``.
+    """
+    from test_shell_basics import _activate
+
+    shell = section_shell("curate", movie=True)
+    shell.movie_panel.stop_drawing()
+    _activate(shell, qtbot)
+    return shell
+
+
 def _frame_field(shell):
     """Return napari's field for the frame number, which is beside its frame slider."""
     return shell.movie_panel.viewer.window._qt_viewer.dims.slider_widgets[0].curslice_label
@@ -1506,10 +1520,8 @@ def test_with_a_movie_open_tab_goes_through_the_movie_dock_and_leaves_it(
     section_shell, qtbot
 ) -> None:
     from test_gui_factor_review import _tab_round
-    from test_shell_basics import _activate
 
-    shell = section_shell("curate", movie=True)
-    _activate(shell, qtbot)
+    shell = _active_shell(section_shell, qtbot)
     # Each round fails at the first control that it reaches twice before the list (#2246).
     forward = _tab_round(shell, qtbot, shell.molecule_list, "Key_Tab")
     back = _tab_round(shell, qtbot, shell.molecule_list, "Key_Backtab")
@@ -1526,10 +1538,7 @@ def test_enter_in_the_frame_number_shows_that_frame_and_leaves_the_field(
 ) -> None:
     from pyqtgraph.Qt import QtCore, QtWidgets
 
-    from test_shell_basics import _activate
-
-    shell = section_shell("curate", movie=True)
-    _activate(shell, qtbot)
+    shell = _active_shell(section_shell, qtbot)
     panel, field = shell.movie_panel, _frame_field(shell)
     frame = panel.current_frame + 2
     field.setFocus()
