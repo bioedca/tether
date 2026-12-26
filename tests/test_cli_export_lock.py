@@ -257,6 +257,36 @@ def test_without_overwrite_no_lock_is_taken(projects, tmp_path, monkeypatch) -> 
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.parametrize("holder", ["gone", "running"])
+def test_without_overwrite_only_a_killed_publish_is_replaced(
+    projects, tmp_path, capsys, holder
+) -> None:
+    """An empty file whose lock names a dead process here does not block the command (#1874)."""
+    source, _destination = projects
+    out = tmp_path / "new.tether"
+    out.write_bytes(b"")
+    child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)  # noqa: S603
+    try:
+        if holder == "gone":
+            child.communicate()
+        me = lock.local_identity()
+        lock.acquire(out, identity=lock.LockIdentity(host=me.host, user=me.user, pid=child.pid))
+
+        code = _subset(source, out)
+    finally:
+        child.kill()
+        child.communicate()
+
+    if holder == "gone":
+        assert code == 0, capsys.readouterr().err
+        assert len(read_molecules(out)) > 0
+        assert lock.read_lock(out) is None
+    else:
+        assert code == 1
+        assert "already exists; pass --overwrite to replace it" in capsys.readouterr().err
+        assert out.read_bytes() == b""
+
+
 def test_overwrite_replaces_a_project_nobody_holds(projects, capsys) -> None:
     source, destination = projects
     before = _state(destination)

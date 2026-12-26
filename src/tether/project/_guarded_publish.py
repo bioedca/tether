@@ -256,6 +256,29 @@ def _clear_abandoned_reservation(destination: str | Path) -> None:
     )
 
 
+def is_abandoned_reservation(destination: str | Path) -> bool:
+    """Whether ``destination`` is only what a killed publish without hard links left (#1874).
+
+    True for an empty regular file whose own ``<destination>.lock`` names a process of
+    this user on this computer that no longer runs. The writers of a new project ask this
+    before they build, and treat such an entry as absent, because
+    [`publish_staged_project`][tether.project._guarded_publish.publish_staged_project]
+    without a guard replaces it. This function only reads: it takes and recovers no lock.
+    The publish judges the entry again, so one that changed meanwhile is still refused.
+    """
+    if not os.path.lexists(destination) or not _is_absent_or_empty(destination):
+        return False
+    try:
+        lock_entry = os.lstat(lock_path(destination))
+    except OSError:
+        return False
+    if not stat.S_ISREG(lock_entry.st_mode):
+        # No lock of Tether, and opening a named pipe to read it could wait for ever.
+        return False
+    verdict = lock_recovery(destination)
+    return verdict is not None and verdict.action is RecoveryAction.RECOVER
+
+
 def _is_absent_or_empty(destination: str | Path) -> bool:
     """Whether ``destination`` is no entry at all, or an empty regular file."""
     try:
