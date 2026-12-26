@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -30,6 +31,7 @@ from test_analysis_sets import (  # noqa: E402, PLC2701
     _store,
 )
 from tether import cli  # noqa: E402
+from tether.analysis.capabilities import NO_PARITY_EVIDENCE, parity_mark  # noqa: E402
 from tether.idealize import IdealizationResult, StateModel, read_smd  # noqa: E402
 from tether.idealize import scan as rules  # noqa: E402
 from tether.idealize.driver import SidecarError  # noqa: E402
@@ -47,7 +49,7 @@ from tether.project.labels import reject  # noqa: E402
 from tether.services import recipe  # noqa: E402
 from tether.services import scan as service  # noqa: E402
 from tether.services.base import CommandFailed, RequestRefused  # noqa: E402
-from tether.services.idealize import SidecarUnavailable  # noqa: E402
+from tether.services.idealize import IdealizeRequest, SidecarUnavailable  # noqa: E402
 
 _TMAVEN_TYPES = {
     "vbconhmm": "vb Consensus HMM",
@@ -711,6 +713,70 @@ def test_the_readiness_drops_a_failed_fit_of_an_earlier_version(tmp_path, sideca
     assert rd._jobs_to_retry(jobs.read_jobs(project.path)) == []
 
 
+def _without_model(path: Path) -> None:
+    with h5py.File(path, "r+") as f:
+        del f[f"idealization/{MODEL}"]
+
+
+def test_the_readiness_is_stale_when_every_candidate_is(frozen, sidecar, capsys) -> None:
+    path, _ = frozen
+    _without_model(path)
+    service.run(_request(path, nstates=(1, 2)))
+    _edit(path, "molecules", analysis_window=[(0, 6)])
+    readiness = rd.read_project_readiness(path)
+    fits = readiness.stage("fits")
+    assert (fits.state, fits.detail) == (rd.StageState.STALE, "2 scan candidates")
+    assert fits.action.startswith("freeze a new version of the analysis set")
+    assert "tether scan run" in fits.action
+    # The reasons are those of the one stale rule, which also refuses the candidates.
+    candidates = store.read_scan_candidates(path)
+    reasons = store.stale_reasons(path, candidates)
+    assert [(s.item, s.reason) for s in readiness.stale if s.stage == "fits"] == [
+        (f"Fit {c.instance}", "; ".join(reasons[c.name])) for c in candidates
+    ]
+    assert cli.main(["status", str(path), "--require", "fits"]) == 3
+    out = capsys.readouterr().out
+    assert "fits: stale (2 scan candidates)" in out
+    assert "Fit scan_candidates/all_vbconhmm_K2: this project: 1 of 4 molecule(s) changed" in out
+
+
+def test_a_current_candidate_keeps_the_fits_ready(tmp_path, sidecar) -> None:
+    project, keys = _store(tmp_path, "one")
+    _without_model(project.path)
+    with _locked(project):
+        first = _frozen(project, _definition(keys))
+        _frozen(project, _definition(keys[1:], name="other"))
+    for name in ("WT", "other"):
+        service.run(_request(project.path, analysis_set=name, nstates=(2,)))
+    fits = rd.read_project_readiness(project.path).stage("fits")
+    assert (fits.state, fits.detail) == (rd.StageState.READY, "2 scan candidates")
+    with _locked(project):
+        reject(project.path, keys[0])
+        sets.freeze_analysis_set(project, first.set_id, _person())
+    # The freeze marks the candidate of the first set. The one of the other set is current.
+    readiness = rd.read_project_readiness(project.path)
+    fits = readiness.stage("fits")
+    assert (fits.state, fits.action) == (rd.StageState.READY, "")
+    assert fits.detail == "2 scan candidates, 1 stale"
+    (item,) = [s.item for s in readiness.stale if s.stage == "fits"]
+    assert item == "Fit scan_candidates/all_vbconhmm_K2"
+
+
+def test_a_marked_candidate_is_listed_once(tmp_path, sidecar) -> None:
+    project, keys = _store(tmp_path, "one")
+    _without_model(project.path)
+    with _locked(project):
+        version = _frozen(project, _definition(keys))
+    service.run(_request(project.path, nstates=(2,)))
+    with _locked(project):
+        reject(project.path, keys[0])
+        sets.freeze_analysis_set(project, version.set_id, _person())
+    readiness = rd.read_project_readiness(project.path)
+    assert readiness.stage("fits").state is rd.StageState.STALE
+    assert readiness.stage("fits").action.startswith("freeze a new version")
+    assert [s.item for s in readiness.stale] == ["Fit scan_candidates/all_vbconhmm_K2"]
+
+
 def test_a_subset_export_leaves_the_candidates_behind(frozen, sidecar, tmp_path) -> None:
     path, version = frozen
     service.run(_request(path, nstates=(2,)))
@@ -734,6 +800,172 @@ def test_a_recipe_step_that_scans_fails_with_a_fit_that_was_not_stored(frozen, s
     assert recipe._result_fitted(result)
     sidecar.broken = {1, 2, 3}
     assert not recipe._result_fitted(service.run(_request(path)))
+
+
+# --- a scan in a saved recipe (#2352) -------------------------------------------------------------
+
+
+def _scans_of(path: Path) -> list[service.ScanRequest]:
+    saved = recipe.recipe_from_project(path)
+    assert all(isinstance(r, service.ScanRequest) for r in saved)
+    return saved
+
+
+def _facts_of(path: Path) -> list[tuple]:
+    """What a run of a saved recipe must make again of each candidate."""
+    return [
+        (c.name, c.version_identity, c.part.key, c.nstates_fit, c.score, c.molecules)
+        + (c.facts.family, c.facts.nstates, c.facts.seed, c.facts.settings)
+        for c in store.read_scan_candidates(path)
+    ]
+
+
+def test_a_saved_recipe_makes_the_same_candidates_in_a_copy(tmp_path, sidecar) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    path = _two_conditions(first, "ABCA")
+    version = _freeze(path)
+    shutil.copytree(first, second)
+    chosen = ("C-construct", "A-construct")
+    service.run(
+        _request(
+            path,
+            scope="condition",
+            conditions=chosen,
+            families=("vbgmm", "vbconhmm"),
+            nstates=(3, 1),
+            settings=("maxiters=50", "vbgmm.prior.a=0.2", "clip=false"),
+            seed=None,
+        )
+    )
+    (saved,) = _scans_of(path)
+    parts = {p.label: p.key for p in store.scan_parts(version, each_condition=True)}
+    assert saved.analysis_set == version.set_id and saved.version == version.version
+    assert (saved.scope, saved.conditions) == ("condition", tuple(parts[c] for c in chosen))
+    assert (saved.families, saved.nstates) == (("vbgmm", "vbconhmm"), (3, 1))
+    assert {"maxiters=50", "vbgmm.prior.a=0.2", "clip=False"} <= set(saved.settings)
+    assert saved.seed == store.read_scan_candidates(path)[0].facts.seed
+
+    recipe.write_recipe(second / "saved.json", [saved])
+    text = recipe.write_recipe(first / "saved.json", [saved]).read_text(encoding="utf-8")
+    assert '"project": "one.tether"' in text
+    (second / "saved.json").write_text(text, encoding="utf-8")
+    assert cli.main(["run", str(second / "saved.json")]) == 0
+    assert _facts_of(second / "one.tether") == _facts_of(path) != []
+
+    # The step of a recipe run is a job too; the scan is still one request.
+    copy = second / "one.tether"
+    assert "scan run" in {j.command for j in jobs.read_jobs(copy)}
+    assert _scans_of(copy) == [replace(saved, project=str(copy.resolve()))]
+
+
+def test_a_saved_recipe_has_one_request_for_each_scan(frozen, sidecar) -> None:
+    path, _ = frozen
+    service.run(_request(path, nstates=(1, 2)))
+    service.run(_request(path, families=("ebhmm",), nstates=(2,), seed=8))
+    saved = _scans_of(path)
+    assert [(r.scope, r.conditions, r.families, r.nstates, r.seed) for r in saved] == [
+        ("version", (), ("vbconhmm",), (1, 2), 5),
+        ("version", (), ("ebhmm",), (2,), 8),
+    ]
+
+
+def test_a_saved_recipe_leaves_out_the_fits_that_were_not_stored(frozen, sidecar) -> None:
+    path, _ = frozen
+    sidecar.broken = {2}
+    service.run(_request(path))
+    (saved,) = _scans_of(path)
+    assert saved.nstates == (1, 3)
+
+    # A fit that a retry stored is in its scan again, at its place.
+    sidecar.broken = set()
+    service.retry(service.ScanRetryRequest(project=str(path)))
+    (saved,) = _scans_of(path)
+    assert saved.nstates == (1, 2, 3)
+
+
+def test_a_scan_with_no_stored_fit_is_not_in_a_saved_recipe(frozen, sidecar) -> None:
+    path, _ = frozen
+    sidecar.broken = {1, 2, 3}
+    service.run(_request(path))
+    with pytest.raises(recipe.RecipeError, match="no completed job"):
+        recipe.recipe_from_project(path)
+
+
+def test_stored_fits_that_are_no_full_table_become_scans_of_exactly_these_fits(
+    tmp_path, sidecar, monkeypatch
+) -> None:
+    path = _two_conditions(tmp_path, "AABB", shared=False)
+    _freeze(path)
+    before = tmp_path / "before.tether"
+    shutil.copy(path, before)
+
+    def one_fails(smd_path, *, model_type, nstates, **options):
+        if len(sidecar.calls) == 3:  # the first condition, ebhmm, two states
+            sidecar.broken = {2}
+        try:
+            return sidecar(smd_path, model_type=model_type, nstates=nstates, **options)
+        finally:
+            sidecar.broken = set()
+
+    monkeypatch.setattr(service, "_runner", one_fails)
+    given = {"scope": "condition", "families": ("vbconhmm", "ebhmm"), "nstates": (1, 2)}
+    assert len(service.run(_request(path, **given)).failed) == 1
+    monkeypatch.setattr(service, "_runner", sidecar)
+
+    saved = _scans_of(path)
+    a, b = dict.fromkeys(c.part.key for c in store.read_scan_candidates(path))
+    assert [(r.conditions, r.families, r.nstates) for r in saved] == [
+        ((a,), ("vbconhmm",), (1, 2)),
+        ((a,), ("ebhmm",), (1,)),
+        ((b,), ("vbconhmm", "ebhmm"), (1, 2)),
+    ]
+    for request in saved:  # each one is a scan that Tether takes
+        assert not service.run(replace(request, project=str(before))).failed
+    assert sorted(_facts_of(before), key=str) == sorted(_facts_of(path), key=str)
+
+
+def test_a_saved_recipe_keeps_the_other_requests_in_their_order(frozen, sidecar) -> None:
+    """A scan is at the place of its first stored fit, also when a retry ends later."""
+    path, _ = frozen
+
+    def record(model_name: str) -> None:
+        fit = IdealizeRequest(project=str(path), model_name=model_name)
+        with _locked(Project.open(path)) as project:
+            job = jobs.submit_job(project, fit, ["all"])
+            jobs.run_job(project, job.job_id, lambda _part, _cancel: None)
+
+    record("before")
+    sidecar.broken = {2}
+    service.run(_request(path))
+    record("after")
+    sidecar.broken = set()
+    service.retry(service.ScanRetryRequest(project=str(path)))
+    saved = recipe.recipe_from_project(path)
+    assert [getattr(r, "model_name", r.COMMAND) for r in saved] == ["before", "scan run", "after"]
+    assert saved[1].nstates == (1, 2, 3)
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        (lambda text: text.replace('"version":1}', '"version":9}'), "version 9"),
+        (lambda text: text[:-1], "Expecting"),
+        (lambda _text: "[]", ""),
+    ],
+    ids=["a newer version", "no JSON", "no object"],
+)
+def test_a_scan_fit_that_cannot_be_read_is_refused_with_its_job(
+    frozen, sidecar, monkeypatch, damage, reason
+) -> None:
+    path, _ = frozen
+    service.run(_request(path, nstates=(1,)))
+    (job,) = jobs.read_jobs(path)
+    changed = replace(job, request=damage(job.request))
+    assert changed != job
+    monkeypatch.setattr(jobs, "read_jobs", lambda _path: [changed])
+    with pytest.raises(recipe.RecipeError, match=f"{job.job_id} holds a request .*{reason}"):
+        recipe.recipe_from_project(path)
 
 
 # --- the command line ----------------------------------------------------------------------------
@@ -772,3 +1004,36 @@ def test_the_exit_codes_of_a_scan_that_cannot_start(frozen, sidecar, monkeypatch
         cli.main(["scan", "run", str(path), "WT", "--nstates", "1-4"])
     assert exit_.value.code == 2
     assert "not a list of state counts" in capsys.readouterr().err
+
+
+# --- the mark of a family with no parity check ---------------------------------------------------
+
+
+def test_each_row_and_each_line_has_the_mark_of_its_family(frozen, sidecar, capsys) -> None:
+    path, _ = frozen
+    sidecar.broken = {3}
+    argv = ["scan", "run", str(path), "WT", "--nstates", "2,3"]
+    for family in service.FAMILIES:
+        argv += ["--family", family]
+    assert cli.main(argv) == 1
+    rows = service.scan_table(path)
+    assert len(rows) == 10
+    assert all(tuple(r.values) == service.TABLE_COLUMNS for r in rows)
+    assert {r.values["model"]: r.parity for r in rows} == {
+        family: parity_mark(family) for family in service.FAMILIES
+    }
+    unchecked = {r.values["model"] for r in rows if r.parity == NO_PARITY_EVIDENCE}
+    assert unchecked == {"kmeans_vbhmm", "vbfret"}
+
+    def marked(out: str) -> list[bool]:
+        lines = [line for line in out.splitlines() if line.startswith("  ")]
+        assert len(lines) == len(rows)
+        for line, row in zip(lines, rows, strict=True):
+            assert row.values["model"] in line
+        return [NO_PARITY_EVIDENCE in line for line in lines]
+
+    expected = [r.values["model"] in unchecked for r in rows]
+    assert marked(capsys.readouterr().out) == expected
+    sidecar.broken = set()
+    assert cli.main(["scan", "retry", str(path)]) == 0
+    assert marked(capsys.readouterr().out) == expected

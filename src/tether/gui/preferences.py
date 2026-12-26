@@ -1186,6 +1186,9 @@ def _make_dialog_class() -> type:  # noqa: C901 - one window, one builder
             )
             self.theme.highlighted.connect(self._show_theme_preview)
             self.theme.list_closed.connect(self._show_theme_preview)
+            # The list closes before a choice counts, and the choice is not always a change of
+            # theme: System and Light are the same on a light desktop (#2409).
+            self.theme.currentIndexChanged.connect(self._show_theme_preview)
             # The open list covers the space above and below its box, as wide as the box, so
             # the picture stands beside the box (#2146).
             theme_row = QtWidgets.QHBoxLayout()

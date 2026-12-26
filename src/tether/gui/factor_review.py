@@ -333,6 +333,8 @@ class FactorReviewDock:
         for field in (self._bt_alpha, self._bt_reference):
             field.textChanged.connect(lambda _text: self._sync_bleedthrough_controls())
         for box in (self._bt_condition, self._bt_source):
+            # As the page list: the lists keep Up, Down and Space, and no label is written (#2364).
+            box.setProperty("tetherTextEntry", True)
             box.currentIndexChanged.connect(lambda _index: self._sync_bleedthrough_controls())
         actions = QtWidgets.QHBoxLayout()
         actions.addWidget(self._bt_confirm)

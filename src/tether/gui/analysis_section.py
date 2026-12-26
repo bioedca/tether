@@ -1185,9 +1185,10 @@ class AnalysisSection:
         apparent_row.addWidget(self._apparent_label, 1)
         self._go_to_button = QtWidgets.QPushButton(GO_TO_CORRECTIONS_TEXT)
         self._go_to_button.setObjectName("analysis-go-to-corrections")
-        self._go_to_button.setVisible(go_to_corrections is not None)
         self._go_to_button.clicked.connect(lambda _c=False: self.go_to_corrections())
         apparent_row.addWidget(self._go_to_button)
+        # In the row first: a button with no parent would show as a window (#2190).
+        self._go_to_button.setVisible(go_to_corrections is not None)
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
         # The model the plot changed to when a fit it asked for ended (#1978).

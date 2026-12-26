@@ -13,7 +13,8 @@ screen reader. The Qt-free core tests run without a display; the rest are headle
 #1505 gates the three controls that needed only an open project and named no reason: the
 movie switcher, and the Analyze page's *Add selection* and *Remove*. #1966 gives
 **Run correction pass…** and the Corrected review buttons, which the correction state turns
-on, a reason that says what is missing and what to do next.
+on, a reason that says what is missing and what to do next. #2288 puts the reason of a grey
+menu entry in the menu itself, as text that no user can choose.
 """
 
 from __future__ import annotations
@@ -27,10 +28,12 @@ from tether.gui.requirements import (
     GO_TO_STEP_TEXT,
     NO_PROJECT_TEXT,
     PROJECT_OPEN,
+    REASON_LINE_PROPERTY,
     REQUIREMENT_PROPERTY,
     REQUIREMENTS,
     STATE_REQUIREMENTS,
     requirement_status,
+    set_menu_reason,
     state_requirement_reason,
 )
 from tether.project.readiness import (
@@ -300,6 +303,10 @@ def test_the_helper_applies_each_registered_requirement(section_shell, readiness
     # Go to this step follows the action directly in its menu, and opens the section.
     actions = menu.actions()
     assert actions[actions.index(action) + 1] is menu_gate.go_action
+    # The menu itself says why, above the action (#2288).
+    assert (
+        " ".join(a.text() for a in actions if a.property(REASON_LINE_PROPERTY)).count(reason) == 1
+    )
     for go in (gate.go_action, menu_gate.go_action):
         assert go.isEnabled() is visible
         assert go.isVisible() is visible
@@ -319,8 +326,70 @@ def test_the_helper_applies_each_registered_requirement(section_shell, readiness
     assert button.toolTip() == "Fit the selected molecules"
     assert button.accessibleDescription() == ""
     assert action.toolTip() == "before"
+    assert reason not in " ".join(a.text() for a in menu.actions())
     assert not gate.go_action.isVisible() and not menu_gate.go_action.isVisible()
     assert gate.go_to_step() is None
+
+
+def _shown(menu) -> list[str]:
+    """The items of ``menu`` from the top; a line of a reason starts with ``# ``."""
+    return [
+        ("# " if a.property(REASON_LINE_PROPERTY) else "") + a.text()
+        for a in menu.actions()
+        if a.isVisible()
+    ]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_menu_says_once_why_its_entries_are_grey(qtbot) -> None:
+    """The reason is above the first entry it is for, and goes with the last one (#2288)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    menu = QtWidgets.QMenu()
+    qtbot.addWidget(menu)
+    cut, copy, paste = (menu.addAction(text) for text in ("Cut", "Copy", "Paste"))
+    assert _shown(menu) == ["Cut", "Copy", "Paste"]
+    set_menu_reason(copy, "No text.")
+    set_menu_reason(paste, "No text.")
+    set_menu_reason(cut, "Read-only: A&B")
+    assert _shown(menu) == ["# Read-only: A&&B", "Cut", "# No text.", "Copy", "Paste"]
+    set_menu_reason(copy, "")
+    set_menu_reason(cut, "No text.")
+    assert _shown(menu) == ["# No text.", "Cut", "Copy", "Paste"]
+    set_menu_reason(cut, "")
+    set_menu_reason(paste, "")
+    assert _shown(menu) == ["Cut", "Copy", "Paste"]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_long_reason_takes_more_lines_and_none_can_be_chosen(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    from tether.gui.corrected_review import STATE_WORDS
+
+    menu = QtWidgets.QMenu()
+    qtbot.addWidget(menu)
+    fusion = QtWidgets.QStyleFactory.create("Fusion")  # the style of the application
+    fusion.setParent(menu)  # a menu does not own its style
+    menu.setStyle(fusion)
+    entry, other = menu.addAction("Run"), menu.addAction("Other")
+    entry.setEnabled(False)
+    reasons = [state_requirement_reason("correction-pass", state) for state in STATE_WORDS]
+    for reason in filter(None, reasons):
+        set_menu_reason(entry, reason)
+        lines = [a for a in menu.actions() if a.property(REASON_LINE_PROPERTY)]
+        assert " ".join(a.text() for a in lines) == reason
+        assert max(len(a.text()) for a in lines) <= 70
+        for line in lines:
+            assert not line.isEnabled() and line.shortcut().isEmpty()
+            assert line.menuRole() == QtGui.QAction.MenuRole.NoRole
+    # The keyboard goes past the lines to the first entry that is on.
+    menu.popup(QtCore.QPoint(0, 0))
+    qtbot.keyClick(menu, QtCore.Qt.Key.Key_Down)
+    assert menu.activeAction() is other
+    menu.close()
 
 
 @pytest.mark.gui
@@ -566,6 +635,9 @@ def _disabled_undeclared(shell, state: str) -> set[tuple[str, str, str]]:
                 # A hidden item is no disabled control the user sees: the gate hides its
                 # own "Go to this step" item while that cannot help (#630).
                 if not action.isVisible():
+                    continue
+                # Nor is a line that says why the entries below it are grey (#2288).
+                if action.property(REASON_LINE_PROPERTY):
                     continue
                 found.add((state, section, f"menu:{_label(action)}"))
     return found
