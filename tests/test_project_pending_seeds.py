@@ -1,0 +1,192 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The waiting seed of a condition in ``/settings/pending_seeds`` (#1992, ADR-0182).
+
+Headless, over the two-condition stores of ``tests/test_project_drift.py``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import pytest
+
+h5py = pytest.importorskip("h5py")
+
+from test_project_drift import _two_condition_store  # noqa: E402
+from tether.ml.persistence import SeedRecord  # noqa: E402
+from tether.project import pending_seeds as P  # noqa: E402
+from tether.project.labels import (  # noqa: E402
+    LABEL_SOURCE_CROSS_CONDITION,
+    append_provisional_labels,
+)
+
+T1, T2, T3 = (f"2026-12-26T0{h}:00:00+00:00" for h in (1, 2, 3))
+
+
+def _text(value: object) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+@pytest.fixture
+def store(tmp_path):
+    """``(path, condition A, condition B)`` of a small project with no seed."""
+    path = tmp_path / "two.tether"
+    _, cond_a, cond_b = _two_condition_store(
+        path, a={"seed": 1, "fret": 0.5}, b={"seed": 2, "fret": 0.5}, n=6
+    )
+    return path, cond_a, cond_b
+
+
+def _keys(path: Path, condition: str) -> list[str]:
+    from tether.imaging.extract import read_molecules
+
+    rows = read_molecules(path)
+    return [
+        _text(k)
+        for k, c in zip(rows["molecule_key"], rows["condition_id"], strict=True)
+        if _text(c) == condition
+    ]
+
+
+def _record(path: Path, timestamp: str = T1, **changes) -> SeedRecord:
+    fields = {
+        "source_condition": "cond-x",
+        "source_path": "/home/erin-zq5/x.tethermodel",
+        "source_sha256": "0" * 64,
+        "project": str(path.absolute()),
+        "n_labels": 6,
+        "drifted": True,
+        "drifted_features": ("fret_mean", "snr"),
+        "alpha": 0.05,
+        "override": True,
+        "labeler": "erin-zq5",
+        "timestamp": timestamp,
+    }
+    return SeedRecord(**{**fields, **changes})
+
+
+def _labels(path: Path, keys: list[str], timestamp: str, value: int = 1) -> None:
+    append_provisional_labels(
+        path,
+        dict.fromkeys(keys, value),
+        source=LABEL_SOURCE_CROSS_CONDITION,
+        weight=0.1,
+        labeler="erin-zq5",
+        timestamp=timestamp,
+    )
+
+
+def _seed(path: Path, condition: str, record: SeedRecord) -> SeedRecord:
+    P.add_pending_seed(path, condition, record)
+    _labels(path, _keys(path, condition), record.timestamp)
+    return record
+
+
+def _states(path: Path) -> list[str]:
+    with h5py.File(path, "r") as f:
+        return [_text(s) for s in f["settings/pending_seeds"]["state"]]
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("drifted", [True, False, None])
+def test_a_waiting_seed_reads_back_as_it_was_recorded(store, tmp_path, drifted) -> None:
+    path, _, cond_b = store
+    features = ("fret_mean", "snr") if drifted else ()
+    record = _seed(path, cond_b, _record(path, drifted=drifted, drifted_features=features))
+    assert P.pending_seeds(path) == {cond_b: record}
+    # A moved project still holds the seed, and the record names the file that holds the labels.
+    moved = path.rename(tmp_path / "moved.tether")
+    assert P.pending_seeds(moved) == {
+        cond_b: _record(moved, drifted=drifted, drifted_features=features)
+    }
+
+
+def test_a_project_with_no_seed_reads_and_settles_with_no_write(store) -> None:
+    """No dataset, no schema step, and not one byte of the file changes."""
+    from tether.io import schema
+
+    path, *_ = store
+    before = _digest(path)
+    assert P.pending_seeds(path) == {}
+    assert P.settle_seed(path, _record(path)) is False
+    assert _digest(path) == before
+    with h5py.File(path, "r") as f:
+        assert "pending_seeds" not in f["settings"]
+        version = int(f.attrs["schema_version"])
+    assert version == schema.SCHEMA_VERSION
+
+
+def test_a_row_counts_only_while_its_labels_are_the_priors(store) -> None:
+    path, _, cond_b = store
+    keys = _keys(path, cond_b)
+    P.add_pending_seed(path, cond_b, _record(path))
+    assert P.pending_seeds(path) == {}  # a crash before the labels
+    _labels(path, keys, T1)
+    assert cond_b in P.pending_seeds(path)
+    _labels(path, keys[1:], T2, value=0)  # every prior but one is cleared
+    assert cond_b in P.pending_seeds(path)
+    _labels(path, keys[:1], T2, value=0)
+    assert P.pending_seeds(path) == {}
+
+
+def test_the_seed_follows_a_corrected_condition(store) -> None:
+    from tether.io.filename import ConditionKey
+    from tether.project.conditions import rekey_condition
+
+    path, _, cond_b = store
+    record = _seed(path, cond_b, _record(path))
+    key = ConditionKey(construct_variant="corrected", dye="cy3cy5")
+    rekey_condition(path, cond_b, key)
+    assert P.pending_seeds(path) == {key.condition_id(): record}
+
+
+def test_the_newest_of_two_merged_seeds_counts_and_the_other_waits(store) -> None:
+    from tether.project.conditions import read_condition_keys, rekey_condition, sync_conditions
+
+    path, cond_a, cond_b = store
+    sync_conditions(path)
+    first = _seed(path, cond_a, _record(path, T1))
+    second = _seed(path, cond_b, _record(path, T2))
+    assert P.pending_seeds(path) == {cond_a: first, cond_b: second}
+    rekey_condition(path, cond_b, read_condition_keys(path)[cond_a], confirm=True)
+    assert P.pending_seeds(path) == {cond_a: second}
+    assert P.settle_seed(path, second)
+    assert P.pending_seeds(path) == {cond_a: first}  # kept: no model has it
+
+
+def test_a_settled_seed_is_recorded_once_and_ends_the_seeds_before_it(store) -> None:
+    path, cond_a, cond_b = store
+    _seed(path, cond_b, _record(path, T1))
+    other = _seed(path, cond_a, _record(path, T2))
+    second = _seed(path, cond_b, _record(path, T3))
+    assert P.pending_seeds(path)[cond_b] == second
+    assert P.settle_seed(path, _record(path, T3, source_sha256="1" * 64)) is False
+    assert P.settle_seed(path, second) is True
+    assert _states(path) == ["replaced", "waiting", "recorded"]
+    assert P.pending_seeds(path) == {cond_a: other}
+    before = _digest(path)
+    assert P.settle_seed(path, second) is False
+    assert _digest(path) == before
+
+
+def test_a_failed_append_leaves_no_blank_row(store, monkeypatch) -> None:
+    path, _, cond_b = store
+    record = _seed(path, cond_b, _record(path))
+    real = h5py.Dataset.__setitem__
+
+    def fail(self, key, value):
+        if self.name == "/settings/pending_seeds":
+            raise OSError("disk full")
+        real(self, key, value)
+
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", fail)
+    with pytest.raises(OSError, match="disk full"):
+        P.add_pending_seed(path, cond_b, _record(path, T2))
+    monkeypatch.undo()
+    assert _states(path) == ["waiting"]
+    assert P.pending_seeds(path) == {cond_b: record}

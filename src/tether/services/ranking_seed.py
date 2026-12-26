@@ -18,17 +18,19 @@ three steps:
    per-feature verdicts by the three parts of the signal that the PRD names. The advisory is
    never a block: a flagged seed, or a seed whose drift could not be computed, goes ahead only
    with an explicit override, and the model records the override.
-3. [`write_seed_held`][] writes the seed labels under the lock of the open project, and inside
-   [`seed_model_lock`][], which refuses a seed whose fit could not save the model. The source
-   model scores each undecided, featured molecule of the target condition, and its verdict
-   enters ``/labels`` as a ``cross-condition-seed`` prior: accept when the model's
-   ``P(good)`` is above one half, which is the class that the model itself predicts, else
-   reject. A prior never sets ``curation_label``; a human label of the molecule supersedes it,
-   and the decay law gives it the weight ``w₀ / (1 + n_human)`` (ADR-0036, ADR-0038). The
-   method is the model-score label transfer that ADR-0038 names for the seeding operation. The
-   condition's model is then fitted on these labels by the retrain of #640
-   ([`tether.services.ranking.read_retrain`][] with the [`SeedRecord`][tether.ml.persistence.
-   SeedRecord] that this step returns), so the model file keeps the seed's provenance.
+3. [`write_seed_held`][] writes the seed's record and its labels under the lock of the open
+   project, and inside [`seed_model_lock`][], which refuses a seed whose fit could not save the
+   model. The source model scores each undecided, featured molecule of the target condition, and
+   its verdict enters ``/labels`` as a ``cross-condition-seed`` prior: accept when the model's
+   ``P(good)`` is above one half, which is the class that the model itself predicts, else reject.
+   A prior never sets ``curation_label``; a human label of the molecule supersedes it, and the
+   decay law gives it the weight ``w₀ / (1 + n_human)`` (ADR-0036, ADR-0038). The method is the
+   model-score label transfer that ADR-0038 names for the seeding operation. The condition's model
+   is then fitted on these labels by the retrain of #640
+   ([`tether.services.ranking.read_retrain`][]), so the model file keeps the seed's provenance.
+   The project holds the [`SeedRecord`][tether.ml.persistence.SeedRecord] until a model is saved
+   with it ([`tether.project.pending_seeds`][]), so a first fit that does not finish can be done
+   in a later session (#1992, ADR-0182).
 
 **The seed mark.** [`seed_weight_now`][] gives the current weight of the provisional labels of
 the condition and their total. The model area marks the model "seeded from <condition>" while
@@ -76,12 +78,14 @@ __all__ = [
     "advisory_text",
     "condition_counts",
     "pending_rows",
+    "pending_seed_text",
     "prior_keys",
     "read_seed_source",
     "seed_advisory",
     "seed_model_lock",
     "seed_summary",
     "seed_weight_now",
+    "waiting_seeds",
     "write_seed_held",
 ]
 
@@ -359,13 +363,16 @@ def write_seed_held(
     lock, as the application's session does. The source model scores each undecided molecule
     of the condition that has feature values; each gets one ``cross-condition-seed`` label in
     ``/labels``, an accept when its score is above [`SEED_ACCEPT_ABOVE`][] and a reject
-    otherwise, at the weight ``w₀ / (1 + n_human)``. Nothing else in the project changes.
+    otherwise, at the weight ``w₀ / (1 + n_human)``. Before them, the seed's record is stored
+    as waiting for a model ([`tether.project.pending_seeds`][]). Nothing else in the project
+    changes.
 
     Refused with [`RequestRefused`][] before any write: the source is of the same condition
     (that is a load, not a seed), the advisory is of another pair of conditions, the advisory
     is flagged and ``override`` is false, the source model reads other feature columns than the
     project stores, or no undecided molecule of the condition has feature values. A failed
-    write raises [`CommandFailed`][]; the batch is one write, so nothing is half written.
+    write raises [`CommandFailed`][]; the labels are one write, so they are never half written,
+    and a record whose labels were not written counts for no condition.
     """
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
     from tether.io.generations import pending_label_ids  # noqa: PLC0415
@@ -379,6 +386,7 @@ def write_seed_held(
         append_provisional_labels,
         default_labeler,
     )
+    from tether.project.pending_seeds import add_pending_seed  # noqa: PLC0415
     from tether.project.weighting import (  # noqa: PLC0415
         human_counts_by_condition,
         training_curation_codes,
@@ -456,22 +464,6 @@ def write_seed_held(
     n_human = human_counts_by_condition(molecules["condition_id"], eligible).get(target, 0)
     weight = seed_weight(int(n_human), w0=w0)
     timestamp = _utc_now_iso()
-    try:
-        project._assert_held_lock()
-        append_provisional_labels(
-            path,
-            labels,
-            source=LABEL_SOURCE_CROSS_CONDITION,
-            weight=weight,
-            labeler=labeler,
-            source_file=source.path.name,
-            timestamp=timestamp,
-        )
-    except (KeyError, ValueError) as exc:
-        raise CommandFailed(f"the seed labels were not written: {exc}") from exc
-    except Exception as exc:  # noqa: BLE001 - a lost lock or a failed write; nothing written
-        raise CommandFailed(f"the seed labels were not written: {exc}") from exc
-    n_accept = sum(1 for v in labels.values() if v == CurationLabel.ACCEPT)
     report = advisory.report
     record = SeedRecord(
         source_condition=source.condition_id,
@@ -486,6 +478,23 @@ def write_seed_held(
         labeler=labeler,
         timestamp=timestamp,
     )
+    try:
+        project._assert_held_lock()
+        add_pending_seed(path, target, record)  # first: the labels never lack it
+        append_provisional_labels(
+            path,
+            labels,
+            source=LABEL_SOURCE_CROSS_CONDITION,
+            weight=weight,
+            labeler=labeler,
+            source_file=source.path.name,
+            timestamp=timestamp,
+        )
+    except (KeyError, ValueError) as exc:
+        raise CommandFailed(f"the seed labels were not written: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - a lost lock or a failed write; nothing written
+        raise CommandFailed(f"the seed labels were not written: {exc}") from exc
+    n_accept = sum(1 for v in labels.values() if v == CurationLabel.ACCEPT)
     return SeedWrite(
         n_accept=n_accept,
         n_reject=len(labels) - n_accept,
@@ -493,6 +502,17 @@ def write_seed_held(
         n_human=int(n_human),
         record=record,
     )
+
+
+def waiting_seeds(path: str | Path) -> dict[str, SeedRecord]:
+    """Return the seed of each condition that waits for a saved model to record it (#1992).
+
+    It is [`pending_seeds`][tether.project.pending_seeds.pending_seeds] of the project at
+    ``path``, for the application.
+    """
+    from tether.project.pending_seeds import pending_seeds  # noqa: PLC0415
+
+    return pending_seeds(path)
 
 
 def prior_keys(project_path: str | Path) -> dict[str, frozenset[str]]:
@@ -605,6 +625,29 @@ def seed_summary(model: PortableRankerModel, weight: SeedWeight) -> str:
         f"Seed weight now: {weight.n_seed} provisional labels at {weight.weight:.4g} each "
         f"(w₀ / (1 + {weight.n_human} human labels)), {weight.total:.4g} together. The "
         "seed mark stays while they together weigh at least one human label."
+    )
+
+
+def pending_seed_text(record: SeedRecord | None, model: PortableRankerModel | None) -> str:
+    """Return the line of the model area about the condition's waiting seed ``record`` (#1992).
+
+    ``""`` when no seed waits, or when ``model`` has this record already. A model with another
+    seed record keeps its own, and the line says that the project keeps this one.
+    """
+    if record is None:
+        return ""
+    head = (
+        f"A seed from condition {record.source_condition} ({Path(record.source_path).name}, by "
+        f"{record.labeler} at {record.timestamp})"
+    )
+    own = None if model is None else model.seed
+    if own is None:
+        return f"{head} is not in a model yet: the next fit that finishes records it."
+    if (own.timestamp, own.source_sha256) == (record.timestamp, record.source_sha256):
+        return ""
+    return (
+        f"{head} is not in this model, which has a seed record of its own. The project keeps "
+        "the record."
     )
 
 

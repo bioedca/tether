@@ -51,6 +51,10 @@ owner-curator. The UC3 loop is again in parts, so that no file is open while a m
 3. [`save_retrain`][] saves the model under its lock and records it in the project's
    ``/models`` ([`tether.project.model_artifact.ModelWriter.save`][]).
 
+The waiting seed of the condition, if the project holds one
+([`tether.project.pending_seeds`][]), goes into the first model that is saved after it
+(#1992, ADR-0182): [`read_retrain`][] reads it and [`save_retrain`][] settles it.
+
 The three parts give the model of
 [`train_condition_model`][tether.project.condition_model.train_condition_model] or
 [`retrain_condition_model`][tether.project.condition_model.retrain_condition_model] for the
@@ -68,6 +72,7 @@ and its command-line route is a later issue.
 
 from __future__ import annotations
 
+import logging
 import math
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -113,6 +118,8 @@ __all__ = [
     "save_retrain",
     "similar_traces",
 ]
+
+_log = logging.getLogger(__name__)
 
 #: ``feature name -> (label, unit)`` for the panel beside the trace, in the order of
 #: [`FEATURE_NAMES`][tether.ml.features.FEATURE_NAMES]. A feature that a newer cache records
@@ -758,8 +765,9 @@ class RetrainRead:
     reason:
         Why no fit can run, else ``None``.
     seed:
-        The seed from another condition that the training rows hold, for the fit to record
-        ([`tether.services.ranking_seed`][]; #644), else ``None``.
+        The waiting seed of the condition ([`tether.project.pending_seeds`][]), for the fit to
+        record (#644, #1992). ``None`` when no seed waits, or when ``parent`` has a seed record
+        of its own, which the fit carries forward.
     """
 
     condition_id: str
@@ -775,7 +783,6 @@ def read_retrain(
     project: Any,
     *,
     video_id: str | None,
-    seed: SeedRecord | None = None,
 ) -> RetrainRead:
     """Read what a retrain of ``session``'s model fits on, on the thread that writes the project.
 
@@ -784,8 +791,9 @@ def read_retrain(
     lock) by the decay law, and reads the condition's training rows from every project the
     model records. A model file that the session does not trust ([`ModelSession`][]) is not
     unpickled. No exception for a retrain that cannot run: the result then carries the
-    ``reason``, for example how many labels a first fit still needs. ``seed`` is carried to
-    the fit, which records it on the model (#644).
+    ``reason``, for example how many labels a first fit still needs. The seed of the
+    condition that waits in the project goes to the fit, which records it on the model, unless
+    the model on disk has a seed record of its own (#644, #1992).
     """
     from tether.project.condition_model import (  # noqa: PLC0415
         SourceProjectUnavailableError,
@@ -793,6 +801,7 @@ def read_retrain(
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
+    from tether.project.pending_seeds import pending_seeds  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
@@ -805,6 +814,8 @@ def read_retrain(
         project._assert_held_lock()
         recompute_label_weights(project)
         training = condition_training_for(parent, project, condition_id=cid)
+        own = parent is not None and parent.seed is not None
+        seed = None if own else pending_seeds(project.path).get(cid)
     except (
         OSError,
         KeyError,
@@ -877,7 +888,8 @@ def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any
     Returns the SHA-256 of the file written, which the session then trusts. Raises what
     [`ModelWriter.save`][tether.project.model_artifact.ModelWriter.save] raises when the
     file on disk is unchanged; ``ModelNotRecordedError`` when the file was saved but the
-    reference was not; ``RuntimeError`` when the session does not hold the lock.
+    reference was not; ``RuntimeError`` when the session does not hold the lock. The waiting
+    seed that ``model`` records is then settled in the project (#1992).
     """
     writer = session._writer
     if writer is None:
@@ -892,7 +904,25 @@ def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any
         _adopt(session, model, digest)
         raise ModelNotRecordedError(session.path, digest, exc) from exc
     _adopt(session, model, digest)
+    _settle_seed(model, project)
     return digest
+
+
+def _settle_seed(model: PortableRankerModel, project: Any) -> None:
+    """Settle the waiting seed of ``project`` that the saved ``model`` records (#1992).
+
+    A failed write is logged and not raised: the model is saved, and its record is what a later
+    fit carries forward, so the row can wait for the next save.
+    """
+    from tether.project.pending_seeds import settle_seed  # noqa: PLC0415
+
+    if model.seed is None:
+        return
+    try:
+        project._assert_held_lock()
+        settle_seed(project.path, model.seed)
+    except Exception as exc:  # noqa: BLE001 - the model is saved; the next save settles it
+        _log.warning("the seed of condition %s still waits: %s", model.condition_id, exc)
 
 
 def _adopt(session: ModelSession, model: PortableRankerModel, digest: str) -> None:
