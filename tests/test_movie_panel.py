@@ -156,6 +156,16 @@ def test_panel_displays_movie_headless(qtbot) -> None:  # qtbot: ensure a QAppli
         # the napari Qt main window is exposed for embedding
         assert panel.qt_window is not None
 
+        # once stopped, the canvas draws nothing, whatever Qt asks of it (#2196)
+        native = panel.viewer.window._qt_viewer.canvas.native
+        drawn: list[object] = []
+        native._vispy_canvas.events.draw.connect(drawn.append, position="first")
+        panel.stop_drawing()
+        native.initializeGL()
+        native.resizeGL(40, 30)
+        native.paintGL()
+        assert drawn == []
+
 
 @pytest.mark.gui
 @_needs_napari
@@ -607,6 +617,11 @@ def test_simple_level_hides_napari_menus_layer_controls_console_and_hints(qtbot)
     # Closed, the panel is freed: the key filter left on napari's window holds it weakly, so
     # no napari viewer and GL canvas outlive close().
     from qtpy.QtCore import QCoreApplication, QEvent
+    from qtpy.QtGui import QOpenGLContext
+
+    # The canvas's OpenGL context is not current any more, so it can be freed on any thread:
+    # freed on a worker thread while current here, it crashed the next closed window (#2037).
+    assert QOpenGLContext.currentContext() is None
 
     closed = weakref.ref(panel)
     del panel, window, qt_viewer

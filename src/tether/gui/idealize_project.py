@@ -50,7 +50,7 @@ from typing import TYPE_CHECKING, Any
 
 from tether.gui.messages import Place, RefusalMessage, show_refusal
 from tether.services.idealize import METHODS as IDEALIZE_METHODS
-from tether.services.idealize import FitFacts, accepted_keys, read_fit_facts
+from tether.services.idealize import FitFacts, fit_scopes, read_fit_facts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -77,7 +77,6 @@ __all__ = [
     "fit_refusal",
     "fit_summary",
     "format_elapsed",
-    "kept_keys",
     "kept_note",
     "located_sidecar",
     "outcome_message",
@@ -161,8 +160,9 @@ def check_sidecar(
     the sidecar environment itself, and its Python
     ([`env_interpreter`][tether.gui.env_path.env_interpreter]) is checked instead. The check
     starts no process: it refuses a path that does not exist, a file that is not a Python
-    interpreter or cannot be run, and the Python Tether itself runs in. A fit still runs the
-    full startup probe of the sidecar before it writes anything.
+    interpreter or cannot be run, and the Python Tether itself runs in. Another environment
+    that links to the same base Python is not that one, and is taken (#2148). A fit still runs
+    the full startup probe of the sidecar before it writes anything.
     """
     from tether.gui.env_path import env_interpreter
 
@@ -192,7 +192,10 @@ def check_sidecar(
     if os.name != "nt" and not os.access(candidate, os.X_OK):
         return None, f"{candidate} cannot be run: it is not marked as a program."
     try:
-        own = os.path.samefile(candidate, sys.executable)
+        # Two environments can link to one file, so the environments are compared too.
+        own = os.path.samefile(candidate, sys.executable) and os.path.samefile(
+            _environment_folder(candidate), _environment_folder(Path(sys.executable))
+        )
     except OSError:
         own = False
     if own:
@@ -201,6 +204,19 @@ def check_sidecar(
             "with tMAVEN in it."
         )
     return candidate, None
+
+
+def _environment_folder(interpreter: Path) -> Path:
+    """Return a folder that only the environment *interpreter* starts has (#2148).
+
+    Python looks for ``pyvenv.cfg`` beside the path it is started by, then one folder up, and
+    does not follow a link first. That folder is a virtual environment. Without the file, the
+    environment is where the interpreter itself is, after its links.
+    """
+    for folder in (interpreter.parent, interpreter.parent.parent):
+        if (folder / "pyvenv.cfg").is_file():
+            return folder
+    return Path(os.path.realpath(interpreter)).parent
 
 
 def located_sidecar(preferences_file: Path | None = None) -> Path | None:
@@ -224,14 +240,8 @@ def accepted_counts(project: Project, conditions: Sequence[str]) -> dict[str | N
     The same counts as [`read_fit_facts`][tether.services.idealize.read_fit_facts], read again
     when curation changes behind an open dialog.
     """
-    every = accepted_keys(project)
-    counts: dict[str | None, int] = {None: len(every)}
-    if conditions:
-        by_condition = project.molecules_by_condition()
-        for condition in conditions:
-            members = set(by_condition.get(condition, ()))
-            counts[condition] = sum(1 for key in every if key in members)
-    return counts
+    scopes = fit_scopes(project, conditions)
+    return {condition: len(scope.ids("accepted")) for condition, scope in scopes.items()}
 
 
 def scope_note(rule: UndecidedRule | None, include_rejected: bool) -> str:
@@ -246,17 +256,6 @@ def scope_note(rule: UndecidedRule | None, include_rejected: bool) -> str:
         return "Fitted: accepted and rejected." if include_rejected else "Fitted: accepted only."
     text = rule.text(undecided_join=False, include_rejected=include_rejected)
     return f"Fitted: {text}."
-
-
-def kept_keys(project: Project, condition: str | None = None) -> list[str]:
-    """Return the undecided molecules that a finished curation keeps, in key order (#1927).
-
-    With *condition*, only those of that condition. They join the accepted molecules of a fit.
-    """
-    from tether.services.curation_finish import undecided_rules
-
-    rules = undecided_rules(project, () if condition is None else (condition,))
-    return sorted(rules[condition].kept)
 
 
 def fit_refusal(
@@ -338,36 +337,32 @@ def fit_project(
             model_name=fit.method,
             sidecar_python=fit.sidecar_python,
         )
-        keys = None
     else:
         request = service.IdealizeRequest(
             project=str(project.path),
             method=fit.method,
             nstates=fit.nstates,
+            conditions=() if fit.condition is None else (fit.condition,),
+            # The Exclude rejected box is off (#643): the rejected molecules join the fit.
+            include_rejected=fit.include_rejected,
             overwrite=True,
             sidecar_python=fit.sidecar_python,
         )
-        # The undecided molecules a finished curation keeps join the accepted ones (#1927).
-        accepted = accepted_keys(project, fit.condition)
-        keys = list(dict.fromkeys([*accepted, *kept_keys(project, fit.condition)]))
-        where = "" if fit.condition is None else f" in condition {fit.condition}"
-        if fit.include_rejected:
-            # The Exclude rejected box is off (#643): the rejected molecules join the fit.
-            from tether.services.ranking_reject import rejected_keys
-
-            request = dataclasses.replace(request, include_rejected=True)
-            keys = list(dict.fromkeys([*keys, *rejected_keys(project, fit.condition)]))
-            if not keys:
+        # Read here only to say what to do when there is nothing to fit. The command chooses
+        # the molecules again when the fit starts (#2221).
+        scope = fit_scopes(project, request.conditions)[fit.condition]
+        if not scope.taken(accepted_only=True, include_rejected=fit.include_rejected):
+            where = "" if fit.condition is None else f" in condition {fit.condition}"
+            if fit.include_rejected:
                 raise ValueError(
                     f"no molecule is accepted or rejected{where}; curate molecules first"
                 )
-        elif not keys:
             raise ValueError(f"no molecule is accepted{where}; accept molecules first")
     checkpoint()
     result = service.run_held(
         request,
         project,
-        molecule_keys=keys,
+        accepted_only=True,
         write_guard=before_write,
         on_fit=on_fit,
         _runner=_runner,
@@ -392,9 +387,11 @@ def outcome_message(fit: ProjectFit, result: IdealizeResult) -> str:
         refit = next((r for r in result.refits if r.model_name == fit.method), None)
         if stored is None or refit is None:
             return f"Idealize project: no molecule of the {fit.method} model is stale"
+        skipped = refit.n_rows - stored.n_molecules
         return (
             f"Refitted the {fit.method} model ({label}): {stored.nstates} states, "
-            f"{stored.n_molecules} molecules fitted, {refit.n_stale} of them stale"
+            f"{stored.n_molecules} molecules fitted{_stale_part(refit.n_stale, skipped)}"
+            + (f", {skipped} skipped" if skipped else "")
         )
     if stored is None:
         return "Idealize project: no model was written"
@@ -497,42 +494,26 @@ def skipped_molecules(
     """Count the molecules of *fit*'s selection that the stored model left out, by reason.
 
     *keys* are the ``molecule_key`` of every molecule of the project (the window's list). The
-    selection is all of them, or those of the condition. Each is classed by the services'
-    [`accepted_keys`][tether.services.idealize.accepted_keys] and
-    [`rejected_keys`][tether.services.ranking_reject.rejected_keys]. A refit leaves out only
-    the members that a new trace generation moved
-    ([`refit_membership`][tether.project.idealize.refit_membership]). A key is counted once.
+    selection is all of them, or those of the condition. Each molecule is classed by its own
+    row ([`fit_scopes`][tether.services.idealize.fit_scopes]), so two that share a key count
+    as two (#2221). A refit leaves out only the members that a new trace generation moved
+    ([`refit_membership`][tether.project.idealize.refit_membership]).
     """
     if fit.stale_only:
         refit = next((r for r in result.refits if r.model_name == fit.method), None)
-        moved = 0 if refit is None else len(refit.moved_keys)
+        if refit is None or refit.refit is None:
+            return {}
+        moved = refit.n_rows - refit.refit.n_molecules
         return {"moved": moved} if moved else {}
-    from tether.services.curation_finish import undecided_rules
-    from tether.services.ranking_reject import rejected_keys
-
     stored = stored_model(result)
-    fitted = set() if stored is None else set(stored.molecule_keys)
-    members = (
-        None
-        if fit.condition is None
-        else set(project.molecules_by_condition().get(fit.condition, ()))
-    )
-    accepted = set(accepted_keys(project))
-    rejected = set(rejected_keys(project))
-    left_out = undecided_rules(project)[None].left_out
+    fitted = set() if stored is None else set(stored.molecule_ids)
+    listed = set(keys)
+    conditions = () if fit.condition is None else (fit.condition,)
     counts: dict[str, int] = {}
-    for key in dict.fromkeys(keys):
-        if key in fitted or (members is not None and key not in members):
+    for row in fit_scopes(project, conditions)[fit.condition].rows:
+        if row.molecule_id in fitted or row.molecule_key not in listed:
             continue
-        reason = (
-            "rejected"
-            if key in rejected
-            else "accepted"
-            if key in accepted
-            else "left_out"
-            if key in left_out
-            else "undecided"
-        )
+        reason = "undecided" if row.state in ("open", "kept") else row.state
         counts[reason] = counts.get(reason, 0) + 1
     return counts
 
@@ -544,6 +525,17 @@ def _skipped_line(skipped: Mapping[str, int]) -> str:
         if count > 0
     ]
     return f"Skipped: {', '.join(parts)}." if parts else "Skipped: none."
+
+
+def _stale_part(n_stale: int, skipped: int) -> str:
+    """Return the words on the stale molecules of a refit, after its count of molecules fitted.
+
+    A molecule that the refit *skipped* can be one of the stale ones, so they are then not
+    said to be among the fitted ones (#2348).
+    """
+    if skipped:
+        return f"; {n_stale} {'was' if n_stale == 1 else 'were'} stale before the refit"
+    return f", {n_stale} of them stale"
 
 
 def fit_summary(fit: ProjectFit, result: IdealizeResult, skipped: Mapping[str, int]) -> str:
@@ -559,8 +551,9 @@ def fit_summary(fit: ProjectFit, result: IdealizeResult, skipped: Mapping[str, i
         if stored is None or refit is None:
             return f"No molecule of the {fit.method} model was stale, so nothing was refitted."
         return (
-            f"Refitted {stored.n_molecules} molecules with {label}, {refit.n_stale} of them "
-            f"stale. Model {stored.model_name}: {stored.nstates} states.\n"
+            f"Refitted {stored.n_molecules} molecules with {label}"
+            f"{_stale_part(refit.n_stale, sum(skipped.values()))}. "
+            f"Model {stored.model_name}: {stored.nstates} states.\n"
             f"{_skipped_line(skipped)}"
         )
     if stored is None:
@@ -735,7 +728,6 @@ class IdealizeProjectDialog:
         buttons = QtWidgets.QDialogButtonBox()
         Role = QtWidgets.QDialogButtonBox.ButtonRole  # noqa: N806 - a Qt enum
         self._ok = buttons.addButton("Run", Role.AcceptRole)
-        self._ok.setDefault(True)
         self._close = buttons.addButton("Cancel", Role.RejectRole)
         self._fit_cancel = buttons.addButton("Cancel", Role.ActionRole)
         self._fit_cancel.setObjectName("idealize-project-cancel-fit")
@@ -757,6 +749,9 @@ class IdealizeProjectDialog:
         layout.addWidget(self._elapsed)
         layout.addWidget(self._summary)
         layout.addWidget(buttons)
+        # Enter starts the fit (#2141). A button is the dialog's default only once it is in the
+        # dialog: made the default before, Qt gave Enter to the first button, **Locate…**.
+        self._ok.setDefault(True)
 
         for signal in (
             self._method.currentIndexChanged,
@@ -941,6 +936,7 @@ class IdealizeProjectDialog:
         interpreter, refusal = check_sidecar(path)
         if interpreter is None:
             self._located.setText(f"Not used: {refusal}")
+            self._show_state()  # the label is hidden while it has no text
             return refusal
         self._sidecar = interpreter
         self._sidecar_problem = _sidecar_problem(interpreter)
@@ -988,6 +984,9 @@ class IdealizeProjectDialog:
                 self._dialog.show()
         self._fit_cancel.setEnabled(True)
         self._show_state()
+        # Qt gives the focus of the hidden **Run** to **Cancel**, where the same Enter, held or
+        # pressed twice, would stop the fit it started. Tab goes to **Cancel** from here (#2141).
+        self._dialog.setFocus()
         self.show_progress()
         self._timer.start()
 

@@ -303,7 +303,7 @@ def test_a_first_movie_the_panel_cannot_show_leaves_the_next_one_shown_and_selec
     assert panel.active_index == 0
     assert panel.movie_layer.data.shape == (5, 40, 48)
     assert switcher.currentIndex() == 1
-    assert switcher.itemText(0) == f"{MOVIE_FIXTURE.name} (cannot be opened)"
+    assert switcher.itemText(0) == f"{MOVIE_FIXTURE.name} (cannot be shown)"
     assert not switcher.model().item(0).isEnabled()
     assert shell.status_message.endswith("; 1 of 2 movie(s) not shown")
 
@@ -317,9 +317,28 @@ def test_closing_the_project_removes_the_panel_and_its_readers(section_shell, tm
     dock = shell.movie_dock
     readers = list(shell._movie_readers)
     assert readers
+    # On macOS Qt draws the canvas while its window leaves the dock, with a new OpenGL context,
+    # and that ended the process (#2196). This filter asks for the same draw at that moment.
+    window, native = shell.movie_panel.qt_window, shell.movie_panel._qt_viewer.canvas.native
+    drawn: list[object] = []
+    asked: list[int] = []
+    native._vispy_canvas.events.draw.connect(drawn.append, position="first")
+
+    class _DrawOnTheWayOut(QtCore.QObject):
+        def eventFilter(self, _watched, event) -> bool:  # noqa: N802 - Qt override
+            if event.type() == QtCore.QEvent.Type.ParentChange:
+                asked.append(1)
+                native.resizeGL(40, 30)
+                native.paintGL()
+            return False
+
+    watcher = _DrawOnTheWayOut()
+    window.installEventFilter(watcher)
 
     assert shell.close_project()
 
+    assert asked
+    assert drawn == []
     assert shell.movie_panel is None
     assert shell.movie_dock is None
     assert shell.window.dockWidgetArea(dock) == QtCore.Qt.DockWidgetArea.NoDockWidgetArea
@@ -636,6 +655,7 @@ def test_a_molecule_whose_movie_is_not_shown_cannot_be_jumped_to(
     shell.molecule_list.setCurrentRow(4)
     assert panel.active_index == 0
     assert _centre(panel) == centre
+    assert shell.movie_switcher.currentIndex() == 0  # the movie the panel shows (#2346)
 
     qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Return)
     assert shell.status_message == (
@@ -883,6 +903,41 @@ def test_a_missing_movie_file_is_listed_disabled_and_said(section_shell, tmp_pat
     assert shell.status_message == "Opened m.tether — 3 molecule(s); 1 of 1 movie(s) not shown"
 
 
+def test_with_no_movie_shown_the_box_names_the_movie_of_the_selected_molecule(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # With no movie panel to follow, the box stayed on the first movie (#2346).
+    from tether.gui import shell as shell_mod
+
+    second = tmp_path / "second_011.tif"
+    path = _store(tmp_path, uri=str(tmp_path / "first_010.tif"), second=second)
+    shell = _open(section_shell, path)
+    switcher = shell.movie_switcher
+    switched: list[int] = []
+    switcher.currentIndexChanged.connect(switched.append)
+    assert shell.movie_panel is None
+    assert switcher.currentText() == "first_010.tif (file missing)"
+
+    shell.molecule_list.setCurrentRow(4)  # mov-2's second molecule
+
+    assert switcher.currentText() == "second_011.tif (file missing)"
+    assert shell.status_message == "Molecule mol-4 (5/6)"
+
+    shell.molecule_list.setCurrentRow(2)  # back to mov-1
+
+    assert switcher.currentText() == "first_010.tif (file missing)"
+    assert shell.status_message == "Molecule mol-2 (3/6)"
+    assert switched == []  # naming the movie is not a choice of the user's
+
+    # The movies read again fill the box anew; it still names the selected molecule's movie.
+    shell.molecule_list.setCurrentRow(4)
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: "no OpenGL here")
+    second.write_bytes(b"back at its place")
+    assert shell.refresh_movies()
+    assert shell.movie_panel is None
+    assert switcher.currentText() == "second_011.tif"
+
+
 def test_a_movie_pair_is_refused_by_name_not_shown_as_one_movie(section_shell, tmp_path) -> None:
     # A project extracted from a movie pair (donor and acceptor in two files, #909) keeps
     # one /movies row whose uri names the donor file. The panel must not show that file
@@ -938,6 +993,44 @@ def test_a_platform_without_gl_opens_the_project_without_a_panel(
     )
 
 
+def test_without_a_panel_the_count_covers_the_movies_whose_file_is_there(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # No movie is shown without a panel, so a count that left out the movies whose file is
+    # there did not add up (#2382). With every file there, the line gives no count.
+    from tether.gui import shell as shell_mod
+
+    reason = "movie panel unavailable: no OpenGL here"
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: "no OpenGL here")
+    built: list[object] = []
+    monkeypatch.setattr(shell_mod, "_new_movie_panel", lambda: built.append(1))
+    first, second = tmp_path / "first_010.tif", _second_movie(tmp_path)
+    away = second.rename(tmp_path / "away.tif")
+    shutil.copyfile(MOVIE_FIXTURE, first)
+    path = _store(tmp_path, uri=str(first), second=second)
+
+    shell = _open(section_shell, path)
+    opened = "Opened m.tether — 6 molecule(s)"
+    assert shell.status_message == f"{opened}; 2 of 2 movie(s) not shown; {reason}"
+
+    # The other file is the missing one now.
+    away.rename(second)
+    first.rename(away)
+    assert shell.refresh_movies()
+    assert shell.status_message == (
+        f"Movies read again: 0 shown; 2 of 2 movie(s) not shown; {reason}"
+    )
+
+    away.rename(first)
+    assert shell.refresh_movies()
+    assert shell.status_message == f"Movies read again: 0 shown; {reason}"
+
+    assert shell.close_project()
+    assert shell.load_project(path) is not None
+    assert shell.status_message == f"{opened}; {reason}"
+    assert built == []
+
+
 def test_a_movie_the_panel_cannot_prepare_is_disabled_and_its_reader_closed(
     section_shell, tmp_path, monkeypatch
 ) -> None:
@@ -974,10 +1067,297 @@ def test_a_movie_the_panel_cannot_prepare_is_disabled_and_its_reader_closed(
     assert shell.movie_panel is None
     assert _Panel.closed
     switcher = shell.movie_switcher
-    assert switcher.itemText(0) == f"{MOVIE_FIXTURE.name} (cannot be opened)"
+    assert switcher.itemText(0) == f"{MOVIE_FIXTURE.name} (cannot be shown)"
     assert not switcher.model().item(0).isEnabled()
     (reader,) = opened
     assert reader._closed
+
+
+class _ContrastPanel:
+    """A movie panel without a viewer: it only sets the contrast from the first frame."""
+
+    def add_movie(self, reader, **_kwargs) -> int:
+        from tether.gui.movie_panel import _first_frame_contrast
+        from tether.services.movies import movie_frames
+
+        _first_frame_contrast(movie_frames(reader))
+        raise AssertionError("the first frame of this movie should be refused")
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_movie_not_shown_says_why_and_whose_fault_it_is(
+    section_shell, tmp_path, monkeypatch
+) -> None:
+    # A file the reader refuses and a file that opens but that the viewer refuses are told
+    # apart, each with its reason in the tooltip and on one Messages line (#2197).
+    import tifffile
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui import shell as shell_mod
+    from tether.gui.messages import Level
+
+    damaged = tmp_path / "damaged_010.tif"
+    damaged.write_bytes(b"not a TIFF")
+    frames = np.ones((5, 40, 48), dtype=np.float32)
+    frames[0, 3, 4] = np.nan
+    with_nan = tmp_path / "with_nan_011.tif"
+    tifffile.imwrite(with_nan, frames)
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: None)
+    monkeypatch.setattr(shell_mod, "_new_movie_panel", _ContrastPanel)
+
+    shell = _open(section_shell, _store(tmp_path, uri=str(damaged), second=with_nan))
+
+    assert shell.status_message.endswith("; 2 of 2 movie(s) not shown")
+    assert QtWidgets.QApplication.activeModalWidget() is None
+    switcher = shell.movie_switcher
+    assert [switcher.itemText(i) for i in range(2)] == [
+        "damaged_010.tif (cannot be opened)",
+        "with_nan_011.tif (cannot be shown)",
+    ]
+    lines = [m for m in shell.messages.history if " not shown: " in m.text]
+    assert [m.level for m in lines] == [Level.WARNING, Level.WARNING]
+    starts = (
+        "the name says TIFF, but the content is not a TIFF file",
+        "its first frame has a value that is not a number",
+    )
+    for row, (path, start) in enumerate(zip((damaged, with_nan), starts, strict=True)):
+        why, _, shown_path = switcher.itemData(row, QtCore.Qt.ItemDataRole.ToolTipRole).rpartition(
+            "\n"
+        )
+        assert why.startswith(start)
+        assert shown_path == str(path)
+        # One line, with the movie's name and the reason, and no path in it.
+        assert lines[row].text == f"Movie {path.name} not shown: {' '.join(why.split())}"
+        assert str(tmp_path) not in lines[row].text
+
+    # Curate shown again tries both again (#1563), and does not repeat the two warnings.
+    assert shell.refresh_movies()
+    assert [m for m in shell.messages.history if " not shown: " in m.text] == lines
+    assert switcher.itemText(1) == "with_nan_011.tif (cannot be shown)"
+
+    # The project opened again says them again, also when the files are back only later.
+    assert shell.close_project()
+    away = [path.rename(path.with_suffix(".away")) for path in (damaged, with_nan)]
+    assert shell.load_project(tmp_path / "m.tether") is not None, shell.status_message
+    assert switcher.itemText(0) == "damaged_010.tif (file missing)"
+    for path in away:
+        path.rename(path.with_suffix(".tif"))
+    assert shell.refresh_movies()
+    again = [m.text for m in shell.messages.history if " not shown: " in m.text]
+    assert again == [m.text for m in lines] * 2
+
+
+class _PlainPanel:
+    """A movie panel that shows each movie it is given, in an empty window and not a viewer."""
+
+    active_index = 0
+    current_frame = 0
+    n_frames = 5
+
+    def __init__(self) -> None:
+        from pyqtgraph.Qt import QtWidgets
+
+        self.qt_window = QtWidgets.QMainWindow()
+        self._n_movies = 0
+
+    def add_movie(self, _reader, **_kwargs) -> int:
+        self._n_movies += 1
+        return self._n_movies - 1
+
+    def set_active_movie(self, index: int) -> None:
+        self.active_index = index
+
+    def set_frame(self, frame: int) -> None:
+        self.current_frame = frame
+
+    def center_on(self, *_args, **_kwargs) -> None:
+        pass
+
+    def connect_spot_click(self, _callback) -> None:
+        pass
+
+    def connect_frame_changed(self, _callback) -> None:
+        pass
+
+    def stop_drawing(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.qt_window.close()
+
+
+def _failing_window():
+    """A window that leaves its dock with the OpenGL error of #2196."""
+    from pyqtgraph.Qt import QtWidgets
+
+    class _Window(QtWidgets.QMainWindow):
+        def setParent(self, *args) -> None:  # noqa: N802 - Qt override
+            super().setParent(*args)
+            raise RuntimeError("OpenGL got errors (Check before draw)")
+
+    return _Window()
+
+
+class _FailingPanel(_PlainPanel):
+    """A movie panel whose takedown raises at every step."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.qt_window = _failing_window()
+
+    def stop_drawing(self) -> None:
+        raise RuntimeError("no canvas")
+
+    def close(self) -> None:
+        super().close()
+        raise RuntimeError("the viewer did not close")
+
+
+@pytest.mark.parametrize("way", ["close-project", "open-another", "quit"])
+def test_a_movie_panel_that_fails_to_close_does_not_stop_the_rest(
+    section_shell, tmp_path, monkeypatch, way
+) -> None:
+    from _gui_harness import build_project
+    from tether.gui import shell as shell_mod
+    from tether.project import lock
+
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: None)
+    monkeypatch.setattr(shell_mod, "_new_movie_panel", _FailingPanel)
+    quits: list[int] = []
+    monkeypatch.setattr(shell_mod, "_quit_application", lambda: quits.append(1))
+    first = _store(tmp_path)
+    second = Path(build_project(tmp_path, name="second.tether").path)
+    shell = _open(section_shell, first)
+    assert shell.curation_project is not None
+    dock, readers = shell.movie_dock, list(shell._movie_readers)
+    assert dock is not None and readers
+    log_file = shell.messages.log_file  # none once the window has closed
+
+    if way == "close-project":
+        assert shell.close_project()
+        assert shell.project_path is None
+        assert shell.start_page_visible
+        assert shell.status_message == "Closed m.tether"
+    elif way == "open-another":
+        assert shell.load_project(second) is not None, shell.status_message
+        assert shell.project_path == second
+        assert shell.curation_project is not None
+    else:
+        shell.show()
+        shell.quit()
+        assert quits == [1]
+        assert not shell.window.isVisible()
+
+    # The panel is gone all the same, and each error is one line of the log.
+    assert shell.movie_panel is None and shell.movie_dock is None
+    assert dock not in shell.section_docks("curate")
+    assert all(reader._closed for reader in readers)
+    said = "The movie viewer did not close cleanly: "
+    logged = log_file.read_text(encoding="utf-8").splitlines()
+    assert [line.partition(said)[2] for line in logged if said in line] == [
+        "RuntimeError: no canvas",
+        "RuntimeError: OpenGL got errors (Check before draw)",
+        "RuntimeError: the viewer did not close",
+    ]
+    # No session lock stays behind: another session can take the first project.
+    assert not lock.lock_path(first).exists()
+
+
+@pytest.mark.parametrize(
+    ("damaged", "line"),
+    [
+        (("mov-1", "mov-2"), "Movies read again: 0 shown; 2 of 2 movie(s) not shown"),
+        (("mov-2",), "Movies read again: 1 shown; 1 of 2 movie(s) not shown"),
+    ],
+    ids=["every-movie-fails", "one-of-two-fails"],
+)
+def test_the_line_after_movies_are_read_again_counts_the_movies_shown(
+    section_shell, tmp_path, monkeypatch, damaged, line
+) -> None:
+    # Both files are there, so the project reads both movies as available. The line counts
+    # those that the panel shows after the retry, so its two parts agree (#2299).
+    from tether.gui import shell as shell_mod
+
+    files = {"mov-1": tmp_path / "first_010.tif", "mov-2": _second_movie(tmp_path)}
+    shutil.copyfile(MOVIE_FIXTURE, files["mov-1"])
+    for movie_id in damaged:
+        files[movie_id].write_bytes(b"not a TIFF")
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: None)
+    monkeypatch.setattr(shell_mod, "_new_movie_panel", _PlainPanel)
+    shell = _open(section_shell, _store(tmp_path, uri=str(files["mov-1"]), second=files["mov-2"]))
+
+    assert shell.refresh_movies()
+
+    assert shell.status_message == line
+    model = shell.movie_switcher.model()
+    assert [model.item(row).isEnabled() for row in range(2)] == [
+        movie_id not in damaged for movie_id in files
+    ]
+    assert (shell.movie_panel is None) == (len(damaged) == 2)
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (PermissionError(13, "Permission denied", "{path}"), "Permission denied"),
+        (
+            ValueError("{path} is not memory-mappable; the lazy reader needs a TIFF."),
+            "the file is not an uncompressed TIFF that keeps its frames one after another, or "
+            "it is incomplete",
+        ),
+        (ValueError("movie m.tif cannot be opened: file missing"), "file missing"),
+        # The text of a library, one that names another path, and one that says nothing.
+        (IndexError("index 0 out of range(0)"), None),
+        (ValueError("{path}: needs /home/someone/python, which is not a file"), None),
+        (ValueError(r"{path}: needs C:\Users\someone\python.exe"), None),
+        (ValueError("{path}: needs ~/python, which is not a file"), None),
+        (RuntimeError("{path}: NullPointerException: null"), None),
+        (RuntimeError(), None),
+    ],
+)
+def test_the_reason_of_a_refused_movie_is_text_for_a_user(tmp_path, error, reason) -> None:
+    from types import SimpleNamespace
+
+    from tether.gui.shell import _movie_refusal
+
+    path = tmp_path / "m.tif"
+    error.args = tuple(
+        a.replace("{path}", str(path)) if isinstance(a, str) else a for a in error.args
+    )
+    movie = SimpleNamespace(path=path, name=path.name)
+
+    expected = reason or "Tether cannot read the file, which may be damaged or incomplete"
+    assert _movie_refusal(movie, None, error) == expected
+
+
+def test_a_path_in_the_text_of_an_error_is_found() -> None:
+    from tether.gui.shell import _ABSOLUTE_PATH
+
+    for text in (
+        "/home/u/x",
+        "names '/home/u/x'",
+        "path:/home/u/x",
+        "`/home/u/x`",
+        "see ~/x.txt",
+        "see ~user/x.txt",
+        r"see ~\x.txt",
+        r"names C:\Users\u",
+        "names C:/Users/u",
+        r"names \\srv\share",
+        "names //srv/share",
+        "file:///home/u/x",
+    ):
+        assert _ABSOLUTE_PATH.search(text), text
+    for text in (
+        "8-bit and/or 16-bit pixels, about ~5 GB, 1/2 of it",
+        "see https://example.org/guide",
+        r"`<folder>/bin/python`, or `<folder>\python.exe` on Windows",
+        "`micromamba create -p <folder> -f bioformats/conda-lock.yml`",
+        "Tether reads: TIFF (.tif, .tiff); CZI (.czi).",
+    ):
+        assert not _ABSOLUTE_PATH.search(text), text
 
 
 def test_a_failed_panel_build_is_reported_not_raised(section_shell, tmp_path, monkeypatch) -> None:

@@ -42,6 +42,8 @@ from tether.project import extract as project_extract  # noqa: E402
 from tether.project.extract import (  # noqa: E402
     ExtractionError,
     ExtractOptions,
+    MapUseError,
+    _map_file_registration_map,
     _run_pipeline,
     add_movie_to_project,
     count_molecules_by_rule,
@@ -488,6 +490,56 @@ def test_a_newer_map_file_version_is_refused(tmp_path, fitted) -> None:
     )
     with pytest.raises(MapFileError, match="newer than this Tether reads"):
         load_map(newer)
+
+
+_DAMAGED = "the file is damaged or not a channel map of Tether"
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        (lambda whole: b"", "the file is empty"),
+        (lambda whole: b"not a map", _DAMAGED),
+        (lambda whole: whole[: len(whole) // 2], _DAMAGED),
+        (lambda whole: whole.replace(b"'descr'", b"'Descr'"), _DAMAGED),
+    ],
+    ids=["empty", "text", "cut", "bad-member"],
+)
+def test_the_window_gives_a_plain_reason_for_a_file_that_is_no_map(
+    tmp_path, fitted, damage, reason
+) -> None:
+    """The window names the file once and shows no library's words (#2198)."""
+    broken = tmp_path / "broken.npz"
+    broken.write_bytes(damage(fitted[1].read_bytes()))
+    with pytest.raises(MapUseError) as refused:
+        _map_file_registration_map(broken)
+    assert refused.value.window_text == (f"could not use the channel map file broken.npz: {reason}")
+    # The command line keeps the reader's words, and the log keeps the reader's error.
+    assert str(refused.value) == f"could not use --map broken.npz: {refused.value.__cause__}"
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"gate_px": None}, _DAMAGED),
+        ({"map_id": None}, _DAMAGED),
+        ({"quality_json": np.array("7")}, _DAMAGED),
+        ({"gate_px": np.array([1], dtype=object)}, _DAMAGED),
+        (
+            {"format_version": np.array(MAP_FORMAT_VERSION + 1)},
+            "a newer version of Tether saved it, so update Tether to use it",
+        ),
+    ],
+    ids=["no-array", "no-record", "bad-record", "pickled", "newer"],
+)
+def test_the_window_gives_a_plain_reason_for_a_map_it_cannot_read(
+    tmp_path, fitted, changes, reason
+) -> None:
+    broken = _rewrite(fitted[1], tmp_path / "broken.npz", **changes)
+    with pytest.raises(MapUseError) as refused:
+        _map_file_registration_map(broken)
+    assert refused.value.window_text == (f"could not use the channel map file broken.npz: {reason}")
+    assert str(refused.value) == f"could not use --map broken.npz: {refused.value.__cause__}"
 
 
 def test_an_object_valued_format_version_is_refused(tmp_path, fitted) -> None:

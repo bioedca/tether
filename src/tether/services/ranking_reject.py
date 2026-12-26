@@ -15,7 +15,9 @@ dialog uses these functions:
   and the threshold in ``value`` (ADR-0104), so the reject log tells it apart from a
   manual reject, and the ranker trains on it at the full human weight (PRD §7.5, the
   weight of each label follows its source).
-* [`rejected_keys`][] reads the rejected molecules that a project fit includes when the
+* [`with_threshold_reason`][] gives the state that a redo writes for a molecule whose reject
+  was stored without its reason.
+* [`rejected_counts`][] counts the rejected molecules that a project fit includes when the
   **Exclude rejected** box is off.
 
 Like [`tether.services.ranking`][], these are plain functions and not registered service
@@ -26,7 +28,7 @@ import the core only when they run.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +37,7 @@ from tether.services.base import CommandFailed, RequestRefused
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-    from tether.services.curation import MoleculeState
+    from tether.services.curation import CurationSnapshot, MoleculeState
     from tether.services.ranking import PresortFit
 
 __all__ = [
@@ -44,9 +46,9 @@ __all__ = [
     "ThresholdRejectResult",
     "model_identity",
     "rejected_counts",
-    "rejected_keys",
     "threshold_candidates",
     "threshold_reject_held",
+    "with_threshold_reason",
 ]
 
 
@@ -139,15 +141,43 @@ class ThresholdRejectResult:
 
 
 class ThresholdRejectIncomplete(CommandFailed):
-    """A write failed after the threshold reject wrote some rejects.
+    """A write of the threshold reject failed, maybe after it wrote some rejects.
 
-    ``written`` names the molecules rejected before the failure, so the caller can still
-    take them back in one step.
+    A reject writes its label first and its reject-log row second (ADR-0104), so the write
+    that failed can have stored the first without the second (#1895).
+
+    Attributes
+    ----------
+    written:
+        The ``molecule_key`` of each molecule whose label is now a reject, in the order
+        written, so the caller can still take them all back in one step.
+    logged:
+        Those of ``written`` whose reject-log row, with the reason, is stored too.
     """
 
-    def __init__(self, message: str, written: Sequence[str]) -> None:
+    def __init__(self, message: str, written: Sequence[str], logged: Sequence[str]) -> None:
         super().__init__(message)
         self.written = tuple(written)
+        self.logged = tuple(logged)
+
+
+def _stored_part(path: Path, key: str) -> tuple[bool, bool]:
+    """Whether ``key``, undecided before a reject that failed, has its label and its log row.
+
+    A store that cannot be read gives ``False`` for what it does not show.
+    """
+    from tether.project.labels import (  # noqa: PLC0415
+        CurationLabel,
+        curation_label_of,
+        reject_record_of,
+    )
+
+    label = False
+    try:
+        label = curation_label_of(path, key) == CurationLabel.REJECT
+        return label, label and reject_record_of(path, key) is not None
+    except Exception:  # noqa: BLE001 - the failure of the write is the one to report
+        return label, False
 
 
 def threshold_reject_held(
@@ -169,8 +199,9 @@ def threshold_reject_held(
     threshold that is not finite, a ``model`` that is blank or cannot be stored, a blank
     curator name, a key the project does not hold, and a molecule that is not undecided
     now. So a molecule that a person already accepted or rejected is never changed, and
-    the count that the person confirmed is the count written. A write that fails after the
-    first one raises [`ThresholdRejectIncomplete`][] with the molecules already rejected.
+    the count that the person confirmed is the count written. A write that fails raises
+    [`ThresholdRejectIncomplete`][] with the molecules that are rejected now, also the one
+    whose label was stored before its reject-log row failed.
     """
     from tether.project.labels import (  # noqa: PLC0415
         REJECT_REASON_THRESHOLD,
@@ -221,9 +252,12 @@ def threshold_reject_held(
                 labeler=labeler,
             )
         except Exception as exc:  # noqa: BLE001 - report what was written before the failure
+            done = len(written)
+            labelled, logged = _stored_part(path, key)
             raise ThresholdRejectIncomplete(
-                f"the reject of {key!r} failed after {len(written)} of {len(keys)}: {exc}",
-                written,
+                f"the reject of {key!r} failed after {done} of {len(keys)}: {exc}",
+                [*written, key] if labelled else written,
+                [*written, key] if logged else written,
             ) from exc
         written.append(key)
     return ThresholdRejectResult(
@@ -235,39 +269,36 @@ def threshold_reject_held(
     )
 
 
-def rejected_keys(project: Any, condition: str | None = None) -> list[str]:
-    """Return the ``molecule_key`` of each rejected row (``curation_label`` < 0), in order.
+def with_threshold_reason(
+    snapshot: CurationSnapshot, *, threshold: float, model: str
+) -> CurationSnapshot:
+    """``snapshot`` with the reason a threshold reject gives, where none was stored (#2305).
 
-    Each key appears once. With ``condition``, only the keys of that condition. The project
-    fit takes these with its accepted molecules when the **Exclude rejected** box is off
-    (#643).
+    A threshold reject that fails part way can leave a molecule rejected with no reason row.
+    Its state then reads ``"unspecified"``, a reason that nobody gave. This gives the state
+    that the whole reject would have left, for a redo to write: the reason ``"threshold"``,
+    the ``threshold`` and the ``model``. A state that names its reason comes back as it is.
     """
-    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.labels import (  # noqa: PLC0415
+        REJECT_REASON_THRESHOLD,
+        REJECT_REASON_UNSPECIFIED,
+    )
 
-    molecules = read_molecules(project.path)
-    keys: list[str] = []
-    for key, label in zip(molecules["molecule_key"], molecules["curation_label"], strict=True):
-        if int(label) < 0:
-            keys.append(key.decode() if isinstance(key, bytes) else str(key))
-    keys = list(dict.fromkeys(keys))
-    if condition is None:
-        return keys
-    members = set(project.molecules_by_condition().get(condition, ()))
-    return [k for k in keys if k in members]
+    if snapshot.reason != REJECT_REASON_UNSPECIFIED:
+        return snapshot
+    return replace(snapshot, reason=REJECT_REASON_THRESHOLD, note=model, value=float(threshold))
 
 
 def rejected_counts(project: Any, conditions: Sequence[str] = ()) -> dict[str | None, int]:
-    """Count the rejected molecule keys of *project*: ``None`` for all, then each condition.
+    """Count the rejected molecules of *project*: ``None`` for all, then each condition.
 
     The counts beside the accepted ones of
     [`FitFacts`][tether.services.idealize.FitFacts], so **Idealize project…** can start a fit
-    of rejected molecules alone when the **Exclude rejected** box is off (#643).
+    of rejected molecules alone when the **Exclude rejected** box is off (#643). Each molecule
+    counts by its own row ([`fit_scopes`][tether.services.idealize.fit_scopes]), as the fit
+    takes it, so two that share a ``molecule_key`` count as two (#2348).
     """
-    every = rejected_keys(project)
-    counts: dict[str | None, int] = {None: len(every)}
-    if conditions:
-        by_condition = project.molecules_by_condition()
-        for condition in conditions:
-            members = set(by_condition.get(condition, ()))
-            counts[condition] = sum(1 for k in every if k in members)
-    return counts
+    from tether.services.idealize import fit_scopes  # noqa: PLC0415
+
+    scopes = fit_scopes(project, conditions)
+    return {condition: len(scope.ids("rejected")) for condition, scope in scopes.items()}

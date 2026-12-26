@@ -19,20 +19,27 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from tether.analysis.capabilities import NO_PARITY_EVIDENCE, model_family, parity_mark
 from tether.analysis.histogram import HistogramBootstrapCI
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from tether.analysis.replicates import ReplicateInterval
 
 __all__ = [
     "NESTED",
     "NOT_OBSERVED",
     "NO_INTERVAL",
+    "RATE_SENTENCES",
+    "NO_LENGTH",
     "SERIES_LISTED",
     "TECHNICAL_ONLY",
     "FigureFacts",
     "SeriesReplicates",
     "figure_footer",
     "interval_sentence",
+    "replicate_interval_sentences",
 ]
 
 #: How the text of a series starts when its movies are the only replicates.
@@ -44,6 +51,17 @@ NO_INTERVAL = "No error bars or intervals are drawn."
 #: What a value of zero says in a figure with an interval: a resample of the data cannot fill
 #: an empty bin, so its interval has no width.
 NOT_OBSERVED = '"not observed", not "demonstrated absent"'
+#: What a figure with rates says about its times and rates, by the unit of the time (#941).
+RATE_SENTENCES = {
+    "s": "Times are in seconds and rates in s⁻¹.",
+    "frame": "Times are in frames and rates are per frame.",
+}
+#: What an error bar with no length says about a value that was observed: the replicates agree,
+#: and the bootstrap of a few equal values has no spread (ADR-0180).
+NO_LENGTH = (
+    "An error bar with no length means that all replicates have the same value, not that the "
+    "value is certain."
+)
 #: The most series that the footer counts one by one. With more, it gives the total of each
 #: replicate level. A limit of the layout, not a §11.2 tunable.
 SERIES_LISTED = 6
@@ -99,6 +117,9 @@ class FigureFacts:
         version made it.
     interval
         The sentence of [`interval_sentence`][].
+    rate_unit
+        ``"s"`` for a figure that draws rates in s⁻¹, ``"frame"`` for rates per frame, or
+        ``None`` for a figure that draws no rate.
     model_type
         The stored type of the fit that the figure draws, or ``None`` for no fit.
     n_states
@@ -111,6 +132,7 @@ class FigureFacts:
     app_version: str
     correction_version: int | None = None
     interval: str = NO_INTERVAL
+    rate_unit: str | None = None
     model_type: str | None = None
     n_states: int | None = None
 
@@ -131,6 +153,59 @@ def interval_sentence(result: object) -> str:
     return NO_INTERVAL
 
 
+def _no_length(interval: ReplicateInterval) -> bool:
+    """Return whether an observed value of ``interval`` has an error bar with no length."""
+    fixed = (interval.std < 1e-12) & ~interval.not_observed
+    if interval.statistic == "survival":
+        fixed = fixed[1:]  # a survival curve starts at 1 by definition
+    return bool(fixed.any())
+
+
+def replicate_interval_sentences(
+    series: Sequence[tuple[str, Sequence[ReplicateInterval]]],
+) -> str:
+    """Return the sentences about the intervals over replicates of a figure (ADR-0180).
+
+    ``series`` holds the label and the intervals of each series, in the order of the figure.
+    The sentences give the unit of replication, the method, and the limits that a reader of
+    the figure must know: the coverage near 0 and 1, what an error bar with no length means,
+    and what an empty bin means. A series with no interval gives its reason.
+    """
+    drawn = [(label, i) for label, given in series for i in given if i.drawn]
+    several = len(series) > 1
+    sentences = []
+    for nested, unit in (
+        (True, "biological replicates"),
+        (False, "movies, so they show technical variation only"),
+    ):
+        same = [(label, i) for label, i in drawn if (i.level == "nested") is nested]
+        if not same:
+            continue
+        levels = ", ".join(dict.fromkeys(f"{i.ci_level * 100:g}%" for _, i in same))
+        labels = list(dict.fromkeys(label for label, _ in same))
+        whose = f" of {', '.join(labels)}" if len(labels) < len(series) else ""
+        sentences.append(f"The error bars{whose} are pointwise {levels} CIs over {unit}.")
+    if drawn:
+        first = drawn[0][1]
+        sentences.append(
+            f"Method: {first.method}, {first.n_resamples} resamples (seed {first.seed})."
+        )
+    if any(i.is_share for _, i in drawn):
+        sentences.append("The coverage of these CIs is unreliable for a share near 0 or 1.")
+    if any(_no_length(i) for _, i in drawn):
+        sentences.append(NO_LENGTH)
+    empty = {i.statistic for _, i in drawn if i.is_share and i.not_observed.any()}
+    zeros = ["an empty bin"] if empty - {"state share"} else []
+    zeros += ["a state share of 0"] if "state share" in empty else []
+    if zeros:
+        what = " or ".join(zeros)
+        sentences.append(f"{what[0].upper()}{what[1:]} means {NOT_OBSERVED}.")
+    for label, given in series:
+        for reason in dict.fromkeys(i.reason for i in given if not i.drawn):
+            sentences.append(f"No error bars{f' for {label}' if several else ''}: {reason}.")
+    return " ".join(sentences)
+
+
 def figure_footer(facts: FigureFacts) -> str:
     """Return the default footer of a figure, as one paragraph of plain text.
 
@@ -146,6 +221,7 @@ No error bars or intervals are drawn. Tether 1.0.0.
         _efficiency(facts),
         *_replicates(facts.series),
         facts.interval,
+        *([] if facts.rate_unit is None else [RATE_SENTENCES[facts.rate_unit]]),
         *_model(facts),
         *_analysis_sets(facts.series),
         f"Tether {facts.app_version}.",

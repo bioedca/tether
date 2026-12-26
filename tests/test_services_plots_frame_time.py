@@ -189,6 +189,20 @@ def test_no_verified_frame_time_draws_frames_and_says_so(two_movies, plot_id) ->
     assert "per frame, not per second" in outcome.warnings[0]
 
 
+def test_two_series_with_no_frame_time_are_named_in_one_warning(two_movies) -> None:
+    """The warning used to come once for each series, word for word but the name (#2142)."""
+    path, keys = two_movies
+    outcome = compose_plot(
+        path,
+        "population_time_signal_histogram2d",
+        [_series(path, "first", keys[:2]), _series(path, "second", keys[2:])],
+        frame_times={"mov-1": None, "mov-2": None},
+    )
+    assert outcome.drawn, outcome.missing
+    (warning,) = outcome.warnings
+    assert warning.startswith("'first' and 'second' have no verified frame time")
+
+
 def test_no_frame_times_given_draws_frames_and_records_why(two_movies) -> None:
     path, _keys = two_movies
     outcome = compose_plot(path, DWELL, [PlotSeries(ALL_MOLECULES, None)], model_name=MODEL)

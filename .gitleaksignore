@@ -17,3 +17,8 @@
 # PR #1988 (#955): an embargo date of a test record, "2027-06-01", read as a generic API key
 # because the argument before it on the line is access=access. Reordered in the next commit.
 30955783ea7600e15fdc7c0153adb0e264ed73f7:tests/test_deposit_metadata.py:generic-api-key:86
+
+# PR #2287 (#937): the start of the f-string of a construct name, "construct_variant=f", read as a
+# generic API key because the argument before it on the line is parsed.key. Rewritten in the next
+# commit.
+161628465d0eef8bdd4b7b5e3a84ff1bb7552ae1:tests/test_scan.py:generic-api-key:156

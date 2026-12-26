@@ -120,11 +120,10 @@ def _dialog_titles() -> list[tuple[str, str]]:
             if isinstance(node, ast.ClassDef)
             and any(ast.unparse(base) == "QtWidgets.QDialog" for base in node.bases)
         ]
-        calls = [
-            (node, dialogs)
-            for node in ast.walk(tree)
-            if not any(node in set(ast.walk(c)) for c in subclasses)
-        ] + [(node, {"self"}) for c in subclasses for node in ast.walk(c)]
+        inside = {node for c in subclasses for node in ast.walk(c)}
+        calls = [(node, dialogs) for node in ast.walk(tree) if node not in inside] + [
+            (node, {"self"}) for c in subclasses for node in ast.walk(c)
+        ]
         for node, names in calls:
             if not (
                 isinstance(node, ast.Call)
@@ -620,20 +619,136 @@ def test_dont_show_again_hides_the_hint(hinted, qtbot) -> None:
     assert shell.hint_card is None
 
 
+def _right(widget, window) -> int:
+    """The right edge of ``widget`` in the coordinates of ``window``."""
+    return widget.mapTo(window, widget.rect().topRight()).x()
+
+
 def test_the_hint_sits_over_the_top_right_of_the_page(hinted, qtbot) -> None:
     shell = hinted()
     _shown(shell, qtbot)
     card = shell.hint_card
     central = shell.window.centralWidget()
     right = central.mapTo(shell.window, central.rect().topRight()).x()
-    assert card.geometry().right() <= right
+    assert _right(card, shell.window) <= right
     assert card.width() <= 380
     shell.window.resize(shell.window.width() + 100, shell.window.height())
     qtbot.waitUntil(
         lambda: (
-            card.geometry().right() <= central.mapTo(shell.window, central.rect().topRight()).x()
+            _right(card, shell.window) <= central.mapTo(shell.window, central.rect().topRight()).x()
         )
     )
+
+
+def _whole_text(card) -> bool:
+    from pyqtgraph.Qt import QtWidgets
+
+    labels = card.findChildren(QtWidgets.QLabel)
+    return len(labels) == 2 and all(
+        label.height() >= label.heightForWidth(label.width()) for label in labels
+    )
+
+
+def test_each_hint_shows_its_whole_text(hinted, qtbot) -> None:
+    """#2108: at the first show and after the window is resized, inside the page."""
+    from tether.gui import help_links
+
+    shell = hinted()
+    shell.window.resize(1536, 900)
+    _shown(shell, qtbot)
+    window, page = shell.window, shell.section_stack
+
+    def on_page(card) -> bool:
+        shown = card.rect().translated(card.mapTo(window, card.rect().topLeft()))
+        return window.rect().contains(shown) and page.rect().contains(card.geometry())
+
+    sections = ("curate", "prepare", "analyze")  # The window opens in the first one.
+    assert set(sections) == set(help_links.SECTION_HINTS)
+    for section_id in sections:
+        window.resize(1536, 900)
+        shell.set_section(section_id)
+        card = shell.hint_card
+        assert _whole_text(card), section_id
+        window.resize(900, 900)
+        assert window.width() == max(900, window.minimumSizeHint().width())
+        qtbot.waitUntil(lambda card=card: on_page(card), timeout=2000)
+        assert _whole_text(card), section_id
+
+
+def _on_page(widget, page):
+    """The place of ``widget`` in the coordinates of ``page``."""
+    return widget.rect().translated(widget.mapTo(page, widget.rect().topLeft()))
+
+
+@pytest.mark.parametrize("project_first", [True, False])
+def test_the_analyze_hint_leaves_the_notices_free(hinted, qtbot, tmp_path, project_first) -> None:
+    """#2211: the card covers no notice above the figure, whichever shows first."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _store
+
+    project = _store(tmp_path)
+    shell = hinted()
+    _shown(shell, qtbot)
+    if project_first:
+        assert shell.load_project(project.path) is not None
+    shell.set_section("analyze")
+    if not project_first:
+        assert shell.load_project(project.path) is not None
+    section, page, card = shell.analysis_section, shell.section_stack, shell.hint_card
+    text = section.widget.findChild(QtWidgets.QLabel, "analysis-apparent-e-text")
+    # Another notice of the page, which is under the warning: the card leaves it free too.
+    other = section.widget.findChild(QtWidgets.QLabel, "analysis-stale-warning")
+
+    def covered() -> list[str]:
+        """Each notice that the card covers, or that does not show."""
+        shown = {"text": text, "button": section.go_to_corrections_button}
+        if not other.isHidden():
+            shown["other"] = other
+        return [
+            name
+            for name, widget in shown.items()
+            if not widget.isVisible() or _on_page(widget, page).intersects(card.geometry())
+        ]
+
+    for width, height in ((1280, 800), (1536, 900), (1920, 1080), (900, 800)):
+        shell.window.resize(width, height)
+        assert shell.window.width() == max(width, shell.window.minimumSizeHint().width())
+        qtbot.waitUntil(lambda: not covered(), timeout=2000)
+        assert page.rect().contains(card.geometry()), width
+        before = card.y()
+        other.setText("A notice of this page")
+        other.show()
+        qtbot.waitUntil(lambda before=before: card.y() > before, timeout=2000)
+        assert covered() == [], width
+        assert page.rect().contains(card.geometry()), width
+        other.hide()
+        qtbot.waitUntil(lambda before=before: card.y() == before, timeout=2000)
+
+
+@pytest.mark.parametrize("section_id", ["analyze", "curate", "prepare"])
+def test_a_hint_follows_the_width_of_its_page(qtbot, section_id) -> None:
+    """A narrow page wraps the text to more lines, and a wide one gives the height back."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import help_links
+
+    window = QtWidgets.QWidget()
+    qtbot.addWidget(window)
+    page = QtWidgets.QWidget(window)
+    hint = help_links.SECTION_HINTS[section_id]
+    card = help_links.hint_card(page, section_id, hint, lambda: None)
+    heights = []
+    for width in (800, 240, 800):
+        window.resize(width, 600)
+        page.resize(width, 600)
+        help_links.place_hint_card(card, page)
+        card.show()
+        window.show()
+        assert _whole_text(card), width
+        assert page.rect().contains(card.geometry()), width
+        heights.append(card.height())
+    assert heights[0] == heights[2] < heights[1]
 
 
 def test_show_hints_again_brings_every_hint_back(hinted, qtbot) -> None:

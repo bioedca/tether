@@ -33,12 +33,20 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
 * the plot list has three groups, no PRD code in an entry, a line on what each plot shows and
   the reason an entry's needs are not met; the code is in the Expert tooltip only (#1974).
 * a plot whose molecules lack a fit says so and offers **Idealize now…**, which opens the
-  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978).
+  dialog of **Process → Idealize project…**, and the plot is drawn when the fit ends (#1978);
+* a change of the bins moves no other setting, a layer's swatch keeps its color in a selected
+  row, a heatmap with nothing to count says "No data" and draws no color field, and the note of
+  the alpha shape and the stamp of an export lie on no other text or line (#2150);
+* a project selects the same model when it opens, whatever project was open before (#2209);
+* an open plot follows the selection of an active fit, and an opened composition keeps the fit
+  that it was saved with (#939);
+* the line on the molecules of the layers opens the project once, whatever their number (#2306).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import threading
 from dataclasses import replace
 from types import SimpleNamespace
@@ -47,7 +55,10 @@ import numpy as np
 import pytest
 
 import test_shell_idealize_project as fits
-from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotSeries
+from test_scan import _request as _scan_request
+from test_scan import frozen  # noqa: F401
+from test_scan import sidecar as scan_sidecar  # noqa: F401
+from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotOutcome, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 pytestmark = [
@@ -108,8 +119,7 @@ def test_every_registry_plot_is_reachable_from_the_plot_list(section) -> None:
     for spec in PLOTS:
         section.set_plot(spec.id)
         assert section.plot_id == spec.id
-        # The entry's name is the registry's title without its PRD code (#1974).
-        assert spec.title.startswith(combo.currentText())
+        assert combo.currentText() == spec.title  # with no PRD code (#1974, #2142)
 
 
 def test_two_selections_are_two_named_removable_series(section, modelled) -> None:
@@ -240,6 +250,68 @@ def test_the_preview_follows_a_theme_change_without_making_the_plot_again(
     assert section.figure is figure and section.canvas is canvas
 
 
+def _draws(canvas) -> list[str]:
+    """A list that gets the margin's colour at each draw of the preview from now on."""
+    seen: list[str] = []
+    canvas.mpl_connect("draw_event", lambda _event: seen.append(_margin(canvas)))
+    return seen
+
+
+def test_a_preview_that_is_not_on_the_screen_is_drawn_when_it_is_shown(
+    qtbot, section, modelled, window_theme
+) -> None:
+    """#2259: each draw that is due while the page is hidden waits, and one draw shows them all."""
+    from pyqtgraph.Qt import QtWidgets
+
+    path, _keys = modelled
+    window_theme("light")
+    section.widget.resize(900, 700)  # room for the margin that `_margin` reads
+    section.set_project(path)
+    replaced = _draws(section.canvas)
+    QtWidgets.QApplication.processEvents()
+    section.set_plot("population_transition_density")  # a new figure, on a new canvas
+    canvas = section.canvas
+    drawn = _draws(canvas)
+    QtWidgets.QApplication.processEvents()
+    dark = window_theme("dark").color("plot-background")
+    QtWidgets.QApplication.processEvents()
+    assert (replaced, drawn) == ([], [])
+
+    section.widget.show()
+    qtbot.waitUntil(lambda: bool(drawn), timeout=5000)
+    assert set(drawn) == {dark}
+    assert canvas.figure is section.figure
+
+    section.widget.hide()
+    QtWidgets.QApplication.processEvents()
+    drawn.clear()
+    light = window_theme("light").color("plot-background")
+    QtWidgets.QApplication.processEvents()
+    assert drawn == []
+    section.widget.show()
+    qtbot.waitUntil(lambda: bool(drawn), timeout=5000)
+    assert set(drawn) == {light}
+
+
+def test_a_draw_that_is_due_when_the_page_closes_raises_nothing(section, modelled) -> None:
+    """#2259: Matplotlib's timer still fires after Qt deleted the canvas.
+
+    An error out of the slot of a timer stays set in PySide, and the next call that looks for
+    a Python override can crash, so the canvas must not raise there.
+    """
+    from matplotlib.backends.qt_compat import _isdeleted
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    path, _keys = modelled
+    section.set_project(path)
+    canvas = section.canvas
+    section.close()
+    QtCore.QCoreApplication.sendPostedEvents(None, int(QtCore.QEvent.Type.DeferredDelete))
+    assert _isdeleted(canvas)
+    canvas._draw_idle()  # what the timer calls
+    QtWidgets.QApplication.processEvents()  # and the timer itself
+
+
 def test_the_theme_leaves_the_data_and_the_marks_on_it_alone(section, modelled) -> None:
     """The series colours, the ink over a heat map and the event peaks are the export's."""
     from matplotlib.colors import to_hex
@@ -279,7 +351,7 @@ def test_a_model_plot_without_a_model_shows_what_is_missing(section, tmp_path) -
     section.set_plot("population_dwell_times")
     assert section.figure is None and section.canvas is None
     assert section.empty_text == (
-        "Dwell-time survival (B2) needs an idealization model, and this project has none. "
+        "Dwell-time survival needs an idealization model, and this project has none. "
         "Idealize the molecules in Curate and correct first."
     )
     assert section.model_combo.count() == 0
@@ -354,6 +426,157 @@ def test_a_new_project_empties_the_layer_list(section, modelled, tmp_path) -> No
     assert section.empty_text == "Open a project to draw a plot."
 
 
+@pytest.mark.parametrize(
+    ("before", "models"),
+    [
+        (["vbgmm"], [MODEL]),
+        (["vbgmm"], ["ebhmm", "vbgmm"]),
+        (["ebhmm", "vbgmm"], ["ebhmm", "vbgmm"]),
+    ],
+    ids=["one-model", "another-list", "the-same-list"],
+)
+def test_a_project_selects_the_same_model_whatever_was_open_before(
+    section, modelled, tmp_path, monkeypatch, before, models
+) -> None:
+    from tether.gui import analysis_section
+
+    path, _keys = modelled
+    other = tmp_path / "other.tether"
+    shutil.copy(path, other)
+    lists = {path: models, other: before}
+    monkeypatch.setattr(analysis_section, "idealization_models", lambda project: lists[project])
+    section.set_project(path)  # the first project of this page
+    first = section.model_name
+    assert first == models[0]
+
+    section.set_project(other)
+    section.set_model(before[-1])
+    section.set_project(path)
+    assert section.model_name == first
+
+    # The open project opened again: the same rule. A new draw or a new fit keeps the choice.
+    section.set_model(models[-1])
+    section.refresh()
+    assert section.model_name == models[-1]
+    lists[path] = ["added", *models]
+    section.refresh()
+    assert section.model_combo.count() == len(models) + 1
+    assert section.model_name == models[-1]
+    section.set_project(path)
+    assert section.model_name == "added"
+
+
+def test_an_open_plot_follows_the_active_fit_and_a_composition_keeps_its_own(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+) -> None:
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+    stored = "m"  # the model of this project under /idealization
+    fit = "scan_candidates/all_vbconhmm_K{}".format
+
+    def select(nstates: int) -> None:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    assert section.model_name == stored
+    select(3)
+    section.refresh()
+    assert section.model_name == fit(3) and section.outcome.drawn
+    assert section.model_change_text == f"Plot now uses model {fit(3)} (previously {stored})."
+    saved = tmp_path / "saved.json"
+    assert section.save_composition(saved) is not None
+    select(2)
+    section.refresh()
+    assert section.model_name == fit(2) and section.outcome.drawn
+    # A choice of the person stays until the next selection.
+    section.set_model(stored)
+    section.refresh()
+    assert section.model_name == stored and section.model_change_text is None
+
+    section.open_composition(saved)
+    assert section.model_name == fit(3) and section.outcome.drawn
+    assert "is not the active fit" in section.stale_warning_text
+    select(1)
+    section.refresh()
+    assert section.model_name == fit(3) and section.model_change_text is None
+    section.set_model(fit(1))
+    section.refresh()
+    listed = [section.model_combo.itemText(i) for i in range(section.model_combo.count())]
+    assert listed == [fit(1), stored]
+
+
+def test_a_replaced_fit_leaves_the_list_when_another_model_is_chosen(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+    qtbot,
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+    combo = section.model_combo
+
+    def select(nstates: int) -> None:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+
+    def listed() -> list[str]:
+        return [combo.itemText(i) for i in range(combo.count())]
+
+    select(3)
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    replaced, stored = listed()
+    saved = tmp_path / "saved.json"
+    assert section.save_composition(saved) is not None
+    select(2)
+    section.open_composition(saved)
+    active = "scan_candidates/all_vbconhmm_K2"
+    assert listed() == [active, stored, replaced] and section.model_name == replaced
+    # The same model chosen again: the composition keeps its fit.
+    combo.activated.emit(combo.currentIndex())
+    section.refresh()
+    assert section.model_name == replaced and section.outcome.drawn
+    # Another one, chosen with the keyboard as a person does.
+    qtbot.keyClick(combo, QtCore.Qt.Key.Key_Home)
+    assert section.model_name == active and section.outcome.drawn
+    assert listed() == [active, stored]
+    assert "is not the active fit" not in (section.stale_warning_text or "")
+
+
+def test_a_project_opened_after_another_draws_a_plot_that_reads_its_model(
+    section, modelled, tmp_path
+) -> None:
+    from _analysis_store import build_store_with_model
+
+    states = np.array([[0, 0, 1, 1, 0, 0, 1, 1, 0, 0]] * 2)
+    other, _keys = build_store_with_model(
+        tmp_path, states, np.array([0.25, 0.75]), model_name="vbgmm", name="other.tether"
+    )
+    path, _keys = modelled
+    section.set_project(other.path)
+    assert section.model_name == "vbgmm"
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    assert section.model_name == MODEL
+    assert section.outcome.drawn and section.empty_text is None
+
+
 def test_an_unexpected_failure_is_shown_not_raised(section, modelled, monkeypatch) -> None:
     from tether.gui import analysis_section
 
@@ -366,7 +589,7 @@ def test_an_unexpected_failure_is_shown_not_raised(section, modelled, monkeypatc
     monkeypatch.setattr(analysis_section, "compose_plot", broken)
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     assert section.figure is None
-    assert section.empty_text == "FRET-efficiency histogram (A1) cannot be drawn: disk went away"
+    assert section.empty_text == "FRET-efficiency histogram cannot be drawn: disk went away"
 
 
 def test_a_model_written_after_the_project_opened_can_be_chosen(
@@ -885,6 +1108,38 @@ def test_the_apparent_e_banner_follows_the_plots_declaration(section, modelled, 
     assert (section.apparent_e_warning_text is not None) is reads_e
 
 
+def _drawn_colors(widget) -> set[str]:
+    """Each colour that the drawn ``widget`` holds."""
+    image = widget.grab().toImage()
+    return {
+        image.pixelColor(x, y).name() for y in range(image.height()) for x in range(image.width())
+    }
+
+
+def test_the_link_of_the_apparent_e_warning_follows_the_theme(
+    qapp, section, modelled, window_theme
+) -> None:
+    """#2302: a label keeps the link color that was in force when its text was first drawn."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import theme
+
+    theme.install(qapp)
+    path, _keys = modelled
+    active = window_theme("dark")
+    section.set_project(path)
+    section.set_plot("population_apparent_e_histogram")
+    section.widget.show()
+    label = section.widget.findChild(QtWidgets.QLabel, "analysis-apparent-e-text")
+    text, link = label.text(), active.state("info")
+    assert link in _drawn_colors(label)
+    for name in ("light", "dark"):
+        before, link = link, window_theme(name).state("info")
+        drawn = _drawn_colors(label)
+        assert link in drawn and before not in drawn, name
+    assert label.text() == text
+
+
 # --- a finished curation (#1927, ADR-0171) ---------------------------------------------------
 
 
@@ -980,7 +1235,7 @@ def test_an_unreadable_finish_record_is_shown_not_drawn_around(
     monkeypatch.setattr(curation_finish, "layer_rules", broken)
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     assert section.figure is None
-    assert section.empty_text == "FRET-efficiency histogram (A1) cannot be drawn: record went away"
+    assert section.empty_text == "FRET-efficiency histogram cannot be drawn: record went away"
 
 
 def test_the_rule_series_without_a_finish_are_the_series_themselves(modelled) -> None:
@@ -1022,6 +1277,42 @@ def test_a_project_with_molecules_opens_with_its_plot_drawn(section, modelled) -
     section.add_series(_saved(section.project, "early", keys[:2]))
     section.add_series(PlotSeries(ALL_MOLECULES, None))
     assert section.series_labels == [ALL_MOLECULES, "early", "All molecules (2)"]
+
+
+def test_a_plot_that_cannot_be_drawn_writes_its_own_status_line(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_channels
+
+    channels = np.random.default_rng(1).uniform(1, 2, (2, 4, 20))
+    path = build_store_with_channels(tmp_path, *channels)[0].path  # no fit
+    messages: list[str] = []
+    section._status = messages.append
+    section.set_plot("population_dwell_times")
+    assert not section.outcome.drawn and messages == []  # no project is open
+    section.set_plot("population_apparent_e_histogram")
+    section.set_project(path)
+    assert section.outcome.drawn and messages == []  # opening keeps the project's message
+    section.refresh()
+    assert messages == ["FRET-efficiency histogram — All molecules: 4 molecule(s)"]
+    # One line: it names the plot and points to the page, and leaves the reason there (#2210).
+    section.set_plot("population_dwell_times")
+    line = "Dwell-time survival — not drawn, and the page says why"
+    assert not section.outcome.drawn and messages[1:] == [line]
+    assert "needs an idealization model" in section.empty_text
+    # A silent draw stays silent.
+    section.refresh(announce=False)
+    section.set_project(path)
+    assert not section.outcome.drawn and messages[1:] == [line]
+
+
+@pytest.mark.parametrize("spec", PLOTS, ids=lambda spec: spec.id)
+def test_the_line_of_a_plot_that_is_not_drawn_is_information(spec) -> None:
+    from tether.gui.analysis_section import _not_drawn_message
+    from tether.gui.messages import Level, classify
+
+    # The status bar holds a warning until it is dismissed, so no plot's line may be one.
+    line = _not_drawn_message(PlotOutcome(spec.id, missing="refused"))
+    assert line == f"{spec.title} — not drawn, and the page says why"
+    assert classify(line) is Level.INFO
 
 
 def test_a_project_with_no_molecules_opens_with_no_layer(section, tmp_path) -> None:
@@ -1190,6 +1481,85 @@ def test_a_rejected_layer_says_why_it_draws_nothing(section, labelled) -> None:
         "Rejected: 0 molecule(s), accepted and undecided; 1 rejected left out "
         "(Exclude rejected is on in Curate and correct)"
     )
+
+
+def test_a_selection_that_only_names_its_keys_for_a_project_is_counted(section, labelled) -> None:
+    path, keys = labelled
+
+    class OfProject:
+        """A ``MoleculeSelection`` as ADR-0109 defines it: ``molecule_keys_in`` and no more."""
+
+        def molecule_keys_in(self, project):
+            return keys[:3] if project.path == path else []
+
+    _open(section, path)
+    section.add_series(PlotSeries("set", OfProject()))
+    section.add_series(PlotSeries("listed", [keys[1]]))
+    assert section.outcome.drawn, section.empty_text
+    ours, listed = section.populations
+    assert (ours.selected, ours.rejected, ours.n, ours.drawn) == (3, 1, 2, 2)
+    assert (listed.selected, listed.rejected, listed.n, listed.drawn) == (1, 0, 1, 1)
+    assert section.population_text.splitlines() == [
+        "set: 2 molecule(s), accepted and undecided; 1 rejected left out "
+        "(Exclude rejected is on in Curate and correct); the plot draws all 2.",
+        "listed: 1 molecule(s), accepted and undecided; the plot draws all 1.",
+    ]
+
+
+def test_the_population_line_opens_the_project_once_for_all_its_layers(
+    section, labelled, monkeypatch
+) -> None:
+    from tether.project import Project
+    from tether.project import analysis_sets as sets
+    from tether.project.correction_states import Actor, AnalysisMode
+
+    path, keys = labelled
+    person, project = Actor.person("A. Curator"), Project.open(path)
+    chosen = {sets.OWNER: tuple(keys[1:])}
+    definition = sets.AnalysisSetDefinition("WT", AnalysisMode.APPARENT, chosen)
+    project.acquire_lock()
+    saved = sets.save_analysis_set(project, definition, person)
+    version = sets.freeze_analysis_set(project, saved.set_id, person)
+    project.release_lock()
+    opened = []
+    real = Project.open.__func__
+    monkeypatch.setattr(
+        Project,
+        "open",
+        classmethod(lambda cls, *args, **kw: opened.append(args) or real(cls, *args, **kw)),
+    )
+
+    def opens() -> int:
+        """How often one count of the layers opens the project."""
+        opened.clear()
+        section._count_populations(section.outcome)
+        return len(opened)
+
+    _open(section, path)
+    section.add_series(PlotSeries("all", None))
+    section.add_series(PlotSeries("listed", [keys[1]]))
+    assert opens() == 0  # neither asks the project for its keys
+    section.add_series(_saved(path, "saved 0", keys[:1]))
+    assert opens() == 1
+    section.add_series(PlotSeries("frozen", version))
+    for n in range(1, 5):
+        section.add_series(_saved(path, f"saved {n}", keys[:n]))
+    assert len(section.series) == 8
+    assert opens() == 1
+    # Each layer still counts its own molecules (#2081).
+    assert section.outcome.drawn, section.empty_text
+    assert [p.selected for p in section.populations] == [4, 1, 1, 3, 1, 2, 3, 4]
+
+
+def test_a_selection_that_is_refused_leaves_the_keys_of_those_before_it(labelled) -> None:
+    from tether.services.plots import selected_keys
+
+    path, keys = labelled
+    taken = selected_keys(path, [None, _saved(path, "one", keys[:1]).selection, "k0"])
+    assert next(taken) is None
+    assert next(taken) == {keys[0]}
+    with pytest.raises(TypeError, match="not a bare str"):
+        next(taken)
 
 
 def test_a_plot_that_draws_fewer_says_how_many_it_left_out_and_why(section, stale_modelled) -> None:
@@ -2230,7 +2600,7 @@ def test_a_composition_keeps_the_edited_footer(section, dynamic_path, tmp_path) 
     section.set_setting("footer", "Mine.")
     out = tmp_path / "c.json"
     assert section.save_composition(out) is not None, section.notice_text
-    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 5
+    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 6
     section.show_footer(False)
     assert section.open_composition(out) is not None, section.notice_text
     assert section.figure.get_supxlabel() == "Mine."
@@ -2353,13 +2723,18 @@ def test_a_draw_never_loads_the_model_for_the_reasons(section, modelled, monkeyp
 
     path, _keys = modelled
     loaded: list[str] = []
-    real = idealize.read_idealization
 
-    def counted(project, model_name):
-        loaded.append(model_name)
-        return real(project, model_name)
+    def count(name: str) -> None:
+        real = getattr(idealize, name)
 
-    monkeypatch.setattr(idealize, "read_idealization", counted)
+        def counted(project, model_name):
+            loaded.append(model_name)
+            return real(project, model_name)
+
+        monkeypatch.setattr(idealize, name, counted)
+
+    count("read_idealization")
+    count("read_model_states")  # what the list reads (#2064)
     section.set_project(path)
     section.refresh()
     assert section.plot_id == PLOTS[0].id and section.outcome.drawn
@@ -2740,3 +3115,147 @@ def test_the_plot_reads_the_new_model_only_when_it_asked_for_the_fit(
     assert page.model_change_text is None
     page.set_model("ebhmm")
     assert page.model_change_text is None
+
+
+# --- plot settings and empty plots (#2150) -----------------------------------
+
+
+def test_a_change_of_the_bins_moves_no_other_setting(section, dynamic_path) -> None:
+    section.set_project(dynamic_path)
+    rows = section.shown_settings
+    assert rows == ["bins", "x_range", "y_range"]
+    section.setting_fields["bins"].setValue(40)
+    assert section.settings == {"bins": 40}
+    assert section.shown_settings == rows
+    # The Expert level still shows the width that belongs to the chosen number of bins.
+    section.set_detail_level("expert")
+    assert "bin_width" in section.shown_settings
+    assert section.setting_fields["bin_width"].value() == pytest.approx(1.5 / 40)
+
+
+def test_the_swatch_of_a_selected_layer_keeps_the_layers_color(section, dynamic_path) -> None:
+    from pyqtgraph.Qt import QtGui
+
+    section.set_project(dynamic_path)
+    section.set_color(0, "#e69f00")
+    icon = section.layers.item(0).icon()
+    for mode in (QtGui.QIcon.Mode.Normal, QtGui.QIcon.Mode.Selected):
+        image = icon.pixmap(12, 12, mode).toImage()
+        assert image.pixelColor(image.width() // 2, image.height() // 2).name() == "#e69f00", mode
+
+
+@pytest.fixture
+def half_silent(tmp_path):
+    """Four molecules: two at E = 0.6 and two with no signal; the path and the keys."""
+    from _analysis_store import build_store_with_channels
+
+    signal = np.array([1.0, 1.0, 0.0, 0.0])[:, None] * np.ones((4, 20))
+    project, keys = build_store_with_channels(tmp_path, 400 * signal, 600 * signal)
+    return project.path, keys
+
+
+def _color_fields(figure) -> list[bool]:
+    """Say for each panel, a color bar included, whether it draws a color field."""
+    from matplotlib.collections import QuadMesh
+
+    return [any(isinstance(c, QuadMesh) for c in ax.collections) for ax in figure.axes]
+
+
+def test_a_heatmap_with_no_signal_says_no_data_and_draws_no_color(
+    section, half_silent, window_theme
+) -> None:
+    from matplotlib.colors import to_hex
+
+    path, keys = half_silent
+    _open(section, path)
+    section.set_plot(HEATMAP)
+    section.add_series(_saved(path, "silent", keys[2:]))
+    (axes,) = section.figure.axes  # no color bar: there is no color to read
+    assert _color_fields(section.figure) == [False]
+    assert [t.get_text() for t in axes.texts] == ["N = 0", "No data"]
+    assert {to_hex(t.get_color()) for t in axes.texts} == {"#000000"}
+    assert axes.get_ylim() == (-0.2, 1.2) and axes.get_xlim() == (0.0, 100.0)
+    window_theme("dark")
+    section.widget.grab()  # the preview draws it in a dark theme too
+
+    # Beside a layer that has a signal, only the silent one says so; the scale is the other's.
+    section.add_series(_saved(path, "bright", keys[:2]))
+    silent, bright = section.figure.axes[:2]
+    assert _color_fields(section.figure)[:2] == [False, True] and len(section.figure.axes) == 3
+    assert "No data" in [t.get_text() for t in silent.texts]
+    assert [t.get_text() for t in bright.texts] == ["N = 2"]
+
+
+def test_a_heatmap_whose_values_are_all_out_of_range_says_so(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_channels
+
+    # E = 3: finite, so the molecules count in N, and above the last bin.
+    flat = np.ones((2, 20))
+    project, _keys = build_store_with_channels(tmp_path, -200 * flat, 300 * flat)
+    section.set_project(project.path)
+    section.set_plot(HEATMAP)
+    texts = [t.get_text() for t in section.figure.axes[0].texts]
+    assert texts == ["N = 2", "No data in the range of the plot"]
+    assert _color_fields(section.figure) == [False]
+
+
+def test_a_synchronized_heatmap_with_no_transition_says_no_data(section, tmp_path) -> None:
+    from _analysis_store import build_store_with_model
+
+    still = np.zeros((3, 30), dtype=int)
+    project, _keys = build_store_with_model(tmp_path, still, np.array([0.25, 0.75]))
+    section.set_project(project.path)
+    section.set_plot("population_transition_sync_histogram2d")
+    assert section.outcome.drawn, section.empty_text
+    assert _color_fields(section.figure) == [False]
+    assert "No data" in [t.get_text() for t in section.figure.axes[0].texts]
+
+
+def _box(artist):
+    return artist.get_window_extent()
+
+
+@pytest.mark.parametrize("layers", [1, 3])
+def test_the_note_of_an_alpha_shape_is_clear_of_the_outline_and_the_title(
+    section, dynamic_path, layers
+) -> None:
+    section.set_project(dynamic_path)
+    for k in range(1, layers):
+        section.add_series(PlotSeries(f"Layer {k}", None))
+    section.set_plot("population_fret_cloud_alpha_shape")
+    figure = section.figure
+    axes = figure.axes[0]
+    (note,) = [t for t in axes.texts if "α = " in t.get_text()]
+    for size in ((6.4, 4.8), (4.0, 3.0)):
+        figure.set_size_inches(size)
+        figure.draw_without_rendering()
+        assert not _box(note).overlaps(axes.bbox)
+        assert not _box(note).overlaps(_box(axes.title))
+        assert _box(axes.title).y1 <= figure.bbox.y1
+
+
+@pytest.mark.parametrize(("footer", "texts"), [(None, 1), ("", 2)])
+@pytest.mark.parametrize("plot_id", [HISTOGRAM, HEATMAP])
+def test_the_stamp_of_an_export_is_clear_of_the_axis_label(
+    section, dynamic_path, tmp_path, plot_id, footer, texts
+) -> None:
+    """The stamp is the last line of the footer (#946), or two texts when the footer is hidden."""
+    from tether.analysis.plot_export import export_figure
+
+    section.set_project(dynamic_path)
+    section.set_plot(plot_id)
+    section.set_setting("footer", footer)
+    figure = section.figure
+    export_figure(
+        figure,
+        tmp_path / "plot",
+        tether_export=f"plot:{plot_id}",
+        source="s",
+        parameters={},
+        formats=("png",),
+    )
+    figure.draw_without_rendering()
+    assert len(figure.texts) == texts
+    # Below it, not only beside it: a longer version or plot name would reach the label.
+    label = _box(figure.axes[0].xaxis.label)
+    assert all(_box(stamp).y1 < label.y0 for stamp in figure.texts)

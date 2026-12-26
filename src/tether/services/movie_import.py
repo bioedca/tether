@@ -16,7 +16,10 @@ The functions fall into two groups:
   one acquisition (#909); [`frame_view`][] applies the frame steps (#1435) and the channel
   layout (#908) to that frame, so the page shows each change before it is applied; and
   [`extract_request`][] and [`save_recipe`][] turn the applied choices into ``extract``
-  requests and a recipe file (#899).
+  requests and a recipe file (#899). A [`GeometryChoice`][] holds every geometry step of a
+  movie (#1437): beside the layout and the frame steps, the channel map that replaces the
+  layout ([`read_channel_map`][]) and a recipe for each channel after the split (#1436).
+  [`read_steps`][] and [`steps_text`][] turn the text form of the steps into a list and back.
 * **On the open project**: [`read_project_sources`][] lists the source registry (#912)
   with the sources whose file is missing, [`relink_source`][] links one again, and
   [`read_frame_times`][] ([`read_frame_times_each`][] per movie), [`give_frame_time`][]
@@ -51,8 +54,10 @@ if TYPE_CHECKING:
 __all__ = [
     "LAYOUT_KINDS",
     "ORIGIN_TEXT",
+    "ChannelMap",
     "FrameTime",
     "FrameView",
+    "GeometryChoice",
     "LayoutChoice",
     "MetadataItem",
     "MovieDescription",
@@ -65,12 +70,15 @@ __all__ = [
     "frame_view",
     "give_frame_time",
     "inspect_movie",
+    "read_channel_map",
     "read_first_frame",
     "read_frame_times",
     "read_frame_times_each",
     "read_project_sources",
+    "read_steps",
     "relink_source",
     "save_recipe",
+    "steps_text",
 ]
 
 #: The channel layout kinds (#908), in the order the page offers them.
@@ -334,6 +342,110 @@ class LayoutChoice:
 
 
 @dataclasses.dataclass(frozen=True)
+class ChannelMap:
+    """A channel map that a movie is split and registered with (#1437), read once.
+
+    ``frame_steps`` is the text of the map's default frame steps (#1435), or ``None``: a
+    ``.tmap`` holds none. ``donor`` and ``acceptor`` are the map's channel geometries, read in
+    the frame after the frame steps. ``for_pair`` says that the map was made for a movie pair
+    (#909). ``stamp`` is the size and the time of the file read.
+    """
+
+    path: Path
+    frame_steps: str | None
+    donor: Any
+    acceptor: Any
+    for_pair: bool
+    stamp: tuple[int, int]
+
+    @property
+    def name(self) -> str:
+        """The file name of the map."""
+        return self.path.name
+
+    def fields(self) -> dict[str, str]:
+        """Return the field of an ``extract`` request that names the map."""
+        return {"tmap" if self.path.suffix.lower() == ".tmap" else "map_path": str(self.path)}
+
+    def check_unchanged(self) -> None:
+        """Refuse a file that is no longer the one read, such as a map that was fitted again."""
+        if _stamp(self.path) != self.stamp:
+            raise RequestRefused(f"{self.name} changed after you chose it. Choose the map again")
+
+
+def _stamp(path: Path) -> tuple[int, int]:
+    try:
+        found = path.stat()
+    except OSError as exc:
+        raise RequestRefused(f"{path.name}: {exc}") from exc
+    return found.st_size, found.st_mtime_ns
+
+
+def read_channel_map(path: str | PathLike[str]) -> ChannelMap:
+    """Read the channel map file ``path``: a Deep-LASI ``.tmap``, or a Tether ``.npz``.
+
+    It is read as an extraction reads it. Raises
+    [`RequestRefused`][tether.services.base.RequestRefused] with the reason when an extraction
+    could not use it.
+    """
+    from tether.project.extract import (  # noqa: PLC0415
+        _MAP_FRAME_STEPS,
+        MapUseError,
+        _imported_registration_map,
+        _is_pair_map,
+        _map_file_registration_map,
+    )
+
+    path = Path(path)
+    stamp = _stamp(path)
+    tmap = path.suffix.lower() == ".tmap"
+    try:
+        found = _imported_registration_map(path) if tmap else _map_file_registration_map(path)
+    except MapUseError as exc:
+        raise RequestRefused(exc.window_text) from exc
+    donor, acceptor = found.reference_geometry, found.moving_geometry
+    if donor is None or acceptor is None:
+        raise RequestRefused(f"{path.name} does not say where each channel is in the frame")
+    steps = found.provenance.get(_MAP_FRAME_STEPS)
+    default = None if steps is None else str(steps)
+    return ChannelMap(path, default, donor, acceptor, _is_pair_map(found), stamp)
+
+
+@dataclasses.dataclass(frozen=True)
+class GeometryChoice:
+    """Every geometry step a user chose for a movie (#1437), before and after the split.
+
+    ``frame_steps`` are the movie's own steps before the split. ``""`` is none given, so the
+    default steps of ``channel_map`` run; ``"none"`` is no steps, also beside such a map.
+    ``channel_map`` replaces ``layout`` as what splits the frame. ``donor_recipe`` and
+    ``acceptor_recipe`` are the steps of each channel after the split, ``""`` for none.
+    """
+
+    layout: LayoutChoice = LayoutChoice()
+    frame_steps: str = ""
+    channel_map: ChannelMap | None = None
+    donor_recipe: str = ""
+    acceptor_recipe: str = ""
+
+    def swapped(self) -> GeometryChoice:
+        """Return the same split with the donor and the acceptor exchanged.
+
+        The steps after the split belong to a part of the camera, so they go with it.
+        """
+        return dataclasses.replace(
+            self,
+            layout=self.layout.swapped(),
+            donor_recipe=self.acceptor_recipe,
+            acceptor_recipe=self.donor_recipe,
+        )
+
+    def options(self) -> dict[str, Any]:
+        """Return the keyword arguments that [`frame_view`][] and [`extract_request`][] share."""
+        names = ("channel_map", "donor_recipe", "acceptor_recipe")
+        return {name: getattr(self, name) for name in names}
+
+
+@dataclasses.dataclass(frozen=True)
 class FrameView:
     """The first frame after the frame steps, and where each channel is in it.
 
@@ -341,21 +453,50 @@ class FrameView:
     ``acceptor_rect`` are ``(y1, x1, y2, x2)``, 1-based inclusive, in that frame. For a
     movie pair each file is one whole channel, so both rectangles are the whole frame.
     ``warning`` names overlapping rectangles, which the layout allows; it is ``""`` otherwise.
+    ``donor_image`` and ``acceptor_image`` are the two channel images after their own steps
+    (#1436); the acceptor image of a movie pair is ``None`` without a frame of that file.
     """
 
     frame: np.ndarray
     donor_rect: tuple[int, int, int, int]
     acceptor_rect: tuple[int, int, int, int]
     warning: str = ""
+    donor_image: np.ndarray | None = None
+    acceptor_image: np.ndarray | None = None
 
 
-def _steps(text: str | None) -> Any:
+def _steps(text: str | None, name: str = "frame_steps") -> Any:
     from tether.project.extract import ExtractionError  # noqa: PLC0415
     from tether.services.profile import frame_steps_from_text  # noqa: PLC0415
 
     try:
-        return frame_steps_from_text(text or None)
+        return frame_steps_from_text(text or None, name)
     except ExtractionError as exc:
+        raise RequestRefused(str(exc)) from exc
+
+
+def read_steps(text: str) -> tuple[tuple[str, Any], ...]:
+    """Return the steps of the text form ``text``, in the order they run (#1437).
+
+    Each is ``(name, value)`` as [`ChannelRecipe`][tether.imaging.recipe.ChannelRecipe] holds
+    it. Raises [`RequestRefused`][tether.services.base.RequestRefused] when the text does not
+    read as steps.
+    """
+    recipe = _steps(text, "steps")
+    return () if recipe is None else recipe.steps
+
+
+def steps_text(steps: Sequence[tuple[str, Any]]) -> str:
+    """Return the text form of ``steps``, as [`read_steps`][] reads it; ``""`` for no steps.
+
+    Raises [`RequestRefused`][tether.services.base.RequestRefused] for a step with a wrong
+    value.
+    """
+    from tether.imaging.recipe import ChannelRecipe, ChannelRecipeError  # noqa: PLC0415
+
+    try:
+        return str(ChannelRecipe(tuple(steps))) if steps else ""
+    except ChannelRecipeError as exc:
         raise RequestRefused(str(exc)) from exc
 
 
@@ -365,56 +506,129 @@ def frame_view(
     frame_steps: str | None = None,
     *,
     pair: bool = False,
+    channel_map: ChannelMap | None = None,
+    donor_recipe: str = "",
+    acceptor_recipe: str = "",
+    acceptor_frame: np.ndarray | None = None,
 ) -> FrameView:
-    """Apply ``frame_steps`` and then ``layout`` to one frame, as extraction does (#1435).
+    """Apply ``frame_steps``, the split and each channel's steps to one frame, as extraction does.
 
-    The steps (such as ``"rotate 90"``) run on the whole frame before the channel split,
-    and the layout reads its cut positions in the frame after them. With ``pair`` the
-    frame is one file of a movie pair, so the layout is not used. Raises
+    The steps (such as ``"rotate 90"``) run on the whole frame before the channel split, and
+    the split reads its cut positions in the frame after them (#1435). The split is that of
+    ``channel_map``, whose default steps run when ``frame_steps`` is empty, or else of
+    ``layout``. With ``pair`` the frame is one file of a movie pair, so the layout is not used,
+    and ``acceptor_frame`` is a frame of the other file. ``donor_recipe`` and
+    ``acceptor_recipe`` run on each channel after the split (#1436). Raises
     [`RequestRefused`][tether.services.base.RequestRefused] with the reason when the steps
-    do not read or do not fit the frame, or the layout does not fit it.
+    do not read or do not fit the frame, or the split or a recipe does not fit it.
     """
-    import warnings  # noqa: PLC0415
-
     import numpy as np  # noqa: PLC0415
+
+    from tether.imaging.recipe import (  # noqa: PLC0415
+        ChannelRecipeError,
+        check_frame_fits,
+        fit_channel_recipes,
+    )
+    from tether.imaging.split import ChannelGeometry  # noqa: PLC0415
+
+    if channel_map is not None:
+        channel_map.check_unchanged()
+        frame_steps = frame_steps or channel_map.frame_steps
+        if channel_map.for_pair != pair:
+            made, this = (
+                ("a movie pair", "one movie") if not pair else ("one movie", "a movie pair")
+            )
+            raise RequestRefused(f"{channel_map.name} was made for {made}, and this is {this}")
+    steps = _steps(frame_steps)
+    recipes = [
+        _steps(text, name)
+        for name, text in (("donor steps", donor_recipe), ("acceptor steps", acceptor_recipe))
+    ]
+    stored = np.asarray(frame)
+    try:
+        shown = stored if steps is None else np.asarray(steps.apply(stored))
+    except ChannelRecipeError as exc:
+        raise RequestRefused(f"frame steps {frame_steps!r}: {exc}") from exc
+    height, width = (int(v) for v in shown.shape)
+    warning = ""
+    if channel_map is not None:
+        cuts, source = (channel_map.donor, channel_map.acceptor), f"the map {channel_map.name}"
+        try:
+            check_frame_fits(height, width, *cuts, source=source)
+        except ChannelRecipeError as exc:
+            after = (
+                f" These are the frames after the frame steps {steps}; before them they are "
+                f"{stored.shape[0]} x {stored.shape[1]} px"
+                if steps is not None and steps.steps
+                else ""
+            )
+            raise RequestRefused(f"{exc}{after}") from exc
+    elif pair:
+        whole = ChannelGeometry(crop=(1, 1, height, width))
+        cuts, source = (whole, whole), "the movie pair"
+    else:
+        cuts, warning = _layout_cuts(layout, height, width)
+        source = "the layout"
+    donor_rect, acceptor_rect = (_rectangle(cut, height, width) for cut in cuts)
+    if any(recipe is not None for recipe in recipes):
+        keep = channel_map is not None  # the map's transform is read at the map's size
+        try:
+            cuts = fit_channel_recipes(
+                *cuts, *recipes, (height, width), keep_size=keep, source=source
+            )
+        except ChannelRecipeError as exc:
+            raise RequestRefused(str(exc)) from exc
+    other: np.ndarray | None = shown
+    if pair:
+        other = (
+            acceptor_frame
+            if steps is None or acceptor_frame is None
+            else steps.apply(acceptor_frame)
+        )
+    return FrameView(
+        frame=shown,
+        donor_rect=donor_rect,
+        acceptor_rect=acceptor_rect,
+        warning=warning,
+        donor_image=cuts[0].apply(shown),
+        acceptor_image=None if other is None else cuts[1].apply(other),
+    )
+
+
+def _layout_cuts(layout: LayoutChoice, height: int, width: int) -> tuple[tuple[Any, Any], str]:
+    """Return the two cuts of ``layout`` in a frame of this size, and its overlap warning."""
+    import warnings  # noqa: PLC0415
 
     from tether.imaging.layout import (  # noqa: PLC0415
         ChannelLayout,
         ChannelLayoutError,
         ChannelOverlapWarning,
     )
-    from tether.imaging.recipe import ChannelRecipeError  # noqa: PLC0415
 
-    recipe = _steps(frame_steps)
-    try:
-        shown = np.asarray(frame) if recipe is None else np.asarray(recipe.apply(frame))
-    except ChannelRecipeError as exc:
-        raise RequestRefused(f"frame steps {frame_steps!r}: {exc}") from exc
-    height, width = (int(v) for v in shown.shape)
-    if pair:
-        whole = (1, 1, height, width)
-        return FrameView(frame=shown, donor_rect=whole, acceptor_rect=whole)
     fields = layout.fields()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ChannelOverlapWarning)
         try:
-            core = ChannelLayout(
+            cuts = ChannelLayout(
                 kind=fields["channel_layout"],
                 donor=fields["channel_layout_donor"],
                 donor_rect=fields["channel_layout_donor_rect"],
                 acceptor_rect=fields["channel_layout_acceptor_rect"],
-            )
-            core.geometries(height, width)
-            donor_rect, acceptor_rect = core.rectangles(height, width)
+            ).geometries(height, width)
         except ChannelLayoutError as exc:
             raise RequestRefused(f"channel layout: {exc}") from exc
-    warning = "; ".join(str(w.message) for w in caught if w.category is ChannelOverlapWarning)
-    return FrameView(
-        frame=shown,
-        donor_rect=tuple(int(v) for v in donor_rect),  # type: ignore[arg-type]
-        acceptor_rect=tuple(int(v) for v in acceptor_rect),  # type: ignore[arg-type]
-        warning=warning,
-    )
+    return cuts, "; ".join(str(w.message) for w in caught if w.category is ChannelOverlapWarning)
+
+
+def _rectangle(cut: Any, height: int, width: int) -> tuple[int, int, int, int]:
+    """Return where the channel ``cut`` is in its frame, ``(y1, x1, y2, x2)``, 1-based."""
+    from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
+
+    recipe = ChannelRecipe.from_geometry(cut)
+    rows, cols = recipe.view_shape((height, width))
+    corners = recipe.to_original([[0, 0], [cols - 1, rows - 1]], (height, width))
+    (x1, y1), (x2, y2) = corners.min(axis=0), corners.max(axis=0)
+    return int(y1) + 1, int(x1) + 1, int(y2) + 1, int(x2) + 1
 
 
 def extract_request(
@@ -424,10 +638,15 @@ def extract_request(
     frame_steps: str | None = None,
     *,
     acceptor_movie: str | PathLike[str] | None = None,
+    channel_map: ChannelMap | None = None,
+    donor_recipe: str = "",
+    acceptor_recipe: str = "",
 ) -> ExtractRequest:
-    """Return the ``extract`` request of one movie with the chosen layout and frame steps.
+    """Return the ``extract`` request of one movie with the chosen geometry steps.
 
-    A movie pair (``acceptor_movie``) is refused with
+    With ``channel_map`` the request names the map in place of ``layout``, and an empty
+    ``frame_steps`` leaves the map's default steps to run (#1435). A movie pair
+    (``acceptor_movie``) is refused with
     [`RequestRefused`][tether.services.base.RequestRefused]: the ``extract`` request has no
     field for the acceptor file yet, so a recipe cannot hold a pair.
     """
@@ -435,12 +654,19 @@ def extract_request(
         raise RequestRefused(
             f"{Path(movie).name} is a movie pair: an extract step cannot hold a movie pair yet"
         )
-    _steps(frame_steps)  # refuse steps that do not read before a request holds them
+    # Refuse steps that do not read before a request holds them.
+    _steps(frame_steps)
+    _steps(donor_recipe, "donor steps")
+    _steps(acceptor_recipe, "acceptor steps")
+    if channel_map is not None:
+        channel_map.check_unchanged()
     return ExtractRequest(
         movie=str(movie),
         output=str(output),
         frame_steps=frame_steps or None,
-        **layout.fields(),
+        donor_recipe=donor_recipe or None,
+        acceptor_recipe=acceptor_recipe or None,
+        **(layout.fields() if channel_map is None else channel_map.fields()),
     )
 
 

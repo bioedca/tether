@@ -1184,6 +1184,29 @@ def test_corrupt_lock_is_surfaced_not_ignored(tmp_path: Path) -> None:
     assert lock.read_lock(path) == info
 
 
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        (lock.read_lock, CorruptLockError),
+        (lambda path: lock.assert_writable(path, identity=HOST_A), LockedError),
+        (lambda path: lock.acquire(path, identity=HOST_A), LockedError),
+    ],
+    ids=["read_lock", "assert_writable", "acquire"],
+)
+def test_a_lock_that_is_not_utf8_is_corrupt(tmp_path: Path, call, error) -> None:
+    """Undecodable bytes read as a corrupt lock and are left as they are (#2195)."""
+    path = _seed(tmp_path, [("k0", "c0")])
+    lp = lock.lock_path(path)
+    lp.write_bytes(b"\xff\xfe")
+
+    with pytest.raises(error) as refused:
+        call(path)
+
+    if error is LockedError:
+        assert refused.value.corrupt is True
+    assert lp.read_bytes() == b"\xff\xfe"
+
+
 def test_missing_field_lock_is_corrupt(tmp_path: Path) -> None:
     path = _seed(tmp_path, [("k0", "c0")])
     lock.lock_path(path).write_text(json.dumps({"host": "h"}), encoding="utf-8")
@@ -1801,6 +1824,27 @@ def test_a_renewed_claim_after_an_alias_steal_still_releases_the_other_name(
     assert not lock.lock_path(first).exists()
     with lock.publish_lock(first) as guard:
         guard()
+
+
+@pytest.mark.parametrize("damaged", [b"{not json", b"\xff\xfe"], ids=["not_json", "not_utf8"])
+def test_a_renewed_claim_leaves_a_corrupt_lock_of_the_other_name(
+    tmp_path: Path, damaged: bytes
+) -> None:
+    """Only a steal replaces a lock that names no owner; a renewal does not (#2195)."""
+    first, second = _hard_link_pair(tmp_path)
+    lock.acquire(first, identity=LockIdentity(host="OTHER", user="bob", pid=999))
+    lock.steal_lock(second)
+    lock.lock_path(first).write_bytes(damaged)
+
+    renewed = lock.acquire(second)
+
+    assert lock.read_lock(second) == renewed
+    assert lock.lock_path(first).read_bytes() == damaged
+    assert lock.release(second, renewed)
+    assert lock.lock_path(first).read_bytes() == damaged
+
+    stolen, _prior = lock.steal_lock(second)
+    assert lock.release(second, stolen)
 
 
 def _replace_with_a_copy(path: Path) -> None:

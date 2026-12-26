@@ -51,6 +51,7 @@ from tether.services.base import (
     request_to_mapping,
 )
 from tether.services.batch import BatchRequest, BatchResult
+from tether.services.condition_fits import SAVED, ConditionFitsResult
 from tether.services.correction_commands import CORRECT_RUN, CorrectPassResult
 from tether.services.correction_commands import PERSON_ONLY as _CORRECT_PERSON_ONLY
 from tether.services.deeplasi import DeepLasiImportRequest
@@ -60,6 +61,14 @@ from tether.services.deposit import (
     DepositUploadResult,
 )
 from tether.services.package import PackageCheckResult, PackageVerifyResult
+from tether.services.scan import (
+    ScanFitRequest,
+    ScanRequest,
+    ScanResult,
+    ScanRetryRequest,
+    scan_requests,
+)
+from tether.services.sources import SourceChecksumRequest
 
 __all__ = [
     "APPROVAL_STEPS",
@@ -212,7 +221,8 @@ _POLICIES: dict[str, tuple[dict[str, dict[str, Callable[[Any], bool]]], tuple[st
 #: same tuple ([`tether.project.approvals.APPROVAL_STEPS`][]), and a test compares them.
 APPROVAL_STEPS: tuple[str, ...] = tuple(_POLICIES)
 
-#: Model families that have no score, so ``best-score`` cannot rank them (ADR-0102 §3).
+#: Names of k-means, which has no score, so ``best-score`` cannot rank it (ADR-0102 §3). The
+#: capability record of a family says the same of each other one (#939).
 _UNSCORED_FAMILIES = frozenset({"kmeans", "k-means"})
 
 
@@ -228,6 +238,13 @@ class Policy:
     otherwise: str
     values: Mapping[str, Any]
     text: str
+
+
+def _unscored(family: str) -> bool:
+    from tether.analysis.capabilities import model_family  # noqa: PLC0415
+
+    record = model_family(family)
+    return family.lower() in _UNSCORED_FAMILIES or (record is not None and record.score == "none")
 
 
 def check_policy(data: Any, *, source: str | None = None) -> Policy:
@@ -260,7 +277,7 @@ def check_policy(data: Any, *, source: str | None = None) -> Policy:
             f"the {step} policy 'otherwise' must be one of {', '.join(otherwise)}, "
             f"not {data['otherwise']!r}"
         )
-    if rule == "best-score" and str(data["family"]).lower() in _UNSCORED_FAMILIES:
+    if rule == "best-score" and _unscored(data["family"]):
         raise RecipeError(
             f"'best-score' cannot rank the family {data['family']!r}: it has no score"
         )
@@ -986,6 +1003,8 @@ _CHECKED_RESULTS = (
     DepositUploadResult,
     DepositReconcileResult,
     DepositStatusResult,
+    ScanResult,
+    ConditionFitsResult,
 )
 
 #: The message of a step that ran with a stage deferred (``tether batch`` exit 3).
@@ -1001,7 +1020,8 @@ def _result_outcome(result: Any) -> tuple[str, bool]:
     correction failure for which ``tether correct run`` exits ``5`` (PRD §7.2, #656). A
     ``package`` or ``deposit`` result that names a problem has failed too: a package source
     that is missing or has another checksum, a draft that is not whole after an upload, or a
-    deposit that could not be read (#958).
+    deposit that could not be read (#958). So has a scan with a fit that was not stored, and
+    a fit of each condition with one that was not saved.
     """
     if isinstance(result, CorrectPassResult) and result.total_failure():
         failed = result.failure.conditions if result.failure is not None else ()
@@ -1022,12 +1042,17 @@ def _result_fitted(result: Any) -> bool:
     ``stale_only`` run, the rule by which ``tether idealize`` warns; a ``stale_only`` run
     that refit nothing did not. A ``batch`` result did when the idealize stage of a movie
     completed in this pass: a stage skipped at its checkpoint, deferred, blocked or failed
-    fitted nothing in it. No other command fits a model.
+    fitted nothing in it. A scan did when it stored a candidate (#937), and a fit of each
+    condition when it saved one of them (#2222). No other command fits a model.
     """
     from tether.services.idealize import IdealizeResult  # noqa: PLC0415
 
     if isinstance(result, IdealizeResult):
         return result.fitted is not None or any(r.refit is not None for r in result.refits)
+    if isinstance(result, ScanResult):
+        return len(result.failed) < len(result.fits)
+    if isinstance(result, ConditionFitsResult):
+        return bool(result.in_state(SAVED))
     if isinstance(result, BatchResult):
         from tether.project.batch import STAGE_IDEALIZE, STATUS_DONE  # noqa: PLC0415
 
@@ -1222,19 +1247,44 @@ def recipe_from_project(path: str | Path) -> list[Request]:
     completed (a job retried after a later one completed takes its place after it). A
     request that a later job repeats is kept again, since a job between the two can
     change what the repeat does.
+
+    A model scan stores one job for each fit, and no fit is a command. The stored fits of a
+    scan become its ``scan run`` request ([`tether.services.scan.scan_requests`][]), at the
+    place of the first one. A fit that was not stored is left out. The job of a ``scan run``
+    or ``scan retry`` step is left out too, because the fits it made speak for it.
+
+    A ``source-checksum`` job is left out: ``tether run`` has no such command, and the job
+    names its sources by ids of this project, which a new project does not have. It changes
+    no result. Any other job that is not a command raises [`RecipeError`][].
     """
     from tether.project.jobs import JobState, read_jobs  # noqa: PLC0415
 
     registry = _registry()
-    requests: list[Request] = []
-    done = [job for job in read_jobs(path) if job.stored_state is JobState.DONE]
-    for job in sorted(done, key=lambda job: job.ended_utc):
+    left_out = {c.COMMAND for c in (ScanRequest, ScanRetryRequest, SourceChecksumRequest)}
+    found: list[tuple[str, Request]] = []
+    scans: dict[str, list[ScanFitRequest]] = {}
+    for job in read_jobs(path):  # in the order they were submitted, the order of a scan's fits
+        if job.stored_state is not JobState.DONE or job.command in left_out:
+            continue
         try:
-            requests.append(registry.request_from_text(job.request))
-        except RequestError as exc:
+            if job.command == ScanFitRequest.COMMAND:
+                request = request_from_mapping(json.loads(job.request), ScanFitRequest)
+                scans.setdefault(request.scan_id, []).append(request)
+            else:
+                request = registry.request_from_text(job.request)
+        except ValueError as exc:  # a RequestError, or a text that is not JSON
             raise RecipeError(
                 f"the job {job.job_id} holds a request this Tether cannot read: {exc}"
             ) from exc
+        found.append((job.ended_utc, request))
+    # As the other requests hold it: absolute, below the real folder that write_recipe uses.
+    project = str(Path(path).parent.resolve() / Path(path).name)
+    requests: list[Request] = []
+    for _, request in sorted(found, key=lambda row: row[0]):
+        if not isinstance(request, ScanFitRequest):
+            requests.append(request)
+        elif request.scan_id in scans:
+            requests += scan_requests(project, scans.pop(request.scan_id))
     if not requests:
         raise RecipeError(f"{Path(path).name} has no completed job to save as a recipe")
     return requests

@@ -15,6 +15,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -476,8 +477,8 @@ def test_runner_main_seed_flag_without_value_is_usage_error():
 def test_runner_main_forwards_seed_to_run(monkeypatch, capsys):
     captured = {}
 
-    def _fake_run(*args):
-        captured["args"] = args
+    def _fake_run(*args, prefs):
+        captured.update(args=args, prefs=prefs)
         return {"ok": True}
 
     monkeypatch.setattr(_sidecar_runner, "run", _fake_run)
@@ -486,13 +487,47 @@ def test_runner_main_forwards_seed_to_run(monkeypatch, capsys):
     )
     assert rc == 0
     assert captured["args"] == ("in.hdf5", "dataset", "ebhmm", 4, "out.hdf5", None, 7)
+    assert captured["prefs"] is None
+
+
+def test_runner_main_forwards_the_preferences_to_run(monkeypatch, capsys):
+    captured = {}
+
+    def _fake_run(*args, prefs):
+        captured.update(args=args, prefs=prefs)
+        return {"ok": True}
+
+    monkeypatch.setattr(_sidecar_runner, "run", _fake_run)
+    tail = ["in.hdf5", "dataset", "ebhmm", "4", "out.hdf5"]
+    rc = _sidecar_runner.main(["x", "--seed", "7", "--prefs", '{"modeler.maxiters": 9}', *tail])
+    assert rc == 0
+    assert captured["args"] == ("in.hdf5", "dataset", "ebhmm", 4, "out.hdf5", None, 7)
+    assert captured["prefs"] == {"modeler.maxiters": 9}
+    assert _sidecar_runner.main(["x", "--prefs"]) == 2
+
+
+class _Prefs(dict):
+    """Preferences that keep the old value of a refused one, as tMAVEN's do."""
+
+    def __setitem__(self, name, value):
+        if name in self and type(value) is type(self[name]) and value != 0:
+            super().__setitem__(name, value)
+
+
+def test_a_preference_that_tmaven_does_not_take_fails_the_fit():
+    maven = SimpleNamespace(prefs=_Prefs({"modeler.maxiters": 100, "modeler.clip_max": 2.0}))
+    _sidecar_runner.set_prefs(maven, {"modeler.maxiters": 9, "modeler.clip_max": 3})
+    assert maven.prefs == {"modeler.maxiters": 9, "modeler.clip_max": 3.0}
+    for name, value in (("modeler.no", 1), ("modeler.maxiters", 0), ("modeler.maxiters", 1.5)):
+        with pytest.raises(ValueError, match="tMAVEN"):
+            _sidecar_runner.set_prefs(maven, {name: value})
 
 
 def test_runner_main_without_seed_passes_none(monkeypatch, capsys):
     captured = {}
 
-    def _fake_run(*args):
-        captured["args"] = args
+    def _fake_run(*args, prefs):
+        captured.update(args=args, prefs=prefs)
         return {"ok": True}
 
     monkeypatch.setattr(_sidecar_runner, "run", _fake_run)

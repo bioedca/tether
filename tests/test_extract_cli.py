@@ -612,6 +612,84 @@ def test_extract_non_integral_tmap_crop_errors(
     assert not out.exists()
 
 
+# --- the reason that the window shows (#2198) ----------------------------------
+
+
+def _refused_tmap(path: Path):
+    import tether.project.extract as ext
+
+    with pytest.raises(ext.MapUseError) as refused:
+        ext._imported_registration_map(path)
+    # The command line keeps the reader's words, and the log keeps the reader's error.
+    assert str(refused.value) == f"could not use --tmap {path.name}: {refused.value.__cause__}"
+    before, name, reason = refused.value.window_text.partition(f"{path.name}: ")
+    assert before == "could not use the Deep-LASI .tmap " and name
+    return reason
+
+
+def _mat_bytes(**variables) -> bytes:
+    from io import BytesIO
+
+    from scipy.io import savemat
+
+    out = BytesIO()
+    savemat(out, variables)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"not a map",
+        bytes(4096),
+        _mat_bytes(x=np.eye(50))[:200],
+        _mat_bytes(x=np.eye(3)),
+        _mat_bytes(m=np.eye(3)),
+    ],
+    ids=["text", "zeros", "cut", "other-mat", "no-transforms"],
+)
+def test_the_window_gives_a_plain_reason_for_a_file_that_is_no_tmap(tmp_path, content) -> None:
+    broken = tmp_path / "broken.tmap"
+    broken.write_bytes(content)
+    assert _refused_tmap(broken) == "the file is damaged or not a Deep-LASI .tmap"
+
+
+def test_the_window_says_that_a_tmap_is_empty_or_cannot_be_opened(tmp_path) -> None:
+    empty = tmp_path / "empty.tmap"
+    empty.touch()
+    assert _refused_tmap(empty) == "the file is empty"
+    folder = tmp_path / "folder.tmap"
+    folder.mkdir()
+    for path in (folder, tmp_path / "gone.tmap"):
+        assert _refused_tmap(path).startswith("the file cannot be opened (")
+
+
+def test_the_window_says_when_the_file_system_fails_the_read(tmp_path, monkeypatch) -> None:
+    import errno
+
+    import tether.project.extract as ext
+
+    def _fail(_path):
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(ext, "read_tmap", _fail)
+    reason = _refused_tmap(_stub_tmap(tmp_path))
+    assert reason == f"the file cannot be read ({os.strerror(errno.EIO)})"
+
+
+def test_the_window_gives_a_plain_reason_for_channels_it_cannot_use(tmp_path, monkeypatch) -> None:
+    import tether.project.extract as ext
+
+    channels = _synthetic_tmap_channels(acceptor_rotation=np.array([[45.0]]))
+    monkeypatch.setattr(ext, "read_tmap", lambda _path: channels)
+    tmap = _stub_tmap(tmp_path)
+    assert _refused_tmap(tmap) == (
+        "Tether cannot use the crop, rotation or flip that it stores for a channel"
+    )
+    channels[2] = replace(channels[1], channel_id=2)
+    assert _refused_tmap(tmap) == "Tether needs a .tmap of two channels, and this file has 3"
+
+
 # --- imported .tmap rotation/flip (#559) ---------------------------------------
 #
 # Deep-LASI splits each channel with processImage: rotate (imrotate(I, -Rotation),

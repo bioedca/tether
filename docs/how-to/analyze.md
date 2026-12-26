@@ -34,8 +34,8 @@ how it matches its tMAVEN counterpart. This page tells you how to make them.
   you supply it.
 - The Python that came with Tether. At the default install locations, it is
   `~/tether/envs/tether/bin/python` on Linux and `~/Tether/envs/tether/bin/python` on macOS.
-  On Windows, it is `$env:USERPROFILE\Tether\envs\tether\python.exe`. The application
-  window shows the three plots. You save them as figures from Python.
+  On Windows, it is `$env:USERPROFILE\Tether\envs\tether\python.exe`. You need
+  it for the script only. The application window [exports a figure](#export-the-figure) without it.
 
 ## 1. Look at the plots in the application window
 
@@ -44,6 +44,14 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - **Plot** — the list of plots, in [three groups](#the-plots-of-the-list). A plot that reads a
   fit, such as the TDP, also shows the **Idealization model** to read. The dwell times and the
   transition probabilities also show the states.
+
+  An [active fit](../reference/tether-format.md#active-fits) of an analysis set is first in the
+  list of models. Its name there starts with `scan_candidates/`. The active fit of one condition
+  is not in the list. A stale active fit is last, and the plot leaves out its molecules.
+
+  When you select another active fit, an open plot changes to it. A composition that you opened
+  keeps the fit that it was saved with. When that fit is not the active one, a line above the
+  figure says so.
 - **Layers** — the series of the plot. A project opens with one series, **All molecules**.
   **Add selection** adds **All molecules**, or one series for each condition, movie or source
   file of the project. It also adds one series for each decision (**Accepted**,
@@ -77,12 +85,13 @@ All molecules: 398 molecule(s), accepted and undecided; the plot draws 373 of 39
 ```
 
 Point to a series in **Layers** to see its population line as a tooltip. The status bar also
-names the plot and the count of each series.
+names the plot and the count of each series. If a plot cannot be drawn, the status bar says so,
+and the page gives the reason.
 
 Rejected molecules are left out, and the population line says how many. Choose
 **Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two plots
 over the same series. If the project has no fit yet, the section says so in place of the
-figure. To save a plot as a figure, use the script below. **View → Section → Curate and correct** takes you back to the traces.
+figure. To save the plot as a figure, [export it](#export-the-figure). **View → Section → Curate and correct** takes you back to the traces.
 
 ### The plots of the list
 
@@ -131,9 +140,8 @@ A plot of the changes between states needs a fit with two states or more. These 
 transition-density plot, the transition-probability histogram and the transition-synchronized
 heatmap.
 
-Some figure titles end in a code, such as `(B2)`. It is the plot's number in Tether's
-requirements. To see the code in the list, choose **Expert** in **Edit → Preferences…**, then
-point to the plot.
+Some plots have a code in Tether's requirements, such as B2. To see the code, choose
+**Expert** in **Edit → Preferences…**, then point to the plot in the list.
 
 ### Change how a plot looks, and read its values
 
@@ -155,7 +163,8 @@ The settings are under **Layers**. Each change draws the plot again:
 
 At the Expert detail level there are three more. **Bin width** sets the bins by their width.
 **Draw a density** changes between a probability density and counts. **Smoothing (bins)** smooths
-the transition-density plot. A setting you changed also shows at the Simple level.
+the transition-density plot. If you change the density or the smoothing, that setting also shows
+at the Simple level.
 
 The transition-density plot is smoothed when you open it, because a few hundred transitions fill
 only a few pixels. The plot says so, for example `Smoothed for display (σ = 2 bins)`. This is a
@@ -169,6 +178,7 @@ of the signal. Select **Full length** to see every frame. All the series of one 
 same time range, so you can compare conditions.
 
 N counts each molecule that has a signal, and only those molecules set where the heatmap stops.
+A heatmap with nothing to count says `No data` and has no colors.
 
 To change how a series looks, select it in **Layers**:
 
@@ -183,10 +193,59 @@ other settings do. A different number of bins counts the same values again. The 
 heatmap that the plot leaves out are also not in an exported data table. An export records every
 setting.
 
+### See the molecules behind a part of a plot
+
+You can select a part of a plot, see which molecules it comes from, and look at their traces:
+
+1. Drag over the figure to select a part of it. Or type its limits in the fields under the
+   figure.
+2. Choose **Show molecules**. The list shows each molecule with data in that part, the
+   molecule with the most data first.
+3. Double-click a molecule, or select it and press **Enter** or choose **Open trace**.
+   **Curate and correct** opens on that molecule. The frames of the selected part are marked on its trace.
+4. Choose **Back to the plot** above the trace. The same part is still selected.
+
+The line above the list gives the total of the part. It is the sum of the counts in the list:
+
+```text
+E 0.3957 to 0.7036, All molecules: 2631 frames from 28 molecules.
+```
+
+What you select, and what the list counts, depends on the plot:
+
+- On a FRET-efficiency histogram, a range of E. The list counts frames. This is also true of the
+  histogram with the bootstrap band and of the histogram with model Gaussians.
+- On the time-vs-signal heatmap, a range of time and a range of E. The list counts frames.
+- On the transition-density plot, a range of E before the change of state and a range of E
+  after it. The list counts transitions. The trace has a mark on the frame before each one and
+  on the next two frames. The plot takes the E after the change from the second of them.
+- On the dwell-time plot, a range of dwell times. The list counts the dwells of the state that
+  the plot shows. Dwells that start or end outside the trace are not in the plot, so they are
+  not in the list.
+
+The other plots have no parts to select. A part always holds whole bins, so its limits can move
+a little when the list shows. The counts are those before smoothing. If you select no part,
+**Show molecules** lists the molecules of all that the axes show.
+
+The list is of one series. Select the series in **Layers** first. When a plot has one panel for
+each series, a drag over a panel selects its series. **Clear** removes the selection. The selected part is
+never in an exported figure.
+
+The list can become a series of its own:
+
+- **Add as layer** adds a series of the molecules in the list.
+- **Add layer without them** adds a series of the other molecules that the plot reads from the
+  same series.
+
+A [composition](#save-the-composition-and-open-it-again) saves such a series with its molecules.
+Tether does not add the series when a molecule in it shares its key with a molecule outside it.
+A message then says so.
+
 ### The footer of the figure
 
 Under each plot, a footer says what the figure shows, so that you can publish it as it is. It
 gives the FRET efficiency, the replicates, the error bars, the state model and the Tether version.
+For dwell times, it also gives the unit of the rates.
 For example:
 
 ```text
@@ -208,7 +267,8 @@ To change the footer, open the menu beside **Footer**, under the other settings 
 - **Show footer** hides the footer, and shows it again with the same text.
 - **Default footer** puts the default text back.
 
-An export always keeps the default text in its provenance file and in its data tables. The [exports reference](../reference/exports.md#the-footer-of-a-figure)
+An export always keeps the default text in its provenance file. The data tables that a script writes
+have it too. The [exports reference](../reference/exports.md#the-footer-of-a-figure)
 lists each part of the footer.
 
 ### Undecided molecules after a finished curation
@@ -268,6 +328,32 @@ All molecules: 6 dwells from 3 molecules, single exponential fit R² = 0.182
 
 The line does not say whether a fit is good. It gives the numbers, and you judge the fit.
 
+### Rates in s⁻¹ or per frame
+
+The figure of **Dwell-time survival** gives the rate `k` of the fit with its unit. The unit is s⁻¹
+only when the frame time of each movie of the plot is verified. A frame time is verified when it
+comes from the movie file, or when you confirm it.
+
+Without a verified frame time, the times are in frames and the rates are **per frame**. Then
+**Rates in s⁻¹**, in the plot settings, is off and you cannot select it. Its tooltip and the line
+above the figure say why. To get rates in s⁻¹:
+
+1. Open **Prepare**. On the **Import** dock, select the movie in the frame-time table under
+   **Open project**.
+2. Give the frame time if there is none, then select **Confirm frame time**. You can also use
+   [`tether metadata`](../cli.md#tether-metadata).
+3. Do this for each movie of the plot.
+4. Open **Analyze** again. **Rates in s⁻¹** is now on.
+
+The [footer of the figure](#the-footer-of-the-figure) names the unit too.
+
+Clear **Rates in s⁻¹** to see the rates per frame when the frame time is verified. A saved
+composition keeps this choice.
+
+A plot of movies with different frame times is refused, in both units. Draw each frame time in its
+own plot. Molecules with no linked movie have no frame time. Tether refuses to mix them with
+molecules that have a verified one.
+
 ### Stale fits
 
 A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
@@ -299,6 +385,35 @@ section says why. The series still says how many it left out in **Layers**.
 
 The better fix is to [fit the stale molecules again](idealize.md#after-you-change-the-project).
 
+### Export the figure
+
+1. Click **Export figure…** under **Layers** and the plot settings. The button is off while the
+   section shows no figure, and its tooltip gives the reason.
+2. Choose a folder and a name. Tether proposes a name from the project and the plot. It starts in
+   the folder of the project, or of your last figure.
+3. If files with that name exist, Tether names them all and asks before it replaces them. On
+   macOS, the save dialog also asks if the name that you give has an ending.
+
+A name such as `movie-dwell-time-survival` gives four files:
+
+- `movie-dwell-time-survival.pdf` and `.svg`, for a paper or a drawing program.
+- `movie-dwell-time-survival.png`, for a slide.
+- `movie-dwell-time-survival.provenance.json`, which records what the figure shows. For each
+  series it gives the parameters of the plot. A plot that reads a fit also records the model and
+  the choice about stale fits. A plot with a time axis records the frame time and its source.
+
+The files hold the plot, the series, the colors and the limits that you see. Their size does not
+follow the window: a figure of one panel is 6.4 × 4.8 inches. Each file has the
+[footer](#the-footer-of-the-figure) under the plot. The last line gives the kind of plot and the
+time.
+
+Tether writes all four files or none. A large heatmap can take some
+seconds. **Open folder** shows the files.
+
+The export reads the figure and writes nothing to the project, so it stores no result snapshot
+there. It does not write the numbers behind the figure. To get those as CSV files, use `data_csv=True` in
+[the script below](#2-make-and-save-all-three-plots).
+
 ### Save the composition and open it again
 
 A *composition* is the plot, its idealization model and states, its settings, and its layer
@@ -322,8 +437,9 @@ The section then names the series and what is missing under the buttons. It leav
 series out and never draws it from a guess. A file of an unknown format version is refused
 with a message.
 
-A composition with a setting or a color you chose has format version 4. One with a footer that is
-not the default has format version 5. An older Tether refuses a version that it does not know.
+A composition with a setting or a color you chose has format version 4. A composition that states
+the unit of its rates has format version 5. One with a footer that is not the default has format
+version 6. An older Tether refuses a version that it does not know.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
@@ -436,6 +552,9 @@ the molecules. The resampling is seeded, so the band is the same every time the 
 [`ci_level`](../reference/parameters.md#param-bootstrap-ci-level),
 [`seed`](../reference/parameters.md#param-bootstrap-seed)).
 
+The band shows technical variation only. For an interval over replicates, see
+[Add error bars over replicates](#5-add-error-bars-over-replicates).
+
 [Plot export](../reference/exports.md#4-plot-export-pdf-svg-png) describes the files.
 To also save the numbers each figure shows, add `data_csv=True` to an `export_figure` call.
 `histogram.csv` then holds the bins, the counts and the confidence band. A dwell plot adds
@@ -515,6 +634,81 @@ The error is the precision of the least-squares fit to the bins. It does not inc
 differences between molecules, because the frames of one molecule are not independent of each
 other. [ADR-0120](../adr/0120-a-sum-of-gaussians-fit-of-a-fret-histogram-and-its-two-area-definitions.md)
 has the method and how it reproduces the published numbers.
+
+## 5. Add error bars over replicates
+
+Molecules of one movie are not independent samples. An error bar for a publication usually counts
+the biological replicates. A movie is a technical replicate. A biological replicate is a group of
+movies that you name, for example the movies of one preparation.
+
+The application window has no control for these error bars yet, so this step is a script.
+
+Add these lines to the end of `plots.py`, and run it. It prints the `movie_id` of each movie:
+
+```python
+from tether.services.movies import read_movie_names
+
+for movie_id, name in read_movie_names(project).items():
+    print(movie_id, name)
+```
+
+Then give each movie the name of its biological replicate, by `movie_id`. This example adds the
+error bars to the dwell-time plot of state 0:
+
+```python
+from tether.analysis.interval_plot import draw_intervals
+from tether.analysis.replicates import population_intervals
+
+replicates = {
+    "movie-id-1": "preparation 1",
+    "movie-id-2": "preparation 1",
+    "movie-id-3": "preparation 2",
+    "movie-id-4": "preparation 3",
+}
+intervals = population_intervals(
+    project, dwells[0], model_name=model_name, assignment=replicates
+)
+figure = render_dwell_survival([("All molecules", dwells[0])])
+draw_intervals(figure, [intervals])
+export_figure(
+    figure,
+    "dwell-error-bars",
+    tether_export="plot:b2",
+    source=project,
+    parameters={"model_name": model_name, "state": 0, **dwell_settings},
+    data_csv=True,
+)
+```
+
+The figure has a band around the plotted values, which is a pointwise 95% confidence interval.
+Each value has its own interval, so the band is not a statement about all values together. One thin
+line for each replicate shows how the replicates differ. A line under the title says what the
+interval is:
+
+- `Pointwise 95% CI, 3 biological replicates (nested)`: The interval counts the biological replicates.
+- `Pointwise 95% CI, 6 movies (technical variation only)`: No movie has a biological replicate, so the
+  interval counts the movies. It does not show how a new preparation would differ.
+- `No error bars: 2 biological replicates, and 3 are needed`: There are too few replicates for an
+  interval.
+- `No error bars: 1 movie with no biological replicate`: Give that movie a replicate too, or leave
+  its molecules out.
+
+You can also give `population_intervals` a FRET-efficiency histogram, a state-number distribution or
+a transition-probability histogram. From the model Gaussians it gives the share of the frames and
+the mean E of each state. Pass the same `molecule_keys` that made the result.
+
+Each interval resamples whole replicates, not molecules. Read an interval with these limits:
+
+- The interval of a share near zero is too narrow, and so is one near 100%. In a test, the true
+  share was 2%. The 95% interval held it in only 81% to 86% of the data sets.
+- An empty bin has an interval of zero width. It means "not observed" in these data. It does not
+  show that the state is absent. The table `intervals` of the export marks such a value with
+  `observed` = 0.
+- An error bar can have no length because all replicates have the same value. This does not show that
+  the value is certain.
+
+[ADR-0180](../adr/0180-an-interval-resamples-whole-replicates-and-uses-student-s-t.md) has the
+method, its literature and its measured coverage.
 
 ## Next
 

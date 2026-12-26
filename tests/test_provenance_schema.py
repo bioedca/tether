@@ -195,6 +195,25 @@ def test_the_table_sidecar_records_apparent_e_and_validates(validator, sidecars)
     assert not _errors(validator, older)
 
 
+def test_the_table_sidecar_records_the_text_form_and_validates(validator, sidecars) -> None:
+    """#1872: the table export records whether its text cells are spreadsheet-safe."""
+    stamp = sidecars["molecule-table-csv"]
+    assert stamp["parameters"]["spreadsheet_safe"] is False
+
+    safe = copy.deepcopy(stamp)
+    safe["parameters"]["spreadsheet_safe"] = True
+    assert not _errors(validator, safe)
+
+    wrong = copy.deepcopy(stamp)
+    wrong["parameters"]["spreadsheet_safe"] = "yes"
+    assert _errors(validator, wrong)
+
+    # A sidecar written before the key existed still validates: its text was as stored.
+    older = copy.deepcopy(stamp)
+    older["parameters"].pop("spreadsheet_safe")
+    assert not _errors(validator, older)
+
+
 def test_a_store_timestamp_must_be_utc(validator, sidecars) -> None:
     changed = copy.deepcopy(sidecars["deeplasi-txt"])
     changed["created_utc"] = changed["created_utc"].replace("+00:00", "+02:00")

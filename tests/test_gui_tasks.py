@@ -18,6 +18,7 @@ import pytest
 from tether.gui.tasks import (
     BackgroundTask,
     CancelToken,
+    Job,
     TaskCancelled,
     TaskRunner,
     TaskState,
@@ -68,6 +69,19 @@ def test_the_state_names_are_the_job_coordinator_names() -> None:
         "cancelled",
         "interrupted",
     ]
+
+
+def test_a_job_s_project_is_compared_by_identity_when_both_files_have_one() -> None:
+    """The paths decide only when a file has no identity (#2084)."""
+    known = {"a.tether": 1, "link.tether": 1, "b.tether": 2}
+    job = Job(1, "Fit", None, 0.0, go_to="curate", project="a.tether", identity=known.get)
+    job.state = TaskState.DONE
+    assert job.result_elsewhere("link.tether") is None
+    assert job.result_elsewhere("b.tether") == "a.tether"
+    assert job.result_elsewhere("gone.tether") == "a.tether"
+    del known["a.tether"]
+    assert job.result_elsewhere("a.tether") is None
+    assert job.result_elsewhere("link.tether") == "a.tether"
 
 
 def test_a_task_runs_then_reports_done_with_its_value_and_context(runner) -> None:

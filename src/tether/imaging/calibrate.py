@@ -83,6 +83,7 @@ __all__ = [
     "LOW_CONFIDENCE_TAG",
     "MAP_FORMAT_VERSION",
     "MapFileError",
+    "NewerMapFileError",
     "OverGateRegistrationWarning",
     "RegistrationMap",
     "RegistrationOverGateError",
@@ -199,6 +200,10 @@ class MapFileError(ValueError):
     pickled object, lacks an array every map file has, or was written by a newer
     map-file version than [`MAP_FORMAT_VERSION`][].
     """
+
+
+class NewerMapFileError(MapFileError):
+    """A map file of a newer version than [`MAP_FORMAT_VERSION`][]: update Tether to read it."""
 
 
 class OverGateRegistrationWarning(UserWarning):
@@ -795,7 +800,7 @@ def load_map(path: str | Path, *, content: bytes | None = None) -> RegistrationM
         try:
             version = _map_format_version(data)
         except MapFileError as exc:
-            raise MapFileError(f"{path.name}: {exc}") from exc
+            raise type(exc)(f"{path.name}: {exc}") from exc
         missing = [key for key in _MAP_REQUIRED_KEYS if key not in data.files]
         if missing:
             raise MapFileError(f"{path.name} is not a Tether map file: it lacks {missing}")
@@ -863,7 +868,7 @@ def _map_format_version(data: Any) -> int:
         raise MapFileError(f"format_version must be one integer, got {raw!r}")
     version = int(raw)
     if version > MAP_FORMAT_VERSION:
-        raise MapFileError(
+        raise NewerMapFileError(
             f"map file format_version {version} is newer than this Tether reads "
             f"({MAP_FORMAT_VERSION}); update Tether to use it"
         )

@@ -262,7 +262,10 @@ class RemoteDeposit:
     """A deposit as Zenodo shows it now: its state, its metadata and its files (#958).
 
     ``metadata`` is the ``metadata`` object of the deposit API, as Zenodo gives it.
-    ``files`` are the files of the deposit, as [`RemoteFile`][]. A read: nothing changes.
+    ``files`` are the files of the deposit, as [`RemoteFile`][]. ``doi`` is the DOI that the
+    deposit gives, ``""`` when it gives none. ``files_error`` says why the list of the files
+    could not be read (``""`` when it was read); ``files`` is then empty (#2006). A read:
+    nothing changes.
     """
 
     site: str
@@ -271,6 +274,8 @@ class RemoteDeposit:
     submitted: bool
     metadata: Mapping[str, Any]
     files: tuple[RemoteFile, ...]
+    doi: str = ""
+    files_error: str = ""
 
     @property
     def published(self) -> bool:
@@ -284,8 +289,10 @@ class RemoteDeposit:
             "deposit_id": self.deposit_id,
             "state": self.state,
             "published": self.published,
+            "doi": self.doi,
             "metadata": dict(self.metadata),
             "files": [asdict(f) for f in self.files],
+            "files_error": self.files_error,
         }
 
 
@@ -1010,7 +1017,6 @@ class ZenodoClient:
                 f"state {found.get('state')!r}. Read it again later; nothing was deleted."
             )
         metadata, links = _object(found, "metadata"), _object(found, "links")
-        creators = metadata.get("creators") or ()
         return Publication(
             site=self.site,
             deposit_id=int(deposit_id),
@@ -1022,7 +1028,7 @@ class ZenodoClient:
             manifest_sha256=manifest_sha256,
             checked_utc=datetime.now(UTC).isoformat(),
             title=_text(metadata, "title"),
-            creators=tuple(str(c.get("name") or "") for c in creators if isinstance(c, dict)),
+            creators=_creators(metadata),
             publication_date=_text(metadata, "publication_date"),
         )
 
@@ -1040,14 +1046,23 @@ class ZenodoClient:
         """
         return self._draft(deposit_id, package, bind=False)
 
-    def read_deposit(self, deposit_id: int) -> RemoteDeposit:
+    def read_deposit(self, deposit_id: int, *, partial: bool = False) -> RemoteDeposit:
         """Read the deposit ``deposit_id``: its state, its metadata and its files (#958).
 
-        A read of a draft or of a published record. Nothing changes.
+        A read of a draft or of a published record. Nothing changes. With ``partial``, a list
+        of the files that cannot be read does not raise: the result keeps what the deposit
+        read gave, and ``files_error`` says why (#2006).
         """
         found = self._deposition(deposit_id)
-        files = self._remote(deposit_id)
-        metadata = found.get("metadata")
+        files, files_error = {}, ""
+        try:
+            files = self._remote(deposit_id)
+        except DepositError as exc:
+            if not partial:
+                raise
+            # The failure alone: the advice of a lost request is about the upload of a draft.
+            files_error = exc.failure if isinstance(exc, _Transient) else str(exc)
+        metadata, doi = found.get("metadata"), found.get("doi")
         return RemoteDeposit(
             site=self.site,
             deposit_id=int(deposit_id),
@@ -1055,6 +1070,8 @@ class ZenodoClient:
             submitted=found.get("submitted") is True,
             metadata=dict(metadata) if isinstance(metadata, dict) else {},
             files=tuple(files.values()),
+            doi=doi if isinstance(doi, str) else "",
+            files_error=files_error,
         )
 
 
@@ -1107,6 +1124,18 @@ def _text(found: Mapping[str, Any], key: str) -> str:
     if not isinstance(value, str):
         raise DepositError(f"Zenodo gave a published record with a {key} that is no text")
     return value
+
+
+def _creators(metadata: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the name of each creator of a record, empty when Zenodo gives no creators."""
+    value = metadata.get("creators")
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise DepositError("Zenodo gave a published record with a creators that is no list")
+    if not all(isinstance(creator, dict) for creator in value):
+        raise DepositError("Zenodo gave a published record with a creator that is no object")
+    return tuple(_text(creator, "name") for creator in value)
 
 
 def _record_id(found: Mapping[str, Any], deposit_id: int) -> int:

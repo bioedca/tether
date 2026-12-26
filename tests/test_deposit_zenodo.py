@@ -34,6 +34,8 @@ from tether.deposit.zenodo import (
     TokenMissing,
     ZenodoClient,
 )
+from tether.project import Project
+from tether.project.deposits import read_deposits, record_draft, record_publication
 from tether.project.jobs import CancelToken, JobCancelled
 from tether.project.package import Manifest, ManifestEntry
 
@@ -526,6 +528,20 @@ def test_a_read_of_a_deposit_gives_its_state_metadata_and_files(tmp_path: Path, 
     assert not replay.exchanges
 
 
+def test_a_deposit_whose_file_list_cannot_be_read_is_read_only_when_asked(
+    tmp_path: Path, token: str
+) -> None:
+    """#2006: ``partial`` keeps what the deposit read gave; without it, the read raises."""
+    package = _package(tmp_path)
+    client, replay, _ = _client("cli-status-files-unavailable", package)
+    found = client.read_deposit(_DEPOSIT, partial=True)
+    assert found.published and found.doi == "10.5072/zenodo.1021" and found.files == ()
+    assert found.files_error == "HTTP 503: Service Unavailable"
+    client, replay, _ = _client("cli-status-files-unavailable", package)
+    with pytest.raises(DepositError, match="HTTP 503"):
+        client.read_deposit(_DEPOSIT)
+
+
 def test_a_draft_whose_manifest_is_not_sent_is_named(tmp_path: Path, token: str) -> None:
     package = _package(tmp_path)
     client, replay, _ = _client("draft-without-manifest", package)
@@ -874,6 +890,10 @@ def test_the_last_http_code_stays_on_the_error(tmp_path: Path, token: str) -> No
         ("conceptdoi", 1020),
         ("metadata", {"title": ["A test package"]}),
         ("metadata", {"version": {}}),
+        ("metadata", {"creators": 42}),
+        ("metadata", {"creators": 0}),
+        ("metadata", {"creators": "Tester, A."}),
+        ("metadata", {"creators": {"name": "Tester, A."}}),
     ],
 )
 def test_a_published_record_with_a_malformed_field_is_a_deposit_error(
@@ -896,6 +916,20 @@ def test_a_published_record_with_absent_fields_is_read(tmp_path: Path, token: st
         record[field] = None
     found = client.read_publication(_DEPOSIT)
     assert (found.record_id, found.record_url, found.title) == (_DEPOSIT, "", "")
+    assert found.creators == ()
+
+
+@pytest.mark.parametrize(
+    ("creators", "message"),
+    [(["Tester, A."], "a creator that is no object"), ([{"name": 5}], "a name that is no text")],
+)
+def test_a_malformed_creator_of_a_published_record_is_a_deposit_error(
+    tmp_path: Path, token: str, creators: object, message: str
+) -> None:
+    client, replay, _ = _client("cli-status-published", _package(tmp_path))
+    replay.resources["published"]["metadata"]["creators"] = creators
+    with pytest.raises(DepositError, match=message):
+        client.read_publication(_DEPOSIT)
 
 
 def test_a_draft_with_malformed_links_is_a_deposit_error(tmp_path: Path, token: str) -> None:
@@ -945,6 +979,41 @@ def test_a_publication_says_whether_its_manifest_hash_was_checked(
     read = client.read_publication(_DEPOSIT, "0" * 64)
     assert read.manifest_sha256 == "0" * 64
     assert read.manifest_checked is False
+
+
+def test_a_record_read_back_is_stored_with_the_values_it_published(
+    tmp_path: Path, token: str
+) -> None:
+    """The read-back path gives each value that a deposit record needs (#1996).
+
+    After a lost answer to the publish request, the draft row of the project gives the
+    manifest, and the record that Zenodo shows gives its title, creators and date.
+    """
+    package = _package(tmp_path)
+    draft = _draft(package)
+    client, replay, _ = _client("cli-status-published", package)
+    del replay.exchanges[1:]
+    creators = [{"name": "Tester, A."}, {"name": "Doe, Jane", "affiliation": "A place"}]
+    replay.resources["published"]["metadata"]["creators"] = creators
+    project = Project.create(tmp_path / "p.tether")
+    with project.write_lock():
+        row = record_draft(project, draft)
+        found = client.read_publication(row.deposit_id, row.manifest_sha256)
+        stored = record_publication(
+            project,
+            found,
+            title=found.title,
+            creators=found.creators,
+            publication_date=found.publication_date,
+        )
+    assert read_deposits(project.path) == (stored,)
+    assert stored.state == "published" and stored.manifest_sha256 == draft.manifest_sha256
+    assert (stored.title, stored.creators, stored.publication_date) == (
+        "A test package",
+        ("Tester, A.", "Doe, Jane"),
+        "2026-12-12",
+    )
+    assert not replay.exchanges
 
 
 def test_publish_refuses_a_manifest_that_was_not_checked(tmp_path: Path, token: str) -> None:

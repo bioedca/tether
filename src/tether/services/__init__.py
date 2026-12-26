@@ -35,6 +35,7 @@ from tether.services.compositions import (
     SaveCompositionRequest,
     SaveCompositionResult,
 )
+from tether.services.condition_fits import ConditionFitsRequest, ConditionFitsResult
 from tether.services.correction_commands import (
     CorrectApplyRequest,
     CorrectApplyResult,
@@ -110,6 +111,7 @@ from tether.services.registry import (
     run,
 )
 from tether.services.review import FinishReviewRequest, FinishReviewResult
+from tether.services.scan import ScanRequest, ScanResult, ScanRetryRequest
 
 __all__ = [
     "COMMANDS",
@@ -122,6 +124,8 @@ __all__ = [
     "CalibrationChangedRequest",
     "CalibrationChangedResult",
     "CommandFailed",
+    "ConditionFitsRequest",
+    "ConditionFitsResult",
     "CorrectApplyRequest",
     "CorrectApplyResult",
     "CorrectApproveRequest",
@@ -182,6 +186,9 @@ __all__ = [
     "ReturnLegResult",
     "SaveCompositionRequest",
     "SaveCompositionResult",
+    "ScanRequest",
+    "ScanResult",
+    "ScanRetryRequest",
     "ServiceCommand",
     "ServiceError",
     "SidecarUnavailable",

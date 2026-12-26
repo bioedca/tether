@@ -281,7 +281,142 @@ def test_a_project_with_no_features_is_not_retrained(tmp_path) -> None:
     finally:
         session.close()
         project.release_lock()
-    assert read.training is None and read.reason
+    # The words of the docks, with the button that does it (#2142); the cause is for the log.
+    assert read.training is None
+    assert read.reason == ("the project has no feature values; press Compute now to compute them")
+    assert "compute_features" in read.detail
+    assert read.needs_values  # so the Ranker shows that button
+
+
+@pytest.mark.parametrize("cached", ["none", "some", "other"])
+def test_a_retrain_names_the_other_project_that_lacks_values(tmp_path, cached) -> None:
+    """The model of day 1 is retrained in day 2, whose values are there (#2142)."""
+    import h5py
+
+    from tether.imaging.extract import read_molecules
+    from tether.project.condition_model import train_condition_model
+    from tether.project.features import compute_features
+    from tether.project.model_artifact import model_writer
+
+    first, _ = ranked_store(tmp_path, name="day1.tether")
+    second, _ = ranked_store(tmp_path, name="day2.tether")
+    cid = _condition(first.path)
+    path = tmp_path / "m.tethermodel"
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(first.path, condition_id=cid))
+    if cached == "some":
+        keys = [k.decode() for k in read_molecules(first.path)["molecule_key"]]
+        compute_features(first, molecule_keys=keys[3:])
+    else:
+        with h5py.File(first.path, "r+") as f:
+            if cached == "none":
+                del f["features/table"]
+            else:
+                rows = f["features/table"][:]
+                rows["molecule_id"][0] = b"another"
+                f["features/table"][...] = rows
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    try:
+        read = ranking.read_retrain(session, _held(second), video_id=None)
+    finally:
+        session.close()
+        second.release_lock()
+    what = {
+        "none": "day1.tether has no feature values",
+        "some": "3 labeled molecule(s) of day1.tether have no feature values",
+        "other": "the feature values of day1.tether do not match its molecules",
+    }[cached]
+    assert read.training is None
+    assert read.reason == f"{what}; open that project and press Compute now"
+    assert "compute_features" in read.detail
+    assert not read.needs_values  # the open project has its values
+
+
+def _broken_values(project, how: str) -> None:
+    """Take the feature values of ``project`` away, or make them unusable."""
+    import h5py
+
+    with h5py.File(project.path, "r+") as f:
+        if how == "mismatch":
+            rows = f["features/table"][:]
+            rows["molecule_id"][0] = b"another"
+            f["features/table"][...] = rows
+            return
+        del f["features/table"]
+        if how == "group":  # a file that no reader of the table can read
+            f["features"].create_group("table")
+
+
+@pytest.mark.parametrize("later", ["mismatch", "group"])
+def test_a_refused_retrain_names_the_project_the_fit_stopped_at(tmp_path, later) -> None:
+    """The fit reads day 1 first; the values of day 2 are broken too, and not named (#2142)."""
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import model_writer
+
+    first, _ = ranked_store(tmp_path, name="day1.tether")
+    second, _ = ranked_store(tmp_path, name="day2.tether")
+    cid = _condition(first.path)
+    path = tmp_path / "m.tethermodel"
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(first.path, condition_id=cid))
+    _broken_values(first, "none")
+    _broken_values(second, later)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    try:
+        read = ranking.read_retrain(session, _held(second), video_id=None)
+    finally:
+        session.close()
+        second.release_lock()
+    assert read.reason == (
+        "day1.tether has no feature values; open that project and press Compute now"
+    )
+    assert "day1.tether" in read.detail and not read.needs_values
+
+
+@pytest.mark.parametrize("values", ["none", "mismatch", "group"])
+def test_a_refusal_with_another_cause_keeps_its_own_words(tmp_path, monkeypatch, values) -> None:
+    """The feature values are broken as well, but they did not stop the fit (#2142)."""
+    from tether.project import condition_model
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    _broken_values(project, values)
+
+    def refused(*args, **kwargs):
+        raise ValueError("another cause")
+
+    monkeypatch.setattr(condition_model, "condition_training_for", refused)
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.reason == read.detail == "another cause" and not read.needs_values
+
+
+def test_a_model_with_no_recorded_projects_is_not_retrained(tmp_path) -> None:
+    import dataclasses
+
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import model_writer
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    model = dataclasses.replace(
+        train_condition_model(project.path, condition_id=cid), source_projects=()
+    )
+    with model_writer(path) as writer:
+        writer.save(model)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read.reason is not None and "forget their labels" in read.reason
+    assert "(" not in read.reason and "condition_training_set" in read.detail
 
 
 def test_a_folder_is_not_a_model_file_and_bad_references_are_skipped(tmp_path) -> None:

@@ -37,6 +37,7 @@ The command line has these subcommands:
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
+| [`tether scan`](#tether-scan) | Fits an analysis set with several model families and state counts, and keeps every fit. |
 | [`tether compute-feature-values`](#tether-compute-feature-values) | Computes the feature values that the ranker and the similar-trace search read. |
 | [`tether metadata`](#tether-metadata) | Shows or gives the frame time, the pixel size and the channel roles of the movies of a project. |
 | [`tether export`](#tether-export) | Writes the molecule table, the trace text file or a subset project. |
@@ -811,7 +812,7 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 | `--donor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the donor rectangle of every movie. |
 | `--acceptor-rect Y1,X1,Y2,X2` | none | With `rectangles`: the acceptor rectangle of every movie. |
 | `--no-idealize` | off | Skip the idealization stage, so the run only extracts and corrects. |
-| `--overwrite` | off | Extract an incomplete output again, or a completed extraction that the current `fail` policy rejects. You cannot give it with `--into` (note 6). |
+| `--overwrite` | off | Extract an incomplete output again, or a completed extraction that the current `fail` policy rejects. Tether does not replace an incomplete output that holds labels, tags or an audit log (note 6). You cannot give it with `--into`. |
 | `--log PATH` | `<out-dir>/batch-log.jsonl`, or `<project>-batch-log.jsonl` beside the `--into` project | Write a JSONL structured log to this path. |
 | `--max-restarts N` | `3` | Restart the idealization of a movie up to N times after a transient sidecar failure, a crash or a time-out. `0` disables restarts. |
 | `--sidecar-timeout SECONDS` | `1800` | The sidecar time-out of each idealization call, in seconds. |
@@ -834,7 +835,9 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 5. Under `fail`, Tether still writes the project file, so you can inspect it. On a resumed run,
    Tether evaluates the saved residual again. See
    [How policy `fail` behaves on resume](#how-policy-fail-behaves-on-resume).
-6. An accepted completed checkpoint is still skipped.
+6. An accepted completed checkpoint is still skipped. An incomplete output can hold curation, for
+   example a Deep-LASI import that has the name of the output. Its movie then fails, and Tether
+   does not change the project. Choose another `--out-dir`, or move the project.
 7. Idealization runs in the isolated tMAVEN sidecar, not in the application environment. Without
    `--sidecar-python`, Tether uses `$TETHER_SIDECAR_PYTHON`. An installed build also falls back
    to the `envs/sidecar` interpreter that comes with the application. So a normal install needs
@@ -1122,6 +1125,8 @@ read-only:
 | `exists, complete: will be skipped` | holds every stage the run asks for |
 | `exists: will resume at` a stage | holds some stages, and the run does the others |
 | `exists, incomplete:` | holds no finished extraction, and only `--overwrite` replaces it |
+| `exists, incomplete: will fail; it holds curation` | holds no finished extraction, but holds labels, tags or an audit log, and `--overwrite` does not replace it |
+| `exists, incomplete: will fail; it cannot be checked for curation` | is an HDF5 file that Tether cannot read, and `--overwrite` does not replace it |
 | `exists, over the gate:` | holds an extraction that `--policy fail` rejects |
 | `exists, extracted from <movie>: will fail` | holds the extraction of another movie, such as `x.tif` when the movie is `x.sif`; the run refuses it with or without `--overwrite`, also when `--policy fail` rejects it |
 | `will fail:` and a reader | is not read: `--adapter` names another reader than the one that opens the movie |
@@ -1471,8 +1476,9 @@ It saves the map as one `.npz` file with three records:
 - its projection settings,
 - its quality record.
 
-The **Calibration → Make channel map…** menu of the Prepare section in the application runs the
-same command.
+The mapping page of the application runs the same command. Open it with **Calibration → Make
+channel map…** in the Prepare section
+([how to use it](how-to/extract-traces.md#make-a-channel-map-in-the-application)).
 
 It also writes the map's report beside the map: `NAME.json` and `NAME.png` for `NAME.npz`. The
 report is the evidence of an acceptance of the map (`--accept`, and the
@@ -1480,7 +1486,10 @@ report is the evidence of an acceptance of the map (`--accept`, and the
 
 ```text
 tether map create [-h] -o OUTPUT [--overwrite] [--frames START STOP]
-                  [--projection {max,mean}] [--donor-side {left,right}]
+                  [--projection {max,mean}]
+                  [--donor-side {left,right,top,bottom}]
+                  [--detection-mode {wavelet,intensity,bandpass,zmw}]
+                  [--detection-threshold FRAC] [--remove-pair X,Y]
                   [--rms-gate RMS_GATE] [--optics TEXT] [--pixel-size UM]
                   [--frame-steps STEPS] [--accept PROJECT] [--by NAME]
                   source
@@ -1493,7 +1502,10 @@ tether map create [-h] -o OUTPUT [--overwrite] [--frames START STOP]
 | `--overwrite` | off | Replace an existing map file, only with a complete one, and its report, under one writer lock. Tether refuses while another `tether map create` holds the writer lock of the map file. |
 | `--frames START STOP` | every frame | For a video: the 0-based, half-open range of frames to project. |
 | `--projection {max,mean}` | `max` | For a video: how Tether reduces the frames to one image. |
-| `--donor-side {left,right}` | `left` | Which half of the frame is the donor channel. |
+| `--donor-side {left,right,top,bottom}` | `left` | Which half of the frame is the donor channel. `top` and `bottom` are for a frame whose channels lie one above the other. |
+| `--detection-mode {wavelet,intensity,bandpass,zmw}` | `wavelet` | How Tether detects the beads. The methods are those of [`tether extract`](#tether-extract). |
+| `--detection-threshold FRAC` | each mode's own — intensity `0.5`, bandpass `0.98`, zmw `0.5` | The detection threshold, as a fraction of the detection-image maximum, in `[0, 1)`. The `wavelet` mode ignores it. |
+| `--remove-pair X,Y` | none | Leave this bead pair out of the fit. Give the option once for each pair. |
 | `--rms-gate RMS_GATE` | `0.5` | The gate on the RMS residual of the registration, in pixels. |
 | `--optics TEXT` | none | A text for the optics, such as the objective, the filters, the camera and the binning. The map keeps it, and [the reuse check](#reuse-a-map-file) compares it with the `--optics` of a later movie. |
 | `--pixel-size UM` | not known | The camera pixel size in micrometres. The map keeps it, and Tether refuses a later movie with another pixel size. |
@@ -1515,8 +1527,21 @@ Tether flags the map low-confidence. It tags every molecule extracted with the m
 
 The report holds what [`tether map show --json`](#tether-map-show) prints. It adds the name of the
 map file and its sha256, and the name of the PNG and its sha256. So the JSON names the exact map
-and PNG that it reports on. The PNG shows the bead image and a histogram of the residual of each
-bead pair, with the gate.
+and PNG that it reports on. The PNG shows the bead image with the spots, the pairs and the residual
+of each pair, drawn 20 times as long. Beside it is a histogram of the residuals, with the gate.
+
+**Make a map of the mapping page again.** Give the settings that the page used. The report of that
+map lists the pairs that a person removed under `quality.removed_pairs`. Each one is the position
+of its donor spot, in pixels of the donor channel. Give each position to `--remove-pair`:
+
+```sh
+tether map create beads.tif -o again.npz --detection-mode intensity \
+  --detection-threshold 0.4 --remove-pair 21.98,30.02
+```
+
+The option removes the nearest matched pair, at most 2 pixels away. When no pair is there, the
+option changes nothing. Tether then writes the map and names the position on stderr. With
+`--accept`, Tether also does not record the acceptance, and the command exits `1`.
 
 **Accept the map.** A map that a person checked is *accepted*
 ([ADR-0102](adr/0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy.md)).
@@ -1557,6 +1582,10 @@ accepts the map, but only the map's own `--rms-gate` decides whether its molecul
     - an output or a report that exists, without `--overwrite`,
     - an output whose writer lock another writer holds,
     - an output name without `.npz`,
+    - a `--detection-threshold` outside `[0, 1)`,
+    - a `--remove-pair` that is not a position,
+    - with `--accept`, a `--remove-pair` with no matched pair at that position. Tether writes the
+      map and its report, but does not record the acceptance,
     - a project that cannot record the acceptance.
 - `2`: bad command-line arguments, or an `--accept` that Tether refuses before it reads the
   beads. These are the reasons:
@@ -1693,7 +1722,8 @@ tether run [-h] [--dry-run] [--resume] recipe
 as a job stored in the project that the step writes:
 
 - the `output` of `extract`,
-- the `project` of `reextract`, of `idealize` and of `map`, and of `return-leg` with `apply`,
+- the `project` of `reextract`, of `idealize`, of `idealize --each-condition` and of `map`, and of
+  `return-leg` with `apply`,
 - the `into` of `batch`.
 
 The one part of the job names the recipe by the SHA-256 of its text, and the step by its number.
@@ -1733,6 +1763,11 @@ The run stops when a step defers a stage. If the step has a job, Tether stores t
 `failed`. `--resume` runs that step again. So the checkpoint of the command can finish the
 deferred stage before the next recipe step starts. Tether reads relative paths from the folder of
 the recipe file.
+
+**A step that fits each condition.** An `idealize --each-condition` step fails when one of its
+conditions was not saved. The models that it saved stay in the project, so `--resume` finds their
+names in use. Give the step `"on_existing": "replace"`. It then fits each condition again and
+replaces only its own earlier fits.
 
 **Refused recipes.** Tether refuses a recipe before anything runs when it is not valid. These
 make a recipe not valid:
@@ -1824,6 +1859,10 @@ The approval is one row of `/settings/approvals`. The row holds the step and the
 `person` and the name, the SHA-256 of each report file, and the time. When `tether run` stopped
 in this project, the row also names that recipe. `tether run RECIPE --resume` then goes on past
 the step.
+
+For a subject that starts with a hyphen, write `--subject=SUBJECT`, for example `--subject=-FMN`.
+If the subject also holds a space, put quotes around the whole word, for example
+`"--subject=-FMN 1"`. The command that `tether run` prints has this form.
 
 **Exit codes:**
 
@@ -1978,6 +2017,12 @@ These rules apply to all the forms:
   their page first, as **Confirm factor** and **Approve** do. If the write is then refused or
   fails, Tether removes that report again. But Tether keeps a report that a stored approval
   names, because that decision stands.
+- **The evidence stays as it was recorded.** `tether correct report` never replaces a file that
+  is the evidence of a stored approval.
+- **A given report must name the same decision.** With `--report`, `bleedthrough` and `approve`
+  take only a report of the same project, the same page and the same factors. Its
+  `report_version` must be `2`. An approval that a project stored with an older report stays
+  valid.
 - **The reports go into one folder.** It is `<project>-reports` beside the project, for example
   `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
@@ -2100,7 +2145,9 @@ Write the report of one review page, as **Save report…** does. The report is a
 PNG image beside it, with the same stem. They are the same files that the page writes.
 
 ```text
-tether correct report [-h] [-o JSON]
+tether correct report [-h] [-o JSON] [--condition CONDITION] [--alpha ALPHA]
+                      [--source {donor-only-sample,estimated,literature,manual}]
+                      [--reference REFERENCE]
                       project {bleedthrough,gamma,blocked}
 ```
 
@@ -2109,22 +2156,56 @@ tether correct report [-h] [-o JSON]
 | `project` | required | The `.tether` project to read. |
 | `kind` | required | The page of the report: `bleedthrough`, `gamma` or `blocked`. |
 | `-o JSON`, `--output JSON` | a new file in the reports folder | The `.json` file to write. The PNG image goes beside it. |
+| `--condition CONDITION` | none | The `condition_id` of the factor that the report is the evidence of. Only for `bleedthrough`. |
+| `--alpha ALPHA` | none | The bleedthrough factor α of that condition, from 0 to 0.3. |
+| `--source {donor-only-sample,estimated,literature,manual}` | none | Where that α comes from. |
+| `--reference REFERENCE` | none | The reference of that source. |
 
 The command reads the project and writes no record into it. A report is evidence only when a
 decision records it: give it to `bleedthrough --report` or `approve --report`.
+
+Each report names its project and its decision:
+
+- `project_identity` is a SHA-256 checksum of the movies of the project. A project with no movie
+  uses its molecules. A renamed project and a copy keep the same checksum.
+- `decision` holds the factors of the decision that the report is made for, or `null`. A gamma
+  report holds the factors that `approve` would freeze now, or `null` while an approval is off. A
+  bleedthrough report holds the factor that `--condition`, `--alpha`, `--source` and
+  `--reference` give. Give all four together.
+
+If `-o` names an existing file, the command replaces it. But Tether refuses if the JSON file or the
+PNG image is the evidence of a stored approval. An approval stores the name and the SHA-256
+checksum of each evidence file, not its folder. So Tether refuses for each file that has a stored
+name and its checksum, in any folder. A hard link needs only the checksum, because it can have
+another name. A file that has the name but other content is not evidence.
+
+If you give `--report` a symbolic link, the approval stores the name of the file that the link
+leads to. Tether refuses a given report with an image that is a symbolic link.
 
 **Exit codes:**
 
 - `0`: Tether wrote both files.
 - `1`: a file could not be written.
 - `2`: Tether refused before any write, for example because `-o` does not end in `.json`.
-  Tether also refuses a JSON or PNG file that is the project itself, by its path or by a link.
+  Tether also refuses a JSON or PNG file that is the project itself or the evidence of a stored
+  approval, by its path or by a link. An incomplete factor, or one that cannot be confirmed, is
+  refused too.
 
 ### Example — save the gamma report
 
 ```console
 $ tether correct report exp.tether gamma
 exp.tether: wrote the gamma report exp-reports/gamma-20261211T021201395217Z.json and gamma-20261211T021201395217Z.png
+```
+
+### Example — write a report first, and confirm the factor with it
+
+```console
+$ tether correct report exp.tether bleedthrough -o alpha.json --condition KJG_231027 --alpha 0.1 --source donor-only-sample --reference donly.tether
+exp.tether: wrote the bleedthrough report alpha.json and alpha.png
+$ tether correct bleedthrough exp.tether KJG_231027 --alpha 0.1 --source donor-only-sample --reference donly.tether --report alpha.json --by "A. Curator"
+exp.tether: bleedthrough factor of KJG_231027, version 1: α 0.1, donor-only-sample, confirmed by A. Curator; the correction state is GAMMA_REVIEW
+  evidence: alpha.json
 ```
 
 ## `tether correct bleedthrough`
@@ -2148,7 +2229,7 @@ tether correct bleedthrough [-h] --alpha ALPHA --source
 | `--alpha ALPHA` | required | The bleedthrough factor α, from 0 to 0.3. |
 | `--source {donor-only-sample,estimated,literature,manual}` | required | Where α comes from. |
 | `--reference REFERENCE` | none | The reference of the source, for example the donor-only project. A confirmation needs it. |
-| `--report JSON` | a new bleedthrough report | The report that is the evidence. Without it, Tether writes the bleedthrough report first. |
+| `--report JSON` | a new bleedthrough report | The report that is the evidence. It must be a [bleedthrough report](#tether-correct-report) of this project that names this factor. Without it, Tether writes the report first. |
 | `--no-confirm` | off | Store the value with no confirmation. A value, source and reference equal to the latest version store nothing. |
 | `--by NAME` | your login name | The name of the person who confirms. The default is the operating-system login name, as for `tether approve`. |
 
@@ -2172,7 +2253,8 @@ before it writes a report. Apply the version first with `tether correct apply`.
 - `1`: the write failed, for example because the project is locked or no molecule has the
   condition.
 - `2`: Tether refused before any write. The reasons are an α outside the range, a source with no
-  reference and a project that cannot be opened. A change of a frozen factor is refused too.
+  reference and a project that cannot be opened. A change of a frozen factor is refused too. So
+  is a `--report` of another project, page or factor, or of an earlier report version.
 
 ### Example — confirm α from a donor-only sample
 
@@ -2280,7 +2362,7 @@ tether correct approve [-h] [--report JSON] [--by NAME] project
 | Argument | Default | Meaning |
 |---|---|---|
 | `project` | required | The `.tether` project to approve. |
-| `--report JSON` | a new gamma report | The report that is the evidence. Without it, Tether writes the gamma report first. |
+| `--report JSON` | a new gamma report | The report that is the evidence. It must be a [gamma report](#tether-correct-report) of this project that names the factors as they are now. Without it, Tether writes the report first. |
 | `--by NAME` | your login name | The name of the person who approves. The default is the operating-system login name, as for `tether approve`. |
 
 An approval needs a confirmed α and a valid γ for each condition. The message of a refusal
@@ -2290,7 +2372,8 @@ names what is missing. After the approval, apply the version with `tether correc
 
 - `0`: Tether stored the correction version.
 - `1`: the write failed, for example because the project is locked.
-- `2`: Tether refused before any write. The message says what is missing.
+- `2`: Tether refused before any write. The message says what is missing. Or `--report` is of
+  another project, page or factors, or of an earlier report version.
 
 ### Example — approve the factors
 
@@ -2342,7 +2425,8 @@ plot builder.
 
 ```text
 tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--model MODEL]
-                        [--state NAME=K] [--efficiency {apparent,corrected}] [--force]
+                        [--state NAME=K] [--efficiency {apparent,corrected}]
+                        [--rate-unit {s,frame}] [--force]
                         path
 ```
 
@@ -2355,6 +2439,7 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 | `--model MODEL` | none | The idealization model that a model-derived plot reads. |
 | `--state NAME=K` | none | A state option of the plot: `state`, `init_state` or `final_state`. Give it once for each option. |
 | `--efficiency {apparent,corrected}` | `apparent` | The FRET efficiency that a FRET-efficiency histogram is drawn in (note 3). |
+| `--rate-unit {s,frame}` | s⁻¹ where the frame time is verified, else per frame | The unit of the rates of `population_dwell_times` (note 4). |
 | `--force` | off | Replace a file that exists (note 2). |
 
 1. A `SPEC` is `all`, for every molecule of the project, or a preset: `condition=VALUE`,
@@ -2369,6 +2454,11 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 3. Only `population_apparent_e_histogram` and `population_apparent_e_histogram_ci` can be
    drawn in corrected E. Any other plot given `corrected` is refused. The file keeps the
    choice, and *Corrected E* in the Analyze section sets it.
+4. `s` gives rates in s⁻¹ and times in seconds. `frame` gives rates per frame and times in
+   frames. Tether refuses `s` when a movie of the plot has no
+   [verified frame time](#tether-metadata), or when its movies have different frame times. The
+   message is the one that the Analyze section shows. Without the option, the file states no
+   unit. *Rates in s⁻¹* in the Analyze section sets it.
 
 The saved file has the mode of any new file under your umask, such as 0644 under umask 022 and
 0600 under umask 077.
@@ -2379,9 +2469,10 @@ The saved file has the mode of any new file under your umask, such as 0644 under
 - `1`: the write failed.
 - `2`: Tether refused before any write. The file exists and `--force` is not given, or the
   project cannot be found. Or the plot, a preset value or a state option is unknown to the plot.
-  Or two series have one name. Tether never replaces the project, or a file that is neither a
-  plot composition nor empty, also with `--force`. Or, with `--force`, the file is empty and
-  another save is still writing it, or it is empty and Tether cannot open it to check.
+  Or `--rate-unit s` is not available. Or two series have one name. Tether never replaces the
+  project, or a file that is neither a plot composition nor empty, also with `--force`. Or, with
+  `--force`, the file is empty and another save is still writing it, or it is empty and Tether
+  cannot open it to check.
 
 ### Example — save a dwell-time plot of every molecule
 
@@ -2412,6 +2503,10 @@ version 1 or 2 keeps no such choice, so it opens in apparent E. Tether reads the
 of the project for a file saved in corrected E. When that state does not allow corrected E,
 stderr says why, and the application refuses to open the file.
 
+Tether prints `rates: in s^-1` or `rates: per frame` for a file that states the unit of its rates.
+When the file states s⁻¹ and it is not available now, stderr says why, and the application refuses
+to open the file.
+
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
@@ -2421,7 +2516,7 @@ series out of the layer list and never draws it.
 - `0`: Tether read the file, and every series can be drawn.
 - `1`: Tether read the file, and at least one series cannot be drawn. stderr names each one and
   what is missing. Or the file is saved in corrected E, and the correction state does not allow
-  it now.
+  it now. Or the file states rates in s⁻¹, and they are not available now.
 - `2`: Tether refused the file. It cannot be read, it is not a plot composition, or it is of a
   format version that this Tether does not read.
 
@@ -2932,7 +3027,7 @@ The stages, in the order of the workflow, and the section of the application tha
 | `curation` | curation | Curate and correct | no molecule is undecided, or the initial curation was finished |
 | `corrections` | corrections | Curate and correct | the correction state is `ANALYSIS_READY` |
 | `analysis_sets` | analysis sets | Analyze | not available in this version |
-| `fits` | fits | Analyze | the project has a fit and no fit is stale |
+| `fits` | fits | Analyze | the project has a fit and no fit is stale, or it has only candidates of a model scan and one is not stale |
 | `results` | results | Analyze | not available in this version |
 | `deposit` | deposit | Deposit | not available in this version |
 
@@ -2950,6 +3045,13 @@ A trace generation is stale when its movie checksum or its map has changed since
 The extraction records both, once for each generation ([what extraction records](reference/tether-format.md#jobs-recorded-inputs-and-stale-marks)).
 Only the active generation of each movie is compared. A project written before Tether recorded
 them compares nothing.
+
+In a project that has only candidates of a [model scan](#tether-scan), the fits stage is `stale`
+when every candidate is stale. The list of stale records then gives each candidate and the reason.
+With at least one candidate that is not stale, the stage stays `ready`. Its detail then gives the
+number of stale ones, for example `3 scan candidates, 1 stale`. Tether finds a stale candidate by
+the same rule that refuses it as the active fit. For this it reads the traces of the molecules of
+the candidates, also those in a linked project.
 
 The corrections stage also names the correction state of the project
 ([the correction states](reference/tether-format.md#correction-states),
@@ -2973,6 +3075,9 @@ the Zenodo sandbox is a test: its line says "not a publication", and `--json` gi
 citation. A new version of a record has its own deposit id and its own line, and the earlier
 lines stay.
 
+A deposit line shows a character that cannot be printed as text, for example the escape
+character as `\x1b`. So the values of a project from another person cannot act on the terminal.
+
 **How the next step is chosen.** Tether looks for these, in this order:
 
 1. a failed or interrupted job to try again, unless a job of the same command finished
@@ -2987,7 +3092,8 @@ stale fit. A fit made before the corrections apply goes stale again when they do
 A stage that is not available is never the next step. The step for a stale fit is
 `tether idealize PROJECT --stale-only`. A fit imported from standalone tMAVEN is the exception,
 because that command never refits it. For such a fit, the step is to give its molecules to tMAVEN
-again and import the new fit.
+again and import the new fit. For a model scan with only stale candidates, the step is to freeze
+a new version of the analysis set and scan it again.
 
 **Exit codes:**
 
@@ -3013,7 +3119,7 @@ out/movie_010.tether
   Analyze
     analysis sets: not available in this version (#935)
     fits: stale (1 model)
-    results: not available in this version (#943)
+    results: not available in this version (#944)
   Deposit
     deposit: not available in this version (#956)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
@@ -3098,7 +3204,10 @@ Fit a hidden Markov model to the traces of a project that exists, without a Pyth
 project can come from `tether extract`, or be one that you curated or corrected after
 `tether batch`. The fit gives a small set of FRET states and the state of each molecule at each
 frame. Tether stores it in the project as an idealization model. With `--stale-only`, the command
-refits each model whose inputs changed after its fit. [Idealize traces into FRET
+refits each model whose inputs changed after its fit.
+
+With `--each-condition`, it [fits each condition separately](#fit-each-condition-separately).
+[Idealize traces into FRET
 states](how-to/idealize.md) explains the methods and what to do with the result.
 
 The fit reads apparent E, so the command prints the
@@ -3109,6 +3218,7 @@ tether idealize [-h] [--method {vbconhmm,ebhmm}] [--nstates N | --nstates-grid L
                 [--model-name NAME] [--condition ID] [--include-rejected] [--overwrite]
                 [--seed N] [--stale-only] [--max-restarts N]
                 [--sidecar-timeout SECONDS] [--sidecar-python PATH]
+                [--each-condition] [--keep-both]
                 project
 ```
 
@@ -3122,15 +3232,17 @@ tether idealize [-h] [--method {vbconhmm,ebhmm}] [--nstates N | --nstates-grid L
 | `--method {vbconhmm,ebhmm}` | `vbconhmm` | The fit. `vbconhmm` is the consensus VB-HMM, one shared model across all molecules, and `ebhmm` is ebFRET. |
 | `--nstates N` | automatic | Fit exactly N states. Without it, the command fits each state count of `--nstates-grid` and keeps the one with the largest ELBO. |
 | `--nstates-grid LIST` | `1,2,3,4` | The state counts that the automatic choice tries, comma-separated, for example `2,3,4,5`. Do not give it with `--nstates`. |
-| `--model-name NAME` | the method | Store the fit as `/idealization/NAME`, where NAME is one name with no `/`. With `--stale-only`, refit only this model. |
-| `--condition ID` | all molecules | Fit only the molecules of this condition ID, which `tether info` lists. Give it again for more conditions. |
+| `--model-name NAME` | the method | Store the fit as `/idealization/NAME`, where NAME is one name with no `/`. With `--stale-only`, refit only this model. With `--each-condition`, give it with exactly one `--condition`. |
+| `--condition ID` | all molecules | Fit only the molecules of this condition ID, which `tether info` lists. Give it again for more conditions. With `--each-condition`, a label such as `WT` is accepted too. |
 | `--include-rejected` | off | Also fit the molecules marked rejected. Without it, the command leaves them out. |
-| `--overwrite` | off | Replace a model of the same name. Without it, the command refuses and fits nothing. |
+| `--overwrite` | off | Replace a model of the same name. Without it, the command refuses and fits nothing. With `--each-condition`, it replaces only an earlier fit of the same condition with the same method. |
 | `--seed N` | unseeded | Seed every fit, so the same project, options and seed give the same model on the same build. The project does not store the seed. |
 | `--stale-only` | off | Refit each model that has a stale molecule, with the settings stored in the model. Leave the other models as they are (note 1). |
 | `--max-restarts N` | `3` | Restart a fit up to N times after a sidecar crash or time-out. `0` disables restarts. |
 | `--sidecar-timeout SECONDS` | `1800` | The sidecar time-out of each fit, in seconds. |
 | `--sidecar-python PATH` | `$TETHER_SIDECAR_PYTHON` | The sidecar interpreter for the fit. |
+| `--each-condition` | off | Fit each condition separately, as a model of its own. With `--condition`, fit only those conditions. |
+| `--keep-both` | off | With `--each-condition`, give a new model the next free number when its name is in use. Do not give it with `--overwrite`. |
 
 **Notes**
 
@@ -3140,6 +3252,12 @@ tether idealize [-h] [--method {vbconhmm,ebhmm}] [--nstates N | --nstates-grid L
 uses the consensus VB-HMM and an automatic state count. It stores the model under the name of the
 method, so the default fit is the model `vbconhmm`. This is the same fit as
 `idealize_molecules` in Python with the same options.
+
+**Each molecule is chosen by itself.** The command reads the condition and the curation label of
+each molecule, and fits it by its unique `molecule_id`. Two molecules can have the same
+`molecule_key`. A fit of one condition does not take a molecule of another condition with the same
+key. After the fit, the command checks that the fit holds exactly the molecules it chose. If it
+does not, the command stores nothing and exits `1`.
 
 **The sidecar.** The fit runs in the tMAVEN sidecar, which the command finds as `tether batch`
 does. Before it writes anything, the command checks that the sidecar can start. When the sidecar
@@ -3159,7 +3277,9 @@ after it takes the lock. So it also refits a change that another writer made bef
 
 **After a new trace generation, a refit finds each molecule by its key.** A new extraction of a
 movie gives each of its molecules a new `molecule_id`. The refit finds a molecule of the model by
-its `molecule_id`, or else by its `molecule_key`. A molecule that did not move keeps its key.
+its `molecule_id`, or else by its `molecule_key`. A molecule that did not move keeps its key. When
+several molecules have that key, the refit takes one only if its traces and settings are exactly
+those of the fit. Otherwise it treats the molecule as moved.
 
 A molecule that moved has a new key. So the refit leaves it out, and the command names it on a
 line `N moved in a new trace generation, not refitted: <keys>`. When no molecule of a model is
@@ -3170,19 +3290,75 @@ fit settings that Tether can repeat. The command reports it as `imported from tM
 refitted`, and leaves it as it is, stale or not. Tether refuses such a model named with
 `--model-name`. To refresh it, give its molecules to tMAVEN again and import the new fit.
 
-The command stores the fit. It does not select an *active fit*. Comparing fits and selecting
-one is planned work.
+The command stores the fit. It does not select an *active fit*: only a candidate of
+[`tether scan`](#tether-scan) can be one.
 
-**Exit codes:**
+### Fit each condition separately
 
-- `0`: Tether stored the fit, or `--stale-only` found nothing stale.
-- `1`: the fit failed, or the command could not take the lock.
+Without `--each-condition`, the command makes one model, also when you give several conditions.
+All the molecules then share the states and the kinetics of that model. With `--each-condition`,
+the command makes one fit for each condition, one after another. Each fit takes only the molecules
+of its condition, and finds its own states and kinetics. With an automatic state count, each
+condition gets its own number of states.
+
+**The names.** A model gets the label of its condition and the method as its name, such as
+`WT_vbconhmm`. The label is the construct. When two conditions have the same construct, their
+labels also have the other fields of the condition, such as the ligand. A character that a model
+name cannot have becomes `-`. To give another name, use `--model-name` with one `--condition`.
+
+**The record.** Each model stores the condition that it was made for. A fit without
+`--each-condition` stores it too, when you give exactly one `--condition`.
+
+**When a name is in use,** the command refuses the run before the first fit. You have two choices:
+
+- `--keep-both` changes no stored model. The new model gets the next free number, such as
+  `WT_vbconhmm_2`.
+- `--overwrite` replaces a model only when it stores the same condition and the same method. It
+  never replaces a fit of the whole project, an imported model, or a model that stores no condition.
+
+A model that an earlier version of Tether made stores no condition. When you correct a field of a
+condition, the condition gets a new ID. So its earlier fit is then a fit of another condition, and
+`--overwrite` refuses to replace it. Use `--keep-both` in these cases.
+
+**When a fit fails,** the command keeps the models that it saved, and goes on with the next
+condition. It exits `1`. To run only the failed conditions again, name each one with `--condition`.
+The command stops at a lost lock, or when the sidecar can no longer start, because each later fit
+would fail too. The conditions that it did not reach are `not started`.
+
+**A condition whose molecules are all left out is `skipped`.** That is not a failure. The table does
+not have a condition that no molecule is in, such as the earlier ID of a corrected condition. The
+last line of the table counts the molecules that have no condition. No fit takes them. When the movies of one
+condition have different frame times, the command prints a warning and fits them.
+
+The command prints the apparent-E warning when it saved at least one model.
+
+```console
+$ tether idealize study.tether --each-condition --seed 1
+study.tether: 3 of 4 conditions fitted (vbconhmm)
+  condition  state    molecules  states  model
+  WT         saved    184        3       WT_vbconhmm
+  M 1        saved    97         2       M-1_vbconhmm
+  C          saved    120        3       C_vbconhmm
+  D          skipped  -          -       -
+  not fitted: 6 molecule(s) with no condition
+```
+
+The numbers above are an example, not a reference result.
+
+### Exit codes of `tether idealize`
+
+- `0`: Tether stored the fit, or `--stale-only` found nothing stale. With `--each-condition`,
+  Tether stored a fit for each condition that has a molecule to fit.
+- `1`: the fit failed, or the command could not take the lock. With `--each-condition`, at least one
+  condition has no saved model. The saved models stay.
 - `2`: bad command-line arguments, or a refusal to start. These are the refusals:
     - an unknown condition,
     - a model that exists, without `--overwrite`,
     - a project that cannot be opened,
     - fit options with `--stale-only`,
-    - an imported model named with `--stale-only`.
+    - an imported model named with `--stale-only`,
+    - a model that `--each-condition` cannot replace,
+    - `--each-condition` when no condition has a molecule to fit.
 - `3`: the sidecar was not available, and the command wrote nothing.
 
 ### Example — fit a project, then refit it after a correction
@@ -3205,6 +3381,154 @@ movie_010.tether
 ```
 
 The numbers above are an example, not a reference result.
+
+## `tether scan`
+
+Fit a frozen version of an [analysis set](reference/tether-format.md#analysis-sets) with several
+model families and several state counts, and keep every fit. One subcommand has two forms:
+
+| Form | What it does |
+|---|---|
+| [`tether scan run`](#tether-scan-run) | Fits each family with each state count, as one shared model or for each condition separately. |
+| [`tether scan retry`](#tether-scan-retry) | Runs again the fits that were not stored. |
+
+- **Each fit is one job.** Tether stores every job before the first fit starts. A fit that fails
+  does not stop the other fits.
+- **Each finished fit is one *candidate*.** Tether stores it with its score, its settings, its
+  seed and the ids of its molecules
+  ([candidates of a model scan](reference/tether-format.md#candidates-of-a-model-scan)).
+- **A scan replaces nothing.** It changes no model of `tether idealize` and no other candidate.
+- **A scan does not select an active fit.** The Python module
+  [`tether.services.scan_compare`](api/services.md#tether.services.scan_compare) compares the
+  candidates and selects one. Its commands are planned work.
+
+Both forms fit in the tMAVEN sidecar and hold the lock of the project while they run. Close the
+project in the desktop application first. The fits read apparent E, so both print the
+[apparent-E warning](#the-apparent-e-warning) on stderr when a fit was stored.
+
+**Exit codes:**
+
+- `0`: every fit is stored.
+- `1`: at least one fit was not stored, or the command could not take or keep the lock.
+- `2`: bad command-line arguments, or a refusal to start. Nothing was written.
+- `3`: the sidecar was not available. Nothing was written.
+
+## `tether scan run`
+
+```text
+tether scan run [-h] [--set-version N] [--each-condition] [--condition NAME]
+                [--family {vbconhmm,ebhmm,vbgmm,kmeans_vbhmm,vbfret}]
+                [--nstates LIST] [--set NAME=VALUE] [--seed N] [--max-restarts N]
+                [--sidecar-timeout SECONDS] [--sidecar-python PATH]
+                project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that owns the analysis set. |
+| `analysis_set` | *(required)* | The name or the id of the set. It needs a frozen version. |
+| `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
+| `--each-condition` | off | Fit each condition separately. Without it, one model is fitted to the whole version. |
+| `--condition NAME` | every condition | With `--each-condition`, fit only this condition (note 1). Give it again for more. |
+| `--family` | `vbconhmm` | A model family to fit (note 2). Give it again for more. |
+| `--nstates LIST` | `1,2,3,4` | The state counts to fit, comma-separated. |
+| `--set NAME=VALUE` | the tMAVEN defaults | Change one setting of the fits (note 3). Give it again for more. |
+| `--seed N` | drawn | Seed every fit. Without it, Tether draws one seed. Each candidate stores the seed. |
+| `--max-restarts N` | `3` | Restart a fit up to N times after a sidecar crash or time-out. |
+| `--sidecar-timeout SECONDS` | `1800` | The sidecar time-out of each fit, in seconds. |
+| `--sidecar-python PATH` | `$TETHER_SIDECAR_PYTHON` | The sidecar interpreter for the fits. |
+
+**Notes**
+
+1. NAME is the label that the command prints, the condition ID that `tether info` lists, or the
+   name of a condition group of the set. A group is fitted as one condition. So Tether refuses a
+   condition that is in a group, and the message gives the name of the group.
+2. `vbconhmm` is the consensus VB-HMM and `ebhmm` is ebFRET. `vbgmm` is a Gaussian mixture with no
+   transitions. `vbfret` fits a VB-HMM to each trace on its own, so its molecules share no states.
+   `kmeans_vbhmm` groups the levels of such fits into shared states. For these two, the state count
+   is the largest number of states of one trace.
+3. The names are `nrestarts`, `maxiters`, `converge`, `clip`, `clip_min`, `clip_max` and the priors
+   of a family, such as `vbconhmm.prior.beta`. A name that is not known is refused, and the message
+   lists the names of the families of the scan.
+
+**The version.** The scan takes the latest version of the set. When the traces, the windows, the
+labels or the corrections changed after the freeze, Tether refuses the scan. Freeze a new version
+first.
+
+**The conditions.** With `--each-condition`, the molecules of all movies of a condition go into one
+fit. A condition that no group of the set names stays separate in each project. The command reports
+a chosen condition with no molecule in the version as skipped, and makes no job for it. It reports
+the molecules that have no condition in the same way. Two conditions that are fitted separately
+each have their own states: state 1 of one condition is not the state 1 of the other.
+
+**The names.** A candidate has the name `<condition>_<family>_K<state count>`, such as
+`WT_vbconhmm_K3`. The first part is `all` for the whole version. A name that is in use gets the
+next free number, such as `WT_vbconhmm_K3_2`.
+
+**The parity mark.** Some families have no check that compares their fits with an independent
+result. The line of each fit of such a family ends in `no parity evidence`. In a scan, these
+families are `kmeans_vbhmm` and `vbfret`
+([what each fit can be used for](reference/exports.md#what-each-fit-can-be-used-for)).
+
+**The scores.** The line of each candidate gives its score and the type of the score. `best` marks
+the largest score among the fits of one scan, one condition and one family. Scores of different
+families cannot be compared, because they are not the same quantity.
+
+`kmeans_vbhmm` has no `best`, because its score does not compare state counts. For `vbfret`, Tether
+adds up the best score of each trace. Each trace can use fewer states than the state count, so a
+larger count seldom lowers the sum. Do not take `best` as the number of states of that family.
+
+**Stopping a scan.** The candidates that are stored stay. `tether scan retry` runs the other fits.
+
+**In a recipe.** A `scan run` step with a fit that was not stored fails. When `tether run --resume`
+runs the step again, it makes a new scan with new names. To run only the missing fits, use
+`tether scan retry`.
+
+### Example — two conditions, two state counts
+
+```console
+$ tether scan run exp.tether "WT and mutant" --each-condition --nstates 2,3 --seed 1
+exp.tether: 3 of 4 fits stored
+  WT_vbconhmm_K2: WT, 2 states, 6946.85 (ELBO), 40 molecules, 2.1 s
+  WT_vbconhmm_K3: WT, 3 states, 6973.46 (ELBO), best, 40 molecules, 2.6 s
+  Mutant_vbconhmm_K2: Mutant, 2 states, 5120.18 (ELBO), best, 31 molecules, 1.8 s
+  Mutant, vbconhmm, 3 states: fit failed (see the job)
+tether scan run: Mutant_vbconhmm_K3 failed (job 5f0c1d9ab2e4): the sidecar timed out
+```
+
+The numbers above are an example, not a reference result. The warning line on stderr is left out.
+
+## `tether scan retry`
+
+```text
+tether scan retry [-h] [--job ID] [--max-restarts N] [--sidecar-timeout SECONDS]
+                  [--sidecar-python PATH]
+                  project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project of the scan. |
+| `--job ID` | every fit that was not stored | Run only this job. ID is its id, or the first characters of it. Give it again for more. |
+
+The other options are those of [`tether scan run`](#tether-scan-run). Without `--job`, the command
+runs each scan fit that failed, was cancelled or interrupted, or did not start. Each fit keeps its
+name, its settings and its seed. The stored candidates do not change. The output lists every fit of
+the scan.
+
+Each fit takes the version that the scan took. When the set has a later version, or its data
+changed, the fit fails, and the message says why. Run a new scan then.
+
+### Example — run the failed fit again
+
+```console
+$ tether scan retry exp.tether --job 5f0c1d9ab2e4 --sidecar-timeout 3600
+exp.tether: 1 of 1 fits stored
+  WT_vbconhmm_K2: WT, 2 states, 6946.85 (ELBO), 40 molecules, 2.1 s
+  WT_vbconhmm_K3: WT, 3 states, 6973.46 (ELBO), best, 40 molecules, 2.6 s
+  Mutant_vbconhmm_K2: Mutant, 2 states, 5120.18 (ELBO), 31 molecules, 1.8 s
+  Mutant_vbconhmm_K3: Mutant, 3 states, 5133.72 (ELBO), best, 31 molecules, 4.4 s
+```
 
 ## `tether compute-feature-values`
 
@@ -3260,8 +3584,9 @@ pixel size and the channel roles (which half is the donor). Each value has an **
 - `unknown`: there is no value.
 
 A frame time is **verified** only when it comes from the file, or when you confirm it in a second
-call. A value that you type stays not verified until you confirm it. Tether stores this flag now.
-Rate calculations do not check it yet. That is planned work.
+call. A value that you type stays not verified until you confirm it. The Analyze section, `tether
+save-composition` and `tether open-composition` permit rates in s⁻¹ only when the frame time of
+each movie of the plot is verified. Without that, the rates are per frame.
 
 ```text
 tether metadata [-h] [--movie MOVIE_ID] [--frame-time SECONDS] [--pixel-size UM]
@@ -3389,7 +3714,7 @@ molecules, with `reject` in the `curation_label` column. The command prints the
 ```text
 tether export table [-h] -o OUTPUT [--overwrite]
                     [--intensity-quantity {corrected,raw}]
-                    [--exclude-rejected]
+                    [--exclude-rejected] [--spreadsheet-safe]
                     projects [projects ...]
 ```
 
@@ -3400,10 +3725,14 @@ tether export table [-h] -o OUTPUT [--overwrite]
 | `--overwrite` | off | Replace an existing output file and its provenance file. |
 | `--intensity-quantity {corrected,raw}` | `corrected` | Which trace layer to read (`intensity_quantity`). |
 | `--exclude-rejected` | off | Leave rejected molecules out of the table (`include_rejected=False`). |
+| `--spreadsheet-safe` | off | Write a `'` before each text cell that a spreadsheet can read as a formula (`spreadsheet_safe=True`, note 2). |
 
 **Notes**
 
 1. Tether creates the folder if it is absent.
+2. Without this option, each text cell is written as it is stored. A spreadsheet can then read a
+   tag such as `=pilot` or `-1 state` as a formula. A script can read either form
+   ([text that a spreadsheet reads as a formula](reference/exports.md#text-that-a-spreadsheet-reads-as-a-formula)).
 
 ```console
 $ tether export table movie.tether -o molecules.csv
@@ -3568,7 +3897,8 @@ writes, Tether plans the package. A plan with a missing source, or with a source
 records no checksum, is refused, and nothing is written.
 
 ```text
-tether package create [-h] -o OUTPUT [--map FILE] project [project ...]
+tether package create [-h] -o OUTPUT [--map FILE] [--analysis-set SET/vN] [--result N]
+                      [--download] project [project ...]
 ```
 
 | Argument | Default | Meaning |
@@ -3576,16 +3906,42 @@ tether package create [-h] -o OUTPUT [--map FILE] project [project ...]
 | `projects` | required | One `.tether` project or more: the `project [project ...]` of the usage line. |
 | `-o OUTPUT`, `--output OUTPUT` | required | The folder of the package. It must not exist. |
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
+| `--analysis-set SET/vN` | none | Also put version `N` of the analysis set `SET` in the package. `SET` is its name or its id. Give the option once for each version. |
+| `--result N` | none | Also put result snapshot `N` in the package, by its number or its id. Give the option once for each result. |
+| `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 
 The output gives the folder, the number of files, the bytes and the SHA-256 of `manifest.json`.
 `tether deposit` binds a draft to that SHA-256.
+
+**Cloud placeholders.** To write a package, Tether reads each file, and to read a
+[placeholder](#tether-package-check) is to download it. So without `--download`, Tether refuses a
+package that has a placeholder. It names each one with the bytes that the read downloads, exits
+`2` and writes nothing. The placeholder can be a project, a map file, a source or a frame file of
+a `.vsi` source. A `.vsi` source has one line, with the bytes of the movie and all its frame files.
+
+To download the files and write the package, give `--download`. In a recipe step, set `download`
+to `true`. When a project is a placeholder, Tether does not read it, so it cannot name the
+sources of that project ([#2204](https://github.com/bioedca/tether/issues/2204)).
+
+**Analysis sets and results.** A package can also hold the frozen version of an
+[analysis set](reference/tether-format.md#analysis-sets), or a result snapshot with its data
+tables and its analysis set. Give the project that stores it. Tether then adds each project that
+takes part in the set, from the path that the first project records. If a project moved, give its
+new path as a `project` too. The figure files are not in the package.
+
+Tether refuses a project that does not have each molecule, each movie and each data table of the
+record. A copy of some molecules is such a project. The output has a `note` line when the data
+changed after the set was frozen, or when the result is stale. A note does not stop the package.
+In a recipe step, the fields are `analysis_sets` and `results`
+([#1853](https://github.com/bioedca/tether/issues/1853)).
 
 **Exit codes:**
 
 - `0`: Tether wrote the package.
 - `1`: the package could not be written. Tether removes the part that it wrote.
 - `2`: bad command-line arguments, a folder that exists, a project that is not readable, or a
-  package that is not complete. Nothing was written.
+  package that is not complete. Also a cloud placeholder without `--download`. Also an analysis
+  set or a result that no given project has. Nothing was written.
 
 ### Example — write the package of two projects
 
@@ -3593,6 +3949,14 @@ The output gives the folder, the number of files, the bytes and the SHA-256 of `
 $ tether package create exp1.tether exp2.tether --map beads.npz -o exp-package
 Wrote the package exp-package: 9 files, 3214800640 bytes
   manifest SHA-256: 6f1d0c3a9e8b7f2a4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3
+```
+
+### Example — write the package of a result
+
+```console
+$ tether package create day1.tether --result 3 -o result-package
+Wrote the package result-package: 12 files, 3215210496 bytes
+  manifest SHA-256: 1c0f5a7e9b3d2468ace013579bdf02468ace13579bdf02468ace013579bdf024
 ```
 
 ## `tether package check`
@@ -3603,13 +3967,16 @@ of files with the limits of one Zenodo record, and says what to do above a limit
 not divide one data set over several records. The check writes only its report.
 
 ```text
-tether package check [-h] [--map FILE] [--download] [--report FILE] [--json] project [project ...]
+tether package check [-h] [--map FILE] [--analysis-set SET/vN] [--result N] [--download]
+                     [--report FILE] [--json] project [project ...]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `projects` | required | One `.tether` project or more: the `project [project ...]` of the usage line. |
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
+| `--analysis-set SET/vN` | none | Also put version `N` of the analysis set `SET` in the package. `SET` is its name or its id. Give the option once for each version. |
+| `--result N` | none | Also put result snapshot `N` in the package, by its number or its id. Give the option once for each result. |
 | `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 | `--report FILE` | none | Write the JSON report to `FILE`. |
 | `--json` | off | Print the JSON report instead of the text lines. |
@@ -3627,6 +3994,12 @@ download and check these files, give `--download`. An earlier report that is a p
 not read either: without `--download`, the check refuses that path for `--report`
 ([#1899](https://github.com/bioedca/tether/issues/1899)).
 
+**Changed data.** The text has a `note` line when the data changed after an analysis set was
+frozen, or when a result is stale. In the JSON report, the field `notes` lists these notes. The
+list is empty when nothing changed. A note does not stop the package and does not change the exit
+code
+([#2431](https://github.com/bioedca/tether/issues/2431)).
+
 **The limits are an estimate.** Tether compares the package with the limits that Zenodo
 documented on the date in the output. Zenodo can change them, and your draft can have more
 storage. The check does not read the storage of a draft.
@@ -3636,15 +4009,18 @@ storage. The check does not read the storage of a draft.
 - `0`: each source is present and has the checksum that its project records. A package above a
   limit also exits `0`, and the output gives the advice.
 - `1`: the report could not be written.
-- `2`: bad command-line arguments, or a map file that is the map of no calibration. Also a
-  report path that names an existing file other than an earlier report.
+- `2`: bad command-line arguments, or a map file that is the map of no calibration. Also an
+  analysis set or a result that no given project has. Also a report path that names an existing
+  file other than an earlier report.
 - `3`: a file is missing, cannot be read or is a placeholder that was not read. Also a source
   that has no recorded checksum or another checksum.
 
 ## `tether package verify`
 
 Read a written package again. Tether reads `manifest.json`, then compares the size and the
-SHA-256 of each file with the manifest. It writes nothing.
+SHA-256 of each file with the manifest. It also compares the links of each file with the project
+copies in the package. An analysis set, a result and a data table must be the ones that the copies
+store. It writes nothing.
 
 ```text
 tether package verify [-h] [--json] package
@@ -3660,7 +4036,8 @@ tether package verify [-h] [--json] package
 - `0`: the package is whole.
 - `1`: a file of the package could not be read.
 - `2`: bad command-line arguments, or a folder that is not a package that this Tether reads.
-- `3`: the package has a problem. One line names each problem.
+- `3`: the package has a problem. One line names each problem. A `README.txt` that is not UTF-8
+  is a problem too.
 
 ## `tether deposit`
 
@@ -3700,6 +4077,10 @@ These rules apply to all the forms:
   ([#955](https://github.com/bioedca/tether/issues/955)). A file with an error sends nothing.
   When the files are embargoed or restricted, the form prints a notice: the metadata of the
   record stays public.
+- **The printed commands.** A form can print the command to run next, or the one that recovers
+  from a failure. You can paste each one as it is, because its paths are quoted for your shell.
+- **Escaped text.** The text output and the errors escape each character that cannot be printed
+  in a stored value or an answer of Zenodo.
 - **No test sends to Zenodo.** The tests of these forms replay recorded answers.
 
 ## `tether deposit draft`
@@ -3720,6 +4101,9 @@ tether deposit draft [-h] --metadata FILE [--deposit-id ID] [--sandbox] project 
 | `--metadata FILE` | required | The deposit metadata file (JSON): the title, the authors, the description, the licence and the access. |
 | `--deposit-id ID` | none | Continue this draft. Without it, the latest draft that the project holds for the package on the site, or a new draft. |
 | `--sandbox` | off | Send to the sandbox site, a test that is never a publication. |
+
+Tether takes the writer lock first, and then chooses the draft. So a second command for the same
+package continues the draft of the first one, and does not make another.
 
 Tether records the draft before it sends the metadata. If Zenodo then refuses the metadata, the
 project still holds the draft. Run the form again to set the metadata.
@@ -3810,6 +4194,11 @@ tether deposit status [-h] [--deposit-id ID] [--package PACKAGE] [--sandbox] [--
 | `--sandbox` | off | Read the deposits of the sandbox site. |
 | `--json` | off | Print one JSON object: the site, and for each deposit its row, what Zenodo shows and any error. |
 
+If Zenodo gives the state of a deposit but not the list of its files, the output names the error.
+It also shows the state that Zenodo gave, with the DOI of a published record. Tether stores
+nothing until it has compared the files. In the JSON output, `remote.files_error` holds the error
+and `remote.doi` the DOI.
+
 A published record on the production site prints its citation. `tether status` also shows the
 deposit state of the project.
 
@@ -3846,8 +4235,8 @@ tether deposit publish [-h] [--sandbox] project package deposit_id
 | `--sandbox` | off | Publish on the sandbox site: a test that is never a publication. |
 
 Tether never sends the publish request again by itself. If the answer is lost, Tether reads the
-record again a few times. If Zenodo does not show it as published, the form exits `1`. Then run
-`tether deposit status` with `--package` later, and do not publish again before that.
+record again a few times. If Zenodo does not show it as published, the form exits `1` and prints
+the `tether deposit status` command to run later. Do not publish again before that.
 
 **Exit codes:**
 
@@ -3869,7 +4258,8 @@ $ tether deposit upload exp.tether exp-package --sandbox
 Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
 The draft 1021 holds each file of the package complete
   files: 9
-  next: tether deposit publish exp.tether exp-package 1021 --sandbox (a publication cannot be undone)
+  warning: a publication cannot be undone
+  next: tether deposit publish exp.tether exp-package 1021 --sandbox
 $ tether deposit publish exp.tether exp-package 1021 --sandbox
 Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
 Published the draft 1021: 10.5072/zenodo.1021, https://sandbox.zenodo.org/records/1021
@@ -3924,7 +4314,7 @@ Tether refuses these locks, and it writes nothing:
 - a lock of another computer or of another user, also a stale one. For a project, the
   application can take over a stale lock after a typed confirmation
   ([The project is locked](troubleshooting.md#the-project-is-locked-by-another-user-or-machine)).
-- a corrupt lock, whose holder is unknown.
+- a corrupt lock, such as one with damaged bytes, whose holder is unknown.
 
 > **Warning.** Do not delete a `.lock` file by hand. The lock of a Tether that still runs
 > protects the file that it writes.
@@ -4000,6 +4390,7 @@ No `tether` command applies the leakage factor α or γ to what it fits or summa
 commands read apparent E:
 
 - `tether idealize`, when it fits or refits a model,
+- `tether scan run` and `tether scan retry`, when a fit is stored,
 - `tether batch`, when it idealizes a movie,
 - `tether export table`, which writes the apparent-E summary,
 - `tether run`, when a step of the recipe fits a model in this run.
@@ -4014,14 +4405,16 @@ setups. After it finishes, each of these commands adds one warning line to stder
 The warning is advisory. It does not change stdout or the exit code. A command that fitted
 nothing, such as `tether idealize --stale-only` with no stale model, prints no warning. A
 `tether idealize` that fails prints none either, even when it refit a model before the failure.
+With `--each-condition`, it prints the warning when it saved a model, also when another one failed.
 
 `tether batch` also writes the mode into its JSONL structured log. The record of each
 idealization that finished carries `"analysis_mode": "apparent"`. A skipped, failed or deferred
 idealization fitted nothing in that run, so its record has no mode.
 
 `tether run` prints the warning once, as soon as a step ends that fitted a model in this run.
-That is an `idealize` step that fitted or refit a model, or a `batch` step that idealized a
-movie. Such a step counts also when it failed after the fit. For example, its checkpoint could
+That is an `idealize` step that fitted or refit a model, an `idealize --each-condition` step that
+saved one, or a `batch` step that idealized a movie.
+A scan step that stored a candidate counts too. Such a step counts also when it failed after the fit. For example, its checkpoint could
 not be written, or another movie of the batch failed.
 
 A step that fitted nothing does not count, such as an `idealize` step with `stale_only` that
@@ -4056,6 +4449,9 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether batch` | `tether.services.batch.BatchRequest` (version 1) | `tether.services.batch.BatchResult` | run the extract -> correct -> idealize pipeline over many movies |
 | `tether import` | `tether.services.import_movies.ImportRequest` (version 1) | `tether.services.import_movies.ImportResult` | append movies to a .tether project with extraction, and print their sources |
 | `tether idealize` | `tether.services.idealize.IdealizeRequest` (version 1) | `tether.services.idealize.IdealizeResult` | fit the molecules of a .tether project, or refit its stale models |
+| `tether idealize --each-condition` | `tether.services.condition_fits.ConditionFitsRequest` (version 1) | `tether.services.condition_fits.ConditionFitsResult` | fit each condition of a .tether project separately, as a model of its own |
+| `tether scan run` | `tether.services.scan.ScanRequest` (version 1) | `tether.services.scan.ScanResult` | fit an analysis set with each of several model families and state counts |
+| `tether scan retry` | `tether.services.scan.ScanRetryRequest` (version 1) | `tether.services.scan.ScanResult` | run again the fits of model scans that were not stored |
 | `tether compute-feature-values` | `tether.services.feature_values.ComputeFeatureValuesRequest` (version 1) | `tether.services.feature_values.ComputeFeatureValuesResult` | compute the feature values that the ranker and the similar-trace search read |
 | `tether map` | `tether.services.maps.MapCreateRequest` (version 1) | `tether.services.maps.MapCreateResult` | make a channel map file (.npz) from a bead video or image, with its report |
 | `tether map check` | `tether.services.maps.MapCheckRequest` (version 1) | `tether.services.maps.MapCheckResult` | check whether a map file may register a movie (the reuse check) |
@@ -4163,6 +4559,9 @@ are in [its section](#tether-status). `tether idealize` has a code `3` of its ow
 that cannot start. Its codes are in [its section](#tether-idealize). `tether correct run` has codes `3`
 and `5` of its own, for a withheld correction and a total correction failure. Its codes are in
 [its section](#tether-correct-run).
+
+The two forms of `tether scan` have the same code `3` as `tether idealize`. Their codes are in
+[their section](#tether-scan).
 
 The forms of `tether package` and `tether deposit` have a code `3` of their own. It is for a
 problem that the form found, such as a missing source or a draft that is not whole. Their codes

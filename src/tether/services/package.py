@@ -8,7 +8,8 @@ command line, and a recipe step can name each:
 * ``package create`` plans the package of one or more projects and writes it into a new
   folder ([`plan_package`][tether.project.package.plan_package],
   [`write_package`][tether.project.package.write_package]). A plan that is not complete is
-  refused before anything is written.
+  refused before anything is written, and so is one with a cloud placeholder that the
+  request does not permit it to download (#2204).
 * ``package check`` is the check of #952 before a package is written or uploaded
   ([`check_package`][tether.project.package_check.check_package]), with its JSON report.
 * ``package verify`` reads a written package again and lists each problem
@@ -62,7 +63,12 @@ class PackageCreateRequest(Request):
     """Write the package of ``projects`` into the new folder ``output``.
 
     ``map_files`` are the map files that the calibrations of the projects used: a project
-    records only the name and the checksum of a map file (ADR-0146).
+    records only the name and the checksum of a map file (ADR-0146). ``analysis_sets`` and
+    ``results`` name the frozen analysis sets and the result snapshots to put in the package, as
+    [`plan_package`][tether.project.package.plan_package] reads them; each project that takes
+    part in a set enters too (#1853). ``download`` permits the
+    command to read a file that a cloud provider keeps as a placeholder, which downloads it.
+    Without it, a package with a placeholder is refused and none is read (#2204).
     """
 
     COMMAND: ClassVar[str] = PACKAGE_CREATE
@@ -71,6 +77,9 @@ class PackageCreateRequest(Request):
     projects: tuple[str, ...]
     output: str
     map_files: tuple[str, ...] = ()
+    analysis_sets: tuple[str, ...] = ()
+    results: tuple[str, ...] = ()
+    download: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -78,19 +87,22 @@ class PackageCreateResult:
     """The written package: its folder, the SHA-256 of its manifest, its files and bytes.
 
     ``files`` and ``size`` count each file of the package, ``manifest.json`` and
-    ``README.txt`` included.
+    ``README.txt`` included. ``notes`` says what changed in the projects since an analysis set
+    was frozen or a result was exported.
     """
 
     output: Path
     manifest_sha256: str
     files: int
     size: int
+    notes: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class PackageCheckRequest(Request):
     """Check the package of ``projects`` (#952); ``report`` is a path for the JSON report.
 
+    ``analysis_sets`` and ``results`` are those of [`PackageCreateRequest`][] (#1853).
     ``download`` permits the check to read a file that a cloud provider keeps as a
     placeholder, which downloads it. Without it, the check lists each one and reads none
     (#1899).
@@ -101,6 +113,8 @@ class PackageCheckRequest(Request):
 
     projects: tuple[str, ...]
     map_files: tuple[str, ...] = ()
+    analysis_sets: tuple[str, ...] = ()
+    results: tuple[str, ...] = ()
     report: str | None = None
     download: bool = False
 
@@ -169,10 +183,18 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
     if output.exists():
         raise RequestRefused(f"{output} exists; a package is written into a new folder")
     try:
-        plan = plan_package(request.projects, map_files=request.map_files)
+        plan = plan_package(
+            request.projects,
+            map_files=request.map_files,
+            analysis_sets=request.analysis_sets,
+            results=request.results,
+            download=request.download,
+        )
     except PackageError as exc:
         raise RequestRefused(str(exc)) from exc
     if not plan.complete:
+        placeholders = plan.placeholders + plan.source_placeholders
+        permit = "  To download the files not on this disk and write the package, give --download."
         raise RequestRefused(
             "\n".join(
                 [
@@ -180,6 +202,8 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
                     "(tether package check gives the report):",
                     *(f"  missing: {m}" for m in plan.missing),
                     *(f"  no recorded checksum: {u}" for u in plan.unverified),
+                    *(f"  not on this disk: {p}" for p in placeholders),
+                    *([permit] if placeholders else []),
                 ]
             )
         )
@@ -197,6 +221,7 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
         manifest_sha256=_sha256(output / MANIFEST_NAME),
         files=len(manifest.entries) + 2,
         size=sum(e.size for e in manifest.entries) + shared,
+        notes=plan.notes,
     )
 
 
@@ -255,7 +280,11 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
         _refuse_report_over(Path(request.report), given, download=request.download)
     try:
         check = check_package(
-            request.projects, map_files=request.map_files, download=request.download
+            request.projects,
+            map_files=request.map_files,
+            analysis_sets=request.analysis_sets,
+            results=request.results,
+            download=request.download,
         )
     except PackageError as exc:
         raise RequestRefused(str(exc)) from exc

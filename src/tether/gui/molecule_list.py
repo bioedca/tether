@@ -23,17 +23,19 @@ ranker's, which the shell already holds. The trace values come from the traces t
 already holds, through one Qt-free function, [`trace_values`][], called for a row only when
 the row is drawn or a sort needs it; it opens no file. The number of states is shown once the
 shell gives it ([`MoleculeListView.set_state_counts`][]): after a fit, the number of distinct
-states of each fitted molecule's stored path ([`state_counts`][], #1972). A value that does
-not exist is an empty cell, never a zero.
+states of each fitted molecule's stored path ([`state_counts`][], #1972). When the shell
+reorders the rows it gives each molecule's number back with them, so the column keeps it
+(#2061). A value that does not exist is an empty cell, never a zero.
 
 **Sorting changes the view only (#1928).** A click on a column header sorts the table by that
-column; a second click reverses it. An empty cell sorts last either way, and rows with the
-same value keep their stored order. The rows the shell gives
-([`MoleculeListView.populate`][]) are in the stored order, the ranker's for the pass, and a
-sort never changes it: a list row is still a stored row, the shell's row numbers mean what
-they meant, and nothing is written. **Ranker order** shows the stored order again. The sort
-is taken when it is asked for: a decision made afterwards does not move its row, so the table
-never shifts under the cursor. Next, Previous, the advance after a decision, "Next
+column; a second click reverses it. With the table focused, Shift+Left and Shift+Right sort by
+the column before or after, and Shift+Up and Shift+Down sort up or down (#2141). An empty cell
+sorts last either way, and rows with the same value keep their stored order. The rows the
+shell gives ([`MoleculeListView.populate`][]) are in the stored order, the ranker's for the
+pass, and a sort never changes it: a list row is still a stored row, the shell's row numbers
+mean what they meant, and nothing is written. **Ranker order** shows the stored order again. The
+sort is taken when it is asked for: a decision made afterwards does not move its row, so the
+table never shifts under the cursor. Next, Previous, the advance after a decision, "Next
 undecided" and "Go to recommended" walk the rows in the order the table shows, and
 [`MoleculeListView.order_text`][] says which order that is.
 
@@ -453,12 +455,37 @@ def state_icon(
     colour of its state token ([`STATE_TOKENS`][]). ``recommended`` adds the star of the
     "recommended next" badge (#642) at the top right, in the text colour: filled while the
     molecule is undecided, hollow once it is labeled.
+
+    In a selected row the mark and the star take the colour of the row's text, because no
+    state colour is clear of the selection colour in every theme (#2147). The shape still
+    says the state, and a gap keeps the star apart from the mark.
     """
-    from pyqtgraph.Qt import QtCore, QtGui
+    from pyqtgraph.Qt import QtGui
 
     active = active or theme.current()
+    icon = QtGui.QIcon(
+        _mark_pixmap(
+            curation,
+            active.state(STATE_TOKENS[curation]),
+            star=active.color("text") if recommended else None,
+        )
+    )
+    # Without a pixmap of its own for a selected row, Qt tints the one above with the
+    # selection colour, which fades the mark into the row.
+    selected = active.color("selection-text")
+    icon.addPixmap(
+        _mark_pixmap(curation, selected, star=selected if recommended else None, gap=True),
+        QtGui.QIcon.Mode.Selected,
+    )
+    return icon
+
+
+def _mark_pixmap(curation: str, mark: str, *, star: str | None, gap: bool = False) -> Any:
+    """Draw one state mark in the colour ``mark``, with the badge's star in ``star`` if given."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
     size = 2 * _MARK_PX
-    colour = QtGui.QColor(active.state(STATE_TOKENS[curation]))
+    colour = QtGui.QColor(mark)
     clear = QtGui.QColor(colour)
     clear.setAlpha(0)  # the background round the mark: the state colour, fully transparent
     pixmap = QtGui.QPixmap(size, size)
@@ -478,14 +505,18 @@ def state_icon(
             painter.drawEllipse(box)
         else:
             painter.drawRect(box)
-    if recommended:
-        _draw_star(painter, QtGui.QColor(active.color("text")), filled=curation == UNDECIDED)
+    if star is not None:
+        _draw_star(painter, QtGui.QColor(star), filled=curation == UNDECIDED, gap=gap)
     painter.end()
-    return QtGui.QIcon(pixmap)
+    return pixmap
 
 
-def _draw_star(painter: Any, colour: Any, *, filled: bool) -> None:
-    """Draw a five-pointed star at the top right of a state mark: the badge of #642."""
+def _draw_star(painter: Any, colour: Any, *, filled: bool, gap: bool = False) -> None:
+    """Draw a five-pointed star at the top right of a state mark: the badge of #642.
+
+    ``gap`` first clears the mark under and just round the star, for a star that has the
+    colour of the mark.
+    """
     import math
 
     from pyqtgraph.Qt import QtCore, QtGui
@@ -498,9 +529,16 @@ def _draw_star(painter: Any, colour: Any, *, filled: bool) -> None:
         )
         for k, radius in enumerate([outer, inner] * 5)
     ]
+    star = QtGui.QPolygonF(points)
+    if gap:
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Clear)
+        painter.setPen(QtGui.QPen(colour, 6))
+        painter.setBrush(colour)
+        painter.drawPolygon(star)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceOver)
     painter.setPen(QtGui.QPen(colour, 1.5))
     painter.setBrush(colour if filled else QtCore.Qt.BrushStyle.NoBrush)
-    painter.drawPolygon(QtGui.QPolygonF(points))
+    painter.drawPolygon(star)
 
 
 @functools.cache
@@ -596,9 +634,14 @@ def _qt_classes() -> tuple[type, type]:
         ``currentRow``, ``setCurrentRow``, ``currentRowChanged``, ``count``, ``item``,
         ``setRowHidden`` and ``isRowHidden`` take and give stored rows, whatever order the
         table shows; the arrow keys move in the order shown.
+
+        The arrow keys with Shift ask for a sort (#2141): ``sortStepped`` gives ``-1`` or ``1``,
+        the column to the left or right, and ``sortTurned`` whether the order is descending.
         """
 
         currentRowChanged = QtCore.Signal(int)  # noqa: N815 - the list's signal name
+        sortStepped = QtCore.Signal(int)  # noqa: N815 - as the signal above
+        sortTurned = QtCore.Signal(bool)  # noqa: N815 - as the signal above
 
         def __init__(self, cell: Callable[[int, int, Any], Any]) -> None:
             super().__init__()
@@ -616,6 +659,10 @@ def _qt_classes() -> tuple[type, type]:
             self.setShowGrid(False)
             self.setAlternatingRowColors(True)
             self.setAccessibleName("Molecules")
+            self.setAccessibleDescription(
+                "Shift+Left and Shift+Right choose the column that sorts the list. Shift+Up and "
+                "Shift+Down choose the direction."
+            )
             rows = self.verticalHeader()
             rows.hide()
             # One row height for all rows: the view then lays out thousands of rows without
@@ -635,6 +682,19 @@ def _qt_classes() -> tuple[type, type]:
         def table_model(self) -> Any:
             """The item model, its rows in the order the table shows."""
             return self._model
+
+        def keyPressEvent(self, event: Any) -> None:  # noqa: N802 - Qt's name
+            keys, held = QtCore.Qt.Key, QtCore.Qt.KeyboardModifier
+            # macOS marks each arrow key as a keypad key, so only these modifiers count.
+            chord = held.ShiftModifier | held.ControlModifier | held.AltModifier | held.MetaModifier
+            if event.modifiers() & chord == held.ShiftModifier:
+                if event.key() in (keys.Key_Left, keys.Key_Right):
+                    self.sortStepped.emit(1 if event.key() == keys.Key_Right else -1)
+                    return
+                if event.key() in (keys.Key_Up, keys.Key_Down):
+                    self.sortTurned.emit(event.key() == keys.Key_Down)
+                    return
+            super().keyPressEvent(event)
 
         def _on_current(self, current: Any, _previous: Any) -> None:
             row = self._model.order[current.row()] if current.isValid() else -1
@@ -709,6 +769,27 @@ def _qt_classes() -> tuple[type, type]:
             return self._model.order[table_row]
 
     return _MoleculeModel, MoleculeTable
+
+
+@functools.cache
+def _go_to_field_class() -> type:
+    """Make the class of the **Go to molecule** field on first use (importing costs no Qt)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class _GoToField(QtWidgets.QLineEdit):
+        """A field that keeps its Enter.
+
+        A plain ``QLineEdit`` passes Enter on to its parent after ``returnPressed``. By then the
+        molecule list has the focus, so the curation keys took it as **Jump to movie spot**
+        (#2141).
+        """
+
+        def keyPressEvent(self, event: Any) -> None:  # noqa: N802 - Qt's name
+            super().keyPressEvent(event)
+            if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+                event.accept()
+
+    return _GoToField
 
 
 def MoleculeTable(cell: Callable[[int, int, Any], Any]) -> Any:  # noqa: N802 - a lazy class
@@ -800,6 +881,8 @@ class MoleculeListView:
         self._sync_order_controls()
         header = self._table.horizontalHeader()
         header.sectionClicked.connect(self._on_header_clicked)
+        self._table.sortStepped.connect(self._on_sort_stepped)
+        self._table.sortTurned.connect(self._on_sort_turned)
         header.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(
             lambda pos: self._columns_menu.popup(header.mapToGlobal(pos))
@@ -822,7 +905,7 @@ class MoleculeListView:
         bar = QtWidgets.QWidget()
         row = QtWidgets.QHBoxLayout(bar)
         row.setContentsMargins(0, 0, 0, 0)
-        self._go_to = QtWidgets.QLineEdit()
+        self._go_to = _go_to_field_class()()
         self._go_to.setAccessibleName("Go to molecule")
         self._go_to.setPlaceholderText("Go to molecule: number, name or id")
         self._go_to.setToolTip(
@@ -965,6 +1048,11 @@ class MoleculeListView:
         return tuple(self._scores)
 
     @property
+    def state_counts(self) -> tuple[int | None, ...]:
+        """The number of states of every row's idealized path, in list order; ``None`` for none."""
+        return tuple(self._n_states)
+
+    @property
     def recommended_rows(self) -> tuple[int, ...]:
         """The list rows with the "recommended next" badge (#642), in list order."""
         return tuple(row for row, on in enumerate(self._recommended) if on)
@@ -991,14 +1079,17 @@ class MoleculeListView:
         states: Sequence[MoleculeState | None],
         scores: Sequence[float | None] = (),
         traces: Sequence[Any] = (),
+        n_states: Sequence[int | None] = (),
     ) -> None:
         """Fill the table with one row for each of ``names``, marked with ``states``.
 
         ``names`` are in the stored order. ``states``, ``scores`` (the ranker's score of each
-        row, #639) and ``traces`` (the [`TraceView`][tether.gui.trace_dock.TraceView] of each
-        row, whose values [`trace_values`][] gives when a row is drawn, #1928) are in the
-        same order; a shorter sequence leaves the remaining rows without one. A column sort
-        that is on sorts the new rows too.
+        row, #639), ``traces`` (the [`TraceView`][tether.gui.trace_dock.TraceView] of each
+        row, whose values [`trace_values`][] gives when a row is drawn, #1928) and
+        ``n_states`` (the number of states of each row's idealized path, as
+        [`set_state_counts`][] shows it, #2061) are in the same order; a shorter sequence
+        leaves the remaining rows without one. A column sort that is on sorts the new rows
+        too.
         """
         count = len(names)
         self._names = list(names)
@@ -1006,7 +1097,7 @@ class MoleculeListView:
         self._scores = [scores[i] if i < len(scores) else None for i in range(count)]
         self._traces = [traces[i] if i < len(traces) else None for i in range(count)]
         self._values = [None] * count
-        self._n_states = [None] * count
+        self._n_states = [n_states[i] if i < len(n_states) else None for i in range(count)]
         self._recommended = [False] * count
         self._recommended_movie = None
         self._table.reset_rows(count)
@@ -1299,6 +1390,23 @@ class MoleculeListView:
     def _on_header_clicked(self, index: int) -> None:
         key = COLUMNS[index].key
         descending = self._sort is not None and self._sort[0] == key and not self._sort[1]
+        self.sort_by(key, descending=descending)
+
+    def _on_sort_stepped(self, step: int) -> None:
+        """Sort by the shown column ``step`` places on, as a first click on its header does.
+
+        The last column leads to the first. With no sort, the first or the last column sorts.
+        """
+        shown = self.shown_columns()
+        if self._sort is not None and self._sort[0] in shown:
+            place = (shown.index(self._sort[0]) + step) % len(shown)
+        else:
+            place = 0 if step > 0 else -1
+        self.sort_by(shown[place])
+
+    def _on_sort_turned(self, descending: bool) -> None:
+        """Sort the sorted column, or the first one, in the direction asked for."""
+        key = self._sort[0] if self._sort is not None else self.shown_columns()[0]
         self.sort_by(key, descending=descending)
 
     def _sort_value(self, row: int, key: str) -> Any:

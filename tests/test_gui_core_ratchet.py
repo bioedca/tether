@@ -43,7 +43,7 @@ ALLOWED: dict[str, int] = {
     "gui/shell.py: tether.io.schema.create_project": 1,
     "gui/shell.py: tether.project.analysis_import.read_analysis_only_marker": 1,
     "gui/shell.py: tether.project.core.Project": 2,
-    "gui/shell.py: tether.project.lock": 3,
+    "gui/shell.py: tether.project.lock": 2,
     "gui/shell.py: tether.project.lock.DEFAULT_STALENESS_TIMEOUT_S": 1,
     "gui/shell.py: tether.project.lock.LockedError": 5,
     "gui/shell.py: tether.project.lock.RecoveryAction": 5,

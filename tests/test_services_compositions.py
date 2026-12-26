@@ -179,7 +179,7 @@ def test_a_missing_project_is_named_for_every_series(modelled, tmp_path) -> None
     assert opened.found == ()
 
 
-@pytest.mark.parametrize("version", [0, 6, "1", "2", "3", "4", None, True])
+@pytest.mark.parametrize("version", [0, 7, "1", "2", "3", "4", None, True])
 def test_an_unknown_format_version_is_refused(modelled, tmp_path, version) -> None:
     project, keys = modelled
     out = tmp_path / "c.json"
@@ -1668,26 +1668,26 @@ def test_a_recipe_step_without_the_efficiency_still_reads() -> None:
     assert again == corrected
 
 
-# --- the footer of the figure (#946, format version 5) -----------------------------------
+# --- the footer of the figure (#946, format version 6) -----------------------------------
 
 
 @pytest.mark.parametrize("own", ["My own footer.", ""])
-def test_an_edited_or_hidden_footer_saves_as_version_5_and_opens_again(
+def test_an_edited_or_hidden_footer_saves_as_version_6_and_opens_again(
     modelled, tmp_path, own
 ) -> None:
     project, _keys = modelled
     out = tmp_path / "footer.json"
     saved = _save(out, project, ["all"], model=MODEL, settings=(f"footer={json.dumps(own)}",))
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == 5 == COMPOSITION_VERSION
+    assert data["version"] == 6 == COMPOSITION_VERSION
     assert data["parameters"]["settings"] == {"footer": own}
     opened = run(OpenCompositionRequest(path=str(out))).composition
     assert opened == saved.composition
     assert dict(opened.settings) == {"footer": own}
 
-    data["version"] = 4
+    data["version"] = 5
     out.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(RequestRefused, match="version 4 composition has no setting 'footer'"):
+    with pytest.raises(RequestRefused, match="version 5 composition has no setting 'footer'"):
         run(OpenCompositionRequest(path=str(out)))
 
 

@@ -183,6 +183,20 @@ def test_corrupt_lock_is_judged_by_its_file_age(project_path, me) -> None:
     assert stale.action is RecoveryAction.TAKE_OVER
 
 
+def test_a_lock_that_is_not_utf8_is_judged_as_corrupt(project_path, me) -> None:
+    """Undecodable bytes get the verdict of a lock that is not JSON (#2195)."""
+    lp = lock.lock_path(project_path)
+    lp.write_bytes(b"\xff\xfe")
+
+    verdict = lock.lock_recovery(project_path, identity=me)
+
+    assert verdict is not None
+    assert verdict.corrupt is True
+    assert verdict.owner is None
+    assert verdict.action is RecoveryAction.NONE
+    assert lp.read_bytes() == b"\xff\xfe"
+
+
 # --- the guarded steal --------------------------------------------------------
 
 

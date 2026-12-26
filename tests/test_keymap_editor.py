@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 
 import pytest
 
@@ -147,6 +148,23 @@ def test_a_keymap_saved_before_the_large_window_steps_gains_them(tmp_path) -> No
     for minus in (key.Key_Minus, key.Key_Underscore):
         assert rows[chord_label(int(minus), _SHIFT)] == "Analysis-window start −10"
     assert rows[chord_label(int(key.Key_Equal), _SHIFT)] == "Analysis-window start +10"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_plus_key_of_a_chord_is_named(tmp_path) -> None:
+    """``Shift++`` is ``Shift+Plus`` (#2142); macOS shows ``⇧+``, with no joining ``+``."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.keymap_editor import chord_label
+
+    plus = int(QtCore.Qt.Key.Key_Plus)
+    shown = chord_label(plus, _SHIFT)
+    assert shown == ("⇧+" if sys.platform == "darwin" else "Shift+Plus")
+    assert chord_label(plus) == "+"
+    rows = dict(Keymap.default().cheatsheet())
+    assert rows[shown] == "Analysis-window start +10"
+    assert not [label for label in rows if label.endswith("++")]
 
 
 @pytest.fixture
@@ -550,6 +568,25 @@ def test_a_shortcut_dialog_stays_on_a_small_screen(launch, qapp, monkeypatch, na
     qapp.processEvents()
     assert dialog.height() < 400
     assert table.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_key_fields_hint_is_whole_in_the_smallest_editor(launch, qapp) -> None:
+    # #2146: how much room the field got came from the table, whose width differs by system.
+    from pyqtgraph.Qt import QtWidgets
+
+    editor = launch().show_keymap_editor()
+    editor.dialog.resize(editor.dialog.minimumSizeHint())
+    qapp.processEvents()
+    field = editor.capture_field
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    element = QtWidgets.QStyle.SubElement.SE_LineEditContents
+    room = field.style().subElementRect(element, option, field).width() - 4  # Qt's own margins
+    hint = field.placeholderText()
+    assert hint == "Click here, then press a key"
+    assert field.fontMetrics().horizontalAdvance(hint) <= room
 
 
 @pytest.mark.gui

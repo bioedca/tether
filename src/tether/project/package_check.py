@@ -28,6 +28,8 @@
   that keeps every source when there are too many files, and, when the package is larger
   than one record can get, to keep it on this computer and ask Zenodo support or use
   another repository.
+* **Notes.** The notes of the plan say what changed since an analysis set was frozen or a
+  result was exported. They do not stop the package (#2431).
 
 [`PackageCheck.to_json`][] gives the result and the advice as one JSON report. The report
 holds local paths of this computer, so it is not a file of the package.
@@ -151,7 +153,9 @@ class PackageCheck:
     ``unverified`` names each source whose project records no checksum, and
     ``wrong_checksum`` each file that is not the one its project records or that changed
     during the check. ``placeholders`` names each file that was not read because a cloud
-    provider keeps its data, with the bytes that its read downloads. ``size`` and
+    provider keeps its data, with the bytes that its read downloads. ``notes`` says what
+    changed since an analysis set was frozen or a result was exported
+    (``PackagePlan.notes``); a note does not make a package not ready. ``size`` and
     ``files`` count the files that were found, ``manifest.json`` and ``README.txt``
     included; a project or a map file that was not read is not counted. ``inputs`` holds the
     projects and map files that were given and each source that was found (a source that
@@ -170,6 +174,7 @@ class PackageCheck:
     limits: RecordLimits
     inputs: tuple[Path, ...] = ()
     placeholders: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
 
     @property
     def sources_ok(self) -> bool:
@@ -255,6 +260,7 @@ class PackageCheck:
             "unverified": list(self.unverified),
             "wrong_checksum": list(self.wrong_checksum),
             "placeholders": list(self.placeholders),
+            "notes": list(self.notes),
             "relink": relink,
             "size": self.size,
             "files": self.files,
@@ -295,6 +301,8 @@ def check_package(
     projects: Iterable[str | os.PathLike[str]],
     *,
     map_files: Iterable[str | os.PathLike[str]] = (),
+    analysis_sets: Iterable[str] = (),
+    results: Iterable[str] = (),
     located: Mapping[tuple[str | os.PathLike[str], str], str | os.PathLike[str]] | None = None,
     download: bool = False,
     limits: RecordLimits = ZENODO_RECORD_LIMITS,
@@ -304,8 +312,8 @@ def check_package(
 ) -> PackageCheck:
     """Check the package of ``projects`` before it is written or uploaded (FR-DEPOSIT-2).
 
-    The plan is [`plan_package`][tether.project.package.plan_package] with ``map_files``
-    and ``located`` (the project and the source id of a
+    The plan is [`plan_package`][tether.project.package.plan_package] with ``map_files``,
+    ``analysis_sets``, ``results`` (#1853) and ``located`` (the project and the source id of a
     [`MissingSource`][tether.project.package.MissingSource], and the file found again for
     it). Each source of the plan is then read once with the link-again step of #638,
     [`check_relocated`][tether.services.movie_locations.check_relocated], against the
@@ -348,7 +356,13 @@ def check_package(
         cancel.raise_if_cancelled()
     projects, map_files = tuple(projects), tuple(map_files)
     plan = plan_package(
-        projects, map_files=map_files, located=located, download=download, cancel=cancel
+        projects,
+        map_files=map_files,
+        analysis_sets=analysis_sets,
+        results=results,
+        located=located,
+        download=download,
+        cancel=cancel,
     )
     # A source with the recorded checksum and the name of another enters the package once,
     # but each of them is read: an intact copy never hides a changed one (#958).
@@ -406,4 +420,5 @@ def check_package(
             *plan.unverified_sources,
         ),
         placeholders=tuple(placeholders),
+        notes=plan.notes,
     )

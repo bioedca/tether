@@ -158,9 +158,11 @@ Press **G** to hide or show the grid of the plots.
 
 The mouse wheel zooms a plot and a drag pans it. To see the whole trace again, click
 **Reset view** above the plots. The Home key and **Curation → Reset trace view** do the same.
-The intensity and FRET plots go back to the whole trace, and the FRET axis to 0 to 1. A new
-molecule also shows its whole trace, unless the **Keep zoom** box is on. While the two time
-plots show different time ranges, the intensity plot shows its own time values too.
+
+The intensity and FRET plots go back to the whole trace, and the FRET axis to 0 to 1. The
+cross-correlation plot and the histograms go back to their full range. A new molecule also
+shows its whole trace, unless the **Keep zoom** box is on. While the two time plots show
+different time ranges, the intensity plot shows its own time values too.
 
 After [Idealize project](idealize.md), the fitted path of the selected molecule is a wide
 stepped line drawn over the FRET trace. The E histogram beside it has a line at each state
@@ -178,6 +180,16 @@ hide or show the path and its lines. This changes the view only. The path stays 
 1. Press **Right arrow** or **Down arrow** for the next molecule.
 2. Press **Left arrow** or **Up arrow** for the previous one.
 3. Or click a name in the list.
+
+A table of the **Factor review** dock is different while it has the focus. There,
+**Up arrow** and **Down arrow** choose a row of the table. **Left arrow** and
+**Right arrow** still change the molecule. **Process → Review factors** opens the dock and moves
+the focus to the list of its pages. **Up arrow** and
+**Down arrow** then choose a page, and **Space** opens the list. The molecule stays the same.
+
+The lists **Condition** and **Source** on the page **Bleedthrough** keep the same keys while one
+of them has the focus. **Up arrow** and **Down arrow** choose an entry, and **Space** opens the
+list. The molecule stays the same and gets no label.
 
 ### See the state of each molecule
 
@@ -224,6 +236,14 @@ Click the header of a column to sort the list by that column. Click it again to 
 other direction. Text sorts from A to Z first, and numbers from low to high first. Empty
 cells are always last. Molecules with the same value keep their order.
 
+You can also sort with the keyboard. Press **Tab** until the list has the focus. Then use the
+arrow keys with Shift:
+
+- Shift+Right and Shift+Left sort by the next or the previous column that the list shows.
+  After the last column comes the first one again.
+- Shift+Up sorts that column from A to Z, or from low to high. Shift+Down sorts it in
+  the other direction.
+
 A sort changes only what the list shows. It does not change the ranker's order. It writes
 nothing to the project, and it does not change the recommended molecules. While a column
 sorts the list, a line above the list names the order, for example
@@ -234,9 +254,9 @@ The arrow keys and **Next undecided molecule** go through the molecules in the o
 list shows. So does the move to the next molecule after an accept or a reject. The status bar
 says which order that is, for example `Molecule mol-7 (1/412, sorted by Score, high to low)`.
 
-The sort is done when you click. A later accept or reject does not move the row, so the
-list does not move under the selection. Click the header again to sort with the new
-values.
+The sort is done when you click or press the keys. A later accept or reject does not move the
+row, so the list does not move under the selection. Click the header again, or press Shift+Up
+or Shift+Down, to sort with the new values.
 
 ### Go to a molecule
 
@@ -281,7 +301,7 @@ them. The box changes only those. It changes no label, no row of the list and no
 When no molecule is undecided, the status bar reads `No undecided molecule is left`. When the box hides the undecided molecules, the status bar says how many it hides.
 
 The box and **Next undecided molecule** need extracted traces. Until the project has them,
-both are off and their tooltip names the step to do first.
+both are off. The tooltip of the box and the **Curation** menu name the step to do first.
 
 ### See the ranker's order and the feature values
 
@@ -316,8 +336,9 @@ When molecules have no feature values, the dock says how many have none. Click *
 to compute them.
 
 The computation runs as a job. The status bar shows its progress and a **Cancel** button. A
-cancel writes nothing. When the job ends, the ranker fits again. The command line does the same
-with [`tether compute-feature-values`](../cli.md#tether-compute-feature-values).
+cancel writes nothing. When the job ends, the ranker fits again. A search that is open in the
+**Similar traces** dock also runs again. The command line computes the same values with
+[`tether compute-feature-values`](../cli.md#tether-compute-feature-values).
 
 <a id="keep-the-conditions-model"></a>
 
@@ -336,6 +357,10 @@ A model file can run code when it loads. So the application loads a model file o
 you choose it. To load it, select **Load model…** and choose the file. Choose only a model
 file from a person that you trust. The application trusts the chosen version of the file
 until you quit it. It also trusts each model that it saves.
+
+A model file can also appear after you open the project. **Seed from another condition…** and
+**Retrain model** do not use such a file. The dock then says why, and both buttons are off.
+Load the file, or remove it and select another molecule of the condition.
 
 When a model file changes after you chose it, choose it again. A loaded model sorts the
 movies of its condition. **Load model…** can also choose another file. That model sorts the
@@ -364,6 +389,12 @@ Only the condition-owner curator saves the model. The application takes the mode
 when it loads the model. When another session holds the lock, **Retrain model** is off. The
 dock and its tooltip name the session that holds it. The model still sorts the list. A
 project that is open read-only cannot retrain either.
+
+When you [correct a condition](#name-the-conditions), the dock follows it. After you close the
+**Conditions** window, the dock shows the corrected condition and its model. **Retrain model**
+then trains that model. A loaded model sorts the next movies of its condition, and the movie
+that is open keeps its order. The model file of the old condition does not change. A retrain that
+was running for the old condition is not saved, and the dock says so.
 
 ### Seed a condition from another condition
 
@@ -396,6 +427,11 @@ Each score above one half becomes a provisional accept, and each other score a p
 reject. These labels go to the label log of the project with the source `cross-condition-seed`.
 They do not change the accept or reject state of a molecule. Your own label of a molecule
 replaces its seed label.
+
+Only the session that holds the lock of the new condition's model can save that model. When
+another session holds the lock, the application refuses the seed and writes no label. The message
+names the session that holds the lock. After that session ends, open the project again and seed
+the condition.
 
 Then the application fits the model of the new condition and saves it. The fit uses the seed
 labels and your labels. Each seed label has the weight w₀ / (1 + n), where n is the number of
@@ -437,6 +473,11 @@ ranker learns from it as from any other reject.
 To take back the whole action, choose **Edit → Undo threshold-reject**. One undo gives
 each of its molecules back its earlier state.
 
+A write can fail part way, for example when the disk is full. Then the status bar gives the
+molecules that are rejected and those that are not. A molecule can also be rejected with no
+stored reason. The undo takes back every molecule that is rejected. A redo after it stores the
+missing reason, with the threshold and the model of the action.
+
 **Threshold-reject…** is off until the ranker's scores arrive. Point at it to see why.
 
 ### Find the traces like the selected one
@@ -452,8 +493,8 @@ to the same spread. Thus a feature with large values does not decide the order a
 header names the features that the distance uses. A feature with one value for all the
 molecules adds nothing, and the header says so.
 
-A molecule with an undefined feature value has no distance. The dock does not list it, and the
-header gives the count of such molecules.
+A molecule with a missing or undefined feature value has no distance. The dock does not list
+it, and the header gives the count of such molecules.
 
 The box at the top of the dock sets where Tether searches. Select
 **This condition in this project** to search all the movies of the molecule's condition. Select
@@ -479,6 +520,11 @@ To give one category to several molecules of the dock:
 
 Each molecule gets its own entry in the edit log of the project, and its own step for
 **Edit → Undo**. The dock does not accept or reject several molecules at once.
+
+When a write fails, Tether stops there. The status bar names the molecule of that write and
+gives its stored category, which the dock shows too. The molecules before it keep the new
+category. When Tether cannot read a molecule's state before or after its write, the molecule has
+no undo step. The status bar then names that molecule.
 
 The search needs the feature values of the project. When they are missing, the dock and the
 status bar say why there is no result. The dock then shows **Compute now**. When the values are
@@ -520,6 +566,10 @@ why.
 The **Movie** panel follows the list. When you select a molecule, the panel shows the
 molecule's own movie and puts its donor spot in the center. If the molecule is in another
 movie, the panel changes to that movie, and the **Movie** box names it.
+
+When no movie is shown, the project has no **Movie** panel. The **Movie** box then names the
+movie of the selected molecule. When the cause is the movie file, the reason follows the name,
+for example `movie_011.tif (file missing)`.
 
 After you move the view or choose another movie, go back to the spot of the selected molecule:
 
@@ -590,7 +640,8 @@ and Ctrl+3 for Analyze. On macOS, use Cmd.
 
 The section bar also shows the next step that `tether status` gives for the open project.
 Click **Go to** on the bar to open the section of that step. A project made from imported
-traces opens in **Curate and correct**.
+traces opens in **Curate and correct**. While a background task runs, the bar keeps its step.
+The window reads the next step again when the task ends.
 
 In the section of the next step, the bar has no **Go to** button. It names the control to use
 instead, such as the keys that accept and reject. In a narrow window, a long step ends in "…".
@@ -598,8 +649,11 @@ Point at it to read all of it.
 
 A control that needs an earlier step is disabled. Its tooltip names the missing step and
 says what to do, and a screen reader reads the same text. To open the section of that step,
-click **Go to this step**. For a menu command it is the next item in the same menu. For a
-button it is next to the button.
+click **Go to this step**. For a button it is next to the button. For a menu command it is
+the next item in the same menu.
+
+In the **Curation** menu, some commands of a group share the item. In the submenus
+**Assign category** and **Move analysis window** it is the last item.
 
 While no project is open, the text is "Open or import a project first." The text for each
 step is:
@@ -619,8 +673,19 @@ The same table is `REQUIREMENTS` in
 
 Some controls work only at some steps of the corrections. They are **Process → Run
 correction pass…** and the buttons of the **Corrected review** panel. When one of them is
-disabled, its tooltip and the status bar say what it needs. They also say where the
-corrections are and what to do next. That table is `STATE_REQUIREMENTS` in the same module.
+disabled, its reason says what it needs. It also says where the corrections are and what to do
+next. A button has the reason in its tooltip. That table is `STATE_REQUIREMENTS` in the same
+module.
+
+To see why a menu command is disabled, open its menu. On every system, the reason is gray
+text above the first command that it is for. It shows once for all the commands of that menu
+with the same reason. You cannot choose it. **Run correction pass…** says there what it needs.
+
+On Windows and Linux, the tooltip of the command gives the reason too. The macOS menu bar
+shows no tooltip. On no system does the status bar give the reason for a disabled command.
+
+In a read-only project, **Process → Conditions…** and **Process → Import return leg…** are
+disabled. The **Process** menu gives the reason, and so does the banner **Read-only project**.
 
 The menu commands use your operating system's standard keys. Each key includes a modifier
 key or is a function key, so no menu command replaces a curation key. On macOS, use Cmd
@@ -684,7 +749,9 @@ setting for the next start. A script that opens the window can also set it with
 `TetherShell(advance_after_curation=False)`.
 
 When a button has the keyboard focus, **Space** and **Enter** push that button. They do not
-accept the molecule or jump to it. Click the molecule list to curate with the keys again.
+accept the molecule or jump to it. On a check box, such as **File order**, **Space** selects or
+clears the box and does not accept the molecule. Click the molecule list to curate with the
+keys again.
 
 ### Give a reject its reason
 
@@ -842,8 +909,8 @@ list.
 
 - **Add**: type a name in the field and press **Enter** or click **Add**. The new name goes
   at the end of the list and takes the next number key. The window stays open, and the field
-  is empty for the next name. **Enter** never closes the window: click **Close** when you are
-  done.
+  is empty for the next name. **Enter** in the field or the list never closes the window:
+  click **Close** when you are done.
 - **Rename**: click a name, change it in the field and click **Rename**. The name keeps its
   number key. Each molecule that had the old name gets the new name. The molecule edit log
   records each one, with the reason `category renamed from` the old name `to` the new name.
@@ -869,6 +936,9 @@ Two names in one list cannot be the same. A name that is already in the list is 
 and the window says why. The changes save to the project at once. They are not available
 when the project is read-only.
 
+A condition that is not named yet cannot have a category. The window then tells you to
+[name the condition](#name-the-conditions) first.
+
 The digits and letters type into the name field of this window. There they never curate.
 
 ### Name the conditions
@@ -881,7 +951,9 @@ molecules, its status and its tags. The status is one of these:
 - **not named yet**: the project does not keep its details yet. To name each of these
   conditions from its movie file names, click **Use the names from the file names**. When the
   file names cannot name a condition, it shows as *Unnamed condition 1*, *2* and so on. Name
-  it yourself.
+  it yourself. The **Files** column shows which movies it holds. It gives the name of one file
+  and the number of other files. When you name another condition, the *1* or *2* can change,
+  but the files do not. The column shows only while a condition has no name.
 - **needs checking**: its details changed after it was named. Name it again.
 
 To name a condition yourself, select it and click **Name this condition…**. You can also
@@ -897,8 +969,9 @@ Every molecule of the condition takes the new name. If the new details are the d
 another condition, Tether asks first. The two conditions become one only when you click
 **Yes**. The project logs each new name, with your curator name.
 
-The project file and the command line use technical terms for the same things. This list
-gives each word of the window and its technical term:
+The project file and the command line use technical terms for the same things. At the Expert
+detail level, the window shows these terms and the condition ids too. This list gives each word
+of the window and its technical term:
 
 - **named** is `ok`: the condition id of the molecules has its row in the conditions table.
 - **not named yet** is `dangling`: no row of the conditions table has that condition id.
@@ -987,6 +1060,14 @@ Undo does not take back a correction pass, an idealization, an import or a chang
 
 Sometimes Tether cannot read a molecule's state around an action, or a write fails part way.
 Then Tether keeps what was stored and removes that molecule's actions from both lists.
+
+The undo or redo of some actions writes several molecules, and it can fail part way. These are a
+threshold reject, **Mark photobleach for all molecules** and the rename of a category. Then the
+status bar gives the molecules that were written back and those that were not. It names at most
+ten of each. The **Messages** panel names them all under the message. The action leaves the
+lists, so correct the other molecules by hand.
+
+A rename writes the category list first, and the message says when the list is written back.
 
 An import or a bulk reject can also change a molecule after an action on the list. Then the
 undo of that action does not run. The status bar says so, and the molecule's actions leave
@@ -1100,6 +1181,9 @@ computer that several people share under one login. Decisions you make after tha
 new name. Decisions already recorded keep their name. Leave the field empty to go back to your
 login name. The application keeps the name for your next session on this computer.
 
+If the application refuses a name, for example because it contains a control character, the
+earlier name still applies. The status bar gives the reason until you click **Dismiss**.
+
 From a script, pass the name with
 `labeler=`. For example, this script un-rejects every rejected molecule in the project and
 credits the change to `your-name`. Close the Tether application window first. Then run the
@@ -1154,11 +1238,13 @@ Only one Tether window at a time can write a project. When another curator holds
 project opens read-only and a banner says who holds it. You can still curate. Click
 **Curate into my own copy…** on the banner and choose a file for your copy. The application
 suggests a name beside the project with your curator name in it, for example
-`movie.ana.tether`.
+`movie.ana.tether`. The copy cannot have the file name of the project, also not in another
+folder.
 
 The application copies the traces, the movies and the curation state into that file. Then it
 opens the file, and you can write it. It only reads the locked project. The window title and
-the status bar say `Personal copy of movie.tether`.
+the status bar say `Personal copy of movie.tether`. You can save the copy in another folder: it
+still finds the movies of the project where they are.
 
 Accept, reject and undo work as usual, and each decision goes into the curation log of your
 copy. The copy does not take the curation log of the project or its ranker models. Other
@@ -1179,7 +1265,13 @@ Click **Merge** to write, or **Cancel** to write nothing. The merge only adds ro
 curation log. It never changes or removes a row. A molecule that you had not decided takes the
 decision of the copy. A molecule where the two decisions differ keeps your decision.
 
+After the merge, the molecule list, the plot in **Analyze** and the next step show the merged
+labels.
+
 If a copy changed after the preview, the merge writes nothing. Then choose the copies again.
+
+If the merge of a later copy fails, the copies before it stay merged. The status bar names them
+and each condition whose ranker model needs a retrain.
 
 Choose the filter **Curators disagree** in the molecule list to see these molecules, and
 accept or reject each one. A file that is not a copy of this project is refused, and nothing
@@ -1198,15 +1290,30 @@ computer:
 - Whether the application opens your last project when it starts.
 - The theme, whether accept and reject show the next trace, and the detail level.
 - The default work folder, and the folder you last chose to save each kind of file in.
+- The columns that the molecule list shows, and their widths.
 - Which first-use hints have shown.
 
-**Edit → Preferences…** shows these settings in one window, with the trace colors and the
-update check. On macOS the item is in the application menu, **Tether**. A change
-takes effect at once. The menu items of each setting still work, for example **View → Theme**.
-They show the same value as the window.
+**Edit → Preferences…** shows these settings in one window:
+
+- The curator name.
+- The theme.
+- The trace colors.
+- The detail level.
+- The default work folder.
+- Whether the application opens your last project when it starts.
+- Whether accept and reject show the next trace.
+- The update check.
+
+On macOS the item is in the application menu, **Tether**. A change takes effect at once. Some
+of these settings also have a menu item, for example **View → Theme**. The menu item and the
+window show the same value.
+
+The window does not show the other things that the application remembers. To change the columns
+of the molecule list, see [Choose the columns of the list](#choose-the-columns-of-the-list). To
+see the first-use hints again, click **Show first-use hints again** in the window.
 
 **Theme** offers eight themes for the window, four light and four dark, and **System**. The
-picture under it shows a theme when you point at its name in the list. The window changes when you
+picture beside it shows a theme when you point at its name in the list. The window changes when you
 select the name. The plots and the movie viewer change with it.
 
 **Default work folder** is where a save dialog starts when no project is open. **Extract…**
@@ -1218,8 +1325,8 @@ folder, the default. It does not clear the folders you chose for each kind of fi
 project open, a save dialog starts in the folder of the project.
 
 **Detail level** is **Simple** or **Expert**, and Simple is the default. Expert is for more
-options and the full identifiers. In this version the application keeps the setting, but no
-page changes with it yet.
+options and the full identifiers. The pages and windows that follow the setting change at once,
+with no restart.
 
 When you start the application without a project, it opens the top project of
 **File → Open recent** again. Then it shows the section of the next step that `tether status`

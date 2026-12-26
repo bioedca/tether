@@ -16,6 +16,7 @@ The stores are the two-condition stores of ``tests/test_project_drift.py``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -537,6 +538,149 @@ def test_a_seed_without_the_lock_or_with_a_failed_write_is_refused(tmp_path, mon
 
     with pytest.raises(CommandFailed, match="cannot read"):
         write_seed_held(Gone(), source, cond_b, advisory, override=False)
+
+
+def test_the_models_lock_is_held_from_the_seed_labels_to_the_fit(tmp_path) -> None:
+    from tether.project.lock import LockIdentity, lock_path, steal_lock
+    from tether.project.model_artifact import model_writer
+    from tether.services import RequestRefused
+    from tether.services.ranking import ModelSession
+    from tether.services.ranking_seed import seed_model_lock
+
+    path = tmp_path / "b.tethermodel"
+    other = LockIdentity(host="lab-2", user="other", pid=1)
+    session = ModelSession.open("b", path)
+    entered = []
+    with (
+        model_writer(path, identity=other),
+        pytest.raises(RequestRefused, match="other@lab-2 holds the model's lock"),
+        seed_model_lock(session),
+    ):
+        entered.append("held by another session")
+    assert not entered and not session.owner
+
+    # A seed that writes nothing gives back the lock that it took.
+    with pytest.raises(RequestRefused, match="nothing to seed"), seed_model_lock(session):
+        assert session.owner
+        raise RequestRefused("nothing to seed")
+    assert not session.owner and not lock_path(path).exists()
+
+    # The lock stays for the fit, and a later refused seed does not release it.
+    with seed_model_lock(session):
+        pass
+    assert session.owner and lock_path(path).exists()
+    with pytest.raises(RequestRefused, match="nothing to seed"), seed_model_lock(session):
+        raise RequestRefused("nothing to seed")
+    assert session.owner
+
+    # A lock that was stolen since is not a lock that this session holds.
+    steal_lock(path, identity=other)
+    with pytest.raises(RequestRefused, match="other@lab-2"), seed_model_lock(session):
+        entered.append("stolen")
+    assert not entered and not session.owner
+    assert lock_path(path).exists()  # the other session's lock is not touched
+
+
+def test_a_seed_is_refused_when_the_model_file_exists(tmp_path) -> None:
+    from tether.ml.persistence import save_model
+    from tether.services import RequestRefused
+    from tether.services.ranking import ModelSession
+    from tether.services.ranking_seed import seed_model_lock
+
+    path = tmp_path / "m.tethermodel"
+    trusted: set[str] = set()
+    model, _, _ = _toy_fit()
+    session = ModelSession.open(model.condition_id, path, trusted=trusted)
+    save_model(model, path)  # another session saved the first model
+    with (
+        pytest.raises(RequestRefused, match="only after you choose it"),
+        seed_model_lock(session),
+    ):
+        raise AssertionError("a file that is not trusted")
+    trusted.add(hashlib.sha256(path.read_bytes()).hexdigest())
+    with pytest.raises(RequestRefused, match="has a model"), seed_model_lock(session):
+        raise AssertionError("a condition that has a model")
+    assert not session.owner
+
+
+def test_a_session_keeps_why_a_model_file_is_refused_until_it_is_gone(
+    tmp_path, monkeypatch
+) -> None:
+    """The refusals of ``take_parent`` for a file that Tether did not load (#2386)."""
+    from tether.ml.persistence import save_model
+    from tether.services.ranking import ModelSession
+
+    path = tmp_path / "m.tethermodel"
+    model, _, _ = _toy_fit()
+    stats: list[Path] = []
+    real = Path.stat
+
+    def stat(self, **kwargs):
+        if self == path:
+            stats.append(self)
+        return real(self, **kwargs)
+
+    def rechecked(session) -> bool:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "stat", stat)
+            stats.clear()
+            session.recheck()
+            return bool(stats)
+
+    for condition, trusted, why in (
+        (model.condition_id, False, "is not loaded"),
+        ("another", True, "of another condition"),
+    ):
+        digests: set[str] = set()
+        session = ModelSession.open(condition, path, trusted=digests)
+        assert not rechecked(session)  # nothing was refused: it does not look
+        save_model(model, path)
+        if trusted:
+            digests.add(hashlib.sha256(path.read_bytes()).hexdigest())
+        parent, reason = session.take_parent()
+        assert parent is None and reason is not None and why in reason
+        assert session.problem == reason and why in session.unavailable
+        assert reason in session.summary() and not session.owner
+        assert rechecked(session) and session.problem == reason  # the file is still there
+        path.unlink()
+        assert rechecked(session)
+        assert session.problem is None and session.unavailable is None
+        assert "makes the first one" in session.summary() and not rechecked(session)
+        assert session.take_parent() == (None, None)
+        session.close()
+
+
+@pytest.mark.parametrize("later", [None, "the project became read-only"])
+def test_a_loaded_model_whose_file_changed_asks_for_a_new_load(tmp_path, later) -> None:
+    """A retrain is off with the reason; with the file gone, the next fit is a first one (#2386)."""
+    from tether.ml.persistence import save_model
+    from tether.services.ranking import ModelSession
+
+    path = tmp_path / "m.tethermodel"
+    model, _, _ = _toy_fit()
+    save_model(model, path)
+    session = ModelSession.open(model.condition_id, path, trust_file=True)
+    try:
+        assert session.owner and session.unavailable is None
+        path.write_bytes(path.read_bytes() + b"another version")
+        parent, reason = session.take_parent()
+        assert parent is None and "is not loaded" in reason
+        assert session.model is not None
+        assert "changed after it was loaded" in session.unavailable
+        assert "Load model…" in session.summary()
+        assert not session.recheck()  # the file is there
+        path.unlink()
+        if later is not None:  # a later reason stays, and the model still sorts the list
+            session.unavailable = later
+            assert session.recheck()
+            assert session.unavailable == later and session.model is not None
+            return
+        assert session.recheck()
+        assert session.unavailable is None and not session.owner
+        assert "makes the first one" in session.summary()
+        assert session.take_parent() == (None, None)
+    finally:
+        session.close()
 
 
 # --- the seed weight and the mark ------------------------------------------------------------

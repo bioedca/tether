@@ -9,7 +9,8 @@ What these pin, in the order the issue lists them:
 * allowed: a newer release gives exactly one dismissible notice, an equal or older one none;
 * the check never runs on the GUI thread, and building and starting the shell does not
   wait for it;
-* a failing check is silent — no bar, no status message.
+* a failing check is silent — no bar, no status message;
+* the window can close at the moment the check gives its result (#2368).
 
 The no-network tests replace the low-level ``socket`` entry points, so they hold whatever
 library a future change might use to make the request.
@@ -19,7 +20,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import socket
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -95,12 +99,12 @@ def _version(text: str):
 
 
 def _settle(qtbot, notice) -> None:
-    """Let a started check finish and its queued result arrive."""
+    """Let a started check finish and the notice read its result."""
     thread = notice.check_thread
     if thread is not None:
         thread.join(5)
         assert not thread.is_alive()
-    qtbot.wait(20)
+    qtbot.waitUntil(lambda: not notice.waiting, timeout=2000)
 
 
 # --- off by default ----------------------------------------------------------------
@@ -249,12 +253,50 @@ def test_the_first_use_hint_does_not_cover_the_question(qtbot, asking_shell) -> 
     card = shell.hint_card
     assert card is not None
     qtbot.waitUntil(
-        lambda: not card.geometry().intersects(_in_window(shell, notice.bar)), timeout=2000
+        lambda: not _in_window(shell, card).intersects(_in_window(shell, notice.bar)), timeout=2000
     )
-    below = card.y()
+    below = _in_window(shell, card).y()
     notice.answer(False)
     # With the question gone the page moves up, and the hint with it.
-    qtbot.waitUntil(lambda: card.y() < below, timeout=2000)
+    qtbot.waitUntil(lambda: _in_window(shell, card).y() < below, timeout=2000)
+
+
+def _over_the_card(shell) -> set[str]:
+    """What a click on the first-use hint reaches that is not the hint, by class name."""
+    from pyqtgraph.Qt import QtCore
+
+    card, window = shell.hint_card, shell.window
+    rows = range(1, card.height(), 8)
+    points = [QtCore.QPoint(x, y) for x in range(1, card.width(), 8) for y in rows]
+    hits = [window.childAt(card.mapTo(window, point)) for point in points]
+    return {type(w).__name__ for w in hits if w is not card and not card.isAncestorOf(w)}
+
+
+def test_the_first_use_hint_stays_over_the_page_when_a_dock_tab_is_selected(
+    qtbot, asking_shell, tmp_path
+) -> None:
+    """#2189: Qt raises the central widget of the window each time a dock tab is selected."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _store
+
+    shell, notice = asking_shell
+    assert shell.load_project(_store(tmp_path).path) is not None
+    [tabs] = [
+        bar
+        for bar in shell.window.findChildren(QtWidgets.QTabBar)
+        if bar.isVisible() and "Factor review" in [bar.tabText(i) for i in range(bar.count())]
+    ]
+    assert notice.asking and _over_the_card(shell) == set()
+    shell.show_factor_review()
+    assert _over_the_card(shell) == set()
+    tabs.setCurrentIndex(1 - tabs.currentIndex())
+    assert _over_the_card(shell) == set()
+    notice.answer(False)
+    qtbot.waitUntil(lambda: not notice.bar.isVisible(), timeout=2000)
+    assert _over_the_card(shell) == set()
+    shell.show_factor_review()
+    assert _over_the_card(shell) == set()
 
 
 def test_reset_layout_in_a_maximized_window_leaves_the_question_in_place(
@@ -328,8 +370,7 @@ def test_a_newer_release_gives_exactly_one_dismissible_notice(qtbot, window, sto
     assert len(bars) == 1
 
     # A late duplicate result does not stack a second notice.
-    notice._result.emit(_version("v100.0.0"))
-    qtbot.wait(20)
+    notice._on_result(_version("v100.0.0"))
     assert notice.shown_version == _version("99.0.0")
 
     dismiss = window[0].findChild(QtWidgets.QPushButton, "tetherUpdateDismiss")
@@ -462,6 +503,54 @@ def test_start_returns_at_once_while_the_check_hangs(qtbot, window, store) -> No
     finally:
         release.set()
         _settle(qtbot, notice)
+
+
+# Closes a window over and over at the moment its check gives the result. Run in a process of
+# its own, because the fault it looks for (#2368) ends the process.
+_CLOSE_AS_THE_CHECK_ANSWERS = """
+import faulthandler, sys, time
+from pathlib import Path
+
+import shiboken6
+from pyqtgraph.Qt import QtWidgets
+
+from tether.gui import app_settings
+from tether.gui.update_notice import UpdateNotice
+
+faulthandler.enable()
+app = QtWidgets.QApplication([])
+folder = Path(sys.argv[1])
+files = {"settings_file": folder / "settings.json", "override_file": folder / "none"}
+app_settings.record_update_consent(True, settings_file=files["settings_file"])
+sys.setswitchinterval(1e-6)  # the two threads take turns as often as they can
+closed, end = 0, time.monotonic() + 2.5
+while time.monotonic() < end:
+    window = QtWidgets.QMainWindow()
+    asked = []
+    notice = UpdateNotice(
+        window, check=lambda: asked.append(1), result_file=folder / "none", **files
+    )
+    notice.start()
+    while not asked:
+        time.sleep(0)
+    shiboken6.delete(window)
+    notice.check_thread.join(5)
+    assert not notice.check_thread.is_alive()
+    closed += 1
+print("closed", closed > 0)
+"""
+
+
+def test_the_window_can_close_as_the_check_gives_its_result(tmp_path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _CLOSE_AS_THE_CHECK_ANSWERS, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip() == "closed True"
 
 
 # --- the Help menu toggle ----------------------------------------------------------

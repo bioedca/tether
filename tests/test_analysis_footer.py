@@ -33,6 +33,7 @@ from tether.services.plots import (  # noqa: E402
     APPARENT_E_PLOTS,
     FOOTER_LIMIT,
     PLOTS,
+    RATE_PLOTS,
     PlotSeries,
     check_settings,
     compose_plot,
@@ -231,6 +232,7 @@ def test_every_plot_type_has_the_footer_of_the_one_template(store, plot_id) -> N
     assert text.endswith(f"Tether {__version__}.")
     assert ("State model: VB-HMM of each trace" in text) is plot_spec(plot_id).needs_model
     assert (ft.NO_INTERVAL in text) is not plot_id.endswith("_ci")
+    assert ("rates are per frame." in text) is (plot_id in RATE_PLOTS)
     # The same composition gives the same footer again.
     again = compose_plot(project.path, plot_id, [PlotSeries("all")], model_name=MODEL)
     assert again.footer == text
@@ -251,6 +253,36 @@ def test_the_bootstrap_band_is_named_with_its_unit_and_its_parameters(store) -> 
     assert "empty bin" not in ft.interval_sentence(full)
 
 
+@pytest.mark.parametrize(
+    ("settings", "seconds", "unit"),
+    [({}, 0.1, "s"), ({}, 1.0, "s"), ({"rate_unit": "frame"}, 0.1, "frame"), ({}, None, "frame")],
+)
+def test_a_dwell_time_figure_names_the_unit_of_its_rates(
+    store, tmp_path, settings, seconds, unit
+) -> None:
+    """The figure, the provenance and each table agree on the unit (#941)."""
+    project, _keys = store
+    with h5py.File(project.path, "r") as f:
+        movies = [movie.decode() for movie in f["movies"][TABLE]["movie_id"]]
+    outcome = compose_plot(
+        project.path,
+        "population_dwell_times",
+        [PlotSeries("all")],
+        model_name=MODEL,
+        frame_times=dict.fromkeys(movies, seconds),
+        settings=settings,
+    )
+    assert outcome.drawn, outcome.missing
+    assert outcome.settings["rate_unit"] == unit
+    other = ft.RATE_SENTENCES["frame" if unit == "s" else "s"]
+    assert ft.RATE_SENTENCES[unit] in outcome.footer and other not in outcome.footer
+    parameters, table = _export(outcome, tmp_path / "dwell")
+    assert parameters["footer"]["default"] == outcome.footer
+    assert f"# footer: {outcome.footer}\n" in table
+    axis = "s" if unit == "s" else "frames"
+    assert outcome.figure.axes[-1].get_xlabel() == f"Dwell time ({axis})"
+
+
 def test_a_fit_that_stores_no_means_still_has_its_number_of_states(store, tmp_path) -> None:
     project, _keys = store
     path = tmp_path / "no-means.tether"
@@ -260,6 +292,26 @@ def test_a_fit_that_stores_no_means_still_has_its_number_of_states(store, tmp_pa
     outcome = compose_plot(path, "population_state_number", [PlotSeries("all")], model_name=MODEL)
     assert outcome.drawn, outcome.missing
     assert "(2 states;" in outcome.footer
+
+
+def test_the_footer_reads_the_model_without_its_traces(store, monkeypatch) -> None:
+    """A full read of a fit loads every trace of it (#2064). The plot does one, the footer none."""
+    from tether.project import idealize
+    from tether.services import plots
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the footer read the whole model")
+
+    real = plots._default_footer
+
+    def watched(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(idealize, "read_idealization", refuse)
+            return real(*args, **kwargs)
+
+    monkeypatch.setattr(plots, "_default_footer", watched)
+    outcome = compose_plot(store[0].path, TDP, [PlotSeries("all")], model_name=MODEL)
+    assert "State model: VB-HMM of each trace" in outcome.footer
 
 
 def test_a_plot_that_counts_fewer_molecules_than_it_read_says_so(store) -> None:

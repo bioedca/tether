@@ -97,6 +97,7 @@ __all__ = [
     "SimilarTrace",
     "SimilarTraces",
     "combined_fit",
+    "conditions_by_row",
     "default_model_path",
     "feature_values",
     "fit_presort",
@@ -159,8 +160,11 @@ class FeatureValue:
 
 
 def format_value(value: float, unit: str) -> str:
-    """Return the text of a value: ``"undefined"`` for ``NaN``, ``"yes"``/``"no"`` for a flag."""
-    if math.isnan(value):
+    """Return the text of a value: ``"yes"``/``"no"`` for a flag.
+
+    A value that is not finite (``NaN`` or an infinity) is ``"undefined"`` in every unit.
+    """
+    if not math.isfinite(value):
         return "undefined"
     if unit == "flag":
         return "yes" if value >= 0.5 else "no"
@@ -255,6 +259,16 @@ def _molecule_rows(path: Path) -> tuple[dict[str, int], dict[int, str]]:
         {_text(mid): row for row, mid in enumerate(ids)},
         {row: _text(cid) for row, cid in enumerate(conditions)},
     )
+
+
+def conditions_by_row(project_path: str | Path) -> dict[int, str]:
+    """Return the ``condition_id`` of each ``/molecules`` row, as the project holds it now.
+
+    For a [`PresortRead`][] made before a condition was corrected or merged (#1892): its
+    ``condition_of_row`` names the old condition. Read-only: the project is closed again
+    before this returns.
+    """
+    return _molecule_rows(Path(project_path))[1]
 
 
 def read_presort(project_path: str | Path) -> PresortRead:
@@ -497,6 +511,8 @@ class ModelSession:
         self.unavailable: str | None = (
             None if writable else (read_only_reason or "the project is open read-only")
         )
+        #: The ``unavailable`` that a model file which is not loaded set, else ``None`` (#2386).
+        self._file_refused: str | None = None
         self._writable = writable
         self._stack = ExitStack()
         self._writer: ModelWriter | None = None
@@ -564,6 +580,45 @@ class ModelSession:
             "loads one only after you choose it with Load model…"
         )
 
+    def _refuse_file(self, problem: str, unavailable: str) -> None:
+        """Keep why the file at ``path`` is not used, until it is loaded or gone (#2386)."""
+        self.problem = problem
+        if self.unavailable is None:
+            self.unavailable = self._file_refused = unavailable
+
+    def _refuse_untrusted(self) -> str:
+        """Keep that the file is not trusted, and return the reason."""
+        problem = self._untrusted_text()
+        self._refuse_file(
+            problem,
+            "the model file is not loaded; load it first (Load model…)"
+            if self.model is None
+            else "the model file changed after it was loaded; load it again (Load model…)",
+        )
+        return problem
+
+    def recheck(self) -> bool:
+        """End a refusal for a model file that was not loaded, once that file is gone (#2386).
+
+        The session is then as a new one with no file: an earlier version that it had loaded is
+        dropped with its lock, because no fit can continue it. Looks for the file only while the
+        session keeps such a refusal; a file that cannot be looked for keeps it. Returns whether
+        the refusal ended.
+        """
+        if self._file_refused is None:
+            return False
+        try:
+            self.path.stat()
+        except FileNotFoundError:
+            if self.unavailable == self._file_refused:  # not a later reason, such as a lock
+                self.close()
+                self.model = self.sha256 = self.unavailable = None
+            self.problem = self._file_refused = None
+            return True
+        except OSError:
+            pass
+        return False
+
     def _load(self, *, trust_file: bool = False) -> None:
         from tether.ml.persistence import PortableModelError, load_model  # noqa: PLC0415
         from tether.project.lock import LockError  # noqa: PLC0415
@@ -584,8 +639,7 @@ class ModelSession:
         if digest is None:
             return
         if not (trust_file or self.trusts(digest)):
-            self.problem = self._untrusted_text()
-            self.unavailable = self.unavailable or "load the model file first (Load model…)"
+            self._refuse_untrusted()
             return
         try:
             if self._take_lock():
@@ -633,6 +687,47 @@ class ModelSession:
         if self.unavailable is not None:
             lines.append(f"Retrain unavailable: {self.unavailable}.")
         return "\n".join(lines)
+
+    def take_parent(self) -> tuple[PortableRankerModel | None, str | None]:
+        """Take the model file's lock and load the model that the next fit retrains.
+
+        Returns ``(parent, None)``, where ``parent`` is ``None`` for a first fit, or
+        ``(None, reason)`` when this session cannot fit the condition's model: another session
+        holds the lock, or the file is not trusted, cannot be read or is of another condition.
+        A file that is not trusted is not unpickled. When the file is not trusted or is of
+        another condition, the session keeps the reason in ``problem`` and ``unavailable`` until
+        [`recheck`][] finds no file (#2386), and does not keep a lock that this call took.
+        """
+        from tether.ml.persistence import PortableModelError  # noqa: PLC0415
+        from tether.project.lock import LockError  # noqa: PLC0415
+        from tether.project.model_artifact import artifact_sha256  # noqa: PLC0415
+
+        held = self.owner
+        try:
+            if not self.trusts(artifact_sha256(self.path)):
+                return None, self._refuse_untrusted()
+        except OSError as exc:
+            return None, str(exc)
+        if not self._take_lock():
+            return None, self.unavailable or "the model's lock is not held"
+        assert self._writer is not None
+        if not self.trusts(self._writer.base_sha256):  # it changed before the lock was taken
+            if not held:
+                self.close()
+            return None, self._refuse_untrusted()
+        try:
+            parent = self._writer.load()
+        except (LockError, OSError, PortableModelError) as exc:
+            return None, str(exc)
+        if parent is not None and parent.condition_id != self.condition_id:
+            if not held:
+                self.close()
+            problem = f"{self.path} is the model of another condition"
+            self._refuse_file(
+                problem, "the model file is of another condition; load another one (Load model…)"
+            )
+            return None, problem
+        return parent, None
 
     def refresh(self) -> None:
         """Refresh the lock of a long session; a lost lock makes the session read-only."""
@@ -712,10 +807,14 @@ class RetrainRead:
     video_id:
         The movie whose labels the retrain folds in.
     reason:
-        Why no fit can run, else ``None``.
+        Why no fit can run, in plain words, else ``None``.
     seed:
         The seed from another condition that the training rows hold, for the fit to record
         ([`tether.services.ranking_seed`][]; #644), else ``None``.
+    detail:
+        The technical cause of ``reason``, for a log, or ``None``.
+    needs_values:
+        Whether computing the feature values of the open project (again) answers ``reason``.
     """
 
     condition_id: str
@@ -724,6 +823,39 @@ class RetrainRead:
     video_id: str | None = None
     reason: str | None = None
     seed: SeedRecord | None = None
+    detail: str | None = None
+    needs_values: bool = False
+
+
+def _compute_first(what: str, here: bool) -> str:
+    """Return ``what`` with how to compute the values; ``here`` is for the open project."""
+    if here:
+        return f"{what}; press Compute now to compute them"
+    return f"{what}; open that project and press Compute now"
+
+
+def _unusable_values(cause: Exception, sources: Sequence[Path], open_path: Path) -> Path | None:
+    """Return the project whose feature values stopped the training read, else ``None`` (#2142).
+
+    ``cause`` is what ``condition_training_for`` raised. It does not carry its project, so
+    this reads the values again in the same order (the model's ``sources``, then the open
+    project) and stops at the first that cannot be read. That project is the answer only
+    when it fails with the words of ``cause``: any other fault did not stop the fit. No
+    exception, whatever a file holds.
+    """
+    from tether.project.condition_model import _identity  # noqa: PLC0415, PLC2701
+    from tether.project.ranking import ranking_dataset  # noqa: PLC0415
+
+    paths = list(sources)
+    if _identity(open_path) not in {_identity(path) for path in paths}:
+        paths.append(open_path)
+    for path in paths:
+        try:
+            ranking_dataset(path)
+        except Exception as exc:  # noqa: BLE001 - only names the project; the refusal stands
+            same = type(exc) is type(cause) and exc.args == cause.args
+            return path if same else None
+    return None
 
 
 def read_retrain(
@@ -743,49 +875,66 @@ def read_retrain(
     ``reason``, for example how many labels a first fit still needs. ``seed`` is carried to
     the fit, which records it on the model (#644).
     """
-    from tether.ml.persistence import PortableModelError  # noqa: PLC0415
-    from tether.project.condition_model import (  # noqa: PLC0415
+    from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
+        _identity,
+        _project_path,
         condition_training_for,
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
-    from tether.project.model_artifact import artifact_sha256  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
-    untrusted = RetrainRead(cid, reason=session._untrusted_text())
-    try:
-        if not session.trusts(artifact_sha256(session.path)):
-            return untrusted
-    except OSError as exc:
-        return RetrainRead(cid, reason=str(exc))
-    if not session._take_lock():
-        return RetrainRead(cid, reason=session.unavailable or "the model's lock is not held")
-    assert session._writer is not None
-    if not session.trusts(session._writer.base_sha256):  # it changed before the lock was taken
-        return untrusted
-    try:
-        parent = session._writer.load()
-    except (LockError, OSError, PortableModelError) as exc:
-        return RetrainRead(cid, reason=str(exc))
-    if parent is not None and parent.condition_id != cid:
-        return RetrainRead(cid, reason=f"{session.path} is the model of another condition")
+    parent, refused = session.take_parent()
+    if refused is not None:
+        return RetrainRead(cid, reason=refused)
     try:
         # This session's own project lock, not only "no other writer": a lock that another
         # writer took and released since is refused, as the other curation writes do (§5.4).
         project._assert_held_lock()
         recompute_label_weights(project)
         training = condition_training_for(parent, project, condition_id=cid)
-    except (
-        OSError,
-        KeyError,
-        FeatureCacheIncompleteError,
-        SourceProjectUnavailableError,
-        ValueError,
-        LockError,
-    ) as exc:
-        return RetrainRead(cid, parent=parent, reason=str(exc).strip("'\""))
+    except FeatureCacheIncompleteError as exc:
+        here = _identity(exc.path) == _identity(_project_path(project))
+        of = "" if here else f" of {exc.path.name}"
+        what = f"{len(exc.molecule_ids)} labeled molecule(s){of} have no feature values"
+        return RetrainRead(
+            cid,
+            parent=parent,
+            reason=_compute_first(what, here),
+            detail=_detail(exc),
+            needs_values=here,
+        )
+    except (KeyError, ValueError) as exc:
+        if parent is not None and not parent.source_projects:
+            reason = (
+                "the model does not record the projects it was trained on, so a retrain would "
+                "forget their labels"
+            )
+            return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
+        recorded = () if parent is None else parent.source_projects
+        sources = [_project_path(source.path) for source in recorded]
+        open_path = _project_path(project)
+        path = _unusable_values(exc, sources, open_path)
+        if path is None:
+            return RetrainRead(cid, parent=parent, reason=_detail(exc), detail=_detail(exc))
+        here = _identity(path) == _identity(open_path)
+        if isinstance(exc, KeyError):
+            what = _NO_VALUES if here else f"{path.name} has no feature values"
+        elif here:
+            what = _VALUES_DO_NOT_MATCH
+        else:
+            what = f"the feature values of {path.name} do not match its molecules"
+        return RetrainRead(
+            cid,
+            parent=parent,
+            reason=_compute_first(what, here),
+            detail=_detail(exc),
+            needs_values=here,
+        )
+    except (OSError, SourceProjectUnavailableError, LockError) as exc:
+        return RetrainRead(cid, parent=parent, reason=str(exc))
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:
         return RetrainRead(
@@ -993,8 +1142,9 @@ class SimilarTraces:
         The labels of the features with one value for every searchable molecule. They add
         nothing to any distance.
     n_unsearchable:
-        How many molecules of the scope have an undefined feature value, so no distance.
-        They are not in ``results`` and stay in the project.
+        How many molecules of the scope have no distance: those with no feature row (a
+        partial cache) and those with an undefined feature value. They are not in
+        ``results`` and stay in the project.
     reason:
         Why there is no result, in plain words, else ``None``.
     detail:
@@ -1135,7 +1285,7 @@ def similar_traces(project_path: str | Path, row: int, *, scope: str = "movie") 
         constant_features=tuple(label for label, v in zip(labels, varies, strict=True) if not v),
         n_unsearchable=sum(
             1
-            for mid in index.unindexed_ids
-            if mid in row_of_id and scope_of[row_of_id[mid]] == scope_id
+            for mid, own in zip(ids, scope_of, strict=True)
+            if own == scope_id and not index.contains(mid)
         ),
     )

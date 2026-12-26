@@ -66,11 +66,11 @@ render without a model. Terms used throughout this page are defined in the
 Every native analysis carries provenance and parameters into the `.tether` project file
 (NFR-REPRO). `tether.analysis.plot_export` draws the six population plots (A1–C1), and its
 `export_figure` writes each one as vector PDF/SVG **and** PNG (FR-EXPORT), stamped with those
-parameters. Today that export is reached from Python, as [Draw a FRET
-histogram](../how-to/analyze.md#2-make-and-save-all-three-plots) shows. The application's
-**Analyze** section previews the same figures but does not export them yet:
-[#377](https://github.com/bioedca/tether/issues/377) adds that. D1, the trace dock, is drawn by
-pyqtgraph rather than `plot_export`, so this export does not cover it.
+parameters. The application's **Analyze** section previews the same figures, and
+[**Export figure…**](../how-to/analyze.md#export-the-figure) writes the one it shows. A script
+calls `export_figure` itself, as [Draw a FRET
+histogram](../how-to/analyze.md#2-make-and-save-all-three-plots) shows. D1, the trace dock, is
+drawn by pyqtgraph rather than `plot_export`, so this export does not cover it.
 
 Two invariants recur on the group-B/C **project-level** entry points and have **no tMAVEN
 analog** — they are Tether additions, toggleable but on by default:

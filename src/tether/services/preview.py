@@ -29,6 +29,8 @@ the core only inside the function that needs it. The extraction itself is the re
   line.
 * [`donor_side_note`][] is the sentence ``tether extract`` prints for the advisory
   donor-side check (#646, ADR-0070).
+* [`window_error`][] is the text of a failed preview, review or extraction, with no
+  command-line option for a map file that cannot be used (#2198).
 """
 
 from __future__ import annotations
@@ -66,6 +68,7 @@ __all__ = [
     "run_preview",
     "spot_views",
     "stage_rows",
+    "window_error",
 ]
 
 #: The outcome of a stage the preview did not reach.
@@ -360,6 +363,23 @@ def run_preview(
     return source, preview
 
 
+def window_error(error: BaseException | None) -> str:
+    """Return the text that the window shows for the ``error`` of a preview or an extraction.
+
+    It is the message of ``error``. For a ``.tmap`` or a channel map file that cannot be used,
+    the message names a command-line option (``--tmap``, ``--map``), which the window does not
+    have, so the text names the kind of file instead
+    ([`MapUseError`][tether.project.extract.MapUseError]). A service command raises its own
+    error from the core's, so the cause of ``error`` is read too.
+    """
+    from tether.project.extract import MapUseError
+
+    for found in (error, getattr(error, "__cause__", None)):
+        if isinstance(found, MapUseError):
+            return found.window_text
+    return str(error)
+
+
 def _stage_detail(name: str, outputs: Mapping[str, Any], parameters: Mapping[str, Any]) -> str:
     """Describe in a few words what a stage that ran produced."""
     if name == "split":
@@ -372,6 +392,8 @@ def _stage_detail(name: str, outputs: Mapping[str, Any], parameters: Mapping[str
         return f"{outputs['n_pairs']} control-point pairs"
     if name == "register":
         reg = outputs["registration"]
+        if not math.isfinite(reg.rms_residual):  # a .tmap stores no control points (#2226)
+            return f"no control points to measure a residual ({reg.source})"
         return f"RMS {reg.rms_residual:.3f} px, gate {reg.gate_px:g} px ({reg.source})"
     if name == "colocalize":
         counts = ", ".join(f"{rule} {n}" for rule, n in outputs["rule_counts"].items())

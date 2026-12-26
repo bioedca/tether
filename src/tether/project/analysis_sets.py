@@ -41,7 +41,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -323,6 +323,8 @@ class AnalysisSetVersion:
     frozen_at: str
     app_version: str
     owner_path: Path = field(repr=False)
+    #: The stored JSON text of the version, which ``sha256`` is the checksum of.
+    document: str = field(repr=False)
 
     @property
     def instance(self) -> str:
@@ -387,13 +389,16 @@ class AnalysisSetVersion:
         here = {ref for ref, path in paths.items() if _same_file(path, project.path)}
         return {m.movie_id: m for m in self.movies if m.project in here}
 
-    def changes(self) -> tuple[str, ...]:
+    def changes(self, paths: Mapping[str, Path] | None = None) -> tuple[str, ...]:
         """Return what changed since the freeze, in each project, or an empty tuple (a read).
 
         A project that is missing, offline or not the linked one is a change too: nobody can
-        say that its data is as it was.
+        say that its data is as it was. ``paths`` gives, by reference, the file to read for a
+        linked project that moved.
         """
         links = read_project_links(self.owner_path)
+        for ref in links.keys() & (paths or {}).keys():
+            links[ref] = replace(links[ref], path=paths[ref])
         return tuple(c for ref in self.projects for c in self._changes_in(ref, links))
 
     def _changes_in(self, ref: str, links: Mapping[str, ProjectLink]) -> list[str]:
@@ -1032,6 +1037,7 @@ def _version(row: np.void, path: Path) -> AnalysisSetVersion:
         frozen_at=_text(row["timestamp"]),
         app_version=_text(row["app_version"]),
         owner_path=path,
+        document=text,
     )
 
 

@@ -56,7 +56,8 @@ the plot, its layer list and its settings, with no data and no image (#1980).
 width, the frames a heatmap counts (or its full length; the figure says where it was cut), the
 limits of each axis, counts or density, and the smoothing of the transition-density plot. The
 Simple detail level shows the bins, the frames and the limits; the Expert level shows all, and
-a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). *Reset plot
+a setting that was changed shows at both ([`AnalysisSection.set_detail_level`][]). The width of
+a bin shows at the Expert level only, because the number of bins already tells it. *Reset plot
 settings* gives each its default back. The selected layer's name can be edited, which the
 legend shows, and a color chosen for it, which each plot of
 [`COLOR_PLOTS`][tether.services.plots.COLOR_PLOTS] draws it in. Each change draws the plot
@@ -65,10 +66,17 @@ the **value line** gives what is under the pointer ([`hover_text`][]): the bin a
 a histogram, the time and E of a heatmap's bin with its count, and the two E bins of a
 transition with their count.
 
+**A part of the plot** (#662). On each plot of
+[`REGION_PLOTS`][tether.services.plots.REGION_PLOTS], a drag over the figure selects a part of
+it, or the fields under the figure do, without a mouse. **Show molecules** lists
+the molecules behind it, most first. A molecule of that list opens in Curate and correct, with
+the frames of the part marked on its trace and a **Back to the plot** button above it, and the
+listed molecules, or all others, can be added as a layer ([`PlotDrill`][]). The selection is
+drawn over the preview and is not part of the figure.
 **Footer** (#946). Each plot has a footer that says what it shows
 ([`tether.analysis.footer`][]). Under the settings, *Footer* edits the text, hides it or puts
 the default back. The edited text is the plot's setting ``footer``, so *Reset plot settings*
-and a composition (version 5) treat it as they treat the others. An export's provenance file
+and a composition (version 6) treat it as they treat the others. An export's provenance file
 and its data tables keep the default text too.
 
 **Stale fits** (#375, ADR-0124). A plot that reads an idealization model leaves out each
@@ -89,6 +97,13 @@ from the verified frame times of its movies, read with the shell's ``_movie_fram
 drawn in frames — its axis says so — with a warning above the figure; a series whose movies
 have different frame times is refused with the reason. The status line names each series'
 frame time, and an export's provenance records the ``dt`` and its source.
+
+**The unit of a rate** (#941). For a plot that draws a rate the settings have **Rates in s⁻¹**.
+It is on when each series has a verified frame time, and turning it off draws the rates per
+frame. Without one it is off and disabled, and its tooltip, its accessible description and the
+line above the figure say why, in the words of
+[`rate_refusal`][tether.services.plots.rate_refusal]. The page reads the frame times on each
+draw, so a frame time confirmed on the Import dock enables it when Analyze shows again.
 
 **Apparent or corrected E** (#362). For a plot that can pool either FRET efficiency (the
 FRET-efficiency histograms, [`EFFICIENCY_PLOTS`][tether.services.plots.EFFICIENCY_PLOTS]) the
@@ -113,11 +128,12 @@ prints, with a link to the corrections guide where the command line names its fi
 button and keeps no setting: it shows again on every draw of such a plot that draws
 apparent E.
 
-**Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection* and *Remove*
-are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
+**Disabled controls** (#1505, FR-WORKFLOW-4). In the shell, *Add selection*, *Remove* and
+*Export figure…* are gated by [`TetherShell.require`][tether.gui.shell.TetherShell.require] through
 [`AnalysisSection.gate_buttons`][]: with no project open each is off and its
 tooltip and accessible description say so, and *Remove* is off too while no series is
-selected, saying [`NO_SERIES_TEXT`][]. A section built on its own enables them itself.
+selected, saying [`NO_SERIES_TEXT`][], and *Export figure…* while no figure is drawn, saying
+why there is none. A section built on its own enables them itself.
 
 When the plot cannot be drawn the preview shows why — no project, no series, no
 idealization model, a state the model does not have, or the refusal of the population
@@ -149,6 +165,12 @@ with no fit in the chosen model. A page built without ``idealize_now`` offers no
 plot that asked for a fit reads the model it wrote; when another model was chosen before, a
 line above the figure names both, since the change applies to every layer of the plot.
 
+**Export figure…** (#377, FR-PLOT). The page exports the figure that it shows, through
+[`export_plot`][tether.services.exports.export_plot]: a PDF, an SVG, a PNG and the provenance
+file. What it writes is a copy of the figure, made before the canvas has given it the size of
+the window. So the files have the size, the layout and the colors of an export whatever the
+window looks like, the same figure gives the same files again, and nothing is computed twice.
+
 **Lazy imports.** Qt is imported in [`AnalysisSection.__init__`][] and Matplotlib's Qt
 canvas on the first draw, so importing this module costs neither. Constructing an
 [`AnalysisSection`][] needs a live ``QApplication``.
@@ -158,6 +180,8 @@ from __future__ import annotations
 
 import html
 import json
+import math
+import pickle
 import re
 import weakref
 from dataclasses import dataclass, replace
@@ -175,6 +199,7 @@ from tether.services.compositions import (
     SaveCompositionResult,
     series_text,
 )
+from tether.services.exports import error_text, export_plot, figure_files, figure_stem
 from tether.services.notices import APPARENT_E_GUIDE, apparent_e_warning
 from tether.services.plots import (
     ALL_MOLECULES,
@@ -184,6 +209,7 @@ from tether.services.plots import (
     FULL_LENGTH,
     PLOTS,
     PRESET_TITLES,
+    REGION_PLOTS,
     SETTING_LIMITS,
     PlotOutcome,
     PlotSeries,
@@ -191,9 +217,16 @@ from tether.services.plots import (
     bin_span,
     check_settings,
     compose_plot,
+    footer_height,
     idealization_models,
+    is_replaced_active_fit,
+    new_active_fit,
+    plot_region,
     plot_spec,
     population_rows,
+    region_layer,
+    region_molecules,
+    selected_keys,
     selection_presets,
     series_color,
     setting_defaults,
@@ -208,11 +241,16 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.analysis.plot_export import PlotExportResult
+    from tether.analysis.region import PlotRegion, RegionMolecule, RegionMolecules
     from tether.analysis.saved_selection import SavedSelection
+    from tether.gui.trace_dock import TraceDock
 
 __all__ = [
     "CATEGORY_TITLE",
     "DECISION_TITLE",
+    "EXPORT_FIGURE_TIP",
+    "EXPORT_FIGURE_TITLE",
     "GO_TO_CORRECTIONS_TEXT",
     "HOVER_IDLE",
     "IDEALIZE_NOW_TEXT",
@@ -224,6 +262,7 @@ __all__ = [
     "SAVE_COMPOSITION_TITLE",
     "TAG_TITLE",
     "AnalysisSection",
+    "PlotDrill",
     "SeriesPopulation",
     "hover_text",
     "undecided_rule_series",
@@ -354,9 +393,6 @@ _TWO_STATE_PLOTS = frozenset(
     }
 )
 
-#: The PRD's code at the end of a registry title, such as ``(A2b)`` (#1974).
-_PRD_CODE = re.compile(r"\s*\(([A-Z]\d+[a-z]?)\)$")
-
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
 
@@ -397,6 +433,19 @@ SAVE_COMPOSITION_TITLE = (
     "Save composition: the plot, its layers and its settings (no data, no image)"
 )
 
+#: The tooltip and status tip of *Export figure…* (#377).
+EXPORT_FIGURE_TIP = (
+    "Save the figure as PDF, SVG and PNG files, with a provenance file that says what it shows."
+)
+
+#: The title of the dialogs of *Export figure…* (#377).
+EXPORT_FIGURE_TITLE = "Export figure: PDF, SVG, PNG and provenance file"
+
+#: The file filter of *Export figure…*: one name, and each file adds its ending to it. With a
+#: pattern such as ``*.pdf``, the save panel of macOS adds that ending and asks its own question
+#: about that one file, whatever ``DontConfirmOverwrite`` says. ``*`` adds no ending.
+_FIGURE_FILTER = "One name for the PDF, SVG and PNG files (*)"
+
 #: The value line under the figure while the pointer is on no value (#1975).
 HOVER_IDLE = "Point to the figure to read a value."
 
@@ -413,6 +462,14 @@ _SETTING_LABELS = {
     "y_range": "Y axis",
     "density": "Density",
     "smooth": "Smoothing (bins)",
+    "rate_unit": "Rates",
+}
+
+#: The words of each plot setting that is a check box.
+_CHECK_WORDS = {
+    "density": "Draw a density",
+    "full_length": "Full length",
+    "rate_unit": "Rates in s⁻¹",
 }
 
 #: What each row of the plot settings does: its tooltip (#1975).
@@ -427,6 +484,8 @@ _SETTING_TIPS = {
     "density": "Draw a probability density. When it is off, the plot draws counts.",
     "smooth": "The width of the Gaussian that smooths the plot as it is drawn. The counts and "
     "an exported data table are not smoothed.",
+    "rate_unit": "Draw the rates in s⁻¹ and the times in seconds. When it is off, the rates "
+    "are per frame and the times are in frames.",
 }
 
 #: What the *Footer* menu does: its tooltip (#946).
@@ -444,6 +503,13 @@ _STATE_LABELS = {"state": "State", "init_state": "From state", "final_state": "T
 #: The plot whose state is chosen by its E level (#1976): the dwell-time survival curve.
 _DWELL_PLOT = "population_dwell_times"
 
+#: The least height, in pixels, of the figure on the page above its footer (#946): below it,
+#: the page scrolls (#662).
+_LEAST_FIGURE_HEIGHT = 200
+
+#: The least width, in pixels, of the molecule's name in the list behind a part of a plot (#662).
+_LEAST_NAME_WIDTH = 70
+
 #: The plot whose counts are of molecules by number of states, not of values in bins.
 _STATE_NUMBER_PLOT = "population_state_number"
 
@@ -452,12 +518,6 @@ STATE_CHOICE_TIP = (
     "Each state of the idealization model by its apparent E level, the mean the model "
     "fitted for it, lowest first. The number in brackets is the state's index."
 )
-
-
-def _name_and_code(title: str) -> tuple[str, str | None]:
-    """Split a registry title into the plot's name and its PRD code, if it has one (#1974)."""
-    match = _PRD_CODE.search(title)
-    return (title, None) if match is None else (title[: match.start()], match.group(1))
 
 
 def _plot_list(before_open: Callable[[], None]) -> Any:
@@ -771,20 +831,9 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     return f"{plot_spec(outcome.plot_id).title} — {'; '.join(parts)}"
 
 
-def _selected_keys(selection: Any, project: Path) -> set[str] | None:
-    """Return the keys a series selects in ``project``, or ``None`` for every molecule.
-
-    A saved selection names its frozen keys in its own project and none in another
-    (ADR-0124); a plain iterable of keys names those keys. Anything else is refused, and
-    the population line then says it could not be counted.
-    """
-    if selection is None:
-        return None
-    if hasattr(selection, "is_in") and hasattr(selection, "molecule_keys"):
-        return set(selection.molecule_keys) if selection.is_in(project) else set()
-    if isinstance(selection, str | bytes):
-        raise TypeError("a selection is not a bare string")
-    return {str(k) for k in selection}
+def _not_drawn_message(outcome: PlotOutcome) -> str:
+    """Return the status line of a plot that could not be drawn; the page has the reason (#2210)."""
+    return f"{plot_spec(outcome.plot_id).title} — not drawn, and the page says why"
 
 
 def _count_n(result: Any) -> int | None:
@@ -912,16 +961,93 @@ def _preview_canvas() -> type:
     """Return the preview's canvas class: it draws the figure in the window theme's colours.
 
     Only the draw on the screen passes through ``draw``. ``Figure.savefig`` renders by itself,
-    so a file never takes the theme's colours (ADR-0174).
+    so a file never takes the theme's colours (ADR-0174). A draw that is due while the preview
+    is not on the screen stays due, and Matplotlib's ``paintEvent`` does it when Qt shows the
+    canvas (#2259). ``drawn`` is called after each draw, when the footer has its lines (#946).
+
+    The writing inside the axes takes no part in the layout of the preview. In a narrow window
+    it is wider than the axes, and the layout then made the axes narrower to give it room, and
+    again at each draw (#662).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
+    from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
+        def __init__(self, figure: Figure, drawn: Callable[[], object]) -> None:
+            for axes in figure.axes:
+                for writing in (*axes.texts, axes.get_legend()):
+                    if writing is not None:
+                        writing.set_in_layout(False)
+            super().__init__(figure)
+            self._drawn = drawn
+
         def draw(self) -> None:
             with theme.figure_colors(self.figure):
                 super().draw()
+            self._drawn()
+
+        def _draw_idle(self) -> None:
+            # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted
+            # canvas anything raises, and an error out of a timer's slot can crash PySide.
+            if not _isdeleted(self) and self.isVisible():
+                super()._draw_idle()
+
+        def wheelEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            event.ignore()  # the page scrolls, also under the figure
 
     return PreviewCanvas
+
+
+@cache
+def _figure_scroll() -> type:
+    """Return the scroll area of the figure's column (#662).
+
+    A small window scrolls the column, so that the selected part of a plot and its list of
+    molecules leave a readable figure. ``free`` is a widget in the column that never widens the
+    window: the area scrolls sideways when the window is narrower than it. ``fit`` receives the
+    width that there is for the column.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class FigureScroll(QtWidgets.QScrollArea):
+        def __init__(self, column: Any, free: Any, fit: Callable[[int], object]) -> None:
+            super().__init__()
+            self._free, self._fit = free, fit
+            self.setWidgetResizable(True)
+            self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)  # Tab goes to what is in it
+            self.setWidget(column)
+
+        def event(self, event: Any) -> bool:
+            if event.type() == QtCore.QEvent.Type.LayoutRequest:
+                self.follow()
+            return super().event(event)
+
+        def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().resizeEvent(event)
+            self._fit(self.viewport().width())
+
+        def follow(self) -> None:
+            """Take the smallest width of the column without ``free``."""
+            column = self.widget().layout()
+            items = [column.itemAt(i) for i in range(column.count())]
+            least = max(i.minimumSize().width() for i in items if i.widget() is not self._free)
+            if least != self.minimumWidth():
+                self.setMinimumWidth(least)
+            self._fit(self.viewport().width())
+
+        def show_whole(self, widget: Any) -> None:
+            """Scroll until ``widget`` shows, also when it was made visible just now."""
+            self.follow()
+            for layout in (widget.layout(), widget.parentWidget().layout()):
+                if layout is not None:
+                    layout.activate()
+            self.widget().layout().activate()
+            # What Qt sends after a change in the column: the area takes its new height.
+            QtWidgets.QApplication.sendEvent(self, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest))
+            self.ensureWidgetVisible(widget, 0, 0)
+
+    return FigureScroll
 
 
 class AnalysisSection:
@@ -934,6 +1060,10 @@ class AnalysisSection:
     shell opens Curate and correct, #933); without it the warning shows no such button.
     ``idealize_now`` is what **Idealize now…** does (the shell opens "Idealize project…",
     #1978); without it the page offers no fit.
+    ``open_molecule`` opens a molecule, by its ``molecule_id``, in Curate and correct and
+    returns the trace dock that shows it, or ``None`` when it is not listed there, and
+    ``back_to_plot`` shows this page again (#662); without them the molecules behind a part of
+    a plot are listed and cannot be opened.
     Use as a context manager or call [`close`][].
     """
 
@@ -944,10 +1074,13 @@ class AnalysisSection:
         frame_times: Callable[[Path], Mapping[str, float | None]] | None = None,
         go_to_corrections: Callable[[], object] | None = None,
         idealize_now: Callable[[], object] | None = None,
+        open_molecule: Callable[[str], TraceDock | None] | None = None,
+        back_to_plot: Callable[[], object] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
         from tether.gui import about
+        from tether.gui.exports import OPEN_FOLDER
 
         self._status = status
         self._frame_times = frame_times
@@ -966,10 +1099,16 @@ class AnalysisSection:
         self._rule_words: dict[str, str] = {}
         self._rule_left_out: dict[str, frozenset[str]] = {}
         self._outcome: PlotOutcome = PlotOutcome(PLOTS[0].id, missing="")
+        # The series the outcome was drawn from: the layers under a finished curation's rule.
+        self._drawn_series: tuple[PlotSeries, ...] = ()
         self._canvas: Any | None = None
+        # The drawn figure as the renderer left it, for an export, and the folder of the last
+        # export of this project (#377).
+        self._figure_copy: bytes | None = None
+        self._export_folder: Path | None = None
         self._closed = False
         # The model an opened composition names (``None``: none), held until a person
-        # chooses one, so a rebuilt model list never picks a model in its place.
+        # chooses another one, so a rebuilt model list never picks a model in its place.
         self._pinned_model: tuple[str | None] | None = None
         # The shell's requirement gates of Add selection and Remove (#1505), once handed over.
         self._gates: tuple[Any, ...] = ()
@@ -1021,7 +1160,7 @@ class AnalysisSection:
             heading.setFont(font)
             entries.appendRow(heading)
             for plot_id in plot_ids:
-                entry = QtGui.QStandardItem(_name_and_code(plot_spec(plot_id).title)[0])
+                entry = QtGui.QStandardItem(plot_spec(plot_id).title)
                 entry.setEditable(False)
                 entry.setData(plot_id, QtCore.Qt.ItemDataRole.UserRole)
                 entry.setData(PLOT_DESCRIPTIONS[plot_id], self._description_role)
@@ -1108,6 +1247,18 @@ class AnalysisSection:
         self._open_button.setStatusTip(OPEN_COMPOSITION_TIP)
         files.addWidget(self._open_button)
         form.addLayout(files)
+        figure_files_row = QtWidgets.QHBoxLayout()
+        self._export_button = QtWidgets.QPushButton("Export figure…")
+        self._export_button.setObjectName("analysis-export-figure")
+        self._export_button.setToolTip(EXPORT_FIGURE_TIP)
+        self._export_button.setStatusTip(EXPORT_FIGURE_TIP)
+        figure_files_row.addWidget(self._export_button)
+        # Shown once a figure was exported, for the folder of that figure.
+        self._folder_button = QtWidgets.QPushButton(OPEN_FOLDER)
+        self._folder_button.setObjectName("analysis-open-export-folder")
+        self._folder_button.setVisible(False)
+        figure_files_row.addWidget(self._folder_button)
+        form.addLayout(figure_files_row)
         self._notice = QtWidgets.QLabel()
         self._notice.setObjectName("analysis-composition-notice")
         self._notice.setWordWrap(True)
@@ -1140,9 +1291,10 @@ class AnalysisSection:
         apparent_row.addWidget(self._apparent_label, 1)
         self._go_to_button = QtWidgets.QPushButton(GO_TO_CORRECTIONS_TEXT)
         self._go_to_button.setObjectName("analysis-go-to-corrections")
-        self._go_to_button.setVisible(go_to_corrections is not None)
         self._go_to_button.clicked.connect(lambda _c=False: self.go_to_corrections())
         apparent_row.addWidget(self._go_to_button)
+        # In the row first: a button with no parent would show as a window (#2190).
+        self._go_to_button.setVisible(go_to_corrections is not None)
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
         # The model the plot changed to when a fit it asked for ended (#1978).
@@ -1196,7 +1348,11 @@ class AnalysisSection:
         self._canvas_host = QtWidgets.QWidget()
         self._canvas_layout = QtWidgets.QVBoxLayout(self._canvas_host)
         self._canvas_layout.setContentsMargins(0, 0, 0, 0)
+        # A canvas asks for the size it has now: ask for none, or the page scrolls to keep it.
+        ignored = QtWidgets.QSizePolicy.Policy.Ignored
+        self._canvas_host.setSizePolicy(ignored, ignored)
         self._preview.addWidget(self._canvas_host)
+        self._preview.setMinimumHeight(_LEAST_FIGURE_HEIGHT)
         figure_column.addWidget(self._preview, 1)
         # The value under the pointer (#1975).
         self._hover = QtWidgets.QLabel()
@@ -1204,24 +1360,31 @@ class AnalysisSection:
         self._hover.setWordWrap(True)
         self._hover.setVisible(False)
         figure_column.addWidget(self._hover)
+        # The selected part of the plot and the molecules behind it (#662).
+        self._drill = PlotDrill(self, open_molecule, back_to_plot)
+        figure_column.addWidget(self._drill.widget)
         # The population line (#1973): what each layer holds and what the plot drew of it.
         self._population = QtWidgets.QLabel()
         self._population.setObjectName("analysis-population")
         self._population.setWordWrap(True)
         self._population.setVisible(False)
         figure_column.addWidget(self._population)
-        row.addWidget(figure_side, 1)
+        self._figure_scroll = _figure_scroll()(figure_side, self._drill.widget, self._drill.fit)
+        self._figure_scroll.setObjectName("analysis-figure-scroll")
+        row.addWidget(self._figure_scroll, 1)
 
         self._plot_combo.currentIndexChanged.connect(self._on_plot_changed)
-        self._model_combo.currentIndexChanged.connect(lambda _i: self.refresh())
-        self._model_combo.activated.connect(self._unpin_model)
+        self._model_combo.currentIndexChanged.connect(self._on_model_chosen)
         for box in self._state_boxes.values():
             box.valueChanged.connect(lambda _v: self.refresh())
         self._state_choice.currentIndexChanged.connect(self._on_state_chosen)
         self._remove_button.clicked.connect(self.remove_selected)
         self._save_button.clicked.connect(lambda _c=False: self._ask_save())
         self._open_button.clicked.connect(lambda _c=False: self._ask_open())
+        self._export_button.clicked.connect(lambda _c=False: self._ask_export())
+        self._folder_button.clicked.connect(lambda _c=False: self._open_export_folder())
         self._layers.currentRowChanged.connect(lambda _r: self._sync_buttons())
+        self._layers.currentRowChanged.connect(lambda _r: self._drill.on_layer_selected())
         self._stale_box.clicked.connect(self._on_stale_clicked)
         self._efficiency_box.toggled.connect(self._on_efficiency_toggled)
         self._add_menu.aboutToShow.connect(self._rebuild_add_menu)
@@ -1298,10 +1461,8 @@ class AnalysisSection:
                 pair.addWidget(QtWidgets.QLabel("to"))
                 pair.addWidget(boxes[1], 1)
                 self._setting_fields[name] = tuple(boxes)
-            elif name in ("density", "full_length"):
-                field = self._setting_fields[name] = QtWidgets.QCheckBox(
-                    "Draw a density" if name == "density" else "Full length"
-                )
+            elif name in _CHECK_WORDS:
+                field = self._setting_fields[name] = QtWidgets.QCheckBox(_CHECK_WORDS[name])
                 field.setToolTip(_SETTING_TIPS[name])
                 field.toggled.connect(lambda _c, n=name: self._on_setting_edited(n))
             else:
@@ -1521,8 +1682,18 @@ class AnalysisSection:
         return self._open_button
 
     @property
+    def export_button(self) -> QtWidgets.QPushButton:
+        """*Export figure…*: off, with the reason, while no figure is drawn (#377)."""
+        return self._export_button
+
+    @property
+    def open_folder_button(self) -> QtWidgets.QPushButton:
+        """*Open folder*: hidden until a figure of the open project was exported (#377)."""
+        return self._folder_button
+
+    @property
     def notice_text(self) -> str:
-        """What the last save or open said: the file, or each series that was left out."""
+        """What the last save, open or export said: the file, or what was left out or refused."""
         return self._notice.text()
 
     @property
@@ -1601,6 +1772,23 @@ class AnalysisSection:
     def population_text(self) -> str | None:
         """The population line under the figure, or ``None`` while it does not show (#1973)."""
         return self._population.text() or None
+
+    def scroll_to(self, widget: Any) -> None:
+        """Scroll the figure's column, in a small window, until ``widget`` shows."""
+        self._figure_scroll.show_whole(widget)
+
+    @property
+    def drill(self) -> PlotDrill:
+        """The selected part of the plot and the molecules behind it (#662)."""
+        return self._drill
+
+    @property
+    def drawn_series(self) -> tuple[PlotSeries, ...]:
+        """The series the outcome was drawn from, in layer order.
+
+        They are the layers, but for the undecided molecules a finished curation leaves out.
+        """
+        return self._drawn_series
 
     @property
     def hover_text(self) -> str:
@@ -1713,6 +1901,8 @@ class AnalysisSection:
             )
         elif name == "density":
             value = field.isChecked()
+        elif name == "rate_unit":
+            value = "s" if field.isChecked() else "frame"
         elif name == "full_length":
             name, value = "time_bins", FULL_LENGTH if field.isChecked() else None
         else:
@@ -1752,11 +1942,11 @@ class AnalysisSection:
         if "time_bins" in values:
             values["full_length"] = chosen.get("time_bins") == FULL_LENGTH
         for name, field in self._setting_fields.items():
-            changed = {"bin_width": "bins", "full_length": "time_bins"}.get(name, name)
+            # "bin_width" is never in ``chosen``: a change of the bins shows in the Bins row,
+            # and a row that came up under it would push the axis limits down (#2150).
             self._settings_form.setRowVisible(
                 self._setting_rows[name],
-                name in values
-                and (self._expert or name not in _EXPERT_SETTINGS or changed in chosen),
+                name in values and (self._expert or name not in _EXPERT_SETTINGS or name in chosen),
             )
             if name not in values:
                 continue
@@ -1766,6 +1956,8 @@ class AnalysisSection:
                 blocker = box.blockSignals(True)
                 if name in ("density", "full_length"):
                     box.setChecked(value)
+                elif name == "rate_unit":
+                    box.setChecked(value == "s" and self._outcome.rate_refusal is None)
                 elif name == "time_bins":
                     # Zero stands for a length the traces give; the text says which, and how long.
                     word = "Full length" if value == FULL_LENGTH else "Automatic"
@@ -1838,18 +2030,21 @@ class AnalysisSection:
     # --- the project, the plot and the layer list ----------------------------
 
     def gate_buttons(self, require: Callable[..., Any]) -> None:
-        """Hand *Add selection* and *Remove* to the shell's requirement gates (#1505).
+        """Hand *Add selection*, *Remove*, *Export figure…* and **Rates in s⁻¹** to the gates.
 
-        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. Both
-        buttons need an open project (FR-WORKFLOW-4), and *Remove* also a selected series,
-        whose reason is [`NO_SERIES_TEXT`][]. From then on the gates own their enabled state,
-        tooltip and accessible description.
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require] (#1505).
+        Each needs an open project (FR-WORKFLOW-4). *Remove* also needs a selected series, whose
+        reason is [`NO_SERIES_TEXT`][], *Export figure…* a drawn figure, and **Rates in s⁻¹** a
+        verified frame time (#941). From then on the gates own their enabled state, tooltip and
+        accessible description.
         """
         from tether.gui.requirements import PROJECT_OPEN
 
         self._gates = (
             require(self._add_button, PROJECT_OPEN),
             require(self._remove_button, PROJECT_OPEN, rule=self._remove_rule),
+            require(self._export_button, PROJECT_OPEN, rule=self._export_rule),
+            require(self._setting_fields["rate_unit"], PROJECT_OPEN, rule=self._rate_rule),
         )
 
     def gate_efficiency(self, require: Callable[..., Any]) -> Any:
@@ -1948,6 +2143,14 @@ class AnalysisSection:
         self._efficiency_box.setChecked(checked)
         self._efficiency_box.blockSignals(blocker)
 
+    def _export_rule(self) -> str | None:
+        """Why *Export figure…* is off while a project is open: what the plot misses, if any."""
+        return None if self._outcome.drawn else f"Not available: {self._outcome.missing}"
+
+    def _rate_rule(self) -> str | None:
+        """Why **Rates in s⁻¹** is off while a project is open, or ``None`` (#941)."""
+        return self._outcome.rate_refusal
+
     def _remove_rule(self) -> str | None:
         """Why *Remove* is off while a project is open, or ``None`` when a series is selected."""
         return None if 0 <= self._layers.currentRow() < len(self._series) else NO_SERIES_TEXT
@@ -1959,7 +2162,8 @@ class AnalysisSection:
         outside its own project (ADR-0124), so keeping them would draw empty series. A
         project with molecules then holds one default layer, *All molecules*, and the
         current plot is drawn over it with no further action (#1973). The draw puts no
-        summary in the status bar: opening a project keeps its own message there.
+        summary in the status bar: opening a project keeps its own message there. The model
+        selected is the one a new page selects for the project, whatever was open before.
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
@@ -1967,6 +2171,8 @@ class AnalysisSection:
         self._series.clear()
         self._layers.clear()
         self._settings.clear()
+        self._export_folder = None
+        self._folder_button.setVisible(False)
         self._hidden_footers.clear()
         self._default_layer = False
         if self._project is not None and self._has_molecules():
@@ -1974,8 +2180,13 @@ class AnalysisSection:
             self._layers.addItem(ALL_MOLECULES)
             self._layers.setCurrentRow(0)
             self._default_layer = True
+        # The models of the project before it must not decide which one is selected (#2209).
+        blocker = self._model_combo.blockSignals(True)
+        self._model_combo.clear()
+        self._model_combo.blockSignals(blocker)
         self._reload_models(reset_states=True)
         self._rebuild_add_menu()
+        self._drill.reset()
         self.refresh(announce=False)
 
     def _has_molecules(self) -> bool:
@@ -2115,7 +2326,8 @@ class AnalysisSection:
         A FRET-efficiency histogram is drawn in the efficiency the file keeps (#1765), and
         the efficiency callbacks are told, so the trace dock follows; a composition saved in
         corrected E is refused, with the reason, while corrected E is not available
-        ([`corrected_refusal`][], or the correction state the command read). A plot that
+        ([`corrected_refusal`][], or the correction state the command read), as is one that
+        states a rate in s⁻¹ while that is not available (#941). A plot that
         pools apparent E only leaves the choice as it is.
         Returns the result, or ``None`` when the file was refused.
         """
@@ -2149,8 +2361,10 @@ class AnalysisSection:
             return None
         # Drawing a corrected composition in apparent E would show another figure than the
         # one saved, so it is refused: by the state the command read, or the section's own.
-        if result.efficiency_refusal is not None:
-            self._notice.setText(f"{Path(path).name} was not opened: {result.efficiency_refusal}")
+        # The same holds for one that states a rate in s⁻¹ (#941).
+        refusal = result.efficiency_refusal or result.rate_refusal
+        if refusal is not None:
+            self._notice.setText(f"{Path(path).name} was not opened: {refusal}")
             return None
         if composition.efficiency == "corrected" and self._corrected_refusal is not None:
             self._notice.setText(
@@ -2166,13 +2380,12 @@ class AnalysisSection:
         try:
             self._plot_combo.setCurrentIndex(self._plot_combo.findData(spec.id))
             self._sync_plot_controls()
+            # A composition that names no model draws none: never the model left chosen.
+            name = composition.model_name
+            self._pinned_model = (name,) if spec.needs_model else None
             self._reload_models(reset_states=True)
-            self._pinned_model = None
             self._model_change = None  # the file chose the model of this plot
             if spec.needs_model:
-                # A composition that names no model draws none: never the model left chosen.
-                name = composition.model_name
-                self._pinned_model = (name,)
                 index = -1 if name is None else self._model_combo.findText(name)
                 self._model_combo.setCurrentIndex(index)
                 if name is not None and index < 0:
@@ -2220,6 +2433,82 @@ class AnalysisSection:
         if path:
             self.open_composition(path)
 
+    # --- the export of the figure (#377) --------------------------------------
+
+    def export_figure(
+        self, path: str | PathLike[str], *, created_utc: str | None = None
+    ) -> PlotExportResult | None:
+        """Write the figure the page shows to files at ``path``, and replace files there.
+
+        ``path`` is the stem of the files; the ending of one of them is taken off
+        ([`figure_stem`][tether.services.exports.figure_stem]). ``created_utc`` fixes the time
+        of the stamp. Returns the result, or ``None`` when nothing was written; the notice
+        under the buttons says which files, or why.
+        """
+        if self._project is None or self._figure_copy is None:
+            self._notice.setText(f"No figure was exported: {self._outcome.missing}")
+            return None
+        outcome = replace(self._outcome, figure=pickle.loads(self._figure_copy))
+        try:
+            result = export_plot(self._project, outcome, figure_stem(path), created_utc=created_utc)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
+            self._notice.setText(f"The figure was not exported: {error_text(exc)}")
+            return None
+        self._export_folder = result.stem.absolute().parent
+        self._folder_button.setToolTip(str(self._export_folder))
+        self._folder_button.setVisible(True)
+        self._notice.setText(
+            f"Exported the figure to {', '.join(p.name for p in result.paths.values())}, "
+            f"with {result.provenance_path.name}."
+        )
+        return result
+
+    def _ask_export(self) -> None:
+        """Ask for the name of the files, and once before any of them is replaced."""
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+        if self._project is None:
+            return
+        words = plot_spec(self.plot_id).title.lower()
+        name = f"{self._project.stem}-{re.sub(r'[^a-z0-9]+', '-', words).strip('-')}"
+        folder = self._export_folder or self._project.absolute().parent
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self._widget,
+            EXPORT_FIGURE_TITLE,
+            str(folder / name),
+            _FIGURE_FILTER,
+            # The dialog knows one of the four files, so the question below is asked for all.
+            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not path:
+            return
+        taken = [p.name for p in figure_files(figure_stem(path)) if p.exists()]
+        if taken:
+            buttons = QtWidgets.QMessageBox.StandardButton
+            answer = QtWidgets.QMessageBox.question(
+                self._widget,
+                EXPORT_FIGURE_TITLE,
+                f"Replace {', '.join(taken)} in {figure_stem(path).parent}?",
+                buttons.Yes | buttons.No,
+                buttons.No,
+            )
+            if answer != buttons.Yes:
+                self._notice.setText("No figure was exported: the files there were kept.")
+                return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        try:
+            self.export_figure(path)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+
+    def _open_export_folder(self) -> None:
+        from tether.gui.exports import open_export_folder  # noqa: PLC0415
+
+        if self._export_folder is not None:
+            opened, folder = open_export_folder(self._export_folder / "figure")
+            if not opened:
+                self._notice.setText(f"Could not open {folder}")
+
     # --- drawing -------------------------------------------------------------
 
     def refresh(self, *, announce: bool = True) -> PlotOutcome:
@@ -2245,6 +2534,7 @@ class AnalysisSection:
             series, self._rule_words, self._rule_left_out = undecided_rule_series(
                 self._project, self._series, include_rejected=self._include_rejected
             )
+            self._drawn_series = tuple(series)
             outcome = compose_plot(
                 self._project,
                 spec.id,
@@ -2295,8 +2585,11 @@ class AnalysisSection:
     def _show(self, outcome: PlotOutcome, *, announce: bool = True) -> None:
         previous = self._canvas
         self._canvas = None
+        self._figure_copy = None
         if outcome.figure is not None:
-            self._canvas = _preview_canvas()(outcome.figure)
+            # Before the canvas, which gives the figure the size and the scale of the window.
+            self._figure_copy = pickle.dumps(outcome.figure)
+            self._canvas = _preview_canvas()(outcome.figure, self._fit_footer)
             self._canvas.setObjectName("analysis-canvas")
             for event in ("motion_notify_event", "axes_leave_event", "figure_leave_event"):
                 self._canvas.mpl_connect(event, self._on_hover)
@@ -2304,6 +2597,7 @@ class AnalysisSection:
             self._preview.setCurrentWidget(self._canvas_host)
             self._canvas.draw_idle()
         else:
+            self._preview.setMinimumHeight(_LEAST_FIGURE_HEIGHT)
             self._empty.setText(outcome.missing or "")
             self._preview.setCurrentWidget(self._empty_page)
         if previous is not None:
@@ -2324,10 +2618,26 @@ class AnalysisSection:
         self._dwell_counts.setText(counts or "")
         self._dwell_counts.setVisible(counts is not None)
         self._sync_state_choice()
+        self._drill.sync()
         self._sync_layer_texts()
         self._sync_buttons()
-        if announce and self._status is not None and outcome.drawn:
-            self._status(_drawn_message(outcome))
+        if announce and self._status is not None:
+            if outcome.drawn:
+                self._status(_drawn_message(outcome))
+            elif self._project is not None:
+                self._status(_not_drawn_message(outcome))
+
+    def _fit_footer(self) -> None:
+        """Give the preview the height of the footer besides the least height of the plot (#946).
+
+        A narrow page wraps the footer into more lines, which would leave the plot no room.
+        """
+        if self._canvas is None:
+            return
+        height = footer_height(self._canvas.figure) / self._canvas.device_pixel_ratio
+        least = _LEAST_FIGURE_HEIGHT + math.ceil(height)
+        if least != self._preview.minimumHeight():
+            self._preview.setMinimumHeight(least)
 
     def _on_hover(self, event: Any) -> None:
         """Write the value under the pointer in the value line; off the axes, how to read one."""
@@ -2337,7 +2647,14 @@ class AnalysisSection:
         self._hover.setText(text or HOVER_IDLE)
 
     def _on_theme_changed(self, _active: theme.Theme) -> None:
-        """Draw the preview again in the new theme's colours; the plot is not made again."""
+        """Draw the preview again in the new theme's colours; the plot is not made again.
+
+        A `QLabel` keeps the link color its text was first drawn with, and setting the same
+        text again does nothing. So the apparent-E warning is cleared first (#2302).
+        """
+        text = self._apparent_label.text()
+        self._apparent_label.clear()
+        self._apparent_label.setText(text)
         if self._canvas is not None:
             self._canvas.draw_idle()
 
@@ -2366,8 +2683,8 @@ class AnalysisSection:
         drawn_n = dict(outcome.results)
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
-        for series in self._series:
-            wanted = _selected_keys(series.selection, self._project)
+        keys = selected_keys(self._project, [series.selection for series in self._series])
+        for series, wanted in zip(self._series, keys, strict=True):
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())
@@ -2503,7 +2820,7 @@ class AnalysisSection:
         lines = [f"{PLOT_DESCRIPTIONS[plot_id]}.", *([f"{reason}."] if reason else [])]
         combo.setItemData(row, reason, self._reason_role)
         combo.setItemData(row, " ".join(lines), QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
-        code = _name_and_code(plot_spec(plot_id).title)[1]
+        code = plot_spec(plot_id).code
         if self._expert and code is not None:
             lines.append(f"PRD code: {code}.")
         combo.setItemData(row, "\n".join(lines), QtCore.Qt.ItemDataRole.ToolTipRole)
@@ -2614,6 +2931,11 @@ class AnalysisSection:
         else:
             self._add_button.setEnabled(self._project is not None)
             self._remove_button.setEnabled(selected)
+            self._export_button.setEnabled(self._outcome.drawn)
+            box, refusal = self._setting_fields["rate_unit"], self._rate_rule()
+            box.setEnabled(refusal is None)
+            box.setToolTip(refusal or _SETTING_TIPS["rate_unit"])
+            box.setAccessibleDescription(refusal or "")
         blocker = self._stale_box.blockSignals(True)
         self._stale_box.setChecked(selected and self._series[row].include_stale)
         self._stale_box.blockSignals(blocker)
@@ -2647,6 +2969,8 @@ class AnalysisSection:
                 pixmap = QtGui.QPixmap(12, 12)
                 pixmap.fill(QtGui.QColor(series.color))
                 swatch = QtGui.QIcon(pixmap)
+                # Without its own pixmap, a selected row tints the color with the highlight.
+                swatch.addPixmap(pixmap, QtGui.QIcon.Mode.Selected)
             item.setIcon(swatch)
 
     def _on_stale_clicked(self, checked: bool) -> None:
@@ -2659,21 +2983,30 @@ class AnalysisSection:
         self._stale_box.blockSignals(blocker)
         self._notice.setText("Select a series in the layer list to include its stale fits.")
 
-    def _unpin_model(self, _index: int) -> None:
-        """Release the opened composition's model: a person chose one."""
+    def _on_model_chosen(self, _index: int) -> None:
+        """Release the opened composition's model, because a person chose another one, and draw.
+
+        The release comes first, so the draw takes a replaced active fit out of the list (#939).
+        """
         self._pinned_model = None
+        self.refresh()
 
     def _reload_models(self, *, reset_states: bool) -> None:
         models: list[str] = []
         self._no_model = False
+        pinned = None if self._pinned_model is None else self._pinned_model[0]
         if self._project is not None:
             try:
                 models = idealization_models(self._project)
                 self._no_model = not models
+                missing = pinned if pinned is not None and pinned not in models else None
+                if missing is not None and is_replaced_active_fit(self._project, missing):
+                    models.append(missing)  # an opened composition keeps its own fit (#939)
             except Exception:  # noqa: BLE001 - an unreadable project lists no model
                 models = []
         current = self._model_combo.currentText()
         listed = [self._model_combo.itemText(i) for i in range(self._model_combo.count())]
+        new = new_active_fit(models, listed) if listed else None
         if models != listed:
             blocker = self._model_combo.blockSignals(True)
             try:
@@ -2682,9 +3015,13 @@ class AnalysisSection:
                 if self._pinned_model is not None:
                     # An opened composition's model: chosen when the project has it, and
                     # otherwise no model, even when a model was added since (#1465 review).
-                    (pinned,) = self._pinned_model
                     index = models.index(pinned) if pinned in models else -1
                     self._model_combo.setCurrentIndex(index)
+                elif new is not None:
+                    # The active fit drives the plots, so an open plot follows a selection.
+                    self._model_combo.setCurrentIndex(models.index(new))
+                    if current:
+                        self._model_change = (new, current)
                 elif current in models:
                     self._model_combo.setCurrentIndex(models.index(current))
                 elif listed:
@@ -2761,6 +3098,7 @@ class AnalysisSection:
         self._closed = True
         theme.unsubscribe(self._on_theme_changed)
         self._efficiency_callbacks.clear()
+        self._drill.close()
         if self._canvas is not None:
             self._canvas_layout.removeWidget(self._canvas)
             self._canvas.setParent(None)
@@ -2775,3 +3113,700 @@ class AnalysisSection:
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         """Close the page at the end of a ``with`` block."""
         self.close()
+
+
+# --- from a part of the plot to its molecules (#662) -----------------------------------------
+
+#: The button that lists the molecules behind the selected part of the plot.
+SHOW_MOLECULES_TEXT = "Show molecules"
+
+#: The button above the trace that shows the plot again.
+BACK_TO_PLOT_TEXT = "Back to the plot"
+
+#: How to select a part of the plot: the tooltip of its fields.
+_REGION_TIP = (
+    "The selected part of the plot. Drag over the figure to select it, or enter its ends here."
+)
+
+#: The shortest drag, in pixels of the figure, that selects a part of the plot.
+_SHORTEST_DRAG = 4
+
+#: The opacity (0 to 255) of a selected part of the plot and of a marked event on a trace.
+_REGION_ALPHA = 70
+
+
+def _region_words(outcome: PlotOutcome) -> tuple[str, str | None]:
+    """Return the names of the two ranges of a region, a time with its unit."""
+    x, y = REGION_PLOTS[outcome.plot_id]
+    if outcome.frame_times:
+        x += " (frames)" if outcome.frame_times[0].dt is None else " (s)"
+    return x, y
+
+
+def _region_text(outcome: PlotOutcome, region: PlotRegion, *, digits: int = 4) -> str:
+    """Say a region in words, for example ``E before 0.153 to 0.257, E after 0.594 to 0.777``."""
+    ranges = zip(_region_words(outcome), (region.x, region.y), strict=True)
+    return ", ".join(
+        f"{word} {at[0]:.{digits}g} to {at[1]:.{digits}g}" for word, at in ranges if at is not None
+    )
+
+
+@cache
+def _region_overlay() -> type:
+    """Return the class of the widget over the canvas that draws the selected part.
+
+    It lies over the canvas and draws nothing in the figure, so an export never has it.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets  # noqa: PLC0415
+
+    class RegionOverlay(QtWidgets.QWidget):
+        def __init__(self, canvas: Any) -> None:
+            super().__init__(canvas)
+            self.setObjectName("analysis-region")
+            self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.boxes: list[tuple[Any, PlotRegion]] = []
+            self.follow()
+            self.show()
+
+        def follow(self, _event: Any = None) -> None:
+            """Cover the canvas and draw again: it was resized, or its axes moved."""
+            self.setGeometry(self.parentWidget().rect())
+            self.update()
+
+        def rects(self) -> list[Any]:
+            """Each selected part, cut to its axes, in the pixels of this widget."""
+            ratio = self.parentWidget().device_pixel_ratio
+            out = []
+            for axes, region in self.boxes:
+                box = axes.bbox
+                low, high = axes.get_ylim() if region.y is None else region.y
+                (x0, y0), (x1, y1) = axes.transData.transform(
+                    [(region.x[0], low), (region.x[1], high)]
+                )
+                if region.y is None:
+                    y0, y1 = box.y0, box.y1
+                left, right = max(min(x0, x1), box.x0), min(max(x0, x1), box.x1)
+                bottom, top = max(min(y0, y1), box.y0), min(max(y0, y1), box.y1)
+                if left <= right and bottom <= top:
+                    out.append(
+                        QtCore.QRectF(
+                            left / ratio,
+                            self.height() - top / ratio,
+                            (right - left) / ratio,
+                            (top - bottom) / ratio,
+                        )
+                    )
+            return out
+
+        def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
+            painter = QtGui.QPainter(self)
+            colour = theme.current().state("info")
+            rects = self.rects()
+            painter.setBrush(QtGui.QColor(*theme.rgba(colour, _REGION_ALPHA)))
+            # A line in the background color under the colored one: the edge shows on a heatmap.
+            for name, width in ((theme.current().color("plot-background"), 3.5), (colour, 2)):
+                painter.setPen(QtGui.QPen(QtGui.QColor(name), width))
+                painter.drawRects(rects)
+                painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            painter.end()
+
+    return RegionOverlay
+
+
+@cache
+def _event_band() -> type:
+    """Return the class of the plot item that marks ranges of frames on a trace."""
+    import pyqtgraph as pg  # noqa: PLC0415
+    from pyqtgraph.Qt import QtCore, QtGui  # noqa: PLC0415
+
+    class EventBand(pg.GraphicsObject):
+        def __init__(self) -> None:
+            super().__init__()
+            self.spans: list[tuple[float, float]] = []  # on the time axis
+            self.setZValue(-15)  # behind the curves, before the shade outside the window
+            self.setToolTip("Frames of the selected part of the plot")
+
+        def set_spans(self, spans: list[tuple[float, float]]) -> None:
+            self.spans = spans
+            self.setVisible(bool(spans))
+            self.update()
+
+        def viewRangeChanged(self) -> None:  # noqa: N802 - pyqtgraph override
+            self.prepareGeometryChange()
+
+        def boundingRect(self) -> Any:  # noqa: N802 - Qt override
+            view = self.viewRect()  # None while the item is in no plot
+            return QtCore.QRectF() if view is None else QtCore.QRectF(view)
+
+        def paint(self, painter: Any, *_: Any) -> None:
+            view = self.boundingRect()
+            pixel = self.pixelSize()
+            colour = theme.current().state("info")
+            fill = QtGui.QColor(*theme.rgba(colour, _REGION_ALPHA))
+            for start, stop in self.spans:
+                if stop < view.left() or start > view.right():
+                    continue
+                # Never thinner than two pixels, so that one frame of a long trace shows.
+                width = max(stop - start, 2 * pixel[0])
+                painter.fillRect(QtCore.QRectF(start, view.top(), width, view.height()), fill)
+                # A solid line at both ends of the axis tells the mark by more than its tint.
+                for edge in (view.top(), view.bottom() - 4 * pixel[1]):
+                    painter.fillRect(
+                        QtCore.QRectF(start, edge, width, 4 * pixel[1]), QtGui.QColor(colour)
+                    )
+
+    return EventBand
+
+
+class _TraceMarks:
+    """The marks on the trace of a molecule opened from a plot, and the way back (#662).
+
+    It adds one band to each time panel of the trace dock and a bar above them. The marks
+    follow the time axis, and go when the dock shows another molecule; the bar stays until the
+    plot is shown again, so that the way back is there after a look at the next molecules.
+    """
+
+    def __init__(self, dock: TraceDock, back: Callable[[], object]) -> None:
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+        self.dock = dock
+        self._donor: Any | None = None  # the donor array of the marked trace, its identity
+        self._events: tuple[tuple[int, int], ...] = ()
+        self._text = ""
+        self.bands = tuple(_event_band()() for _ in range(2))
+        for plot, band in zip((dock.intensity_plot, dock.fret_plot), self.bands, strict=True):
+            plot.addItem(band, ignoreBounds=True)
+        self.bar = QtWidgets.QWidget()
+        self.bar.setObjectName("trace-plot-selection")
+        row = QtWidgets.QHBoxLayout(self.bar)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.label = QtWidgets.QLabel()
+        self.label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.label.setWordWrap(True)
+        row.addWidget(self.label, 1)
+        self.back_button = QtWidgets.QPushButton(BACK_TO_PLOT_TEXT)
+        self.back_button.setObjectName("trace-back-to-plot")
+        self.back_button.setToolTip("Show the plot in Analyze again, with its selected part.")
+        self.back_button.clicked.connect(lambda _c=False: back())
+        row.addWidget(self.back_button)
+        dock.widget.layout().insertWidget(0, self.bar)
+        # Each draw of the trace sets this curve: a new molecule, a new time axis, an empty dock.
+        dock.fret_curve.sigPlotChanged.connect(self._sync)
+
+    def mark(self, events: tuple[tuple[int, int], ...], text: str) -> None:
+        """Mark ``events``, in frames of the stored trace, on the trace the dock shows."""
+        trace = self.dock.trace
+        self._donor = None if trace is None else trace.donor
+        self._events, self._text = events, text
+        self.bar.setVisible(True)
+        self._sync()
+
+    def clear(self) -> None:
+        """Take the marks and the bar away."""
+        self._donor, self._events = None, ()
+        self.bar.setVisible(False)
+        self._sync()
+
+    def _sync(self, *_: Any) -> None:
+        trace = self.dock.trace
+        if trace is None or trace.donor is not self._donor:
+            spans = []
+            self.label.setText("This molecule was not opened from the plot.")
+        else:
+            seconds = self.dock.time_mode == "seconds" and trace.frame_time is not None
+            step = float(trace.frame_time) if seconds else 1.0
+            # A frame is centred on its time, as the bounds of the analysis window take it.
+            at = trace.frame_offset + 0.5
+            spans = [((start - at) * step, (stop - at) * step) for start, stop in self._events]
+            self.label.setText(self._text)
+        for band in self.bands:
+            band.set_spans(spans)
+
+    def close(self) -> None:
+        """Take everything out of the dock."""
+        self.dock.fret_curve.sigPlotChanged.disconnect(self._sync)
+        for plot, band in zip(
+            (self.dock.intensity_plot, self.dock.fret_plot), self.bands, strict=True
+        ):
+            plot.removeItem(band)
+        self.bar.setParent(None)
+        self.bar.deleteLater()
+
+
+class PlotDrill:
+    """The selected part of the plot, the molecules behind it, and the way to their traces.
+
+    The part is a [`PlotRegion`][tether.analysis.region.PlotRegion] of the layer that is
+    selected in the layer list, or of the first one. A drag over the panel of a layer selects
+    that layer. The list is the one of
+    [`region_molecules`][tether.services.plots.region_molecules] and is made again with each
+    draw of the plot, so it always describes the plot on the page.
+    """
+
+    def __init__(
+        self,
+        section: AnalysisSection,
+        open_molecule: Callable[[str], TraceDock | None] | None,
+        back_to_plot: Callable[[], object] | None,
+    ) -> None:
+        from pyqtgraph.Qt import QtCore, QtGui, QtWidgets  # noqa: PLC0415
+
+        self._section = weakref.proxy(section)
+        self._open_molecule = open_molecule
+        self._back_to_plot = back_to_plot
+        self._plot_id: str | None = None
+        self._region: PlotRegion | None = None  # as asked for, before it is widened to bins
+        self._layer: str | None = None  # the label of the layer the list is of
+        self._found: RegionMolecules | None = None
+        self._given: list[float] = []  # the exact values behind the rounded fields
+        self._relisting = False
+        self._held = False  # whether a closed list keeps its place on the page
+        self._opened: str | None = None  # the molecule_id opened last: the list keeps it chosen
+        self._drag: tuple[Any, tuple[float, float]] | None = None
+        self._overlay: Any | None = None
+        self._marks: _TraceMarks | None = None
+
+        self.widget = QtWidgets.QWidget()
+        self.widget.setObjectName("analysis-drill")
+        column = QtWidgets.QVBoxLayout(self.widget)
+        column.setContentsMargins(0, 0, 0, 0)
+        row = QtWidgets.QHBoxLayout()
+        fields = QtWidgets.QGridLayout()
+        self._words: list[Any] = []
+        self.fields: list[Any] = []
+        for axis in range(2):
+            word = QtWidgets.QLabel()
+            self._words.append(word)
+            fields.addWidget(word, axis, 0)
+            for end in range(2):
+                box = QtWidgets.QDoubleSpinBox()
+                box.setObjectName(f"analysis-region-{'xy'[axis]}-{('low', 'high')[end]}")
+                box.setRange(-1e9, 1e9)
+                box.setDecimals(4)
+                box.setStepType(QtWidgets.QAbstractSpinBox.StepType.AdaptiveDecimalStepType)
+                box.setKeyboardTracking(False)
+                box.setAccessibleName(f"{'XY'[axis]}, {('low', 'high')[end]} end of the selection")
+                box.setMinimumWidth(68)  # the page must not widen the window (1280 px screens)
+                box.setToolTip(_REGION_TIP)
+                box.valueChanged.connect(lambda _v: self._on_field_edited())
+                self.fields.append(box)
+                fields.addWidget(box, axis, 1 + 2 * end)
+            to = QtWidgets.QLabel("to")
+            self._words.append(to)
+            fields.addWidget(to, axis, 2)
+        row.addLayout(fields)
+        self._field_row = row
+        self.show_button = self._button(
+            "analysis-show-molecules", SHOW_MOLECULES_TEXT, self.list_molecules
+        )
+        self.show_button.setToolTip("List the molecules behind the selected part of the plot.")
+        self.clear_button = self._button("analysis-clear-region", "Clear", self.clear)
+        self.clear_button.setToolTip("Select no part of the plot.")
+        self._field_buttons = QtWidgets.QVBoxLayout()
+        self._field_buttons.addWidget(self.show_button)
+        self._field_buttons.addWidget(self.clear_button)
+        row.addLayout(self._field_buttons)
+        row.addStretch(1)
+        column.addLayout(row)
+        self.summary = QtWidgets.QLabel()
+        self.summary.setObjectName("analysis-region-summary")
+        self.summary.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.summary.setWordWrap(True)
+        column.addWidget(self.summary)
+
+        self.results = QtWidgets.QWidget()
+        listed = self._list_row = QtWidgets.QHBoxLayout(self.results)
+        listed.setContentsMargins(0, 0, 0, 0)
+        self.table = QtWidgets.QTableWidget(0, 3)
+        self.table.setObjectName("analysis-region-molecules")
+        self.table.setAccessibleName("Molecules in the selection")
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setTabKeyNavigation(False)
+        self.table.verticalHeader().setVisible(False)
+        # A long name is cut in the middle, so that the numbers beside it always show.
+        self.table.setTextElideMode(QtCore.Qt.TextElideMode.ElideMiddle)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().height() + 6)
+        self.table.setFixedHeight(140)  # the figure keeps the room; the list scrolls
+        self.table.setMaximumWidth(420)
+        self.table.itemActivated.connect(lambda _item: self.open_selected())
+        # Qt on macOS activates a row with Command+O and a double click, not with Enter.
+        for key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self.table)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(self.open_selected)
+        listed.addWidget(self.table, 1)
+        actions = QtWidgets.QVBoxLayout()
+        self.open_button = self._button("analysis-open-trace", "Open trace", self.open_selected)
+        self.open_button.setToolTip(
+            "Open the selected molecule in Curate and correct, with its frames of the selected "
+            "part marked. A double click on the molecule, or Enter, does the same."
+        )
+        self.only_button = self._button(
+            "analysis-layer-of-region", "Add as layer", lambda: self.add_layer(without=False)
+        )
+        self.only_button.setToolTip("Add a layer of the molecules in this list.")
+        self.others_button = self._button(
+            "analysis-layer-without-region",
+            "Add layer without them",
+            lambda: self.add_layer(without=True),
+        )
+        self.others_button.setToolTip(
+            "Add a layer of the other molecules that the plot draws of this layer."
+        )
+        for button in (self.open_button, self.only_button, self.others_button):
+            actions.addWidget(button)
+        actions.addStretch(1)
+        listed.addLayout(actions)
+        listed.addStretch(1)
+        column.addWidget(self.results)
+        # In the page first: a button with no parent would show as a window (#2190).
+        self.open_button.setVisible(open_molecule is not None)
+        self.widget.setVisible(False)
+
+    @staticmethod
+    def _button(name: str, text: str, act: Callable[[], object]) -> Any:
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        button = QtWidgets.QPushButton(text)
+        button.setObjectName(name)
+        button.clicked.connect(lambda _c=False: act())
+        return button
+
+    def fit(self, width: int) -> None:
+        """Put the buttons beside the fields and the list, or below them when ``width`` is small.
+
+        So the smallest window shows the whole of both (#662).
+        """
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        across = QtWidgets.QBoxLayout.Direction.LeftToRight
+        down = QtWidgets.QBoxLayout.Direction.TopToBottom
+        beside = {}
+        for row, button in (
+            (self._field_row, self.show_button),
+            (self._list_row, self.others_button),
+        ):
+            needed = row.itemAt(0).minimumSize().width() + row.spacing() + button.sizeHint().width()
+            beside[row] = width >= needed
+            row.setDirection(across if beside[row] else down)
+        self._field_buttons.setDirection(down if beside[self._field_row] else across)
+
+    # --- what is shown -------------------------------------------------------
+
+    @property
+    def region(self) -> PlotRegion | None:
+        """The selected part: as listed, widened to whole bins, else as it was asked for."""
+        return self._region if self._found is None else self._found.region
+
+    @property
+    def found(self) -> RegionMolecules | None:
+        """The listed molecules, or ``None`` while no list shows."""
+        return self._found
+
+    @property
+    def marks(self) -> _TraceMarks | None:
+        """The marks on the trace dock, once a molecule was opened."""
+        return self._marks
+
+    @property
+    def overlay(self) -> Any | None:
+        """The widget over the canvas that draws the selected part, while a figure shows."""
+        return self._overlay
+
+    def _index(self) -> int:
+        """Return the layer of the selected part: the listed one, the selected one or the first."""
+        labels = [entry.label for entry in self._section.drawn_series]
+        if self._layer in labels:
+            return labels.index(self._layer)
+        return min(max(self._section.layers.currentRow(), 0), len(labels) - 1)
+
+    def _panels(self) -> list[Any]:
+        """Return the axes that show the selected part: the layer's panel, or all of a 1-D plot."""
+        outcome = self._section.outcome
+        axes = [ax for ax in outcome.figure.axes if ax.get_label() != "<colorbar>"]
+        return axes if REGION_PLOTS[outcome.plot_id][1] is None else [axes[self._index()]]
+
+    def sync(self) -> None:
+        """Follow a new draw of the plot: keep the selected part, and list its molecules again."""
+        outcome, canvas = self._section.outcome, self._section.canvas
+        self._drag = self._overlay = None  # the overlay went with the old canvas
+        if outcome.plot_id != self._plot_id:
+            self._plot_id = outcome.plot_id
+            self._region = self._layer = self._found = None
+            self._hold(False)
+        if self._region is None and self._marks is not None:
+            self._marks.clear()
+        shown = outcome.drawn and outcome.plot_id in REGION_PLOTS
+        self.widget.setVisible(shown)
+        if not shown:
+            self._found = None
+            return
+        self._overlay = _region_overlay()(canvas)
+        for event, act in {
+            "resize_event": self._overlay.follow,
+            "draw_event": self._overlay.follow,
+            "button_press_event": self._on_press,
+            "motion_notify_event": self._on_move,
+            "button_release_event": self._on_release,
+        }.items():
+            canvas.mpl_connect(event, act)
+        if self._layer is not None:
+            if self._layer in [entry.label for entry in self._section.drawn_series]:
+                self._relist()
+                return
+            self._layer = self._found = None
+        self._sync_widgets()
+
+    def on_layer_selected(self) -> None:
+        """Move a selected part whose molecules are not listed to the layer selected now."""
+        if self._overlay is not None and self._found is None:
+            self._sync_widgets()
+
+    def reset(self) -> None:
+        """Forget the selected part: another project is opened, or none."""
+        self._plot_id = None
+        if self._marks is not None:
+            self._marks.clear()
+
+    def _sync_widgets(self, note: str | None = None) -> None:
+        """Write the fields, the summary and the list from what is selected and found."""
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+        outcome, region = self._section.outcome, self.region
+        words = _region_words(outcome)
+        axes = self._panels()[0]
+        given = [sorted(axes.get_xlim()), sorted(axes.get_ylim())]
+        if outcome.plot_id == _DWELL_PLOT and outcome.settings.get("x_range") is None:
+            # A survival curve ends one frame before its longest dwell, and so can its axis.
+            longest = [r.dwell_lengths.max(initial=0) * r.dt for _, r in outcome.results]
+            given[0][1] = max(given[0][1], *longest)
+        if region is not None:
+            given = [region.x, region.y or given[1]]
+        self._given = [float(value) for ends in given for value in ends]
+        for axis, word in enumerate(words):
+            for widget in (*self._words[2 * axis : 2 * axis + 2], *self.fields[2 * axis :][:2]):
+                widget.setVisible(word is not None)
+            self._words[2 * axis].setText(word or "")
+            for end, box in enumerate(self.fields[2 * axis : 2 * axis + 2]):
+                box.setAccessibleName(f"{word}, {('low', 'high')[end]} end of the selection")
+                blocker = box.blockSignals(True)
+                box.setValue(given[axis][end])
+                box.blockSignals(blocker)
+        self._overlay.boxes = [] if region is None else [(ax, region) for ax in self._panels()]
+        self._overlay.follow()
+        self.clear_button.setVisible(region is not None)
+
+        found = self._found
+        if found is not None and note is None:
+            what = _count(found.total, found.unit)
+            note = f"{_region_text(outcome, found.region)}, {self._layer}: " + (
+                f"{what} from {_count(len(found.molecules), 'molecule')}."
+                if found.molecules
+                else f"no {found.unit}, so no molecule."
+            )
+        if note or not self._held:
+            self.summary.setText(note or "")
+        self.summary.setVisible(bool(note))
+        molecules = () if found is None else found.molecules
+        self.results.setVisible(bool(molecules))
+        self.table.clearContents()
+        self.table.setRowCount(len(molecules))
+        if found is None:
+            return
+        self.table.setHorizontalHeaderLabels(
+            ["Molecule", f"{found.unit.capitalize()}s", "Share of selection"]
+        )
+        right = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+        for row, m in enumerate(molecules):
+            for column, text in enumerate(
+                (_molecule_text(m), str(m.count), f"{m.count / found.total:.1%}")
+            ):
+                item = QtWidgets.QTableWidgetItem(text)
+                if column:
+                    item.setTextAlignment(right)
+                else:
+                    item.setToolTip(text)
+                self.table.setItem(row, column, item)
+        # The least width that shows the numbers whole, and a part of the name.
+        header = self.table.horizontalHeader()
+        numbers = sum(
+            max(self.table.sizeHintForColumn(column), header.sectionSizeHint(column))
+            for column in (1, 2)
+        )
+        bar = self.table.verticalScrollBar().sizeHint().width()
+        self.table.setMinimumWidth(min(_LEAST_NAME_WIDTH + numbers + bar, 420))
+        if molecules:
+            ids = [m.molecule_id for m in molecules]
+            self.table.setCurrentCell(ids.index(self._opened) if self._opened in ids else 0, 0)
+
+    # --- the selected part ---------------------------------------------------
+
+    def select(self, region: PlotRegion | None) -> None:
+        """Select ``region`` of the plot (``None``: nothing); its molecules are not listed yet.
+
+        A list that shows closes, and its place stays empty, so that the plot under the pointer
+        does not move.
+        """
+        self._hold(region is not None and (self._held or not self.results.isHidden()))
+        self._region = region
+        self._layer = self._found = None
+        self._sync_widgets()
+
+    def _hold(self, held: bool) -> None:
+        """Keep the place of the list and of the line above it while they are hidden, or not."""
+        self._held = held
+        for widget in (self.summary, self.results):
+            policy = widget.sizePolicy()
+            policy.setRetainSizeWhenHidden(held)
+            widget.setSizePolicy(policy)
+
+    def clear(self) -> None:
+        """Select no part of the plot, and take the marks off the trace."""
+        if self._marks is not None:
+            self._marks.clear()
+        self.select(None)
+
+    def _on_field_edited(self) -> None:
+        """Select the part the fields give; an end that was not edited keeps its exact value."""
+        values = [
+            exact if abs(box.value() - exact) < 6e-5 else box.value()
+            for box, exact in zip(self.fields, self._given, strict=True)
+        ]
+        two = REGION_PLOTS[self._section.outcome.plot_id][1] is not None
+        self.select(plot_region(tuple(values[:2]), tuple(values[2:]) if two else None))
+
+    @staticmethod
+    def _point(axes: Any, x: float, y: float) -> tuple[float, float]:
+        """Return the values at pixel ``x``, ``y`` of the figure, or the nearest on ``axes``."""
+        box = axes.bbox
+        at = (min(max(x, box.x0), box.x1), min(max(y, box.y0), box.y1))
+        x, y = axes.transData.inverted().transform(at)
+        return float(x), float(y)
+
+    def _on_press(self, event: Any) -> None:
+        if event.button != 1 or event.inaxes is None or event.inaxes.get_label() == "<colorbar>":
+            return
+        self._drag = (event.inaxes, (event.x, event.y))
+
+    def _dragged(self, event: Any) -> PlotRegion | None:
+        """Return the part between the press and the pointer; ``None`` for a click."""
+        assert self._drag is not None
+        axes, start = self._drag
+        two = REGION_PLOTS[self._section.outcome.plot_id][1] is not None
+        far = [abs(event.x - start[0]) >= _SHORTEST_DRAG, abs(event.y - start[1]) >= _SHORTEST_DRAG]
+        if not (far[0] or (two and far[1])):
+            return None
+        (x0, y0), (x1, y1) = (self._point(axes, *start), self._point(axes, event.x, event.y))
+        return plot_region((x0, x1), (y0, y1) if two else None)
+
+    def _on_move(self, event: Any) -> None:
+        if self._drag is None or self._overlay is None:
+            return
+        region = self._dragged(event)
+        self._overlay.boxes = [] if region is None else [(self._drag[0], region)]
+        self._overlay.update()
+
+    def _on_release(self, event: Any) -> None:
+        if self._drag is None or event.button != 1:
+            return
+        region = self._dragged(event)
+        axes, self._drag = self._drag[0], None
+        if region is None:  # a click selects nothing and keeps what is selected
+            self._sync_widgets(self.summary.text() or None)
+            return
+        outcome = self._section.outcome
+        if REGION_PLOTS[outcome.plot_id][1] is not None:
+            panels = [ax for ax in outcome.figure.axes if ax.get_label() != "<colorbar>"]
+            self._section.layers.setCurrentRow(panels.index(axes))
+        self.select(region)
+
+    # --- the molecules -------------------------------------------------------
+
+    def list_molecules(self) -> None:
+        """List the molecules behind the selected part, or behind all that the axes show.
+
+        They are those of the layer that is selected now. When the project changed since the
+        plot was drawn, the plot is drawn again first.
+        """
+        if self._region is None:
+            self._on_field_edited()
+        self._layer = None
+        self._hold(False)
+        self._relist()
+        self._section.scroll_to(self.summary if self.results.isHidden() else self.results)
+
+    def _relist(self) -> None:
+        section, index = self._section, self._index()
+        self._layer, self._found = section.drawn_series[index].label, None
+        try:
+            self._found = region_molecules(section.project, section.outcome, index, self._region)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
+            self._sync_widgets(f"The molecules cannot be listed: {exc}")
+            return
+        if self._found is not None:
+            self._sync_widgets()
+        elif self._relisting:
+            self._layer = None
+            self._sync_widgets("The molecules cannot be listed: the project changed again.")
+        else:  # the project changed since the plot was drawn
+            self._relisting = True
+            try:
+                section.refresh()  # it calls sync, which lists the molecules again
+            finally:
+                self._relisting = False
+
+    def open_selected(self) -> bool:
+        """Open the selected molecule in Curate and correct, with its events marked."""
+        row = self.table.currentRow()
+        if self._found is None or self._open_molecule is None or self._back_to_plot is None:
+            return False
+        if not 0 <= row < len(self._found.molecules):
+            return False
+        found, molecule = self._found, self._found.molecules[row]
+        name, layer = _molecule_text(molecule), self._layer
+        text = (
+            f"{name}: {_count(molecule.count, found.unit)} in the selected part of the plot "
+            f"({_region_text(self._section.outcome, found.region)}, {layer}), marked below."
+        )
+        dock = self._open_molecule(molecule.molecule_id)
+        if dock is None:
+            self.summary.setText(f"{name} is not in the molecule list of Curate and correct.")
+            return False
+        if self._marks is None:
+            self._marks = _TraceMarks(dock, self._back_to_plot)
+        self._marks.mark(molecule.events, text)
+        self._opened = molecule.molecule_id
+        return True
+
+    def add_layer(self, *, without: bool) -> PlotSeries | None:
+        """Add a layer of the listed molecules, or of the others the plot read of this layer."""
+        section, found = self._section, self._found
+        if found is None or self._layer is None:
+            return None
+        name = _region_text(section.outcome, found.region, digits=3)
+        if without:
+            name = f"Without {name}"
+        source = section.drawn_series[self._index()]
+        try:
+            added = region_layer(section.project, source, found, name, without=without)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
+            self.summary.setText(f"The layer cannot be made: {exc}.")
+            return None
+        return section.add_series(added)
+
+    def close(self) -> None:
+        """Take the marks out of the trace dock."""
+        if self._marks is not None:
+            self._marks.close()
+            self._marks = None
+
+
+def _molecule_text(molecule: RegionMolecule) -> str:
+    """Return the name that the molecule list of Curate and correct shows for ``molecule``."""
+    return f"mol-{molecule.row}"

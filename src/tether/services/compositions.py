@@ -32,10 +32,15 @@ Version 4 (#1975) keeps the display settings of the plot, ``settings`` (bins, ax
 smoothing: [`setting_defaults`][tether.services.plots.setting_defaults]), among the
 parameters and each series' ``color``; a save writes it only for a composition that has one
 of them, and a file of an older version reads as the defaults.
-Version 5 (#946) adds the setting ``footer``, the text under the plot; a save writes it only
+Version 5 (#941) adds the setting ``rate_unit``: a rate in s⁻¹ (``"s"``) or per frame
+(``"frame"``). A save writes it only for a composition that states the unit.
+Version 6 (#946) adds the setting ``footer``, the text under the plot; a save writes it only
 for a composition whose footer the user edited or hid.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
-([`OpenCompositionResult.efficiency_refusal`][]), and the application refuses to open it.
+([`OpenCompositionResult.efficiency_refusal`][]), and why one that states a rate in s⁻¹ cannot
+([`OpenCompositionResult.rate_refusal`][]), and the application refuses to open it.
+``save-composition`` refuses to write a composition that states a rate in s⁻¹ while the frame
+time of its movies is not verified.
 A file of any other format version is refused. This module imports no Qt module, and the
 core loads only when a command runs.
 """
@@ -59,6 +64,7 @@ from tether.services.plots import (
     PlotSeries,
     check_settings,
     plot_spec,
+    rate_refusal,
 )
 
 try:
@@ -82,13 +88,16 @@ __all__ = [
 #: The ``format`` key of a composition file: what kind of file it is.
 COMPOSITION_FORMAT = "tether-plot-composition"
 #: The newest format version of a composition file this Tether writes. Version 2 (#1482)
-#: adds each series' ``include_stale``, version 3 (#1765) the parameter ``efficiency``, and
-#: version 4 (#1975) the parameter ``settings`` and each series' ``color``, and version 5
-#: (#946) the setting ``footer``; [`PlotComposition.from_dict`][] reads 1 to 5. A save writes
-#: the lowest version that holds the composition (#1649).
-COMPOSITION_VERSION = 5
+#: adds each series' ``include_stale``, version 3 (#1765) the parameter ``efficiency``,
+#: version 4 (#1975) the parameter ``settings`` and each series' ``color``, version 5 (#941)
+#: the setting ``rate_unit``, and version 6 (#946) the setting ``footer``;
+#: [`PlotComposition.from_dict`][] reads 1 to 6. A save writes the lowest version that holds
+#: the composition (#1649).
+COMPOSITION_VERSION = 6
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2, 3, 4, 5)
+_READ_VERSIONS = (1, 2, 3, 4, 5, 6)
+#: The first format version that has each setting newer than version 4.
+_SETTING_VERSIONS = {"rate_unit": 5, "footer": 6}
 #: The keys of one series entry, by format version.
 _SERIES_KEYS = {
     1: frozenset({"label", "selection"}),
@@ -96,6 +105,7 @@ _SERIES_KEYS = {
     3: frozenset({"label", "selection", "include_stale"}),
     4: frozenset({"label", "selection", "include_stale", "color"}),
     5: frozenset({"label", "selection", "include_stale", "color"}),
+    6: frozenset({"label", "selection", "include_stale", "color"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
@@ -106,6 +116,7 @@ _PARAMETER_KEYS = {
     3: frozenset({"model_name", "states", "efficiency"}),
     4: frozenset({"model_name", "states", "efficiency", "settings"}),
     5: frozenset({"model_name", "states", "efficiency", "settings"}),
+    6: frozenset({"model_name", "states", "efficiency", "settings"}),
 }
 _PRESET_BYS = ("condition", "movie", "source_file")
 #: The prefix of a preset series that includes its stale fits (``stale:all``, #1482).
@@ -175,15 +186,18 @@ class PlotComposition:
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 5 when
-        the footer is not the default one (#946); otherwise version 4, with the parameter
-        ``settings`` and the ``color`` of each series, when the plot has a setting or a
-        series a color (#1975); otherwise version 3, with the parameter
-        ``efficiency``, for a plot drawn in corrected E (#1765); otherwise version 2 when a
-        series includes its stale fits, and version 1, with no ``include_stale`` in any
-        series entry, when none does.
+        The form is of the lowest format version that holds the record (#1649): version 6 when
+        the footer is not the default one (#946); otherwise version 5 when it states the unit of
+        a rate (#941); otherwise version 4, with the parameter ``settings`` and the ``color`` of
+        each series, when the plot has a setting or a series a color (#1975); otherwise version 3,
+        with the parameter ``efficiency``, for a plot drawn in corrected E (#1765); otherwise
+        version 2 when a series includes its stale fits, and version 1, with no
+        ``include_stale`` in any series entry, when none does.
         """
-        if "footer" in dict(self.settings):
+        settings = dict(self.settings)
+        if "footer" in settings:
+            version = 6
+        elif "rate_unit" in settings:
             version = 5
         elif self.settings or any(s.color is not None for s in self.series):
             version = 4
@@ -248,8 +262,9 @@ class PlotComposition:
             settings = parameters["settings"] if version >= 4 else {}
             if not isinstance(settings, Mapping):
                 raise ValueError("the parameter 'settings' must be an object")
-            if version < 5 and "footer" in settings:
-                raise ValueError(f"a version {version} composition has no setting 'footer'")
+            for name, first in _SETTING_VERSIONS.items():
+                if version < first and name in settings:
+                    raise ValueError(f"a version {version} composition has no setting {name!r}")
             states = parameters.get("states") or {}
             if not isinstance(states, Mapping) or not all(type(v) is int for v in states.values()):
                 raise ValueError("the parameter 'states' must map each option to an integer")
@@ -342,8 +357,9 @@ class SaveCompositionRequest(Request):
     holds ``NAME=VALUE`` items. ``efficiency`` is the FRET efficiency the plot is drawn in,
     ``"apparent"`` (the default, as a request without it reads) or ``"corrected"`` (#1765).
     ``settings`` holds the display settings as ``NAME=JSON`` items, such as ``bins=50`` or
-    ``x_range=[0,1]`` (#1975); the application sends them, and the command line has no option
-    for them.
+    ``x_range=[0,1]`` (#1975); the application sends them, and the command line has an option
+    for ``rate_unit`` only (#941). ``rate_unit="s"`` is refused while a rate in s⁻¹ is not
+    available for the series ([`rate_refusal`][tether.services.plots.rate_refusal]).
     An existing ``path`` is replaced only with ``overwrite``, including one that appears
     while the command runs (#1470).
     """
@@ -747,6 +763,9 @@ def run_save(request: SaveCompositionRequest) -> SaveCompositionResult:
         raise RequestRefused(exc.args[0]) from None
     except (ValueError, TypeError, OSError) as exc:
         raise RequestRefused(str(exc)) from exc
+    refusal = _rate_refusal(composition)
+    if refusal is not None:
+        raise RequestRefused(refusal)
     try:
         _write(path, composition.to_text(), overwrite=request.overwrite)
     except _Exists:
@@ -788,12 +807,14 @@ class OpenCompositionResult:
     ``efficiency_refusal`` says why a composition drawn in corrected E cannot be drawn in
     corrected E now, such as a correction state that no longer allows it (#1765), and is
     ``None`` for one drawn in apparent E or one that can be drawn as it was saved.
+    ``rate_refusal`` is the same for one that states a rate in s⁻¹ (#941).
     """
 
     path: Path
     composition: PlotComposition
     missing: tuple[tuple[str, str], ...] = ()
     efficiency_refusal: str | None = None
+    rate_refusal: str | None = None
 
     @property
     def found(self) -> tuple[PlotSeries, ...]:
@@ -864,6 +885,23 @@ def _efficiency_refusal(composition: PlotComposition) -> str | None:
     return _corrected_refusal(plot_spec(composition.plot), composition.project_path)
 
 
+def _rate_refusal(composition: PlotComposition, missing: Sequence[str] = ()) -> str | None:
+    """Say why ``composition`` cannot be drawn with the rate in s⁻¹ it states, or ``None`` (#941).
+
+    One that states no unit, or rates per frame, needs nothing. A series labelled in
+    ``missing`` is left out: it is named already and is not drawn.
+    """
+    series = [s for s in composition.series if s.label not in missing]
+    if dict(composition.settings).get("rate_unit") != "s" or not series:
+        return None
+    return rate_refusal(
+        composition.project_path,
+        composition.plot,
+        series,
+        model_name=composition.model_name,
+    )
+
+
 def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
     """Read the file and name each series that cannot be drawn; refuse a file it cannot read."""
     path = Path(request.path)
@@ -875,9 +913,11 @@ def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
         composition = PlotComposition.from_text(text)
     except (ValueError, TypeError) as exc:
         raise RequestRefused(f"{request.path}: {exc}") from exc
+    missing = _check(composition)
     return OpenCompositionResult(
         path=path,
         composition=composition,
-        missing=_check(composition),
+        missing=missing,
         efficiency_refusal=_efficiency_refusal(composition),
+        rate_refusal=_rate_refusal(composition, [label for label, _reason in missing]),
     )

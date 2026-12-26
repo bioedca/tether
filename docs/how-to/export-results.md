@@ -14,8 +14,8 @@ these:
 - The traces for a Deep-LASI-compatible tool.
 - A smaller project to send a collaborator.
 
-[Draw a FRET histogram, a TDP and dwell-time survival plots](analyze.md) makes the figures of
-the analysis plots.
+To save a plot as a figure, use [**Export figure…**](analyze.md#export-the-figure) in the
+**Analyze** section.
 
 ## Before you start
 
@@ -235,6 +235,10 @@ background-subtracted traces, image crops, idealization models and curation hist
 molecules. So it needs neither the movie nor the original project. It leaves out the raw
 traces unless you add `--include-raw` (`include_raw=True` in Python). Without them, it also
 leaves out any idealization model fitted on raw traces.
+
+A subset has no candidates of a [model scan](../cli.md#tether-scan) and no active fit. A
+candidate also holds the molecules that you did not export. So a plot of the subset cannot read
+the active fit of the project. Export that figure from the project itself.
 
 The provenance file names a model left out that way under
 `skipped_idealization_models`. It refuses to replace an existing file unless you add

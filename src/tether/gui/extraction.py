@@ -257,8 +257,8 @@ RULE_TEXTS = {
 #: What an over-gate registration means, and the two choices the user has.
 OVER_GATE_TEXTS = (
     OVER_GATE_MEANING,
-    "Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or continue "
-    "with Extract….",
+    "Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or click "
+    "Extract… to continue.",
     "Extract… asks you again before it writes. If you accept, it keeps every molecule and tags "
     "each one low-confidence-registration. Nothing later in Tether removes a tagged molecule.",
 )
@@ -884,7 +884,7 @@ class ExtractionSection:
         intro = QtWidgets.QLabel(
             "Choose a movie and its options, preview each extraction stage, then extract the "
             "movie into a new project. To make a project from a folder of Deep-LASI files, "
-            "choose Import → Deep-LASI bundle…."
+            "choose Deep-LASI bundle… in the Import menu."
         )
         intro.setWordWrap(True)
         outer.addWidget(heading)
@@ -1754,8 +1754,9 @@ class ExtractionSection:
         if outcome.state is not TaskState.DONE:
             # The last preview's movie and residuals belong to other inputs: clear them.
             self._clear_preview()
-            self._error_label.setText(f"Preview failed: {outcome.error}")
-            self._status(f"Preview failed: {outcome.error}")
+            error = preview_service.window_error(outcome.error)
+            self._error_label.setText(f"Preview failed: {error}")
+            self._status(f"Preview failed: {error}")
             return
         reader, preview, self._half_means = outcome.value
         self._preview = preview
@@ -2054,8 +2055,9 @@ class ExtractionSection:
         self._plan_label.setText("")  # the result panel now says what was made
         if outcome.state is not TaskState.DONE:
             self._result = None
-            self._result_label.setText(f"Extraction failed: {outcome.error}")
-            self._status(f"Extraction failed: {outcome.error}")
+            error = preview_service.window_error(outcome.error)
+            self._result_label.setText(f"Extraction failed: {error}")
+            self._status(f"Extraction failed: {error}")
             return
         result: ExtractResult = outcome.value
         self._result = result

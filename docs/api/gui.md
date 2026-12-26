@@ -53,6 +53,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.generation_reconcile
 
+::: tether.gui.geometry_steps
+
 ::: tether.gui.help_links
 
 ::: tether.gui.idealize_project
@@ -68,6 +70,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.gui.keymap_editor
 
 ::: tether.gui.macos_app
+
+::: tether.gui.mapping_page
 
 ::: tether.gui.messages
 

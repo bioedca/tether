@@ -31,7 +31,7 @@ from test_project_gamma import _gamma_store  # noqa: E402
 from tether import cli  # noqa: E402
 from tether.cli_correct import EXIT_TOTAL_FAILURE, EXIT_WITHHELD  # noqa: E402
 from tether.project import lock  # noqa: E402
-from tether.project.approvals import find_approval  # noqa: E402
+from tether.project.approvals import find_approval, read_approvals  # noqa: E402
 from tether.project.correct import METHOD_MANUAL  # noqa: E402
 from tether.project.gamma import compute_gamma  # noqa: E402
 from tether.project.leakage_factors import SOURCES  # noqa: E402
@@ -607,10 +607,12 @@ def test_a_factor_stored_with_no_confirmation_writes_no_report(tmp_path, capsys)
 def test_a_confirmation_records_the_report_it_is_given(tmp_path, capsys) -> None:
     path = _gamma_review(tmp_path)
     given = tmp_path / "bt.json"
-    assert _main("correct", "report", path, "bleedthrough", "-o", given) == 0
-    bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
+    factor = ("--alpha", "0.1", "--source", "donor-only-sample", "--reference", REF)
+    report = ("correct", "report", path, "bleedthrough", "-o", given)
+    assert _main(*report, "--condition", A, *factor) == 0
+    bt = ("correct", "bleedthrough", path, A, *factor)
     capsys.readouterr()
-    assert _main(*bt, "--reference", REF, "--report", given, "--by", "tester") == 0
+    assert _main(*bt, "--report", given, "--by", "tester") == 0
     assert f"evidence: {given}" in capsys.readouterr().out
     assert not (tmp_path / "p-reports").exists()
 
@@ -673,9 +675,9 @@ def test_the_evidence_is_written_under_the_lock_that_records_it(tmp_path, monkey
     path = _gamma_review(tmp_path)
     real, held_while_writing = ce.write_report, []
 
-    def watched(project, kind, target):  # noqa: ANN001, ANN202
+    def watched(project, kind, target, **more):  # noqa: ANN001, ANN003, ANN202
         held_while_writing.append((kind, lock.read_lock(project) is not None))
-        return real(project, kind, target)
+        return real(project, kind, target, **more)
 
     monkeypatch.setattr(ce, "write_report", watched)
     bt = ("correct", "bleedthrough", path, A, "--alpha", "0.1", "--source", "donor-only-sample")
@@ -931,3 +933,277 @@ def test_a_repeated_confirmation_sends_the_event_that_failed(tmp_path, monkeypat
     assert _main(*bt, "--reference", REF) == 0
     assert correction_state_name(path) == "GAMMA_REVIEW"
     assert sorted((tmp_path / "p-reports").iterdir()) == kept
+
+
+# --- the evidence of a decision stays, and names its decision (#1879, ADR-0179) ---------------
+
+BT = ("--alpha", "0.1", "--source", "donor-only-sample", "--reference", REF)
+
+
+def _files(folder: Path) -> dict[str, str]:
+    return {p.name: _digest(p) for p in sorted(folder.iterdir())}
+
+
+def _confirmed(tmp_path: Path) -> tuple[Path, Path]:
+    """Return a project whose factor is confirmed, and the JSON of the stored evidence."""
+    path = _gamma_review(tmp_path)
+    assert _main("correct", "bleedthrough", path, A, *BT) == 0
+    (evidence,) = (tmp_path / "p-reports").glob("bleedthrough-*.json")
+    return path, evidence
+
+
+def test_a_report_never_replaces_the_evidence_of_an_approval(tmp_path, capsys) -> None:
+    path, evidence = _confirmed(tmp_path)
+    folder = evidence.parent
+    kept = _files(folder)
+    (folder / "sub").mkdir()
+    os.link(evidence, tmp_path / "hard.json")
+    # Only the PNG beside this name is the evidence, by a link.
+    os.link(evidence.with_suffix(".png"), tmp_path / "image.png")
+    targets = [
+        evidence,
+        folder / "sub" / ".." / evidence.name,
+        tmp_path / "hard.json",
+        tmp_path / "image.json",
+    ]
+    for target in targets:
+        assert _main("correct", "report", path, "gamma", "-o", target) == 2
+        assert "a report may not replace the evidence of an approval" in capsys.readouterr().err
+    (folder / "sub").rmdir()
+    assert _files(folder) == kept
+    assert not (tmp_path / "image.json").exists()
+
+
+def test_a_link_to_evidence_in_another_folder_is_refused(tmp_path, capsys) -> None:
+    """The approval names no folder, so evidence given with --report can be anywhere."""
+    path = _gamma_review(tmp_path)
+    given = tmp_path / "external" / "approved.json"
+    report = ("correct", "report", path, "bleedthrough", "-o")
+    assert _main(*report, given, "--condition", A, *BT) == 0
+    assert _main("correct", "bleedthrough", path, A, *BT, "--report", given) == 0
+    kept = _files(given.parent)
+    aliases = tmp_path / "aliases"
+    aliases.mkdir()
+    targets = [aliases / "hard.json"]
+    os.link(given, targets[0])
+    try:
+        (aliases / "soft.json").symlink_to(given)
+        targets.append(aliases / "soft.json")
+    except OSError:  # Windows needs a privilege for a symbolic link
+        pass
+    for target in targets:
+        capsys.readouterr()
+        assert _main(*report, target) == 2
+        assert "a report may not replace the evidence of an approval" in capsys.readouterr().err
+    assert _files(given.parent) == kept
+
+
+def test_evidence_given_through_a_symbolic_link_is_the_file_it_leads_to(tmp_path, capsys) -> None:
+    """The approval names the real file, so no write to that file or to the link changes it."""
+    path = _gamma_review(tmp_path)
+    actual = tmp_path / "actual" / "original.json"
+    report = ("correct", "report", path, "bleedthrough", "-o")
+    assert _main(*report, actual, "--condition", A, *BT) == 0
+    alias = tmp_path / "external" / "approved.json"
+    alias.parent.mkdir()
+    try:
+        alias.symlink_to(actual)
+    except OSError:
+        pytest.skip("this account may not make a symbolic link")
+    kept = _files(actual.parent)
+    assert _main("correct", "bleedthrough", path, A, *BT, "--report", alias) == 0
+    (approval,) = read_approvals(path)
+    assert dict(approval.report) == kept
+    for target in (actual, alias):
+        capsys.readouterr()
+        assert _main(*report, target) == 2
+        assert "a report may not replace the evidence of an approval" in capsys.readouterr().err
+    assert _files(actual.parent) == kept
+
+
+def test_a_given_report_with_a_linked_image_is_refused(tmp_path, capsys) -> None:
+    """The approval would name the link, and a write to the real image would change it."""
+    path = _gamma_review(tmp_path)
+    actual = tmp_path / "actual" / "original.json"
+    report = ("correct", "report", path, "bleedthrough", "-o")
+    assert _main(*report, actual, "--condition", A, *BT) == 0
+    given = tmp_path / "external" / "approved.json"
+    given.parent.mkdir()
+    shutil.copyfile(actual, given)
+    try:
+        given.with_suffix(".png").symlink_to(actual.with_suffix(".png"))
+    except OSError:
+        pytest.skip("this account may not make a symbolic link")
+    capsys.readouterr()
+    assert _main("correct", "bleedthrough", path, A, *BT, "--report", given) == 2
+    assert "its image approved.png is a symbolic link" in capsys.readouterr().err
+    actual.with_suffix(".png").unlink()  # the link now leads to no file
+    assert _main("correct", "bleedthrough", path, A, *BT, "--report", given) == 2
+    assert "cannot read approval evidence" in capsys.readouterr().err
+    assert not read_approvals(path)
+
+
+def test_a_report_refuses_evidence_whose_json_is_gone_but_whose_image_is_there(
+    tmp_path, capsys
+) -> None:
+    path, evidence = _confirmed(tmp_path)
+    evidence.unlink()
+    assert _main("correct", "report", path, "gamma", "-o", evidence) == 2
+    assert f"{evidence.with_suffix('.png')}" in capsys.readouterr().err
+    assert not evidence.exists()
+
+
+def test_a_report_replaces_each_other_file_as_before(tmp_path) -> None:
+    path, evidence = _confirmed(tmp_path)
+    other = tmp_path / "mine.json"
+    for kind in ("bleedthrough", "gamma"):
+        assert _main("correct", "report", path, kind, "-o", other) == 0
+        assert json.loads(other.read_text(encoding="utf-8"))["report"] == kind
+    # A file with the name of the evidence and other content is not the evidence.
+    namesake = tmp_path / evidence.name
+    namesake.write_text("{}", encoding="utf-8")
+    assert _main("correct", "report", path, "gamma", "-o", namesake) == 0
+
+
+def test_a_report_is_refused_when_the_approvals_cannot_be_read(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    path, evidence = _confirmed(tmp_path)
+    kept = _files(evidence.parent)
+    monkeypatch.setattr("tether.project.approvals.read_approvals", _fail)
+    assert _main("correct", "report", path, "gamma", "-o", evidence) == 2
+    assert "against the approvals: the store refused" in capsys.readouterr().err
+    assert _files(evidence.parent) == kept
+
+
+def test_an_approval_takes_only_the_gamma_report_of_this_project_and_these_factors(
+    tmp_path, capsys
+) -> None:
+    path, _evidence = _confirmed(tmp_path)
+    (tmp_path / "q").mkdir()
+    other, _evidence = _confirmed(tmp_path / "q")
+    with h5py.File(other, "r+") as f:  # the same factors, of another project
+        table = f["molecules"]["table"][:]
+        table["molecule_id"] = [f"q-{i}".encode() for i in range(len(table))]
+        f["molecules"]["table"][:] = table
+        if f["movies"]["table"].shape[0]:
+            movies = f["movies"]["table"][:]
+            movies["sha256"] = b"0" * 64
+            f["movies"]["table"][:] = movies
+    given = {name: tmp_path / f"{name}.json" for name in ("own", "other", "page", "old", "text")}
+    assert _main("correct", "report", path, "gamma", "-o", given["own"]) == 0
+    assert _main("correct", "report", other, "gamma", "-o", given["other"]) == 0
+    assert _main("correct", "report", path, "bleedthrough", "-o", given["page"]) == 0
+    old = json.loads(given["own"].read_text(encoding="utf-8"))
+    del old["project_identity"], old["decision"]
+    given["old"].write_text(json.dumps(old | {"report_version": 1}), encoding="utf-8")
+    given["text"].write_text("[1]", encoding="utf-8")
+    before = _digest(path)
+    refusals = {
+        "other": "it is of another project ('p.tether')",
+        "page": "it is the report of the page 'bleedthrough', not 'gamma'",
+        "old": "it has report version 1, and a decision needs version 2",
+        "text": "it is not a report of a correction page",
+    }
+    for name, refusal in refusals.items():
+        capsys.readouterr()
+        assert _main("correct", "approve", path, "--report", given[name]) == 2
+        assert refusal in capsys.readouterr().err
+    assert _main("correct", "approve", path, "--report", tmp_path / "missing.json") == 2
+    assert "it cannot be read as JSON" in capsys.readouterr().err
+
+    # The factors change after the report: another γ of one molecule, then of its condition.
+    copy = tmp_path / "copy.tether"
+    shutil.copyfile(path, copy)
+    with h5py.File(copy, "r+") as f:
+        table = f["molecules"]["table"][:]
+        table["gamma"][0] *= 1.5
+        f["molecules"]["table"][:] = table
+    assert _main("correct", "approve", copy, "--report", given["own"]) == 2
+    assert "a molecule has another factor or method now" in capsys.readouterr().err
+    key = max(gamma_evidence(path).contributors, key=lambda c: c.gamma or 0.0).molecule_key
+    shutil.copyfile(path, copy)
+    assert _main("correct", "contributor", copy, key, "--exclude", "drift") == 0
+    assert _main("correct", "approve", copy, "--report", given["own"]) == 2
+    err = capsys.readouterr().err
+    assert "its factors are not those of the decision: the report has {" in err
+    assert _digest(path) == before
+
+    assert _main("correct", "approve", path, "--report", given["own"]) == 0
+    approved = find_approval(path, "gamma.approve", A)
+    assert approved is not None and approved.report["own.json"] == _digest(given["own"])
+
+
+def test_a_confirmation_takes_only_a_report_that_names_its_factor(tmp_path, capsys) -> None:
+    path = _gamma_review(tmp_path, [A] * 12 + [B] * 12)
+    given = tmp_path / "bt.json"
+    report = ("correct", "report", path, "bleedthrough", "-o", given)
+    confirm = ("correct", "bleedthrough", path, A, *BT, "--report", given)
+    before = _digest(path)
+    assert _main(*report) == 0  # the page alone, with no factor
+    assert _main(*confirm) == 2
+    assert "it names no factors of a decision" in capsys.readouterr().err
+    for changed in (
+        ("--condition", B, *BT),
+        ("--condition", A, *BT, "--alpha", "0.11"),
+        ("--condition", A, *BT, "--source", "literature"),
+        ("--condition", A, *BT, "--reference", "another sample"),
+    ):
+        assert _main(*report, *changed) == 0
+        capsys.readouterr()
+        assert _main(*confirm) == 2
+        assert "its factors are not those of the decision: the report has {" in (
+            capsys.readouterr().err
+        )
+    assert _digest(path) == before
+    assert not (tmp_path / "p-reports").exists()
+    assert _main(*report, "--condition", A, *BT) == 0
+    assert _main(*confirm) == 0
+
+
+def test_the_factor_of_a_report_is_whole_valid_and_of_the_bleedthrough_page(
+    tmp_path, capsys
+) -> None:
+    path = _gamma_review(tmp_path)
+    given = tmp_path / "r.json"
+    refusals = {
+        ("gamma", "--condition", A, *BT): "only a bleedthrough report names a factor",
+        ("bleedthrough", *BT): "a factor needs its condition, α, source and reference together",
+        ("bleedthrough", "--condition", A): "a factor needs its condition, α, source",
+        ("bleedthrough", "--condition", A, "--alpha", "0.1"): "it has no source",
+        ("bleedthrough", "--condition", A, *BT, "--alpha", "0.9"): "outside the valid range",
+        ("bleedthrough", "--condition", "x", *BT): "no molecule of the project has the condition",
+    }
+    for (kind, *factor), refusal in refusals.items():
+        assert _main("correct", "report", path, kind, "-o", given, *factor) == 2
+        assert refusal in capsys.readouterr().err
+    assert not given.exists()
+
+
+def test_the_evidence_a_form_writes_names_the_decision_it_records(tmp_path) -> None:
+    from tether.project.correction_versions import read_correction_version  # noqa: PLC0415
+
+    path, evidence = _confirmed(tmp_path)
+    named = json.loads(evidence.read_text(encoding="utf-8"))["decision"]
+    factor = {"condition_id": A, "alpha": 0.1, "source": "donor-only-sample", "reference": REF}
+    assert named == {"step": "alpha.confirm", "factors": [factor]}
+    assert _main("correct", "approve", path) == 0
+    (evidence,) = (tmp_path / "p-reports").glob("gamma-*.json")
+    named = json.loads(evidence.read_text(encoding="utf-8"))["decision"]
+    assert named["factors_sha256"] == read_correction_version(path, 1).factors_sha256
+
+
+def test_a_stored_approval_with_a_report_of_version_1_stays_valid(tmp_path) -> None:
+    from tether.services.correction_factors import set_bleedthrough_factor  # noqa: PLC0415
+
+    path = _gamma_review(tmp_path)
+    old = tmp_path / "old.json"
+    old.write_text('{"report": "bleedthrough", "report_version": 1}\n', encoding="utf-8")
+    set_bleedthrough_factor(
+        path, A, alpha=0.1, source="donor-only-sample", reference=REF, report=old, by="tester"
+    )
+    stored = find_approval(path, "alpha.confirm", A)
+    assert stored is not None and stored.report == {"old.json": _digest(old)}
+    assert _main("correct", "report", path, "gamma", "-o", old) == 2  # it is evidence still
+    assert _main("correct", "approve", path) == 0
+    assert find_approval(path, "alpha.confirm", A) == stored

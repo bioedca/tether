@@ -71,8 +71,10 @@ The first three also have a command. `tether export table`, `tether export trace
 `export_subset_tether`, with one flag for each parameter ([`tether export`](../cli.md#tether-export)).
 The file is the same.
 
-`export_figure` has no command. No module under `src/tether/gui/` references
-any of the four functions above. Each snippet on this page is the Python call. The
+`export_figure` has no command. In the application, **File → Export** calls the first three
+functions, and [**Export figure…**](../how-to/analyze.md#export-the-figure) in **Analyze** calls
+`export_figure` through `tether.services.exports.export_plot`. Its kind string is `plot:` and the
+id of the plot, for example `plot:population_dwell_times`. Each snippet on this page is the Python call. The
 [how-to page](../how-to/export-results.md) gives the commands first.
 
 The tMAVEN hand-off (`tether.project.handoff.hand_off_to_tmaven`, which the GUI can start) also
@@ -250,6 +252,7 @@ result = export_molecule_table_csv(
     "molecules.csv",
     intensity_quantity="corrected",  # or "raw"
     include_rejected=True,           # default: the CSV is a full inventory
+    spreadsheet_safe=False,          # default: each text cell is written as it is stored
 )
 print(result.path, result.provenance_path, result.n_molecules)
 ```
@@ -284,6 +287,46 @@ The `parameters` of the provenance file for this export:
 | `intensity_quantity` | The layer pair that was read. |
 | `include_rejected` | The value passed. |
 | `n_molecules` | The exported count. |
+| `spreadsheet_safe` | The value passed: `true` for the spreadsheet-safe form and `false` for the default form. A provenance file from a Tether version before this key has no `spreadsheet_safe`. Its CSV is in the default form. |
+
+### Text that a spreadsheet reads as a formula
+
+> **Use the spreadsheet-safe form for a table that you open in a spreadsheet.** A spreadsheet can
+> read a text cell that starts with `=`, `+`, `-` or `@` as a formula. For example, LibreOffice Calc
+> shows `#NAME?` in place of the tag `=pilot`.
+
+The export writes a text cell in one of two forms. `spreadsheet_safe=True`, or `--spreadsheet-safe`
+on the command line, chooses the second:
+
+| Stored text starts with | Default form | Spreadsheet-safe form |
+|---|---|---|
+| `=`, `+`, `-` or `@`, for example `=pilot` | As stored: `=pilot` | One `'` before it: `'=pilot` |
+| White space, then one of these four characters | As stored | One `'` before the white space |
+| A tab or a carriage return | As stored | One `'` before it |
+| `'`, for example `'quoted` | As stored: `'quoted` | One more `'`: `''quoted` |
+| Any other character | As stored | As stored |
+
+The rule applies to every column of CSV type *string* in the [column table](#molecule-table-columns).
+White space counts because an import can remove it, for example with **Trim spaces** in LibreOffice
+Calc. A number cell is the same in the two forms, so a negative number stays a number. The added `'` is
+part of the cell, so the spreadsheet shows it. The provenance file records the form as
+`spreadsheet_safe`. The export dialog of the application writes the default form.
+
+A script that reads the default form does nothing more. To get the stored text back from the
+spreadsheet-safe form, remove one leading `'` from each cell that has one. A number cell never
+starts with `'`, so the same step is safe for every column:
+
+```python
+import csv
+
+with open("molecules.csv", newline="", encoding="utf-8") as handle:
+    rows = [
+        {column: cell.removeprefix("'") for column, cell in row.items()}
+        for row in csv.DictReader(handle)
+    ]
+```
+
+Do not apply this step to the default form, because it changes a stored text that starts with `'`.
 
 ### Molecule-table columns
 
@@ -322,7 +365,7 @@ column disagrees with this table.
 | `condition_id` | string | Unitless condition key, for example `cond-353fd5a76531`. | The stored string is empty |
 | `condition_id_provisional` | string | Unitless: the provisional key that extraction parsed from the filename. It stays verbatim across any later re-key. | The stored string is empty |
 | `curation_label` | string | **Text, not the stored integer**: `accept`, `uncurated` or `reject` (note 3). An unrecognized integer falls through to its decimal string. | Never: one of the values above is always written |
-| `category` | string | Free text, editable for each condition. Tether writes it verbatim, so a comma inside it is CSV-quoted. | The stored string is empty (the extraction default `""`) |
+| `category` | string | Free text, editable for each condition. By default Tether writes it verbatim, and a comma inside it is CSV-quoted ([the two forms](#text-that-a-spreadsheet-reads-as-a-formula)). | The stored string is empty (the extraction default `""`) |
 | `quality_class` | float | The read-only ML quality score. The export and the schema do **not** define its numeric range (note 4). | The value is `NaN`, so this column is blank in every export the current build can produce (note 4) |
 | `aperture_id` | integer | Unitless index into the aperture registry. Extraction always writes `0`, a **placeholder** that does **not** encode the aperture geometry (note 5). | Never: an integer is always written |
 | `alpha` | float | **Dimensionless.** The donor→acceptor leakage α, applied as `I_A,corr = I_A − α·I_D` (`tether.fret.efficiency`). | α is unset. Extraction writes `NaN` until the correction step estimates it. |
@@ -336,7 +379,7 @@ column disagrees with this table.
 | `frame_end` | integer | **Frames**, zero-based, **exclusive** (half-open): `frame_range[1]`. Extraction writes `n_frames`. | Never |
 | `window_start` | integer | **Frames**, zero-based, **inclusive**: the lower bound of the *resolved* analysis window that the three summary columns use (note 8). | Never |
 | `window_end` | integer | **Frames**, zero-based, **exclusive**: the upper bound of the resolved analysis window, with the same fallback (note 8). | Never |
-| `tags` | string | Free text, **comma-joined** in the project file (`tether.analysis.query` splits on `,`). It holds the tags that a curator adds in the application and the two tags that the pipeline writes. A tag cannot contain a comma. Tether writes the field verbatim, so a cell with several tags is CSV-quoted (note 2). | The molecule has no tags |
+| `tags` | string | Free text, **comma-joined** in the project file (`tether.analysis.query` splits on `,`). It holds the tags that a curator adds in the application and the two tags that the pipeline writes. A tag cannot contain a comma. By default Tether writes the field verbatim, and a cell with several tags is CSV-quoted ([the two forms](#text-that-a-spreadsheet-reads-as-a-formula)) (note 2). | The molecule has no tags |
 | `n_finite_frames` | integer | **Frames**: how many frames in the resolved analysis window have a finite apparent E. `0` when every frame in the analysis window has `D + A == 0` exactly. | Never |
 | `mean_apparent_e` | float | **Dimensionless — apparent E** (the proximity ratio `A/(D+A)`), the arithmetic mean over the finite frames of the resolved analysis window. **Not** γ-corrected and **not** clipped to `[0, 1]` (note 9). | `n_finite_frames == 0` |
 | `median_apparent_e` | float | **Dimensionless — apparent E**: the `numpy.median` of the same finite values. The same no-clipping rule applies. | `n_finite_frames == 0` |
@@ -512,7 +555,7 @@ must agree and both patch channels must be present.
 | `/idealization/{model}` | Each model, filtered on **`molecule_id`**, the unique UUID, not the non-unique `molecule_key` (note 1). The `n_molecules` attribute of the group is rewritten to the kept count. |
 | `/labels` | Rows whose `molecule_key` is in the selection. |
 | `/labels/reject_log` | Rows whose `molecule_key` is in the selection, so each reject keeps its reason. Absent when the source has no log or no selected molecule has a row. |
-| `/conditions`, `/settings`, `/calibration`, `/models` | Copied verbatim. |
+| `/conditions`, `/settings`, `/calibration`, `/models` | Copied verbatim, without `/settings/scan_candidates`, `/settings/active_fits` and some data tables of [result snapshots](#a-figure-with-its-result-snapshot) (below). |
 | `/calibration_windows` | Rows whose `molecule_id` is in the selection, in the order of the project file. So the latest row of each molecule still holds. Each molecule reads the same calibration window and source (`set`) as in the project, the windows the copied γ evidence was computed from. A project stamped before schema version 4 has no rows to copy. |
 
 **Notes**
@@ -527,7 +570,10 @@ must agree and both patch channels must be present.
 | Dropped | Note |
 |---|---|
 | `/movies` **rows** | The subset is movie-less by definition. The group exists, because the skeleton is frozen, but it has **zero rows** (note 1). |
+| The data tables of a result snapshot whose figure read a molecule outside the selection | The snapshot itself travels. It says which molecules, fit and files the figure had. |
 | `/features` | Present but empty. [`_SUBSET_VERBATIM_GROUPS`](https://github.com/bioedca/tether/blob/main/src/tether/project/export.py) deliberately leaves out the ML features of each molecule. |
+| `/settings/scan_candidates` | The [candidates of a model scan](tether-format.md#candidates-of-a-model-scan). A candidate holds the state path of every molecule of its fit, also of those not exported. |
+| `/settings/active_fits` | The [active fits](tether-format.md#active-fits). Each one names a candidate, so a subset has no active fit. The approvals of the selections do travel. |
 | Raw **and** background traces, when `include_raw=False` | The four layers travel together or not at all (note 2). |
 | Idealization models whose input layers are absent, or none of whose molecules were selected | Listed in `skipped_idealization_models` of the provenance file. A model fitted on `raw` is skipped when `include_raw=False`. |
 
@@ -586,6 +632,11 @@ A path can name the user too, for example a model file in a home folder. With th
 in `tether.project.export.PATH_ATTRS` keeps only its file name. Today that is the `artifact_path` of
 each `/models/<condition_id>` reference. So the reference in the copy names the model file but not
 its folder.
+
+With the option, the copy leaves out the deposit metadata record (`/settings/deposit_metadata`).
+The record holds the authors of a deposit, with their affiliations and ORCID iDs. A deposit package
+copies the project itself, so it does not need the record in this copy. Without the option, the copy
+keeps the record. `tether.project.export.OMITTED_WITH_ALIAS` lists each dataset that is left out.
 
 Tether writes each table that holds names directly from its aliased rows, so those fields store
 only their new values. The count covers the names in the records selected for export. It excludes a
@@ -675,7 +726,7 @@ print(result.paths)              # {'pdf': ..., 'svg': ..., 'png': ...}
 | Write order | Always the canonical `pdf, svg, png`, whatever order you pass. The loop iterates `DEFAULT_PLOT_FORMATS` and skips. |
 | Filenames | The extension is **appended** to `out_stem`, never substituted: a stem `my.plot.v2` gives `my.plot.v2.pdf`. Nothing comes from the plot kind, the title or the timestamp. |
 | Figure size | `DEFAULT_FIGSIZE = (6.4, 4.8)` **inches**. |
-| Raster resolution | `DEFAULT_EXPORT_DPI = 200`, PNG only: a 1280 × 960 px PNG at the default figure size. The vector formats are resolution-independent and ignore it. |
+| Raster resolution | `DEFAULT_EXPORT_DPI = 200`: a 1280 × 960 px PNG at the default figure size. In the PDF and the SVG, only the cells of a heatmap and the colors of a color bar use it, because each is one image (note 3). Text, axes and lines stay vector shapes. |
 | Background | The opaque white of Matplotlib. Tether never passes `transparent=`. |
 | Determinism | A **freshly re-rendered** figure, exported again at the same pinned `created_utc`, is byte-identical in all three formats (note 2). The *same* `Figure` object is **not**, because `stamp=True` draws another stamp onto it. |
 | Return value | `PlotExportResult(stem, paths, provenance_path, formats, data_paths)`. `data_paths` is empty unless `data_csv=True`. |
@@ -686,6 +737,14 @@ print(result.paths)              # {'pdf': ..., 'svg': ..., 'png': ...}
    `ValueError("at least one export format is required")`.
 2. `savefig` runs inside `rc_context({"svg.hashsalt": _SVG_HASHSALT})`, so the SVG element ids are
    stable across processes.
+3. If the cells were separate shapes, some programs would draw thin light lines between them. So
+   an editor for PDF or SVG files shows the cells as one image: you cannot select or recolor one
+   cell there. Text, axes, contour lines and points stay shapes that you can edit.
+    - The image has the colors of the PNG and sharp edges between the cells. A program can still
+      smooth those edges when you zoom in a long way.
+    - At the default size and resolution, a heatmap is about 1,000 px wide. If it has more columns
+      than that, the image cannot show each one. The PNG has the same limit.
+    - A higher `dpi=` gives a finer image. A smaller figure at the same `dpi=` has fewer pixels.
 
 Tether stamps a plot export in **three** ways:
 
@@ -703,8 +762,8 @@ Tether stamps a plot export in **three** ways:
     - `footer`, for a figure with a [footer](#the-footer-of-a-figure).
 2. **A visible stamp on the figure**, when `stamp=True` (the default). It is two 6-point texts at
    55 % opacity at the bottom of the figure. `Tether <version> · <kind>` is on the left, and the ISO
-   timestamp is on the right. On a figure that shows a footer, the stamp is the last line of the
-   footer.
+   timestamp is on the right. The panels and their axis labels stay above it. On a figure that shows
+   a footer, the stamp is the last line of the footer.
 3. **Embedded document metadata**, for each backend:
     - PDF: `Title`, `Author`, `Subject`, `Creator` and `CreationDate`.
     - SVG: the Dublin Core `Title`, `Description` and `Date`.
@@ -756,6 +815,7 @@ The footer gives these facts, in this order:
 | FRET efficiency | `apparent E`, `corrected E` with the version of the corrections, or `The plot shows no FRET efficiency.` |
 | Replicate level | One of the two levels below, with the counts. A figure of two to six series says it for each series, after its name. A figure with more series gives the totals of each level. |
 | Error bars | What the error bars or the band show, or `No error bars or intervals are drawn.` |
+| Unit of the rates | For dwell times: `Times are in seconds and rates in s⁻¹.` or `Times are in frames and rates are per frame.` |
 | State model | The family of the fit and its number of states, for a plot that reads a fit. A fit with no parity evidence [says so](#what-each-fit-can-be-used-for). |
 | Analysis set | The name and the version of each analysis set that the figure draws. |
 | Tether version | The version that made the figure. |
@@ -765,7 +825,21 @@ The two replicate levels start with different words:
 - `Technical replicates only`: the movies are the only replicates. A movie is a technical replicate
   by default, so this is the level of each series that is not an analysis set.
 - `Nested in biological replicates`: each molecule is in a movie that has a biological replicate.
-  You give a movie its biological replicate in an analysis set.
+  You give a movie its biological replicate in an analysis set, or in the `replicates` argument of
+  `compose_plot`.
+
+A figure with [error bars over replicates](../how-to/analyze.md#5-add-error-bars-over-replicates)
+gives the limits of its intervals too:
+
+- The intervals are `pointwise`: each value has its own, and together they say nothing about all
+  values at once.
+- Their coverage is unreliable for a share near 0 or 1. So the interval of a rare state is often too
+  narrow.
+- An error bar with no length means that all replicates have the same value. It does not mean that
+  the value is certain. An example is a plot of the number of states in which each molecule has two
+  states.
+- An empty bin means `"not observed", not "demonstrated absent"`. No resample can fill an empty bin,
+  so its interval has no width.
 
 When only some movies of a series have a biological replicate, the level is
 `Technical replicates only`. The footer then counts the movies that have none. When the plot
@@ -777,7 +851,8 @@ is `null` for a hidden footer. Each [data table](#the-numbers-behind-a-figure) h
 in a `# footer:` line.
 
 A figure that you render in a script has no footer until you give it one. Call
-`set_figure_footer(figure, text)` before you export it.
+`set_figure_footer(figure, text)` before you export it. `draw_intervals` gives such a figure the
+sentences about its intervals.
 
 ### What each renderer draws
 
@@ -812,7 +887,7 @@ with `any` for `-1`.
 
 `render_alpha_shape` draws the boundary segments and nothing else of the shape. When there is no
 boundary, it draws no line, and the note tells you why. The cloud spans no 2-D region, or the alpha
-was too small to keep a triangle. Pass `cloud=` to draw the points underneath and to take the axis
+was too small to keep a triangle. The note is between the title and the axes. Pass `cloud=` to draw the points underneath and to take the axis
 limits and the time unit from the cloud. Without a cloud, pass `time_dt=` for a time axis in
 seconds.
 
@@ -860,6 +935,11 @@ population of each state. But it assigns each frame on its own, so it has no ord
 When a fit does not have what the output needs, the function raises `ValueError`. The Analyze
 section shows the same reason in place of the plot. For example: `a dwell-time analysis needs an
 ordered state path, and a fit of type 'vbgmm' has none`.
+
+The unit of a rate has a rule of its own, for a fit of any family. The Analyze section and the
+command line give a rate in s⁻¹ only when the frame time of each movie is verified
+([how-to](../how-to/analyze.md#rates-in-s1-or-per-frame)). A Python function takes the `dt` that you
+pass, so you must check it yourself.
 
 The table shows what the fits of each model family supply. `tether.analysis.capabilities` holds the
 records, and `capability_table()` makes this table from them. "Model type" lists the sidecar keys of
@@ -964,6 +1044,16 @@ E ([Which E a figure shows](../reproducibility.md#which-e-a-view-or-a-figure-sho
 A model drawn with a series keeps its own parameters in the record. Examples are the Gaussian means,
 variances and weights, or the fitted rates. Its sampled curve is data and is left out. A series drawn
 without its model overlay or cloud records `null` for it.
+
+A figure with error bars over replicates holds one record for each interval under `intervals` of the
+series. The record has the `statistic`, the `level` (`technical` or `nested`), the `method`, the
+`ci_level`, `n_resamples`, the `seed` and `min_replicates`. It has the counts `n_replicates`,
+`n_movies` and `n_molecules`, and the names of the `replicates`. `drawn` is `false` when there is no
+interval, and `reason` then says why. ADR-0180 has the method.
+
+Each interval is `pointwise`: it belongs to one value, not to all values together. `is_share` is
+`true` for a value whose interval is unreliable near zero. `n_not_observed` counts the values that no
+replicate has data for, such as an empty bin.
 
 A parameter that is NaN or infinite is recorded
 as `null`, so the file stays strict JSON. An example is the `alpha` of an empty alpha shape. So is
@@ -1079,7 +1169,8 @@ with a footer adds a `# footer:` line with the default text
 ([above](#the-footer-of-a-figure)).
 
 `units` names the unit of each column. A time axis is in seconds when the result has a frame time
-other than `1.0`, and in frames otherwise, as on the figure. Read a table with
+other than `1.0`, and in frames otherwise, as on the figure. The table of a dwell-time fit also names
+the unit of its rates there. Read a table with
 `pandas.read_csv(path, comment="#")`. Add `float_precision="round_trip"` to get back the exact
 values written.
 
@@ -1120,6 +1211,9 @@ The tables of each plot, and what one row of each holds:
 | | `centroids` | With centroids | Centroid |
 | `render_population_anticorrelation` | `data` | Always | Event. A molecule with no event has no rows. |
 
+A figure with error bars over replicates has two more tables, whatever its renderer. `intervals` has
+one row for each plotted value. `replicates` has one row for each value and replicate.
+
 The columns of each table. *E* is the apparent FRET efficiency. "Seconds or frames" follows the
 frame time of the result, as the `units` line says.
 
@@ -1146,7 +1240,7 @@ frame time of the result, as the `units` line says.
 | | | `value` | fraction | A fraction of dwells. |
 | | `fit` | `model` | — | The fit model. |
 | | | `parameter` | — | `rate_1`, `rate_2`, …, `amplitude_1`, …, `beta` (the stretched model) and `r_squared`. |
-| | | `unit` | — | The unit of the parameter: `1/s` or `1/frame` for a rate, and `dimensionless` otherwise. |
+| | | `unit` | — | The unit of the parameter: `1/s` or `per frame` for a rate, and `dimensionless` otherwise. |
 | | | `value`, `stderr`, `ci_halfwidth` | the unit in `unit` | The estimate, its standard error (1 σ) and the half-width of its confidence interval. |
 | | | `ci_level` | fraction | The confidence level of `ci_halfwidth`. |
 | `render_transition_prob` | `data` | `bin_left`, `bin_right` | dimensionless | The bin edges of the transition probability per molecule. |
@@ -1192,9 +1286,70 @@ frame time of the result, as the `units` line says.
 | | | `start`, `stop` | frames | The first frame of the event and the frame after its last, in the analysis window. |
 | | | `peak_frame` | frames | The frame of the peak. |
 | | | `peak_magnitude` | dimensionless | The peak \|lag-0\| Pearson correlation. |
+| Any, with error bars | `intervals` | `statistic` | — | What the interval is of, for example `survival` or `rate`. |
+| | | `level` | — | `technical` or `nested`. |
+| | | `x_is`, `x` | as `x_is` says | What `x` is, and the position of the value: a bin center, a dwell time, a number of states, or the number of a state or rate from 0. |
+| | | `value` | the unit of the statistic | The plotted value. |
+| | | `ci_low`, `ci_high` | the unit of the statistic | The interval. Both are blank when there is none. |
+| | | `observed` | 1 or 0 | 0 when no replicate has data for the value, such as an empty bin. Its interval of zero width does not show that the value is 0 in the sample. |
+| | `replicates` | `statistic`, `level`, `x_is`, `x` | as in `intervals` | The same as in `intervals`. |
+| | | `replicate` | — | The name of the biological replicate, or the `movie_id` of the movie. |
+| | | `value` | the unit of the statistic | The value from this replicate alone. |
 
-Two later additions are not in these files yet: the result snapshot and the interval method. Each
-adds its part when it lands.
+The next section says which export also stores a result snapshot.
+
+### A figure with its result snapshot
+
+`tether.services.snapshots.export_result` exports a figure of a frozen version of an analysis set.
+It calls `export_figure` with `data_csv=True`, and it stores a **result snapshot** in the project
+that owns the set ([#943](https://github.com/bioedca/tether/issues/943)). The files and the
+snapshot are written together, or not at all. The caller holds the writer lock of that project.
+
+`composition` is a `tether.services.compositions.PlotComposition`. The selection of each of its
+series is a frozen version, or one series of it. `actor` is a
+`tether.project.correction_states.Actor`: the person who exports.
+
+```python
+from tether.project.core import Project
+from tether.project.snapshots import read_result_snapshots
+from tether.services.snapshots import export_result
+
+project = Project.open("experiment.tether")
+project.acquire_lock()
+try:
+    result = export_result(project, composition, "figures/histogram", actor)
+finally:
+    project.release_lock()
+
+for snapshot in read_result_snapshots("experiment.tether"):
+    print(snapshot.version, snapshot.recipe["plot"], snapshot.stale)
+```
+
+- **What a snapshot holds.** It names the version of the analysis set, the molecules that were read
+  and each fit that was drawn. It also holds the plot recipe, the footer, the data tables, and the
+  name, the size and the SHA-256 of each file ([fields](tether-format.md#result-snapshots)).
+- **What it gives back.** `snapshot.molecules()` gives the trace ids and the analysis windows.
+  `snapshot.analysis_set()` gives the correction version of each project, and
+  `snapshot.table("data")` gives a data table.
+- **A second export.** A snapshot is never changed. The same recipe on the same set makes a snapshot
+  with the same `snapshot_id` and the next `version`.
+- **A stale result.** When the set gets a new version, `snapshot.stale` says why the result is out
+  of date. A different fit with the same model name marks it too, also when you import that fit from
+  tMAVEN. The snapshot stays readable.
+- **A fit of a linked project.** A figure can draw a fit of a linked project. A new fit in that
+  project does not mark the snapshot, because the snapshot is in the project that owns the set.
+  After such a fit, export the figure again.
+- **Refusals.** A composition whose series are not from one frozen version is refused, because
+  nothing could say what the result was made from. A composition that draws another E than the set
+  is analyzed in is refused too. So a set in corrected E has no result of a plot that draws only
+  apparent E, such as the transition-density plot.
+- **A project that changes during the export.** The figure of a project that another program changes
+  while it is drawn is refused, and nothing is written. Export it again.
+- **A subset of the project.** A [subset export](#3-subset-tether) carries each snapshot. It carries the
+  data tables only when it has every molecule that the figure read. Otherwise `snapshot.table` raises
+  `KeyError`.
+- **Two exports to the same names.** The second one waits for the first. It raises `TimeoutError`
+  when the first one does not end in time.
 
 <a id="provenance-sidecar"></a>
 
@@ -1248,7 +1403,8 @@ A real provenance file, verbatim:
     "analysis_mode": "apparent",
     "include_rejected": true,
     "intensity_quantity": "corrected",
-    "n_molecules": 3
+    "n_molecules": 3,
+    "spreadsheet_safe": false
   },
   "source_project": "chan.tether",
   "tether_export": "molecule-table-csv"
@@ -1306,7 +1462,8 @@ string, `curation_label` included. `tags` arrives as one comma-joined cell that 
 ### MATLAB, Prism, Origin, Excel
 
 The CSV is plain UTF-8 with exactly one header row, a comma delimiter and standard `"` quoting. So
-`readtable` and every spreadsheet importer read it directly. Set two things on import:
+`readtable` and every spreadsheet importer read it directly. For a spreadsheet, export the
+[spreadsheet-safe form](#text-that-a-spreadsheet-reads-as-a-formula). Set two things on import:
 
 - Keep blank cells as missing, not `0`.
 - Read `molecule_id` and `molecule_key` as text. `molecule_key` is a 64-character hex digest, and a

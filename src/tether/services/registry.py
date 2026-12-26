@@ -20,6 +20,7 @@ from tether.services import (
     batch,
     bleach_windows,
     compositions,
+    condition_fits,
     correction_commands,
     correction_events,
     curation,
@@ -35,6 +36,7 @@ from tether.services import (
     package,
     reextract,
     review,
+    scan,
 )
 from tether.services.base import Request, RequestError, request_from_mapping
 
@@ -110,6 +112,27 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=idealize.IdealizeResult,
         run=idealize.run,
         summary="fit the molecules of a .tether project, or refit its stale models",
+    ),
+    ServiceCommand(
+        name="idealize --each-condition",
+        request_type=condition_fits.ConditionFitsRequest,
+        result_type=condition_fits.ConditionFitsResult,
+        run=condition_fits.run,
+        summary="fit each condition of a .tether project separately, as a model of its own",
+    ),
+    ServiceCommand(
+        name="scan run",
+        request_type=scan.ScanRequest,
+        result_type=scan.ScanResult,
+        run=scan.run,
+        summary="fit an analysis set with each of several model families and state counts",
+    ),
+    ServiceCommand(
+        name="scan retry",
+        request_type=scan.ScanRetryRequest,
+        result_type=scan.ScanResult,
+        run=scan.retry,
+        summary="run again the fits of model scans that were not stored",
     ),
     ServiceCommand(
         name="compute-feature-values",

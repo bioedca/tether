@@ -69,6 +69,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
+from matplotlib.layout_engine import ConstrainedLayoutEngine
 from matplotlib.text import Text
 
 from tether.analysis.anticorrelation import PopulationAnticorrelation
@@ -123,10 +124,12 @@ __all__ = [
     "set_figure_footer",
 ]
 
-#: Raster (PNG) resolution in dots-per-inch. Vector formats are resolution-independent;
-#: this only governs the PNG. A named default (not hardcoded per call), following the
-#: ``tether.analysis`` module-constant convention — a cosmetic output knob, not a §11.2
-#: scientific/algorithmic tunable.
+#: Raster resolution in dots-per-inch: of the PNG, and of the heatmap cells in the PDF and
+#: SVG. Each ``pcolormesh`` is drawn with ``rasterized=True``, because cells written as
+#: separate shapes show the background between them in programs that smooth each edge
+#: (#2317). Text, axes and lines stay vector shapes. A named default (not hardcoded per
+#: call), following the ``tether.analysis`` module-constant convention — a cosmetic output
+#: knob, not a §11.2 scientific/algorithmic tunable.
 DEFAULT_EXPORT_DPI = 200
 
 #: Default figure size (inches). Single-panel analysis plots.
@@ -575,6 +578,12 @@ def _add_footer(figure: Figure, *, version: str, created_iso: str, kind: str) ->
         va="bottom",
         alpha=0.55,
     )
+    # The layout does not count a text of the figure, so the axis label would lie on the
+    # stamp (#2150): keep a line of 6-point text free under the panels.
+    engine = figure.get_layout_engine()
+    if isinstance(engine, ConstrainedLayoutEngine):
+        line = 0.005 + 8 / (72 * figure.get_figheight())
+        engine.set(rect=(0, line, 1, 1 - line))
 
 
 def _merged_display_parameters(figure: Figure, parameters: dict[str, object]) -> dict[str, object]:
@@ -1302,7 +1311,7 @@ def render_histogram1d(
     | Sequence[tuple[str, Histogram1D | HistogramBootstrapCI]],
     *,
     overlay: ModelGaussianOverlay | Sequence[ModelGaussianOverlay | None] | None = None,
-    title: str = "FRET-efficiency histogram (A1)",
+    title: str = "FRET-efficiency histogram",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the A1 1-D population FRET-efficiency histogram (Appendix C A1).
@@ -1333,7 +1342,7 @@ def render_histogram1d(
         sum. With a series sequence, pass one overlay (or ``None``) per series,
         in series order. The default ``None`` draws no overlay.
     title : str, optional
-        The axes title. The default is ``"FRET-efficiency histogram (A1)"``.
+        The axes title. The default is ``"FRET-efficiency histogram"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches).
@@ -1442,6 +1451,7 @@ def render_histogram1d(
     ax.set_xlabel(_e_axis_label(first))
     ax.set_ylabel("Density" if first.density else "Counts")
     ax.set_title(title)
+    _note_molecule_bands(ax, [h for _, h in series])
     _series_legend(ax, handles, loc="upper left", fontsize=8, frameon=False)
     _record_series(
         fig,
@@ -1470,6 +1480,39 @@ def _refuse_corrected_overlay(
             )
 
 
+#: The font size of the lines under a title, and the height of one of them, in points.
+_NOTE_SIZE, _NOTE_LINE = 7.0, 10.5
+_NOTE_GID = "tether-note-under-title"
+
+
+def _note_under_title(ax: Any, lines: Iterable[str]) -> None:
+    """Add small ``lines`` between the title and the axes, where they cover no data."""
+    (note,) = [t for t in ax.texts if t.get_gid() == _NOTE_GID] or [
+        ax.annotate(
+            "",
+            xy=(0.5, 1.0),
+            xycoords="axes fraction",
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=_NOTE_SIZE,
+            gid=_NOTE_GID,
+        )
+    ]
+    text = [*note.get_text().split("\n"), *lines] if note.get_text() else list(lines)
+    note.set_text("\n".join(text))
+    ax.set_title(ax.get_title(), pad=6.0 + _NOTE_LINE * len(text))
+
+
+def _note_molecule_bands(ax: Any, hists: Iterable[Histogram1D | HistogramBootstrapCI]) -> None:
+    """Say what a bootstrap band is an interval of: it knows nothing of replicates (ADR-0180)."""
+    levels = dict.fromkeys(h.ci_level for h in hists if isinstance(h, HistogramBootstrapCI))
+    if levels:
+        said = ", ".join(f"{level:.0%}" for level in levels)
+        _note_under_title(ax, [f"Pointwise {said} CI of molecules (technical variation only)"])
+
+
 def _overlay_records(overlays: Sequence[ModelGaussianOverlay | None]) -> list[dict[str, object]]:
     """The model overlay of each series, as its provenance record (``None`` when none).
 
@@ -1483,7 +1526,7 @@ def _one_histogram1d(
     hist: Histogram1D | HistogramBootstrapCI,
     *,
     overlay: ModelGaussianOverlay | None = None,
-    title: str = "FRET-efficiency histogram (A1)",
+    title: str = "FRET-efficiency histogram",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_histogram1d`` has always drawn."""
@@ -1528,6 +1571,8 @@ def _one_histogram1d(
     ax.set_xlabel(_e_axis_label(base))
     ax.set_ylabel("Density" if base.density else "Counts")
     ax.set_title(title)
+    if ci is not None:
+        _note_molecule_bands(ax, [ci])
     n_mol = base.n_molecules
     if n_mol is not None:
         ax.annotate(
@@ -1557,7 +1602,7 @@ def _one_histogram1d(
 def render_histogram2d(
     hist: Histogram2D | Sequence[tuple[str, Histogram2D]],
     *,
-    title: str = "Time-vs-signal heatmap (A2)",
+    title: str = "Time-vs-signal heatmap",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the A2 2-D time-vs-signal occupancy heatmap (Appendix C A2).
@@ -1579,7 +1624,7 @@ def render_histogram2d(
         otherwise. Apparent FRET efficiency is unitless.
     title : str, optional
         The axes title, or for several series the figure title above the panels. The
-        default is ``"Time-vs-signal heatmap (A2)"``.
+        default is ``"Time-vs-signal heatmap"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches) for one heatmap, and a size that fits
@@ -1643,6 +1688,7 @@ def render_histogram2d(
             cmap="magma",
             norm=norm,
             shading="flat",
+            rasterized=True,
         )
         ax.set_xlabel("Time (s)" if h.time_dt != 1.0 else "Frame")
         ax.set_ylabel("Apparent FRET efficiency $E$")
@@ -1666,7 +1712,7 @@ def render_histogram2d(
 def _one_histogram2d(
     hist: Histogram2D,
     *,
-    title: str = "Time-vs-signal heatmap (A2)",
+    title: str = "Time-vs-signal heatmap",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_histogram2d`` has always drawn."""
@@ -1677,7 +1723,9 @@ def _one_histogram2d(
     fig = _new_figure(figsize)
     ax = fig.add_subplot()
     # counts is [time, signal]; show time on x, signal on y → transpose so rows=signal.
-    mesh = ax.pcolormesh(time_edges, signal_edges, counts.T, cmap="magma", shading="flat")
+    mesh = ax.pcolormesh(
+        time_edges, signal_edges, counts.T, cmap="magma", shading="flat", rasterized=True
+    )
     fig.colorbar(mesh, ax=ax, label="Density" if hist.density else "Counts")
     ax.set_xlabel("Time (s)" if hist.time_dt != 1.0 else "Frame")
     ax.set_ylabel("Apparent FRET efficiency $E$")
@@ -1729,7 +1777,7 @@ def render_transition_density(
         | Sequence[tuple[str, TransitionDensityPlot | SmoothedTransitionDensity]]
     ),
     *,
-    title: str = "Transition-density plot (B1)",
+    title: str = "Transition-density plot",
     figsize: tuple[float, float] | None = None,
     color_scale: str = DEFAULT_TDP_COLOR_SCALE,
 ) -> Figure:
@@ -1758,7 +1806,7 @@ def render_transition_density(
         efficiency is unitless.
     title : str, optional
         The axes title, or for several series the figure title above the panels. The
-        default is ``"Transition-density plot (B1)"``.
+        default is ``"Transition-density plot"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches) for one density, and a size that fits
@@ -1845,6 +1893,7 @@ def render_transition_density(
             cmap=cmap,
             norm=norm,
             shading="flat",
+            rasterized=True,
         )
         lo, hi = d.signal_range
         ax.plot([lo, hi], [lo, hi], color="w", lw=0.8, ls=":", alpha=0.7)
@@ -1873,7 +1922,7 @@ def render_transition_density(
 def _one_transition_density(
     tdp: TransitionDensityPlot | SmoothedTransitionDensity,
     *,
-    title: str = "Transition-density plot (B1)",
+    title: str = "Transition-density plot",
     figsize: tuple[float, float] | None = None,
     color_scale: str = DEFAULT_TDP_COLOR_SCALE,
 ) -> Figure:
@@ -1928,6 +1977,7 @@ def _one_transition_density(
             cmap=cmap,
             norm=_tdp_norm(counts, color_scale),
             shading="flat",
+            rasterized=True,
         )
         label = "Density" if tdp.density else "Counts"
     setattr(fig, _DISPLAY_ATTR, display)
@@ -1979,11 +2029,11 @@ def render_dwell_survival(
         ordered sequence of ``(label, analysis)`` series. A one-series sequence draws
         the same figure as the bare analysis. The time axis is drawn in seconds when its
         ``dt`` (seconds per frame) is not ``1.0``, and in frames otherwise. The survival
-        is unitless, and each fitted rate ``k`` is in ``1 / seconds`` or ``1 / frames``
-        to match.
+        is unitless, and each fitted rate ``k`` is in s⁻¹ or per frame to match, and says
+        which.
     title : str or None, optional
         The axes title. The default ``None`` uses
-        ``"Dwell survival — state <state> (B2)"``, or ``"Dwell survival (B2)"`` for
+        ``"Dwell survival — state <state>"``, or ``"Dwell survival"`` for
         several series.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
@@ -2073,7 +2123,7 @@ def render_dwell_survival(
             )
             handles.append(curve)
             rates = ", ".join(f"{r:.3g}" for r in np.asarray(fit.rates, dtype="float64"))
-            note += f" · k = {rates}"
+            note += f" · k = {rates} {_rate_words(a.dt)}"
             if ax_res is not None:
                 ax_res.plot(
                     np.asarray(fit.tau, dtype="float64"),
@@ -2086,7 +2136,7 @@ def render_dwell_survival(
         notes.append(note)
     unit = "Dwell time (s)" if series[0][1].dt != 1.0 else "Dwell time (frames)"
     ax.set_ylabel("Survival $S(t)$")
-    ax.set_title(title if title is not None else "Dwell survival (B2)")
+    ax.set_title(title if title is not None else "Dwell survival")
     _series_legend(ax, handles, loc="upper right", fontsize=7, frameon=False)
     ax.annotate(
         "\n".join(notes),
@@ -2112,6 +2162,15 @@ def render_dwell_survival(
     return fig
 
 
+#: The words after a fitted rate on a figure, by the unit of its time axis (#941).
+_RATE_WORDS = {"s": "s$^{-1}$", "frames": "per frame"}
+
+
+def _rate_words(dt: float) -> str:
+    """The unit of a rate drawn at frame time ``dt``: s⁻¹ unless ``dt`` is 1."""
+    return _RATE_WORDS["s" if float(dt) != 1.0 else "frames"]
+
+
 def _one_dwell_survival(
     analysis: DwellTimeAnalysis,
     *,
@@ -2122,7 +2181,7 @@ def _one_dwell_survival(
     tau = np.asarray(analysis.tau, dtype="float64")
     survival = np.asarray(analysis.survival, dtype="float64")
     fit = analysis.fit
-    heading = title if title is not None else f"Dwell survival — state {analysis.state} (B2)"
+    heading = title if title is not None else f"Dwell survival — state {analysis.state}"
 
     fig = _new_figure(figsize)
     if fit is not None and fit.success:
@@ -2144,7 +2203,7 @@ def _one_dwell_survival(
         )
         rates = ", ".join(f"{r:.3g}" for r in np.asarray(fit.rates, dtype="float64"))
         ax.annotate(
-            f"k = {rates}",
+            f"k = {rates} {_rate_words(analysis.dt)}",
             xy=(0.97, 0.95),
             xycoords="axes fraction",
             ha="right",
@@ -2208,7 +2267,7 @@ def render_transition_prob(
         draws the same figure as the bare histogram. A probability is unitless.
     title : str or None, optional
         The axes title. The default ``None`` uses
-        ``"Transition-probability P(init → final) (B3)"``.
+        ``"Transition-probability P(init → final)"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches).
@@ -2286,7 +2345,7 @@ def render_transition_prob(
     ax.set_xlim(first.prob_range)
     ax.set_xlabel(f"{pair} per molecule")
     ax.set_ylabel("Density" if first.density else "Counts")
-    ax.set_title(title if title is not None else f"Transition-probability {pair} (B3)")
+    ax.set_title(title if title is not None else f"Transition-probability {pair}")
     _series_legend(ax, handles, loc="upper left", fontsize=8, frameon=False)
     _record_series(fig, series, display=_overlay_display(fig, len(series)))
     return fig
@@ -2304,7 +2363,7 @@ def _one_transition_prob(
     heading = (
         title
         if title is not None
-        else f"Transition-probability $P({hist.init_state}\\to{hist.final_state})$ (B3)"
+        else f"Transition-probability $P({hist.init_state}\\to{hist.final_state})$"
     )
 
     fig = _new_figure(figsize)
@@ -2338,7 +2397,7 @@ def _one_transition_prob(
 def render_state_number(
     counts: StateNumberCounts | Sequence[tuple[str, StateNumberCounts]],
     *,
-    title: str = "State-number distribution (C1)",
+    title: str = "State-number distribution",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the C1 state-number bar chart: molecules by number of occupied states.
@@ -2356,7 +2415,7 @@ def render_state_number(
         or an ordered sequence of ``(label, distribution)`` series. A one-series
         sequence draws the same figure as the bare distribution.
     title : str, optional
-        The axes title. The default is ``"State-number distribution (C1)"``.
+        The axes title. The default is ``"State-number distribution"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches).
@@ -2432,7 +2491,7 @@ def render_state_number(
 def _one_state_number(
     counts: StateNumberCounts,
     *,
-    title: str = "State-number distribution (C1)",
+    title: str = "State-number distribution",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_state_number`` has always drawn."""
@@ -2557,7 +2616,13 @@ def render_raw_fret_cloud(
         if c.density is not None:
             density = np.asarray(c.density, dtype="float64")
             mesh = ax.pcolormesh(
-                time_edges, signal_edges, density.T, cmap="Blues", norm=norm, shading="flat"
+                time_edges,
+                signal_edges,
+                density.T,
+                cmap="Blues",
+                norm=norm,
+                shading="flat",
+                rasterized=True,
             )
             if c.hdr_levels is not None:
                 levels = np.asarray(c.hdr_levels, dtype="float64")
@@ -2618,7 +2683,9 @@ def _one_raw_fret_cloud(
     ax = fig.add_subplot()
     if cloud.density is not None:
         density = np.asarray(cloud.density, dtype="float64")  # (time_bins, signal_bins)
-        mesh = ax.pcolormesh(time_edges, signal_edges, density.T, cmap="Blues", shading="flat")
+        mesh = ax.pcolormesh(
+            time_edges, signal_edges, density.T, cmap="Blues", shading="flat", rasterized=True
+        )
         fig.colorbar(mesh, ax=ax, label="KDE density")
         if cloud.hdr_levels is not None:
             centers_t = _bin_centers(time_edges)
@@ -2789,7 +2856,7 @@ def _count(n: int, noun: str) -> str:
 def render_per_condition_histograms(
     overlay: PerConditionHistograms | Sequence[tuple[str, PerConditionHistograms]],
     *,
-    title: str = "Per-condition FRET-efficiency histograms (A1)",
+    title: str = "Per-condition FRET-efficiency histograms",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the §7.7 per-condition overlay: every condition's A1 histogram on one axis.
@@ -2818,7 +2885,7 @@ def render_per_condition_histograms(
         draws the same figure as the bare overlay. Apparent FRET efficiency is unitless.
     title : str, optional
         The axes title, or for several series the figure title above the panels. The
-        default is ``"Per-condition FRET-efficiency histograms (A1)"``.
+        default is ``"Per-condition FRET-efficiency histograms"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches) for one overlay, and a size that fits
@@ -2898,7 +2965,7 @@ def render_per_condition_histograms(
 def _one_per_condition_histograms(
     overlay: PerConditionHistograms,
     *,
-    title: str = "Per-condition FRET-efficiency histograms (A1)",
+    title: str = "Per-condition FRET-efficiency histograms",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_per_condition_histograms`` has always drawn."""
@@ -2968,7 +3035,7 @@ def _sync_state_label(state: int) -> str:
 def render_transition_sync_histogram2d(
     hist: TransitionSyncHistogram2D | Sequence[tuple[str, TransitionSyncHistogram2D]],
     *,
-    title: str = "Transition-synchronized heatmap (A2b)",
+    title: str = "Transition-synchronized heatmap",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Render the A2 post-synchronized heatmap: occupancy around the selected transitions.
@@ -2997,7 +3064,7 @@ def render_transition_sync_histogram2d(
         otherwise. Apparent FRET efficiency is unitless.
     title : str, optional
         The axes title, or for several series the figure title above the panels. The
-        default is ``"Transition-synchronized heatmap (A2b)"``.
+        default is ``"Transition-synchronized heatmap"``.
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches) for one heatmap, and a size that fits
@@ -3062,6 +3129,7 @@ def render_transition_sync_histogram2d(
             cmap="magma",
             norm=norm,
             shading="flat",
+            rasterized=True,
         )
         ax.axvline(0.0, color="w", lw=0.8, ls=":", alpha=0.8)
         seconds = h.time_dt != 1.0
@@ -3090,7 +3158,7 @@ def render_transition_sync_histogram2d(
 def _one_transition_sync_histogram2d(
     hist: TransitionSyncHistogram2D,
     *,
-    title: str = "Transition-synchronized heatmap (A2b)",
+    title: str = "Transition-synchronized heatmap",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
     """Draw a single result, the figure ``render_transition_sync_histogram2d`` has always drawn."""
@@ -3101,7 +3169,9 @@ def _one_transition_sync_histogram2d(
     fig = _new_figure(figsize)
     ax = fig.add_subplot()
     # counts is [time, signal]; show time on x, signal on y → transpose so rows=signal.
-    mesh = ax.pcolormesh(time_edges, signal_edges, counts.T, cmap="magma", shading="flat")
+    mesh = ax.pcolormesh(
+        time_edges, signal_edges, counts.T, cmap="magma", shading="flat", rasterized=True
+    )
     fig.colorbar(mesh, ax=ax, label="Density" if hist.density else "Counts")
     ax.axvline(0.0, color="w", lw=0.8, ls=":", alpha=0.8)
     seconds = hist.time_dt != 1.0
@@ -3284,17 +3354,9 @@ def render_alpha_shape(
         ax.autoscale_view()
     ax.set_xlabel("Time (s)" if dts[0] != 1.0 else "Frame")
     ax.set_ylabel("Apparent FRET efficiency $E$")
-    ax.set_title(title)
+    _title_over_note(ax, title, "\n".join(notes), fontsize=7)
     if handles:
         _series_legend(ax, handles, loc="lower right", fontsize=8, frameon=False)
-    ax.annotate(
-        "\n".join(notes),
-        xy=(0.03, 0.95),
-        xycoords="axes fraction",
-        ha="left",
-        va="top",
-        fontsize=7,
-    )
     _record_series(
         fig,
         series,
@@ -3302,6 +3364,28 @@ def render_alpha_shape(
         companions=_cloud_records(clouds, dts),
     )
     return fig
+
+
+def _title_over_note(ax: Any, title: str, note: str, *, fontsize: int) -> None:
+    """Write ``note`` between the title and the axes, clear of an outline that fills them.
+
+    The outline reaches each side of its axes, so no corner is free for a note (#2150). The
+    title's distance to the axes is in points, as the note is, so the two stay clear of each
+    other at each size of the figure.
+    """
+    note_height = 1.25 * fontsize * (note.count("\n") + 1)
+    ax.set_title(title, pad=note_height + 8)
+    ax.annotate(
+        note,
+        xy=(0, 1),
+        xycoords="axes fraction",
+        xytext=(0, 4),
+        textcoords="offset points",
+        ha="left",
+        va="bottom",
+        fontsize=fontsize,
+        in_layout=False,  # the title keeps the room, and a long note must not narrow the axes
+    )
 
 
 def _alpha_note(shape: AlphaShape) -> str:
@@ -3365,15 +3449,7 @@ def _one_alpha_shape(
     note = _alpha_note(shape)
     ax.set_xlabel("Time (s)" if dt != 1.0 else "Frame")
     ax.set_ylabel("Apparent FRET efficiency $E$")
-    ax.set_title(title)
-    ax.annotate(
-        f"{note} · {shape.n_points} points",
-        xy=(0.03, 0.95),
-        xycoords="axes fraction",
-        ha="left",
-        va="top",
-        fontsize=8,
-    )
+    _title_over_note(ax, title, f"{note}\n{shape.n_points} points", fontsize=8)
     return fig
 
 

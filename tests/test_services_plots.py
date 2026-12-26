@@ -174,6 +174,20 @@ def test_the_drawn_figure_is_the_figure_an_export_writes(modelled, tmp_path) -> 
     assert outcome.figure.axes  # the figure was not consumed or replaced by the export
 
 
+def test_no_title_shows_a_code_of_the_requirements() -> None:
+    """Neither a registry title nor a figure's own title ends in a code such as (B2) (#2142)."""
+    import re
+    from pathlib import Path
+
+    from tether.analysis import plot_export
+
+    code = re.compile(r"\([A-Z]\d[a-z]?\)")
+    assert [spec.title for spec in PLOTS if code.search(spec.title)] == []
+    assert {spec.code for spec in PLOTS} == {None, "A1", "A2", "A2b", "B1", "B2", "B3", "C1"}
+    source = Path(plot_export.__file__).read_text(encoding="utf-8")
+    assert code.findall(source) == []
+
+
 # --- missing prerequisites --------------------------------------------------------
 
 
@@ -185,7 +199,7 @@ def test_no_project_and_no_series_say_what_is_missing(modelled) -> None:
     empty = compose_plot(path, "population_apparent_e_histogram", [])
     assert not empty.drawn and empty.figure is None
     assert empty.missing == (
-        "FRET-efficiency histogram (A1): add a selection to the layer list to draw it."
+        "FRET-efficiency histogram: add a selection to the layer list to draw it."
     )
 
 
@@ -255,6 +269,29 @@ def test_the_presets_are_the_one_click_selections_of_the_project(modelled) -> No
     for groups in presets.values():
         assert sum(s.n_molecules for s in groups) == len(keys)
     assert plots.idealization_models(path) == [MODEL]
+
+
+def test_the_states_of_a_model_are_listed_and_counted_without_its_paths(tmp_path) -> None:
+    # #2064: a store whose paths cannot be read still lists and counts the states.
+    import h5py
+
+    from _analysis_store import build_store_with_model
+
+    project, _keys = build_store_with_model(
+        tmp_path, np.zeros((2, 20), dtype=int), np.array([0.2, 0.8]), model_name=MODEL
+    )
+    with h5py.File(project.path, "r+") as f:
+        group = f["idealization"][MODEL]
+        del group["state_path"], group["idealized"]
+
+    assert plots.state_levels(project.path, MODEL) == pytest.approx([0.2, 0.8])
+    assert plots._model_state_count(project.path, MODEL) == 2
+
+    # A model that stores no means keeps its count, and has no level for a state.
+    with h5py.File(project.path, "r+") as f:
+        del f["idealization"][MODEL]["mean"]
+    assert plots.state_levels(project.path, MODEL) == [None, None]
+    assert plots._model_state_count(project.path, MODEL) == 2
 
 
 # --- apparent E (#933) ----------------------------------------------------------

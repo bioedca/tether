@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CATEGORY_SLOTS",
     "CURATION_SCOPE",
+    "ROW_KEYS_PROPERTY",
     "UNCATEGORIZED_CLASS",
     "WINDOW_LARGE_STEP",
     "Command",
@@ -654,18 +655,18 @@ class Keymap:
         """Ordered ``(key_label, description)`` rows describing the current map.
 
         The shipped help overlay renders these; a test asserts a rebound key is
-        reflected here. Key labels come from ``QKeySequence`` (native text). A row
+        reflected here. Key labels come from
+        [`chord_label`][tether.gui.keymap_editor.chord_label] (native text). A row
         whose action is in ``unavailable`` gets ``" (unavailable)"`` appended, so a
         host that has not implemented a command does not advertise it (#345).
         ``category_names`` names the category each number key assigns
         ([`action_description`][], #633).
         """
-        from pyqtgraph.Qt import QtGui
+        from tether.gui.keymap_editor import chord_label
 
         rows: list[tuple[int, int, int, str, str]] = []
-        native = QtGui.QKeySequence.SequenceFormat.NativeText
         for (key, mods), cmd in self.bindings.items():
-            label = QtGui.QKeySequence(key | mods).toString(native)
+            label = chord_label(key, mods)
             priority = _ACTION_ORDER.get(cmd.action, len(_ACTION_ORDER))
             description = action_description(cmd, category_names)
             if cmd.action in unavailable:
@@ -716,6 +717,10 @@ _ACTION_ORDER: dict[CurationAction, int] = {
 #: ``Space``/``Backspace``/``Delete`` as text). A widget may also opt in with the
 #: dynamic property ``tetherTextEntry = True`` (for custom editors).
 _TEXT_ENTRY_PROPERTY = "tetherTextEntry"
+
+#: The dynamic property of a table that keeps the plain Up and Down arrows for its own rows
+#: while it has the focus (#2140).
+ROW_KEYS_PROPERTY = "tetherRowKeys"
 
 
 def is_text_entry(widget: Any) -> bool:
@@ -771,6 +776,9 @@ class CurationEventFilter:
     focus widget (which stays the text field throughout propagation) keeps the
     category field fully exempt, so editing text never fires a curation action.
 
+    A focused table with the property [`ROW_KEYS_PROPERTY`][] keeps the plain ``↑`` and ``↓``,
+    which choose its row (#2140). ``←`` and ``→`` still change the molecule there.
+
     A focused push button keeps the keys it owns natively — ``Space``, ``Enter``
     and ``Return`` (#832) — so the start-page buttons and **Un-reject selected**
     activate from the keyboard. ``Space`` is passed through to the button. A
@@ -779,6 +787,16 @@ class CurationEventFilter:
     the key, as a dialog's auto-default button does. Every other curation key
     (``←``/``→``, ``Backspace``, the category digits …) still curates with a button
     focused.
+
+    A focused check box, such as **File order** above the molecule list, keeps ``Space``
+    alone, which toggles it (#1884). It has no native use for ``Enter``, so ``Enter`` and
+    every other curation key still curate.
+
+    A key that closes an open list belongs to that list (#2273). Qt closes the list of a combo
+    box on the ``ShortcutOverride`` of Enter, before the ``KeyPress``. On Wayland that press
+    then goes to the window behind, where no popup is open any more. So the filter notes each
+    ``ShortcutOverride`` that comes while a popup is open, and the press that follows it runs
+    no command.
 
     Install with [`install`][] (defaults to the running ``QApplication``) and
     tear down with [`remove`][] — important under pytest-qt, whose
@@ -812,6 +830,8 @@ class CurationEventFilter:
         # is consumed iff its press was — keeping press/release symmetric even if
         # focus/exemption changes mid-chord (rather than re-deriving on release).
         self._consumed_press_keys: set[int] = set()
+        # The key whose last ShortcutOverride came while a popup was open, else None (#2273).
+        self._popup_key: int | None = None
 
         mod = QtCore.Qt.KeyboardModifier
         self._significant_mask = (
@@ -822,11 +842,14 @@ class CurationEventFilter:
         )
         self._key_press = QtCore.QEvent.Type.KeyPress
         self._key_release = QtCore.QEvent.Type.KeyRelease
+        self._shortcut_override = QtCore.QEvent.Type.ShortcutOverride
         # The keys a focused push button owns natively (#832): Space presses it,
         # Enter/Return activates it.
         key = QtCore.Qt.Key
         self._space_key = _as_int(key.Key_Space)
         self._activate_keys = frozenset({_as_int(key.Key_Return), _as_int(key.Key_Enter)})
+        # The keys that choose a row in a table that asks for them (#2140).
+        self._row_keys = frozenset({_as_int(key.Key_Up), _as_int(key.Key_Down)})
 
         # Lazily define the QObject subclass so the module stays Qt-free to import. It holds
         # this object weakly: a class that reaches its own object is never freed (#2095).
@@ -911,6 +934,11 @@ class CurationEventFilter:
         exemption deterministically without a shown, activated window.
         """
         event_type = event.type()
+        if event_type == self._shortcut_override:
+            # It comes before every real press and may close an open list (#2273).
+            popup = self._qtwidgets.QApplication.activePopupWidget()
+            self._popup_key = None if popup is None else _as_int(event.key())
+            return False
         if event_type == self._key_release:
             # Consume the release iff this filter consumed the matching press, so
             # the native widget never sees a half-chord regardless of any
@@ -951,8 +979,13 @@ class CurationEventFilter:
             return False
         modifiers = _as_int(event.modifiers()) & self._significant_mask
         key = _as_int(event.key())
-        # A focused push button keeps Space and Enter/Return (#832). As with the
+        # A focused check box keeps Space alone (#1884): Space toggles it. As with the
         # text exemption, check the target and the focused widget.
+        if key == self._space_key and not modifiers:
+            check_box = self._qtwidgets.QCheckBox
+            if isinstance(focus, check_box) or isinstance(watched, check_box):
+                return False
+        # A focused push button keeps Space and Enter/Return (#832), checked the same way.
         button = self._push_button(focus) or self._push_button(watched)
         if button is not None and not modifiers:
             if key == self._space_key:
@@ -973,6 +1006,8 @@ class CurationEventFilter:
                 # An auto-default button clicks itself on Enter; a disabled one
                 # takes no action. Neither curates.
                 return False
+        if key in self._row_keys and not modifiers and self._keeps_row_keys(focus):
+            return False  # the table moves its own row
         command = self._keymap.command_for(key, modifiers)
         if command is None:
             return False  # unmapped: let the native widget handle it
@@ -980,11 +1015,18 @@ class CurationEventFilter:
             # The current section has no curation keys (#342): the key keeps its
             # native meaning there and never reaches the controller.
             return False
-        # One physical hold must not append repeated accept/reject provenance rows.
+        if key == self._popup_key:
+            # This press closed an open list, which used it (#2273).
+            self._popup_key = None
+            self._consumed_press_keys.add(key)
+            return True
+        # One physical hold must not append repeated accept/reject provenance rows, and Enter
+        # held in **Go to molecule**, which moves the focus to the list, must not jump (#2141).
         # Navigation still repeats so a curator can keep moving through the list.
         if event.isAutoRepeat() and command.action in {
             CurationAction.ACCEPT,
             CurationAction.REJECT,
+            CurationAction.JUMP,
         }:
             self._consumed_press_keys.add(key)
             return True
@@ -995,6 +1037,12 @@ class CurationEventFilter:
             self._focus_dock.setFocus()
         self._consumed_press_keys.add(key)
         return True
+
+    def _keeps_row_keys(self, widget: Any) -> bool:
+        """Whether ``widget`` is a table that chooses its row with Up and Down (#2140)."""
+        return isinstance(widget, self._qtwidgets.QAbstractItemView) and bool(
+            widget.property(ROW_KEYS_PROPERTY)
+        )
 
     def _push_button(self, widget: Any) -> Any:
         """``widget`` if it is a button that keeps its keys, else ``None`` (#832).

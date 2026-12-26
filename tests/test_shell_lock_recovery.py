@@ -300,10 +300,15 @@ def test_banner_offers_take_over_once_the_lock_turns_stale(shell, qtbot, tmp_pat
     from tether.project import lock
 
     project = _store(tmp_path)
-    held = lock.acquire(project.path, identity=_foreign(), now=_stale_now(-2.0))
+    held = lock.acquire(project.path, identity=_foreign())
     try:
         assert shell.load_project(project.path) is not None
         assert shell.take_over_button.isHidden()
+
+        # The due time starts only now, so a slow open cannot use it up (#2262). One
+        # judgment by hand lets the banner's own timer wait for that moment.
+        held = lock.refresh(project.path, held, now=_stale_now(-2.0))
+        shell._recheck_lock_recovery()
 
         qtbot.waitUntil(lambda: not shell.take_over_button.isHidden(), timeout=15_000)
 

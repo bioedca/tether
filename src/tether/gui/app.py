@@ -31,7 +31,8 @@ already running; [`create_shell`][] gives each such event to
 and an event that arrives while a dialog is open waits until the dialog has closed. The event
 filter that catches it is installed on macOS only (#1202): it sees every event of every object
 in the process, and on Windows and Linux, where no file-open event comes, it would only cost
-time.
+time. macOS also sends each command-line argument that is a file as a file-open event, the
+``tether-gui`` start script included; the handler drops these (#2194).
 
 The mouse wheel changes a value only in a control that has keyboard focus (#1943).
 [`install_wheel_guard`][], which [`create_shell`][] installs before the shell is built, gives
@@ -49,6 +50,7 @@ makes no network request without that stored consent.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -111,6 +113,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _is_same_file(first: str, second: str) -> bool:
+    """Whether two paths name one file, in any spelling; a missing file compares by its path.
+
+    The file system decides for a file that exists: macOS can spell a letter with an accent in
+    another Unicode form than the command line did.
+    """
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return os.path.realpath(first) == os.path.realpath(second)
+
+
 def install_file_open_handler(app: Any, *, filter_events: bool | None = None) -> Any:
     """Catch the file-open events of *app*; return the object that holds them.
 
@@ -122,6 +136,13 @@ def install_file_open_handler(app: Any, *, filter_events: bool | None = None) ->
     and close them), and from then on each new path goes to it as soon as the shell is idle.
     When the object is destroyed (it is given the shell window as its parent), the filter
     goes with it.
+
+    At the start, macOS sends each command-line argument that is a file as a file-open event
+    too (#2194). ``tether-gui`` is a script that Python runs, so its own path is one of them.
+    An event for the start script (``sys.argv[0]``) is dropped at any time: the program never
+    opens itself as a project. A caller that opens a project from the command line gives its
+    path to ``set_named_project(path)``; an event for that file is dropped until the event loop
+    runs after ``attach``. After that, it opens like any other file.
 
     The shell is not idle while a modal dialog, a popup menu or any other nested event loop
     runs: macOS delivers the event inside that loop, and the code that opened the dialog
@@ -153,10 +174,27 @@ def install_file_open_handler(app: Any, *, filter_events: bool | None = None) ->
             self._retry = QtCore.QTimer(self)
             self._retry.setInterval(FILE_OPEN_RETRY_MS)
             self._retry.timeout.connect(self._flush)
+            self._script = sys.argv[0] if sys.argv else ""
+            self._named = ""
+            self._started = QtCore.QTimer(self)
+            self._started.setSingleShot(True)
+            self._started.timeout.connect(self._forget_named)
+
+        def set_named_project(self, path: str) -> None:
+            # Absolute now, so that a later change of the working folder does not matter.
+            self._named = os.path.abspath(path)
 
         def attach(self, open_project: Any) -> None:
             self._open = open_project
+            self._started.start(0)
             self._flush()
+
+        def _forget_named(self) -> None:
+            self._named = ""
+
+        def _is_own_argument(self, path: str) -> bool:
+            own = (self._script, self._named)
+            return any(name and _is_same_file(path, name) for name in own)
 
         def _flush(self) -> None:
             if self._open is None or not self.pending:
@@ -175,6 +213,8 @@ def install_file_open_handler(app: Any, *, filter_events: bool | None = None) ->
             path = event.file() or event.url().toLocalFile()
             if not path:
                 return False
+            if self._is_own_argument(path):
+                return True
             self.pending.append(path)
             self._flush()
             return True
@@ -381,7 +421,9 @@ def create_shell(
 
     A file-open event (macOS, [`install_file_open_handler`][]) is caught from the moment the
     ``QApplication`` exists. It opens its project after the shell is built, and after the
-    project on the command line, so the project the user opened last is the one shown.
+    project on the command line, so the project the user opened last is the one shown. The
+    events that macOS makes from the command line itself, for the start script and for that
+    project, are dropped (#2194).
     ``file_open_events`` is passed to that function as ``filter_events``: ``None``, the
     default, catches the events on macOS only.
 
@@ -412,6 +454,8 @@ def create_shell(
     app.setApplicationVersion(__version__)
     apply_application_identity(app)
     file_open = install_file_open_handler(app, filter_events=file_open_events)
+    if args.project is not None:
+        file_open.set_named_project(args.project)
     install_wheel_guard(app)
 
     wanted = not startup.is_headless(app) if splash is None else splash

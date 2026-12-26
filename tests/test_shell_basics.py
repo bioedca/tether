@@ -12,8 +12,14 @@ pytest-qt ``QApplication``. Opening a browser or a file manager goes through
 
 from __future__ import annotations
 
+import datetime as dt
+import functools
 import importlib.util
+import subprocess
+import sys
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -496,6 +502,94 @@ def test_the_start_page_shows_until_something_is_loaded(shell) -> None:
     assert shell.start_page_visible
 
 
+# --- no part of the window opens as a window of its own (#2190) ------------------
+
+
+@contextmanager
+def _windows_shown(qapp):
+    """The widgets that show as a window of their own inside the block, one text for each."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    shown: list[str] = []
+
+    class Filter(QtCore.QObject):
+        def eventFilter(self, watched, event):  # noqa: N802 - Qt's name
+            if (
+                event.type() == QtCore.QEvent.Type.Show
+                and isinstance(watched, QtWidgets.QWidget)
+                and watched.isWindow()
+            ):
+                text = getattr(watched, "text", watched.windowTitle)()
+                shown.append(f"{type(watched).__name__}: {watched.accessibleName() or text}")
+            return False
+
+    watcher = Filter()
+    qapp.installEventFilter(watcher)
+    try:
+        yield shown
+    finally:
+        qapp.removeEventFilter(watcher)
+
+
+def test_no_part_of_the_main_window_opens_as_its_own_window(qapp, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    with _windows_shown(qapp) as shown:
+        shell = TetherShell()
+        qtbot.addWidget(shell.window)
+        try:
+            assert shown == []
+            shell.show()
+            for section in shell.sections.visible_sections():
+                shell.set_section(section.id)
+            assert [text.split(": ", 1)[1] for text in shown] == [shell.window.windowTitle()]
+
+            shell.set_section("prepare")
+            buttons = shell.import_page.widget.findChildren(QtWidgets.QPushButton)
+            (use,) = [b for b in buttons if b.text() == "Use in &extraction"]
+            assert use.isVisible()
+            # The warning that holds the other button is hidden until a plot needs it.
+            go_to = shell.analysis_section.go_to_corrections_button
+            assert go_to.isVisibleTo(go_to.parentWidget())
+        finally:
+            shell.close()
+
+
+@pytest.mark.parametrize("drifted", [True, False])
+def test_no_part_of_the_seed_dialog_opens_as_its_own_window(qapp, qtbot, drifted) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.seed_dialog import SeedDialog
+    from tether.ml.drift import DriftReport, FeatureDrift
+    from tether.services.ranking_seed import SeedAdvisory
+
+    feature = FeatureDrift("snr", 0.5, 1e-6 if drifted else 0.5, 9, 9, tested=True, drifted=drifted)
+    advisory = SeedAdvisory("A", "B", DriftReport(features=(feature,), alpha=0.05))
+    model = SimpleNamespace(n_train=4, n_good=2, condition_id="A")
+    source = SimpleNamespace(path=Path("a.model"), model=model, condition_id="A")
+    with _windows_shown(qapp) as shown:
+        dialog = SeedDialog(source, advisory).dialog
+        qtbot.addWidget(dialog)
+    assert shown == []
+    dialog.show()
+    assert dialog.findChild(QtWidgets.QTableWidget).isVisible()
+    assert dialog.findChild(QtWidgets.QCheckBox).isVisible() is drifted
+
+
+@pytest.mark.parametrize("expert", [True, False])
+def test_no_part_of_the_condition_editor_opens_as_its_own_window(qapp, qtbot, expert) -> None:
+    from tether.gui.conditions import ConditionKeyEditor
+
+    with _windows_shown(qapp) as shown:
+        editor = ConditionKeyEditor(expert=expert)
+        qtbot.addWidget(editor._dialog)
+    assert shown == []
+    editor._dialog.show()
+    assert editor.expert_note.isVisible() is expert
+
+
 def _project_docks(shell) -> list:
     return [d for d in shell.section_docks("curate") if d in shell._project_docks]
 
@@ -589,6 +683,233 @@ def test_review_factors_opens_no_dock_with_no_project(shell, tmp_path) -> None:
     assert shell._act_factor_review.isEnabled()
     shell.show_factor_review()
     assert not shell.factor_review_dock.isHidden()
+
+
+def test_a_read_only_project_says_why_conditions_and_import_are_off(shell, tmp_path) -> None:
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    (_curation, menu) = shell.section_menus("curate")
+    entries = [_action(menu, "&Conditions…"), _action(menu, "&Import return leg…")]
+    assert menu.toolTipsVisible()
+
+    project = _store(tmp_path)
+    held = lock.acquire(project.path, identity=LockIdentity(host="OTHER", user="other", pid=999))
+    try:
+        assert shell.load_project(project.path) is not None
+        assert shell.read_only_reason
+        for entry in entries:
+            assert not entry.isEnabled(), entry.text()
+            assert entry.toolTip() == entry.statusTip()
+            assert entry.toolTip() == (
+                f"Not available: the project is read-only: {shell.read_only_reason}"
+            )
+    finally:
+        assert lock.release(project.path, held)
+
+    assert shell.load_project(_store(tmp_path, name="writable.tether").path) is not None
+    assert shell.read_only_reason is None
+    for entry, name in zip(entries, ("Conditions", "Import return leg"), strict=True):
+        assert entry.isEnabled(), entry.text()
+        assert (entry.toolTip(), entry.statusTip()) == (name, "")
+
+
+def _clock(when: dt.datetime) -> str:
+    return when.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+
+
+def _dead_pid() -> int:
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def _elsewhere(*, minutes_ago: int) -> dt.datetime:
+    """A past time as another time zone writes it, so a time that is not converted shows."""
+    zone = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    return dt.datetime.now(zone) - dt.timedelta(minutes=minutes_ago)
+
+
+def test_the_banner_of_a_locked_project_says_when_the_holder_was_last_active(
+    shell, tmp_path
+) -> None:
+    """Both times are in this computer's time, and a refresh moves them (#2389)."""
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    project = _store(tmp_path)
+    stamp = _elsewhere(minutes_ago=20)
+    timeout = dt.timedelta(seconds=lock.DEFAULT_STALENESS_TIMEOUT_S)
+    kim = LockIdentity(host="lab-2", user="kim", pid=1)
+    held = lock.acquire(project.path, identity=kim, now=stamp)
+    try:
+        assert shell.load_project(project.path) is not None
+        reason = (
+            "write lock unavailable: basics.tether is locked by kim@lab-2 "
+            f"(last active {_clock(stamp)}); a takeover becomes possible at "
+            f"{_clock(stamp + timeout)} if the holder stays idle"
+        )
+        assert shell.read_only_reason == reason
+        assert reason in shell.read_only_banner.text()
+        assert shell.status_message.endswith(reason)
+
+        later = stamp + dt.timedelta(minutes=10)
+        held = lock.refresh(project.path, held, now=later)
+        shell._recheck_lock_recovery()
+        assert f"kim@lab-2 (last active {_clock(later)}); " in shell.read_only_banner.text()
+    finally:
+        assert lock.release(project.path, held)
+
+
+def test_the_banner_of_a_lock_file_that_cannot_be_read_names_no_holder(shell, tmp_path) -> None:
+    from tether.project import lock
+
+    project = _store(tmp_path)
+    lock.lock_path(project.path).write_text("not a lock", encoding="utf-8")
+
+    assert shell.load_project(project.path) is not None
+    refusal, hint = shell.read_only_reason.split("; ")
+    assert refusal == (
+        "write lock unavailable: basics.tether is locked: the lock file is corrupt (unknown owner)"
+    )
+    # The time comes from the age of the file, so no holder is named here either (#2413).
+    age = dt.timedelta(seconds=lock.DEFAULT_STALENESS_TIMEOUT_S)
+    written = dt.datetime.fromtimestamp(lock.lock_path(project.path).stat().st_mtime, dt.UTC)
+    assert hint == f"a takeover becomes possible at {_clock(written + age)}"
+    assert shell.read_only_reason in shell.status_message
+
+
+def test_a_lock_time_with_no_local_time_does_not_stop_the_open(shell, tmp_path) -> None:
+    """A holder with a broken clock can write a time that this computer cannot convert."""
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    project = _store(tmp_path)
+    # The first hour of year 1, east of UTC: before the first time that UTC can name.
+    stamp = dt.datetime(1, 1, 1, tzinfo=dt.timezone(dt.timedelta(hours=14)))
+    held = lock.acquire(
+        project.path, identity=LockIdentity(host="lab-2", user="kim", pid=1), now=stamp
+    )
+    try:
+        assert shell.load_project(project.path) is not None
+        assert "is locked by kim@lab-2 (last active " in shell.read_only_reason
+        assert "Take over… is available" in shell.read_only_reason
+    finally:
+        assert lock.release(project.path, held)
+
+
+def test_a_lost_lock_says_who_took_it_and_when_they_were_last_active(shell, tmp_path) -> None:
+    """The banner and the status line, in this computer's time (#2413)."""
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    assert shell.curation_project is not None
+    kim = LockIdentity(host="lab-2", user="kim", pid=1)
+    stamp = _elsewhere(minutes_ago=5)
+    held, _ousted = lock.steal_lock(project.path, identity=kim, now=stamp)
+    try:
+        shell._refresh_project_lock()
+
+        reason = (
+            f"session lock lost: basics.tether is locked by kim@lab-2 (last active {_clock(stamp)})"
+        )
+        assert shell.read_only_reason == reason
+        assert shell.read_only_banner.text() == f"Read-only project: {reason}"
+        assert shell.status_message == f"Project became read-only: {reason}"
+    finally:
+        assert lock.release(project.path, held)
+
+
+@pytest.mark.parametrize("content", [None, "not a lock"], ids=["gone", "unreadable"])
+def test_a_lost_lock_with_no_readable_file_names_no_holder_and_no_time(
+    shell, tmp_path, content
+) -> None:
+    from tether.project import lock
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    sidecar = lock.lock_path(project.path)
+    if content is None:
+        sidecar.unlink()
+    else:
+        sidecar.write_text(content, encoding="utf-8")
+
+    shell._refresh_project_lock()
+
+    assert shell.read_only_reason.startswith("session lock lost: basics.tether is locked")
+    assert shell.read_only_reason in shell.read_only_banner.text()
+    assert shell.read_only_reason in shell.status_message
+    assert "@" not in shell.read_only_reason
+    assert "last active" not in shell.read_only_reason
+
+    # The shell keeps its claim while the file cannot be read; let it go before the test ends.
+    sidecar.unlink(missing_ok=True)
+    shell._retry_session_release()
+    assert not shell.holds_project_claim
+
+
+@pytest.mark.parametrize("label", ["Recover", "Take over"])
+def test_a_refused_lock_action_says_who_has_the_lock_now(shell, tmp_path, label) -> None:
+    """Another writer takes the lock between the offer and the click (#2413)."""
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    project = _store(tmp_path)
+    if label == "Recover":  # a session of this user here that no longer runs
+        me = lock.local_identity()
+        first = LockIdentity(host=me.host, user=me.user, pid=_dead_pid())
+        lock.acquire(project.path, identity=first)
+        act = shell.recover_project_lock
+    else:
+        first = LockIdentity(host="lab-3", user="lee", pid=2)
+        lock.acquire(project.path, identity=first, now=_elsewhere(minutes_ago=600))
+        act = functools.partial(shell.take_over_project_lock, confirmation="basics.tether")
+    assert shell.load_project(project.path) is not None
+    assert shell.lock_recovery.owner.identity == first
+
+    kim = LockIdentity(host="lab-2", user="kim", pid=1)
+    stamp = _elsewhere(minutes_ago=5)
+    held, _ousted = lock.steal_lock(project.path, identity=kim, now=stamp)
+    try:
+        assert act() is None
+        assert shell.status_message == (
+            f"{label} refused because the lock changed: basics.tether is locked by kim@lab-2 "
+            f"(last active {_clock(stamp)})"
+        )
+    finally:
+        assert lock.release(project.path, held)
+
+
+def test_the_take_over_question_says_when_the_holder_was_last_active(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    project = _store(tmp_path)
+    kim = LockIdentity(host="lab-2", user="kim", pid=1)
+    stamp = _elsewhere(minutes_ago=600)
+    held = lock.acquire(project.path, identity=kim, now=stamp)
+    questions: list[str] = []
+
+    def cancel(_parent, _title, label, *_args, **_kwargs):
+        questions.append(label)
+        return "", False
+
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", cancel)
+    try:
+        assert shell.load_project(project.path) is not None
+        assert shell.take_over_project_lock() is None
+        (question,) = questions
+        assert question.startswith(
+            f"kim@lab-2 holds this lock (pid 1, last active {_clock(stamp)}).\n"
+        )
+    finally:
+        assert lock.release(project.path, held)
 
 
 def test_the_start_page_opens_a_project_and_the_tutorial(shell, opened) -> None:
@@ -969,19 +1290,91 @@ def test_a_trace_shorter_than_the_stored_paths_shows_its_own_frames(shell, tmp_p
         assert shell.trace_dock.fret_note == "Idealized path: vbconhmm"
 
 
-def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path) -> None:
+def _reshape_paths(path, reshape) -> None:
+    """Store the model's paths again as ``reshape`` returns them."""
     import h5py
 
-    path = _stored_fit(tmp_path, [0.3, 0.6])
-    with h5py.File(path, "r+") as f:  # the shape an ebFRET fit stores today (#2133)
+    with h5py.File(path, "r+") as f:
         group = f["idealization/vbconhmm"]
-        paths = group["idealized"][()]
-        del group["idealized"]
-        group["idealized"] = paths[:, :, None]
+        for member in ("idealized", "state_path"):
+            stored = group[member][()]
+            del group[member]
+            group[member] = reshape(stored)
+
+
+def test_a_path_with_the_extra_axis_of_an_old_ebfret_fit_is_drawn(shell, tmp_path) -> None:
+    path = _stored_fit(tmp_path, [0.3, 0.6])
+    _reshape_paths(path, lambda paths: paths[:, :, None])  # as stored before #2133 (#2155)
+    assert shell.load_project(path) is not None
+    assert _drawn(shell) == pytest.approx(0.3)
+    shell.molecule_list.setCurrentRow(1)
+    assert _drawn(shell) == pytest.approx(0.6)
+    assert shell.trace_dock.idealized_path.shape == (10,)
+    assert shell.status_message == "Molecule mol-1 (2/2)"
+
+
+@pytest.mark.parametrize(
+    ("reshape", "why"),
+    [
+        (lambda paths: paths[:, :-1], "does not match the frames of the trace"),
+        (
+            lambda paths: np.repeat(paths[:, :, None], 2, axis=2),
+            "does not have one value for each frame",
+        ),
+    ],
+    ids=["one frame short", "two values for each frame"],
+)
+def test_a_stored_path_that_cannot_be_drawn_is_named(shell, tmp_path, reshape, why) -> None:
+    path = _stored_fit(tmp_path, [0.3, 0.6])
+    _reshape_paths(path, reshape)
     assert shell.load_project(path) is not None
     shell.molecule_list.setCurrentRow(1)
     assert _drawn(shell) is None
     assert shell.status_message == (
-        "Molecule mol-1 (2/2); no idealized path: the path that model vbconhmm stores does "
-        "not match the frames of the trace"
+        f"Molecule mol-1 (2/2); no idealized path: the path that model vbconhmm stores {why}"
     )
+
+
+# --- the name of a molecule in the status line (#2134) -------------------------
+
+
+def _reordered(shell, tmp_path) -> list[str]:
+    """Open four unnamed molecules in an order other than the stored one; the shown names."""
+    assert shell.load_project(_store(tmp_path, n=4).path) is not None
+    shell._apply_list_order([2, 0, 3, 1])
+    names = [shell.molecule_list.item(row).text().split()[0] for row in range(4)]
+    assert names == ["mol-2", "mol-0", "mol-3", "mol-1"]
+    return names
+
+
+def test_the_status_line_names_a_molecule_as_a_reordered_list_does(shell, tmp_path) -> None:
+    names = _reordered(shell, tmp_path)
+    for row in (3, 2, 1, 0):
+        shell.molecule_list.setCurrentRow(row)
+        assert shell.status_message == f"Molecule {names[row]} ({row + 1}/4)"
+    # In a column sort too: the place is the table's, the name is still the list's.
+    shell.molecule_view.sort_by("name", descending=True)
+    shell.molecule_list.setCurrentRow(3)
+    assert shell.status_message == "Molecule mol-1 (3/4, sorted by Name, Z to A)"
+
+
+def test_a_jump_to_the_movie_names_a_molecule_as_a_reordered_list_does(
+    shell, tmp_path, monkeypatch
+) -> None:
+    names = _reordered(shell, tmp_path)
+    # A navigator with no movie viewer behind it: only list row 0 has a spot.
+    navigator = SimpleNamespace(
+        focus_molecule=lambda site: None,
+        index=SimpleNamespace(site=lambda site: SimpleNamespace(movie_id="mov-x")),
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(shell, "_roundtrip", navigator)
+        patch.setattr(shell, "_roundtrip_site_of_row", {0: 0})
+        shell.molecule_list.setCurrentRow(0)
+        shell._jump_to_movie()
+        assert shell.status_message == f"Jumped to {names[0]} in movie mov-x"
+        shell.molecule_list.setCurrentRow(3)
+        shell._jump_to_movie()
+        assert shell.status_message == (
+            f"Jump to movie spot unavailable: {names[3]} has no spot in a movie shown here"
+        )

@@ -85,8 +85,20 @@ in a paper is on [Citing Tether](../citing.md#reporting-a-tether-analysis) and
 
 ### The steps in order
 
-Each step moves the project's correction state on. `tether status` prints the state, and so does
-the **Corrected review** panel of Curate and correct.
+Each step moves the project's correction state on. `tether status` prints the name of the state.
+The window says the same in words, for example on the **Corrected review** panel of Curate and
+correct:
+
+- APPARENT_REVIEW: no correction factors yet, so E is apparent
+- BLEEDTHROUGH_REQUIRED: the leakage factor α waits for your confirmation
+- GAMMA_REVIEW: the γ evidence waits for your review
+- CALIBRATION_BLOCKED: blocked, because no usable bleach step or no valid factor is known
+- CALIBRATION_APPROVED: the factors are approved but not applied
+- CORRECTED_REVIEW: the traces in corrected E wait for your review
+- ANALYSIS_READY: ready, so corrected analysis is allowed
+- CALIBRATION_STALE: out of date, because the calibration evidence changed
+
+The steps are:
 
 1. [Run the correction pass](#1-run-the-correction-pass-in-the-application) in the application,
    and read its result.
@@ -251,6 +263,8 @@ trace, with the two windows marked.
 
 To leave a step out of γ, type the reason and select **Exclude**. **Include** takes it back.
 The estimate of each condition above the table is computed again after each choice.
+If the choice was stored but the project's state could not change, the text below the buttons
+says so. Select **Include** again then.
 
 Two molecules can share a molecule key. A choice is stored by that key, so it holds for both.
 Tether names the rows and asks before it writes.
@@ -265,6 +279,7 @@ a step included again. The other is a value of your own with its source, as in s
 Confirm factor and Approve each write the page's report first. It is a JSON file and a PNG
 image, in the folder `movie-reports` beside the project. The project records both files as
 the evidence of your choice. **Save report…** writes the same report where you choose.
+A factor that is confirmed already with the same values stores nothing and writes no report.
 
 After **Approve**, the status bar reads `Approved the correction factors as version` and the
 version number. The state is then CALIBRATION_APPROVED. The **Corrected E** checkbox turns on
@@ -314,7 +329,7 @@ The command line sends steps 2 and 3 too: `tether calibration-changed` and
 4. On the **Corrected review** panel on the left, click **Finish review**.
 
 The status bar then starts with `Review finished: snapshot`. It ends with
-`the project is ANALYSIS_READY`. The panel names the review snapshot, with its correction version
+`corrected analysis is allowed`. The panel names the review snapshot, with its correction version
 and who finished it. If the panel is hidden, right-click the menu bar and select
 **Corrected review**.
 
