@@ -547,6 +547,28 @@ def test_the_evidence_of_another_project_stays_too(scanned, tmp_path) -> None:
     assert _evidence_holds(path) == ["fits.json"]
 
 
+@pytest.mark.parametrize("stops", [True, False])
+def test_the_approved_report_of_a_stop_in_another_project_stays(scanned, tmp_path, stops) -> None:
+    path, _ = scanned
+    copy = tmp_path / "copy.tether"
+    copy.write_bytes(path.read_bytes())
+    with pytest.raises(recipe.ApprovalStop) as stop:
+        compare.select(_select(path), approvals=_gate(path))
+    report = Path(stop.value.report)
+    given = {"step": "fit.select", "subject": stop.value.subject, "report": report}
+    with _locked(Project.open(path)) as project:
+        approvals.record_approval(project, by="person", actor="A", **given)
+    if stops:  # with another comparison: it has one more scan
+        assert service.run(_request(copy, nstates=(3,))).failed == ()
+        with pytest.raises(recipe.ApprovalStop) as other:
+            compare.select(_select(copy, report=str(report)), approvals=_gate(copy))
+        written = Path(other.value.report)
+    else:
+        written = compare.select(_select(copy, "all_vbconhmm_K2", report=str(report))).report
+    assert written.name == "fits-2.json"
+    assert _evidence_holds(path) == ["fits.json"]
+
+
 def test_a_report_that_changes_before_the_selection_is_stored_stops_it(
     scanned, monkeypatch
 ) -> None:
@@ -591,11 +613,12 @@ def test_a_recipe_with_no_policy_stops_with_the_comparison(scanned) -> None:
     given = {"step": "fit.select", "subject": stop.value.subject, "report": stop.value.report}
     with _locked(Project.open(path)) as project:
         approvals.record_approval(project, by="person", actor="A", **given)
-    for _ in range(2):  # the approval keeps its evidence, and the report of a stop does not
+    for _ in range(2):  # the same comparison again: no new report, and the evidence stays
         with pytest.raises(recipe.ApprovalStop) as again:
             compare.select(_select(path), approvals=_gate(path))
-        assert Path(again.value.report).name == "fits-2.json"
+        assert Path(again.value.report).name == "fits.json"
     assert _evidence_holds(path) == ["fits.json"]
+    assert not path.with_name("fits-2.json").exists()
     # The selection of a person lets the run go on, and the policy does not replace it.
     compare.select(_select(path, "all_vbconhmm_K3"))
     after = _bytes(path)

@@ -143,9 +143,23 @@ def require_one_context(fits: Sequence[ScoredFit]) -> None:
 def rank_fits(fits: Sequence[ScoredFit]) -> tuple[RankedFit, ...]:
     """Rank the fits of one score context, the best first.
 
-    Fits with equal scores are in the order of their state counts, the fewest states first.
-    Raises [`ContextMismatch`][] when two fits have different contexts, with what differs, and
-    ``ValueError`` for a fit that is never ranked ([`unranked_reason`][]).
+    Parameters
+    ----------
+    fits : sequence of ScoredFit
+        The fits to rank, all of one score context.
+
+    Returns
+    -------
+    tuple of RankedFit
+        Each fit with its rank, and with its difference from the best score, in the unit of the
+        score. Fits with equal scores have one rank, the fewest states first.
+
+    Raises
+    ------
+    ContextMismatch
+        Two fits have different contexts. The message says what differs.
+    ValueError
+        A fit is never ranked, for the reason that [`unranked_reason`][] gives.
     """
     if not fits:
         return ()

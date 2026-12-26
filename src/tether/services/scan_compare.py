@@ -25,7 +25,6 @@ import dataclasses
 import hashlib
 import json
 import math
-import os
 import threading
 from collections.abc import Sequence
 from pathlib import Path
@@ -104,9 +103,9 @@ class SelectFitRequest(Request):
     fitted separately, by its label, its key, its id or its group; ``""`` is the shared model of
     the whole version. ``candidate`` is the name of the fit that a person selects, and ``by`` the
     name of that person. In a recipe both stay ``None``, and the policy selects. ``report`` is the
-    JSON file for the evidence. A report that a stopped run left there is replaced. The evidence
-    of a selection or of an approval is not: the new report then gets the next free name, such as
-    ``fits-2.json``. Any other file there is refused.
+    JSON file for the evidence. A report that is there already is never replaced: the new one gets
+    the next free name, such as ``fits-2.json``. A run that stops again with the same comparison
+    uses the report that is there. Any other file there is refused.
     """
 
     COMMAND: ClassVar[str] = "scan select"
@@ -170,8 +169,20 @@ def compare_fits(
 ) -> tuple[ComparedFit, ...]:
     """List the candidates of the scans ``scan_ids``, or of every scan, with their contexts.
 
-    A read. The candidates are in the order they were made. The rank of each one is among all
-    the stored candidates of its context, also those of another scan.
+    A read.
+
+    Parameters
+    ----------
+    path : str or Path
+        The project file.
+    scan_ids : sequence of str, optional
+        The scans to list. ``None``, the default, lists every scan.
+
+    Returns
+    -------
+    tuple of ComparedFit
+        The candidates, in the order they were made. The rank of each one is among all the
+        stored candidates of its context, also those of another scan.
     """
     from tether.analysis.capabilities import parity_mark
     from tether.analysis.score_context import rank_fits, unranked_reason
@@ -335,41 +346,43 @@ class _Report:
             raise ValueError(f"{self.path.name} was changed during the selection")
 
 
-def _is_free(path: Path, project: Path) -> bool:
-    """Whether a report can go to ``path``: nothing is there, or the report of a stopped run.
+def _comparison(text: bytes) -> dict[str, Any] | None:
+    """Return the report in ``text`` without its date, or ``None`` when it is another file."""
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(document, dict) or document.get("format") != REPORT_FORMAT:
+        return None
+    document.pop("created_utc", None)
+    return document
 
-    Raises ``ValueError`` for a file that is not a report of a comparison.
+
+def _place_of(report: Path, content: bytes) -> tuple[Path, bool]:
+    """Return where ``content`` goes, and whether the same report is there already.
+
+    A file that is there is never replaced, because it can be the evidence of an approval, also
+    of one in another project. A stopped run that finds its own comparison there uses that file,
+    so a run that stops again leaves no new one. A selection always has a report of its own.
     """
-    from tether.services.correction_commands import is_recorded_evidence
-
-    if not path.exists():
-        return True
-    earlier = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(earlier, dict) or earlier.get("format") != REPORT_FORMAT:
-        raise ValueError
-    # A report with a selection is evidence, perhaps of another project than this one.
-    return earlier.get("selected") is None and not is_recorded_evidence(path, project)
-
-
-def _report_path(asked: Path, project: Path) -> Path:
-    """Return ``asked``, or the next free name when the file there is evidence that must stay."""
-    path, n = asked, 1
-    while True:
+    wanted = _comparison(content)
+    stopped = wanted is not None and wanted["selected"] is None
+    path, n = report, 1
+    while path.exists():
         try:
-            if _is_free(path, project):
-                return path
-        except (KeyError, OSError) as exc:
+            earlier = _comparison(path.read_bytes())
+        except OSError as exc:
             raise CommandFailed(f"cannot check the report {path}: {exc}") from exc
-        except ValueError as exc:
-            if path == asked:
-                raise RequestRefused(f"{path.name} exists and is not a comparison of fits") from exc
+        if earlier is None and path == report:
+            raise RequestRefused(f"{path.name} exists and is not a comparison of fits")
+        if stopped and earlier == wanted:
+            return path, True
         n += 1
-        path = asked.with_name(f"{asked.stem}-{n}{asked.suffix}")
+        path = report.with_name(f"{report.stem}-{n}{report.suffix}")
+    return path, False
 
 
-def _write_report(
-    request: SelectFitRequest, project: Path, fits: Sequence[ComparedFit], chosen: str
-) -> _Report:
+def _write_report(request: SelectFitRequest, fits: Sequence[ComparedFit], chosen: str) -> _Report:
     """Write the comparison that a selection is based on; it names no folder and no person."""
     from tether.project.jobs import _app_version, _now
 
@@ -413,24 +426,19 @@ def _write_report(
     }
     content = (json.dumps(document, indent=2) + "\n").encode()
     with _REPORT_LOCK:
-        path = _report_path(asked, project)
-        staged = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        path, there = _place_of(asked, content)
         try:
-            if path.exists():
-                staged.write_bytes(content)
-                os.replace(staged, path)
-            else:
-                with path.open("xb") as fh:  # refused when another process made the file now
-                    fh.write(content)
+            if there:
+                return _Report(path, path.read_bytes())
+            with path.open("xb") as fh:  # refused when another process made the file now
+                fh.write(content)
         except OSError as exc:
-            staged.unlink(missing_ok=True)
             raise CommandFailed(f"cannot write the report {path}: {exc}") from exc
     return _Report(path, content)
 
 
 def _gate_choice(
     request: SelectFitRequest,
-    project: Path,
     fits: Sequence[ComparedFit],
     subject: str,
     gate: ApprovalGate,
@@ -441,7 +449,7 @@ def _gate_choice(
 
     policy = gate.step.policy
     if policy is None or policy.step != FIT_SELECT:
-        report = _write_report(request, project, fits, "").path
+        report = _write_report(request, fits, "").path
         why = "the recipe has no policy for it, and a person must select one of the fits"
         raise ApprovalStop(
             FIT_SELECT, subject, project=request.project, report=str(report), reason=why
@@ -451,7 +459,7 @@ def _gate_choice(
         return name, policy
     if policy.otherwise == "fail":
         raise CommandFailed(f"{why} ({FIT_SELECT} otherwise: fail)")
-    report = _write_report(request, project, fits, "").path
+    report = _write_report(request, fits, "").path
     raise ApprovalStop(FIT_SELECT, subject, project=request.project, report=str(report), reason=why)
 
 
@@ -494,13 +502,13 @@ def _select(
         if active is not None and any(f.active and not f.stale for f in fits):
             return SelectFitResult(project.path, active, fits, selected=False)
         subject = selection_subject(set_id, version, part)
-        name, policy = _gate_choice(request, project.path, fits, subject, approvals)
+        name, policy = _gate_choice(request, fits, subject, approvals)
         actor = policy.text
         recipe = {
             "recipe_sha256": approvals.recipe.sha256,
             "recipe_version": approvals.recipe.version,
         }
-    report = _write_report(request, project.path, fits, name)
+    report = _write_report(request, fits, name)
     try:
         active = select_active_fit(
             project,
@@ -522,12 +530,30 @@ def _select(
 def select(request: SelectFitRequest, *, approvals: ApprovalGate | None = None) -> SelectFitResult:
     """Select the active fit of a version, or of one condition of it.
 
-    Raises [`RequestRefused`][tether.services.base.RequestRefused] before any write for a set
-    with no usable version, a condition or a candidate that is not there, or a stale candidate;
-    [`ApprovalStop`][tether.services.recipe.ApprovalStop] when a recipe run needs a person; and
-    [`CommandFailed`][tether.services.base.CommandFailed] when a policy with ``otherwise: fail``
-    selects nothing, or the lock or a write fails. A lock that this process holds already is
-    refused too: a caller with a locked handle uses [`select_held`][].
+    Parameters
+    ----------
+    request : SelectFitRequest
+        The set, the version, the condition, the candidate and the report.
+    approvals : ApprovalGate, optional
+        The gate of a recipe run. ``None``, the default, is the selection of a person.
+
+    Returns
+    -------
+    SelectFitResult
+        The active fit, the compared fits and the report.
+
+    Raises
+    ------
+    tether.services.base.RequestRefused
+        The set has no usable version, the condition or the candidate is not there, the
+        candidate is stale, or the report names a file that is not a comparison of fits.
+        Nothing is written.
+    tether.services.recipe.ApprovalStop
+        A recipe run needs a person.
+    tether.services.base.CommandFailed
+        A policy with ``otherwise: fail`` selects nothing, or the lock or a write fails. A lock
+        that this process holds already is refused too: a caller with a locked handle uses
+        [`select_held`][].
     """
     from tether.project import lock
     from tether.services.scan import _open
