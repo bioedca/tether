@@ -264,6 +264,8 @@ class RankerPanel:
         columns.setSectionResizeMode(modes.ResizeToContents)
         columns.setSectionResizeMode(0, modes.Stretch)
         self._table.verticalHeader().setSectionResizeMode(modes.ResizeToContents)
+        # In a low dock a row can be higher than the table: every line of it can be scrolled to.
+        self._table.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         layout.addWidget(self._table, stretch=1)
         self._widget.setAccessibleName("Ranker")
 

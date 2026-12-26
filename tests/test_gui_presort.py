@@ -331,6 +331,10 @@ def test_the_names_do_not_widen_the_dock_and_follow_its_width(qtbot) -> None:
         panel.widget.resize(width, 700)
         panel.widget.grab()
         assert _cut_names(panel._table) == []
+    panel.widget.resize(least, 200)  # a row can be higher than the table: each line is reachable
+    panel.widget.grab()
+    table, rows = panel._table, sum(panel._table.rowHeight(r) for r in range(len(values)))
+    assert table.verticalScrollBar().maximum() >= rows - table.viewport().height() > 0
     panel._table.hide()  # the other parts of the dock ask for as much width as it has
     panel.widget.widget().layout().activate()
     assert panel.widget.minimumSizeHint().width() == least
