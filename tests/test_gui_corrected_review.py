@@ -432,7 +432,8 @@ def test_evidence_changed_and_calculate_again_lead_back_from_a_stale_version(
     assert "Calibration evidence changes sent" in shell.messages.latest.text
     assert "; the corrections are out of date. Click" in shell.messages.latest.text
     assert not changed.isEnabled()
-    assert _words("CALIBRATION_STALE") in changed.toolTip()
+    # A long reason takes several lines in the tooltip (#2320).
+    assert _words("CALIBRATION_STALE") in changed.toolTip().replace("\n", " ")
     assert again.isEnabled(), again.toolTip()
     assert page.stale_label.isHidden()
     assert _words("CALIBRATION_STALE") in page.status_label.text()
