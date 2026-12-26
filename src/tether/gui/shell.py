@@ -2539,11 +2539,12 @@ class TetherShell:
             self._stored_section_hidden.add(dock_widget.objectName())
         else:
             self._stored_section_hidden.discard(dock_widget.objectName())
-        self._window.removeDockWidget(dock_widget)
         self._dock_default_area.pop(dock_widget, None)
         for docks in self._section_docks.values():
             if dock_widget in docks:
                 docks.remove(dock_widget)
+        # Last: it can draw the dock's widget, and an error of that draw comes back here (#2196).
+        self._window.removeDockWidget(dock_widget)
 
     def _build_sections(self) -> SectionRegistry:
         """The sections this shell hosts, in the order of page 1 of the design (#897).
@@ -4618,17 +4619,26 @@ class TetherShell:
         dialog.set_curation(accepted, rejected, rules)
 
     def _offer_retrain(self, movie: str) -> None:
+        """Offer to retrain the model of the condition of ``movie`` on the labels so far (#640).
+
+        The line never says that the movie is finished: a step to another movie records
+        nothing, and only **Finish curation…** makes that record (#2379).
+        """
         self._retrain_movie = movie
         cid = self._condition_of_movie(movie)
-        session = self._model_sessions.get(cid) if cid is not None else None
-        text = f"Movie {self._movie_name(movie)} is finished."
+        session = self._model_sessions.get(cid) if cid else None
         if session is not None:
             reason = self._model_actions(session)["retrain"]
-            text += (
-                f" Retrain the model of condition {cid} on the labels so far?"
-                if reason is None
-                else f" Retrain unavailable: {reason}."
-            )
+        elif cid:
+            reason = "the model of its condition cannot be read"
+        else:
+            reason = "the movie has no condition"
+        offer = (
+            f"retrain the model of condition {cid} on the labels so far?"
+            if reason is None
+            else f"retrain unavailable: {reason}."
+        )
+        text = f"Movie {self._movie_name(movie)}: {offer}"
         if self._ranker_panel is not None:
             self._ranker_panel.set_offer(text)
         self._status(f"Ranker: {text}")
@@ -6557,14 +6567,18 @@ class TetherShell:
         self._roundtrip_site_of_row = {}
         self._roundtrip_error = None
         self._movie_aperture_radius = None
+        if panel is not None:
+            # Before anything moves: a draw after napari's window has left the dock ended the
+            # process on macOS (#2196).
+            self._movie_takedown_step(panel.stop_drawing)
         if dock_widget is not None:
             self._event_filter.remove_scope_widget(dock_widget)
-            self._detach_section_dock(dock_widget)
+            self._movie_takedown_step(lambda: self._detach_section_dock(dock_widget))
         if panel is not None:
             # Take napari's window out of the dock first, so the viewer closes its own
             # top-level window, as it does outside Tether.
-            panel.qt_window.setParent(None)
-            panel.close()
+            self._movie_takedown_step(lambda: panel.qt_window.setParent(None))
+            self._movie_takedown_step(panel.close)
         if dock_widget is not None:
             dock_widget.deleteLater()
         kept = dict(self._movie_reader_of) if keep_readers else {}
@@ -6583,6 +6597,22 @@ class TetherShell:
         self._movie_switcher.blockSignals(False)
         self._movie_gate.recheck()
         return kept
+
+    def _movie_takedown_step(self, step: Callable[[], object]) -> None:
+        """Run one step of the movie panel's takedown; an error goes to the log, not on (#2196).
+
+        The takedown is part of closing a project, of opening another and of quitting. Each of
+        them has more to do after it, such as the release of the session lock.
+        """
+        try:
+            step()
+        except Exception as exc:  # noqa: BLE001 - a viewer that fails must not stop the close
+            from tether.gui.messages import Level
+
+            self._messages.log(
+                f"The movie viewer did not close cleanly: {type(exc).__name__}: {exc}",
+                Level.WARNING,
+            )
 
     # --- what this computer remembers between launches (#628, ADR-0122) -------
 
@@ -12827,7 +12857,6 @@ class TetherShell:
         self._detail.changed.disconnect(self._import_page.set_detail_level)
         self._import_page.close()
         self._busy_indicator.stop()
-        self._messages.close()
         theme.unsubscribe(self._apply_menu_icons)
         self._molecule_view.close()
         self._start_page.close()
@@ -12873,6 +12902,7 @@ class TetherShell:
         if self._ranker_panel is not None:
             self._ranker_panel.close()
         self._reset_movie_panel()
+        self._messages.close()  # after the takedown, which can write a line to the log (#2196)
         self._trace_dock.close()
         if close_window:
             self._window.close()

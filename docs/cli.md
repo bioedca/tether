@@ -1540,7 +1540,8 @@ tether map create beads.tif -o again.npz --detection-mode intensity \
 ```
 
 The option removes the nearest matched pair, at most 2 pixels away. When no pair is there, the
-option changes nothing. Tether then writes the map and names the position on stderr.
+option changes nothing. Tether then writes the map and names the position on stderr. With
+`--accept`, Tether also does not record the acceptance, and the command exits `1`.
 
 **Accept the map.** A map that a person checked is *accepted*
 ([ADR-0102](adr/0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy.md)).
@@ -1583,6 +1584,8 @@ accepts the map, but only the map's own `--rms-gate` decides whether its molecul
     - an output name without `.npz`,
     - a `--detection-threshold` outside `[0, 1)`,
     - a `--remove-pair` that is not a position,
+    - with `--accept`, a `--remove-pair` with no matched pair at that position. Tether writes the
+      map and its report, but does not record the acceptance,
     - a project that cannot record the acceptance.
 - `2`: bad command-line arguments, or an `--accept` that Tether refuses before it reads the
   beads. These are the reasons:
