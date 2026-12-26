@@ -603,6 +603,78 @@ def test_a_seed_is_refused_when_the_model_file_exists(tmp_path) -> None:
     assert not session.owner
 
 
+def test_a_session_keeps_why_a_model_file_is_refused_until_it_is_gone(
+    tmp_path, monkeypatch
+) -> None:
+    """The refusals of ``take_parent`` for a file that Tether did not load (#2386)."""
+    from tether.ml.persistence import save_model
+    from tether.services.ranking import ModelSession
+
+    path = tmp_path / "m.tethermodel"
+    model, _, _ = _toy_fit()
+    stats: list[Path] = []
+    real = Path.stat
+
+    def stat(self, **kwargs):
+        if self == path:
+            stats.append(self)
+        return real(self, **kwargs)
+
+    def rechecked(session) -> bool:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "stat", stat)
+            stats.clear()
+            session.recheck()
+            return bool(stats)
+
+    for condition, trusted, why in (
+        (model.condition_id, False, "is not loaded"),
+        ("another", True, "of another condition"),
+    ):
+        digests: set[str] = set()
+        session = ModelSession.open(condition, path, trusted=digests)
+        assert not rechecked(session)  # nothing was refused: it does not look
+        save_model(model, path)
+        if trusted:
+            digests.add(hashlib.sha256(path.read_bytes()).hexdigest())
+        parent, reason = session.take_parent()
+        assert parent is None and reason is not None and why in reason
+        assert session.problem == reason and why in session.unavailable
+        assert reason in session.summary() and not session.owner
+        assert rechecked(session) and session.problem == reason  # the file is still there
+        path.unlink()
+        assert rechecked(session)
+        assert session.problem is None and session.unavailable is None
+        assert "makes the first one" in session.summary() and not rechecked(session)
+        assert session.take_parent() == (None, None)
+        session.close()
+
+
+def test_a_loaded_model_whose_file_changed_asks_for_a_new_load(tmp_path) -> None:
+    """The model stays loaded, and a retrain is off with the reason (#2386)."""
+    from tether.ml.persistence import save_model
+    from tether.services.ranking import ModelSession
+
+    path = tmp_path / "m.tethermodel"
+    model, _, _ = _toy_fit()
+    save_model(model, path)
+    session = ModelSession.open(model.condition_id, path, trust_file=True)
+    try:
+        assert session.owner and session.unavailable is None
+        path.write_bytes(path.read_bytes() + b"another version")
+        parent, reason = session.take_parent()
+        assert parent is None and "is not loaded" in reason
+        assert session.model is not None
+        assert "changed after it was loaded" in session.unavailable
+        assert "Load model…" in session.summary()
+        session.unavailable = "the project became read-only"  # a later reason
+        path.unlink()
+        session.recheck()
+        assert session.unavailable == "the project became read-only"
+    finally:
+        session.close()
+
+
 # --- the seed weight and the mark ------------------------------------------------------------
 
 

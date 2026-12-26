@@ -4133,7 +4133,7 @@ class TetherShell:
             problem = f"The values of this molecule cannot be shown: {exc}"
             panel.show_problem(problem)
             self._status(f"Ranker: {problem}", Level.WARNING)
-        self._show_condition_model(row)
+        self._show_condition_model(row, selected=True)
 
     # --- the condition's model: load, retrain, save (#640) --------------------
 
@@ -4278,8 +4278,11 @@ class TetherShell:
             return "Idealize in progress; wait for it to finish"
         return None
 
-    def _show_condition_model(self, row: int) -> None:
+    def _show_condition_model(self, row: int, *, selected: bool = False) -> None:
         """Show the model of the condition of list row ``row`` and the state of its actions.
+
+        ``selected`` says that the curator selected the row now: a refusal for a model file
+        then ends when that file is gone (#2386).
 
         It never raises, for the same reason as [`_show_ranker_row`][]: when the model cannot
         be shown, the area and a message say so, and every action is off (#1885).
@@ -4292,6 +4295,8 @@ class TetherShell:
         try:
             cid = self._condition_of_row(row)
             session = self._model_sessions.get(cid) if cid is not None else None
+            if selected and session is not None:
+                session.recheck()
             text = "" if session is None else session.summary()
             seed = self._seed_text(session)
             actions = self._model_actions(session)

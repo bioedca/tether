@@ -315,7 +315,7 @@ def test_a_seed_is_refused_before_its_labels_when_the_model_cannot_be_saved(
 
     path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
     _open(qtbot, shell, path)
-    _select_condition(shell, path, cond_b)
+    b_row = _select_condition(shell, path, cond_b)
     before = len(read_labels(path))
     model_b = default_model_path(path, cond_b)
     model_b.write_bytes(b"the first model of another session")
@@ -325,6 +325,7 @@ def test_a_seed_is_refused_before_its_labels_when_the_model_cannot_be_saved(
     assert len(read_labels(path)) == before
     assert not shell.model_sessions[cond_b].owner
     model_b.unlink()
+    shell.molecule_list.setCurrentRow(shell._list_row(b_row + 1))  # looks for the file again
 
     dialog = shell.seed_from_file(model_path)
     with model_writer(model_b, identity=LockIdentity(host="lab-2", user="other", pid=1)):
@@ -337,6 +338,74 @@ def test_a_seed_is_refused_before_its_labels_when_the_model_cannot_be_saved(
     assert "other@lab-2 holds the model's lock" in panel.condition_model_text
     assert not panel.button("seed").isEnabled()
     assert "other@lab-2" in panel.button("seed").toolTip()
+
+
+def _refused_for_a_file(qtbot, shell, tmp_path, action: str):
+    """Refuse a seed or a retrain of B for a model file that appeared after the project opened.
+
+    Returns ``(project path, condition B, B's row, B's model file)``.
+    """
+    from tether.ml.features import FEATURE_NAMES
+    from tether.ml.persistence import save_model, train_portable_model
+    from tether.services.ranking import default_model_path
+
+    path, _, cond_b, source = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    b_row = _select_condition(shell, path, cond_b)
+    panel = shell.ranker_panel
+    assert panel.button("seed").isEnabled() and panel.button("retrain").isEnabled()
+    x = np.random.default_rng(0).normal(size=(20, len(FEATURE_NAMES)))
+    model_b = default_model_path(path, cond_b)
+    save_model(train_portable_model(x, x[:, 0] > 0, FEATURE_NAMES, condition_id=cond_b), model_b)
+    if action == "seed":
+        _seed(qtbot, shell, shell.seed_from_file(source))
+    else:
+        assert shell.finish_movie()  # the open movie is of condition B
+        assert not shell.retrain_model()
+    message = shell.window.statusBar().currentMessage()
+    assert "loads one only after you choose it" in message, message
+    return path, cond_b, b_row, model_b
+
+
+@pytest.mark.parametrize("action", ["seed", "retrain"])
+def test_the_dock_says_why_a_new_model_file_refused_and_loads_it(
+    qtbot, shell, tmp_path, action
+) -> None:
+    """The area and both tooltips keep the reason until **Load model…** (#2386)."""
+    _, cond_b, _, model_b = _refused_for_a_file(qtbot, shell, tmp_path, action)
+    panel = shell.ranker_panel
+    text = panel.condition_model_text
+    assert f"the model file {model_b} is not loaded" in text and "Load model…" in text, text
+    assert "makes the first one" not in text
+    for key in ("seed", "retrain"):
+        assert not panel.button(key).isEnabled()
+        tip = panel.button(key).toolTip()
+        assert "the model file is not loaded" in tip and "Load model…" in tip, tip
+    assert panel.button("load").isEnabled()
+    assert not shell.model_sessions[cond_b].owner
+
+    assert shell.load_model_file(model_b)
+    assert f"Model loaded from {model_b}" in panel.condition_model_text
+    assert panel.button("retrain").isEnabled(), panel.button("retrain").toolTip()
+    assert "has a model" in panel.button("seed").toolTip()
+
+
+@pytest.mark.parametrize("action", ["seed", "retrain"])
+def test_the_dock_offers_seed_and_retrain_again_once_the_file_is_gone(
+    qtbot, shell, tmp_path, action
+) -> None:
+    """A selection looks for the file again, while the refusal stands (#2386)."""
+    path, cond_b, b_row, model_b = _refused_for_a_file(qtbot, shell, tmp_path, action)
+    panel = shell.ranker_panel
+    buttons = [panel.button("seed"), panel.button("retrain")]
+    shell.molecule_list.setCurrentRow(shell._list_row(b_row + 1))  # the file is still there
+    assert not any(b.isEnabled() for b in buttons)
+    model_b.unlink()
+    assert not any(b.isEnabled() for b in buttons)
+    shell.molecule_list.setCurrentRow(shell._list_row(b_row + 2))
+    assert all(b.isEnabled() for b in buttons), [b.toolTip() for b in buttons]
+    assert "A retrain makes the first one" in panel.condition_model_text
+    assert _seed_rows(path, cond_b) == []
 
 
 # --- 3. an unflagged seed: no warning -------------------------------------------------------
