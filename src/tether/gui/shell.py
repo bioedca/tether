@@ -708,42 +708,6 @@ def _main_window() -> Any:
     return _MainWindow()
 
 
-def _elided_label() -> Any:
-    """A one-line label that draws its text elided with ``…`` where it has too little room (#1935).
-
-    ``text()`` stays whole, for the tooltip and a screen reader; ``shown_text()`` is the text
-    as drawn. The section bar can shrink it, so it never pushes the item after it off the bar.
-    """
-    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
-
-    class _ElidedLabel(QtWidgets.QLabel):
-        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - Qt override
-            width = self.fontMetrics().horizontalAdvance("Next step…")
-            return QtCore.QSize(width, super().minimumSizeHint().height())
-
-        def shown_text(self) -> str:
-            return self.fontMetrics().elidedText(
-                self.text(), QtCore.Qt.TextElideMode.ElideRight, self.contentsRect().width()
-            )
-
-        def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
-            painter = QtGui.QPainter(self)
-            self.style().drawItemText(
-                painter,
-                self.contentsRect(),
-                self.alignment(),
-                self.palette(),
-                self.isEnabled(),
-                self.shown_text(),
-                self.foregroundRole(),
-            )
-            painter.end()
-
-    label = _ElidedLabel()
-    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-    return label
-
-
 def _step_control(readiness: Any, keymap: Keymap) -> str:
     """The control that does the next step, to follow its text on the section bar (#1935).
 
@@ -1999,7 +1963,9 @@ class TetherShell:
         self._act_next_step.setObjectName("next-step")
         self._act_next_step.triggered.connect(self.go_to_next_step)
         self._section_bar.addSeparator()
-        self._next_step_label = _elided_label()
+        from tether.gui.tags import elided_label
+
+        self._next_step_label = elided_label("Next step…")
         self._next_step_label.setObjectName("next-step-label")
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
@@ -3991,18 +3957,22 @@ class TetherShell:
         """
         from tether.gui.ranker_panel import values_refusal
         from tether.services.ranking import combined_fit, model_scores
+        from tether.services.ranking_reject import condition_model_identity
 
         read = self._presort_read
         scores: dict[int, float] = {}
+        models: dict[int, str] = {}  # the model behind each score, for a threshold reject
         used: list[str] = []
         for cid, session in self._model_sessions.items():
             if session.model is None:
                 continue
             try:
-                scores.update(model_scores(session.model, read))
+                own = model_scores(session.model, read)
             except ValueError as exc:
                 session.problem = f"it cannot score this project: {exc}"
                 continue
+            scores.update(own)
+            models.update(dict.fromkeys(own, condition_model_identity(session.model)))
             used.append(cid)
         if fit is None and not scores:
             text: Any = f"No model loaded: {reason}. The list is in file order."
@@ -4011,7 +3981,7 @@ class TetherShell:
                 text = values_refusal(what, self._feature_gap, read.detail)
             self._set_ranker_model(text, level)
             return
-        self._presort_fit = combined_fit(read, fit, scores)
+        self._presort_fit = combined_fit(read, fit, scores, models)
         self._file_order_gate.recheck()
         for gate in self._threshold_gates:
             gate.recheck()
@@ -4728,9 +4698,13 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
 
     def _resort_by_model(self, cid: str) -> None:
-        """Score condition ``cid`` by its model and sort every movie but the open one again."""
+        """Score condition ``cid`` by its model and sort every movie but the open one again.
+
+        Each score keeps the name of the model that gave it, for a threshold reject (#1920).
+        """
         from tether.gui.messages import Level
         from tether.services.ranking import PresortFit, combined_fit, model_scores
+        from tether.services.ranking_reject import condition_model_identity
 
         read = self._presort_read
         session = self._model_sessions.get(cid)
@@ -4750,17 +4724,24 @@ class TetherShell:
             if movie is not None and t.movie_id == movie
         }
         old = self._presort_fit
-        fit = combined_fit(read, old, {r: v for r, v in scores.items() if r not in keep})
+        models = dict.fromkeys(scores, condition_model_identity(session.model))
+        fit = combined_fit(read, old, {r: v for r, v in scores.items() if r not in keep}, models)
         if old is not None:  # the open movie keeps its scores and its places
             rank = {r: k for r, k in fit.rank_by_row.items() if r not in keep}
             score = {r: v for r, v in fit.score_by_row.items() if r not in keep}
             rank.update({r: old.rank_by_row[r] for r in keep if r in old.rank_by_row})
             score.update({r: old.score_by_row[r] for r in keep if r in old.score_by_row})
             fit = PresortFit(
-                rank_by_row=rank, score_by_row=score, n_train=old.n_train, n_good=old.n_good
+                rank_by_row=rank,
+                score_by_row=score,
+                n_train=old.n_train,
+                n_good=old.n_good,
+                model_by_row=fit.model_by_row,
             )
         self._presort_fit = fit
         self._file_order_gate.recheck()
+        for gate in self._threshold_gates:
+            gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
 
     def _load_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
@@ -10193,7 +10174,7 @@ class TetherShell:
 
     def _threshold_reject_unavailable(self) -> str | None:
         """Why **Threshold-reject…** is off: the ranker has no scores for this list."""
-        if self._presort_fit is not None:
+        if self._presort_fit is not None and self._presort_fit.score_by_row:
             return None
         return (
             "Not available: the ranker has no scores for this list. A threshold reject "
@@ -10289,7 +10270,7 @@ class TetherShell:
         Never automatic: it acts only after a confirmation that states the count, and the
         count written is the count confirmed. The movie is ``movie_id``, else the selected
         molecule's. Each molecule gets a human reject with the reason ``threshold``, the
-        threshold and the model's identity, through
+        threshold and the identity of the model that scored it, through
         [`threshold_reject_held`][tether.services.ranking_reject.threshold_reject_held]; an
         accepted or rejected molecule never changes. The action is one step on the undo
         list: **Edit → Undo threshold-reject** writes every molecule back, by new rows.
@@ -10307,7 +10288,7 @@ class TetherShell:
 
         verb = "Threshold-reject"
         fit = self._presort_fit
-        if fit is None:
+        if self._threshold_reject_unavailable() is not None:
             self._status(f"{verb} unavailable: the ranker has no scores for this list")
             return 0
         writable = self._writable_project(verb)
@@ -10332,7 +10313,7 @@ class TetherShell:
             return 0
         keys = [c.molecule_key for c in candidates]
         before = {k: _read_or_none(lambda k=k: curation_snapshot(project.path, k)) for k in keys}
-        model = model_identity(fit)
+        models = {c.molecule_key: model_identity(fit, c.row) for c in candidates}
         failure: Exception | None = None
         logged: tuple[str, ...] = ()
         try:
@@ -10341,7 +10322,7 @@ class TetherShell:
                 project,
                 keys,
                 threshold=threshold,
-                model=model,
+                model=models,
                 by=self._curator_name,
             ).rejected
         except RequestRefused as exc:
@@ -10373,7 +10354,7 @@ class TetherShell:
             rows,
             f"threshold-reject of {len(written)} molecule{'s' if len(written) != 1 else ''}",
             threshold=threshold,
-            model=model,
+            models=models,
         )
         view = self._molecule_view
         for key in written:
@@ -10457,15 +10438,15 @@ class TetherShell:
         description: str,
         *,
         threshold: float,
-        model: str,
+        models: Mapping[str, str],
     ) -> None:
         """Put a threshold reject of ``keys`` on the undo list as one step (#643).
 
         ``before`` is each molecule's state before the action and ``rows`` its
         ``/molecules`` row. When a state cannot be read, the action is stored but cannot be
         undone, and the entries of its molecules leave both lists. A redo gives a molecule
-        whose reason was not stored the ``threshold`` and ``model`` of the action, never the
-        ``unspecified`` that its state reads (#2305).
+        whose reason was not stored the ``threshold`` of the action and its own model of
+        ``models``, never the ``unspecified`` that its state reads (#2305).
         """
         from tether.services.ranking_reject import with_threshold_reason
 
@@ -10480,7 +10461,7 @@ class TetherShell:
             self._sync_undo_actions()
             return
         whole = tuple(
-            (key, with_threshold_reason(snap, threshold=threshold, model=model))
+            (key, with_threshold_reason(snap, threshold=threshold, model=models[key]))
             for key, snap in after
         )
         entry = UndoEntry(

@@ -17,7 +17,9 @@ shown molecule's reject and lets the curator choose another:
   ``tether label reject`` write the same rows.
 
 The row has two lines: the reason shown, then the list, the note field (wide enough for
-its placeholder) and **Set reason** (#1965).
+its placeholder) and **Set reason** (#1965). The reason shown is cut with ``…`` where it has
+too little room, so a long note never makes the window wider; its tooltip has the whole note
+(#1920).
 
 The row is presentational: it writes nothing and reads no project. Its controls are
 enabled only while the shown molecule is rejected and the project can be written, and
@@ -28,10 +30,12 @@ Like the dock, it imports Qt only when it is built.
 
 from __future__ import annotations
 
+import html
 import math
+import textwrap
 from typing import TYPE_CHECKING, Any
 
-from tether.gui.tags import fit_text, keep_enter
+from tether.gui.tags import elided_label, fit_text, keep_enter
 from tether.services.curation import choosable_reject_reasons, reject_reason_meanings
 
 if TYPE_CHECKING:
@@ -74,6 +78,15 @@ def reason_text(reason: str, note: str = "", value: float | None = None) -> str:
     return " ".join(parts)
 
 
+def _tool_tip(meaning: str, note: str) -> str:
+    """Give the meaning of a reason and the whole note, in lines that fit on a screen."""
+    if not note:
+        return meaning
+    lines = [*([meaning] if meaning else []), *textwrap.wrap(f"Note: {note}", 80)]
+    # Escaped, so that a "<" in the note of a curator is shown and not read as markup.
+    return f'<p style="white-space:pre">{"<br>".join(map(html.escape, lines))}</p>'
+
+
 class RejectReasonPanel:
     """The trace dock's row that shows a reject's reason and chooses another (#1496).
 
@@ -106,7 +119,7 @@ class RejectReasonPanel:
         lines.addLayout(shown)
         lines.addLayout(row)
         title = QtWidgets.QLabel("Reject reason:")
-        self._current = QtWidgets.QLabel("")
+        self._current = elided_label("threshold…")
         self._current.setAccessibleName("Reason of the reject")
         self._box = QtWidgets.QComboBox()
         self._box.setAccessibleName("Choose a reject reason")
@@ -218,13 +231,17 @@ class RejectReasonPanel:
         self._shown = shown
         self._reason = reason
         if reason is None:
-            self._current.setText(NOT_REJECTED_TEXT)
-            self._current.setToolTip("")
+            self._show_current(NOT_REJECTED_TEXT)
             self._note.clear()
         else:
-            self._current.setText(reason_text(reason, note, value))
-            self._current.setToolTip(self._meanings.get(reason, ""))
             choosable = reason in self._choices
+            # The note of a threshold reject is a record of the model, not words of a
+            # curator, so the line leaves it to the tooltip (#1920).
+            self._show_current(
+                reason_text(reason, note if choosable else "", value),
+                tip=_tool_tip(self._meanings.get(reason, ""), note),
+                spoken=reason_text(reason, note, value),
+            )
             self._box.setCurrentIndex(self._choices.index(reason) if choosable else -1)
             self._note.setText(note if choosable else "")
         self._sync_enabled()
@@ -233,10 +250,15 @@ class RejectReasonPanel:
         """Empty the row: no molecule is shown."""
         self._shown = None
         self._reason = None
-        self._current.setText("")
-        self._current.setToolTip("")
+        self._show_current("")
         self._note.clear()
         self._sync_enabled()
+
+    def _show_current(self, text: str, *, tip: str = "", spoken: str = "") -> None:
+        """Show ``text`` as the reason; ``spoken`` is the whole of it, for a screen reader."""
+        self._current.setText(text)
+        self._current.setToolTip(tip)
+        self._current.setAccessibleDescription(spoken or text)
 
     def set_editable(self, editable: bool, reason: str = "") -> None:
         """Enable the controls only while the project can be written (and a reject is shown).

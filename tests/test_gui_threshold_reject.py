@@ -125,6 +125,27 @@ def test_the_writer_writes_human_threshold_rejects_with_their_value_and_model(tm
     assert all(curation_label_of(project.path, k) == -1 for k in undecided)
 
 
+def test_the_writer_names_the_model_of_each_molecule(tmp_path) -> None:
+    # #1920: more than one model can have scored the molecules of one reject.
+    from tether.services import RequestRefused
+    from tether.services.ranking_reject import threshold_reject_held
+
+    project, keys = ranked_store(tmp_path, movies=1)
+    n_log = len(_reject_log(project.path))
+    models = {keys[6]: "ranker X", keys[7]: "ranker Y"}
+    project.acquire_lock()
+    try:
+        with pytest.raises(RequestRefused, match="name the model"):  # keys[8] has no model
+            threshold_reject_held(project, keys[6:9], threshold=0.4, model=models)
+        assert len(_reject_log(project.path)) == n_log
+        result = threshold_reject_held(project, keys[6:8], threshold=0.4, model=models)
+    finally:
+        project.release_lock()
+    assert result.models == models
+    log = _reject_log(project.path)[n_log:]
+    assert {_text(r["molecule_key"]): _text(r["note"]) for r in log} == models
+
+
 def test_a_threshold_reject_is_told_apart_from_a_manual_reject(tmp_path) -> None:
     from tether.services.ranking_reject import threshold_reject_held
 
@@ -658,7 +679,7 @@ def test_a_redo_stores_the_reason_that_the_failed_reject_did_not(
     assert shell.redo(), shell.status_message
 
     new = [row for row in _reject_log(project.path)[logged:] if _text(row["event"]) == "reject"]
-    model = model_identity(shell._presort_fit)
+    model = model_identity(shell._presort_fit, shell.molecule_view.states[0].row)
     assert [
         (_text(row["molecule_key"]), _text(row["reason"]), _text(row["note"]), float(row["value"]))
         for row in new

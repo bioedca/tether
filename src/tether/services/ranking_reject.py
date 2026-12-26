@@ -8,8 +8,10 @@ dialog uses these functions:
 
 * [`threshold_candidates`][] lists the undecided molecules of a movie whose score is below a
   threshold. It reads nothing; an accepted or rejected molecule is never a candidate.
-* [`model_identity`][] gives the words that name the model behind the scores. Each reject
-  stores them in the ``note`` of its reject-log row.
+* [`model_identity`][] gives the words that name the model behind the score of a molecule:
+  the fit of the project when it opened, or the model of the condition
+  ([`condition_model_identity`][]). Each reject stores them in the ``note`` of its
+  reject-log row.
 * [`threshold_reject_held`][] writes the rejects, under the lock that the caller holds. Each
   one is a human reject (``source = "human"``, weight 1.0) with the reason ``"threshold"``
   and the threshold in ``value`` (ADR-0104), so the reject log tells it apart from a
@@ -37,6 +39,7 @@ from tether.services.base import CommandFailed, RequestRefused
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
+    from tether.ml.persistence import PortableRankerModel
     from tether.services.curation import CurationSnapshot, MoleculeState
     from tether.services.ranking import PresortFit
 
@@ -44,6 +47,7 @@ __all__ = [
     "ThresholdCandidate",
     "ThresholdRejectIncomplete",
     "ThresholdRejectResult",
+    "condition_model_identity",
     "model_identity",
     "rejected_counts",
     "rejected_keys",
@@ -100,15 +104,36 @@ def threshold_candidates(
     return tuple(sorted(best.values(), key=lambda c: (c.score, c.row)))
 
 
-def model_identity(fit: PresortFit) -> str:
-    """Name the model behind the scores of ``fit``, for the ``note`` of each threshold reject.
+def condition_model_identity(model: PortableRankerModel) -> str:
+    """Name the ``model`` of a condition, for the ``note`` of each reject by its score (#1920).
 
-    For example ``"ranker fitted when the project opened, on 40 labels (22 accepts);
-    Tether 1.0.0"``: the model of the pre-sort is fitted on the labels of the project when
-    it opens (#639), so the count of labels and the version identify it.
+    The [`model_version`][tether.ml.persistence.model_version] in it is the version that a
+    retrain records as its parent, and no two fits share one (ADR-0119).
+    """
+    import tether  # noqa: PLC0415
+    from tether.ml.persistence import model_version  # noqa: PLC0415
+
+    return (
+        f"ranker model of condition {model.condition_id}, trained {model.updated_utc} on "
+        f"{model.n_train} training rows ({model.n_good} accepts), version {model_version(model)}; "
+        f"Tether {tether.__version__}"
+    )
+
+
+def model_identity(fit: PresortFit, row: int) -> str:
+    """Name the model behind the score of ``/molecules`` row ``row``, for the reject's ``note``.
+
+    A row that a condition's model scored gives the words of [`condition_model_identity`][],
+    as they were when it was scored. Every other row has its score from the pre-sort's own
+    model, for example ``"ranker fitted when the project opened, on 40 labels (22 accepts);
+    Tether 1.0.0"``: it is fitted on the labels of the project when it opens (#639), so the
+    count of labels and the version identify it.
     """
     import tether  # noqa: PLC0415
 
+    named = fit.model_by_row.get(row)
+    if named is not None:
+        return named
     return (
         f"ranker fitted when the project opened, on {fit.n_train} labels "
         f"({fit.n_good} accepts); Tether {tether.__version__}"
@@ -125,8 +150,9 @@ class ThresholdRejectResult:
         The project written.
     threshold:
         The threshold, stored in ``value`` of each reject-log row.
-    model:
-        The words that name the model, stored in ``note`` of each reject-log row.
+    models:
+        The words that name the model behind each molecule's score, stored in ``note`` of its
+        reject-log row, by ``molecule_key``.
     labeler:
         The curator each reject is written for.
     rejected:
@@ -136,7 +162,7 @@ class ThresholdRejectResult:
 
     project: Path
     threshold: float
-    model: str
+    models: Mapping[str, str]
     labeler: str
     rejected: tuple[str, ...]
 
@@ -186,7 +212,7 @@ def threshold_reject_held(
     keys: Sequence[str],
     *,
     threshold: float,
-    model: str,
+    model: str | Mapping[str, str],
     by: str | None = None,
 ) -> ThresholdRejectResult:
     """Reject each molecule of ``keys`` with the reason ``"threshold"``, under the held lock.
@@ -194,7 +220,8 @@ def threshold_reject_held(
     ``project`` is a [`Project`][tether.project.core.Project] handle that holds the lock of
     the project, as the application's session does. Each reject is a human reject of the
     curator ``by`` (``None``: the default labeler), with the reason ``"threshold"``, the
-    ``threshold`` in ``value`` and ``model`` in ``note``.
+    ``threshold`` in ``value`` and ``model`` in ``note``: one text for every molecule, or a
+    text for each key, when more than one model gave the scores (#1920).
 
     Refused with [`RequestRefused`][] before any write: no keys, a key given twice, a
     threshold that is not finite, a ``model`` that is blank or cannot be stored, a blank
@@ -220,12 +247,14 @@ def threshold_reject_held(
     value = float(threshold)
     if not math.isfinite(value):
         raise RequestRefused(f"the threshold must be a finite number, got {threshold!r}")
-    try:
-        check_note(model)
-    except ValueError as exc:
-        raise RequestRefused(f"the model identity cannot be stored: {exc}") from None
-    if not model.strip():
-        raise RequestRefused("a threshold reject must name the model behind its scores")
+    models = {key: model if isinstance(model, str) else model.get(key, "") for key in keys}
+    for text in dict.fromkeys(models.values()):
+        try:
+            check_note(text)
+        except ValueError as exc:
+            raise RequestRefused(f"the model identity cannot be stored: {exc}") from None
+        if not text.strip():
+            raise RequestRefused("a threshold reject must name the model behind its scores")
     labeler = default_labeler() if by is None else by
     if not labeler.strip():
         raise RequestRefused("a threshold reject needs the name of the curator")
@@ -248,7 +277,7 @@ def threshold_reject_held(
             project.reject(
                 key,
                 reason=REJECT_REASON_THRESHOLD,
-                note=model,
+                note=models[key],
                 value=value,
                 labeler=labeler,
             )
@@ -264,7 +293,7 @@ def threshold_reject_held(
     return ThresholdRejectResult(
         project=path,
         threshold=value,
-        model=model,
+        models=models,
         labeler=labeler,
         rejected=tuple(written),
     )

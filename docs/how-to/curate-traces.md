@@ -739,6 +739,8 @@ stays one key. A reject with no choice records the reason `unspecified`. The rej
 molecule that is rejected already keeps the reason it has.
 
 The **Reject reason** row under the plots shows the reason of the selected molecule's reject.
+Point at the reason to read the whole note. For a threshold reject, the note names the model
+that gave the score.
 To choose another reason:
 
 1. Select the rejected molecule. After a reject, the selection moves on, so go back one row.

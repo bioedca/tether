@@ -13,6 +13,12 @@ Conditions…** can give molecules another ``condition_id``. The rules under tes
    An offer to retrain that was made while the list was ranked is renewed when that ends.
 4. With no change of a condition, every session stays as it is.
 
+A threshold reject (#643) follows the models of the sessions too (#1920):
+
+5. Its reason row names the model that gave the score of the molecule: the condition's model
+   after a load or a retrain, and the earlier one in the open movie, which keeps its scores.
+6. **Threshold-reject…** turns on when a load or a first retrain gives the first scores.
+
 All tests run headless over real ``.tether`` stores and the real Conditions window.
 """
 
@@ -291,3 +297,135 @@ def test_a_window_with_no_correction_changes_no_session(qtbot, shell, tmp_path) 
     assert shell.model_sessions == before
     assert shell._presort_read is read
     assert shell.status_message == "Conditions validation closed"
+
+
+# --- 5. the model that a threshold reject names (#1920) ------------------------------------
+
+
+def _undecided(shell, movie: str) -> list[tuple[float, str]]:
+    """The score and the key of each undecided molecule of ``movie`` with a score, in order."""
+    scores = shell._presort_fit.score_by_row
+    return sorted(
+        (scores[s.row], s.molecule_key)
+        for s in shell.molecule_view.states
+        if s.movie_id == movie and s.curation == "undecided" and s.row in scores
+    )
+
+
+def _reject_lowest(shell, monkeypatch, movie: str) -> set[str]:
+    """Threshold-reject the molecules of ``movie`` at its lowest score; return their notes."""
+    from tether.project.labels import read_reject_log
+
+    monkeypatch.setattr(shell, "_confirm_threshold_reject", lambda *_args: True)
+    before = len(read_reject_log(shell._project_path))
+    lowest = _undecided(shell, movie)[0][0]
+    n = shell.threshold_reject(lowest + 1e-9, movie_id=movie)
+    assert n >= 1, shell.status_message
+    new = read_reject_log(shell._project_path)[before:]
+    assert len(new) == n
+    return {v.decode() if isinstance(v, bytes) else str(v) for v in new["note"]}
+
+
+def _names_model(notes: set[str], model) -> bool:
+    from tether.ml.persistence import model_version
+
+    (note,) = notes
+    return f"condition {model.condition_id}" in note and model_version(model) in note
+
+
+def test_a_threshold_reject_names_the_model_that_scored_the_molecule(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.project.labels import read_reject_log
+
+    project, _ = ranked_store(tmp_path)
+    (cid,) = set(_column(project.path, "condition_id"))
+    movies = _column(project.path, "movie_id")
+    first, second = dict.fromkeys(movies)
+    _open(qtbot, shell, project.path)
+    _select(shell, movies.index(first))
+    _retrain(qtbot, shell)
+    model_1 = shell.model_sessions[cid].model
+
+    # The open movie keeps the scores of the fit made when the project opened.
+    (note,) = _reject_lowest(shell, monkeypatch, first)
+    assert note.startswith("ranker fitted when the project opened, on 12 labels")
+
+    # The next movie has the scores of the retrained model, and keeps them through a retrain.
+    _select(shell, movies.index(second))
+    _retrain(qtbot, shell)
+    model_2 = shell.model_sessions[cid].model
+    assert model_2 is not model_1
+    assert _names_model(_reject_lowest(shell, monkeypatch, second), model_1)
+    assert _names_model(_reject_lowest(shell, monkeypatch, first), model_2)
+
+    # An undo and a redo write the same model again.
+    assert shell.undo() and shell.redo(), shell.status_message
+    log = read_reject_log(project.path)
+    assert log[-1]["reason"] == b"threshold"
+    last = log[-1]["note"]
+    assert _names_model({last.decode() if isinstance(last, bytes) else str(last)}, model_2)
+
+    # Opened again, the project is sorted by the model from the start, the open movie too.
+    assert shell.undo(), shell.status_message
+    _open(qtbot, shell, project.path)
+    _select(shell, movies.index(first))
+    assert _names_model(_reject_lowest(shell, monkeypatch, first), model_2)
+
+
+# --- 6. Threshold-reject turns on with the first scores (#1920) ----------------------------
+
+
+def _threshold_controls(shell) -> set[bool]:
+    return {shell.threshold_reject_button.isEnabled(), shell._act_threshold_reject.isEnabled()}
+
+
+def _model_file(tmp_path) -> Path:
+    """The model file of the stores' condition, trained in another project folder."""
+    from tether.project.condition_model import train_condition_model
+    from tether.project.model_artifact import model_writer
+
+    folder = tmp_path / "other"
+    folder.mkdir()
+    other, _ = ranked_store(folder)
+    (cid,) = set(_column(other.path, "condition_id"))
+    path = folder / "chosen.tethermodel"
+    with model_writer(path) as writer:
+        writer.save(train_condition_model(other.path, condition_id=cid))
+    return path
+
+
+@pytest.mark.parametrize("how", ["load", "retrain"])
+def test_threshold_reject_turns_on_with_the_first_scores(
+    qtbot, shell, tmp_path, monkeypatch, how
+) -> None:
+    project, keys = ranked_store(tmp_path, one_class=True)  # too few labels to fit at open
+    (cid,) = set(_column(project.path, "condition_id"))
+    movies = _column(project.path, "movie_id")
+    second = movies[-1]
+    path = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    assert shell._presort_fit is None and _threshold_controls(shell) == {False}
+    _select(shell, 0)
+    if how == "load":
+        assert shell.load_model_file(path), shell.status_message
+    else:
+        shell._curation_project.reject(keys[9])
+        _retrain(qtbot, shell)
+
+    assert _threshold_controls(shell) == {True}
+    assert not _undecided(shell, movies[0])  # the open movie waits for its scores
+    model = shell.model_sessions[cid].model
+    assert _names_model(_reject_lowest(shell, monkeypatch, second), model)
+
+
+def test_threshold_reject_stays_off_when_a_load_gives_no_score(qtbot, shell, tmp_path) -> None:
+    project, _ = ranked_store(tmp_path, movies=1, one_class=True)
+    path = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    assert shell.load_model_file(path), shell.status_message
+    # The only movie is the open one, which gets no score from the load.
+    assert _threshold_controls(shell) == {False}
+    assert "no scores for this list" in shell.threshold_reject_button.toolTip()
+    assert shell.show_threshold_reject() is None and shell.threshold_reject(1.0) == 0
