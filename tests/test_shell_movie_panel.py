@@ -317,9 +317,28 @@ def test_closing_the_project_removes_the_panel_and_its_readers(section_shell, tm
     dock = shell.movie_dock
     readers = list(shell._movie_readers)
     assert readers
+    # On macOS Qt draws the canvas while its window leaves the dock, with a new OpenGL context,
+    # and that ended the process (#2196). This filter asks for the same draw at that moment.
+    window, native = shell.movie_panel.qt_window, shell.movie_panel._qt_viewer.canvas.native
+    drawn: list[object] = []
+    asked: list[int] = []
+    native._vispy_canvas.events.draw.connect(drawn.append, position="first")
+
+    class _DrawOnTheWayOut(QtCore.QObject):
+        def eventFilter(self, _watched, event) -> bool:  # noqa: N802 - Qt override
+            if event.type() == QtCore.QEvent.Type.ParentChange:
+                asked.append(1)
+                native.resizeGL(40, 30)
+                native.paintGL()
+            return False
+
+    watcher = _DrawOnTheWayOut()
+    window.installEventFilter(watcher)
 
     assert shell.close_project()
 
+    assert asked
+    assert drawn == []
     assert shell.movie_panel is None
     assert shell.movie_dock is None
     assert shell.window.dockWidgetArea(dock) == QtCore.Qt.DockWidgetArea.NoDockWidgetArea
@@ -1124,8 +1143,88 @@ class _PlainPanel:
     def connect_frame_changed(self, _callback) -> None:
         pass
 
+    def stop_drawing(self) -> None:
+        pass
+
     def close(self) -> None:
         self.qt_window.close()
+
+
+def _failing_window():
+    """A window that leaves its dock with the OpenGL error of #2196."""
+    from pyqtgraph.Qt import QtWidgets
+
+    class _Window(QtWidgets.QMainWindow):
+        def setParent(self, *args) -> None:  # noqa: N802 - Qt override
+            super().setParent(*args)
+            raise RuntimeError("OpenGL got errors (Check before draw)")
+
+    return _Window()
+
+
+class _FailingPanel(_PlainPanel):
+    """A movie panel whose takedown raises at every step."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.qt_window = _failing_window()
+
+    def stop_drawing(self) -> None:
+        raise RuntimeError("no canvas")
+
+    def close(self) -> None:
+        super().close()
+        raise RuntimeError("the viewer did not close")
+
+
+@pytest.mark.parametrize("way", ["close-project", "open-another", "quit"])
+def test_a_movie_panel_that_fails_to_close_does_not_stop_the_rest(
+    section_shell, tmp_path, monkeypatch, way
+) -> None:
+    from _gui_harness import build_project
+    from tether.gui import shell as shell_mod
+    from tether.project import lock
+
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: None)
+    monkeypatch.setattr(shell_mod, "_new_movie_panel", _FailingPanel)
+    quits: list[int] = []
+    monkeypatch.setattr(shell_mod, "_quit_application", lambda: quits.append(1))
+    first = _store(tmp_path)
+    second = Path(build_project(tmp_path, name="second.tether").path)
+    shell = _open(section_shell, first)
+    assert shell.curation_project is not None
+    dock, readers = shell.movie_dock, list(shell._movie_readers)
+    assert dock is not None and readers
+    log_file = shell.messages.log_file  # none once the window has closed
+
+    if way == "close-project":
+        assert shell.close_project()
+        assert shell.project_path is None
+        assert shell.start_page_visible
+        assert shell.status_message == "Closed m.tether"
+    elif way == "open-another":
+        assert shell.load_project(second) is not None, shell.status_message
+        assert shell.project_path == second
+        assert shell.curation_project is not None
+    else:
+        shell.show()
+        shell.quit()
+        assert quits == [1]
+        assert not shell.window.isVisible()
+
+    # The panel is gone all the same, and each error is one line of the log.
+    assert shell.movie_panel is None and shell.movie_dock is None
+    assert dock not in shell.section_docks("curate")
+    assert all(reader._closed for reader in readers)
+    said = "The movie viewer did not close cleanly: "
+    logged = log_file.read_text(encoding="utf-8").splitlines()
+    assert [line.partition(said)[2] for line in logged if said in line] == [
+        "RuntimeError: no canvas",
+        "RuntimeError: OpenGL got errors (Check before draw)",
+        "RuntimeError: the viewer did not close",
+    ]
+    # No session lock stays behind: another session can take the first project.
+    assert not lock.lock_path(first).exists()
 
 
 @pytest.mark.parametrize(
