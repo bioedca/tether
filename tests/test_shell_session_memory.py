@@ -252,6 +252,57 @@ def test_the_first_window_is_sized_from_the_screen(launch, qapp, screen_size, sc
         assert bar.rect().contains(button.geometry()), spec.id
 
 
+def _curate_width(shell) -> int:
+    """The width the window needs for the docks that Curate shows, read from the docks and not
+    from the need the shell read at its start: those of each side whole, with the traces in
+    half of the window (#2328)."""
+    page = shell.window.centralWidget().geometry()
+    docks = _shown_docks(shell)
+    table = shell.molecule_list
+    assert not table.verticalScrollBar().isVisible()
+    # A whole row, the scroll bar of a longer list, and what the dock has around its rows.
+    row = table.horizontalHeader().length() + table.verticalScrollBar().sizeHint().width()
+    needs = {dock: _needed_width(shell, dock) for dock in docks}
+    needs[shell.browser_dock] = row + shell.browser_dock.width() - table.viewport().width()
+    needs[shell._ranker_dock] = shell._ranker_dock.sizeHint().width()
+    left = [dock for dock in docks if dock.geometry().right() < page.left()]
+    right = [dock for dock in docks if dock.geometry().left() > page.right()]
+    assert shell.browser_dock in left and shell._ranker_dock in right
+    assert len(left) + len(right) == len(docks)
+    gaps = shell.window.width() - page.width() - left[0].width() - right[0].width()
+    return 2 * (max(needs[dock] for dock in left) + max(needs[dock] for dock in right) + gaps)
+
+
+def test_the_first_window_is_as_wide_as_the_shown_curate_docks_need(
+    launch, tmp_path, qapp, screen_size
+) -> None:
+    """The need the shell reads at its start is of docks that do not show yet. The other width
+    tests take that need as given, so a window 200 px too wide passed them (#2328)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    screen_size(3840, 2120)
+    shell = launch()
+    shell.show()
+    shell.load_project(_store(tmp_path))
+    shell.set_section("curate")
+    # Text that wraps needs no width of its own, but it asks for some: the Ranker names the
+    # folder of the project, and the long one of a CI machine asked for 209 px more.
+    for label in shell._ranker_dock.widget().findChildren(QtWidgets.QLabel):
+        if label.wordWrap():
+            label.clear()
+    _settle(qapp)
+    needed = _curate_width(shell)
+    asked = {d.objectName(): (d.width(), d.sizeHint().width()) for d in _shown_docks(shell)}
+    # The cap of #1930 holds where the docks need less.
+    assert shell.window.width() >= 1600
+    assert abs(shell.window.width() - max(1600, needed)) <= 4, (needed, asked)
+
+    # On this screen 80 % is less than the docks need, and there is room for more.
+    screen_size(needed + 250, 1040)
+    first = launch(tmp_path / "second" / "preferences.json").window
+    assert abs(first.width() - needed) <= 4, (needed, asked)
+
+
 def test_reset_layout_sizes_the_window_for_the_screen_it_is_on_now(
     launch, qapp, screen_size
 ) -> None:
@@ -410,10 +461,124 @@ def test_a_read_only_window_keeps_its_width_and_shows_its_reason_whole(
     assert second.window.width() == first
     assert second.browser_dock.width() == writable.browser_dock.width()
     if screen[0] == 1920:
-        # The lower screen has no height for all of it.
+        # The lower screen has no height for all of it, and there the Browser scrolls (#2332).
+        assert second.browser_dock.widget().verticalScrollBar().maximum() == 0
         assert _cut_labels(second.browser_dock) == []
         table = second.molecule_list
         assert table.viewport().height() >= 3 * table.verticalHeader().defaultSectionSize()
+
+
+def _browser_controls(shell) -> list:
+    """The controls of the Browser that show and that can be used now."""
+    from pyqtgraph.Qt import QtWidgets
+
+    kinds = (QtWidgets.QAbstractButton, QtWidgets.QComboBox, QtWidgets.QLineEdit)
+    content = shell.browser_dock.widget().widget()
+    controls = [w for w in content.findChildren(QtWidgets.QWidget) if isinstance(w, kinds)]
+    # The corner button of the table is a part of Qt's own.
+    controls = [w for w in controls if not shell.molecule_list.isAncestorOf(w)]
+    return [w for w in (*controls, shell.molecule_list) if w.isVisible() and w.isEnabled()]
+
+
+def _whole(widget) -> bool:
+    """Whether all of ``widget`` is in sight in the areas that scroll it."""
+    return widget.visibleRegion().boundingRect().size() == widget.size()
+
+
+@pytest.fixture
+def small_gamma_window(launch, tmp_path, qapp, qtbot, screen_size, monkeypatch, request):
+    """A window made 1350x688 px with a gamma project open, read-only if the test says so."""
+    from test_gui_factor_review import _gamma_project
+    from test_shell_basics import _activate
+    from tether.gui.shell import TetherShell
+
+    screen_size(1366, 728)
+    path = _gamma_project(tmp_path, ["cond-a"] * 12)
+    if request.param == "read-only":
+        set_reason = TetherShell._set_read_only_reason
+        monkeypatch.setattr(
+            TetherShell,
+            "_set_read_only_reason",
+            lambda shell, reason: set_reason(shell, reason and _LOCK_REASON),
+        )
+        assert launch().load_project(path) is not None
+    shell = launch(tmp_path / "small" / "preferences.json")
+    _activate(shell, qtbot)
+    assert shell.load_project(path) is not None
+    _settle(qapp)
+    assert bool(shell.read_only_banner.text()) == (request.param == "read-only")
+    shell.window.resize(1350, 688)
+    _settle(qapp)
+    return shell
+
+
+@pytest.mark.parametrize("small_gamma_window", ["writable", "read-only"], indirect=True)
+def test_the_curate_window_fits_a_small_laptop_screen(small_gamma_window, qapp) -> None:
+    """The Browser held the window 695 px high, and 757 px with a read-only project, on a
+    1366x768 screen with about 688 px for it (#2332)."""
+    shell = small_gamma_window
+    assert (shell.window.width(), shell.window.height()) == (1350, 688)
+    # The scroll bar brings each control whole into sight, and nothing is cut at the side.
+    area, table = shell.browser_dock.widget(), shell.molecule_list
+    bar = area.verticalScrollBar()
+    controls = _browser_controls(shell)
+    assert bar.isVisible() and table in controls and len(controls) > 5
+    unseen = set(controls)
+    for value in range(0, bar.maximum() + bar.singleStep(), bar.singleStep()):
+        bar.setValue(value)
+        unseen -= {control for control in unseen if _whole(control)}
+    assert unseen == set()
+    assert table.viewport().height() >= 3 * table.verticalHeader().defaultSectionSize()
+    assert _cut_labels(shell.browser_dock) == []
+
+
+@pytest.mark.parametrize("small_gamma_window", ["writable", "read-only"], indirect=True)
+def test_the_browser_scrolls_to_each_control_that_the_keyboard_reaches(
+    small_gamma_window, qtbot
+) -> None:
+    """Qt does not scroll as Shift+Tab comes in at the end, nor to more of a table than its
+    current row (#2332)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    shell = small_gamma_window
+    controls = set(_browser_controls(shell))
+    bar = shell.browser_dock.widget().verticalScrollBar()
+    # Each way starts with the Browser scrolled to its other end.
+    ends = {QtCore.Qt.Key.Key_Tab: bar.maximum(), QtCore.Qt.Key.Key_Backtab: 0}
+    for key, end in ends.items():
+        shell._trace_dock.widget.setFocus()
+        bar.setValue(end)
+        stops, focus = [], QtWidgets.QApplication.focusWidget()
+        assert focus not in controls
+        while focus not in stops:
+            stops.append(focus)
+            qtbot.keyClick(focus, key)
+            focus = QtWidgets.QApplication.focusWidget()
+            if focus in controls:
+                assert _whole(focus), (key, focus.accessibleName() or focus.text())
+        assert controls <= set(stops)
+
+
+@pytest.mark.parametrize("small_gamma_window", ["writable"], indirect=True)
+def test_a_click_does_not_move_the_control_under_the_pointer(small_gamma_window, qapp) -> None:
+    from pyqtgraph.Qt import QtCore, QtTest
+
+    window = small_gamma_window.window
+    area = small_gamma_window.browser_dock.widget()
+    field = small_gamma_window._molecule_view.go_to_field
+    window.resize(window.width(), 500)  # low enough to scroll the field away
+    _settle(qapp)
+    top = field.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
+    # Only its lower half shows, at the top of the Browser.
+    area.verticalScrollBar().setValue(top + field.height() // 2)
+    _settle(qapp)
+    value = area.verticalScrollBar().value()
+    assert value == top + field.height() // 2
+    place = field.mapTo(window, QtCore.QPoint(field.width() // 2, field.height() - 3))
+    # Through the window, so that Qt knows which mouse button is down.
+    QtTest.QTest.mouseClick(window.windowHandle(), QtCore.Qt.MouseButton.LeftButton, pos=place)
+    assert field.hasFocus()
+    assert area.verticalScrollBar().value() == value
 
 
 #: The header of a search in a live check, where many features had one value (#2144).

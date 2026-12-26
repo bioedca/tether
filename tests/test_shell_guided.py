@@ -119,6 +119,15 @@ def _stale_fit(tmp_path: Path) -> Path:
     return project.path
 
 
+def _stale_tmaven_fit(tmp_path: Path) -> Path:
+    import h5py
+
+    path = _stale_fit(tmp_path)
+    with h5py.File(path, "r+") as f:
+        f["idealization/vbconhmm"].attrs["nstates_selected_by"] = "imported"
+    return path
+
+
 def _imported(tmp_path: Path) -> Path:
     from tether.idealize import read_smd
     from tether.project.analysis_import import import_analysis_only_project
@@ -195,6 +204,58 @@ def test_the_strip_offers_go_to_only_from_another_section(
         qtbot.waitUntil(lambda here=here: _strip_button(shell).isVisible() is not here)
         assert shell.next_step_text.startswith(f"Next step: {step.action}")
         assert (control in shell.next_step_text) is here, shown
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize(
+    ("make", "control"),
+    [
+        (_stale_fit, "choose Process → Idealize project… in Curate and correct"),
+        (_stale_tmaven_fit, "choose Process → Hand to tMAVEN… in Curate and correct"),
+    ],
+    ids=["of-tether", "from-tmaven"],
+)
+def test_the_step_for_a_stale_model_names_its_menu_command(shell, tmp_path, make, control) -> None:
+    from tether.project.readiness import read_project_readiness
+
+    path = make(tmp_path)
+    step = read_project_readiness(path).next_step
+    assert step.stage == "fits"
+    assert shell.load_project(path) is not None
+    shell.set_section("analyze")
+    assert shell.next_step_text == f"Next step: {step.action} — {control}"
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_step_for_stale_scan_candidates_names_no_control(shell, tmp_path, monkeypatch) -> None:
+    # #2399: Idealize project… makes a model; it never scans an analysis set again.
+    import test_scan as scans
+    from tether.project import analysis_sets
+    from tether.project.labels import reject
+    from tether.project.readiness import read_project_readiness
+
+    monkeypatch.setattr(scans.service, "_runner", scans._Sidecar())
+    ready = scans.ProbeResult(True, "a stand-in")
+    monkeypatch.setattr(scans.service, "_probe", lambda supervision: ready)
+    project, keys = scans._store(tmp_path, "one")
+    path = project.path
+    scans._without_model(path)
+    with scans._locked(project):
+        version = scans._frozen(project, scans._definition(keys))
+    scans.service.run(scans._request(path, nstates=(2,)))
+    with scans._locked(project):
+        reject(path, keys[0])
+        analysis_sets.freeze_analysis_set(project, version.set_id, scans._person())
+    # The step comes from the project, so a new text of the step fails this test.
+    readiness = read_project_readiness(path)
+    assert readiness.stage("fits").state.value == "stale"
+    step = readiness.next_step
+    assert (step.stage, step.section) == ("fits", "analyze")
+    assert shell.load_project(path) is not None
+    shell.set_section("analyze")
+    assert shell.next_step_text == f"Next step: {step.action}"
 
 
 @pytest.mark.gui
