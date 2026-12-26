@@ -1772,11 +1772,14 @@ class TetherShell:
         # show of the window shows the hint of its section.
         from tether.gui.help_links import HelpWatcher
 
+        # The figure of Analyze: the notices of the page are above it, so the hint starts at
+        # its top and covers none of them (#2211). It moves when a notice shows or wraps.
+        self._analysis_figure = self._analysis_section.widget.findChild(QtWidgets.QStackedWidget)
         self._help_watcher = HelpWatcher(
             self._window,
             self.open_help,
             shown=lambda: self._show_hint(self._section),
-            page=self._section_stack,
+            pages=(self._section_stack, self._analysis_figure),
             page_moved=self._place_hint,
         )
         # The default layout, kept before a stored one is restored, for View -> Reset
@@ -8596,7 +8599,8 @@ class TetherShell:
         if self._hint_card is not None:
             from tether.gui.help_links import place_hint_card
 
-            place_hint_card(self._hint_card, self._section_stack)
+            figure = self._analysis_figure if self._section == ANALYZE_SECTION else None
+            place_hint_card(self._hint_card, self._section_stack, figure)
 
     @property
     def first_use_hints(self) -> bool:
