@@ -12,7 +12,8 @@ confirmed, and the page as the Import dock of the shell's Prepare section. The l
 dock's usability (#1944): the outputs in view, a frame time typed before a project exists and
 carried into the extraction, the file names of the frame times, and the frame view's controls,
 in a narrow dock too (#2228). The file names come with no read of a molecule (#2055). Tab passes
-through the page's tables, and the arrow keys move inside them (#2229).
+through the page's tables, and the arrow keys move inside them (#2229). The control with the focus
+has a mark and is in view (#2322).
 """
 
 from __future__ import annotations
@@ -1919,3 +1920,161 @@ def test_link_again_asks_only_for_the_file_of_a_highlighted_source(
     qtbot.keyClick(table, key.Key_Down)
     qtbot.keyClick(link, key.Key_Space)
     assert asked == ["Find b.tif"]
+
+
+# --- the mark of the keyboard focus (#2322) ------------------------------------------------
+
+
+def _page_with_every_image(page, qtbot, tmp_path) -> dict:
+    """Fill the page and show its two image views; return the controls that get a mark."""
+    from pyqtgraph.Qt import QtWidgets
+
+    project, _files = _project_with_two_moved_movies(tmp_path)
+    page.set_project(project.path, None)
+    _add(page, qtbot, _write_movie(tmp_path / "a.tif"))
+    page.steps.show_target("donor_recipe")  # shows the images of the two channels (#1437)
+    _activate_page(page, qtbot)
+    return {
+        "movies": page.movie_list,
+        "details": page.details_table,
+        "frame view": page.plot,
+        "channel images": page.channel_box.findChild(QtWidgets.QGraphicsView),
+        "sources": page.source_table,
+        "frame times": page.time_table,
+    }
+
+
+@pytest.fixture
+def themed(qapp, monkeypatch):
+    """Give the application the theme that the system reports; restore the session's after."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui import theme
+
+    def show(name: str):
+        # A theme change also styles each closed window that still waits for its deletion.
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        monkeypatch.setattr(theme, "system_theme_name", lambda: name)
+        theme.install(qapp)
+        theme.set_mode("system")
+        return theme.current()
+
+    yield show
+    monkeypatch.undo()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    theme.set_mode("system")
+
+
+@needs_qt
+@pytest.mark.parametrize("name", ["light", "dark"])
+def test_the_control_with_the_focus_has_a_mark_around_it(
+    themed, page, qtbot, tmp_path, name
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.theme import contrast_ratio
+
+    colors = themed(name)
+    window, surface = colors.color("window"), colors.color("surface")
+
+    def around(control):
+        """The control as drawn, with the 4 px on each side of it."""
+        QtWidgets.QApplication.processEvents()
+        area = control.geometry().adjusted(-4, -4, 4, 4)
+        return control.parentWidget().grab(area).toImage()
+
+    for what, control in _page_with_every_image(page, qtbot, tmp_path).items():
+        page.frame_slider.setFocus()
+        without = around(control)
+        control.setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+        marked = around(control)
+        right, bottom = marked.width() - 1, marked.height() - 1
+        for x, y in ((0, bottom // 2), (right, bottom // 2), (right // 2, 0), (right // 2, bottom)):
+            mark = marked.pixelColor(x, y).name()
+            assert min(contrast_ratio(mark, c) for c in (window, surface)) >= 3, what
+            assert without.pixelColor(x, y).name() == window, what
+        # The gap: it keeps the mark apart from a dark image and from a highlighted row.
+        assert marked.pixelColor(3, bottom // 2).name() == window, what
+        if isinstance(control, QtWidgets.QTableWidget):
+            assert control.selectedIndexes() == [], what
+        if isinstance(control, QtWidgets.QGraphicsView):
+            inside = marked.rect().adjusted(4, 4, -4, -4)
+            assert marked.copy(inside) == without.copy(inside), what  # the whole image
+
+
+@needs_qt
+def test_the_mark_stays_while_a_cell_of_the_table_is_edited(page, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    table = _page_with_every_image(page, qtbot, tmp_path)["details"]
+
+    def side() -> str:
+        """The color of the page 4 px to the left of the table."""
+        QtWidgets.QApplication.processEvents()
+        area = table.geometry().adjusted(-4, 0, 0, 0)
+        return table.parentWidget().grab(area).toImage().pixelColor(0, area.height() // 2).name()
+
+    page.frame_slider.setFocus()
+    without = side()
+    table.setFocus()
+    marked = side()
+    assert marked != without
+    (value,) = [
+        table.item(row, 1)
+        for row in range(table.rowCount())
+        if table.item(row, 0).text() == "Frame time (s)"
+    ]
+    table.editItem(value)
+    assert isinstance(QtWidgets.QApplication.focusWidget(), QtWidgets.QLineEdit)
+    assert side() == marked
+    page.frame_slider.setFocus()  # from the field straight to another control
+    assert side() == without
+
+
+@needs_qt
+@pytest.mark.parametrize("height", [700, 400])  # 400: less than the height of the frame view
+def test_tab_brings_the_whole_control_into_view_and_a_click_does_not_move_the_page(
+    page, qtbot, tmp_path, height
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    page.widget.resize(480, height)
+    marked = _page_with_every_image(page, qtbot, tmp_path)
+    view, bar = page._scroll.viewport(), page._scroll.verticalScrollBar()
+    buttons = {b.text(): b for b in page.widget.findChildren(QtWidgets.QPushButton)}
+    recipe, key = buttons["Save &recipe…"], QtCore.Qt.Key
+
+    def press(key) -> object:
+        """Press ``key``; return the control it goes to, which must be in view."""
+        qtbot.keyClick(QtWidgets.QApplication.focusWidget(), key)
+        focus = QtWidgets.QApplication.focusWidget()
+        if page._scroll.widget().isAncestorOf(focus):
+            room = 4 if focus in marked.values() else 0  # the mark is in view too
+            top = focus.mapTo(view, QtCore.QPoint(0, 0)).y() - room
+            height = focus.height() + 2 * room
+            seen = min(top + height, view.height()) - max(top, 0)
+            assert seen == min(height, view.height()), focus.accessibleName() or focus
+        return focus
+
+    for start, press_key, end in (
+        (page.movie_list, key.Key_Tab, recipe),
+        (recipe, key.Key_Backtab, page.movie_list),
+    ):
+        start.setFocus()
+        bar.setValue(0)  # Shift+Tab then comes from below the scrolled content
+        stops = []
+        while not stops or stops[-1] is not end:
+            stops.append(press(press_key))
+        assert {id(c) for c in marked.values()} <= {id(c) for c in (start, *stops)}
+
+    for what, control in marked.items():
+        page.frame_slider.setFocus()
+        top = control.mapTo(page._scroll.widget(), QtCore.QPoint(0, 0)).y()
+        bar.setValue(top + control.height() - 40)  # the last 40 px, at the top of the page
+        before = bar.value()
+        # Inside the viewport, which a header row and a scroll bar make lower than the table.
+        at = QtCore.QPoint(20, control.viewport().height() - 5)
+        assert view.rect().contains(control.viewport().mapTo(view, at)), what
+        qtbot.mouseClick(control.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=at)
+        QtWidgets.QApplication.processEvents()
+        assert control.hasFocus() and bar.value() == before, what
