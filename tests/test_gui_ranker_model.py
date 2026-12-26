@@ -131,7 +131,7 @@ def test_the_loop_over_two_movies_gives_the_library_model(qtbot, shell, tmp_path
     assert "No model loaded" in shell.ranker_panel.condition_model_text
     _label_in_app(qtbot, shell, first, goods)
     _select(shell, second[0])  # the move to the next movie ends the first
-    assert "is finished" in shell.ranker_panel.offer_text
+    assert "retrain the model of condition" in shell.ranker_panel.offer_text
     _retrain(qtbot, shell)
     after_first = _pickled_ranker(model_path)
     _label_in_app(qtbot, shell, second, goods)
@@ -185,7 +185,7 @@ def test_a_retrain_never_resorts_the_open_movie(qtbot, shell, tmp_path) -> None:
     _select(shell, own[0])
     panel = shell.ranker_panel
     qtbot.mouseClick(panel.button("finish"), QtCore.Qt.MouseButton.LeftButton)
-    assert "is finished" in panel.offer_text
+    assert "retrain the model of condition" in panel.offer_text
     qtbot.mouseClick(panel.button("retrain"), QtCore.Qt.MouseButton.LeftButton)
     shell.molecule_list.setCurrentRow(-1)  # a filter can clear the selection during the fit
     qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)

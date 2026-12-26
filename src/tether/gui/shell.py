@@ -4579,17 +4579,26 @@ class TetherShell:
         dialog.set_curation(accepted, rejected, rules)
 
     def _offer_retrain(self, movie: str) -> None:
+        """Offer to retrain the model of the condition of ``movie`` on the labels so far (#640).
+
+        The line never says that the movie is finished: a step to another movie records
+        nothing, and only **Finish curation…** makes that record (#2379).
+        """
         self._retrain_movie = movie
         cid = self._condition_of_movie(movie)
-        session = self._model_sessions.get(cid) if cid is not None else None
-        text = f"Movie {self._movie_name(movie)} is finished."
+        session = self._model_sessions.get(cid) if cid else None
         if session is not None:
             reason = self._model_actions(session)["retrain"]
-            text += (
-                f" Retrain the model of condition {cid} on the labels so far?"
-                if reason is None
-                else f" Retrain unavailable: {reason}."
-            )
+        elif cid:
+            reason = "the model of its condition cannot be read"
+        else:
+            reason = "the movie has no condition"
+        offer = (
+            f"retrain the model of condition {cid} on the labels so far?"
+            if reason is None
+            else f"retrain unavailable: {reason}."
+        )
+        text = f"Movie {self._movie_name(movie)}: {offer}"
         if self._ranker_panel is not None:
             self._ranker_panel.set_offer(text)
         self._status(f"Ranker: {text}")
