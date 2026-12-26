@@ -309,6 +309,7 @@ def test_a_later_session_records_a_seed_whose_first_fit_did_not_finish(
     _select_condition(shell, path, cond_b)
     text = shell.ranker_panel.condition_model_text
     assert f"A seed from condition {cond_a}" in text and "is not in a model yet" in text, text
+    assert "the next Retrain model that finishes records it" in text, text
     offer = _reject_and_retrain(qtbot, shell, path, cond_b)
     assert f"seeded from condition {cond_a}" in offer, offer
     saved = load_model(default_model_path(path, cond_b))

@@ -642,7 +642,8 @@ def pending_seed_text(record: SeedRecord | None, model: PortableRankerModel | No
     )
     own = None if model is None else model.seed
     if own is None:
-        return f"{head} is not in a model yet: the next fit that finishes records it."
+        # The words of the button: the fit that ranks an opened project records no seed.
+        return f"{head} is not in a model yet: the next Retrain model that finishes records it."
     if (own.timestamp, own.source_sha256) == (record.timestamp, record.source_sha256):
         return ""
     return (
