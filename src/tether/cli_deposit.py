@@ -35,7 +35,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from tether.services import CommandFailed, RequestRefused
@@ -166,15 +168,20 @@ def _form(
     return parser
 
 
-def _call(label: str, request: Request, **observers: Any) -> tuple[int, Any]:
-    """Run ``request``; return ``(0, result)``, or the exit code of a refusal or a failure."""
+def _call(
+    label: str, request: Request, *, shown: Callable[[Exception], str] = str, **observers: Any
+) -> tuple[int, Any]:
+    """Run ``request``; return ``(0, result)``, or the exit code of a refusal or a failure.
+
+    ``shown`` gives the text of an error. Each deposit form gives one that escapes it (#2411).
+    """
     try:
         return 0, run_service(request, **observers)
     except RequestRefused as exc:
-        print(f"tether {label}: {exc}", file=sys.stderr)
+        print(f"tether {label}: {shown(exc)}", file=sys.stderr)
         return 2, None
     except CommandFailed as exc:
-        print(f"tether {label}: {exc}", file=sys.stderr)
+        print(f"tether {label}: {shown(exc)}", file=sys.stderr)
         return 1, None
 
 
@@ -187,15 +194,27 @@ def _site_line(site: str) -> str:
     return f"Site: production ({SITES[site]})"
 
 
-def _escaped(text: str) -> str:
-    """Return ``text`` with each character that cannot be printed as an escape (#2350).
+def _escaped(text: object) -> str:
+    """Return the text of ``text`` with each character that cannot be printed as an escape (#2350).
 
     A project can come from another person, and an answer comes from Zenodo, so neither may
     act on the terminal. The rule is the one of ``tether status``.
     """
     from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
 
-    return _printable(text)
+    return _printable(str(text))
+
+
+def _escaped_before(command: str, text: str) -> str:
+    """Return ``text`` escaped, but ``command`` on its last line as it is quoted.
+
+    The command holds only what the person typed, and an escape in it would name another
+    path (#2006).
+    """
+    later = f"\n  {command}"
+    if text.endswith(later):
+        return _escaped(text.removesuffix(later)) + later
+    return _escaped(text)
 
 
 def _label(command: str, sandbox: bool) -> str:  # noqa: FBT001 - the --sandbox switch
@@ -408,7 +427,7 @@ def _print_files(state: Reconciliation) -> None:
     )
     for name, found in lists:
         for item in found:
-            print(f"  {name}: {item}")
+            print(_escaped(f"  {name}: {item}"))
 
 
 def add_deposit_draft_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
@@ -446,9 +465,34 @@ def deposit_draft_request(args: argparse.Namespace) -> DepositDraftRequest:
     )
 
 
+def _draft_error(args: argparse.Namespace, error: Exception) -> str:
+    """Return ``error`` escaped, but the draft command that can end it as it is quoted (#2411).
+
+    The error of a metadata file keeps one line for each problem of the file.
+    """
+    text = str(error)
+    head = f"the metadata file {args.metadata} has errors, so nothing was sent:"
+    if isinstance(error, RequestRefused) and text.startswith(f"{head}\n"):
+        problems = text.removeprefix(f"{head}\n").split("\n")
+        return "\n".join(_escaped(line) for line in (head, *problems))
+    # The two errors with a command start with the id of the draft, which Zenodo can have made.
+    held = re.match(
+        rf"(?:Zenodo holds )?the draft ([0-9]+) on the {site_name(args.sandbox)} site", text
+    )
+    if held is None:
+        return _escaped(text)
+    given = {"--metadata": args.metadata, "--deposit-id": held[1]}
+    where = (args.project, args.package)
+    return _escaped_before(command_line("draft", *where, options=given, sandbox=args.sandbox), text)
+
+
 def run_deposit_draft(args: argparse.Namespace) -> int:
     """Handle ``tether deposit draft``: exit 0, 1 or 2."""
-    code, result = _call(_label(DEPOSIT_DRAFT, args.sandbox), deposit_draft_request(args))
+    code, result = _call(
+        _label(DEPOSIT_DRAFT, args.sandbox),
+        deposit_draft_request(args),
+        shown=partial(_draft_error, args),
+    )
     if result is None:
         return code
     print(_site_line(result.site))
@@ -503,7 +547,10 @@ def _progress() -> Callable[[int, int], None]:
 def run_deposit_upload(args: argparse.Namespace) -> int:
     """Handle ``tether deposit upload``: exit 0, 1, 2 or 3."""
     code, result = _call(
-        _label(DEPOSIT_UPLOAD, args.sandbox), deposit_upload_request(args), progress=_progress()
+        _label(DEPOSIT_UPLOAD, args.sandbox),
+        deposit_upload_request(args),
+        shown=_escaped,
+        progress=_progress(),
     )
     if result is None:
         return code
@@ -549,7 +596,9 @@ def deposit_reconcile_request(args: argparse.Namespace) -> DepositReconcileReque
 
 def run_deposit_reconcile(args: argparse.Namespace) -> int:
     """Handle ``tether deposit reconcile``: exit 0, 1, 2 or 3."""
-    code, result = _call(_label(DEPOSIT_RECONCILE, args.sandbox), deposit_reconcile_request(args))
+    code, result = _call(
+        _label(DEPOSIT_RECONCILE, args.sandbox), deposit_reconcile_request(args), shown=_escaped
+    )
     if result is None:
         return code
     state = result.reconciliation
@@ -607,7 +656,9 @@ def _remote_text(remote: RemoteDeposit) -> str:
 
 def run_deposit_status(args: argparse.Namespace) -> int:
     """Handle ``tether deposit status``: exit 0, 1 or 2."""
-    code, result = _call(_label(DEPOSIT_STATUS, args.sandbox), deposit_status_request(args))
+    code, result = _call(
+        _label(DEPOSIT_STATUS, args.sandbox), deposit_status_request(args), shown=_escaped
+    )
     if result is None:
         return code
     if args.json:
@@ -657,15 +708,11 @@ def add_deposit_publish_parser(subparsers: argparse._SubParsersAction) -> None:
 def _publish_error(args: argparse.Namespace, error: Exception) -> str:
     """Return ``error`` escaped, but the status command that can end it as it is quoted.
 
-    An error can hold a message of Zenodo or a stored DOI. The command holds only what the
-    person typed, and an escape in it would name another path (#2006).
+    An error can hold a message of Zenodo or a stored DOI (#2350).
     """
     given = {"--package": args.package, "--deposit-id": args.deposit_id}
-    later = f"\n  {command_line('status', args.project, options=given, sandbox=args.sandbox)}"
-    text = str(error)
-    if text.endswith(later):
-        return _escaped(text.removesuffix(later)) + later
-    return _escaped(text)
+    command = command_line("status", args.project, options=given, sandbox=args.sandbox)
+    return _escaped_before(command, str(error))
 
 
 def run_deposit_publish(args: argparse.Namespace) -> int:

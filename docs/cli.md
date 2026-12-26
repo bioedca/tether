@@ -3967,6 +3967,8 @@ These rules apply to all the forms:
   record stays public.
 - **The printed commands.** A form can print the command to run next, or the one that recovers
   from a failure. You can paste each one as it is, because its paths are quoted for your shell.
+- **Escaped text.** The text output and the errors escape each character that cannot be printed
+  in a stored value or an answer of Zenodo.
 - **No test sends to Zenodo.** The tests of these forms replay recorded answers.
 
 ## `tether deposit draft`
@@ -4087,9 +4089,6 @@ and `remote.doi` the DOI.
 
 A published record on the production site prints its citation. `tether status` also shows the
 deposit state of the project.
-
-In stored values and answers of Zenodo, the text output of this command and of `tether deposit
-publish` escapes each character that cannot be printed.
 
 **Exit codes:**
 
