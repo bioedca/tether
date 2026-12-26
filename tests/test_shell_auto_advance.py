@@ -21,6 +21,7 @@ headless, over real round-trip ``.tether`` stores.
 from __future__ import annotations
 
 import importlib.util
+import sys
 
 import numpy as np
 import pytest
@@ -279,12 +280,50 @@ def test_cheatsheet_states_the_preference(qapp, qtbot) -> None:
         off.close()
 
 
-def test_advance_render_navigate_stays_within_the_per_trace_budget(shell, qtbot, tmp_path) -> None:
+#: The time of :func:`_reference_load` on a CI runner at its usual speed, in seconds, by
+#: ``sys.platform``: measured in the CI of #2347, and rounded up.
+_REFERENCE_USUAL_S = {"win32": 0.100, "darwin": 0.045, "linux": 0.065}
+
+
+def _reference_load():
+    """A fixed load with no Tether code in it: plain Python, then plain Qt painting.
+
+    The step under test is about half of each. The load takes about as long as the step,
+    because a load much shorter than one turn of the scheduler finishes between the turns of
+    the other processes, and then its minimum does not show that the runner is busy (#2347).
+    """
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    image = QtGui.QImage(600, 700, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+    path = QtGui.QPainterPath(QtCore.QPointF(0.0, 350.0))
+    for i in range(1, 1740):
+        path.lineTo(i * 600 / 1740, 350 + 300 * np.sin(i * 1.7))
+
+    def load() -> None:
+        for _ in range(3):
+            counts: dict[int, int] = {}
+            for i in range(110_000):
+                counts[i % 97] = counts.get(i % 89, 0) + i
+            painter = QtGui.QPainter(image)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            painter.drawPath(path)
+            painter.end()
+
+    return load
+
+
+def test_advance_render_navigate_stays_within_the_per_trace_budget(
+    shell, qtbot, tmp_path, request
+) -> None:
     """The move + paint after a stored decision stays under the §11.2 ≈ 100 ms budget.
 
     Times the advance step alone (select the next row, which redraws the dock, then
     ``grab()`` to paint synchronously), on reference-length (~1700-frame) traces; the
     store write before it is I/O, not render+navigate.
+
+    A slow or busy runner slows the step and a fixed load alike, so each step is timed beside
+    one run of :func:`_reference_load`. The limit is the budget, and it is longer only by the
+    factor by which that load is slower than on a runner at its usual speed (#2347).
     """
     from tether.project.perf import PER_TRACE_LATENCY_BUDGET_S, min_runtime
 
@@ -301,9 +340,19 @@ def test_advance_render_navigate_stays_within_the_per_trace_budget(shell, qtbot,
         shell._advance_from(shell.molecule_list.currentRow(), "Accepted")
         dock.grab()
 
-    per_trace = min_runtime(advance, repeats=12)
+    reference_load = _reference_load()
+    per_trace = reference = float("inf")
+    for _ in range(12):
+        per_trace = min(per_trace, min_runtime(advance, repeats=1))
+        reference = min(reference, min_runtime(reference_load, repeats=1))
     assert shell.molecule_list.currentRow() == 12
-    assert per_trace < PER_TRACE_LATENCY_BUDGET_S, (
-        f"advance render+navigate {per_trace * 1000:.1f} ms exceeds the "
-        f"{PER_TRACE_LATENCY_BUDGET_S * 1000:.0f} ms budget"
+    # Both times go to the JUnit report that CI keeps for each leg.
+    times = {"advance_ms": per_trace * 1000, "reference_ms": reference * 1000}
+    request.node.user_properties += [(name, round(ms, 1)) for name, ms in times.items()]
+    usual = _REFERENCE_USUAL_S[sys.platform]
+    limit = PER_TRACE_LATENCY_BUDGET_S * max(1.0, reference / usual)
+    assert per_trace < limit, (
+        f"advance render+navigate {per_trace * 1000:.1f} ms exceeds {limit * 1000:.0f} ms: the "
+        f"{PER_TRACE_LATENCY_BUDGET_S * 1000:.0f} ms budget, with the reference load at "
+        f"{reference * 1000:.1f} ms (usual: {usual * 1000:.0f} ms)"
     )

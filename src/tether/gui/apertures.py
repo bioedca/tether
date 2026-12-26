@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from tether.services import apertures as aperture_service
+from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
     import numpy as np
@@ -246,8 +247,9 @@ class ApertureSection:
         from tether.gui.tasks import TaskState
 
         if outcome.state is not TaskState.DONE:
-            self._clear(f"Review failed: {outcome.error}")
-            self._status(f"Aperture review failed: {outcome.error}")
+            error = preview_service.window_error(outcome.error)
+            self._clear(f"Review failed: {error}")
+            self._status(f"Aperture review failed: {error}")
         else:
             self._review, self._frame = outcome.value
             self._show(self._review, self._frame)

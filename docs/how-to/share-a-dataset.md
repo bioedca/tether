@@ -102,6 +102,11 @@ Exit code `0` of the last command means that the package is whole. Give each map
 calibration of the project used with `--map`, in the first two commands. Do not change the
 folder after this step. A changed file stops the upload.
 
+`tether package create` also needs `--download` when a file is only in the cloud. Without it, the
+command names each such file with its bytes, exits with code `2` and writes nothing. With it, the
+command downloads the files and writes the package. Make sure first that the disk has space for
+the downloaded files and for the package.
+
 ### Keep your Zenodo token
 
 Tether needs a personal access token of your Zenodo account. In your Zenodo account, open

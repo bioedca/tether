@@ -18,7 +18,9 @@ the project now holds and the result message.
 The name field is a text entry, so the bare curation keys type there (§7.3), and the
 dialog is outside the scope of the curation event filter anyway. ``Enter`` in the field
 adds the typed name, and the dialog stays open with the field empty for the next name. No
-button of the dialog is the default, so ``Enter`` never closes it (#1963).
+button of the dialog is the default, so ``Enter`` in the field or the list never closes it
+(#1963). ``Enter`` on a button that has the focus presses that button, as ``Space`` does
+([`press_focused_button_on_enter`][], #2020).
 
 Removing a category that molecules use first asks, and states the count
 ([`removal_question`][]). The library's rule applies: those molecules keep the name as
@@ -32,6 +34,10 @@ number key there and here. Each is one write of the whole list, through the same
 callable, and neither changes a molecule's category. Both are refused, with the reason,
 once the condition has a category: they start a list and never merge into one.
 
+A condition that is not named yet (**Process → Conditions…**) holds no list, so the library
+refuses its first category. The editor then shows [`NOT_NAMED`][] in place of the library's
+text (#2143).
+
 Each change is one step of **Edit → Undo** (#1939), once the dialog is closed.
 """
 
@@ -40,16 +46,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from tether.gui.messages import RefusalMessage
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from pyqtgraph.Qt import QtWidgets
 
 __all__ = [
+    "NOT_NAMED",
     "STARTER_SET",
     "CategoryEdit",
     "CategoryEditor",
     "CategorySource",
+    "press_focused_button_on_enter",
     "removal_question",
 ]
 
@@ -57,6 +67,13 @@ __all__ = [
 #: (#1964). They are neutral on purpose, a start to rename rather than a scheme: the
 #: library has no preset list (PRD §5.1), and this one is written only when asked.
 STARTER_SET: tuple[str, ...] = ("static", "dynamic", "aggregate", "other")
+
+#: Why a condition that is not named yet takes no category, and what to do (#2143).
+NOT_NAMED = RefusalMessage(
+    "No category added",
+    "this condition is not named yet",
+    "close this window, then choose Process → Conditions… and name it",
+)
 
 
 @dataclass(frozen=True)
@@ -98,6 +115,47 @@ def removal_question(name: str, count: int) -> str:
         "clear the category, or give it a category from the list. The categories after "
         f"“{name}” move up by one number key."
     )
+
+
+def press_focused_button_on_enter(dialog: QtWidgets.QDialog) -> Any:
+    """Let ``Enter`` press the button of ``dialog`` that has the focus (#2020).
+
+    A ``QPushButton`` takes ``Enter`` only while it is auto-default or default. A dialog
+    whose buttons are neither, so that ``Enter`` elsewhere presses none of them (#1963),
+    also loses ``Enter`` on the button the user moved to with **Tab**. The button passes the
+    key on to this filter on ``dialog``. As with ``Space``, the key going down pushes the
+    button in and its release clicks it. A held key so clicks once, and none of its repeats
+    reaches a window that the click opens, where it would press the default button. ``Enter``
+    with any other widget focused is left alone. Return the filter; it is a child of
+    ``dialog``, and the caller keeps the reference so the filter lives as long.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    # ``QKeyEvent.key()`` is an ``int`` and a ``Qt.Key`` member does not hash equal to one.
+    enter = {QtCore.Qt.Key.Key_Return.value, QtCore.Qt.Key.Key_Enter.value}
+
+    down, up = QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease
+
+    class _PressFocused(QtCore.QObject):
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
+            if event.type() not in (down, up) or int(event.key()) not in enter:
+                return False
+            button = watched.focusWidget()
+            if not isinstance(button, QtWidgets.QAbstractButton):
+                return False
+            if event.isAutoRepeat():
+                return True
+            if event.type() == down:
+                button.setDown(True)
+            elif button.isDown():
+                # Only a key that went down on this button: Qt lifts the button when it
+                # loses the focus, and a release alone can come from a window that closed.
+                button.click()
+            return True
+
+    guard = _PressFocused(dialog)
+    dialog.installEventFilter(guard)
+    return guard
 
 
 def _ask(parent: Any, title: str, text: str) -> bool:  # pragma: no cover - modal dialog
@@ -259,6 +317,7 @@ class CategoryEditor:
         close.button(QtWidgets.QDialogButtonBox.StandardButton.Close).setAutoDefault(False)
         close.rejected.connect(self._dialog.reject)
         layout.addWidget(close)
+        self._button_guard = press_focused_button_on_enter(self._dialog)
         self._show_names(select=0 if self._names else None)
 
     # --- what the dialog shows -------------------------------------------------

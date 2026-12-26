@@ -184,3 +184,39 @@ as a contradicting `display` entry already is.
 - Number: `claim.py reserve-adr` cannot create its reservation ref from the cloud container that
   wrote this record (HTTP 403), so the number was taken as the next one free after checking `main`
   and every open pull request on 2026-11-17.
+
+## Amendment, 2026-12-23 — each series records which molecules were read for it (#2121)
+
+The record of a series held its selection and its N, but not the molecules. Two exports with the
+same model and the same N could come from different molecules, and no file showed it.
+
+**The rule.** `tether.services.plots.compose_plot` gives each drawn series a `molecule_identity`,
+and `PlotOutcome.export_parameters` puts it in the record of the series:
+
+- `count`, and `sha256`: the SHA-256 of the sorted `molecule_id` values as a JSON list with no
+  spaces. Both are always present.
+- `molecule_ids`, the sorted values, for a series of at most 1000 molecules. The limit is a constant
+  of the file format (`MOLECULE_LIST_LIMIT`), which `tether-provenance-schema.json` also states. It
+  is not a tunable.
+- A histogram of corrected E has a second identity, `uncorrected_identity`, for the molecules that
+  it left out.
+
+The identity uses `molecule_id` and not `molecule_key`, because only `molecule_id` is unique (PRD
+§7.10). It names the read cohort: the molecules that the population function read, which are the
+selection, less what curation, a stale fit or the model leaves out. A plot can state a lower N,
+because some results count only the molecules that add to them. One example is a molecule with no
+transition in a transition-density plot.
+
+**Where the IDs come from.** The store readers of `tether.analysis._store` note each molecule that
+they return, and `compose_plot` collects these notes while it computes a series. So the IDs come from
+the read that the figure was drawn from. A second read afterwards could find a project that a
+re-extraction had replaced, and it would also need its own copy of the rules of each plot.
+
+**What equal identities mean.** Equal fingerprints identify the same read cohort, not necessarily the
+same event contributors or figure data. Two fits of the same two molecules can each put one
+transition in the same bin, from a different molecule each time. The N, the counts and the
+fingerprint are then equal. A test in `tests/test_services_plots_molecules.py` holds this case.
+
+The figure files and the data tables do not change. A provenance file without the new keys still
+validates. Tests: `tests/test_services_plots_molecules.py` goes over the plot registry, and
+`tests/test_provenance_schema.py` reads a file with and without the keys.

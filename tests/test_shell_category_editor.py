@@ -268,6 +268,69 @@ def test_after_a_rename_every_molecule_keeps_its_category(
     assert _cheatsheet_rows(shell)["2"] == "Assign category 2 (docked)"
 
 
+@pytest.mark.parametrize("redo", [False, True])
+@pytest.mark.parametrize("written", [0, 1])
+def test_a_part_way_undo_or_redo_of_a_rename_names_each_molecule(
+    shell, qtbot, tmp_path, monkeypatch, redo, written
+) -> None:
+    # #2305: the list is written first, then each molecule that had the name.
+    from tether.project.core import Project
+
+    project, keys, (cid, _) = _loaded(shell, tmp_path)
+    for row in range(3):
+        shell.molecule_list.setCurrentRow(row)
+        _press(qtbot, shell, "Key_2")
+    assert shell.rename_category("a2", "docked").ok
+    if redo:
+        assert shell.undo()
+    write = Project.restore_categories
+
+    def refuse_one(self, key, *args, **kwargs):
+        if key == keys[written]:
+            raise OSError("the disk is full")
+        return write(self, key, *args, **kwargs)
+
+    monkeypatch.setattr(Project, "restore_categories", refuse_one)
+    assert not (shell.redo() if redo else shell.undo())
+
+    verb, old, new = ("Redo", "a2", "docked") if redo else ("Undo", "docked", "a2")
+    assert _names(project.path, cid)[1] == new
+    assert [_category(project, k) for k in keys] == [new] * written + [old] * (3 - written)
+    names = [shell.molecule_name(k) for k in keys]
+    done = f"1 written back ({names[0]}); " if written else ""
+    assert shell.status_message == (
+        f"{verb} rename of category “a2” to “docked” failed: {done}"
+        f"{3 - written} not written back ({', '.join(names[written:])}). "
+        "Cause: the disk is full. The category list is written back. "
+        f"The step is no longer on the {verb} list"
+    )
+    details = shell.messages.history[-1].details
+    assert len(details) == 3
+    assert all(key in line for key, line in zip(keys, details, strict=True))
+    assert shell.undo_stack.undo_count == shell.undo_stack.redo_count == 0
+
+
+def test_a_rename_undo_that_changed_nothing_names_no_molecule(
+    shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.project.core import Project
+
+    project, keys, (cid, _) = _loaded(shell, tmp_path)
+    _press(qtbot, shell, "Key_2")
+    assert shell.rename_category("a2", "docked").ok
+
+    def refuse(self, *args, **kwargs):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(Project, "set_category_list", refuse)
+    assert not shell.undo()
+    assert _names(project.path, cid)[1] == _category(project, keys[0]) == "docked"
+    assert shell.status_message == (
+        "Undo rename of category “a2” to “docked” failed: the disk is full; "
+        "it is no longer on the Undo list"
+    )
+
+
 def test_reorder_keeps_each_molecules_category_and_moves_the_keys(
     shell, qtbot, tmp_path, monkeypatch
 ) -> None:
@@ -608,14 +671,50 @@ def test_without_a_start_callable_the_buttons_stay_disabled(qapp, qtbot) -> None
     assert editor.copy_from() is None
 
 
+# --- a condition that is not named yet (#2143) ---------------------------------------
+
+
+@pytest.mark.parametrize("change", ["add", "use_starter_set"])
+def test_a_category_of_a_condition_not_named_yet_is_refused_in_plain_words(
+    shell, tmp_path, monkeypatch, change
+) -> None:
+    from _analysis_store import build_store_with_channels
+
+    # Extracted, and Process → Conditions… not used yet: no row for the condition.
+    values = np.full((2, N_FRAMES), 500.0)
+    project, _keys = build_store_with_channels(tmp_path, values, values, name="new.tether")
+    assert shell.load_project(project.path) is not None
+    shell.molecule_list.setCurrentRow(0)
+    editor, _ = _editor(shell, monkeypatch)
+    editor.name_field.setText("bound")
+
+    edit = getattr(editor, change)()
+
+    assert not edit.ok
+    assert (
+        editor.message
+        == shell.status_message
+        == (
+            "No category added. This condition is not named yet. "
+            "Close this window, then choose Process → Conditions… and name it."
+        )
+    )
+    assert editor.names == ()
+    assert editor.name_field.text() == "bound"  # kept, to add once the condition is named
+
+    project.sync_conditions()
+    assert getattr(editor, change)().ok
+    assert editor.names
+
+
 # --- Enter in a text field stays in the field (#1963) -------------------------------
 
 
 def _show(qtbot, dialog):
     """Show ``dialog`` without its modal loop, so it picks its default button as a user sees it."""
     qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitExposed(dialog)
+    with qtbot.waitExposed(dialog):
+        dialog.show()
 
 
 def _enter(qtbot, dialog, field, text: str) -> list[str]:
@@ -737,3 +836,145 @@ def test_enter_in_an_editors_text_field_presses_no_button(qapp, qtbot, tmp_path,
     assert dialog.isVisible()
     assert written() == ["pilot"]
     del owner
+
+
+# --- Enter on a focused button presses it (#2020) -------------------------------------
+
+
+def _press_enter(qtbot, dialog, widget, key_name: str = "Key_Return") -> list[str]:
+    """Focus ``widget``, press Enter on it, and return what the dialog's buttons did."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    pressed: list[str] = []
+    for button in dialog.findChildren(QtWidgets.QAbstractButton):
+        button.clicked.connect(lambda _checked=False, b=button: pressed.append(b.text()))
+    widget.setFocus()
+    assert dialog.focusWidget() is widget
+    qtbot.keyClick(widget, getattr(QtCore.Qt.Key, key_name))
+    return pressed
+
+
+def _close_button(dialog):
+    """The **Close** button of ``dialog``'s button box."""
+    from pyqtgraph.Qt import QtWidgets
+
+    (box,) = dialog.findChildren(QtWidgets.QDialogButtonBox)
+    return box.button(QtWidgets.QDialogButtonBox.StandardButton.Close)
+
+
+@pytest.mark.parametrize("key_name", ["Key_Return", "Key_Enter"])
+@pytest.mark.parametrize("build", [_categories, _conditions], ids=lambda b: b.__name__[1:])
+def test_enter_on_close_closes_the_dialog(qapp, qtbot, tmp_path, build, key_name) -> None:
+    owner, dialog, _field, written = build(tmp_path)
+    _show(qtbot, dialog)
+    close = _close_button(dialog)
+
+    assert _press_enter(qtbot, dialog, close, key_name) == [close.text()]
+
+    assert not dialog.isVisible()
+    assert written() == []
+    del owner
+
+
+def test_enter_on_a_category_button_presses_only_that_button(qapp, qtbot, tmp_path) -> None:
+    editor, dialog, field, written = _categories(tmp_path)
+    _show(qtbot, dialog)
+    field.setText("pilot")
+
+    assert _press_enter(qtbot, dialog, editor.button("add")) == ["&Add"]
+
+    assert written() == ["pilot"]
+    assert dialog.isVisible()
+
+
+@pytest.mark.parametrize("which", ["materialize", "correct"])
+def test_enter_on_a_naming_button_of_conditions_presses_it(
+    qapp, qtbot, tmp_path, monkeypatch, which
+) -> None:
+    from tether.gui.conditions import ConditionValidationDialog
+
+    # Stand-ins: the real actions write to the project or open a second dialog.
+    ran: list[str] = []
+    monkeypatch.setattr(
+        ConditionValidationDialog, "_on_materialize", lambda self: ran.append("materialize")
+    )
+    monkeypatch.setattr(
+        ConditionValidationDialog, "_prompt_correction", lambda self: ran.append("correct")
+    )
+    owner, dialog, _field, _written = _conditions(tmp_path)
+    _show(qtbot, dialog)
+    button = {"materialize": owner.name_from_files_button, "correct": owner.name_this_button}[which]
+
+    assert _press_enter(qtbot, dialog, button) == [button.text()]
+
+    assert ran == [which]
+    assert dialog.isVisible()
+
+
+def _send_enter(widget, kind: str, *, repeat: bool = False) -> None:
+    """Send one Enter event, ``KeyPress`` or ``KeyRelease``, as a keyboard sends it."""
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    event = QtGui.QKeyEvent(
+        getattr(QtCore.QEvent.Type, kind),
+        int(QtCore.Qt.Key.Key_Return),
+        QtCore.Qt.KeyboardModifier(0),
+        "\r",
+        repeat,
+    )
+    QtWidgets.QApplication.sendEvent(widget, event)
+
+
+def test_a_held_enter_presses_a_focused_button_once_when_it_is_released(
+    qapp, qtbot, tmp_path, monkeypatch
+) -> None:
+    # The button opens the naming form, whose OK is a default button. A repeat of the key
+    # that reached the form accepted it, and gave an unnamed condition an empty name.
+    from tether.gui.conditions import ConditionValidationDialog
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        ConditionValidationDialog, "_prompt_correction", lambda self: opened.append("form")
+    )
+    owner, dialog, _field, _written = _conditions(tmp_path)
+    _show(qtbot, dialog)
+    button = owner.name_this_button
+    button.setFocus()
+
+    _send_enter(button, "KeyPress")
+    for _ in range(3):
+        _send_enter(button, "KeyRelease", repeat=True)
+        _send_enter(button, "KeyPress", repeat=True)
+    assert opened == []  # the form opens only once no repeat can follow
+    assert button.isDown()
+
+    _send_enter(button, "KeyRelease")
+    assert opened == ["form"]
+    assert not button.isDown()
+
+
+def test_a_release_of_enter_alone_presses_no_button(qapp, qtbot, tmp_path) -> None:
+    # Enter went down in a window that closed, and comes up on the button behind it.
+    editor, dialog, field, written = _categories(tmp_path)
+    _show(qtbot, dialog)
+    field.setText("pilot")
+    button = editor.button("add")
+    button.setFocus()
+
+    _send_enter(button, "KeyPress", repeat=True)
+    _send_enter(button, "KeyRelease")
+
+    assert written() == []
+    assert not button.isDown()
+
+
+@pytest.mark.parametrize("build", [_categories, _conditions], ids=lambda b: b.__name__[1:])
+def test_enter_on_the_list_or_the_table_presses_no_button(qapp, qtbot, tmp_path, build) -> None:
+    owner, dialog, _field, written = build(tmp_path)
+    _show(qtbot, dialog)
+    view = owner.list_widget if build is _categories else owner.table
+
+    assert _press_enter(qtbot, dialog, view) == []
+
+    assert dialog.isVisible()
+    assert written() == []

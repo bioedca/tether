@@ -17,7 +17,7 @@ import pytest
 pytest.importorskip("numpy")
 pytest.importorskip("h5py")
 
-from test_package_check import _project  # noqa: E402, PLC2701
+from test_package_check import _MOVIE, _add_map_link, _cloud, _project, _vsi  # noqa: E402, PLC2701
 from tether.project import package as package_module  # noqa: E402
 from tether.project.package import PackageError  # noqa: E402
 from tether.services import (  # noqa: E402
@@ -35,6 +35,7 @@ from tether.services import package as service  # noqa: E402
 def test_each_request_has_one_text_form() -> None:
     requests = [
         PackageCreateRequest(projects=("a.tether", "b.tether"), output="pkg", map_files=("m",)),
+        PackageCreateRequest(projects=("a.tether",), output="pkg", download=True),
         PackageCheckRequest(projects=("a.tether",), report="r.json", download=True),
         PackageVerifyRequest(package="pkg"),
     ]
@@ -68,6 +69,50 @@ def test_create_refuses_a_package_that_is_not_complete(tmp_path: Path) -> None:
         service.run_create(request)
     assert "tether package check gives the report" in str(caught.value)
     assert not (tmp_path / "pkg").exists()
+
+
+@pytest.mark.parametrize("kind", ["project", "map file", "source", "frame file"])
+def test_create_reads_a_placeholder_only_with_the_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """#2204 (desk card b4-2204-create-placeholders): no byte is read and no folder is made."""
+    project = _project(tmp_path / "work")
+    map_file = tmp_path / "beads.map"
+    map_file.write_bytes(b"a map file")
+    _add_map_link(project.path, b"a map file")
+    vsi, frame = _vsi(tmp_path / "vsi")
+    given = {
+        "projects": (str(project.path), str(vsi.path)),
+        "map_files": (str(map_file),),
+    }
+
+    def entries(output: Path) -> list[dict]:
+        return json.loads((output / "manifest.json").read_bytes())["entries"]
+
+    # With no placeholder, the option changes nothing.
+    service.run_create(PackageCreateRequest(**given, output=str(tmp_path / "local")))
+    service.run_create(PackageCreateRequest(**given, output=str(tmp_path / "same"), download=True))
+    whole = entries(tmp_path / "local")
+    assert whole == entries(tmp_path / "same") and len(whole) == 6
+
+    path, size = {
+        "project": (project.path, project.path.stat().st_size),
+        "map file": (map_file, len(b"a map file")),
+        "source": (tmp_path / "work" / "movie.tif", len(_MOVIE)),
+        "frame file": (frame, len(b"vsi header") + 6000),  # the read of a .vsi takes both
+    }[kind]
+    opened = _cloud(monkeypatch, path)
+    output = tmp_path / "pkg"
+    with pytest.raises(RequestRefused, match="nothing was written") as caught:
+        service.run_create(PackageCreateRequest(**given, output=str(output)))
+    assert opened == [] and not output.exists()
+    (line,) = [m for m in str(caught.value).splitlines() if "  not on this disk: " in m]
+    assert path.name in line and f"downloads {size} bytes" in line
+    assert "give --download" in str(caught.value)
+
+    service.run_create(PackageCreateRequest(**given, output=str(output), download=True))
+    assert set(opened) == {path} and entries(output) == whole
+    assert service.run_verify(PackageVerifyRequest(package=str(output))).problems == ()
 
 
 def test_check_writes_its_report_and_names_a_wrong_checksum(tmp_path: Path) -> None:

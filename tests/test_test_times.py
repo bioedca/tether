@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -118,6 +119,122 @@ def test_node_ids_agree_with_the_skip_budget(classname: str, name: str) -> None:
     assert test_times.node_id(classname, name) == check_skips.node_id(classname, name)
 
 
+class _MacOS:
+    """The commands of macOS, with the text the runner's own tools print."""
+
+    swap = "total = 1024.00M  used = 12.50M  free = 1011.50M  (encrypted)"
+
+    def __call__(self, *command: str) -> str:
+        return {
+            "sysctl -n machdep.cpu.brand_string": "Apple M1 (Virtual)",
+            "sysctl -n hw.memsize": str(7 * 2**30),
+            "sysctl -n vm.swapusage": self.swap,
+            "memory_pressure": "Swap I/O:\nSystem-wide memory free percentage: 62%",
+            "vm_stat": (
+                "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                "Pages free:                               3950.\n"
+                "Decompressions:                         196608.\n"
+                "Pages occupied by compressor:            65536.\n"
+                "Swapins:                                     0.\n"
+                "Swapouts:                               131072."
+            ),
+        }[" ".join(command)]
+
+
+@pytest.fixture
+def runner_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv(test_times.REPORT_ENV, str(tmp_path / "runner"))
+    monkeypatch.setenv("ImageOS", "macos26")
+    monkeypatch.setenv("ImageVersion", "20261207.0551.1")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    return tmp_path / "runner"
+
+
+def test_the_runner_report_reads_this_machine(runner_folder: Path, capsys) -> None:
+    """On each system the tests run on, every value is read from the system itself."""
+    assert test_times.main(["--machine", "--label", "a leg"]) == 0
+    text = capsys.readouterr().out
+    assert text.startswith("## Runner (a leg)")
+    assert "| Runner image | macos26 20261207.0551.1 |" in text
+    facts = test_times.machine()
+    assert list(facts) == [
+        "Processor",
+        "Logical cores",
+        "Physical memory",
+        "Operating system",
+        "Runner image",
+    ]
+    assert test_times.UNKNOWN not in facts.values(), facts
+    assert float(facts["Physical memory"].removesuffix(" GiB")) > 1, facts
+    # The memory figures are those of macOS, and only there.
+    figures = test_times.pressure()
+    assert bool(figures) == (sys.platform == "darwin")
+    assert test_times.UNKNOWN not in figures.values(), figures
+
+
+def test_the_summary_puts_the_machine_and_the_peaks_beside_the_times(
+    report: Path, runner_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    commands = _MacOS()
+    runner_folder.mkdir()
+    earlier = json.dumps({"process": "process 9 of 9", "peak_bytes": 2**30})
+    (runner_folder / "peak-9.json").write_text(earlier, encoding="utf-8")
+    monkeypatch.setattr(test_times.sys, "platform", "darwin")
+    monkeypatch.setattr(test_times, "_output", commands)
+    assert test_times.main(["--machine", "--label", "macos-latest"]) == 0
+    text = capsys.readouterr().out
+    assert "| Processor | Apple M1 (Virtual) |" in text
+    assert "| Physical memory | 7.00 GiB |" in text
+    assert "| Held by the compressor | 1.00 GiB |" in text
+    assert "| Read back from the compressor since the start | 3.00 GiB |" in text
+
+    commands.swap = "total = 4096.00M  used = 3000.00M  free = 1096.00M  (encrypted)"
+    for number, peak in ((10, 2**30), (2, 3 * 2**30), (1, None)):
+        entry = {"process": f"process {number} of 10", "peak_bytes": peak}
+        (runner_folder / f"peak-{number}.json").write_text(json.dumps(entry), encoding="utf-8")
+    (runner_folder / "peak-0.json").write_text("cut sho", encoding="utf-8")
+    assert test_times.main(["--report", str(report), "--label", "macos-latest"]) == 0
+    text = capsys.readouterr().out
+    assert (
+        "| Swap (`vm.swapusage`) | total = 1024.00M  used = 12.50M  free = 1011.50M  (encrypted) "
+        "| total = 4096.00M  used = 3000.00M  free = 1096.00M  (encrypted) |"
+    ) in text
+    assert "| Free memory (`memory_pressure`) | 62% | 62% |" in text
+    assert "| Written to swap since the start | 2.00 GiB | 2.00 GiB |" in text
+    assert "| peak-0 | not known |\n| process 1 of 10 | not known |\n" in text
+    assert "process 9 of 9" not in text, "the summary holds the peaks of an earlier run"
+    assert "| process 2 of 10 | 3.00 GiB |\n| process 10 of 10 | 1.00 GiB |\n" in text
+    assert text.index("## Runner (macos-latest)") < text.index("## Test times (macos-latest)")
+
+
+def test_a_value_that_cannot_be_read_loses_neither_the_others_nor_the_times(
+    report: Path, runner_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    def fails(*command: str) -> str:
+        raise FileNotFoundError(command[0])
+
+    monkeypatch.setattr(test_times.sys, "platform", "darwin")
+    monkeypatch.setattr(test_times, "_output", fails)
+    assert test_times.main(["--report", str(report)]) == 0
+    text = capsys.readouterr().out
+    assert "| Processor | not known |" in text and "| Logical cores | not known |" not in text
+    assert "| Swap (`vm.swapusage`) | not known | not known |" in text
+    assert "| none reported | not known |" in text and "## Test times" in text
+
+    monkeypatch.setattr(test_times, "machine", fails)  # an error of the section itself
+    assert test_times.main(["--report", str(report)]) == 0
+    done = capsys.readouterr()
+    assert "the runner report is not whole" in done.err and "## Test times" in done.out
+
+
+def test_without_the_folder_the_summary_holds_the_times_alone(
+    report: Path, runner_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.delenv(test_times.REPORT_ENV)
+    assert test_times.main(["--report", str(report)]) == 0
+    assert "## Runner" not in capsys.readouterr().out
+
+
 def test_imports_the_standard_library_only() -> None:
     tree = ast.parse((SCRIPTS / "test_times.py").read_text(encoding="utf-8"))
     names = {
@@ -161,3 +278,19 @@ def test_each_leg_uploads_its_report_and_summarizes_it() -> None:
         assert step["continue-on-error"] is True
         assert "runner.os" not in step["if"]  # all three legs
         assert names.index(step["name"]) > names.index("Run tests")
+
+
+def test_each_leg_states_its_machine_before_the_tests_and_changes_no_result() -> None:
+    job = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    steps = job["jobs"]["test"]["steps"]
+    names = [step.get("name") for step in steps]
+    machine = steps[names.index("State the runner's machine")]
+    assert machine["run"] == 'python scripts/test_times.py --machine --label "$LEG"'
+    assert machine["env"]["LEG"] == "${{ matrix.os }}"
+    assert machine["continue-on-error"] is True
+    assert machine["if"] == "needs.reuse.outputs.verdict != 'reuse'"  # all three legs
+    assert names.index("State the runner's machine") < names.index("Run tests")
+    # One folder: the figures before the tests, the peak of each pytest process, the summary.
+    for name in ("State the runner's machine", "Run tests", "Summarize the test times"):
+        folder = steps[names.index(name)]["env"][test_times.REPORT_ENV]
+        assert folder == "${{ runner.temp }}/runner-report", name

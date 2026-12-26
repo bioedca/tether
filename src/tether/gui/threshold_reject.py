@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
+from tether.gui import theme
 from tether.services.ranking_reject import ThresholdCandidate, threshold_candidates
 
 if TYPE_CHECKING:
@@ -40,6 +41,8 @@ __all__ = [
 
 #: The number of bins of the score histogram over ``[0, 1]``: a display choice only.
 N_BINS = 20
+#: How opaque a bar's fill is (of 255), so that the threshold line shows where it crosses one.
+_BAR_ALPHA = 90
 
 
 def score_histogram(scores: Sequence[float], n_bins: int = N_BINS) -> tuple[list[int], list[float]]:
@@ -137,6 +140,9 @@ class ThresholdRejectDialog:
         self._line = pg.InfiniteLine(pos=0.0, angle=90, movable=True, bounds=(0.0, 1.0))
         item.addItem(self._line)
         column.addWidget(self._plot)
+        self.apply_theme(theme.current())
+        theme.subscribe(self.apply_theme)
+        dialog.finished.connect(self._on_finished)
 
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel("Threshold:"))
@@ -171,6 +177,21 @@ class ThresholdRejectDialog:
         self._line.sigPositionChanged.connect(self._on_line)
         self._update()
 
+    def apply_theme(self, active: theme.Theme) -> None:
+        """Colour the histogram and the threshold line from ``active`` (a theme change)."""
+        import pyqtgraph as pg
+
+        theme.style_graphics(self._plot, active)
+        axis = active.color("plot-axis")
+        self._bars.setOpts(pen=pg.mkPen(axis), brush=pg.mkBrush(theme.rgba(axis, _BAR_ALPHA)))
+        # The ink of the integration-window lines of the trace dock.
+        ink = active.trace("idealized")
+        self._line.setPen(pg.mkPen(ink, width=2.0))
+        self._line.setHoverPen(pg.mkPen(ink, width=4.0))
+
+    def _on_finished(self, _result: int) -> None:
+        theme.unsubscribe(self.apply_theme)
+
     # --- the parts ------------------------------------------------------------
 
     @property
@@ -192,6 +213,11 @@ class ThresholdRejectDialog:
     def threshold_line(self) -> Any:
         """The movable line on the histogram that shows the threshold."""
         return self._line
+
+    @property
+    def plot(self) -> Any:
+        """The ``PlotWidget`` that shows the histogram and the threshold line."""
+        return self._plot
 
     @property
     def histogram(self) -> Any:

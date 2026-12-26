@@ -161,7 +161,10 @@ def test_a_bad_map_file_fails_the_extraction_with_its_reason(shell, qtbot, tmp_p
     _finished(qtbot, shell.channel_map)
     assert shell.channel_map.last_result is None
     message = shell.window.statusBar().currentMessage()
-    assert message.startswith("Extraction failed: could not use --map junk.npz")
+    assert message == (
+        "Extraction failed: could not use the channel map file junk.npz: "
+        "the file is damaged or not a channel map of Tether"
+    )
     assert not (tmp_path / "o.tether").exists()
 
 
@@ -353,10 +356,10 @@ def test_a_bead_video_in_separate_pages_makes_a_map_that_add_movies_refuses(
         actions.close()
 
 
-def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
+def test_the_map_file_dialog_starts_in_the_projects_folder_not_the_beads(
     tmp_path, qapp, qtbot, monkeypatch
 ) -> None:
-    """Make channel map… saves in the open project's folder, else the last map folder (#1945)."""
+    """The mapping page saves in the open project's folder, else the last map folder (#1945)."""
     import sys
 
     from pyqtgraph.Qt import QtWidgets
@@ -373,10 +376,7 @@ def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
     project, _keys = build_store_with_channels(
         lab, rng.uniform(400, 800, (2, 8)), rng.uniform(200, 600, (2, 8)), name="run.tether"
     )
-    beads = str(raw / "beads.tif")
-    monkeypatch.setattr(
-        QtWidgets.QFileDialog, "getOpenFileName", staticmethod(lambda *_a: (beads, ""))
-    )
+    beads = _write(raw / "beads.tif", _frame(_BEADS))
     asked: list[str] = []
     answer = {"path": ""}
 
@@ -387,20 +387,71 @@ def test_the_map_dialog_starts_in_the_projects_folder_not_the_beads(
     monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", staticmethod(save))
     shell = TetherShell(preferences_file=tmp_path / "cfg" / "preferences.json")
     qtbot.addWidget(shell.window)
-    made: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        shell.channel_map, "make_map", lambda source, output, **_k: made.append((source, output))
-    )
+    actions = shell.channel_map
     try:
         assert shell.load_project(project.path) is not None
-        shell.channel_map.make_map_dialog()
+        actions.make_map_dialog()
+        page = actions.mapping_page
+        assert page is not None and page.dialog.isVisible()
+        page.set_bead_file(beads)
+        assert page.fit() is False
         assert asked == [str(lab / "beads.npz")]
         shell.close_project()
-        answer["path"] = str(maps / "setup.npz")
-        shell.channel_map.make_map_dialog()
-        assert made == [(beads, str(maps / "setup.npz"))]
-        shell.channel_map.make_map_dialog()  # no project: where the last map was chosen
+        answer["path"] = str(maps / "setup")  # the page adds the suffix
+        assert page.fit() is True
+        qtbot.waitUntil(lambda: not actions.busy and not page.busy, timeout=60_000)
+        assert actions.map_path == maps / "setup.npz"
+        page.set_bead_file(beads)
+        assert page.fit() is True  # no project: where the last map was chosen
         assert asked[-1] == str(maps / "beads.npz")
         assert all(not start.startswith(str(raw)) for start in asked)
+    finally:
+        shell.close()
+
+
+def test_a_map_is_accepted_in_the_open_project_and_offered_for_extraction(
+    tmp_path, qapp, qtbot
+) -> None:
+    """The mapping page in the real shell: the lock, the curator's name, the page's Map file."""
+    import sys
+
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+    from tether.project.approvals import read_approvals
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _analysis_store import build_store_with_channels  # noqa: PLC0415
+
+    rng = np.random.default_rng(917)
+    project, _keys = build_store_with_channels(
+        tmp_path, rng.uniform(400, 800, (2, 8)), rng.uniform(200, 600, (2, 8)), name="run.tether"
+    )
+    beads = _write(tmp_path / "beads.tif", _frame(_BEADS))
+    output = tmp_path / "setup.npz"
+    shell = TetherShell(preferences_file=tmp_path / "cfg" / "preferences.json")
+    qtbot.addWidget(shell.window)
+    try:
+        assert shell.set_curator_name("Ana")
+        actions = shell.channel_map
+        actions._ask_map_file = lambda _source: (str(output), True)
+        shell._act_make_map.trigger()
+        page = actions.mapping_page
+        page.set_bead_file(beads)
+        assert page.fit() is True
+        qtbot.waitUntil(lambda: not actions.busy and not page.busy, timeout=60_000)
+        assert page.accept() is False and "no project is open" in page.message
+
+        assert shell.load_project(project.path) is not None
+        # Space accepts a trace in the main window; in the page it stays with the page.
+        qtbot.keyClick(page.table, QtCore.Qt.Key.Key_Space)
+        assert shell.controller.history == []
+        assert page.accept() is True, page.message
+        (approval,) = read_approvals(project.path)
+        assert (approval.step, approval.actor) == ("map.accept", "Ana")
+        # The extraction page has the map in **Map file**.
+        assert shell._extraction._source_field.text() == str(output)
+        # The low-confidence dialog of the extraction page opens this same page.
+        assert shell._extraction._open_mapping() is page
     finally:
         shell.close()

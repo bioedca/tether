@@ -345,4 +345,6 @@ def test_a_plot_that_reads_no_model_has_no_staleness(stale_store) -> None:
     )
     assert outcome.drawn
     assert outcome.staleness == () and outcome.warnings == ()
-    assert outcome.export_parameters() == {}
+    parameters = outcome.export_parameters()
+    assert set(parameters) == {"series"}
+    assert [set(record) for record in parameters["series"]] == [{"molecule_identity"}]

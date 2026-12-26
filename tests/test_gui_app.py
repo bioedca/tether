@@ -376,6 +376,125 @@ def test_the_file_open_handler_goes_with_the_shell_window(qtbot, tmp_path) -> No
     assert not QtCore.QCoreApplication.sendEvent(app, event)
 
 
+# --- the file-open events that macOS makes from the command line (issue #2194) --
+
+
+@pytest.fixture
+def start(qtbot, tmp_path, monkeypatch):
+    """Start the application as macOS does: ``early`` files come as events before the shell.
+
+    ``sys.argv[0]`` is a made-up start script, ``start.script``. ``start.loads`` lists each
+    path that a shell was asked to open.
+    """
+    import sys
+
+    from tether.gui import app as gui_app
+    from tether.gui.shell import TetherShell
+
+    script = tmp_path / "bin" / "tether-gui"
+    script.parent.mkdir()
+    script.write_text("#!/usr/bin/env python\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    guard, load = gui_app.install_wheel_guard, TetherShell.load_project
+    shells = []
+
+    def _load(self, path, **kwargs):
+        _start.loads.append(str(path))
+        return load(self, path, **kwargs)
+
+    monkeypatch.setattr(TetherShell, "load_project", _load)
+
+    def _start(*argv: str, early: tuple = ()):
+        def _guard(app):
+            # The step after the file-open handler, and before the shell is built.
+            for path in early:
+                _send_file(app, path)
+            return guard(app)
+
+        monkeypatch.setattr(gui_app, "install_wheel_guard", _guard)
+        app, shell = gui_app.create_shell(argv, splash=False, file_open_events=True)
+        qtbot.addWidget(shell.window)
+        shells.append(shell)
+        return app, shell
+
+    _start.script = script
+    _start.loads = []
+    yield _start
+    for shell in shells:
+        shell.close()
+
+
+def _send_file(app, path) -> None:
+    from PySide6 import QtCore, QtGui
+
+    QtCore.QCoreApplication.sendEvent(app, QtGui.QFileOpenEvent(str(path)))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_start_script_as_a_file_open_event_is_not_opened_as_a_project(start, tmp_path) -> None:
+    """macOS sends the path of ``tether-gui`` itself; the last project opens as usual."""
+    from tether.gui import preferences
+
+    last = _three_molecule_store(tmp_path, name="last.tether").path
+    preferences.add_recent_project(last, preferences.preferences_path())
+    app, shell = start(early=(start.script,))
+    assert start.loads == [str(last)]
+    assert shell.project_path == last
+    assert "failed" not in shell.status_message
+    # Without a splash, the event comes only when the event loop starts.
+    _send_file(app, start.script)
+    assert start.loads == [str(last)]
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("when", ["before the shell", "after the shell"])
+def test_a_project_on_the_command_line_opens_once_when_it_also_comes_as_an_event(
+    qtbot, start, tmp_path, monkeypatch, when
+) -> None:
+    """macOS sends the named project as an event too, with its absolute path."""
+    named = _three_molecule_store(tmp_path, name="named.tether").path
+    other = _three_molecule_store(tmp_path, name="other.tether").path
+    monkeypatch.chdir(tmp_path)
+    app, shell = start("named.tether", early=(named,) if when == "before the shell" else ())
+    if when == "after the shell":
+        _send_file(app, named)
+    assert start.loads == ["named.tether"]
+    assert shell.molecule_list.count() == 3
+
+    # Once the application runs, the same file from the Finder opens again.
+    _send_file(app, other)
+    assert shell.project_path == other
+    qtbot.wait(1)
+    _send_file(app, named)
+    assert shell.project_path == named
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_project_from_the_finder_opens_at_the_start(start, tmp_path) -> None:
+    """A real request that comes with the start script's own event still opens."""
+    sent = _three_molecule_store(tmp_path, name="sent.tether").path
+    _app, shell = start(early=(sent, start.script))
+    assert start.loads == [str(sent)]
+    assert shell.project_path == sent
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_another_file_that_is_no_project_still_shows_the_error(start, tmp_path) -> None:
+    """Only the program's own arguments are dropped, not each file that is no project."""
+    text = tmp_path / "notes.txt"
+    text.write_text("no project", encoding="utf-8")
+    app, shell = start(early=(text,))
+    expected = f"Open project failed: {text} is not a readable .tether HDF5 project"
+    assert shell.status_message == expected
+    _send_file(app, text)
+    assert start.loads == [str(text)] * 2
+    assert shell.status_message == expected
+
+
 @pytest.mark.gui
 @_needs_qt
 @pytest.mark.parametrize("route", ["argument", "event"])

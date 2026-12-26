@@ -349,6 +349,57 @@ def test_shell_conditions_menu_opens_the_validation_dialog(qtbot, monkeypatch) -
     shell.close()
 
 
+@pytest.mark.parametrize("level", ["simple", "expert"])
+def test_the_shell_opens_the_dialog_at_its_detail_level_and_the_dialog_follows(
+    qtbot, tmp_path: Path, level: str
+) -> None:
+    """#2039: Conditions… shows the technical terms at Expert, and follows a change while open."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.shell import TetherShell
+
+    project, _named, unnamed, _edited = _with_every_status(tmp_path)
+    other = "simple" if level == "expert" else "expert"
+    shell = TetherShell(conditions=project)
+    qtbot.addWidget(shell.window)
+    seen: list[tuple[bool, bool, bool]] = []
+    dialogs = []
+
+    def _state(dialog) -> tuple[bool, bool, bool]:
+        """Whether the terms show, whether they have text, and whether a row shows its id."""
+        row = dialog.row_condition_ids().index(unnamed)
+        return (
+            dialog.details.isVisible(),
+            "dangling" in dialog.details.text(),
+            unnamed in dialog.table.item(row, 0).text(),
+        )
+
+    def _change_then_close() -> None:
+        dialog = shell._active_conditions_dialog
+        dialogs.append(dialog)
+        try:
+            for change in (None, other, level):
+                if change is not None:
+                    shell.set_detail_level(change)
+                seen.append(_state(dialog))
+        finally:
+            dialog.dialog.reject()  # leave the modal loop on every path
+
+    try:
+        shell.set_detail_level(level)
+        QtCore.QTimer.singleShot(0, _change_then_close)
+        actions = {a.text(): a for a in shell.conditions_menu.actions()}
+        actions["&Conditions…"].trigger()  # the real dialog and its modal loop
+        at_open = level == "expert"
+        assert seen == [(at_open,) * 3, (not at_open,) * 3, (at_open,) * 3]
+
+        # A closed dialog no longer follows, so it does not read the project again.
+        shell.set_detail_level(other)
+        assert dialogs[0].expert is at_open
+    finally:
+        shell.close()
+
+
 # --- plain words, units and pick-lists (#1968) ---------------------------------
 
 #: The technical words that no label, button or message shows at the Simple level.
@@ -465,6 +516,69 @@ def test_simple_level_shows_no_technical_word(qtbot, tmp_path: Path, monkeypatch
     assert "Join two conditions?" in messages
 
 
+def test_each_unnamed_condition_shows_a_stable_hint_of_its_files(qtbot, tmp_path: Path) -> None:
+    """#2038: the Files column tells unnamed conditions apart, also after one is named."""
+    specs = [
+        ("k0", "slide_A_007.tif", "cond-a"),
+        ("k1", "slide_B_001.tif", "cond-b"),
+        ("k2", "slide_B_001.tif", "cond-b"),  # a second molecule of the same movie
+        ("k3", "slide_C_003.tif", "cond-c"),
+        ("k4", "slide_C_001.tif", "cond-c"),
+        ("k5", "slide_C_002.tif", "cond-c"),
+        ("k6", "", "cond-d"),
+    ]
+    dlg = _dialog(qtbot, _seed(tmp_path, specs))
+    files = dlg._COLUMNS.index("Files")
+
+    def shown() -> dict[str, tuple[str, str]]:
+        table = dlg.table
+        return {
+            cid: (table.item(row, 0).text(), table.item(row, files).text())
+            for row, cid in enumerate(dlg.row_condition_ids())
+        }
+
+    before = shown()
+    assert before == {
+        "cond-a": ("Unnamed condition 1", "slide_A_007.tif"),
+        "cond-b": ("Unnamed condition 2", "slide_B_001.tif"),
+        "cond-c": ("Unnamed condition 3", "slide_C_003.tif and 2 more"),
+        "cond-d": ("Unnamed condition 4", "file name not recorded"),
+    }
+    assert not dlg.table.isColumnHidden(files)
+    assert dlg.table.horizontalHeader().visualIndex(files) == 1  # beside the condition
+
+    # Naming one condition moves the numbers of the others, and no hint.
+    key = ConditionKey(construct_variant="A")
+    dlg.apply_correction("cond-a", key)
+    after = shown()
+    assert after.pop(key.condition_id()) == ("A", "")
+    assert after["cond-b"][0] == "Unnamed condition 1"
+    assert {cid: hint for cid, (_, hint) in after.items()} == {
+        cid: hint for cid, (_, hint) in before.items() if cid != "cond-a"
+    }
+
+
+def test_the_file_hint_counts_movies_that_share_a_file_name(qtbot, tmp_path: Path) -> None:
+    """#2038: two movies of two folders can have one file name, and both count."""
+    project = _seed(tmp_path, [("k0", "movie.tif", "cond-a"), ("k1", "movie.tif", "cond-a")])
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"][TABLE]
+        rows = table[:]
+        rows["movie_id"] = ["mov-1", "mov-2"]
+        table[:] = rows
+    dlg = _dialog(qtbot, project)
+    assert dlg.table.item(0, dlg._COLUMNS.index("Files")).text() == "movie.tif and 1 more"
+
+
+def test_the_files_column_is_hidden_when_every_condition_has_a_name(qtbot, tmp_path: Path) -> None:
+    """#2038: the hint is for a condition with no name, so the column goes with the last one."""
+    dlg = _dialog(qtbot, _faithful(tmp_path, [("k0", _FILE_A10), ("k1", _FILE_NM)]))
+    files = dlg._COLUMNS.index("Files")
+    assert not dlg.table.isColumnHidden(files)
+    dlg.materialize()
+    assert dlg.table.isColumnHidden(files)
+
+
 def test_expert_level_keeps_the_technical_terms_in_one_table(qtbot, tmp_path: Path) -> None:
     """#1968: the technical term is in the details at the Expert level."""
     from tether.gui.conditions import ConditionValidationDialog
@@ -544,3 +658,79 @@ def test_a_new_editor_starts_blank_even_with_values_to_offer(qtbot) -> None:
     qtbot.addWidget(ed.dialog)
     assert ed.field("dye").text() == ""
     assert ed.key() == ConditionKey()
+
+
+# --- the width of the window (#2271) -------------------------------------------
+
+
+@pytest.fixture
+def _screen_size(monkeypatch):
+    """Give every screen an available size: the headless one is only 800 px wide."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    def _set(width: int, height: int) -> None:
+        size = QtCore.QSize(width, height)
+        monkeypatch.setattr(QtGui.QScreen, "availableSize", lambda _screen: size)
+
+    return _set
+
+
+def _shown(qtbot, project, *, expert: bool):
+    from tether.gui.conditions import ConditionValidationDialog
+
+    dlg = ConditionValidationDialog(project, expert=expert)
+    qtbot.addWidget(dlg.dialog)
+    with qtbot.waitExposed(dlg.dialog):
+        dlg.dialog.show()
+    return dlg
+
+
+@pytest.mark.parametrize("rows", ["few", "many"])
+@pytest.mark.parametrize("expert", [False, True])
+def test_the_window_opens_wide_enough_for_its_table(
+    qtbot, tmp_path: Path, _screen_size, expert: bool, rows: str
+) -> None:
+    """#2271: no column is cut at Simple or at Expert, also beside a vertical scroll bar."""
+    _screen_size(1920, 1080)
+    if rows == "few":
+        project = _with_every_status(tmp_path)[0]
+    else:
+        files = [f"Bla_UCKOPSB_T-box_35pM_tRNA_{n}nM_010.tif" for n in range(100, 130)]
+        project = _faithful(tmp_path, [(f"k{i}", name) for i, name in enumerate(files)])
+        project.sync_conditions()
+    dlg = _shown(qtbot, project, expert=expert)
+    assert (dlg.table.verticalScrollBar().maximum() > 0) is (rows == "many")
+    assert dlg.table.horizontalScrollBar().maximum() == 0
+    assert dlg.table.horizontalHeader().length() <= dlg.table.viewport().width()
+
+
+def test_a_very_long_name_keeps_the_window_on_its_screen(
+    qtbot, tmp_path: Path, _screen_size
+) -> None:
+    """#2271: the window stops at the width of its screen, and the table scrolls to Status."""
+    _screen_size(700, 600)
+    project = _faithful(tmp_path, [("k0", _FILE_A10.replace("UCKOPSB", "U" * 300))])
+    project.sync_conditions()
+    dlg = _shown(qtbot, project, expert=False)
+    assert dlg.dialog.width() == 700
+    status = dlg.table.item(0, 2)
+    assert status.text() == "named"
+    assert not dlg.table.viewport().rect().contains(dlg.table.visualItemRect(status))
+    bar = dlg.table.horizontalScrollBar()
+    bar.setValue(bar.maximum())
+    assert dlg.table.viewport().rect().contains(dlg.table.visualItemRect(status))
+
+
+@pytest.mark.parametrize("width", [520, 900])
+def test_a_width_the_user_sets_is_kept_while_the_window_is_open(
+    qtbot, tmp_path: Path, _screen_size, width: int
+) -> None:
+    """#2271: an edit and a change of the detail level redraw the table, not the width."""
+    _screen_size(1920, 1080)
+    project, named, _unnamed, _edited = _with_every_status(tmp_path)
+    dlg = _shown(qtbot, project, expert=False)
+    dlg.dialog.resize(width, dlg.dialog.height())
+    dlg.apply_correction(named, ConditionKey(construct_variant="A much longer name " * 8))
+    assert dlg.dialog.width() == width
+    dlg.set_expert(True)
+    assert dlg.dialog.width() == width

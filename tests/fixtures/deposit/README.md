@@ -23,4 +23,5 @@ client of `tether.deposit.zenodo` (#953, ADR-0169). No test and no CI job reache
 - **The commands.** The scenarios whose names start with `cli-` are the requests that the
   commands `tether deposit draft`, `upload`, `reconcile`, `status` and `publish` send (#958).
   `tests/test_cli_deposit.py` replays them. Each was put together from the exchanges of
-  `new-draft-to-publication`, in the order that the command sends its requests.
+  `new-draft-to-publication`, in the order that the command sends its requests. In
+  `cli-status-files-unavailable`, each request for the list of files gets HTTP 503 (#2006).

@@ -583,6 +583,7 @@ class DwellTimeAnalysis:
     tau: np.ndarray  # time units (arange(n) * dt)
     survival: np.ndarray  # empirical survival at tau
     fit: DwellFit | None
+    model_type: str | None = None  # the stored type of the fit, None for the pure core
 
     def histogram(self, nbins: int = DEFAULT_DWELL_NBINS) -> tuple[np.ndarray, np.ndarray]:
         """Dwell-time distribution as ``(bin_centres, density)`` over the dwell times.
@@ -661,12 +662,17 @@ def population_dwell_times(
     ------
     KeyError
         No ``/idealization/{model_name}`` in the store.
+    ValueError
+        The model has no ordered state path (a mixture model;
+        [`tether.analysis.capabilities`][]).
     """
     from tether.analysis._store import fresh_selection, windowed_states
+    from tether.analysis.capabilities import require_output
     from tether.idealize import NO_STATE
     from tether.project.idealize import read_idealization
 
     stored = read_idealization(project, model_name)
+    require_output(stored.model_type, model_name, "dwell")
     means = np.asarray(stored.means, dtype="float64")
 
     keys = fresh_selection(project, model_name, molecule_keys, include_stale)
@@ -692,6 +698,7 @@ def population_dwell_times(
             tau=tau_time,
             survival=surv,
             fit=fit,
+            model_type=stored.model_type,
         )
 
     if state is not None:

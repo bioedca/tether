@@ -17,6 +17,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.project.analysis_import
 
+::: tether.project.analysis_sets
+
 ::: tether.project.approvals
 
 ::: tether.project.batch
@@ -108,6 +110,10 @@ It needs no write access to `bioedca/tether`.
 ::: tether.project.reconstruct
 
 ::: tether.project.review_snapshots
+
+::: tether.project.scan
+
+::: tether.project.snapshots
 
 ::: tether.project.sources
 

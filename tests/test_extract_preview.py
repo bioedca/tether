@@ -339,3 +339,79 @@ def test_an_over_gate_supplied_map_is_reported_with_its_own_gate() -> None:
     assert "0.900 px exceeds the 0.4 px gate" in register.message
     assert register.outputs["molecule_tags"] == (LOW_CONFIDENCE_TAG,)
     assert preview.completed and preview.molecules.n_molecules == 3
+
+
+class _Cancelled(Exception):
+    pass
+
+
+class _CancelAt:
+    """A cancel token that counts its checks and is cancelled at check number ``at``."""
+
+    def __init__(self, at: int | None) -> None:
+        self.at, self.checks = at, 0
+
+    def raise_if_cancelled(self) -> None:
+        self.checks += 1
+        if self.at is not None and self.checks >= self.at:
+            raise _Cancelled
+
+
+@pytest.fixture()
+def stages_run(monkeypatch) -> list[str]:
+    """The name of each stage whose work starts, in order."""
+    import tether.project.preview as preview_module
+
+    names: list[str] = []
+    real = preview_module._run
+    monkeypatch.setattr(
+        preview_module, "_run", lambda name, *rest: names.append(name) or real(name, *rest)
+    )
+    return names
+
+
+@pytest.mark.parametrize("n_run", range(len(STAGES)))
+def test_a_cancelled_preview_runs_no_later_stage(stages_run, n_run) -> None:
+    with pytest.raises(_Cancelled):
+        preview_extraction(_movie_array(), cancel=_CancelAt(n_run + 1))
+    assert stages_run == list(STAGES[:n_run])
+
+
+def test_a_token_that_is_not_cancelled_changes_no_result() -> None:
+    token = _CancelAt(None)
+    plain, asked = (
+        preview_extraction(_movie_array()),
+        preview_extraction(_movie_array(), cancel=token),
+    )
+    assert token.checks == len(STAGES) + 1
+    assert asked.completed
+    for before, after in zip(plain.stages, asked.stages, strict=True):
+        assert (after.name, after.outcome, after.message) == (
+            before.name,
+            before.outcome,
+            before.message,
+        )
+        assert (
+            after.parameters == before.parameters and after.outputs.keys() == before.outputs.keys()
+        )
+    np.testing.assert_array_equal(
+        asked.traces.donor.intensity, plain.traces.donor.intensity, strict=True
+    )
+    np.testing.assert_array_equal(
+        asked.traces.acceptor.intensity, plain.traces.acceptor.intensity, strict=True
+    )
+
+
+def test_a_cancelled_preview_of_a_file_closes_its_movie(tmp_path, monkeypatch, stages_run) -> None:
+    from tether.io.movie import MovieReader
+    from tether.services.preview import run_preview
+
+    closed: list[object] = []
+    real_close = MovieReader.close
+    monkeypatch.setattr(MovieReader, "close", lambda self: closed.append(self) or real_close(self))
+    movie = tmp_path / "movie.tif"
+    tifffile.imwrite(movie, _movie_array())
+    with pytest.raises(_Cancelled):
+        run_preview(movie, ExtractOptions(), cancel=_CancelAt(3))
+    assert stages_run == ["split", "detect"]
+    assert closed

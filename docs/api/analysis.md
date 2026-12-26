@@ -15,6 +15,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.analysis.anticorrelation
 
+::: tether.analysis.capabilities
+
 ::: tether.analysis.cloud
 
 ::: tether.analysis.crosscorr
@@ -24,6 +26,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.analysis.gaussian_fit
 
 ::: tether.analysis.histogram
+
+::: tether.analysis.interval_plot
 
 ::: tether.analysis.kinetics
 
@@ -36,6 +40,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.analysis.query
 
 ::: tether.analysis.rate_bounds
+
+::: tether.analysis.replicates
 
 ::: tether.analysis.saved_selection
 

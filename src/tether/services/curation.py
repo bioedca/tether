@@ -94,6 +94,7 @@ __all__ = [
     "category_members",
     "category_names",
     "choosable_reject_reasons",
+    "condition_files",
     "condition_key",
     "condition_tags",
     "corrected_fret",
@@ -1067,6 +1068,27 @@ def condition_tags(project_path: str | Path) -> dict[str, tuple[str, ...]]:
         ids = [_text(v) for v in table.fields("condition_id")[:]]
         cells = table.fields("tags")[:]
     return {cid: split_tags(cell) for cid, cell in zip(ids, cells, strict=True)}
+
+
+def condition_files(project_path: str | Path) -> dict[str, tuple[str, ...]]:
+    """Read the source file name of each movie of every condition, by ``condition_id`` (#2038).
+
+    One name for each movie, in stored order; ``""`` where none is recorded. Two movies can
+    have one file name, so a name can come twice. An imported dataset has no movie and counts
+    once by its name. Molecules with no condition are left out. Read-only.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    with h5py.File(Path(project_path), "r") as f:
+        rows = f["molecules"][TABLE].fields(["condition_id", "movie_id", "source_filename"])[:]
+    files: dict[str, dict[str, str]] = {}
+    for row in rows:
+        condition_id, movie_id, name = (_text(value) for value in row)
+        if condition_id:
+            files.setdefault(condition_id, {}).setdefault(movie_id or name, name)
+    return {condition_id: tuple(names.values()) for condition_id, names in files.items()}
 
 
 def project_tags(project_path: str | Path) -> tuple[str, ...]:

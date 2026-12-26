@@ -62,19 +62,27 @@ def _surface(
     from pyqtgraph.Qt import QtGui, QtWidgets
 
     class _Surface(QtWidgets.QWidget):
+        def __init__(
+            self, parent: QtWidgets.QWidget | None, paint: Any, on_show: Callable[[], object]
+        ) -> None:
+            super().__init__(parent)
+            # On the instance: a class whose closure reaches its instance is never freed (#2095).
+            self._paint = paint
+            self._on_show = on_show
+
         def showEvent(self, event: QtGui.QShowEvent) -> None:  # noqa: N802 - Qt override
-            on_show()
+            self._on_show()
             super().showEvent(event)
 
         def paintEvent(self, event: QtGui.QPaintEvent) -> None:  # noqa: N802 - Qt override
             painter = QtGui.QPainter(self)
             try:
-                paint(self, painter)
+                self._paint(self, painter)
             finally:
                 painter.end()
             super().paintEvent(event)
 
-    return _Surface(parent)
+    return _Surface(parent, paint, on_show)
 
 
 class StartPage:

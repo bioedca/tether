@@ -15,6 +15,7 @@ Headless (no Qt); gated on ``h5py`` like the export tests it mirrors.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -114,6 +115,7 @@ def _h5_contents(path) -> dict[str, object]:
         ([], {}),
         (["--exclude-rejected"], {"include_rejected": False}),
         (["--intensity-quantity", "raw"], {"intensity_quantity": "raw"}),
+        (["--spreadsheet-safe"], {"spreadsheet_safe": True}),
     ],
 )
 def test_table_equals_the_function_output(source, tmp_path, capsys, flags, kwargs) -> None:
@@ -126,6 +128,22 @@ def test_table_equals_the_function_output(source, tmp_path, capsys, flags, kwarg
     assert out.read_bytes() == expected.path.read_bytes()
     assert _sidecar(out) == _sidecar(expected.path)
     assert capsys.readouterr().out == (f"Exported {expected.n_molecules} molecule(s) -> {out}\n")
+
+
+def test_table_spreadsheet_safe_marks_a_formula_like_tag(source, tmp_path) -> None:
+    """The option reaches the file: the tag is marked with it and as stored without it (#1872)."""
+    path, _ = source
+    with h5py.File(path, "r+") as handle:
+        table = handle["molecules/table"][:]
+        table["tags"] = "=pilot"
+        handle["molecules/table"][:] = table
+
+    for flags, cell in (([], "=pilot"), (["--spreadsheet-safe"], "'=pilot")):
+        out = tmp_path / f"molecules-{len(flags)}.csv"
+        assert main(["export", "table", str(path), "-o", str(out), *flags]) == 0
+        with out.open(newline="", encoding="utf-8") as handle:
+            assert {row["tags"] for row in csv.DictReader(handle)} == {cell}
+        assert _sidecar(out)["parameters"]["spreadsheet_safe"] is bool(flags)
 
 
 @pytest.mark.parametrize(

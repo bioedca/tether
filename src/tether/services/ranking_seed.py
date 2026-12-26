@@ -18,7 +18,8 @@ three steps:
    per-feature verdicts by the three parts of the signal that the PRD names. The advisory is
    never a block: a flagged seed, or a seed whose drift could not be computed, goes ahead only
    with an explicit override, and the model records the override.
-3. [`write_seed_held`][] writes the seed labels under the lock of the open project. The source
+3. [`write_seed_held`][] writes the seed labels under the lock of the open project, and inside
+   [`seed_model_lock`][], which refuses a seed whose fit could not save the model. The source
    model scores each undecided, featured molecule of the target condition, and its verdict
    enters ``/labels`` as a ``cross-condition-seed`` prior: accept when the model's
    ``P(good)`` is above one half, which is the class that the model itself predicts, else
@@ -44,6 +45,7 @@ only when they run.
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -55,10 +57,11 @@ from tether.ml.weighting import DEFAULT_SEED_WEIGHT
 from tether.services.base import CommandFailed, RequestRefused
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
     from tether.ml.drift import DriftReport, FeatureDrift
     from tether.ml.persistence import PortableRankerModel, SeedRecord
+    from tether.services.ranking import ModelSession
 
 __all__ = [
     "DEFAULT_DRIFT_ALPHA",
@@ -76,6 +79,7 @@ __all__ = [
     "prior_keys",
     "read_seed_source",
     "seed_advisory",
+    "seed_model_lock",
     "seed_summary",
     "seed_weight_now",
     "write_seed_held",
@@ -311,6 +315,34 @@ class SeedWrite:
         return self.n_accept + self.n_reject
 
 
+@contextmanager
+def seed_model_lock(session: ModelSession) -> Iterator[None]:
+    """Hold the lock of the model that a seed will fit, around the write of the seed labels.
+
+    ``session`` is the [`ModelSession`][tether.services.ranking.ModelSession] of the condition
+    to seed. Refused with [`RequestRefused`][] before the body runs, so before any label is
+    written, when the first fit could not save the model: another session holds the lock (the
+    message names it), or there is a model file already (#1994). After the body the session
+    keeps the lock for the fit. When the body raises, a lock that was taken here is released.
+    """
+    session.refresh()  # a lock that this session lost is taken again, or its holder is named
+    held = session.owner
+    try:
+        parent, reason = session.take_parent()
+        if reason is None and parent is not None:
+            reason = (
+                f"condition {session.condition_id} has a model, {session.path}; use Load model… "
+                "to load it"
+            )
+        if reason is not None:
+            raise RequestRefused(reason)
+        yield
+    except BaseException:
+        if not held:
+            session.close()
+        raise
+
+
 def write_seed_held(
     project: Any,
     source: SeedSource,
@@ -397,10 +429,12 @@ def write_seed_held(
     }
     keys: list[str] = []
     rows: list[int] = []
+    seen: set[str] = set()
     for i, mid in enumerate(stored.molecule_ids):
         key, cond, label = by_id.get(mid, ("", "", 0))
-        if cond != target or label != int(CurationLabel.UNCURATED) or key in keys:
+        if cond != target or label != int(CurationLabel.UNCURATED) or key in seen:
             continue
+        seen.add(key)
         keys.append(key)
         rows.append(i)
     if not keys:

@@ -21,11 +21,15 @@ Two layers, mirroring ``test_movie_panel``:
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from tether.gui import theme
 from tether.gui.trace_dock import TraceView, _marginal_histogram, trace_from_smd
 from tether.idealize.smd import read_smd
 
@@ -1503,6 +1507,58 @@ def test_reset_view_returns_both_plots_to_the_whole_trace(qtbot) -> None:
 
 @pytest.mark.gui
 @_needs_qt
+def test_reset_view_restores_every_plot_after_a_drag(qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.trace_dock import TraceDock
+
+    smd = read_smd(FIXTURE)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 640)
+        with qtbot.waitExposed(dock.widget):
+            dock.widget.show()
+        dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
+        qtbot.wait(10)
+        plots = {
+            "intensity": dock.intensity_plot,
+            "intensity histogram": dock.intensity_histogram,
+            "FRET": dock.fret_plot,
+            "E histogram": dock.fret_histogram,
+            "cross-correlation": dock.crosscorr_plot,
+        }
+
+        def moved(plot, shown) -> list[float]:
+            """How far the plot's x and y ranges are from ``shown``, in parts of their spans."""
+            return [
+                max(abs(low - low0), abs(high - high0)) / (high0 - low0)
+                for (low, high), (low0, high0) in zip(
+                    plot.getViewBox().viewRange(), shown, strict=True
+                )
+            ]
+
+        shown = {name: plot.getViewBox().viewRange() for name, plot in plots.items()}
+        for name, plot in plots.items():
+            view = dock.graphics
+            box = view.mapFromScene(plot.getViewBox().sceneBoundingRect()).boundingRect()
+            # Far enough that the first move passes pyqtgraph's 5 px drag threshold: the scene
+            # may drop the later ones, which come faster than its rate limit.
+            start = QtCore.QPointF(box.x() + 0.2 * box.width(), box.y() + 0.2 * box.height())
+            _drag(view, start, start + QtCore.QPointF(0.6 * box.width(), 0.6 * box.height()))
+            qtbot.wait(10)
+            # The drag panned this plot along both of its axes.
+            assert min(moved(plot, shown[name])) > 0.4, name
+
+            dock.reset_view_button.click()
+            qtbot.wait(10)
+            # Not equal to the last digit: the margin of an auto range depends on the plot's size
+            # in pixels, and the layout can still settle after the first reading (on Windows).
+            for other in plots:
+                assert max(moved(plots[other], shown[other])) < 0.1, (name, other)
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_new_molecule_shows_its_whole_trace_unless_keep_zoom_is_on(qtbot) -> None:
     from pyqtgraph.Qt import QtCore
 
@@ -1718,6 +1774,169 @@ def test_the_model_label_keeps_the_no_correction_warning(qtbot) -> None:
         assert dock.fret_note == f"{NO_CORRECTION_TEXT}\nIdealized path: vbconhmm"
         dock.set_idealization_shown(False)
         assert dock.fret_note == NO_CORRECTION_TEXT
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("theme_name", theme.THEME_NAMES)
+@pytest.mark.parametrize("lines", [1, 2])
+def test_the_fret_note_is_readable_and_hides_no_line(qtbot, theme_name, lines) -> None:
+    """#2159, #2313: in each theme the note stands out from all that is around its letters,
+    and it covers no part of the trace or of the path."""
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui.trace_dock import TraceDock
+
+    # E swings between 0.7 and 1.0, so the trace and the path fill the top of the panel.
+    high = np.tile([0.7, 1.0, 0.85, 0.95], 30)
+    trace = TraceView(donor=1000 * (1 - high), acceptor=1000 * high)
+    active = theme.theme(theme_name)
+    text = active.color("text")
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.apply_theme(active)
+        dock.widget.resize(900, 700)
+        dock.set_corrected_refusal(None)
+        dock.set_efficiency("corrected" if lines == 2 else "apparent")
+        dock.set_trace(trace)
+        narrowest = dock.widget.minimumSizeHint().width()
+        dock.set_idealization(high, "vbconhmm")
+        dock.widget.show()
+        assert len(dock.fret_note.split("\n")) == lines
+        assert dock.widget.minimumSizeHint().width() == narrowest
+
+        note = dock._fret_note.item
+        note_box = note.mapRectToScene(note.boundingRect())
+        panel = dock._fret_plot.sceneBoundingRect().united(note_box)
+        area = dock.graphics.mapFromScene(panel).boundingRect()
+
+        def picture(*, with_lines: bool, with_note: bool) -> np.ndarray:
+            """The colours of the FRET panel, each as one number."""
+            for curve in (dock.fret_curve, dock.fret_window_curve, dock.idealization_curve):
+                curve.setVisible(with_lines)
+            note.setVisible(with_note)
+            image = dock.graphics.grab(area).toImage()
+            image = image.convertToFormat(QtGui.QImage.Format.Format_RGB32)
+            pixels = np.frombuffer(image.constBits(), dtype=np.uint32) & 0xFFFFFF
+            return pixels.reshape(image.height(), image.width())
+
+        def contrast(pixels: np.ndarray, colour: str) -> np.ndarray:
+            values, where = np.unique(pixels, return_inverse=True)
+            ratios = [theme.contrast_ratio(f"#{value:06x}", colour) for value in values]
+            return np.array(ratios)[where].reshape(pixels.shape)
+
+        empty = picture(with_lines=False, with_note=False)
+        plain = picture(with_lines=False, with_note=True)
+        bare = picture(with_lines=True, with_note=False)
+        shown = picture(with_lines=True, with_note=True)
+
+        # The letters without their soft rims, and each pixel that touches one.
+        letters = plain != empty
+        solid = letters & (contrast(plain, text) < contrast(plain, active.color("plot-background")))
+        assert solid.sum() > 50
+        near = np.zeros_like(solid)
+        rows, columns = np.nonzero(solid)
+        for down, right in np.ndindex(3, 3):
+            near[rows + down - 1, columns + right - 1] = True
+        assert contrast(shown[near & ~letters], text).min() >= 4.5
+
+        line = bare != empty
+        assert line.sum() > 50
+        assert (shown[line] == bare[line]).all()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
+    """#2313: the strip has the height of the note, the note stays at the plot's left edge,
+    and the two E axes stay level."""
+    from tether.gui.trace_dock import TraceDock
+
+    high = np.full(50, 0.9)
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.widget.resize(900, 700)
+        dock.set_corrected_refusal(None)
+        dock.set_trace(TraceView(donor=1000 * (1 - high), acceptor=1000 * high))
+        dock.widget.show()
+
+        def boxes(lines: int):
+            """The boxes of the intensity panel and of the E plot, with the note between."""
+            assert len((dock.fret_note or "").splitlines()) == lines
+            dock.graphics.grab()  # an axis takes the width of its values when it is drawn
+            for layout in (dock._fret_plot.layout, dock.graphics.ci.layout):
+                layout.activate()
+            views = (dock._fret_plot.getViewBox(), dock._fret_hist.getViewBox())
+            plot, histogram = (view.sceneBoundingRect() for view in views)
+            assert histogram.top() == pytest.approx(plot.top())
+            assert histogram.bottom() == pytest.approx(plot.bottom())
+            above = dock._intensity_plot.sceneBoundingRect()
+            if lines:
+                item = dock._fret_note.item
+                note = item.mapRectToScene(item.boundingRect())
+                assert above.bottom() <= note.top()
+                assert note.bottom() == pytest.approx(plot.top(), abs=2)
+                assert note.left() == pytest.approx(plot.left(), abs=2)
+            return above, plot
+
+        without_note = boxes(0)
+        dock.set_efficiency("corrected")
+        dock.set_idealization(high, "vbconhmm")
+        boxes(2)
+        dock.set_efficiency("apparent")  # from two lines to one
+        _, plot = boxes(1)
+        # The axis gets wider with its values, and moves the plot. A long value, because the
+        # axis keeps room for short ones, and how many digits fit depends on the font.
+        axis = dock._fret_plot.getAxis("left")
+        axis.setTicks([[(0.5, "a long axis value")]])
+        _, moved = boxes(1)
+        assert moved.left() > plot.left() + 2
+        axis.setTicks(None)
+        boxes(1)
+        dock.set_idealization_shown(False)
+        assert boxes(0)[1].height() == pytest.approx(without_note[1].height())
+
+
+_DOCK_BEFORE_THE_STYLE = """
+import faulthandler, os
+import numpy as np
+from pyqtgraph.Qt import QtWidgets
+from tether.gui import theme
+from tether.gui.trace_dock import TraceDock, TraceView
+
+faulthandler.enable()
+app = QtWidgets.QApplication([])
+dock = TraceDock()
+dock.widget.show()
+dock.set_trace(TraceView(donor=np.ones(50), acceptor=np.ones(50)))
+dock.graphics.grab()
+layout = dock.graphics.ci.layout
+for _ in range(50):  # until Qt has laid the plots out
+    app.processEvents()
+    if layout.isActivated():
+        break
+print("laid out", layout.isActivated(), flush=True)
+theme.install(app)  # deletes the style that the plots were laid out with
+app.processEvents()
+print("gaps", layout.horizontalSpacing(), layout.verticalSpacing(), flush=True)
+os._exit(0)
+"""
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_dock_made_before_the_application_style_survives_the_style() -> None:
+    """#2313: the dock reads no gap from a style that Qt has deleted. The read ended the
+    process, so the check runs in one of its own."""
+    out = subprocess.run(  # noqa: S603 - this interpreter, a fixed script
+        [sys.executable, "-c", _DOCK_BEFORE_THE_STYLE],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        timeout=120,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines() == ["laid out True", "gaps 6.0 6.0"]
 
 
 @pytest.mark.gui
@@ -2021,3 +2240,91 @@ def test_every_grid_is_drawn_behind_what_its_plot_shows(qtbot) -> None:
             assert dock.crosscorr_plot.getAxis("left").grid is False
             dock.toggle_grid()
             check(theme.theme(name).color("plot-grid"))
+
+
+def _press_grid_key(qtbot, dock) -> None:
+    """Press **G** on the dock, through the curation keys the shell gives it."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.curation import CurationController, CurationEventFilter, CurationHandlers
+
+    keys = CurationEventFilter(CurationController(CurationHandlers(grid=dock.toggle_grid)))
+    dock.widget.installEventFilter(keys.qobject)
+    try:
+        qtbot.keyClick(dock.widget, QtCore.Qt.Key.Key_G)
+    finally:
+        dock.widget.removeEventFilter(keys.qobject)
+
+
+def _grid_pens(dock) -> set[tuple[int | bool, str]]:
+    """Each (opacity, colour) the left and bottom axes draw the dock's grids with."""
+    from pyqtgraph.Qt import QtGui
+
+    return {
+        (axis.grid, QtGui.QPen(axis.tickPen()).color().name())
+        for plot in (dock.intensity_plot, dock.fret_plot, dock.crosscorr_plot)
+        for axis in (plot.getAxis("left"), plot.getAxis("bottom"))
+    }
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_grid_key_brings_the_grid_back_as_the_theme_draws_it(qtbot) -> None:
+    # #2139: the grid came back at a fifth of the theme's opacity.
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        for name in theme.THEME_NAMES:
+            active = theme.theme(name)
+            dock.apply_theme(active)
+            as_themed = {(255, active.color("plot-grid"))}
+            assert _grid_pens(dock) == as_themed
+            for _ in range(2):
+                _press_grid_key(qtbot, dock)
+                assert not dock.grid_visible
+                # With no grid the same pen draws the tick marks, in the axis colour.
+                assert _grid_pens(dock) == {(False, active.color("plot-axis"))}
+                _press_grid_key(qtbot, dock)
+                assert dock.grid_visible
+                assert _grid_pens(dock) == as_themed
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_grid_shown_again_takes_the_theme_chosen_while_it_was_hidden(qtbot) -> None:
+    # #2139: it came back faint, and in the axis colour instead of the grid's own.
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        for name in theme.THEME_NAMES:
+            active = theme.theme(name)
+            _press_grid_key(qtbot, dock)
+            dock.apply_theme(active)
+            _press_grid_key(qtbot, dock)
+            assert _grid_pens(dock) == {(255, active.color("plot-grid"))}
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_plot_menu_brings_the_grid_back_as_the_theme_draws_it(qtbot) -> None:
+    # Greptile on PR 2233: the Grid boxes of a plot's own menu show the grid without the G key.
+    from pyqtgraph.Qt import QtGui
+
+    from tether.gui import theme
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        ctrl, left = dock.fret_plot.ctrl, dock.fret_plot.getAxis("left")
+        _press_grid_key(qtbot, dock)
+        for active in map(theme.theme, theme.THEME_NAMES):
+            ctrl.yGridCheck.setChecked(False)
+            dock.apply_theme(active)
+            ctrl.yGridCheck.setChecked(True)
+            assert left.grid == 255
+            assert QtGui.QPen(left.tickPen()).color().name() == active.color("plot-grid")
+            assert dock.fret_plot.getAxis("bottom").grid is False  # its box is not checked

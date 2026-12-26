@@ -48,7 +48,7 @@ from tether.idealize._sidecar_runner import STATUS_PREFIX
 from tether.idealize.smd import DEFAULT_GROUP, read_smd
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from os import PathLike
 
 #: Environment variable naming the sidecar interpreter (overridden by the arg).
@@ -510,6 +510,7 @@ def run_vbfret(
     model_out: str | PathLike[str] | None = None,
     timeout: float | None = DEFAULT_SIDECAR_TIMEOUT,
     seed: int | None = None,
+    prefs: Mapping[str, object] | None = None,
 ) -> IdealizationResult:
     """Run a headless vbFRET-family idealization on an existing SMD file.
 
@@ -549,6 +550,11 @@ def run_vbfret(
         (PRD §7.4). The sidecar seeds both random streams tMAVEN's fits draw from
         (issue #311; ADR-0075, and
         `tether.idealize._sidecar_runner.seed_random_streams`).
+    prefs:
+        Optional tMAVEN preferences for this fit, by their full names (such as
+        ``"modeler.maxiters"``). A name or a value that tMAVEN does not take fails the fit.
+        ``None`` keeps every default. A model scan gives its settings here
+        ([`tether.idealize.scan`][], #937).
 
     Returns
     -------
@@ -569,6 +575,8 @@ def run_vbfret(
     cmd = [str(py), str(_RUNNER)]
     if seed is not None:
         cmd += ["--seed", str(seed)]
+    if prefs is not None:
+        cmd += ["--prefs", json.dumps(dict(prefs), sort_keys=True, allow_nan=False)]
     cmd += [
         str(smd_path),
         group,

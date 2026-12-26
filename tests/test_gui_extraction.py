@@ -196,8 +196,46 @@ def test_a_completed_preview_gives_every_stage_an_ok_outcome_and_a_detail() -> N
     details = {row[0]: row[2] for row in rows}
     assert details["detect"] == "3 donor, 3 acceptor spots"
     assert details["pair"] == "3 control-point pairs"
+    rms = preview.registration.rms_residual
+    assert details["register"] == f"RMS {rms:.3f} px, gate 0.5 px (native)"
     assert details["colocalize"].startswith("3 molecules (partner-in-both 3")
     assert details["extract"] == f"3 traces of {_N_FRAMES} frames"
+
+
+def _tmap_channels():
+    """The two decoded channels of a ``.tmap`` for the synthetic movie, +1 px in its half."""
+    from tether.imaging.register import PolyTransform2D, TmapChannel
+
+    def shift(dx: float) -> PolyTransform2D:
+        a, b = np.array([dx, 1.0, 0, 0, 0, 0]), np.array([0, 0, 1.0, 0, 0, 0])
+        return PolyTransform2D(a=a, b=b, norm_xy=np.eye(3), norm_uv=np.eye(3))
+
+    none = np.zeros((0, 2))
+    return {
+        0: TmapChannel(0, np.array([[1, 1], [64, 48]]), none, shift(0.0), shift(0.0)),
+        1: TmapChannel(1, np.array([[1, 49], [64, 96]]), none, shift(1.0), shift(-1.0)),
+    }
+
+
+@pytest.mark.parametrize("source", ["tmap", "map_path"])
+def test_a_residual_that_was_not_measured_is_said_in_words(tmp_path, monkeypatch, source) -> None:
+    """A ``.tmap``, or a map file made from one, has no residual to show (#2226)."""
+    from tether.imaging.calibrate import registration_map_from_tmap, save_map
+    from tether.project import extract
+
+    if source == "tmap":  # the one real .tmap is in the large tier, so its decode is replaced
+        path = tmp_path / "beads.tmap"
+        path.write_bytes(b"decoded by the line below")
+        monkeypatch.setattr(extract, "read_tmap", lambda _path: _tmap_channels())
+    else:
+        path = save_map(registration_map_from_tmap(_tmap_channels()), tmp_path / "beads.npz")
+    movie, preview = sp.run_preview(
+        _write_movie(tmp_path / "movie.tif"), ExtractOptions(), **{source: path}
+    )
+    movie.close()
+    assert np.isnan(preview.registration.rms_residual)
+    row = next(row for row in sp.stage_rows(preview) if row[0] == "register")
+    assert row == ("register", "ok", "no control points to measure a residual (imported)")
 
 
 def test_a_failed_stage_says_why_and_later_stages_are_not_run() -> None:
@@ -719,6 +757,35 @@ def test_a_running_preview_is_busy_and_a_second_click_starts_no_second_run(
     assert page.preview_button.isEnabled() and page.extract_button.isEnabled()
 
 
+def _waiting_stage(monkeypatch, name: str):
+    """Make the first run of stage ``name`` wait; return its start, its release and the events.
+
+    The events are the name of each stage that starts and ``"close"`` for each movie closed.
+    """
+    import threading
+
+    import tether.project.preview as preview_module
+
+    entered, release, events = threading.Event(), threading.Event(), []
+    real_run, real_close = preview_module._run, sp.PreviewMovie.close
+
+    def run(stage, params, body):
+        events.append(stage)
+        if stage == name and not entered.is_set():
+            entered.set()
+            release.wait(30)
+        return real_run(stage, params, body)
+
+    def close(self):
+        if not self.closed:
+            events.append("close")
+        real_close(self)
+
+    monkeypatch.setattr(preview_module, "_run", run)
+    monkeypatch.setattr(sp.PreviewMovie, "close", close)
+    return entered, release, events
+
+
 @pytest.mark.gui
 @needs_qt
 def test_cancel_frees_the_page_at_once_and_the_preview_closes_its_movie(
@@ -726,23 +793,62 @@ def test_cancel_frees_the_page_at_once_and_the_preview_closes_its_movie(
 ) -> None:
     from pyqtgraph.Qt import QtCore
 
-    release, _calls, readers = _blocking_preview(monkeypatch)
+    entered, release, events = _waiting_stage(monkeypatch, "detect")
     page.set_movie(_write_movie(tmp_path / "movie.tif"))
     assert page.preview() is True
     future = page._tasks.future
-    qtbot.mouseClick(page.preview_busy.cancel_button, QtCore.Qt.MouseButton.LeftButton)
-    assert not page.busy and not page.preview_busy.is_running()
-    assert page.preview_button.isEnabled()
-    assert page.messages[-1] == "Preview cancelled"
-    assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
-    release.set()
+    try:
+        qtbot.waitUntil(entered.is_set, timeout=60_000)
+        qtbot.mouseClick(page.preview_busy.cancel_button, QtCore.Qt.MouseButton.LeftButton)
+        assert not page.busy and not page.preview_busy.is_running()
+        assert page.preview_button.isEnabled()
+        assert page.messages[-1] == "Preview cancelled"
+        assert all(row[1] == ex.NOT_RUN_YET for row in _table(page))
+    finally:
+        release.set()
     qtbot.waitUntil(future.done, timeout=60_000)
     qtbot.wait(4 * ex._POLL_MS)
-    (reader,) = readers
-    assert reader.closed  # the cancelled preview kept no movie open
+    # No later stage ran, and the cancelled preview kept no movie open (#2054).
+    assert events == ["split", "detect", "close"]
     assert page.panels == [] and page.last_preview is None
     assert page.result_box.isHidden()
     assert page.cancel_preview() is False  # nothing runs now
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_preview_after_a_cancel_waits_only_for_the_stage_that_runs(
+    page, qtbot, monkeypatch, tmp_path
+) -> None:
+    entered, release, events = _waiting_stage(monkeypatch, "detect")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    try:
+        qtbot.waitUntil(entered.is_set, timeout=60_000)
+        assert page.cancel_preview() is True
+        assert page.preview() is True
+    finally:
+        release.set()
+    _wait(qtbot, page)
+    assert page.last_preview.completed
+    assert events == ["split", "detect", "close", *STAGES]
+
+
+def test_a_cancel_after_the_last_check_still_closes_the_movie(tmp_path) -> None:
+    from tether.gui.tasks import CancelToken, TaskCancelled
+
+    token, readers = CancelToken(), []
+
+    def fn(movie, options, *, cancel):
+        reader, preview = sp.run_preview(movie, options, cancel=cancel)
+        readers.append(reader)
+        cancel.cancel()
+        return reader, preview
+
+    work = ex._preview_task(fn, _write_movie(tmp_path / "movie.tif"), ExtractOptions(), {})
+    with pytest.raises(TaskCancelled):
+        work(cancel=token)
+    assert readers[0].closed
 
 
 @pytest.mark.gui
@@ -879,6 +985,11 @@ def test_a_click_on_the_movie_names_the_nearest_spot_its_position_and_intensity(
         section.close()
 
 
+def test_no_over_gate_text_ends_a_sentence_on_the_name_of_the_extract_button() -> None:
+    """The dots of **Extract…** and a full stop would show as four dots (#2373)."""
+    assert [text for text in ex.OVER_GATE_TEXTS if "…." in text] == []
+
+
 def test_the_extraction_guide_quotes_every_text_of_the_result_panel() -> None:
     """The docs guard of the extraction guide for the panel (#1948): each text is quoted."""
     from pathlib import Path
@@ -893,6 +1004,7 @@ def test_the_extraction_guide_quotes_every_text_of_the_result_panel() -> None:
         "Use a channel map file",
         "No detected spot within",
         "Preview cancelled",
+        "no later stage runs",
     ]
     missing = [text for text in texts if text not in page]
     assert not missing, missing
@@ -1006,11 +1118,57 @@ def test_a_map_of_another_pixel_size_is_refused_under_the_form(page, qtbot, tmp_
     _wait(qtbot, page)
     with pytest.raises(ExtractionError) as by_extract:
         extract_movie(movie, tmp_path / "out.tether", map_path=map_path)
-    assert page.error_label.text() == f"Preview failed: {by_extract.value}"
+    # The reason of extraction, with the window's words in place of --map (#2198).
+    assert page.error_label.text() == f"Preview failed: {by_extract.value.window_text}"
+    assert by_extract.value.window_text.startswith(
+        "movie.tif: could not use the channel map file beads.npz: the map cannot be reused"
+    )
     # No stage table or overlay from the refused map, and nothing of the last preview.
     assert {row[1] for row in _table(page)} == {ex.NOT_RUN_YET}
     assert page.overlay_views == ()
     assert page.panels[0].movies == []
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize(
+    ("source", "name", "words"),
+    [
+        (
+            "tmap",
+            "broken.tmap",
+            "the Deep-LASI .tmap broken.tmap: the file is damaged or not a Deep-LASI .tmap",
+        ),
+        (
+            "map-file",
+            "broken.npz",
+            "the channel map file broken.npz: the file is damaged or not a channel map of Tether",
+        ),
+    ],
+    ids=["tmap", "map-file"],
+)
+def test_a_map_that_cannot_be_used_is_named_without_an_option(
+    page, qtbot, tmp_path, source, name, words
+) -> None:
+    """Preview, Extract and the aperture review name the file and a plain reason (#2198)."""
+    broken = tmp_path / name
+    broken.write_text("not a map")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.set_registration(source, broken)
+
+    assert page.preview() is True
+    _wait(qtbot, page)
+    texts = [page.error_label.text(), page.messages[-1]]
+    assert page.extract(tmp_path / "out.tether") is True
+    _wait(qtbot, page)
+    texts += [page.result_label.text(), page.messages[-1]]
+    assert page.apertures.review() is True
+    qtbot.waitUntil(lambda: not page.apertures.busy, timeout=60_000)
+    texts += [page.apertures.counts_label.text(), page.messages[-1]]
+
+    kinds = ["Preview", "Preview", "Extraction", "Extraction", "Review", "Aperture review"]
+    assert texts == [f"{kind} failed: could not use {words}" for kind in kinds]
+    assert not (tmp_path / "out.tether").exists()
 
 
 @pytest.mark.gui
@@ -1332,6 +1490,41 @@ def test_the_summary_is_of_the_movie_the_chooser_holds(page, qtbot, tmp_path) ->
         lambda: page.summary_label.text().startswith("Cannot read this movie: other.tif:"),
         timeout=60_000,
     )
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_change_of_movie_drops_the_summary_reads_that_have_not_started(
+    page, qtbot, monkeypatch
+) -> None:
+    # A slow reader (#2022): each read holds the one worker until the test lets it go.
+    import threading
+    from pathlib import Path
+
+    started: list[str] = []
+    let_go = threading.Semaphore(0)
+
+    def slow_read(movie: str):
+        started.append(movie)
+        let_go.acquire(timeout=30)
+        return _description(path=Path(movie))
+
+    monkeypatch.setattr(ex, "_describe_movie", slow_read)
+    try:
+        page.set_movie("first.tif")
+        qtbot.waitUntil(lambda: started == ["first.tif"], timeout=60_000)
+        for name in ("second.tif", "third.tif", "fourth.tif"):
+            page.set_movie(name)
+        # The end of the running read lets the worker take the next one.
+        let_go.release()
+        qtbot.waitUntil(lambda: len(started) > 1, timeout=60_000)
+        assert started == ["first.tif", "fourth.tif"]
+        assert page.summary_label.text() == "Reading fourth.tif…"
+        let_go.release()
+        assert _wait_summary(qtbot, page).startswith("fourth.tif: ")
+        assert started == ["first.tif", "fourth.tif"]
+    finally:
+        let_go.release(4)  # a failed check leaves no read waiting on the worker
 
 
 @pytest.mark.gui

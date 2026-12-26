@@ -203,6 +203,12 @@ _DIALOGS = (
         "docs/how-to/extract-traces.md",
         "when-the-registration-is-over-the-gate",
     ),
+    (
+        "Channel mapping",
+        "channel-mapping",
+        "docs/how-to/extract-traces.md",
+        "make-a-channel-map-in-the-application",
+    ),
     ("About Tether", "about", "docs/index.md", "cite-tether"),
     ("Jobs", "jobs", "docs/how-to/idealize.md", "see-the-fit-in-the-jobs-panel"),
     (
@@ -277,8 +283,10 @@ SECTION_HINTS: Final[dict[str, SectionHint]] = {
     "curate": SectionHint(
         "Curate and correct decides which traces go into the analysis.",
         (
-            "Move from trace to trace in the Browser dock.",
-            "Press Space to accept a trace and Backspace to reject it.",
+            # It shows first with no project open, when the docks are hidden and the
+            # curation keys do nothing, so it names menus alone (#2151).
+            "Open or make a project with the File menu.",
+            "Accept or reject each trace with the Curation menu.",
             "Use the Process menu to correct for leakage and gamma.",
         ),
     ),
@@ -428,19 +436,22 @@ def _title_bar_class() -> type:
 
 
 def hint_card(
-    window: Any, section_title: str, hint: SectionHint, dismiss: Callable[[], object]
+    page: Any, section_title: str, hint: SectionHint, dismiss: Callable[[], object]
 ) -> Any:
-    """Make the first-use hint of a section: a framed card over the top right of ``window``.
+    """Make the first-use hint of a section: a framed card over the top right of ``page``.
 
-    It is a child of the window outside every layout, so it moves no dock and no page. It
-    names the section's three main actions, and **Don't show again** hides it and calls
-    ``dismiss``. The caller places it ([`place_hint_card`][]) and shows it.
+    It is a child of the page outside every layout, so it moves no dock and nothing on the
+    page. It is not a child of the main window: Qt raises the central widget of a main window
+    each time another tab of its docks is selected, and a card beside that widget would then
+    lie under the page (#2189). It names the section's three main actions, and **Don't show
+    again** hides it and calls ``dismiss``. The caller places it ([`place_hint_card`][]) and
+    shows it.
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     from tether.gui import theme
 
-    card = QtWidgets.QFrame(window)
+    card = QtWidgets.QFrame(page)
     card.setObjectName("first-use-hint")
     card.setAccessibleName(f"First-use hint: {section_title}")
     card.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
@@ -470,14 +481,15 @@ def hint_card(
     return card
 
 
-def place_hint_card(card: Any, window: Any, page: Any) -> None:
-    """Put ``card`` at the top right of ``page``, a widget inside ``window``, and raise it."""
+def place_hint_card(card: Any, page: Any) -> None:
+    """Put ``card``, a child of ``page``, at the top right of it, over all else on it."""
     margin = 12
     width = max(200, min(380, page.width() - 2 * margin))
     card.setFixedWidth(width)
-    card.adjustSize()
-    origin = page.mapTo(window, page.rect().topRight())
-    card.move(origin.x() - width - margin, origin.y() + margin)
+    # Not adjustSize: for a widget that is not a window it takes the height of the size hint,
+    # which is for the text wrapped at the hint's own width, not at this one (#2108).
+    card.resize(width, card.heightForWidth(width))
+    card.move(page.rect().right() - width - margin, margin)
     card.raise_()
 
 

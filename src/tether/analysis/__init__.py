@@ -314,6 +314,15 @@ from tether.analysis.rate_bounds import (
     dirichlet_rate_bounds,
     model_rate_bounds,
 )
+from tether.analysis.replicates import (
+    DEFAULT_MIN_REPLICATES,
+    INTERVAL_METHOD,
+    ReplicateAssignment,
+    ReplicateInterval,
+    ReplicateLevel,
+    population_intervals,
+    replicate_interval,
+)
 from tether.analysis.saved_selection import (
     SavedSelection,
     SelectionFilter,
@@ -374,6 +383,7 @@ if TYPE_CHECKING:  # static checkers see the real types; runtime resolves them l
         DEFAULT_FIGSIZE,
         DEFAULT_PLOT_FORMATS,
         DEFAULT_TDP_COLOR_SCALE,
+        MOLECULE_LIST_LIMIT,
         SERIES_COLOR_CYCLE,
         SERIES_COLORS,
         SERIES_LINESTYLES,
@@ -381,6 +391,7 @@ if TYPE_CHECKING:  # static checkers see the real types; runtime resolves them l
         PlotExportResult,
         SeriesStyle,
         export_figure,
+        molecule_identity,
         render_alpha_shape,
         render_cross_correlation,
         render_dwell_survival,
@@ -399,6 +410,13 @@ if TYPE_CHECKING:  # static checkers see the real types; runtime resolves them l
     )
 
 __all__ = [
+    "DEFAULT_MIN_REPLICATES",
+    "INTERVAL_METHOD",
+    "ReplicateAssignment",
+    "ReplicateInterval",
+    "ReplicateLevel",
+    "population_intervals",
+    "replicate_interval",
     "AREA_METHODS",
     "DEFAULT_ALPHA_FACTOR",
     "DEFAULT_ANTICORR_MIN_MAGNITUDE",
@@ -554,6 +572,7 @@ _LAZY_PLOT_EXPORT_NAMES = frozenset(
         "DEFAULT_FIGSIZE",
         "DEFAULT_PLOT_FORMATS",
         "DEFAULT_TDP_COLOR_SCALE",
+        "MOLECULE_LIST_LIMIT",
         "SERIES_COLOR_CYCLE",
         "SERIES_COLORS",
         "SERIES_LINESTYLES",
@@ -561,6 +580,7 @@ _LAZY_PLOT_EXPORT_NAMES = frozenset(
         "PlotExportResult",
         "SeriesStyle",
         "export_figure",
+        "molecule_identity",
         "render_alpha_shape",
         "render_cross_correlation",
         "render_dwell_survival",

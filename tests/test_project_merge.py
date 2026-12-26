@@ -47,7 +47,14 @@ from tether.project.labels import (  # noqa: E402
     set_curation_label,
     unreject,
 )
-from tether.project.merge import MergeConflict, merge_labels  # noqa: E402
+from tether.project.merge import (  # noqa: E402
+    MergeConflict,
+    SplitSourceError,
+    check_split_source,
+    merge_labels,
+    preview_merge,
+    read_split,
+)
 
 _WINDOW = 21
 _ACCEPT = int(CurationLabel.ACCEPT)
@@ -842,3 +849,190 @@ def test_the_merge_takes_the_transition_lock(tmp_path, monkeypatch) -> None:
 
     assert taken == [owner]
     assert held == [True]
+
+
+def _reextract_same_spots(path: Path) -> None:
+    """A second generation of the store's movie that finds the same spots: new IDs, same keys."""
+    from tether.imaging.extract import write_generation
+
+    write_generation(
+        path,
+        movie=_movie(12),
+        molecules=_molecules(3),
+        traces=_traces(3),
+        parsed=parse_filename(_FILENAME),
+        registration_map=_reg_map(),
+    )
+
+
+def test_a_split_from_before_a_reextraction_is_still_a_split(tmp_path) -> None:
+    """A re-extraction gives new molecule IDs; the generation records keep the old ones (#1891)."""
+    import shutil
+
+    from tether.io.generations import pending_label_ids
+
+    owner, split, other = (tmp_path / f"{n}.tether" for n in ("owner", "split", "other"))
+    keys = _store(owner, n=3)
+    shutil.copy(owner, split)
+    _store(other, n=3)  # the same movie extracted into another project: same keys, other IDs
+    assert _keys(other) == keys
+    accept(split, keys[1], labeler="bob")
+    accept(other, keys[1], labeler="bob")
+    old_ids = {_to_text(v) for v in read_molecules(owner)["molecule_id"]}
+
+    _reextract_same_spots(owner)
+
+    assert _keys(owner) == keys
+    new_ids = {_to_text(v) for v in read_molecules(owner)["molecule_id"]}
+    assert old_ids.isdisjoint(new_ids)
+    check_split_source(owner, split)
+    (seen,) = preview_merge(owner, [split])
+    assert (seen.appended, seen.adopted) == (1, (keys[1],))
+    with pytest.raises(SplitSourceError, match="other.tether is not a split of owner.tether"):
+        check_split_source(owner, other)
+    # The label was made on the earlier extraction, so it waits for its review (ADR-0136).
+    assert merge_labels(owner, split).adopted == (keys[1],)
+    row = read_molecules(owner)[keys.index(keys[1])]
+    assert _to_text(row["molecule_id"]) in pending_label_ids(owner)
+
+
+def test_a_merge_writes_the_read_it_is_given(tmp_path) -> None:
+    owner, split = tmp_path / "owner.tether", tmp_path / "split.tether"
+    keys = _store(owner, n=3)
+    _store(split, n=3)
+    reject(split, keys[0], labeler="bob", reason="artifact")
+    snapshot = read_split(split)
+    reject(split, keys[1], labeler="bob", reason="artifact")
+    report = merge_labels(owner, snapshot)
+    assert (report.appended, report.reject_log_appended) == (1, 1)
+    assert [_to_text(r["molecule_key"]) for r in _labels_of(owner)] == [keys[0]]
+    assert read_split(split).digest != snapshot.digest
+
+
+def test_rows_that_name_the_owners_file_are_refused_unless_it_holds_them(tmp_path) -> None:
+    import shutil
+
+    owner, split = tmp_path / "owner.tether", tmp_path / "split.tether"
+    keys = _store(owner, n=3)
+    accept(owner, keys[0], labeler="alice")
+    shutil.copy(owner, split)
+    accept(split, keys[1], labeler="bob")
+    # The copy carries alice's row, which the owner holds: it is a duplicate, not a claim.
+    assert merge_labels(owner, split).appended == 1
+    accept(split, keys[2], labeler="bob", source_file="owner.tether")
+    before = owner.read_bytes()
+    with pytest.raises(SplitSourceError, match="1 label.* own file name"):
+        merge_labels(owner, split)
+    assert owner.read_bytes() == before
+
+
+def _a_split_with_one_new_label(tmp_path):
+    owner, split = tmp_path / "owner.tether", tmp_path / "split.tether"
+    keys = _store(owner, n=3)
+    _store(split, n=3)
+    accept(split, keys[0], labeler="bob")
+    return owner, split
+
+
+def _another_writer():
+    from tether.project import lock
+
+    return lock.LockIdentity(host="other-machine", user="someone-else", pid=4242)
+
+
+@pytest.mark.parametrize("name", ["holding", "writing"])
+def test_a_merge_proves_the_lock_last_and_writes_only_inside_it(
+    tmp_path, monkeypatch, name
+) -> None:
+    """An adoption rewrites whole /molecules rows, so it excludes the window and tag writes."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+
+    from tether.project import lock
+    from tether.project.features import WINDOW_WRITE_GUARD
+
+    owner, split = _a_split_with_one_new_label(tmp_path)
+    before = owner.read_bytes()
+    seen = []
+    real = getattr(lock, name)
+
+    @contextmanager
+    def watched(*args, **kwargs):
+        with real(*args, **kwargs):
+            with ThreadPoolExecutor(1) as other:  # reentrant, so another thread asks for it
+                free = other.submit(WINDOW_WRITE_GUARD.acquire, blocking=False).result()
+            seen.append((free, owner.read_bytes() == before))
+            yield
+            seen.append(_n_rows(owner))
+
+    monkeypatch.setattr(lock, name, watched)
+    held = lock.acquire(owner) if name == "holding" else None
+    assert merge_labels(owner, split, held=held).weights_recomputed == 1
+    assert seen == [(False, True), 1]
+
+
+def test_a_merge_without_a_lock_is_refused_while_another_writer_holds_it(tmp_path) -> None:
+    from tether.project import lock
+
+    owner, split = _a_split_with_one_new_label(tmp_path)
+    before = owner.read_bytes()
+    theirs = lock.acquire(owner, identity=_another_writer())
+    with pytest.raises(lock.LockedError):
+        merge_labels(owner, split)
+    assert owner.read_bytes() == before
+    lock.release(owner, theirs)
+    assert merge_labels(owner, split).appended == 1
+    assert lock.read_lock(owner) is None  # an unlocked project stays unlocked
+
+
+def test_a_merge_is_refused_once_its_lock_was_taken_over_or_released(tmp_path) -> None:
+    from tether.project import lock
+
+    owner, split = _a_split_with_one_new_label(tmp_path)
+    before = owner.read_bytes()
+    held = lock.acquire(owner)
+    theirs, _ = lock.steal_lock(owner, identity=_another_writer())
+    with pytest.raises(lock.LockedError):
+        merge_labels(owner, split, held=held)
+    lock.release(owner, theirs)
+    with pytest.raises(lock.LockedError):
+        merge_labels(owner, split, held=held)
+    assert owner.read_bytes() == before
+
+
+def test_a_merge_is_refused_while_a_publish_of_this_process_reserves_the_file(tmp_path) -> None:
+    """A valid lock is not enough: another thread can be about to replace the file (§5.4)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tether.project import lock
+
+    owner, split = _a_split_with_one_new_label(tmp_path)
+    before = owner.read_bytes()
+    held = lock.acquire(owner)
+    with ThreadPoolExecutor(1) as other:
+        reservation = other.submit(lock.acquire_process_reservation, owner).result()
+        with pytest.raises(lock.LockedError):
+            merge_labels(owner, split, held=held)
+        assert owner.read_bytes() == before
+        other.submit(lock.release_process_reservation, owner, reservation).result()
+    assert merge_labels(owner, split, held=held).appended == 1
+
+
+def test_a_copy_for_sharing_is_refused_and_the_message_says_why(tmp_path) -> None:
+    """Its aliased names make the owner's own rows look new, and they name the owner's file."""
+    from tether.project.export import export_subset_tether
+
+    owner, shared, plain = (tmp_path / f"{n}.tether" for n in ("owner", "shared", "plain"))
+    keys = _store(owner, n=3)
+    accept(owner, keys[0], labeler="alice")
+    export_subset_tether(owner, shared, curator_alias="curator")
+    export_subset_tether(owner, plain)
+    accept(shared, keys[1], labeler="bob")
+    accept(plain, keys[1], labeler="bob")
+    with pytest.raises(
+        SplitSourceError, match=r"shared.tether was exported with 'Replace curator names': 1 of its"
+    ):
+        preview_merge(owner, [shared])
+    # A subset that keeps the names merges: the owner's row is a duplicate.
+    (seen,) = preview_merge(owner, [plain])
+    assert (seen.appended, seen.skipped_duplicate) == (1, 1)

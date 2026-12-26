@@ -408,6 +408,17 @@ jobs:
         id: os_scope
         if: runner.os != 'Linux'
         run: python scripts/os_scope.py --github-output "$GITHUB_OUTPUT"
+      # The machine this leg got and what its memory holds before the tests (#2096): a slow run
+      # can then be told from a fast one by more than its time. `Run tests` and `Summarize the
+      # test times` share the folder, and the summary puts the peak memory of each pytest process
+      # beside the times. These steps only report: neither can change the leg's result.
+      - name: State the runner's machine
+        if: needs.reuse.outputs.verdict != 'reuse'
+        continue-on-error: true
+        env:
+          LEG: ${{ matrix.os }}
+          TETHER_RUNNER_REPORT: ${{ runner.temp }}/runner-report
+        run: python scripts/test_times.py --machine --label "$LEG"
       - name: Run tests
         if: needs.reuse.outputs.verdict != 'reuse'
         id: pytest
@@ -446,7 +457,9 @@ jobs:
           # next three run the tests of the modules after those, and the last three the rest.
           TEST_WORKER_OPTIONS: ${{ runner.os == 'Windows' && '-n 9 --dist load --max-worker-restart 0' || '' }}
           TETHER_TEST_SHIFTS: ${{ runner.os == 'Windows' && '3' || '' }}
-          # Empty on Linux, where the step above does not run.
+          # Each pytest process leaves its peak memory in this folder (tests/_pytest_processes.py).
+          TETHER_RUNNER_REPORT: ${{ runner.temp }}/runner-report
+          # Empty on Linux, where the step that reads those modules does not run.
           TEST_OS_SCOPE_OPTIONS: ${{ steps.os_scope.outputs.options }}
         run: |
           if [ "${RUNNER_OS}" = "Linux" ]; then
@@ -473,6 +486,7 @@ jobs:
         continue-on-error: true
         env:
           LEG: ${{ matrix.os }}
+          TETHER_RUNNER_REPORT: ${{ runner.temp }}/runner-report
         run: python scripts/test_times.py --report "$RUNNER_TEMP/pytest-junit.xml" --label "$LEG"
       - name: Upload the test report
         if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}

@@ -28,7 +28,9 @@ the DataCite Metadata Schema 4.4: *Creator (PublicationYear): Title. Version. Pu
 (resourceTypeGeneral). Identifier*, with the DOI as a ``https://doi.org/`` link.
 
 Every write needs the single-writer lock (PRD §7.10), and each is one guarded write: a
-staged copy that one atomic replace publishes (ADR-0112). The first write into a store
+staged copy that one atomic replace publishes (ADR-0112). A write belongs to the lock session
+that it started under: if that session ended before the replace, the write stores nothing,
+also when the project has no lock by then (#1996). The first write into a store
 stamped before 6 adds the table and stamps the file 6, after a backup of the file as it was
 (PRD §5.4, ADR-0136). A read opens the project read-only, and a store with no table has no
 record.
@@ -292,12 +294,49 @@ def _app_version() -> str:
     return version()
 
 
+def _session_guard(project: Project) -> Callable[[], None]:
+    """Return a check that the lock session ``project`` writes under has not ended (#1996).
+
+    The session is the lock that the handle retains (``acquire_lock``), or else the lock that
+    the project carries for this process (``write_lock``, which leaves nothing on the
+    handle). Each lock has its own nonce, and a refresh keeps it. So the check refuses a
+    lock that another process took and then released, which the identity check of
+    ``Project._assert_writable`` alone lets pass.
+
+    Raises
+    ------
+    tether.project.lock.LockedError
+        If the project has no lock, or its lock is not the one of this session.
+    """
+    from tether.project import lock  # noqa: PLC0415
+
+    def current_nonce() -> str:
+        project._assert_writable()
+        if project._held_lock is not None:
+            return project._assert_held_lock()
+        try:
+            current = lock.read_lock(project.path)
+        except lock.CorruptLockError as exc:
+            raise lock.LockedError(None, corrupt=True, path=project.lock_path) from exc
+        if current is None:
+            raise lock.LockedError(None, path=project.lock_path)
+        return current.nonce
+
+    nonce = current_nonce()
+
+    def guard() -> None:
+        if current_nonce() != nonce:
+            raise lock.LockedError(None, path=project.lock_path)
+
+    return guard
+
+
 def _write(project: Project, change: Callable[[Any], None]) -> None:
     """Run ``change(table)`` on ``/deposits/table`` in one guarded write under the writer lock.
 
     The change is made on a staged copy of the project, which one atomic replace publishes
-    after a last check of the lock and of the file's identity (ADR-0112). So a writer that
-    lost the project, or whose file another writer replaced, stores nothing and raises: a
+    after a last check of the lock session and of the file's identity (ADR-0112). So a writer
+    that lost the project, or whose file another writer replaced, stores nothing and raises: a
     write never reports a row that the project does not hold. A store stamped before 6
     gains the table in the same write, after a backup of the file as it was (PRD §5.4).
     """
@@ -308,7 +347,7 @@ def _write(project: Project, change: Callable[[Any], None]) -> None:
 
     with (
         guarded_project_write(
-            project.path, write_guard=project._assert_writable, label="deposits"
+            project.path, write_guard=_session_guard(project), label="deposits"
         ) as staged,
         h5py.File(staged, "r+") as f,
     ):
@@ -363,7 +402,7 @@ def record_draft(project: Project, draft: _Draft) -> DepositRecord:
         If a value of the draft is not valid, if the project holds this deposit bound to
         another manifest, or if it holds it as published.
     tether.project.lock.LockError
-        If this handle does not hold the project's writer lock
+        If this handle does not hold the project's writer lock, or lost it during the write
         ([`LockedError`][tether.project.lock.LockedError]), or if another writer replaced
         the project file during the write. The project then holds no change.
     """
@@ -411,7 +450,7 @@ def record_publication(
         If a value is not valid or missing, if the project holds this deposit bound to
         another manifest, or if it holds it as published with other values.
     tether.project.lock.LockError
-        If this handle does not hold the project's writer lock
+        If this handle does not hold the project's writer lock, or lost it during the write
         ([`LockedError`][tether.project.lock.LockedError]), or if another writer replaced
         the project file during the write. The project then holds no change.
     """

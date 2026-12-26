@@ -29,6 +29,7 @@ lazily.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -73,6 +74,22 @@ def fit_to_table(dialog: QtWidgets.QDialog, table: QtWidgets.QTableWidget) -> Qt
     free.setHeight(free.height() - style.pixelMetric(metric.PM_TitleBarHeight))
     dialog.resize(size.boundedTo(free))
     return dialog.size()
+
+
+def _fit_placeholder(field: QtWidgets.QLineEdit) -> None:
+    """Keep ``field`` wide enough for its whole hint, which Qt cuts at the end (#2146)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    field.ensurePolished()
+    option = QtWidgets.QStyleOptionFrame()
+    field.initStyleOption(option)
+    # Qt keeps 2 px free on each side of the text; the rest is room for the cursor.
+    text = QtCore.QSize(
+        field.fontMetrics().horizontalAdvance(field.placeholderText()) + 8,
+        field.fontMetrics().height(),
+    )
+    kind = QtWidgets.QStyle.ContentsType.CT_LineEdit
+    field.setMinimumWidth(field.style().sizeFromContents(kind, option, text, field).width())
 
 
 def chord_label(key: int, modifiers: int = 0) -> str:
@@ -157,6 +174,7 @@ class KeymapEditor:
         self._table.setHorizontalHeaderLabels(["Action", "Key"])
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setTabKeyNavigation(False)  # Tab leaves the table (#2141)
         self._table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self._table.currentCellChanged.connect(lambda *_: self._clear_pending())
@@ -168,6 +186,7 @@ class KeymapEditor:
         self._capture.setReadOnly(True)
         self._capture.setPlaceholderText("Click here, then press a key")
         self._capture.setAccessibleName("New key")
+        _fit_placeholder(self._capture)
         form.addWidget(self._capture, stretch=1)
         self._assign_button = QtWidgets.QPushButton("&Assign")
         self._assign_button.setAutoDefault(False)
@@ -207,11 +226,13 @@ class KeymapEditor:
         layout.addWidget(buttons)
         self._buttons = buttons
 
-        outer = self
+        # Weak: a class that reaches its own object is never freed (#2095).
+        outer = weakref.ref(self)
 
         class _CaptureFilter(QtCore.QObject):
             def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
-                return outer._capture_event(event)
+                editor = outer()
+                return editor is not None and editor._capture_event(event)
 
         self._capture_filter = _CaptureFilter(self._capture)
         self._capture.installEventFilter(self._capture_filter)

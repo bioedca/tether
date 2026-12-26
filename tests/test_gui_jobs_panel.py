@@ -8,6 +8,7 @@ the task service and to the Prepare page are driven headless with fake tasks.
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 
@@ -557,10 +558,14 @@ def test_the_window_lists_a_project_fit_and_its_cancel_stops_it(
 
 
 @pytest.mark.gui
+@pytest.mark.parametrize("reopen_as", ["first.tether", "hard-link.tether"])
 def test_the_window_offers_a_fit_s_result_only_while_its_project_is_open(
-    qapp, qtbot, tmp_path, monkeypatch
+    qapp, qtbot, tmp_path, monkeypatch, reopen_as
 ) -> None:
-    """Steps of #2063: fit project A, open project B, then open A again."""
+    """Steps of #2063: fit project A, open project B, then open A again.
+
+    A hard link to A is A as well (#2084).
+    """
     pytest.importorskip("h5py")
     from test_shell_idealize_project import _Sidecar, _store
     from tether.gui.idealize_project import ProjectFit
@@ -582,6 +587,13 @@ def test_the_window_offers_a_fit_s_result_only_while_its_project_is_open(
         qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
         (job,) = shell.jobs.jobs
         assert job.state is TaskState.DONE and job.project == Path(first.path)
+        # Linked after the fit: the fit replaces the file, so an earlier link names the old one.
+        reopened = tmp_path / reopen_as
+        if not reopened.exists():
+            try:
+                os.link(first.path, reopened)
+            except OSError:
+                pytest.skip("this file system cannot make a hard link")
         panel = shell.jobs_panel
         shell.jobs_indicator.click()
         assert panel.result_button(0).isEnabled()
@@ -593,7 +605,7 @@ def test_the_window_offers_a_fit_s_result_only_while_its_project_is_open(
         assert panel.go_to_result(job) is False and shell.section == "prepare"
         assert shell.close_project()
         assert not panel.result_button(0).isEnabled()  # no project open: still not offered
-        assert shell.load_project(first.path) is not None
+        assert shell.load_project(reopened) is not None
         go = panel.result_button(0)
         assert go.isEnabled() and go.toolTip() == ""
         shell.set_section("prepare")

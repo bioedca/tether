@@ -283,6 +283,14 @@ def test_verify_reports_each_problem_of_a_damaged_package(tmp_path) -> None:
     assert "names no whole project entry" in problems
 
 
+def test_verify_reports_a_readme_that_is_not_utf8(tmp_path) -> None:
+    """#2006: a problem in the list, not a ``UnicodeDecodeError``."""
+    project = _project(tmp_path / "work")
+    out, _ = _write(tmp_path, [project.path])
+    (out / P.README_NAME).write_bytes(b"\xff\xfe")
+    assert P.verify_package(out) == ("README.txt is not the README text of the manifest",)
+
+
 def test_a_newer_or_unsafe_manifest_is_refused(tmp_path) -> None:
     project = _project(tmp_path / "work")
     out, _ = _write(tmp_path, [project.path])
@@ -542,3 +550,40 @@ def test_verify_reads_no_frame_file_that_is_not_a_whole_listed_copy(tmp_path, mo
     problems = P.verify_package(out)
     assert any("extra.ets is in the package but not in the manifest" in p for p in problems)
     assert calls == []
+
+
+def test_a_plan_without_the_download_names_each_source_placeholder_once(
+    tmp_path, monkeypatch
+) -> None:
+    """#2204: a source of two projects, and one with no recorded checksum; no byte is read."""
+    from tether.services import movie_locations
+
+    shared = tmp_path / "movies" / "movie.tif"
+    shared.parent.mkdir()
+    shared.write_bytes(_MOVIE)
+    # Each records ``../movies/movie.tif``, so the paths differ and the file is one (PR 2280).
+    first = _project(tmp_path / "run1", name="first.tether")
+    second = _project(tmp_path / "run2", name="second.tether")
+    for project in (first, second):
+        with h5py.File(project.path, "r+") as f:
+            table = f["movies"]["table"][:]
+            table["uri"][0] = "../movies/movie.tif"
+            f["movies"]["table"][:] = table
+    unknown = _project(tmp_path / "unknown", name="unknown.tether", sha="")
+    projects = [first.path, second.path, unknown.path]
+    movies = {shared.resolve(), (tmp_path / "unknown" / "movie.tif").resolve()}
+    assert P.plan_package(projects, download=False).source_placeholders == ()
+    monkeypatch.setattr(movie_locations, "is_placeholder", lambda p: Path(p).resolve() in movies)
+    plan = P.plan_package(projects, download=False)
+    assert plan.placeholders == () and not plan.complete
+    assert len(plan.source_placeholders) == 2
+    for name in ("first.tether", "unknown.tether"):
+        (line,) = [p for p in plan.source_placeholders if p.startswith(name)]
+        assert f"downloads {len(_MOVIE)} bytes" in line and "movie:mov-1" in line
+    whole = P.plan_package(projects[:2], download=False)
+    with pytest.raises(P.PackageError, match="not complete") as caught:
+        P.write_package(whole, tmp_path / "pkg")
+    assert caught.value.problems == whole.source_placeholders
+    assert not (tmp_path / "pkg").exists()
+    permitted = P.plan_package(projects[:2])
+    assert permitted.complete and permitted.source_placeholders == ()

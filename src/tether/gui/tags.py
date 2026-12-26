@@ -283,7 +283,8 @@ class TagPanel:
             button.deleteLater()
         self._buttons = {}
         for tag in self.tags:
-            button = QtWidgets.QPushButton(tag if tag in self._pipeline else f"{tag} ×")
+            text = tag.replace("&", "&&")  # a button reads a lone "&" as a mnemonic (#1870)
+            button = QtWidgets.QPushButton(text if tag in self._pipeline else f"{text} ×")
             button.setFlat(True)
             button.setAccessibleName(f"Tag {tag}")
             # A focused button keeps Space and Enter (#832): it never takes the focus, so the

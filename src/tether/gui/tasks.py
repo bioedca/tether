@@ -457,6 +457,9 @@ class Job:
         The project that was open when the job started, or ``None`` (#2063). A section that
         **Go to result** opens is a section of that project, so the result is offered only
         while that project is open; see [`result_elsewhere`][tether.gui.tasks.Job.result_elsewhere].
+    identity : callable or None
+        Returns the identity of the file at a path, the same for every hard link to it, or
+        ``None`` when it has none (#2084). ``None`` compares two projects by their paths.
     """
 
     number: int
@@ -472,6 +475,9 @@ class Job:
     announced: bool = False
     final_progress: str = field(default="", repr=False)
     project: str | os.PathLike[str] | None = None
+    identity: Callable[[str | os.PathLike[str]], object | None] | None = field(
+        default=None, repr=False
+    )
     cancellable: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
@@ -536,7 +542,8 @@ class Job:
 
         A section that **Go to result** opens shows the project open now, so a section result
         of another project is not offered: this returns the file name of the job's project
-        while another project, or none, is open. A result that a callable opens, such as the
+        while another project, or none, is open. With an ``identity``, a hard link to the job's
+        project is the same project (#2084). A result that a callable opens, such as the
         project an extraction wrote, opens its own file and is offered whatever is open, as
         is a result of a job that started with no project open.
 
@@ -551,13 +558,24 @@ class Job:
         target = self.result_target
         if target is None or callable(target) or self.project is None:
             return None
-        if open_project is not None and _same_file(self.project, open_project):
+        if open_project is not None and _same_file(self.project, open_project, self.identity):
             return None
         return os.path.basename(os.fspath(self.project))
 
 
-def _same_file(a: str | os.PathLike[str], b: str | os.PathLike[str]) -> bool:
-    """Whether two paths name one file, after symbolic links and case where the system folds it."""
+def _same_file(
+    a: str | os.PathLike[str],
+    b: str | os.PathLike[str],
+    identity: Callable[[str | os.PathLike[str]], object | None] | None = None,
+) -> bool:
+    """Whether two paths name one file: by ``identity`` when it knows both files, else by path.
+
+    The paths are compared after symbolic links and case where the system folds it.
+    """
+    if identity is not None:
+        first, second = identity(a), identity(b)
+        if first is not None and second is not None:
+            return first == second
     return os.path.normcase(os.path.realpath(os.fspath(a))) == os.path.normcase(
         os.path.realpath(os.fspath(b))
     )
@@ -586,6 +604,11 @@ class JobLog:
     project : callable, optional
         Returns the project open now, or ``None``. Each job records it when it begins
         (#2063). The default is ``None``: no job records a project.
+    identity : callable, optional
+        Returns the identity of the file at a path, or ``None`` when it has none. Each job
+        compares its project with the open one by it, so that a hard link to a project is that
+        project (#2084). The window gives [`file_identity`][tether.project.lock.file_identity]
+        (ADR-0112). The default is ``None``: the paths are compared.
 
     Examples
     --------
@@ -605,9 +628,11 @@ class JobLog:
         clock: Callable[[], float] = time.monotonic,
         *,
         project: Callable[[], str | os.PathLike[str] | None] | None = None,
+        identity: Callable[[str | os.PathLike[str]], object | None] | None = None,
     ) -> None:
         self._clock = clock
         self._project = project
+        self._identity = identity
         self._jobs: list[Job] = []
         self._listeners: list[Callable[[Job | None], object]] = []
         self._applying: Job | None = None
@@ -676,6 +701,7 @@ class JobLog:
             cancel,
             go_to,
             project=self.open_project(),
+            identity=self._identity,
         )
         self._jobs.append(job)
         self._notify(job)

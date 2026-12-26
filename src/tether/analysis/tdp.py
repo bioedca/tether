@@ -37,7 +37,7 @@ the stored result (NFR-REPRO), and no reported number is read off the smoothed a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -115,6 +115,7 @@ class TransitionDensityPlot:
     density: bool  # numpy histogram2d density (integrates to 1) vs raw counts
     n_transitions: int  # finite (initial, final) points pooled — tMAVEN's ``n = d1.size``
     n_molecules: int  # molecules contributing >= 1 transition (not tMAVEN's all-traces N)
+    model_type: str | None = None  # the stored type of the fit, None for the pure core
 
     @property
     def signal_centers(self) -> np.ndarray:
@@ -435,22 +436,28 @@ def population_transition_density(
     ------
     KeyError
         No ``/idealization/{model_name}`` in the store.
+    ValueError
+        The model has no ordered state path (a mixture model;
+        [`tether.analysis.capabilities`][]).
     """
     from tether.analysis._store import fresh_selection, windowed_states
+    from tether.analysis.capabilities import require_output
     from tether.idealize import NO_STATE
     from tether.project.idealize import read_idealization
 
     stored = read_idealization(project, model_name)
+    require_output(stored.model_type, model_name, "transition_density")
     means = np.asarray(stored.means, dtype="float64")
 
     keys = fresh_selection(project, model_name, molecule_keys, include_stale)
 
     states = windowed_states(project, model_name, keys, include_rejected)
     idealized_chunks = [_levels_from_states(state, means, NO_STATE) for state in states]
-    return transition_density(
+    tdp = transition_density(
         idealized_chunks,
         nskip=nskip,
         signal_bins=signal_bins,
         signal_range=signal_range,
         density=density,
     )
+    return replace(tdp, model_type=stored.model_type)
