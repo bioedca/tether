@@ -12426,7 +12426,9 @@ class TetherShell:
             trace = self._trace_dock.trace
             own = stored.path[trace.frame_offset : trace.frame_offset + trace.n_frames]
             try:
-                self._trace_dock.set_idealization(own, stored.model_name)
+                self._trace_dock.set_idealization(
+                    own, stored.model_name, left_out_by=stored.left_out_by
+                )
                 return None, True
             except ValueError:  # not one level for each frame of the trace
                 reason: str | None = (
