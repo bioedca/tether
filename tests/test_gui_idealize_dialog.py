@@ -3,7 +3,9 @@
 """The "Idealize project…" dialog: **Locate…** (#2148), Enter (#2141), a refit's texts (#2348).
 
 The tests of **Locate…** check which Python it takes, and what it says. Those of a refit
-check what the dialog and the status line say about the molecules it left out.
+check what the dialog and the status line say about the molecules it left out. The last group
+checks the three choices of a project with several conditions (#2223): what the dialog shows
+before a fit of each condition, and what it says after one.
 
 The interpreters here are fake files, and no process starts. ``sys.executable`` is replaced,
 so that a test states which environment Tether runs in.
@@ -11,6 +13,7 @@ so that a test states which environment Tether runs in.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import os
 import sys
@@ -20,6 +23,8 @@ import pytest
 
 pytest.importorskip("h5py")
 
+from test_services_condition_fits import A, B, C, D, store  # noqa: E402, F401 - a fixture
+from test_shell_idealize_project import _wait_for_the_fit, shell  # noqa: E402, F401 - a fixture
 from tether.gui.env_path import env_interpreter  # noqa: E402
 from tether.gui.idealize_project import check_sidecar  # noqa: E402
 
@@ -292,3 +297,515 @@ def test_a_refit_of_every_molecule_says_how_many_of_them_were_stale() -> None:
         "2 states.\nSkipped: none."
     )
     assert status.endswith("2 states, 3 molecules fitted, 1 of them stale")
+
+
+# --- a fit by condition (#2223) ----------------------------------------------------------
+
+SHARED, ONE, EACH = range(3)
+KEEP, REPLACE = "keep_both", "replace"
+#: The columns of the table before a run, and of the table after it.
+CONDITION, ELIGIBLE, REJECTED, UNDECIDED, NAME = range(5)
+STATE, FITTED, STATES, MODEL = range(1, 5)
+
+
+def _project(store):  # noqa: F811 - the fixture's value
+    from tether.project.core import Project
+
+    return Project.open(store.path)
+
+
+def _dialog(qtbot, store, *, mode=EACH, plan=None):  # noqa: F811
+    """The dialog of the store, with no window; return it and the fits that **Run** started."""
+    from tether.gui.idealize_project import IdealizeProjectDialog, condition_plan, read_fit_facts
+    from tether.project.idealize import read_model_origins
+
+    project = _project(store)
+    facts = dataclasses.replace(read_fit_facts(project), sidecar_problem=None)
+    ran: list = []
+    dialog = IdealizeProjectDialog(
+        facts,
+        origins=read_model_origins(project),
+        read_plan=plan or (lambda fit: condition_plan(project, fit)),
+        on_run=ran.append,
+    )
+    qtbot.addWidget(dialog.dialog)
+    _molecules(dialog).setCurrentIndex(mode)
+    return dialog, ran
+
+
+def _molecules(dialog):
+    from pyqtgraph.Qt import QtWidgets
+
+    return dialog.dialog.findChild(QtWidgets.QComboBox, "idealize-project-molecules")
+
+
+def _cells(table) -> list[list[str]]:
+    return [
+        [
+            item.text()
+            if (item := table.item(row, column))
+            else table.cellWidget(row, column).text()
+            for column in range(table.columnCount())
+        ]
+        for row in range(table.rowCount())
+    ]
+
+
+def _check(dialog, row: int, on: bool) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    state = QtCore.Qt.CheckState.Checked if on else QtCore.Qt.CheckState.Unchecked
+    dialog.conditions_table.item(row, CONDITION).setCheckState(state)
+
+
+def _type(edit, text: str) -> None:
+    """Replace the name in *edit* as a user does, with keys."""
+    from pyqtgraph.Qt import QtTest
+
+    edit.selectAll()
+    if text:
+        QtTest.QTest.keyClicks(edit, text)
+    else:
+        QtTest.QTest.keyClick(edit, _key("Key_Delete"))
+
+
+def _key(name: str):
+    from pyqtgraph.Qt import QtCore
+
+    return getattr(QtCore.Qt.Key, name)
+
+
+def _name(dialog, row: int):
+    return dialog.conditions_table.cellWidget(row, NAME)
+
+
+def _answers(dialog) -> dict:
+    from pyqtgraph.Qt import QtWidgets
+
+    buttons = {b.text(): b for b in dialog.dialog.findChildren(QtWidgets.QRadioButton)}
+    return {KEEP: buttons["Keep both"], REPLACE: buttons["Replace existing condition fits"]}
+
+
+def _fit(store, **choices):  # noqa: F811
+    """Run a fit with no window, on the project's own lock."""
+    from tether.gui.idealize_project import ProjectFit, fit_project
+
+    options = {key: choices.pop(key) for key in ("cancel", "progress") if key in choices}
+    project = _project(store)
+    project.acquire_lock()
+    try:
+        return fit_project(project, ProjectFit(**choices), **options)
+    finally:
+        project.release_lock()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_project_with_several_conditions_has_three_choices(qtbot, store) -> None:  # noqa: F811
+    from tether.gui.idealize_project import FitFacts, IdealizeProjectDialog, ProjectFit
+
+    dialog, _ran = _dialog(qtbot, store, mode=SHARED)
+    box = _molecules(dialog)
+    assert [box.itemText(i) for i in range(box.count())] == [
+        "All conditions, one shared model (6 accepted)",
+        "One condition",
+        "Fit each condition separately",
+    ]
+    assert dialog.choice() == ProjectFit()  # the shared model, as before
+    box.setCurrentIndex(ONE)
+    assert dialog.choice() == ProjectFit(condition=A, model_names=("WT_vbconhmm",))
+    box.setCurrentIndex(EACH)
+    assert dialog.choice() == ProjectFit(
+        conditions=(A, B, C), model_names=("WT_vbconhmm", "M-1_vbconhmm", "C_vbconhmm")
+    )
+
+    facts = FitFacts(conditions=(), accepted={None: 2}, models={}, sidecar_problem=None)
+    single = IdealizeProjectDialog(facts, read_plan=lambda _fit: None)
+    qtbot.addWidget(single.dialog)
+    assert _molecules(single).count() == 1
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_table_shows_the_plan_and_follows_the_curation(qtbot, store) -> None:  # noqa: F811
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_cli_idealize import _edit
+
+    dialog, _ran = _dialog(qtbot, store)
+    table = dialog.conditions_table
+    assert _cells(table) == [
+        ["WT", "2", "0", "1", "WT_vbconhmm"],
+        ["M 1", "2", "0", "0", "M-1_vbconhmm"],
+        ["C", "1", "0", "0", "C_vbconhmm"],
+        ["D", "0", "1", "0", ""],
+    ]
+    # D has only a rejected molecule: it is off, and says why.
+    assert not table.item(3, CONDITION).flags() & QtCore.Qt.ItemFlag.ItemIsEnabled
+    assert table.item(3, CONDITION).checkState() == QtCore.Qt.CheckState.Unchecked
+    assert _name(dialog, 3).placeholderText() == "Off: no molecule to fit"
+    notes = dialog.dialog.findChild(QtWidgets.QLabel, "idealize-project-condition-notes")
+    assert notes.text() == "1 molecule has no condition, so no condition fit takes it."
+
+    # The curation goes on behind the dialog. What the user chose and typed stays.
+    _check(dialog, 1, False)
+    _type(_name(dialog, 0), "mine")
+    _edit(store.path, curation_label=[1, 1, 1, 1, 1, 1, 1, 1])
+    dialog.set_curation({None: 8}, {}, {})
+    assert _cells(table)[0] == ["WT", "3", "0", "0", "mine"]
+    assert _cells(table)[3] == ["D", "1", "0", "0", "D_vbconhmm"]
+    assert dialog.choice().conditions == (A, C, D)
+    assert dialog.choice().model_names == ("mine", "C_vbconhmm", "D_vbconhmm")
+    # Another method gives other names, but not in place of the typed one.
+    dialog.dialog.findChildren(QtWidgets.QComboBox)[0].setCurrentIndex(1)
+    assert dialog.choice().model_names == ("mine", "C_ebhmm", "D_ebhmm")
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_run_is_off_for_names_that_cannot_be_used(qtbot, store) -> None:  # noqa: F811
+    dialog, ran = _dialog(qtbot, store)
+    first = _name(dialog, 0)
+
+    _type(first, "C_vbconhmm")
+    assert dialog.reason == (
+        "WT and C have the same model name, C_vbconhmm. Give each one a name of its own."
+    )
+    assert not dialog.ok_button.isEnabled()
+    _type(first, "")
+    assert dialog.reason == "Give a name for the model of WT."
+    assert not dialog.ok_button.isEnabled()
+
+    # The service judges the other names, once the typing rests, or when Run is pressed.
+    _type(first, "a/b")
+    dialog.ok_button.click()
+    assert "'a/b' is not allowed" in dialog.reason
+    assert not dialog.ok_button.isEnabled() and ran == []
+    _type(first, "fine")
+    assert dialog.reason == "" and dialog.ok_button.isEnabled()
+
+    for row in range(3):
+        _check(dialog, row, False)
+    assert dialog.reason == "Select at least one condition."
+    assert not dialog.ok_button.isEnabled()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_name_in_use_is_asked_about_before_the_run(qtbot, store) -> None:  # noqa: F811
+    import h5py
+
+    # A model that records no condition, as a shared fit is.
+    _fit(store, nstates=2, condition=C, model_names=("vbconhmm",))
+    with h5py.File(store.path, "r+") as f:
+        for name in ("condition_id", "condition_label"):
+            del f["idealization/vbconhmm"].attrs[name]
+    _fit(store, nstates=2, condition=A)  # WT_vbconhmm
+    dialog, ran = _dialog(qtbot, store, mode=SHARED)
+    answers = _answers(dialog)
+    assert answers[KEEP].parent().isHidden()  # a shared fit replaces its model, as before
+    assert dialog.replaces == "The fit replaces the stored vbconhmm model."
+
+    _molecules(dialog).setCurrentIndex(EACH)
+    assert not answers[KEEP].parent().isHidden()
+    assert answers[KEEP].isChecked() and answers[REPLACE].isEnabled()
+    assert dialog.replaces == (
+        "The project already has the model WT_vbconhmm.\nThe new fit is stored as WT_vbconhmm_2."
+    )
+    assert dialog.choice().on_existing == KEEP
+    answers[REPLACE].click()
+    assert dialog.replaces == "The project already has the model WT_vbconhmm."
+    assert dialog.choice().on_existing == REPLACE and dialog.ok_button.isEnabled()
+
+    # A fit of the whole project is never replaced. The answer goes, and another is needed.
+    _type(_name(dialog, 0), "vbconhmm")
+    dialog.ok_button.click()
+    assert ran == [] and not dialog.ok_button.isEnabled()
+    assert not answers[REPLACE].isEnabled() and not answers[REPLACE].isChecked()
+    assert "vbconhmm cannot be replaced: it records no condition" in dialog.replaces
+    assert dialog.reason == "Choose Keep both, or give the new model another name."
+    answers[KEEP].click()
+    assert dialog.reason == "" and dialog.ok_button.isEnabled()
+    dialog.ok_button.click()
+    assert [fit.on_existing for fit in ran] == [KEEP]
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_enter_right_after_a_name_in_use_asks_first(qtbot, store) -> None:  # noqa: F811
+    """**Run** reads the plan again: a conflict that was not on screen stops it once."""
+    from pyqtgraph.Qt import QtTest
+
+    _fit(store, nstates=2, condition=A)
+    dialog, ran = _dialog(qtbot, store, mode=ONE)
+    dialog._conditions.one.setCurrentIndex(1)  # M 1
+    with qtbot.waitActive(dialog.dialog):
+        dialog.dialog.show()
+        dialog.dialog.activateWindow()
+    field = dialog._conditions.one_name
+    field.setFocus()
+    assert field.text() == "M-1_vbconhmm"
+    _type(field, "WT_vbconhmm")
+    QtTest.QTest.keyClick(field, _key("Key_Return"))
+    assert ran == []
+    assert "cannot be replaced: it is a fit of the condition WT" in dialog.replaces
+    QtTest.QTest.keyClick(field, _key("Key_Return"))
+    (fit,) = ran
+    assert (fit.condition, fit.model_names, fit.on_existing) == (B, ("WT_vbconhmm",), KEEP)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_plan_that_cannot_be_read_keeps_run_off(qtbot, store) -> None:  # noqa: F811
+    def plan(_fit):
+        raise OSError("the file is busy")
+
+    dialog, _ran = _dialog(qtbot, store, plan=plan)
+    assert dialog.reason == "The conditions cannot be read now: the file is busy."
+    assert not dialog.ok_button.isEnabled()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_new_controls_have_names_and_let_tab_through(qtbot, store) -> None:  # noqa: F811
+    """The ratchet of the dialogs walks this one with no rows (#1937)."""
+    from pyqtgraph.Qt import QtTest, QtWidgets
+
+    from test_gui_accessibility_ratchet import _GAPS, _walk
+
+    dialog, _ran = _dialog(qtbot, store)
+    with qtbot.waitActive(dialog.dialog):
+        dialog.dialog.show()
+        dialog.dialog.activateWindow()
+    place = "dialog IdealizeProjectDialog"
+    found = _walk(dialog.dialog, lambda _widget: place)
+    assert {gap: n for gap, n in found.items() if n > _GAPS.get(gap, 0)} == {}
+
+    order = [dialog.conditions_table, *(_name(dialog, row) for row in range(3))]
+    order[0].setFocus()
+    for field in order[1:]:
+        QtTest.QTest.keyClick(QtWidgets.QApplication.focusWidget(), _key("Key_Tab"))
+        assert QtWidgets.QApplication.focusWidget() is field
+    QtTest.QTest.keyClick(order[-1], _key("Key_Tab"))
+    assert QtWidgets.QApplication.focusWidget() not in order
+
+
+def test_the_progress_names_the_condition_and_the_state_count(store) -> None:  # noqa: F811
+    from tether.gui.idealize_project import FitProgress, ProjectFit
+    from tether.gui.tasks import ProgressReport
+
+    fit = {"conditions": (A, C)}
+    report = ProgressReport()
+    progress = FitProgress(ProjectFit(**fit), report)
+    seen: list = []
+    store.sidecar.before = lambda _c: seen.append((progress.stage, report.count))
+    result = _fit(store, progress=progress, **fit)
+    assert [one.nstates for one in result.conditions] == [2, 1]
+    assert seen[0] == ("Condition 1 of 2: fitting K = 1 of 4", (0, 8))
+    assert seen[6] == ("Condition 2 of 2: fitting K = 3 of 4", (6, 8))
+    assert progress.stage == "Condition 2 of 2: saving the model…"
+
+    fixed = FitProgress(ProjectFit(nstates=3, **fit))
+    store.sidecar.before = lambda _c: seen.append(fixed.stage)
+    _fit(store, progress=fixed, nstates=3, on_existing=KEEP, **fit)
+    assert seen[-1] == "Condition 2 of 2: fitting K = 3"
+
+
+def test_a_fit_of_one_condition_ends_as_a_shared_fit_does(store) -> None:  # noqa: F811
+    from tether.gui.idealize_project import ProjectFit, outcome_message
+    from tether.gui.tasks import CancelToken, TaskCancelled
+    from tether.services.base import CommandFailed
+
+    result = _fit(store, condition=B, model_names=("mine",))
+    assert store.models() == ["mine"] and store.rows("mine") == [2, 5]
+    assert outcome_message(ProjectFit(condition=B), result) == (
+        "Idealized one condition with consensus VB-HMM: 3 states, 2 molecules fitted (model mine)"
+    )
+
+    def fail(_condition) -> None:
+        raise ValueError("no fit")
+
+    store.sidecar.before = fail
+    with pytest.raises(CommandFailed, match="no fit"):
+        _fit(store, condition=A)
+    token = CancelToken()
+    store.sidecar.before = lambda _condition: token.cancel()
+    with pytest.raises(TaskCancelled):
+        _fit(store, condition=A, cancel=token)
+    assert store.models() == ["mine"]
+
+
+def _make_stale(store, *rows: int) -> None:  # noqa: F811
+    """Move the analysis window of each of *rows*, so each model that holds it is stale."""
+    from test_cli_idealize import _edit
+    from tether.imaging.extract import read_molecules
+
+    windows = read_molecules(store.path)["analysis_window"].copy()
+    for row in rows:
+        windows[row][0] += 1
+    _edit(store.path, analysis_window=windows)
+
+
+def test_a_refit_reaches_the_models_of_single_conditions(store) -> None:  # noqa: F811
+    from tether.gui.idealize_project import (
+        ProjectFit,
+        conditions_message,
+        fit_refusal,
+        fit_summary,
+        read_fit_facts,
+    )
+    from tether.project.idealize import read_model_origins
+
+    _fit(store, conditions=(A, B, C), nstates=2)
+    _make_stale(store, 0)
+    refit = ProjectFit(stale_only=True)
+    project = _project(store)
+    facts = dataclasses.replace(read_fit_facts(project), sidecar_problem=None)
+    assert fit_refusal(refit, facts, origins=read_model_origins(project)) is None
+    # One stale model: the summary of a refit, with the name of that model.
+    one = _fit(store, stale_only=True)
+    assert "Model WT_vbconhmm: 2 states." in fit_summary(refit, one, {})
+
+    _make_stale(store, 0, 2)
+    store.sidecar.fitted.clear()
+    several = _fit(store, stale_only=True)
+    assert store.sidecar.fitted == [(B, 2), (A, 2)]  # by model name; C was not stale
+    assert conditions_message(refit, several) == "Refitted 2 models with consensus VB-HMM"
+    assert [(c.label, c.model_name, c.n_molecules) for c in several.conditions] == [
+        ("M 1", "M-1_vbconhmm", 2),
+        ("WT", "WT_vbconhmm", 2),
+    ]
+
+
+def test_a_cancelled_refit_says_which_models_are_saved(store) -> None:  # noqa: F811
+    from tether.gui.idealize_project import ProjectFit, conditions_message, conditions_summary
+    from tether.gui.tasks import CancelToken
+
+    _fit(store, conditions=(A, B, C), nstates=2)
+    _make_stale(store, 0, 2, 3)
+    token = CancelToken()
+    store.sidecar.before = lambda condition: token.cancel() if condition == B else None
+    result = _fit(store, stale_only=True, cancel=token)
+    refit = ProjectFit(stale_only=True)
+    assert conditions_message(refit, result) == (
+        "Idealize project cancelled: saved C_vbconhmm; not saved M-1_vbconhmm (cancelled), "
+        "WT_vbconhmm (not started)"
+    )
+    assert "unchanged" not in conditions_summary(refit, result)
+
+
+# --- a fit of each condition in the window (#2223) ----------------------------------------
+
+
+@pytest.fixture
+def window(shell, store, monkeypatch):  # noqa: F811
+    """The window with the store open, and its dialog at **Fit each condition separately**."""
+    from tether.services import idealize as service
+
+    monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
+    assert shell.load_project(store.path) is not None
+    dialog = shell.show_idealize_dialog()
+    _molecules(dialog).setCurrentIndex(EACH)
+    return shell, dialog
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_failed_condition_is_run_again_by_itself(window, store, qtbot) -> None:  # noqa: F811
+    shell, dialog = window  # noqa: F811
+
+    def fail(condition) -> None:
+        if condition == B:
+            raise ValueError("no finite value in molecule 5")
+
+    store.sidecar.before = fail
+    dialog.ok_button.click()
+    _wait_for_the_fit(shell, qtbot)
+    table = dialog.results_table
+    assert _cells(table) == [
+        ["WT", "saved", "2", "2", "WT_vbconhmm"],
+        ["M 1", "failed: no finite value in molecule 5", "", "", ""],
+        ["C", "saved", "1", "1", "C_vbconhmm"],
+    ]
+    assert shell.status_message.startswith(
+        "Idealize project ended with a failure: saved WT, C; "
+        "not saved M 1 (failed: no finite value in molecule 5)"
+    )
+    assert "unchanged" not in dialog.summary
+    # The States column has each saved model; the selected molecule's path is drawn.
+    counts = shell.molecule_view.state_counts
+    assert counts[3] is not None and counts[4] is not None and counts[5] is None
+    shell.molecule_list.setCurrentRow(3)
+    assert shell.trace_dock.idealized_path is not None
+
+    store.sidecar.before = lambda _condition: None
+    store.sidecar.fitted.clear()
+    assert not dialog.retry_button.isHidden()
+    assert dialog.analyze_button.isEnabled()
+    table.selectRow(1)
+    assert not dialog.analyze_button.isEnabled()  # the failed condition has no model
+    dialog.retry_button.click()
+    _wait_for_the_fit(shell, qtbot)
+    assert {condition for condition, _k in store.sidecar.fitted} == {B}
+    assert _cells(table) == [
+        ["WT", "saved", "2", "2", "WT_vbconhmm"],
+        ["M 1", "saved", "2", "3", "M-1_vbconhmm"],
+        ["C", "saved", "1", "1", "C_vbconhmm"],
+    ]
+    assert dialog.retry_button.isHidden()
+    assert store.models() == ["C_vbconhmm", "M-1_vbconhmm", "WT_vbconhmm"]
+    assert shell.molecule_view.state_counts[5] is not None
+
+    # Show in Analyze opens the model of the selected row.
+    table.selectRow(1)
+    dialog.analyze_button.click()
+    assert shell.section == "analyze"
+    assert shell.analysis_section.model_name == "M-1_vbconhmm"
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize(
+    ("at", "message", "summary"),
+    [
+        (
+            B,
+            "Idealize project cancelled: saved WT; not saved M 1 (cancelled), C (not started)",
+            "The run was cancelled: saved WT; not saved M 1 (cancelled), C (not started).",
+        ),
+        (
+            A,
+            "Idealize project cancelled: the project is unchanged; not saved WT (cancelled), "
+            "M 1 (not started), C (not started)",
+            "The run was cancelled: not saved WT (cancelled), M 1 (not started), C (not started)."
+            "\nThe project is unchanged.",
+        ),
+    ],
+    ids=["one-saved", "none-saved"],
+)
+def test_a_cancel_says_what_is_saved(window, store, qtbot, at, message, summary) -> None:  # noqa: F811
+    shell, dialog = window  # noqa: F811
+    store.sidecar.before = lambda condition: shell._tasks.cancel() if condition == at else None
+    dialog.ok_button.click()
+    _wait_for_the_fit(shell, qtbot)
+    assert shell.status_message.startswith(message)
+    assert dialog.summary.startswith(summary)
+    assert store.models() == (["WT_vbconhmm"] if at == B else [])
+    assert dialog.analyze_button.isEnabled() is (at == B)
+    assert dialog.retry_button.isHidden()  # a cancelled condition did not fail
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_open_dialog_reads_nothing_while_a_task_has_the_project(
+    window, qtbot, monkeypatch
+) -> None:
+    """HDF5 refuses a write while the file is open to read (#2340)."""
+    shell, dialog = window  # noqa: F811
+    monkeypatch.setattr(shell, "_project_in_use", lambda: True)
+    _check(dialog, 0, False)
+    assert "a background task is running" in dialog.reason
+    assert not dialog.ok_button.isEnabled()
+    monkeypatch.undo()
+    shell._run_queued_readiness_refresh()
+    assert dialog.choice().conditions == (B, C)
