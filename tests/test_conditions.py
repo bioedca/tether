@@ -595,3 +595,79 @@ def test_a_new_editor_starts_blank_even_with_values_to_offer(qtbot) -> None:
     qtbot.addWidget(ed.dialog)
     assert ed.field("dye").text() == ""
     assert ed.key() == ConditionKey()
+
+
+# --- the width of the window (#2271) -------------------------------------------
+
+
+@pytest.fixture
+def _screen_size(monkeypatch):
+    """Give every screen an available size: the headless one is only 800 px wide."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    def _set(width: int, height: int) -> None:
+        size = QtCore.QSize(width, height)
+        monkeypatch.setattr(QtGui.QScreen, "availableSize", lambda _screen: size)
+
+    return _set
+
+
+def _shown(qtbot, project, *, expert: bool):
+    from tether.gui.conditions import ConditionValidationDialog
+
+    dlg = ConditionValidationDialog(project, expert=expert)
+    qtbot.addWidget(dlg.dialog)
+    with qtbot.waitExposed(dlg.dialog):
+        dlg.dialog.show()
+    return dlg
+
+
+@pytest.mark.parametrize("rows", ["few", "many"])
+@pytest.mark.parametrize("expert", [False, True])
+def test_the_window_opens_wide_enough_for_its_table(
+    qtbot, tmp_path: Path, _screen_size, expert: bool, rows: str
+) -> None:
+    """#2271: no column is cut at Simple or at Expert, also beside a vertical scroll bar."""
+    _screen_size(1920, 1080)
+    if rows == "few":
+        project = _with_every_status(tmp_path)[0]
+    else:
+        files = [f"Bla_UCKOPSB_T-box_35pM_tRNA_{n}nM_010.tif" for n in range(100, 130)]
+        project = _faithful(tmp_path, [(f"k{i}", name) for i, name in enumerate(files)])
+        project.sync_conditions()
+    dlg = _shown(qtbot, project, expert=expert)
+    assert (dlg.table.verticalScrollBar().maximum() > 0) is (rows == "many")
+    assert dlg.table.horizontalScrollBar().maximum() == 0
+    assert dlg.table.horizontalHeader().length() <= dlg.table.viewport().width()
+
+
+def test_a_very_long_name_keeps_the_window_on_its_screen(
+    qtbot, tmp_path: Path, _screen_size
+) -> None:
+    """#2271: the window stops at the width of its screen, and the table scrolls to Status."""
+    _screen_size(700, 600)
+    project = _faithful(tmp_path, [("k0", _FILE_A10.replace("UCKOPSB", "U" * 300))])
+    project.sync_conditions()
+    dlg = _shown(qtbot, project, expert=False)
+    assert dlg.dialog.width() == 700
+    status = dlg.table.item(0, 2)
+    assert status.text() == "named"
+    assert not dlg.table.viewport().rect().contains(dlg.table.visualItemRect(status))
+    bar = dlg.table.horizontalScrollBar()
+    bar.setValue(bar.maximum())
+    assert dlg.table.viewport().rect().contains(dlg.table.visualItemRect(status))
+
+
+@pytest.mark.parametrize("width", [520, 900])
+def test_a_width_the_user_sets_is_kept_while_the_window_is_open(
+    qtbot, tmp_path: Path, _screen_size, width: int
+) -> None:
+    """#2271: an edit and a change of the detail level redraw the table, not the width."""
+    _screen_size(1920, 1080)
+    project, named, _unnamed, _edited = _with_every_status(tmp_path)
+    dlg = _shown(qtbot, project, expert=False)
+    dlg.dialog.resize(width, dlg.dialog.height())
+    dlg.apply_correction(named, ConditionKey(construct_variant="A much longer name " * 8))
+    assert dlg.dialog.width() == width
+    dlg.set_expert(True)
+    assert dlg.dialog.width() == width
