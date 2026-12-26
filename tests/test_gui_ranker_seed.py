@@ -383,8 +383,15 @@ def test_the_dock_says_why_a_new_model_file_refused_and_loads_it(
         assert "the model file is not loaded" in tip and "Load model…" in tip, tip
     assert panel.button("load").isEnabled()
     assert not shell.model_sessions[cond_b].owner
+    if action == "retrain":  # the line below the area does not say it a second time
+        assert "Retrain unavailable" not in panel.offer_text, panel.offer_text
 
+    assert shell.finish_movie()
+    assert "Retrain unavailable: the model file is not loaded" in panel.offer_text
     assert shell.load_model_file(model_b)
+    assert "Retrain unavailable" not in panel.offer_text, panel.offer_text  # it is on now
+    assert f"Retrain the model of condition {cond_b}" in panel.offer_text
+    assert "the next movies are sorted" in shell.window.statusBar().currentMessage().lower()
     assert f"Model loaded from {model_b}" in panel.condition_model_text
     assert panel.button("retrain").isEnabled(), panel.button("retrain").toolTip()
     assert "has a model" in panel.button("seed").toolTip()

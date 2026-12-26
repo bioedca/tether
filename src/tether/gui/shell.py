@@ -4603,8 +4603,12 @@ class TetherShell:
         from tether.gui.messages import Level
 
         text = f"Retrain unavailable: {reason}."
+        cid = self._condition_of_row(self._molecule_list.currentRow())
+        session = self._model_sessions.get(cid) if cid is not None else None
         if self._ranker_panel is not None:
-            self._ranker_panel.set_offer(text)
+            # The model area gives the reason for a refused file: the dock says it once (#2386).
+            shown = session is not None and session.problem == reason
+            self._ranker_panel.set_offer("" if shown else text)
         self._status(f"Ranker: {text}", Level.WARNING)
         self._show_condition_model(self._molecule_list.currentRow())
 
@@ -4843,6 +4847,8 @@ class TetherShell:
             except Exception as exc:  # noqa: BLE001 - the model is in use; only the record failed
                 note = f" The project does not record it: {exc}."
         self._resort_by_model(cid)
+        if self._retrain_movie is not None:
+            self._offer_retrain(self._retrain_movie)  # it can say that this file is not loaded
         self._status(
             f"Ranker: the model of condition {cid} is {new.path}. The next movies are sorted by "
             f"it; the movie that is open keeps its order.{note}"
