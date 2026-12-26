@@ -607,8 +607,11 @@ def _destinations(
     """Map each runnable acquisition to its project; refuse a clash or a file that exists.
 
     ``kept`` are the acquisitions that a resumed run keeps; their projects are not refused
-    for existing.
+    for existing. The empty file that a killed publish left is not refused either (#2366):
+    the import replaces it, as each writer of a new project does.
     """
+    from tether.project._guarded_publish import is_abandoned_reservation  # noqa: PLC0415, PLC2701
+
     output = Path(request.output)
     if output.is_dir():
         raise RequestRefused(f"{request.output} is a folder; give the project file to write")
@@ -634,7 +637,13 @@ def _destinations(
             )
     if not request.overwrite:
         keep = {targets[key] for key in kept}
-        exist = sorted({str(t) for t in targets.values() if t.exists() and t not in keep})
+        exist = sorted(
+            {
+                str(t)
+                for t in targets.values()
+                if t.exists() and t not in keep and not is_abandoned_reservation(t)
+            }
+        )
         if exist:
             raise RequestRefused(
                 f"{', '.join(exist)} exists; pass overwrite to replace it or name another output"
@@ -724,10 +733,11 @@ def run_import(request: DeepLasiImportRequest, *, resume: bool = False) -> DeepL
     """Discover and import the acquisitions of ``request.folder`` (fail-soft).
 
     Refuses, before any write, a folder that does not exist, a folder with no acquisition
-    that either import can take, and an output that exists without ``overwrite``. Each
-    import then runs on its own: a failed one is recorded with its reason and the next one
-    runs, as the wizard's executor does. Each write is atomic, so a failed acquisition
-    leaves no partial project and leaves ``output`` as it was. Once a reconstruction has
+    that either import can take, and an output that exists without ``overwrite``, unless it
+    is the empty file that a killed publish left (#2366). Each import then runs on its own:
+    a failed one is recorded with its reason and the next one runs, as the wizard's
+    executor does. Each write is atomic, so a failed acquisition leaves no partial project
+    and leaves ``output`` as it was. Once a reconstruction has
     created ``output``, a later one is appended only while the project there still holds
     the first one's movie; a project another writer put at that path since fails it,
     naming the path (#1777).
