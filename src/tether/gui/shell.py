@@ -12518,8 +12518,8 @@ class TetherShell:
             IdealizeProjectDialog,
             located_sidecar,
             read_fit_facts,
+            read_origins,
         )
-        from tether.project.idealize import read_model_origins
         from tether.services.curation_finish import undecided_rules
         from tether.services.ranking_reject import rejected_counts
 
@@ -12537,7 +12537,7 @@ class TetherShell:
             rejected = rejected_counts(project, facts.conditions)
             # The rule of each choice's undecided molecules, which the dialog states (#1927).
             undecided = undecided_rules(project, facts.conditions)
-            origins = read_model_origins(project)
+            origins = read_origins(project)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
             self._status(f"Idealize project unavailable: {exc}")
             return None

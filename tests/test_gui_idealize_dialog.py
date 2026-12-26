@@ -316,15 +316,19 @@ def _project(store):  # noqa: F811 - the fixture's value
 
 def _dialog(qtbot, store, *, mode=EACH, plan=None):  # noqa: F811
     """The dialog of the store, with no window; return it and the fits that **Run** started."""
-    from tether.gui.idealize_project import IdealizeProjectDialog, condition_plan, read_fit_facts
-    from tether.project.idealize import read_model_origins
+    from tether.gui.idealize_project import (
+        IdealizeProjectDialog,
+        condition_plan,
+        read_fit_facts,
+        read_origins,
+    )
 
     project = _project(store)
     facts = dataclasses.replace(read_fit_facts(project), sidecar_problem=None)
     ran: list = []
     dialog = IdealizeProjectDialog(
         facts,
-        origins=read_model_origins(project),
+        origins=read_origins(project),
         read_plan=plan or (lambda fit: condition_plan(project, fit)),
         on_run=ran.append,
     )
@@ -500,7 +504,7 @@ def test_a_name_in_use_is_asked_about_before_the_run(qtbot, store) -> None:  # n
     with h5py.File(store.path, "r+") as f:
         for name in ("condition_id", "condition_label"):
             del f["idealization/vbconhmm"].attrs[name]
-    _fit(store, nstates=2, condition=A)  # WT_vbconhmm
+    _fit(store, nstates=2, condition=A, model_names=("WT_vbconhmm",))
     dialog, ran = _dialog(qtbot, store, mode=SHARED)
     answers = _answers(dialog)
     assert answers[KEEP].parent().isHidden()  # a shared fit replaces its model, as before
@@ -536,7 +540,7 @@ def test_enter_right_after_a_name_in_use_asks_first(qtbot, store) -> None:  # no
     """**Run** reads the plan again: a conflict that was not on screen stops it once."""
     from pyqtgraph.Qt import QtTest
 
-    _fit(store, nstates=2, condition=A)
+    _fit(store, nstates=2, condition=A, model_names=("WT_vbconhmm",))
     dialog, ran = _dialog(qtbot, store, mode=ONE)
     dialog._conditions.one.setCurrentIndex(1)  # M 1
     with qtbot.waitActive(dialog.dialog):
@@ -627,11 +631,11 @@ def test_a_fit_of_one_condition_ends_as_a_shared_fit_does(store) -> None:  # noq
 
     store.sidecar.before = fail
     with pytest.raises(CommandFailed, match="no fit"):
-        _fit(store, condition=A)
+        _fit(store, condition=A, model_names=("WT_vbconhmm",))
     token = CancelToken()
     store.sidecar.before = lambda _condition: token.cancel()
     with pytest.raises(TaskCancelled):
-        _fit(store, condition=A, cancel=token)
+        _fit(store, condition=A, model_names=("WT_vbconhmm",), cancel=token)
     assert store.models() == ["mine"]
 
 
@@ -653,15 +657,15 @@ def test_a_refit_reaches_the_models_of_single_conditions(store) -> None:  # noqa
         fit_refusal,
         fit_summary,
         read_fit_facts,
+        read_origins,
     )
-    from tether.project.idealize import read_model_origins
 
     _fit(store, conditions=(A, B, C), nstates=2)
     _make_stale(store, 0)
     refit = ProjectFit(stale_only=True)
     project = _project(store)
     facts = dataclasses.replace(read_fit_facts(project), sidecar_problem=None)
-    assert fit_refusal(refit, facts, origins=read_model_origins(project)) is None
+    assert fit_refusal(refit, facts, origins=read_origins(project)) is None
     # One stale model: the summary of a refit, with the name of that model.
     one = _fit(store, stale_only=True)
     assert "Model WT_vbconhmm: 2 states." in fit_summary(refit, one, {})
@@ -692,6 +696,21 @@ def test_a_cancelled_refit_says_which_models_are_saved(store) -> None:  # noqa: 
         "WT_vbconhmm (not started)"
     )
     assert "unchanged" not in conditions_summary(refit, result)
+
+
+def test_a_lost_lock_ends_a_refit_of_several_models(store) -> None:  # noqa: F811
+    _fit(store, conditions=(A, B, C), nstates=2)
+    _make_stale(store, 0, 2, 3)
+    project = _project(store)
+
+    def lose(condition) -> None:
+        if condition == B:
+            project.lock_path.unlink()
+
+    store.sidecar.before = lose
+    result = _fit(store, stale_only=True)
+    assert [one.state for one in result.conditions] == ["saved", "failed", "not started"]
+    assert "lock" in result.conditions[1].reason
 
 
 # --- a fit of each condition in the window (#2223) ----------------------------------------

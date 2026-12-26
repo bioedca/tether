@@ -85,7 +85,7 @@ if TYPE_CHECKING:
     from tether.gui.tasks import CancelToken, ProgressReport
     from tether.project.core import Project
     from tether.project.curation_finishes import UndecidedRule
-    from tether.project.idealize import ModelOrigin, StoredIdealization
+    from tether.project.idealize import FitCondition, StoredIdealization
     from tether.services.idealize import IdealizeRequest, IdealizeResult, ModelFacts
 
 __all__ = [
@@ -93,6 +93,7 @@ __all__ = [
     "SIDECAR_MISSING",
     "SIDECAR_REFUSAL",
     "SIDECAR_REMEDY",
+    "FitOrigin",
     "FitProgress",
     "IdealizeProjectDialog",
     "ProjectFit",
@@ -109,6 +110,7 @@ __all__ = [
     "located_sidecar",
     "outcome_message",
     "read_fit_facts",
+    "read_origins",
     "refit_models",
     "rejected_note",
     "scope_note",
@@ -156,8 +158,9 @@ class ProjectFit:
     ``nstates=None`` selects the state count by maximum ELBO over the default grid.
     ``condition=None`` fits the accepted molecules of every condition as one model, and
     ``conditions`` fits each of those conditions separately (#2223). ``model_names`` then gives
-    one name for each condition fitted (none = the label of the condition and the method), and
-    ``on_existing`` what to do when a model has the name already, as in
+    one name for each condition fitted (none = the label of the condition and the method). For
+    ``condition``, no name stores the model under ``method``, as a shared fit does; the dialog
+    always gives one. ``on_existing`` says what to do when a model has the name already, as in
     [`ConditionFitsRequest`][tether.services.condition_fits.ConditionFitsRequest]. With
     ``include_rejected`` the rejected molecules (of the condition) are fitted too: the
     **Exclude rejected** box is off (#643). With ``stale_only`` the fit refits each stored
@@ -301,21 +304,33 @@ def scope_note(rule: UndecidedRule | None, include_rejected: bool) -> str:
     return f"Fitted: {text}."
 
 
-def refit_models(
-    method: str, models: Iterable[str], origins: Mapping[str, ModelOrigin]
-) -> list[str]:
+@dataclass(frozen=True)
+class FitOrigin:
+    """Which fit made a stored model: its method, and the one condition it was made for (#2223)."""
+
+    method: str
+    condition: FitCondition | None = None
+
+
+def read_origins(project: Project) -> dict[str, FitOrigin]:
+    """Return the [`FitOrigin`][] of each stored model of *project* (a read)."""
+    stored = (project.read_idealization(name) for name in project.list_idealizations())
+    return {one.model_name: FitOrigin(one.model_type, one.condition) for one in stored}
+
+
+def refit_models(method: str, models: Iterable[str], origins: Mapping[str, FitOrigin]) -> list[str]:
     """Return which of *models* are fits with *method*, whatever their names (#2223).
 
-    *origins* are those of [`read_model_origins`][tether.project.idealize.read_model_origins].
-    A model that has none there is judged by its name, the name that a shared fit takes.
+    *origins* are those of [`read_origins`][]. A model that has none there is judged by its
+    name, the name that a shared fit takes.
     """
     return [
-        name for name in models if (origins[name].model_type if name in origins else name) == method
+        name for name in models if (origins[name].method if name in origins else name) == method
     ]
 
 
 def _stale_models(
-    method: str, models: Mapping[str, ModelFacts], origins: Mapping[str, ModelOrigin]
+    method: str, models: Mapping[str, ModelFacts], origins: Mapping[str, FitOrigin]
 ) -> list[str]:
     """Return the models of *method* that a refit can fit again: stale and not imported."""
     names = refit_models(method, models, origins)
@@ -333,7 +348,7 @@ def fit_refusal(
     facts: FitFacts,
     rejected: Mapping[str | None, int] | None = None,
     kept: Mapping[str | None, int] | None = None,
-    origins: Mapping[str, ModelOrigin] | None = None,
+    origins: Mapping[str, FitOrigin] | None = None,
 ) -> str | None:
     """Why *fit* cannot start on a project with *facts*, or ``None`` when it can.
 
@@ -447,21 +462,26 @@ def fit_project(
             result = _refit_each(project, fit, names, run, checkpoint, progress)
         else:
             result = run(_refit_request(project, fit, names[0]))
-    elif fit.conditions or fit.condition is not None:
+    elif fit.conditions or fit.model_names:
         result = _fit_conditions(project, fit, cancel, progress, _runner)
     else:
         # Read here only to say what to do when there is nothing to fit. The command chooses
         # the molecules again when the fit starts (#2221).
-        scope = fit_scopes(project)[None]
+        conditions = () if fit.condition is None else (fit.condition,)
+        scope = fit_scopes(project, conditions)[fit.condition]
         if not scope.taken(accepted_only=True, include_rejected=fit.include_rejected):
+            where = "" if fit.condition is None else f" in condition {fit.condition}"
             if fit.include_rejected:
-                raise ValueError("no molecule is accepted or rejected; curate molecules first")
-            raise ValueError("no molecule is accepted; accept molecules first")
+                raise ValueError(
+                    f"no molecule is accepted or rejected{where}; curate molecules first"
+                )
+            raise ValueError(f"no molecule is accepted{where}; accept molecules first")
         result = run(
             service.IdealizeRequest(
                 project=str(project.path),
                 method=fit.method,
                 nstates=fit.nstates,
+                conditions=conditions,
                 # The Exclude rejected box is off (#643): the rejected molecules join the fit.
                 include_rejected=fit.include_rejected,
                 overwrite=True,
@@ -541,11 +561,18 @@ def _refit_request(project: Project, fit: ProjectFit, name: str) -> IdealizeRequ
 
 def _names_to_refit(project: Project, method: str) -> list[str]:
     """Return the stale models of *method*, or, with none, the one model to say so about."""
-    from tether.project.idealize import read_model_origins
-
-    models, origins = read_fit_facts(project).models, read_model_origins(project)
+    models, origins = read_fit_facts(project).models, read_origins(project)
     names = _stale_models(method, models, origins)
     return names or [*refit_models(method, models, origins), method][:1]
+
+
+def _lock_held(project: Project) -> str | None:
+    """Return the token of the project's lock now; ``None`` with no lock that can be read."""
+    try:
+        owner = project.lock_owner()
+    except (OSError, RuntimeError):  # a lock file that is not whole
+        return None
+    return None if owner is None else owner.nonce
 
 
 def _refit_each(
@@ -562,10 +589,9 @@ def _refit_each(
     start ends the run, and the models saved before it stay.
     """
     from tether.gui.tasks import TaskCancelled
-    from tether.project.idealize import read_model_origins
-    from tether.project.lock import LockError
 
-    origins = read_model_origins(project)
+    origins = read_origins(project)
+    held = _lock_held(project)
     done: list[ConditionFit] = []
     stopped = ""
     for number, name in enumerate(names, 1):
@@ -601,8 +627,8 @@ def _refit_each(
             if isinstance(exc, SidecarUnavailable) and not done:
                 raise
             row = dataclasses.replace(row, state=FAILED, reason=str(exc))
-            if isinstance(exc, SidecarUnavailable) or isinstance(exc.__cause__, LockError):
-                stopped = str(exc)
+            if isinstance(exc, SidecarUnavailable) or _lock_held(project) != held:
+                stopped = str(exc)  # no later refit could start, or be stored
         else:
             model = next((r.refit for r in refits if r.refit is not None), None)
             if model is None:
@@ -1294,7 +1320,7 @@ class IdealizeProjectDialog:
         exclude_rejected: bool = True,
         rejected: Mapping[str | None, int] | None = None,
         undecided: Mapping[str | None, UndecidedRule] | None = None,
-        origins: Mapping[str, ModelOrigin] | None = None,
+        origins: Mapping[str, FitOrigin] | None = None,
         read_plan: Callable[[ProjectFit], FitPlan] | None = None,
         sidecar_python: str | os.PathLike[str] | None = None,
         on_run: Callable[[ProjectFit], object] | None = None,
