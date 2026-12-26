@@ -62,9 +62,10 @@ that runs Tether from a shared account can use it to give each person their own 
 
 **The format.** One JSON object: ``schema`` (the integer 1), ``recent_projects`` (a list of
 absolute paths), ``resume`` (an object from a project identity to a ``molecule_key``),
-``layout`` (an object with base64 ``geometry`` and ``state``, and the
-``section_hidden`` dock names), ``curator_name`` (a string), ``reopen_last_project``
-(a boolean), ``theme`` (one of [`THEME_MODES`][]),
+``layout`` (an object with base64 ``geometry`` and ``state``, the
+``section_hidden`` and ``docks`` names, and ``side_widths``, an object from a section id
+to an object from a side to an integer width in pixels), ``curator_name`` (a string),
+``reopen_last_project`` (a boolean), ``theme`` (one of [`THEME_MODES`][]),
 ``advance_after_curation`` (a boolean), ``detail_level`` (``simple`` or ``expert``),
 ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
 absolute ``path``, an integer ``file_size`` and a number ``mtime``), ``sidecar_python``
@@ -126,7 +127,7 @@ import stat
 import tempfile
 import time
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -590,6 +591,12 @@ class StoredLayout(NamedTuple):
     """The object names of every dock the state places, so a dock that no longer exists
     is found before Qt is given the state (#1933). Empty in a layout stored before it.
     """
+    side_widths: dict[str, dict[str, int]] | None = None
+    """The width of each side dock area, by section id and by side (#2289).
+
+    Qt's state holds one width for each area, which the sections share. A section that is not
+    here was never shown with its docks. ``None`` in a layout stored before it.
+    """
 
 
 def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
@@ -601,8 +608,23 @@ def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
     if geometry is None or state is None:
         return None
     return StoredLayout(
-        geometry, state, _names(value.get("section_hidden")), _names(value.get("docks"))
+        geometry,
+        state,
+        _names(value.get("section_hidden")),
+        _names(value.get("docks")),
+        _side_widths(value.get("side_widths")),
     )
+
+
+def _side_widths(value: object) -> dict[str, dict[str, int]] | None:
+    """Return the widths of ``value`` that are whole pixels above 0, or ``None`` for no object."""
+    if not isinstance(value, dict):
+        return None
+    return {
+        section: {side: width for side, width in sides.items() if type(width) is int and width > 0}
+        for section, sides in value.items()
+        if isinstance(sides, dict)
+    }
 
 
 def _names(value: object) -> tuple[str, ...]:
@@ -616,19 +638,23 @@ def record_layout(
     *,
     section_hidden: Iterable[str] = (),
     docks: Iterable[str] = (),
+    side_widths: Mapping[str, Mapping[str, int]] | None = None,
 ) -> Path:
     """Store the main window's ``saveGeometry`` and ``saveState`` bytes.
 
     ``section_hidden`` names the docks hidden only because their section was not current
-    ([`StoredLayout.section_hidden`][]), and ``docks`` every dock the state places
-    ([`StoredLayout.docks`][]).
+    ([`StoredLayout.section_hidden`][]), ``docks`` every dock the state places
+    ([`StoredLayout.docks`][]), and ``side_widths`` the width of each side dock area in each
+    section ([`StoredLayout.side_widths`][]).
     """
-    encoded = {
+    encoded: dict[str, Any] = {
         "geometry": base64.b64encode(bytes(geometry)).decode("ascii"),
         "state": base64.b64encode(bytes(state)).decode("ascii"),
         "section_hidden": sorted({str(name) for name in section_hidden}),
         "docks": sorted({str(name) for name in docks}),
     }
+    if side_widths is not None:
+        encoded["side_widths"] = {section: dict(sides) for section, sides in side_widths.items()}
 
     def mutate(data: dict[str, Any]) -> None:
         data[_LAYOUT] = encoded
