@@ -195,6 +195,51 @@ def test_a_seed_with_no_label_that_trains_gives_way_to_the_older_one(store) -> N
     assert P.pending_seeds(path) == {cond_a: newest}
 
 
+def _hold_for_review(path: Path, ids: list[str]) -> None:
+    """Mark the molecules as carried by a re-extraction and not reviewed yet (ADR-0136)."""
+    from tether.io import generations
+
+    with h5py.File(path, "r+") as f:
+        f.require_group(generations._GROUP)
+        generations.append_label_reviews(f, dict.fromkeys(ids, generations.PENDING_LABEL_REVIEW))
+
+
+def _drop_features(path: Path, ids: list[str]) -> None:
+    with h5py.File(path, "r+") as f:
+        table = f["features/table"]
+        rows = table[()]
+        kept = rows[[_text(mid) not in ids for mid in rows["molecule_id"]]]
+        attrs = dict(table.attrs)
+        del f["features/table"]
+        f["features"].create_dataset("table", data=kept, dtype=rows.dtype).attrs.update(attrs)
+
+
+@pytest.mark.parametrize("hold_out", [_hold_for_review, _drop_features])
+def test_a_seed_whose_labels_a_fit_holds_out_gives_way_to_the_older_one(store, hold_out) -> None:
+    """The seed that counts is one whose labels are in the rows that a fit trains on."""
+    from tether.imaging.extract import read_molecules
+    from tether.project.condition_model import condition_training_set
+    from tether.project.conditions import read_condition_keys, rekey_condition, sync_conditions
+
+    path, cond_a, cond_b = store
+    sync_conditions(path)
+    first = _seed(path, cond_a, _record(path, T1))
+    newest = _seed(path, cond_b, _record(path, T2))
+    rows = read_molecules(path)
+    ids = {
+        cond: [_text(r["molecule_id"]) for r in rows if _text(r["condition_id"]) == cond]
+        for cond in (cond_a, cond_b)
+    }
+    rekey_condition(path, cond_b, read_condition_keys(path)[cond_a], confirm=True)
+    hold_out(path, ids[cond_b][:-1])
+    assert P.pending_seeds(path) == {cond_a: newest}  # one of its labels still trains
+    hold_out(path, ids[cond_b][-1:])
+    assert condition_training_set([path], cond_a).molecule_ids == ids[cond_a]
+    assert P.pending_seeds(path) == {cond_a: first}
+    hold_out(path, ids[cond_a])
+    assert P.pending_seeds(path) == {}
+
+
 def test_a_seed_that_a_correction_took_elsewhere_is_not_replaced(store) -> None:
     """Two seeds of one condition id, of which the first now backs another condition."""
     from tether.io.filename import ConditionKey

@@ -16,11 +16,12 @@ with no row reads as before. The ``state`` of a row is ``waiting`` until a saved
 record. Then it is ``recorded``, and each earlier waiting row of the same condition is
 ``replaced``, because a model has one seed record.
 
-**Whose seed it is.** A waiting row counts only while a molecule that nobody has accepted or
-rejected has, as its latest provisional label, one that this seed wrote: that is a label that
-a fit trains on. The row belongs to the condition that this molecule has **now**. So a row
-whose labels were never written, or are not in this file, counts for no condition, and a
-corrected condition keeps its seed.
+**Whose seed it is.** A waiting row counts only while a label that this seed wrote is one that
+a fit trains on. That is the latest provisional label of a molecule that has feature values,
+that nobody has accepted or rejected, and that does not wait for a review after a
+re-extraction. The row belongs to the condition that this molecule has **now**. So a row whose
+labels were never written, or are not in this file, counts for no condition, and a corrected
+condition keeps its seed.
 
 As for every module-level ``r+`` writer in this package, the single-writer ``.lock`` is the
 caller's responsibility; [`holding_for_seed`][] holds it for a write.
@@ -173,13 +174,16 @@ def _record(row: np.void, project: Path) -> SeedRecord:
     )
 
 
-def _seeded_conditions(f: Any, *, undecided: bool) -> dict[tuple[str, str] | None, set[str]]:
+def _seeded_conditions(f: Any, *, training: bool) -> dict[tuple[str, str] | None, set[str]]:
     """Return the conditions of the open file ``f`` that hold labels of each seed now.
 
     A seed is its timestamp and the condition that it seeded. A molecule counts for the seed
-    that wrote its latest provisional label; with ``undecided``, only while nobody has accepted
-    or rejected it, as a decision takes the place of the label in a fit.
+    that wrote its latest provisional label; with ``training``, only while a fit would train on
+    that label, by the rule of [`tether.project.condition_model`][]: nobody has accepted or
+    rejected the molecule, it does not wait for a review after a re-extraction, and it has
+    feature values. A project with no feature table has no fit, so the last test is left out.
     """
+    from tether.io.generations import pending_label_ids_in  # noqa: PLC0415
     from tether.io.schema import TABLE  # noqa: PLC0415
     from tether.project.labels import (  # noqa: PLC0415
         LABEL_SOURCE_CROSS_CONDITION,
@@ -197,13 +201,23 @@ def _seeded_conditions(f: Any, *, undecided: bool) -> dict[tuple[str, str] | Non
             seed_of[_text(row["molecule_key"])] = (
                 (_text(row["timestamp"]), _text(row["condition_id"])) if seeded else None
             )
-    table = f["molecules"][TABLE]
+    held_out = pending_label_ids_in(f) if training else frozenset()
+    features = f.get(f"features/{TABLE}") if training else None
+    featured = None if features is None else {_text(mid) for mid in features["molecule_id"][:]}
     out: dict[tuple[str, str] | None, set[str]] = {}
-    for key, cond, label in zip(
-        table["molecule_key"][:], table["condition_id"][:], table["curation_label"][:], strict=True
-    ):
-        if not undecided or int(label) == uncurated:
-            out.setdefault(seed_of.get(_text(key)), set()).add(_text(cond))
+    for row in f["molecules"][TABLE].fields(
+        ["molecule_id", "molecule_key", "condition_id", "curation_label"]
+    )[()]:
+        mid = _text(row["molecule_id"])
+        if training and (
+            int(row["curation_label"]) != uncurated
+            or mid in held_out
+            or (featured is not None and mid not in featured)
+        ):
+            continue
+        out.setdefault(seed_of.get(_text(row["molecule_key"])), set()).add(
+            _text(row["condition_id"])
+        )
     return out
 
 
@@ -221,7 +235,7 @@ def pending_seeds(path: str | Path) -> dict[str, SeedRecord]:
         rows = _rows(f)
         if rows is None:
             return {}
-        conditions = _seeded_conditions(f, undecided=True)
+        conditions = _seeded_conditions(f, training=True)
     out: dict[str, SeedRecord] = {}
     for row in rows:
         if _text(row["state"]) == _WAITING:
@@ -262,7 +276,7 @@ def settle_seed(path: str | Path, condition_id: str, record: SeedRecord) -> bool
             )
             if found is None:
                 return False
-            conditions = _seeded_conditions(f, undecided=False)
+            conditions = _seeded_conditions(f, training=False)
         now = _utc_now_iso()
         seeded = _text(rows[found]["condition_id"])
         for i in waiting:
