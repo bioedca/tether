@@ -4295,8 +4295,9 @@ class TetherShell:
         try:
             cid = self._condition_of_row(row)
             session = self._model_sessions.get(cid) if cid is not None else None
-            if selected and session is not None:
-                session.recheck()
+            ended = selected and session is not None and session.recheck()
+            if ended and self._retrain_movie is not None:  # its offer named the file that is gone
+                self._offer_retrain(self._retrain_movie)
             text = "" if session is None else session.summary()
             seed = self._seed_text(session)
             actions = self._model_actions(session)

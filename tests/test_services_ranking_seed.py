@@ -650,8 +650,9 @@ def test_a_session_keeps_why_a_model_file_is_refused_until_it_is_gone(
         session.close()
 
 
-def test_a_loaded_model_whose_file_changed_asks_for_a_new_load(tmp_path) -> None:
-    """The model stays loaded, and a retrain is off with the reason (#2386)."""
+@pytest.mark.parametrize("later", [None, "the project became read-only"])
+def test_a_loaded_model_whose_file_changed_asks_for_a_new_load(tmp_path, later) -> None:
+    """A retrain is off with the reason; with the file gone, the next fit is a first one (#2386)."""
     from tether.ml.persistence import save_model
     from tether.services.ranking import ModelSession
 
@@ -667,10 +668,17 @@ def test_a_loaded_model_whose_file_changed_asks_for_a_new_load(tmp_path) -> None
         assert session.model is not None
         assert "changed after it was loaded" in session.unavailable
         assert "Load model…" in session.summary()
-        session.unavailable = "the project became read-only"  # a later reason
+        assert not session.recheck()  # the file is there
         path.unlink()
-        session.recheck()
-        assert session.unavailable == "the project became read-only"
+        if later is not None:  # a later reason stays, and the model still sorts the list
+            session.unavailable = later
+            assert session.recheck()
+            assert session.unavailable == later and session.model is not None
+            return
+        assert session.recheck()
+        assert session.unavailable is None and not session.owner
+        assert "makes the first one" in session.summary()
+        assert session.take_parent() == (None, None)
     finally:
         session.close()
 

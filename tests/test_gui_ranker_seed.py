@@ -407,11 +407,15 @@ def test_the_dock_offers_seed_and_retrain_again_once_the_file_is_gone(
     buttons = [panel.button("seed"), panel.button("retrain")]
     shell.molecule_list.setCurrentRow(shell._list_row(b_row + 1))  # the file is still there
     assert not any(b.isEnabled() for b in buttons)
+    assert shell.finish_movie()
+    assert "unavailable: the model file is not loaded" in panel.offer_text
     model_b.unlink()
     assert not any(b.isEnabled() for b in buttons)
     shell.molecule_list.setCurrentRow(shell._list_row(b_row + 2))
     assert all(b.isEnabled() for b in buttons), [b.toolTip() for b in buttons]
     assert "A retrain makes the first one" in panel.condition_model_text
+    assert "unavailable" not in panel.offer_text, panel.offer_text
+    assert f"the model of condition {cond_b} on the labels" in panel.offer_text
     assert _seed_rows(path, cond_b) == []
 
 

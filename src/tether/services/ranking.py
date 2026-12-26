@@ -597,22 +597,27 @@ class ModelSession:
         )
         return problem
 
-    def recheck(self) -> None:
-        """Forget a refusal for a model file that was not loaded, once that file is gone (#2386).
+    def recheck(self) -> bool:
+        """End a refusal for a model file that was not loaded, once that file is gone (#2386).
 
-        Looks for the file only while the session keeps such a refusal. A file that cannot be
-        looked for keeps it.
+        The session is then as a new one with no file: an earlier version that it had loaded is
+        dropped with its lock, because no fit can continue it. Looks for the file only while the
+        session keeps such a refusal; a file that cannot be looked for keeps it. Returns whether
+        the refusal ended.
         """
         if self._file_refused is None:
-            return
+            return False
         try:
             self.path.stat()
         except FileNotFoundError:
             if self.unavailable == self._file_refused:  # not a later reason, such as a lock
-                self.unavailable = None
+                self.close()
+                self.model = self.sha256 = self.unavailable = None
             self.problem = self._file_refused = None
+            return True
         except OSError:
-            return
+            pass
+        return False
 
     def _load(self, *, trust_file: bool = False) -> None:
         from tether.ml.persistence import PortableModelError, load_model  # noqa: PLC0415
