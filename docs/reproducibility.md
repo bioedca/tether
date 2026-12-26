@@ -449,7 +449,7 @@ else holds apparent E.
 | Where | What it shows when you choose corrected E | How the E is recorded |
 |---|---|---|
 | The trace panel, on Curate and correct | Corrected E of each molecule with a valid α and γ. A molecule without them stays on apparent E, with a note on the FRET plot. | The FRET axis reads `corrected E` or `apparent E`. Nothing is written to the project or to a file. |
-| FRET-efficiency histogram (A1), and FRET-efficiency histogram with bootstrap band (A1), on Analyze | Corrected E of each molecule with a valid α and γ. The other molecules are left out, and the plot says how many. | The x-axis reads *Corrected FRET efficiency E* or *Apparent FRET efficiency E*. Nothing is written. |
+| FRET-efficiency histogram, and FRET-efficiency histogram with bootstrap band, on Analyze | Corrected E of each molecule with a valid α and γ. The other molecules are left out, and the plot says how many. | The x-axis reads *Corrected FRET efficiency E* or *Apparent FRET efficiency E*. Nothing is written. |
 | A figure of one of those two histograms, exported with `export_figure` | The E of the histogram that it draws. | The axis, as on Analyze. In the provenance file, `efficiency` (`apparent` or `corrected`) and `n_uncorrected` in each record of `parameters.series` (note 1). With `data_csv=True`, the unit of the E columns names the E. |
 | Every other plot on Analyze | Apparent E, where the plot draws E at all. | Each axis of E says apparent E, and a warning above each such plot says the same. |
 | The idealization and its state means | Apparent E, the E that the model was fitted on. | The sample paragraph below says so. |

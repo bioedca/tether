@@ -22,6 +22,10 @@ it; a recipe is copied as the registry records it (ADR-0166).
 * **Verify.** [`verify_package`][] reads a package again and returns each problem: a file
   that is missing, has another size or checksum or is not listed, and a link that does not
   agree with the project copy in the package. An empty result means the package is whole.
+* **Analysis sets and results (#1853).** A package can also hold the record of a frozen
+  analysis set (#934), and of a result snapshot (#943) with its data tables. The projects
+  that take part in the set enter too. The file of a record is the JSON text that the
+  project stores, so its SHA-256 is the one that the project and the other records name.
 
 A project is copied byte for byte. It can hold the path of a movie outside its folder and
 the names of its curators, which the README of the package says.
@@ -35,7 +39,7 @@ import os
 import re
 import shutil
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
@@ -43,7 +47,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
+    from tether.project.analysis_sets import AnalysisSetVersion, ProjectLink
     from tether.project.jobs import CancelToken
+    from tether.project.snapshots import ResultSnapshot
     from tether.project.sources import SourceRecord
 
 __all__ = [
@@ -66,15 +72,15 @@ __all__ = [
 ]
 
 PACKAGE_FORMAT = "tether-package"
-#: The newest manifest version this Tether reads and the one it writes.
-PACKAGE_VERSION = 1
+#: The newest manifest version this Tether reads. It writes the lowest one that holds the
+#: entries: 2 with an analysis set or a result snapshot, else 1 (ADR-0166).
+PACKAGE_VERSION = 2
 MANIFEST_NAME = "manifest.json"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 README_NAME = "README.txt"
 
 #: Each entry kind and the folder of its files. ``movie_frame`` files stay beside their
-#: ``.vsi`` movie. ``analysis_set`` and ``result_snapshot`` are named now and written by
-#: #1853 (ADR-0166).
+#: ``.vsi`` movie. A ``result_table`` is a data table of a result snapshot (#1853).
 _FOLDERS = {
     "project": "projects",
     "movie": "movies",
@@ -84,14 +90,18 @@ _FOLDERS = {
     "map": "maps",
     "analysis_set": "analysis-sets",
     "result_snapshot": "results",
+    "result_table": "results",
 }
 ENTRY_KINDS = tuple(_FOLDERS)
 _RELS = ("source", "part_of", "calibration")
+#: The kinds that a project stores as records and not as files (#1853). Their links have the
+#: rels ``record``, ``member``, ``movie``, ``analysis_set``, ``result`` and ``table``.
+_RECORD_KINDS = ("analysis_set", "result_snapshot", "result_table")
 #: The kinds of a source registry file (#912); a ``.vsi`` one of each has frame files.
 _SOURCE_KINDS = ("movie", "bead_video", "map_image")
 _CHUNK = 1 << 20
 #: What the read of a file that is not a whole Tether project can raise.
-_PROJECT_ERRORS = (OSError, KeyError, RuntimeError, TypeError, ValueError)
+_PROJECT_ERRORS = (AttributeError, OSError, KeyError, RuntimeError, TypeError, ValueError)
 
 _README_FOLDERS = {
     "projects": "The Tether project files (.tether). Each is an HDF5 file: h5py or any HDF5 "
@@ -102,8 +112,13 @@ _README_FOLDERS = {
     "map-sources": "The bead videos and map images that the projects record as the sources "
     "of a channel map.",
     "maps": "The map files that the projects used to bring the two channels together.",
-    "analysis-sets": "The frozen analysis sets.",
-    "results": "The result snapshots.",
+    "analysis-sets": "The frozen analysis sets, each a JSON file: the projects, the movies "
+    "and the molecules that were analyzed together, with the frames of each molecule and the "
+    "correction version of each project.",
+    "results": "The result snapshots, each a JSON file: what one exported figure shows, the "
+    "analysis set and the fits that it was made from, its settings, and the name, the size "
+    "and the SHA-256 checksum of each file of the export. The data tables of the figure are "
+    "CSV files here. The figure files are not in the package.",
 }
 
 
@@ -122,7 +137,8 @@ class PlannedFile:
     ``identity`` is the checksum the copy must have: the one its project records, or for a
     ``.vsi`` movie its content checksum (ADR-0153). It is ``""`` for a frame file, which the
     content checksum of its movie covers. ``source`` is a local path and never enters the
-    manifest.
+    manifest. ``data`` is the content of a file that the project at ``source`` stores as a
+    record (#1853), and ``None`` for a file to copy.
     """
 
     source: Path
@@ -131,6 +147,7 @@ class PlannedFile:
     size: int
     identity: str
     links: tuple[Mapping[str, str], ...] = ()
+    data: bytes | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -162,7 +179,8 @@ class PackagePlan:
     ``placeholders`` names each project and map file that was not read because a cloud
     provider keeps its data (``download=False`` only, #1899), and ``source_placeholders``
     each source whose data, or the data of a frame file of it, the copy would download
-    (``download=False`` only, #2204).
+    (``download=False`` only, #2204). ``notes`` says what changed in the projects since an
+    analysis set was frozen or a result was exported: it does not stop the package (#1853).
     """
 
     files: tuple[PlannedFile, ...]
@@ -173,6 +191,7 @@ class PackagePlan:
     unverified_sources: tuple[Path, ...] = ()
     placeholders: tuple[str, ...] = ()
     source_placeholders: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -289,10 +308,284 @@ def _records(project_path: Path) -> list[tuple[SourceRecord, str]]:
     return found
 
 
+@dataclass
+class _Chosen:
+    """The records of one project that go into a package (#1853)."""
+
+    owner: Path
+    sets: dict[str, AnalysisSetVersion] = field(default_factory=dict)
+    results: dict[str, ResultSnapshot] = field(default_factory=dict)
+
+    def add(self, record: AnalysisSetVersion | ResultSnapshot) -> None:
+        """Add a frozen version, or a result snapshot with the version it was made from."""
+        from tether.project.snapshots import ResultSnapshot  # noqa: PLC0415
+
+        if isinstance(record, ResultSnapshot):
+            self.results[record.instance] = record
+            record = record.analysis_set()
+        self.sets[record.instance] = record
+
+    @property
+    def references(self) -> list[str]:
+        """Each project reference that the sets name."""
+        return sorted({ref for version in self.sets.values() for ref in version.projects})
+
+
+def _choose_records(
+    paths: Iterable[Path], analysis_sets: Iterable[str], results: Iterable[str], download: bool
+) -> tuple[list[_Chosen], dict[Path, str]]:
+    """Find each named record in the projects; also return why a project was not read.
+
+    Raises [`PackageError`][] for a name of no record or of several. The first is not known,
+    and not raised, while a project was not read.
+    """
+    from tether.project.analysis_sets import (  # noqa: PLC0415
+        _same_file,
+        read_analysis_set_versions,
+        read_analysis_sets,
+    )
+    from tether.project.snapshots import read_result_snapshots  # noqa: PLC0415
+    from tether.services.movie_locations import is_placeholder  # noqa: PLC0415
+
+    held: dict[str, list[tuple[Path, frozenset[str], Any]]] = {"analysis set": [], "result": []}
+    unread: dict[Path, str] = {}
+    files: list[Path] = []
+    # One file at two paths is read one time, and not at a link to it: the paths of the other
+    # projects that it stores start at its own folder.
+    for path in sorted(paths, key=Path.is_symlink):
+        if any(_same_file(path, p) for p in files):
+            continue
+        files.append(path)
+        if not download and is_placeholder(path):
+            unread[path] = "a cloud provider keeps its data"
+            continue
+        try:
+            for set_id, latest in read_analysis_sets(path).items():
+                for v in read_analysis_set_versions(path, set_id):
+                    names = (set_id, v.definition.name, latest.definition.name)
+                    known = frozenset(f"{name}/v{v.version}" for name in names)
+                    held["analysis set"].append((path, known, v))
+            for r in read_result_snapshots(path):
+                held["result"].append((path, frozenset((str(r.version), r.instance)), r))
+        except _PROJECT_ERRORS as exc:
+            unread[path] = str(exc)
+    chosen: dict[Path, _Chosen] = {}
+    for what, wanted in (("analysis set", analysis_sets), ("result", results)):
+        for name in dict.fromkeys(wanted):
+            found = [(path, record) for path, known, record in held[what] if name in known]
+            if len(found) == 1:
+                ((path, record),) = found
+                chosen.setdefault(path, _Chosen(path)).add(record)
+            elif found:
+                raise PackageError(
+                    f"{name!r} names more than one {what}; give its id, and only one project "
+                    "that holds it:",
+                    (f"{record.instance} in {path}" for path, record in found),
+                )
+            elif not unread:
+                every = [f"{' or '.join(sorted(k))} in {path}" for path, k, _ in held[what]]
+                raise PackageError(
+                    f"the projects have no {what} {name!r}. They have:", every or ["none"]
+                )
+    return list(chosen.values()), unread
+
+
+def _member_path(link: ProjectLink, given: Iterable[Path], download: bool) -> Path | None:
+    """Return the file of a linked project: at its stored path, or one of ``given``.
+
+    A file that cannot be read, or that is a placeholder, is returned at the stored path only,
+    and only when no other path has the project: the plan then lists it with the reason.
+    """
+    from tether.project.analysis_sets import _is_linked, _same_file  # noqa: PLC0415
+    from tether.services.movie_locations import is_placeholder  # noqa: PLC0415
+
+    given = list(given)
+    stored = next((p for p in given if _same_file(p, link.path)), link.path)
+    unread = None
+    for path in dict.fromkeys((stored, *given)):
+        if not path.is_file():
+            continue
+        unknown = not download and is_placeholder(path)
+        try:
+            if not unknown and _is_linked(path, link):
+                return path
+        except _PROJECT_ERRORS:
+            unknown = True
+        if unknown and path == stored:
+            unread = path
+    return unread
+
+
+def _member_paths(
+    chosen: _Chosen, given: Iterable[Path], download: bool
+) -> tuple[dict[str, Path], list[str]]:
+    """Return the file of each project of the sets, by reference, and each one not found."""
+    from tether.project.analysis_sets import OWNER, read_project_links  # noqa: PLC0415
+
+    links = read_project_links(chosen.owner)
+    others = [path for path in given if path != chosen.owner]
+    members = {OWNER: chosen.owner}
+    missing = []
+    for ref in chosen.references:
+        if ref == OWNER:
+            continue
+        path = _member_path(links[ref], others, download)
+        if path is not None:
+            members[ref] = path
+            continue
+        missing.append(
+            f"{chosen.owner.name}: the project {links[ref].path.name}, which takes part in the "
+            f"analysis set, is not at {links[ref].path}; give its file as a project too"
+        )
+    return members, missing
+
+
+def _movie_sources(records: Iterable[SourceRecord]) -> dict[str, tuple[str, ...]]:
+    """Return the source ids of each movie, by ``movie_id``."""
+    found: dict[str, tuple[str, ...]] = {}
+    for r in records:
+        if r.role == "movie" and r.movie_id:
+            found[r.movie_id] = (*found.get(r.movie_id, ()), r.source_id)
+    return found
+
+
+def _molecule_ids(project_path: Path) -> set[str]:
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(project_path, "r") as f:
+        return {_text(i) for i in f["molecules"]["table"]["molecule_id"]}
+
+
+def _record_files(
+    chosen: _Chosen,
+    members: Mapping[str, tuple[Path, str]],
+    movies: Mapping[str, Mapping[str, tuple[str, ...]]],
+) -> tuple[list[PlannedFile], list[str]]:
+    """Return the file of each record with its links, and what the projects do not have.
+
+    ``members`` gives, for each project reference, its file and its path in the package, and
+    ``movies`` the [`_movie_sources`][] of each project by that path. The plan calls this with
+    the projects, and the verify with their copies in the package, so the two agree.
+    """
+    from tether.project.analysis_sets import OWNER  # noqa: PLC0415
+
+    owner = members[OWNER][1]
+    problems: list[str] = []
+    files: list[PlannedFile] = []
+
+    def made_from(refs: Iterable[str], used: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
+        """Return the links to the projects ``refs`` and to the ``(ref, movie)`` pairs."""
+        links = [
+            {"rel": "member", "project": members[ref][1], "ref": ref, "owner": owner}
+            for ref in refs
+        ]
+        for ref, movie in sorted(set(used)):
+            path, place = members[ref]
+            sources = movies[place].get(movie, ())
+            if movie and not sources:  # traces imported with no movie have the id ""
+                problems.append(f"{path.name} has no source record of the movie {movie}")
+            links += [{"rel": "movie", "project": place, "source_id": s} for s in sources]
+        return links
+
+    def add(kind: str, name: str, data: bytes, sha256: str, links: list[dict[str, str]]) -> str:
+        place = _place(kind, sha256, name)
+        files.append(PlannedFile(chosen.owner, place, kind, len(data), sha256, tuple(links), data))
+        return place
+
+    names = {i: f"{v.set_id}-v{v.version}.json" for i, v in chosen.sets.items()}
+    results_of: dict[str, list[dict[str, str]]] = {instance: [] for instance in chosen.sets}
+    for result in chosen.results.values():
+        instance = f"{result.set_id}/v{result.set_version}"
+        version = chosen.sets[instance]
+        if version.sha256 != result.set_sha256:
+            problems.append(f"the result {result.version} names another version {instance}")
+        drawn = result.recipe["project"]
+        read = {i for series in result.series for i in series.molecule_ids}
+        used = (
+            (m.project, m.movie_id)
+            for m in version.molecules
+            if m.project == drawn and m.molecule_id in read
+        )
+        links = [
+            {
+                "rel": "record",
+                "project": owner,
+                "snapshot_id": result.snapshot_id,
+                "snapshot_version": str(result.version),
+            },
+            {
+                "rel": "analysis_set",
+                "entry": _place("analysis_set", version.sha256, names[instance]),
+            },
+            *made_from([drawn], used),
+        ]
+        name = f"{result.snapshot_id}-v{result.version}.json"
+        place = add("result_snapshot", name, result.document.encode(), result.sha256, links)
+        results_of[instance].append({"rel": "result", "entry": place})
+        for table, file in result.tables.items():
+            try:
+                data = result.table(table).encode()
+            except KeyError:
+                problems.append(
+                    f"{chosen.owner.name} does not have the data table {table!r} of the result "
+                    f"{result.version}: it is a copy of some molecules. Give the project that "
+                    "the figure was exported from"
+                )
+                continue
+            links = [{"rel": "table", "entry": place, "table": table}]
+            add("result_table", file.file, data, file.sha256, links)
+    for instance, version in chosen.sets.items():
+        for ref in version.projects:
+            path = members[ref][0]
+            frozen = {m.molecule_id for m in version.molecules if m.project == ref}
+            if gone := len(frozen - _molecule_ids(path)):
+                problems.append(
+                    f"{path.name} does not have {gone} molecule(s) of the analysis set "
+                    f"{version.definition.name!r}, version {version.version}: it is a copy of "
+                    "some molecules, or they were extracted again. Give the project that the "
+                    "set was frozen in, or freeze a new version"
+                )
+        links = [
+            {
+                "rel": "record",
+                "project": owner,
+                "set_id": version.set_id,
+                "set_version": str(version.version),
+                "name": version.definition.name,
+            },
+            *made_from(version.projects, ((m.project, m.movie_id) for m in version.movies)),
+            *results_of[instance],
+        ]
+        add("analysis_set", names[instance], version.document.encode(), version.sha256, links)
+    return files, problems
+
+
+def _changes_of(chosen: _Chosen, members: Mapping[str, Path]) -> list[str]:
+    """Say what changed since each set was frozen and each result was exported.
+
+    ``members`` gives the file of each project by reference, which can be at a new path.
+    """
+    notes = []
+    for v in chosen.sets.values():
+        if changes := v.changes(members):
+            notes.append(
+                f"the data changed after version {v.version} of the analysis set "
+                f"{v.definition.name!r} was frozen: " + "; ".join(changes)
+            )
+    notes += [
+        f"the result {r.version} is stale: its analysis set or its fit has a newer version"
+        for r in chosen.results.values()
+        if r.stale is not None
+    ]
+    return notes
+
+
 def plan_package(
     projects: Iterable[str | os.PathLike[str]],
     *,
     map_files: Iterable[str | os.PathLike[str]] = (),
+    analysis_sets: Iterable[str] = (),
+    results: Iterable[str] = (),
     located: Mapping[tuple[str | os.PathLike[str], str], str | os.PathLike[str]] | None = None,
     download: bool = True,
     cancel: CancelToken | None = None,
@@ -304,6 +597,15 @@ def plan_package(
 
     A map file is given in ``map_files``, because a project records only its name and its
     checksum (ADR-0146). Each one must be the map file of a calibration of a project.
+
+    ``analysis_sets`` names each frozen version of an analysis set to put in the package, as
+    ``<name or id of the set>/v<version>``, and ``results`` each result snapshot, by its
+    version number or its id ``<snapshot id>/v<version>``. One of ``projects`` must hold it.
+    A result enters with its data tables and with its analysis set, and each project that
+    takes part in a set enters too, from the path that the owner of the set records or as one
+    of ``projects`` (#1853). A project that no longer has a molecule, a movie or a data table
+    of a record is listed in ``missing``. Data that changed since the record was made is in
+    ``notes``, and does not stop the package.
 
     ``located`` maps a project and a source id, the ``project`` and the ``source_id`` of a
     [`MissingSource`][], to the file to use in the place of the path that the project
@@ -324,8 +626,9 @@ def plan_package(
     Raises
     ------
     PackageError
-        If no project is given, or a map file is the map of no calibration. The second is
-        not known, and not raised, while a project was not read.
+        If no project is given, a map file is the map of no calibration, or no project has
+        a named analysis set or result, or several have it. A map or a record that no
+        project has is not known, and not raised, while a project was not read.
     """
     from tether.imaging.map_asset import project_map_links  # noqa: PLC0415
     from tether.io.movie_identity import frame_files  # noqa: PLC0415
@@ -346,6 +649,20 @@ def plan_package(
     }
     duplicates: list[PlannedFile] = []
     unverified_sources: list[Path] = []
+    chosen: list[_Chosen] = []
+    unread: dict[Path, str] = {}
+    members: list[dict[str, Path]] = []
+    projects_unread = False
+    analysis_sets, results = tuple(analysis_sets), tuple(results)
+    if analysis_sets or results:
+        chosen, unread = _choose_records(paths, analysis_sets, results, download)
+        given = tuple(paths)
+        for records in chosen:
+            found, gone = _member_paths(records, given, download)
+            missing += gone
+            projects_unread = projects_unread or bool(gone)
+            members.append(found)
+            paths = sorted({*paths, *found.values()})
 
     def add(planned: PlannedFile) -> None:
         held = files.get(planned.path)
@@ -355,7 +672,13 @@ def plan_package(
         both = planned.links if held is None else (*held.links, *planned.links)
         links = tuple({_link_key(link): link for link in both}.values())
         files[planned.path] = PlannedFile(
-            planned.source, planned.path, planned.kind, planned.size, planned.identity, links
+            planned.source,
+            planned.path,
+            planned.kind,
+            planned.size,
+            planned.identity,
+            links,
+            planned.data,
         )
 
     maps: dict[str, tuple[Path, int]] = {}
@@ -374,7 +697,8 @@ def plan_package(
             continue
         maps.setdefault(checksum, (map_path, size))
     used_maps: set[str] = set()
-    projects_unread = False
+    places: dict[Path, str] = {}
+    movies: dict[str, dict[str, tuple[str, ...]]] = {}
     for path in paths:
         if not download and is_placeholder(path):
             placeholders.append(placeholder_text(path.name, path))
@@ -389,6 +713,8 @@ def plan_package(
             continue
         project = _place("project", checksum, path.name)
         add(PlannedFile(path, project, "project", size, checksum))
+        places[path] = project
+        movies[project] = _movie_sources(record for record, _ in records)
         for record, identity in records:
             local = found_at.get((path, record.source_id)) or record.resolve(path)
             label = f"{path.name}: {record.original_name} ({record.source_id})"
@@ -452,6 +778,24 @@ def plan_package(
             }
             place = _place("map", map_link.sha256.lower(), map_path.name)
             add(PlannedFile(map_path, place, "map", size, map_link.sha256.lower(), (link,)))
+    for path in sorted(unread.keys() & places.keys()):
+        missing.append(
+            f"{path.name}: its analysis sets and results cannot be read ({unread[path]})"
+        )
+    notes: list[str] = []
+    for records, found in zip(chosen, members, strict=True):
+        if set(found.values()) - places.keys() or set(records.references) - found.keys():
+            continue  # a project of the set was not found or not read; the plan names it
+        packed = {ref: (path, places[path]) for ref, path in found.items()}
+        try:
+            record_files, problems = _record_files(records, packed, movies)
+            notes += _changes_of(records, found)
+        except _PROJECT_ERRORS as exc:
+            missing.append(f"{records.owner.name}: a record cannot be read ({exc})")
+            continue
+        missing += problems
+        for planned in record_files:
+            add(planned)
     unused = sorted(str(p) for sha, (p, _) in maps.items() if sha not in used_maps)
     if unused and not projects_unread:
         raise PackageError("these map files are the map of no calibration:", unused)
@@ -464,7 +808,13 @@ def plan_package(
         tuple(dict.fromkeys(unverified_sources)),
         tuple(placeholders),
         tuple(source_placeholders.values()),
+        tuple(notes),
     )
+
+
+def _manifest_version(kinds: Iterable[str]) -> int:
+    """Return the lowest manifest version that holds entries of ``kinds`` (ADR-0166)."""
+    return 2 if any(kind in _RECORD_KINDS for kind in kinds) else 1
 
 
 def _readme(paths: Iterable[str], tether_version: str) -> str:
@@ -498,7 +848,8 @@ def shared_bytes(plan: PackagePlan) -> int:
         ManifestEntry(f.path, f.kind, f.size, f.identity or "0" * 64, f.links) for f in plan.files
     )
     now = datetime.now(UTC).isoformat(timespec="microseconds")
-    manifest = Manifest(PACKAGE_VERSION, now, version, readme, entries)
+    number = _manifest_version(f.kind for f in plan.files)
+    manifest = Manifest(number, now, version, readme, entries)
     return len(readme.encode("utf-8")) + len(manifest.to_json().encode("utf-8"))
 
 
@@ -554,7 +905,12 @@ def write_package(
         for planned in plan.files:
             target = output / planned.path
             target.parent.mkdir(parents=True, exist_ok=True)
-            size, checksum = _sha256(planned.source, cancel, advance, copy_to=target)
+            if planned.data is None:
+                size, checksum = _sha256(planned.source, cancel, advance, copy_to=target)
+            else:
+                target.write_bytes(planned.data)
+                size, checksum = len(planned.data), hashlib.sha256(planned.data).hexdigest()
+                advance(size)
             entries.append(ManifestEntry(planned.path, planned.kind, size, checksum, planned.links))
 
         def asked(_: int) -> None:
@@ -575,7 +931,7 @@ def write_package(
         version = str(__version__)
         readme = _readme((f.path for f in plan.files), version)
         manifest = Manifest(
-            PACKAGE_VERSION,
+            _manifest_version(f.kind for f in plan.files),
             created_utc or datetime.now(UTC).isoformat(),
             version,
             readme,
@@ -685,7 +1041,9 @@ def verify_package(
     link must name the entry of a source file whose frame folder holds this file
     (ADR-0153). Each source and each calibration map that a project copy records must be an
     entry. A ``calibration`` link must name a calibration of the project copy that used
-    this map file. An empty result means the package is whole. A read: nothing is written.
+    this map file. An analysis set, a result snapshot and a data table must have the
+    checksum and the links that the project copies give them (#1853). An empty result means
+    the package is whole. A read: nothing is written.
 
     ``cancel`` is asked between blocks of each read, the frame files of a ``.vsi`` included.
     ``data`` is the bytes of ``manifest.json`` when the caller has read them already, as for
@@ -731,6 +1089,10 @@ def verify_package(
         relative = file.relative_to(package).as_posix()
         if relative not in by_path and relative not in (MANIFEST_NAME, README_NAME):
             problems.append(f"{relative} is in the package but not in the manifest")
+    if manifest.version < (needed := _manifest_version(e.kind for e in manifest.entries)):
+        problems.append(
+            f"the manifest is version {manifest.version}, and an entry of it needs {needed}"
+        )
     whole: set[str] = set()
     for entry in manifest.entries:
         file = package / entry.path
@@ -747,12 +1109,14 @@ def verify_package(
         whole.add(entry.path)
     projects: dict[str, dict[str, tuple[str, str, str]]] = {}
     maps: dict[str, set[tuple[str, str, str]]] = {}
+    movies: dict[str, dict[str, tuple[str, ...]]] = {}
     for path in sorted(whole):
         if by_path[path].kind == "project":
+            records = _records(package / path)
             projects[path] = {
-                r.source_id: (identity, r.derived_from, r.recipe)
-                for r, identity in _records(package / path)
+                r.source_id: (identity, r.derived_from, r.recipe) for r, identity in records
             }
+            movies[path] = _movie_sources(r for r, _ in records)
             maps[path] = {
                 (m.calibration_id, m.map_id, m.sha256.lower())
                 for m in project_map_links(package / path)
@@ -786,8 +1150,11 @@ def verify_package(
             for cid in sorted({c for c, _, _ in maps[path]})
             if (path, cid) not in calibrations
         ]
+    problems += _check_records(package, manifest, movies)
     for entry in manifest.entries:
-        if not entry.links and entry.kind not in ("project", "analysis_set", "result_snapshot"):
+        if entry.kind in _RECORD_KINDS:
+            continue
+        if not entry.links and entry.kind != "project":
             problems.append(f"{entry.path} has no link")
         actual = None
         for link in entry.links:
@@ -812,6 +1179,92 @@ def verify_package(
                 problems.append(f"{entry.path}: the link {_link_key(link)}: {problem}")
     asked(0)
     return tuple(problems)
+
+
+def _check_records(
+    package: Path, manifest: Manifest, movies: Mapping[str, Mapping[str, tuple[str, ...]]]
+) -> list[str]:
+    """Check each analysis set, result snapshot and data table of a package (#1853).
+
+    The project copies hold the records, so the entries are planned again from the copies: an
+    entry must have the checksum and the links of that plan, and each entry of that plan must be
+    in the manifest. ``movies`` holds the [`_movie_sources`][] of each whole project copy.
+    """
+    from tether.project.analysis_sets import (  # noqa: PLC0415
+        OWNER,
+        _is_linked,
+        read_analysis_set_version,
+        read_project_links,
+    )
+    from tether.project.snapshots import read_result_snapshot  # noqa: PLC0415
+
+    entries = {e.path: e for e in manifest.entries if e.kind in _RECORD_KINDS}
+    problems: list[str] = []
+    chosen: dict[str, _Chosen] = {}
+    named = {
+        (link.get("owner"), link.get("ref"), link.get("project"))
+        for entry in entries.values()
+        for link in entry.links
+        if link.get("rel") == "member"
+    }
+    for path, entry in entries.items():
+        for link in entry.links:
+            owner = link.get("project", "")
+            if link.get("rel") != "record" or owner not in movies:
+                continue
+            copy = package / owner
+            try:
+                if entry.kind == "analysis_set":
+                    number = int(link["set_version"])
+                    record: Any = read_analysis_set_version(copy, link["set_id"], number)
+                else:
+                    record = read_result_snapshot(copy, int(link["snapshot_version"]))
+                chosen.setdefault(owner, _Chosen(copy)).add(record)
+            except _PROJECT_ERRORS as exc:
+                problems.append(f"{path}: {owner} does not have the record ({exc})")
+    expected: dict[str, tuple[str, str, set[str]]] = {}
+    for owner, records in chosen.items():
+        try:
+            links = read_project_links(records.owner)
+            members = {OWNER: (records.owner, owner)}
+            for ref in records.references:
+                # Of two copies of one project, the one that the manifest names for this owner:
+                # a copy of the owner has the same ``ref``, and can have another member file.
+                places = sorted(movies, key=lambda p: (((owner, ref, p) not in named), p))
+                for place in places if ref != OWNER else ():
+                    if _is_linked(package / place, links[ref]):
+                        members[ref] = (package / place, place)
+                        break
+            gone = [ref for ref in records.references if ref not in members]
+            if gone:
+                problems += [f"{owner}: the project {ref} of its set is no entry" for ref in gone]
+                continue
+            files, found = _record_files(records, members, movies)
+        except _PROJECT_ERRORS as exc:
+            problems.append(f"{owner}: a record cannot be read ({exc})")
+            continue
+        problems += found
+        for file in files:
+            held = expected.setdefault(file.path, (file.kind, file.identity, set()))[2]
+            held.update(_link_key(link) for link in file.links)
+    for path in sorted(expected.keys() - entries.keys()):
+        problems.append(f"{path} is a part of a record of the package, but not in the manifest")
+    for path, entry in entries.items():
+        if path not in expected:
+            problems.append(f"{path} is no record of a whole project entry")
+            continue
+        kind, sha256, links_of = expected[path]
+        if entry.kind != kind:
+            problems.append(f"{path} has the kind {entry.kind}, and it is a {kind}")
+        if entry.sha256 != sha256:
+            problems.append(f"{path} is not the record that its project stores")
+        have = {_link_key(link) for link in entry.links}
+        problems += [f"{path} does not have the link {key}" for key in sorted(links_of - have)]
+        problems += [
+            f"{path}: the link {key}: the project copies do not confirm it"
+            for key in sorted(have - links_of)
+        ]
+    return problems
 
 
 def _check_link(

@@ -1919,8 +1919,10 @@ readable when its files are gone.
   `<snapshot_id>/v<version>` of the node `result_snapshot`, and its identity is
   `<version>:<document_sha256>`. Its [recorded inputs](#jobs-recorded-inputs-and-stale-marks) are
   the version of the analysis set and each fit.
-- **Stale snapshots.** A new version of the set marks each snapshot of an earlier version. The
-  snapshot stays readable. A new snapshot from an earlier version is marked when it is made.
+- **Stale snapshots.** A new version of the set marks each snapshot of an earlier version. A new fit
+  with the name of a drawn fit of the same project marks the snapshot when its `sha256` differs. The
+  snapshot stays readable. A new snapshot from an earlier version, or from a fit that was replaced
+  since, is marked when it is made.
 - **Names.** A subset export with `curator_alias` aliases the `actor` of a person.
 - **Subsets.** A subset export has each row of `result_snapshots`. It has the group `v<version>` of
   tables only when it has every molecule of the `series` of that snapshot.
@@ -2051,8 +2053,14 @@ exactly the dependent idealizations stale again, with a scope for each factor
 The group attributes are these. `type`, `nstates`, `dtype` (the idealized quantity, such as
 `FRET`), `intensity_quantity`, `nstates_selected_by`, `app_version` and `created_utc`.
 `n_molecules` is the **fitted** count, `n_fitted` above, not the molecule count of the store.
-`elbo` and `elbo_by_nstates` (a JSON string) are present when the fitter produced them. These
-names are reserved, and the `extra_attrs` of a caller cannot override them
+`elbo` and `elbo_by_nstates` (a JSON string) are present when the fitter produced them.
+
+`condition_id` and `condition_label` (strings) are present when the fit was made for one condition.
+They give the ID and the readable label that the condition had at the fit. A refit of the model
+keeps them. A fit of the whole project or of several conditions does not have them. Nor does an
+imported model, or a model from an earlier version of Tether.
+
+These names are all reserved, and the `extra_attrs` of a caller cannot override them
 ([`_RESERVED_MODEL_ATTRS`](https://github.com/bioedca/tether/blob/main/src/tether/project/idealize.py)).
 
 ## `/features` — the ML feature cache
