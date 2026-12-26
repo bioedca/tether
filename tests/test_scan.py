@@ -30,6 +30,7 @@ from test_analysis_sets import (  # noqa: E402, PLC2701
     _store,
 )
 from tether import cli  # noqa: E402
+from tether.analysis.capabilities import NO_PARITY_EVIDENCE, parity_mark  # noqa: E402
 from tether.idealize import IdealizationResult, StateModel, read_smd  # noqa: E402
 from tether.idealize import scan as rules  # noqa: E402
 from tether.idealize.driver import SidecarError  # noqa: E402
@@ -711,6 +712,70 @@ def test_the_readiness_drops_a_failed_fit_of_an_earlier_version(tmp_path, sideca
     assert rd._jobs_to_retry(jobs.read_jobs(project.path)) == []
 
 
+def _without_model(path: Path) -> None:
+    with h5py.File(path, "r+") as f:
+        del f[f"idealization/{MODEL}"]
+
+
+def test_the_readiness_is_stale_when_every_candidate_is(frozen, sidecar, capsys) -> None:
+    path, _ = frozen
+    _without_model(path)
+    service.run(_request(path, nstates=(1, 2)))
+    _edit(path, "molecules", analysis_window=[(0, 6)])
+    readiness = rd.read_project_readiness(path)
+    fits = readiness.stage("fits")
+    assert (fits.state, fits.detail) == (rd.StageState.STALE, "2 scan candidates")
+    assert fits.action.startswith("freeze a new version of the analysis set")
+    assert "tether scan run" in fits.action
+    # The reasons are those of the one stale rule, which also refuses the candidates.
+    candidates = store.read_scan_candidates(path)
+    reasons = store.stale_reasons(path, candidates)
+    assert [(s.item, s.reason) for s in readiness.stale if s.stage == "fits"] == [
+        (f"Fit {c.instance}", "; ".join(reasons[c.name])) for c in candidates
+    ]
+    assert cli.main(["status", str(path), "--require", "fits"]) == 3
+    out = capsys.readouterr().out
+    assert "fits: stale (2 scan candidates)" in out
+    assert "Fit scan_candidates/all_vbconhmm_K2: this project: 1 of 4 molecule(s) changed" in out
+
+
+def test_a_current_candidate_keeps_the_fits_ready(tmp_path, sidecar) -> None:
+    project, keys = _store(tmp_path, "one")
+    _without_model(project.path)
+    with _locked(project):
+        first = _frozen(project, _definition(keys))
+        _frozen(project, _definition(keys[1:], name="other"))
+    for name in ("WT", "other"):
+        service.run(_request(project.path, analysis_set=name, nstates=(2,)))
+    fits = rd.read_project_readiness(project.path).stage("fits")
+    assert (fits.state, fits.detail) == (rd.StageState.READY, "2 scan candidates")
+    with _locked(project):
+        reject(project.path, keys[0])
+        sets.freeze_analysis_set(project, first.set_id, _person())
+    # The freeze marks the candidate of the first set. The one of the other set is current.
+    readiness = rd.read_project_readiness(project.path)
+    fits = readiness.stage("fits")
+    assert (fits.state, fits.action) == (rd.StageState.READY, "")
+    assert fits.detail == "2 scan candidates, 1 stale"
+    (item,) = [s.item for s in readiness.stale if s.stage == "fits"]
+    assert item == "Fit scan_candidates/all_vbconhmm_K2"
+
+
+def test_a_marked_candidate_is_listed_once(tmp_path, sidecar) -> None:
+    project, keys = _store(tmp_path, "one")
+    _without_model(project.path)
+    with _locked(project):
+        version = _frozen(project, _definition(keys))
+    service.run(_request(project.path, nstates=(2,)))
+    with _locked(project):
+        reject(project.path, keys[0])
+        sets.freeze_analysis_set(project, version.set_id, _person())
+    readiness = rd.read_project_readiness(project.path)
+    assert readiness.stage("fits").state is rd.StageState.STALE
+    assert readiness.stage("fits").action.startswith("freeze a new version")
+    assert [s.item for s in readiness.stale] == ["Fit scan_candidates/all_vbconhmm_K2"]
+
+
 def test_a_subset_export_leaves_the_candidates_behind(frozen, sidecar, tmp_path) -> None:
     path, version = frozen
     service.run(_request(path, nstates=(2,)))
@@ -772,3 +837,36 @@ def test_the_exit_codes_of_a_scan_that_cannot_start(frozen, sidecar, monkeypatch
         cli.main(["scan", "run", str(path), "WT", "--nstates", "1-4"])
     assert exit_.value.code == 2
     assert "not a list of state counts" in capsys.readouterr().err
+
+
+# --- the mark of a family with no parity check ---------------------------------------------------
+
+
+def test_each_row_and_each_line_has_the_mark_of_its_family(frozen, sidecar, capsys) -> None:
+    path, _ = frozen
+    sidecar.broken = {3}
+    argv = ["scan", "run", str(path), "WT", "--nstates", "2,3"]
+    for family in service.FAMILIES:
+        argv += ["--family", family]
+    assert cli.main(argv) == 1
+    rows = service.scan_table(path)
+    assert len(rows) == 10
+    assert all(tuple(r.values) == service.TABLE_COLUMNS for r in rows)
+    assert {r.values["model"]: r.parity for r in rows} == {
+        family: parity_mark(family) for family in service.FAMILIES
+    }
+    unchecked = {r.values["model"] for r in rows if r.parity == NO_PARITY_EVIDENCE}
+    assert unchecked == {"kmeans_vbhmm", "vbfret"}
+
+    def marked(out: str) -> list[bool]:
+        lines = [line for line in out.splitlines() if line.startswith("  ")]
+        assert len(lines) == len(rows)
+        for line, row in zip(lines, rows, strict=True):
+            assert row.values["model"] in line
+        return [NO_PARITY_EVIDENCE in line for line in lines]
+
+    expected = [r.values["model"] in unchecked for r in rows]
+    assert marked(capsys.readouterr().out) == expected
+    sidecar.broken = set()
+    assert cli.main(["scan", "retry", str(path)]) == 0
+    assert marked(capsys.readouterr().out) == expected

@@ -181,6 +181,13 @@ class ScanRow:
     condition: str
     values: dict[str, Any]
 
+    @property
+    def parity(self) -> str | None:
+        """The mark ``no parity evidence`` of a family with no parity check, else ``None``."""
+        from tether.analysis.capabilities import parity_mark
+
+        return parity_mark(self.values["model"])
+
 
 @dataclasses.dataclass(frozen=True)
 class ScanResult:
