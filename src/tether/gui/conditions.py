@@ -239,8 +239,9 @@ class ConditionKeyEditor:
         #: The technical note, shown at the Expert detail level only (#1968).
         self._expert_note = QtWidgets.QLabel(_EDITOR_TECHNICAL_NOTE if expert else "")
         self._expert_note.setWordWrap(True)
-        self._expert_note.setVisible(expert)
+        # In the layout first: a widget with no parent would show as a window (#2190).
         layout.addWidget(self._expert_note)
+        self._expert_note.setVisible(expert)
 
         completions = completions or {}
         self._combos: dict[str, QtWidgets.QComboBox] = {}
