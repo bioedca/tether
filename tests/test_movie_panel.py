@@ -607,6 +607,11 @@ def test_simple_level_hides_napari_menus_layer_controls_console_and_hints(qtbot)
     # Closed, the panel is freed: the key filter left on napari's window holds it weakly, so
     # no napari viewer and GL canvas outlive close().
     from qtpy.QtCore import QCoreApplication, QEvent
+    from qtpy.QtGui import QOpenGLContext
+
+    # The canvas's OpenGL context is not current any more, so it can be freed on any thread:
+    # freed on a worker thread while current here, it crashed the next closed window (#2037).
+    assert QOpenGLContext.currentContext() is None
 
     closed = weakref.ref(panel)
     del panel, window, qt_viewer
