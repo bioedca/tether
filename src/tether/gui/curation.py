@@ -792,6 +792,12 @@ class CurationEventFilter:
     alone, which toggles it (#1884). It has no native use for ``Enter``, so ``Enter`` and
     every other curation key still curate.
 
+    A key that closes an open list belongs to that list (#2273). Qt closes the list of a combo
+    box on the ``ShortcutOverride`` of Enter, before the ``KeyPress``. On Wayland that press
+    then goes to the window behind, where no popup is open any more. So the filter notes each
+    ``ShortcutOverride`` that comes while a popup is open, and the press that follows it runs
+    no command.
+
     Install with [`install`][] (defaults to the running ``QApplication``) and
     tear down with [`remove`][] — important under pytest-qt, whose
     ``QApplication`` is shared across the session.
@@ -824,6 +830,8 @@ class CurationEventFilter:
         # is consumed iff its press was — keeping press/release symmetric even if
         # focus/exemption changes mid-chord (rather than re-deriving on release).
         self._consumed_press_keys: set[int] = set()
+        # The key whose last ShortcutOverride came while a popup was open, else None (#2273).
+        self._popup_key: int | None = None
 
         mod = QtCore.Qt.KeyboardModifier
         self._significant_mask = (
@@ -834,6 +842,7 @@ class CurationEventFilter:
         )
         self._key_press = QtCore.QEvent.Type.KeyPress
         self._key_release = QtCore.QEvent.Type.KeyRelease
+        self._shortcut_override = QtCore.QEvent.Type.ShortcutOverride
         # The keys a focused push button owns natively (#832): Space presses it,
         # Enter/Return activates it.
         key = QtCore.Qt.Key
@@ -925,6 +934,11 @@ class CurationEventFilter:
         exemption deterministically without a shown, activated window.
         """
         event_type = event.type()
+        if event_type == self._shortcut_override:
+            # It comes before every real press and may close an open list (#2273).
+            popup = self._qtwidgets.QApplication.activePopupWidget()
+            self._popup_key = None if popup is None else _as_int(event.key())
+            return False
         if event_type == self._key_release:
             # Consume the release iff this filter consumed the matching press, so
             # the native widget never sees a half-chord regardless of any
@@ -1001,6 +1015,11 @@ class CurationEventFilter:
             # The current section has no curation keys (#342): the key keeps its
             # native meaning there and never reaches the controller.
             return False
+        if key == self._popup_key:
+            # This press closed an open list, which used it (#2273).
+            self._popup_key = None
+            self._consumed_press_keys.add(key)
+            return True
         # One physical hold must not append repeated accept/reject provenance rows, and Enter
         # held in **Go to molecule**, which moves the focus to the list, must not jump (#2141).
         # Navigation still repeats so a curator can keep moving through the list.
