@@ -12,6 +12,8 @@ Conditions…** can give molecules another ``condition_id``. The rules under tes
 3. A retrain that ends after its condition was corrected is not saved, and the dock says so.
    An offer to retrain that was made while the list was ranked is renewed when that ends.
 4. With no change of a condition, every session stays as it is.
+5. The offer to retrain names the movie and never says that it is finished: only **Finish
+   curation…** records that (#2379).
 
 All tests run headless over real ``.tether`` stores and the real Conditions window.
 """
@@ -274,7 +276,7 @@ def test_a_correction_during_the_first_sort_renews_the_offer(
     _idle(qtbot, shell)
 
     offer = shell.ranker_panel.offer_text
-    assert f"Retrain the model of condition {_NEW}" in offer and "busy" not in offer
+    assert f"retrain the model of condition {_NEW}" in offer and "busy" not in offer
     assert shell.ranker_panel.button("retrain").isEnabled()
     assert all(score is not None for score in shell.molecule_view.scores)
     _retrain(qtbot, shell)
@@ -291,3 +293,81 @@ def test_a_window_with_no_correction_changes_no_session(qtbot, shell, tmp_path) 
     assert shell.model_sessions == before
     assert shell._presort_read is read
     assert shell.status_message == "Conditions validation closed"
+
+
+# --- 5. the offer to retrain (#2379) ------------------------------------------------------
+
+
+def _assert_offer(shell, line: str, since: int) -> list[str]:
+    """The dock shows ``line``, and the status line gave it; return the messages since then."""
+    said = [message.text for message in shell.messages.history[since:]]
+    assert shell.ranker_panel.offer_text == line
+    assert f"Ranker: {line}" in said
+    assert not any("is finished" in text for text in said)
+    return said
+
+
+def test_the_offer_never_says_that_the_movie_is_finished(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    project, _ = ranked_store(tmp_path, labeled=0)  # every molecule is undecided
+    (condition,) = set(_column(project.path, "condition_id"))
+    movies = _column(project.path, "movie_id")
+    second = movies.index("mov-2")
+    offer = f"Movie {{}}: retrain the model of condition {condition} on the labels so far?"
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+
+    since = len(shell.messages.history)
+    _select(shell, second)  # a step to another movie
+    _assert_offer(shell, offer.format("mov-1"), since)
+
+    since = len(shell.messages.history)
+    assert shell.finish_movie()
+    _assert_offer(shell, offer.format("mov-2"), since)
+
+    monkeypatch.setattr(shell, "ask_undecided", lambda name, n: "keep")
+    since = len(shell.messages.history)
+    assert shell.finish_curation(), shell.status_message
+    said = _assert_offer(shell, offer.format("mov-2"), since)
+    assert any(text.startswith("Curation of mov-2 finished by ") for text in said)
+
+    monkeypatch.setattr(shell, "_model_write_blocked", lambda: "Idealize in progress")
+    since = len(shell.messages.history)
+    _select(shell, 0)
+    _assert_offer(shell, "Movie mov-2: retrain unavailable: Idealize in progress.", since)
+
+
+@pytest.mark.parametrize(
+    ("lost", "reason"),
+    [
+        ("condition", "the movie has no condition"),
+        ("models", "the model of its condition cannot be read"),
+    ],
+)
+def test_the_offer_of_a_movie_with_no_model_to_retrain_says_why(
+    qtbot, shell, tmp_path, monkeypatch, lost, reason
+) -> None:
+    import h5py
+
+    from tether.services import ranking
+
+    project, _ = ranked_store(tmp_path)
+    movies = _column(project.path, "movie_id")
+    if lost == "condition":
+        with h5py.File(project.path, "r+") as f:
+            table = f["molecules"]["table"]
+            data = table[:]
+            data["condition_id"] = b""
+            table[:] = data
+    else:
+
+        def unreadable(*args, **kwargs):
+            raise OSError("no such device")
+
+        monkeypatch.setattr(ranking, "open_model_sessions", unreadable)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    since = len(shell.messages.history)
+    _select(shell, movies.index("mov-2"))
+    _assert_offer(shell, f"Movie mov-1: retrain unavailable: {reason}.", since)
