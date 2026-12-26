@@ -3807,7 +3807,8 @@ writes, Tether plans the package. A plan with a missing source, or with a source
 records no checksum, is refused, and nothing is written.
 
 ```text
-tether package create [-h] -o OUTPUT [--map FILE] [--download] project [project ...]
+tether package create [-h] -o OUTPUT [--map FILE] [--analysis-set SET/vN] [--result N]
+                      [--download] project [project ...]
 ```
 
 | Argument | Default | Meaning |
@@ -3815,6 +3816,8 @@ tether package create [-h] -o OUTPUT [--map FILE] [--download] project [project 
 | `projects` | required | One `.tether` project or more: the `project [project ...]` of the usage line. |
 | `-o OUTPUT`, `--output OUTPUT` | required | The folder of the package. It must not exist. |
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
+| `--analysis-set SET/vN` | none | Also put version `N` of the analysis set `SET` in the package. `SET` is its name or its id. Give the option once for each version. |
+| `--result N` | none | Also put result snapshot `N` in the package, by its number or its id. Give the option once for each result. |
 | `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 
 The output gives the folder, the number of files, the bytes and the SHA-256 of `manifest.json`.
@@ -3830,13 +3833,25 @@ To download the files and write the package, give `--download`. In a recipe step
 to `true`. When a project is a placeholder, Tether does not read it, so it cannot name the
 sources of that project ([#2204](https://github.com/bioedca/tether/issues/2204)).
 
+**Analysis sets and results.** A package can also hold the frozen version of an
+[analysis set](reference/tether-format.md#analysis-sets), or a result snapshot with its data
+tables and its analysis set. Give the project that stores it. Tether then adds each project that
+takes part in the set, from the path that the first project records. If a project moved, give its
+new path as a `project` too. The figure files are not in the package.
+
+Tether refuses a project that does not have each molecule, each movie and each data table of the
+record. A copy of some molecules is such a project. The output has a `note` line when the data
+changed after the set was frozen, or when the result is stale. A note does not stop the package.
+In a recipe step, the fields are `analysis_sets` and `results`
+([#1853](https://github.com/bioedca/tether/issues/1853)).
+
 **Exit codes:**
 
 - `0`: Tether wrote the package.
 - `1`: the package could not be written. Tether removes the part that it wrote.
 - `2`: bad command-line arguments, a folder that exists, a project that is not readable, or a
-  package that is not complete. Also a cloud placeholder without `--download`. Nothing was
-  written.
+  package that is not complete. Also a cloud placeholder without `--download`. Also an analysis
+  set or a result that no given project has. Nothing was written.
 
 ### Example — write the package of two projects
 
@@ -3844,6 +3859,14 @@ sources of that project ([#2204](https://github.com/bioedca/tether/issues/2204))
 $ tether package create exp1.tether exp2.tether --map beads.npz -o exp-package
 Wrote the package exp-package: 9 files, 3214800640 bytes
   manifest SHA-256: 6f1d0c3a9e8b7f2a4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3
+```
+
+### Example — write the package of a result
+
+```console
+$ tether package create day1.tether --result 3 -o result-package
+Wrote the package result-package: 12 files, 3215210496 bytes
+  manifest SHA-256: 1c0f5a7e9b3d2468ace013579bdf02468ace13579bdf02468ace013579bdf024
 ```
 
 ## `tether package check`
@@ -3854,13 +3877,16 @@ of files with the limits of one Zenodo record, and says what to do above a limit
 not divide one data set over several records. The check writes only its report.
 
 ```text
-tether package check [-h] [--map FILE] [--download] [--report FILE] [--json] project [project ...]
+tether package check [-h] [--map FILE] [--analysis-set SET/vN] [--result N] [--download]
+                     [--report FILE] [--json] project [project ...]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `projects` | required | One `.tether` project or more: the `project [project ...]` of the usage line. |
 | `--map FILE` | none | A map file that a calibration of the projects used. Give `--map` once for each file. |
+| `--analysis-set SET/vN` | none | Also put version `N` of the analysis set `SET` in the package. `SET` is its name or its id. Give the option once for each version. |
+| `--result N` | none | Also put result snapshot `N` in the package, by its number or its id. Give the option once for each result. |
 | `--download` | off | Also read each file that a cloud provider keeps as a placeholder. The read downloads the file. |
 | `--report FILE` | none | Write the JSON report to `FILE`. |
 | `--json` | off | Print the JSON report instead of the text lines. |
@@ -3887,15 +3913,18 @@ storage. The check does not read the storage of a draft.
 - `0`: each source is present and has the checksum that its project records. A package above a
   limit also exits `0`, and the output gives the advice.
 - `1`: the report could not be written.
-- `2`: bad command-line arguments, or a map file that is the map of no calibration. Also a
-  report path that names an existing file other than an earlier report.
+- `2`: bad command-line arguments, or a map file that is the map of no calibration. Also an
+  analysis set or a result that no given project has. Also a report path that names an existing
+  file other than an earlier report.
 - `3`: a file is missing, cannot be read or is a placeholder that was not read. Also a source
   that has no recorded checksum or another checksum.
 
 ## `tether package verify`
 
 Read a written package again. Tether reads `manifest.json`, then compares the size and the
-SHA-256 of each file with the manifest. It writes nothing.
+SHA-256 of each file with the manifest. It also compares the links of each file with the project
+copies in the package. An analysis set, a result and a data table must be the ones that the copies
+store. It writes nothing.
 
 ```text
 tether package verify [-h] [--json] package

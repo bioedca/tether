@@ -195,6 +195,26 @@ def _label(command: str, sandbox: bool) -> str:  # noqa: FBT001 - the --sandbox 
 # --- tether package ---------------------------------------------------------------------------
 
 
+def _add_record_options(parser: argparse.ArgumentParser) -> None:
+    """Add the options that name the analysis sets and the results of a package (#1853)."""
+    parser.add_argument(
+        "--analysis-set",
+        action="append",
+        dest="analysis_sets",
+        metavar="SET/vN",
+        help="also put version N of this analysis set in the package, by the name or the id of "
+        "the set, with each project that takes part in it (repeat for each)",
+    )
+    parser.add_argument(
+        "--result",
+        action="append",
+        dest="results",
+        metavar="N",
+        help="also put result snapshot N in the package, by its number or its id, with its data "
+        "tables and its analysis set (repeat for each)",
+    )
+
+
 def add_package_create_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register ``tether package create`` (the ``package create`` service command)."""
     create = _form(
@@ -216,6 +236,7 @@ def add_package_create_parser(subparsers: argparse._SubParsersAction, summary: s
         metavar="FILE",
         help="a map file that a calibration of the projects used (repeat for each)",
     )
+    _add_record_options(create)
     create.add_argument(
         "--download",
         action="store_true",
@@ -230,6 +251,8 @@ def package_create_request(args: argparse.Namespace) -> PackageCreateRequest:
         projects=tuple(args.projects),
         output=args.output,
         map_files=tuple(args.map_files or ()),
+        analysis_sets=tuple(args.analysis_sets or ()),
+        results=tuple(args.results or ()),
         download=args.download,
     )
 
@@ -241,6 +264,10 @@ def run_package_create(args: argparse.Namespace) -> int:
         return code
     print(f"Wrote the package {result.output}: {result.files} files, {result.size} bytes")
     print(f"  manifest SHA-256: {result.manifest_sha256}")
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    for note in result.notes:  # it holds names that the project stores
+        print(f"  note: {_printable(note)}")
     return 0
 
 
@@ -266,6 +293,7 @@ def add_package_check_parser(subparsers: argparse._SubParsersAction, summary: st
         metavar="FILE",
         help="a map file that a calibration of the projects used (repeat for each)",
     )
+    _add_record_options(check)
     check.add_argument(
         "--download",
         action="store_true",
@@ -281,6 +309,8 @@ def package_check_request(args: argparse.Namespace) -> PackageCheckRequest:
     return PackageCheckRequest(
         projects=tuple(args.projects),
         map_files=tuple(args.map_files or ()),
+        analysis_sets=tuple(args.analysis_sets or ()),
+        results=tuple(args.results or ()),
         report=args.report,
         download=args.download,
     )
