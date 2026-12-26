@@ -3018,7 +3018,7 @@ The stages, in the order of the workflow, and the section of the application tha
 | `curation` | curation | Curate and correct | no molecule is undecided, or the initial curation was finished |
 | `corrections` | corrections | Curate and correct | the correction state is `ANALYSIS_READY` |
 | `analysis_sets` | analysis sets | Analyze | not available in this version |
-| `fits` | fits | Analyze | the project has a fit and no fit is stale, or it has only candidates of a model scan |
+| `fits` | fits | Analyze | the project has a fit and no fit is stale, or it has only candidates of a model scan and one is not stale |
 | `results` | results | Analyze | not available in this version |
 | `deposit` | deposit | Deposit | not available in this version |
 
@@ -3036,6 +3036,13 @@ A trace generation is stale when its movie checksum or its map has changed since
 The extraction records both, once for each generation ([what extraction records](reference/tether-format.md#jobs-recorded-inputs-and-stale-marks)).
 Only the active generation of each movie is compared. A project written before Tether recorded
 them compares nothing.
+
+In a project that has only candidates of a [model scan](#tether-scan), the fits stage is `stale`
+when every candidate is stale. The list of stale records then gives each candidate and the reason.
+With at least one candidate that is not stale, the stage stays `ready`. Its detail then gives the
+number of stale ones, for example `3 scan candidates, 1 stale`. Tether finds a stale candidate by
+the same rule that refuses it as the active fit. For this it reads the traces of the molecules of
+the candidates, also those in a linked project.
 
 The corrections stage also names the correction state of the project
 ([the correction states](reference/tether-format.md#correction-states),
@@ -3076,7 +3083,8 @@ stale fit. A fit made before the corrections apply goes stale again when they do
 A stage that is not available is never the next step. The step for a stale fit is
 `tether idealize PROJECT --stale-only`. A fit imported from standalone tMAVEN is the exception,
 because that command never refits it. For such a fit, the step is to give its molecules to tMAVEN
-again and import the new fit.
+again and import the new fit. For a model scan with only stale candidates, the step is to freeze
+a new version of the analysis set and scan it again.
 
 **Exit codes:**
 
@@ -3385,6 +3393,11 @@ each have their own states: state 1 of one condition is not the state 1 of the o
 **The names.** A candidate has the name `<condition>_<family>_K<state count>`, such as
 `WT_vbconhmm_K3`. The first part is `all` for the whole version. A name that is in use gets the
 next free number, such as `WT_vbconhmm_K3_2`.
+
+**The parity mark.** Some families have no check that compares their fits with an independent
+result. The line of each fit of such a family ends in `no parity evidence`. In a scan, these
+families are `kmeans_vbhmm` and `vbfret`
+([what each fit can be used for](reference/exports.md#what-each-fit-can-be-used-for)).
 
 **The scores.** The line of each candidate gives its score and the type of the score. `best` marks
 the largest score among the fits of one scan, one condition and one family. Scores of different
@@ -4080,6 +4093,9 @@ and `remote.doi` the DOI.
 
 A published record on the production site prints its citation. `tether status` also shows the
 deposit state of the project.
+
+In stored values and answers of Zenodo, the text output of this command and of `tether deposit
+publish` escapes each character that cannot be printed.
 
 **Exit codes:**
 

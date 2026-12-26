@@ -50,6 +50,7 @@ __all__ = [
     "retry_held",
     "run",
     "run_held",
+    "scan_requests",
     "scan_table",
 ]
 
@@ -182,6 +183,13 @@ class ScanRow:
     scan_id: str
     condition: str
     values: dict[str, Any]
+
+    @property
+    def parity(self) -> str | None:
+        """The mark ``no parity evidence`` of a family with no parity check, else ``None``."""
+        from tether.analysis.capabilities import parity_mark
+
+        return parity_mark(self.values["model"])
 
 
 @dataclasses.dataclass(frozen=True)
@@ -612,6 +620,49 @@ def retry(request: ScanRetryRequest) -> ScanResult:
     _to_retry(request, project.path)
     _require_sidecar(supervision)
     return _locked(project, lambda: _retry(request, project, supervision))
+
+
+# --- a scan in a saved recipe -------------------------------------------------------------------
+
+
+def scan_requests(project: str, fits: Sequence[ScanFitRequest]) -> list[ScanRequest]:
+    """Return the ``scan run`` requests that make ``fits`` of one scan again in ``project``.
+
+    One request, when ``fits`` has each state count of each family for each condition. If not,
+    more than one, which together make exactly ``fits``; all state counts of one family and
+    condition stay in one request, so their scores stay comparable. Each request names the
+    version, the conditions, every setting and the seed, so it needs no default.
+
+    A request holds no candidate name. The new scan names its candidates by the names that are
+    taken in ``project``, so a name that got a number because of an earlier fit can differ.
+    """
+    counts: dict[str, dict[str, list[int]]] = {}
+    for fit in fits:
+        counts.setdefault(fit.condition, {}).setdefault(fit.family, []).append(fit.nstates)
+    tables: dict[tuple[tuple[str, ...], tuple[int, ...]], list[str]] = {}
+    for condition, by_family in counts.items():
+        alike: dict[tuple[int, ...], list[str]] = {}
+        for family, nstates in by_family.items():
+            alike.setdefault(tuple(nstates), []).append(family)
+        for nstates, families in alike.items():
+            tables.setdefault((tuple(families), nstates), []).append(condition)
+    return [
+        ScanRequest(
+            project=project,
+            analysis_set=fits[0].analysis_set,
+            version=fits[0].version,
+            scope="condition" if conditions[0] else "version",
+            conditions=tuple(filter(None, conditions)),
+            families=families,
+            nstates=nstates,
+            # The families of a scan share the settings that act on more than one of them.
+            settings=tuple(
+                dict.fromkeys(s for fit in fits if fit.family in families for s in fit.settings)
+            ),
+            seed=fits[0].seed,
+        )
+        for (families, nstates), conditions in tables.items()
+    ]
 
 
 # --- the table ----------------------------------------------------------------------------------

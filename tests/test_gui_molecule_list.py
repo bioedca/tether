@@ -860,6 +860,9 @@ def test_an_empty_cell_sorts_last_and_ties_keep_the_stored_order(qapp) -> None:
         assert view.shown_order() == [3, 1, 2, 0]  # mol-2 before mol-10
     finally:
         view.close()
+        # With no parent the bar is a window, and its button would keep the focus (#2190).
+        view.order_bar.close()
+        view.order_bar.deleteLater()
         view.table.deleteLater()
 
 
@@ -974,6 +977,54 @@ def test_the_filter_and_the_state_marks_work_in_a_sorted_table(shell, qtbot, tmp
     _press(qtbot, shell, "Key_Space")
     assert _cell(shell, 0, "decision") == "Accepted"
     assert view.shown_order() == order
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_keyboard_changes_the_sort_column_and_its_direction(shell, qtbot, tmp_path) -> None:
+    """The arrow keys with Shift sort the focused table, and never curate or move (#2141)."""
+    from pyqtgraph.Qt import QtCore
+
+    project, _keys = _store(tmp_path, n=5)
+    assert shell.load_project(project.path) is not None
+    view, table = shell.molecule_view, shell.molecule_list
+    view.set_columns_shown(["name", "mean_e", "total_intensity"])
+    table.setCurrentRow(2)
+    table.setFocus()
+    history = list(shell.controller.history)
+    keypad = QtCore.Qt.KeyboardModifier.KeypadModifier  # macOS sets it on each arrow key
+
+    def press(name: str, extra=QtCore.Qt.KeyboardModifier.NoModifier):
+        modifiers = QtCore.Qt.KeyboardModifier.ShiftModifier | extra
+        qtbot.keyClick(table, getattr(QtCore.Qt.Key, name), modifiers)
+        return view.sort_key
+
+    means = [view.values(row).mean_e for row in range(5)]
+    up = sorted(range(5), key=means.__getitem__)
+
+    assert view.sort_key is None
+    assert press("Key_Right") == ("name", False)  # no sort yet: the first column
+    assert press("Key_Right") == ("mean_e", False)
+    assert view.shown_order() == up
+    assert press("Key_Down") == ("mean_e", True)
+    assert view.shown_order() == up[::-1]
+    assert view.order_label.text() == "Order: sorted by Mean E, high to low"
+    assert shell.status_message == (
+        "Molecule list sorted by Mean E, high to low; Next and Previous follow this order"
+    )
+    assert press("Key_Up", keypad) == ("mean_e", False)
+    assert press("Key_Right") == ("total_intensity", False)  # past the hidden columns
+    assert press("Key_Right", keypad) == ("name", False)  # after the last, the first again
+    assert press("Key_Left") == ("total_intensity", False)
+
+    view.reset_order()
+    assert press("Key_Left") == ("total_intensity", False)  # no sort: the last column
+    view.reset_order()
+    assert press("Key_Down") == ("name", True)
+
+    # The selected molecule stays selected, and no curation command ran.
+    assert table.currentRow() == 2
+    assert shell.controller.history == history
 
 
 @pytest.mark.gui
@@ -1350,6 +1401,9 @@ def test_new_rows_take_their_state_counts_and_the_sort_that_is_on(qapp) -> None:
         assert view.state_counts == (None, None, None)
     finally:
         view.close()
+        # With no parent the bar is a window, and its button would keep the focus (#2190).
+        view.order_bar.close()
+        view.order_bar.deleteLater()
         view.table.deleteLater()
         view.progress_row.deleteLater()
 

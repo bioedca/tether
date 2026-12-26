@@ -304,6 +304,41 @@ def test_a_seed_is_refused_for_a_condition_that_has_a_model(qtbot, shell, tmp_pa
     assert (len(_seed_rows(path, cond_b)), saved.read_bytes()) == before
 
 
+def test_a_seed_is_refused_before_its_labels_when_the_model_cannot_be_saved(
+    qtbot, shell, tmp_path
+) -> None:
+    """Another session's model lock, or its new model file, refuses the seed first (#1994)."""
+    from tether.project.labels import read_labels
+    from tether.project.lock import LockIdentity
+    from tether.project.model_artifact import model_writer
+    from tether.services.ranking import default_model_path
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    before = len(read_labels(path))
+    model_b = default_model_path(path, cond_b)
+    model_b.write_bytes(b"the first model of another session")
+    _seed(qtbot, shell, shell.seed_from_file(model_path))
+    message = shell.window.statusBar().currentMessage()
+    assert message.startswith("Seed refused: the model file"), message
+    assert len(read_labels(path)) == before
+    assert not shell.model_sessions[cond_b].owner
+    model_b.unlink()
+
+    dialog = shell.seed_from_file(model_path)
+    with model_writer(model_b, identity=LockIdentity(host="lab-2", user="other", pid=1)):
+        _seed(qtbot, shell, dialog)
+        message = shell.window.statusBar().currentMessage()
+        assert message.startswith("Seed refused: other@lab-2 holds the model's lock"), message
+    assert len(read_labels(path)) == before
+    assert not shell._pending_seeds and not model_b.exists()
+    panel = shell.ranker_panel
+    assert "other@lab-2 holds the model's lock" in panel.condition_model_text
+    assert not panel.button("seed").isEnabled()
+    assert "other@lab-2" in panel.button("seed").toolTip()
+
+
 # --- 3. an unflagged seed: no warning -------------------------------------------------------
 
 

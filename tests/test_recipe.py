@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 
 from tether.cli import EXIT_APPROVAL_NEEDED, main
-from tether.project import approvals
+from tether.project import approvals, jobs
 from tether.project.core import Project
 from tether.project.jobs import JobState, read_jobs
 from tether.project.lock import user_lock_dir
@@ -997,6 +997,33 @@ def test_save_as_recipe_needs_a_completed_job(tmp_path) -> None:
     Project.create(tmp_path / "exp.tether")
     with pytest.raises(rc.RecipeError, match="no completed job"):
         rc.recipe_from_project(tmp_path / "exp.tether")
+
+
+def test_a_saved_recipe_leaves_out_the_checksum_of_the_sources(tmp_path) -> None:
+    """``source-checksum`` is no command of ``tether run`` (#2352)."""
+    from tether.services import sources
+
+    _make_movie(tmp_path, name="m.tif")
+    assert main(["run", str(_write(tmp_path, _recipe(_step())))]) == 0
+    project = Project.open(tmp_path / "m.tether")
+    before = rc.recipe_from_project(project.path)
+    project.acquire_lock()
+    try:
+        job = sources.submit_checksum_job(project)
+        assert sources.run_checksum_job(project, job.job_id).stored_state is JobState.DONE
+    finally:
+        project.release_lock()
+    assert rc.recipe_from_project(project.path) == before != []
+
+    # Another job that is no command is still refused, never dropped without a word.
+    project.acquire_lock()
+    try:
+        job = jobs.submit_job(project, _SurveyRequest(report="survey.json"), ["all"])
+        jobs.run_job(project, job.job_id, lambda _part, _cancel: None)
+    finally:
+        project.release_lock()
+    with pytest.raises(rc.RecipeError, match="unknown command 'survey'"):
+        rc.recipe_from_project(project.path)
 
 
 # --- the edges of the checker and the runner ----------------------------------------------------

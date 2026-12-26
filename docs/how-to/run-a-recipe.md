@@ -108,6 +108,33 @@ completed job of the project, in the order the jobs completed. Each path is rela
 in. Keep the recipe beside the inputs, copy the folder, and `tether run` makes the same project
 in the copy.
 
+The recipe leaves out the job that calculates the checksums of the source files. `tether run` has
+no step for it. The new project keeps the checksum that the extraction records for each movie. A source of another kind has no checksum there, and
+[`tether package check`](../cli.md#tether-package-check) then names it as not verified.
+
+### What a recipe holds of a model scan
+
+A [model scan](../cli.md#tether-scan) stores one job for each fit. The recipe holds one `scan run`
+step for the whole scan, at the place of its first stored fit. The step names the analysis set and
+its version, the conditions, the model families and the state counts. It also names every setting
+and the seed. So the step makes the same fits with the same settings and seed.
+
+- **A fit that was not stored is not in the recipe.** It failed, was cancelled, or did not start.
+  To have it in the recipe, run [`tether scan retry`](../cli.md#tether-scan-retry) first.
+- **A scan can become more than one step.** This occurs when its stored fits do not have each state
+  count for each family and condition. The steps together make exactly the stored fits. The state
+  counts of one family and condition stay in one step.
+- **The step needs the frozen version.** A recipe does not freeze an analysis set. Run the recipe on
+  a copy of the project that has the same version as its latest one. In any other project, the run
+  stops at this step, and the message says why. A scan of an earlier version is also a step.
+  Remove that step from the recipe before you run it.
+- **The name of a candidate can differ.** A name that is taken gets a number at its end, such as
+  `_2`. A fit that was not stored also takes a name, and it is not in the recipe. So find the new
+  candidate by its condition, its family and its state count.
+- **The limits of the sidecar are not in the step.** To change the time limit, add
+  `sidecar_timeout` to the fields of the step.
+- **A scan does not select an active fit**, so a recipe does not select one.
+
 ## 6. Check what a recipe holds before you share it
 
 A recipe holds the requests and nothing else: no movie data, no traces, no account secret.

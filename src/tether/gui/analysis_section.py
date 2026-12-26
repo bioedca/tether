@@ -1187,9 +1187,10 @@ class AnalysisSection:
         apparent_row.addWidget(self._apparent_label, 1)
         self._go_to_button = QtWidgets.QPushButton(GO_TO_CORRECTIONS_TEXT)
         self._go_to_button.setObjectName("analysis-go-to-corrections")
-        self._go_to_button.setVisible(go_to_corrections is not None)
         self._go_to_button.clicked.connect(lambda _c=False: self.go_to_corrections())
         apparent_row.addWidget(self._go_to_button)
+        # In the row first: a button with no parent would show as a window (#2190).
+        self._go_to_button.setVisible(go_to_corrections is not None)
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
         # The model the plot changed to when a fit it asked for ended (#1978).
@@ -2432,7 +2433,14 @@ class AnalysisSection:
         self._hover.setText(text or HOVER_IDLE)
 
     def _on_theme_changed(self, _active: theme.Theme) -> None:
-        """Draw the preview again in the new theme's colours; the plot is not made again."""
+        """Draw the preview again in the new theme's colours; the plot is not made again.
+
+        A `QLabel` keeps the link color its text was first drawn with, and setting the same
+        text again does nothing. So the apparent-E warning is cleared first (#2302).
+        """
+        text = self._apparent_label.text()
+        self._apparent_label.clear()
+        self._apparent_label.setText(text)
         if self._canvas is not None:
             self._canvas.draw_idle()
 
@@ -2461,8 +2469,8 @@ class AnalysisSection:
         drawn_n = dict(outcome.results)
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
-        for series in self._series:
-            wanted = selected_keys(self._project, series.selection)
+        keys = selected_keys(self._project, [series.selection for series in self._series])
+        for series, wanted in zip(self._series, keys, strict=True):
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())

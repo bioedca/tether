@@ -60,7 +60,14 @@ from tether.services.deposit import (
     DepositUploadResult,
 )
 from tether.services.package import PackageCheckResult, PackageVerifyResult
-from tether.services.scan import ScanResult
+from tether.services.scan import (
+    ScanFitRequest,
+    ScanRequest,
+    ScanResult,
+    ScanRetryRequest,
+    scan_requests,
+)
+from tether.services.sources import SourceChecksumRequest
 
 __all__ = [
     "APPROVAL_STEPS",
@@ -1235,19 +1242,44 @@ def recipe_from_project(path: str | Path) -> list[Request]:
     completed (a job retried after a later one completed takes its place after it). A
     request that a later job repeats is kept again, since a job between the two can
     change what the repeat does.
+
+    A model scan stores one job for each fit, and no fit is a command. The stored fits of a
+    scan become its ``scan run`` request ([`tether.services.scan.scan_requests`][]), at the
+    place of the first one. A fit that was not stored is left out. The job of a ``scan run``
+    or ``scan retry`` step is left out too, because the fits it made speak for it.
+
+    A ``source-checksum`` job is left out: ``tether run`` has no such command, and the job
+    names its sources by ids of this project, which a new project does not have. It changes
+    no result. Any other job that is not a command raises [`RecipeError`][].
     """
     from tether.project.jobs import JobState, read_jobs  # noqa: PLC0415
 
     registry = _registry()
-    requests: list[Request] = []
-    done = [job for job in read_jobs(path) if job.stored_state is JobState.DONE]
-    for job in sorted(done, key=lambda job: job.ended_utc):
+    left_out = {c.COMMAND for c in (ScanRequest, ScanRetryRequest, SourceChecksumRequest)}
+    found: list[tuple[str, Request]] = []
+    scans: dict[str, list[ScanFitRequest]] = {}
+    for job in read_jobs(path):  # in the order they were submitted, the order of a scan's fits
+        if job.stored_state is not JobState.DONE or job.command in left_out:
+            continue
         try:
-            requests.append(registry.request_from_text(job.request))
-        except RequestError as exc:
+            if job.command == ScanFitRequest.COMMAND:
+                request = request_from_mapping(json.loads(job.request), ScanFitRequest)
+                scans.setdefault(request.scan_id, []).append(request)
+            else:
+                request = registry.request_from_text(job.request)
+        except ValueError as exc:  # a RequestError, or a text that is not JSON
             raise RecipeError(
                 f"the job {job.job_id} holds a request this Tether cannot read: {exc}"
             ) from exc
+        found.append((job.ended_utc, request))
+    # As the other requests hold it: absolute, below the real folder that write_recipe uses.
+    project = str(Path(path).parent.resolve() / Path(path).name)
+    requests: list[Request] = []
+    for _, request in sorted(found, key=lambda row: row[0]):
+        if not isinstance(request, ScanFitRequest):
+            requests.append(request)
+        elif request.scan_id in scans:
+            requests += scan_requests(project, scans.pop(request.scan_id))
     if not requests:
         raise RecipeError(f"{Path(path).name} has no completed job to save as a recipe")
     return requests
