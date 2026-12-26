@@ -145,6 +145,7 @@ class SeedDialog:
         )
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setTabKeyNavigation(False)  # Tab leaves the table (#2141)
         for r, cells in enumerate(rows):
             for c, text in enumerate(cells):
                 self._table.setItem(r, c, QtWidgets.QTableWidgetItem(text))

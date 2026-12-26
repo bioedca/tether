@@ -714,7 +714,6 @@ class IdealizeProjectDialog:
         buttons = QtWidgets.QDialogButtonBox()
         Role = QtWidgets.QDialogButtonBox.ButtonRole  # noqa: N806 - a Qt enum
         self._ok = buttons.addButton("Run", Role.AcceptRole)
-        self._ok.setDefault(True)
         self._close = buttons.addButton("Cancel", Role.RejectRole)
         self._fit_cancel = buttons.addButton("Cancel", Role.ActionRole)
         self._fit_cancel.setObjectName("idealize-project-cancel-fit")
@@ -736,6 +735,9 @@ class IdealizeProjectDialog:
         layout.addWidget(self._elapsed)
         layout.addWidget(self._summary)
         layout.addWidget(buttons)
+        # Enter starts the fit (#2141). A button is the dialog's default only once it is in the
+        # dialog: made the default before, Qt gave Enter to the first button, **Locate…**.
+        self._ok.setDefault(True)
 
         for signal in (
             self._method.currentIndexChanged,
@@ -968,6 +970,9 @@ class IdealizeProjectDialog:
                 self._dialog.show()
         self._fit_cancel.setEnabled(True)
         self._show_state()
+        # Qt gives the focus of the hidden **Run** to **Cancel**, where the same Enter, held or
+        # pressed twice, would stop the fit it started. Tab goes to **Cancel** from here (#2141).
+        self._dialog.setFocus()
         self.show_progress()
         self._timer.start()
 

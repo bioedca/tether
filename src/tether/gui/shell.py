@@ -939,6 +939,7 @@ class CheatSheetOverlay:
         self._table.setHorizontalHeaderLabels(["Key", "Action"])
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setTabKeyNavigation(False)  # Tab leaves the table (#2141)
         layout.addWidget(self._table)
         # Shown in place of the rows while the keymap is not active (#342).
         self._inactive_label = QtWidgets.QLabel(inactive_text)

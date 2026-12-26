@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""**Locate…** in the "Idealize project…" dialog: which Python it takes, and what it says (#2148).
+"""The "Idealize project…" dialog: **Locate…** (#2148), and what Enter does (#2141).
+
+The tests of **Locate…** check which Python it takes, and what it says.
 
 The interpreters here are fake files, and no process starts. ``sys.executable`` is replaced,
 so that a test states which environment Tether runs in.
@@ -120,3 +122,102 @@ def test_the_dialog_shows_why_it_refuses_a_chosen_file(qtbot, tmp_path, monkeypa
         "environment."
     )
     assert not dialog.ok_button.isEnabled()
+
+
+# --- Enter in the dialog (#2141) ------------------------------------------------------
+
+
+def _open(qtbot, monkeypatch, *, accepted=2, problem=None, chosen=None):
+    """Show the dialog in an active window; return it and the list of what ran."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import idealize_project
+
+    ran: list[str] = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getOpenFileName",
+        lambda *_args, **_kwargs: (ran.append("file window"), ("", ""))[1],
+    )
+    monkeypatch.setattr(idealize_project, "_sidecar_problem", lambda _python: None)
+
+    def run(fit) -> None:
+        ran.append("fit")
+        progress = idealize_project.FitProgress(fit)
+        dialog.start_running(progress, lambda: ran.append("cancel"))
+
+    facts = idealize_project.FitFacts(
+        conditions=("A", "B"), accepted={None: accepted}, models={}, sidecar_problem=problem
+    )
+    dialog = idealize_project.IdealizeProjectDialog(facts, sidecar_python=chosen, on_run=run)
+    qtbot.addWidget(dialog.dialog)
+    with qtbot.waitActive(dialog.dialog):
+        dialog.dialog.show()
+        dialog.dialog.activateWindow()
+    return dialog, ran
+
+
+def _enter(*, held: bool = False) -> None:
+    """Press Enter on the widget that has the focus; ``held`` sends a repeat of the key."""
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    press = QtGui.QKeyEvent(
+        QtCore.QEvent.Type.KeyPress,
+        int(QtCore.Qt.Key.Key_Return),
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        "\r",
+        held,
+    )
+    QtWidgets.QApplication.sendEvent(QtWidgets.QApplication.focusWidget(), press)
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("chosen", [None, Path("sidecar") / "python"])
+@pytest.mark.parametrize("kind", [None, "QCheckBox", "QSpinBox"])
+def test_enter_starts_the_fit_once(qtbot, monkeypatch, chosen, kind) -> None:
+    """From the focus it opens with, and from a field; with **Locate…** in view and without."""
+    from pyqtgraph.Qt import QtWidgets
+
+    dialog, ran = _open(qtbot, monkeypatch, chosen=chosen)
+    assert dialog.ok_button.isEnabled()
+    assert dialog.locate_button.isVisible() is (chosen is not None)
+    if kind is not None:
+        (field,) = dialog.dialog.findChildren(getattr(QtWidgets, kind))
+        field.setEnabled(True)  # the state count is off while it is automatic
+        field.setFocus()
+
+    _enter()
+    assert ran == ["fit"]
+    assert dialog.running
+
+    # The key held on, or pressed again, does not press **Cancel** of the fit it started.
+    _enter(held=True)
+    _enter()
+    assert ran == ["fit"]
+    assert dialog.dialog.isVisible()
+    dialog.show_cancelled(())  # stops the timer of the running fit
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("why", [{"accepted": 0}, {"problem": "none found"}])
+def test_enter_does_nothing_when_the_fit_cannot_start(qtbot, monkeypatch, why) -> None:
+    dialog, ran = _open(qtbot, monkeypatch, **why)
+    assert not dialog.ok_button.isEnabled()
+
+    _enter()
+
+    assert ran == []
+    assert dialog.dialog.isVisible()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_enter_on_a_focused_button_still_presses_it(qtbot, monkeypatch) -> None:
+    dialog, ran = _open(qtbot, monkeypatch, problem="none found")
+    dialog.locate_button.setFocus()
+
+    _enter()
+
+    assert ran == ["file window"]
