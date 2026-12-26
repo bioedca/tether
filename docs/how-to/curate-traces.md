@@ -924,7 +924,9 @@ molecules, its status and its tags. The status is one of these:
 - **not named yet**: the project does not keep its details yet. To name each of these
   conditions from its movie file names, click **Use the names from the file names**. When the
   file names cannot name a condition, it shows as *Unnamed condition 1*, *2* and so on. Name
-  it yourself.
+  it yourself. The **Files** column shows which movies it holds. It gives the name of one file
+  and the number of other files. When you name another condition, the *1* or *2* can change,
+  but the files do not. The column shows only while a condition has no name.
 - **needs checking**: its details changed after it was named. Name it again.
 
 To name a condition yourself, select it and click **Name this condition…**. You can also
