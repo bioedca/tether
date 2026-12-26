@@ -2468,8 +2468,8 @@ class AnalysisSection:
         drawn_n = dict(outcome.results)
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
-        for series in self._series:
-            wanted = selected_keys(self._project, series.selection)
+        keys = selected_keys(self._project, [series.selection for series in self._series])
+        for series, wanted in zip(self._series, keys, strict=True):
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())
