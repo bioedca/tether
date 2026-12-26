@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# 0176 — The macOS and Linux test legs run as six pytest processes, one after another
+# 0176 — The Linux test leg runs as six pytest processes, one after another
 
 - **Status:** accepted
 - **Date:** 2026-12-22 (the maintainer asked for this change in a chat session, outside the sprint map)
@@ -193,3 +193,22 @@ legs stay in one process. It means that they get no pytest-xdist workers, and th
   leg only), ADR-0135 (the merge queue).
 - The measurements of 2026-12-22 come from the GitHub API and the job logs of that day: 108
   macOS legs, of which 54 ran to a verdict.
+
+## Amendment, 2026-12-25 — the macOS leg runs in workers and not in processes (#2074)
+
+The step `Run tests` sets `TETHER_PYTEST_PROCESSES` on the Linux leg alone. The macOS leg takes
+three pytest-xdist workers, as the amendment of ADR-0170 of the same date records.
+
+**Why.** This record kept workers off the macOS leg until #2089 was fixed, and it gave each
+process one sixth of the windows because a closed window was never freed. PR #2191 (#2095) frees
+the closed windows, and #2089 closed on the measurement after it. With that change the six
+processes took 38 minutes for the tests at the median of 27 runs (#2096), and three workers took
+22 to 23 minutes in three audit runs. Three workers also fit the memory of the runner now.
+
+**Consequences.**
+
+- The Linux leg does not change. It keeps its six processes until #2037 is fixed (#2075).
+- A process of a split run fails when its tests leave a project owner, a lock guard or a splash
+  screen open. A worker does not make this check, so only the Linux leg makes it now. A test that
+  leaves one of them open on macOS alone is found only by the tests that read those registries, as
+  on Windows.
