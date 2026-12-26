@@ -101,7 +101,7 @@ _RECORD_KINDS = ("analysis_set", "result_snapshot", "result_table")
 _SOURCE_KINDS = ("movie", "bead_video", "map_image")
 _CHUNK = 1 << 20
 #: What the read of a file that is not a whole Tether project can raise.
-_PROJECT_ERRORS = (OSError, KeyError, RuntimeError, TypeError, ValueError)
+_PROJECT_ERRORS = (AttributeError, OSError, KeyError, RuntimeError, TypeError, ValueError)
 
 _README_FOLDERS = {
     "projects": "The Tether project files (.tether). Each is an HDF5 file: h5py or any HDF5 "
