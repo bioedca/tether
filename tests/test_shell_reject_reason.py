@@ -320,6 +320,46 @@ def test_the_row_shows_a_threshold_reject_with_its_value_and_offers_no_threshold
     assert _text(record["reason"]) == "threshold" and float(record["value"]) == 0.25
 
 
+@pytest.mark.parametrize(
+    ("reason", "value", "note", "line"),
+    [
+        ("threshold", 0.94, "ranker model of condition c, version " + "0f" * 32, None),
+        ("other", None, "drift < 2 px & <b>then</b> a jump " * 40, "whole"),
+        ("other", None, "x" * 2000, "whole"),  # a note with no place to wrap
+    ],
+    ids=["threshold", "words", "one-word"],
+)
+def test_no_note_makes_the_window_wider(shell, qtbot, tmp_path, reason, value, note, line) -> None:
+    # #1920: the line showed the whole note, so its width was the least width of the window.
+    project, keys = _loaded(shell, tmp_path)
+    label = shell.trace_dock.reject_reason.current_label
+    shell.show()
+    shell.window.layout().activate()
+    before = (shell.window.width(), shell.window.minimumSizeHint().width())
+    shell._curation_project.reject(keys[0], reason=reason, note=note, value=value, labeler="ana")
+    shell._queue_states_refresh()
+    shell._refresh_states_if_due()
+    qtbot.wait(50)
+    assert shell.trace_dock.reject_reason.reason == reason
+    shell.window.layout().activate()
+    assert (shell.window.width(), shell.window.minimumSizeHint().width()) == before
+    if line is None:
+        assert label.text() == label.shown_text() == "threshold (value 0.94)"
+    else:
+        assert label.text() == f"other — {note}"
+        assert label.shown_text().endswith("…") and label.shown_text().startswith("other — ")
+
+    # The tooltip and a screen reader get the whole note; the tooltip wraps it.
+    from pyqtgraph.Qt import QtGui
+
+    tip = QtGui.QTextDocument()
+    tip.setHtml(label.toolTip())
+    lines = tip.toPlainText().splitlines()
+    assert max(map(len, lines)) <= 100
+    assert "".join(note.split()) in "".join("".join(lines).split())
+    assert label.accessibleDescription().endswith(note)
+
+
 def test_the_row_is_off_for_a_molecule_that_is_not_rejected(shell, qtbot, tmp_path) -> None:
     project, keys = _loaded(shell, tmp_path)
     panel = shell.trace_dock.reject_reason

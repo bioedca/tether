@@ -708,42 +708,6 @@ def _main_window() -> Any:
     return _MainWindow()
 
 
-def _elided_label() -> Any:
-    """A one-line label that draws its text elided with ``…`` where it has too little room (#1935).
-
-    ``text()`` stays whole, for the tooltip and a screen reader; ``shown_text()`` is the text
-    as drawn. The section bar can shrink it, so it never pushes the item after it off the bar.
-    """
-    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
-
-    class _ElidedLabel(QtWidgets.QLabel):
-        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - Qt override
-            width = self.fontMetrics().horizontalAdvance("Next step…")
-            return QtCore.QSize(width, super().minimumSizeHint().height())
-
-        def shown_text(self) -> str:
-            return self.fontMetrics().elidedText(
-                self.text(), QtCore.Qt.TextElideMode.ElideRight, self.contentsRect().width()
-            )
-
-        def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
-            painter = QtGui.QPainter(self)
-            self.style().drawItemText(
-                painter,
-                self.contentsRect(),
-                self.alignment(),
-                self.palette(),
-                self.isEnabled(),
-                self.shown_text(),
-                self.foregroundRole(),
-            )
-            painter.end()
-
-    label = _ElidedLabel()
-    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-    return label
-
-
 def _step_control(readiness: Any, keymap: Keymap) -> str:
     """The control that does the next step, to follow its text on the section bar (#1935).
 
@@ -1999,7 +1963,9 @@ class TetherShell:
         self._act_next_step.setObjectName("next-step")
         self._act_next_step.triggered.connect(self.go_to_next_step)
         self._section_bar.addSeparator()
-        self._next_step_label = _elided_label()
+        from tether.gui.tags import elided_label
+
+        self._next_step_label = elided_label("Next step…")
         self._next_step_label.setObjectName("next-step-label")
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
