@@ -329,11 +329,14 @@ def test_the_row_shows_a_threshold_reject_with_its_value_and_offers_no_threshold
     ],
     ids=["threshold", "words", "one-word"],
 )
-def test_no_note_makes_the_window_wider(shell, qtbot, tmp_path, reason, value, note, line) -> None:
+def test_no_note_makes_the_window_wider(
+    shell, qtbot, qapp, tmp_path, reason, value, note, line
+) -> None:
     # #1920: the line showed the whole note, so its width was the least width of the window.
     project, keys = _loaded(shell, tmp_path)
     label = shell.trace_dock.reject_reason.current_label
     shell.show()
+    qapp.processEvents()  # the Browser takes its width after the window shows (#2332)
     shell.window.layout().activate()
     before = (shell.window.width(), shell.window.minimumSizeHint().width())
     shell._curation_project.reject(keys[0], reason=reason, note=note, value=value, labeler="ana")
