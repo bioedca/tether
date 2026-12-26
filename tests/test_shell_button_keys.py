@@ -10,8 +10,9 @@ activated from the keyboard. These tests press the keys with real key events (no
 ``.click()``) and check that the button activates and that no curation command is
 dispatched, and that the molecule list, the movie switcher and the trace dock
 still curate on the same keys. A focused check box, such as **File order**, keeps only
-Space: the other curation keys still curate. Enter that chooses an entry of an open list
-runs no curation command (#2273).
+Space: the other curation keys still curate. The lists **Condition** and **Source** of the
+Factor review dock keep the keys they use themselves (#2364). Enter that chooses an entry of
+an open list runs no curation command (#2273).
 
 All ``@pytest.mark.gui`` and headless, on a real :class:`TetherShell`.
 """
@@ -198,6 +199,36 @@ def test_other_curation_keys_still_curate_with_a_check_box_focused(
 
     assert [c.action for c in dispatched] == [CurationAction[action]]
     assert box.isChecked() is before
+
+
+@pytest.mark.parametrize("name", ["_bt_condition", "_bt_source"])
+def test_a_list_of_the_bleedthrough_page_keeps_its_own_keys(shell, qtbot, tmp_path, name) -> None:
+    """Up and Down choose its entry and Space opens it; the molecule and its label stay (#2364)."""
+    from test_correction_versions import _conditions
+    from test_shell_basics import _activate
+
+    project, keys = _store(tmp_path)
+    _conditions(project.path, ["cond-a", "cond-b", "cond-b"])
+    assert shell.load_project(project.path) is not None
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    shell.factor_review.show_page("bleedthrough")
+    shell.molecule_list.setCurrentRow(1)
+    box, before = getattr(shell.factor_review, name), len(shell.controller.history)
+    assert box.count() >= 2
+    box.setCurrentIndex(0)
+
+    _press(qtbot, box, "Key_Down")
+    assert box.currentIndex() == 1
+    _press(qtbot, box, "Key_Up")
+    assert box.currentIndex() == 0
+    _press(qtbot, box, "Key_Space")
+    assert box.view().isVisible()
+    box.hidePopup()
+
+    assert shell.molecule_list.currentRow() == 1
+    assert len(shell.controller.history) == before  # no curation command ran
+    assert project.curation_label(keys[1]) == 0
 
 
 @pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])

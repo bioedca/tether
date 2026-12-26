@@ -32,6 +32,7 @@ no Qt.
 from __future__ import annotations
 
 import math
+import re
 from typing import TYPE_CHECKING, Any
 
 from tether.gui.messages import EmptyState, RefusalMessage
@@ -45,7 +46,16 @@ from tether.services.ranking import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["COMPUTE_NOW", "RankerPanel", "flag_text", "score_text", "table_rows", "values_refusal"]
+__all__ = [
+    "COMPUTE_NOW",
+    "RankerPanel",
+    "flag_text",
+    "path_label",
+    "score_text",
+    "scrolled_panel",
+    "table_rows",
+    "values_refusal",
+]
 
 #: The text of the button that computes the feature values (#1967).
 COMPUTE_NOW = "Compute now"
@@ -104,13 +114,38 @@ def flag_text(values: Sequence[FeatureValue]) -> str:
 _BREAK = "\u200b"
 
 
+#: Where a path, a file name or the name of a computer may break: Qt never breaks there itself.
+_BREAK_AFTER = re.compile(r"[\\@_]|\.(?=[A-Za-z])")
+
+
 def _breakable(text: str) -> str:
-    """Return ``text`` with a break allowed after each backslash (#1954).
+    """Return ``text`` with a break allowed inside its paths and names (#1954, #2144).
 
     Qt never breaks a line at a backslash, so a Windows path is one long word, and the dock
-    could not be narrower than the path of the model file.
+    could not be narrower than the path of the model file. The user and computer that hold a
+    project's lock are one long word in the same way. A number keeps its decimal point.
     """
-    return text.replace("\\", f"\\{_BREAK}")
+    return _BREAK_AFTER.sub(rf"\g<0>{_BREAK}", text)
+
+
+def path_label() -> Any:
+    """Return a ``QLabel`` that wraps its text inside paths and names too (#2144).
+
+    Its ``text()`` is the text it was given, without the marks that allow a break.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class PathLabel(QtWidgets.QLabel):
+        def setText(self, text: str) -> None:  # noqa: N802 - the Qt name
+            super().setText(_breakable(text))
+
+        def text(self) -> str:
+            return super().text().replace(_BREAK, "")
+
+    label = PathLabel()
+    label.setWordWrap(True)
+    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    return label
 
 
 def table_rows(values: Sequence[FeatureValue]) -> list[tuple[str, str, str]]:
@@ -118,32 +153,53 @@ def table_rows(values: Sequence[FeatureValue]) -> list[tuple[str, str, str]]:
     return [(v.label, format_value(v.value, v.unit), v.unit) for v in values]
 
 
-def _scrolled(content: Any) -> Any:
-    """Return a scroll area around ``content``, for a dock lower than its wrapped text (#1954).
+#: The least height of a dock that scrolls, in lines of its text (#2144).
+_LEAST_LINES = 8
 
-    The area is never smaller than ``content`` asks for before its text wraps, and it keeps the
-    width of the scroll bar free, so nothing scrolls sideways.
+
+def scrolled_panel() -> tuple[Any, Any]:
+    """Return a scroll area and the layout in it, for a dock lower than its wrapped text (#1954).
+
+    The caller fills the layout, a ``QVBoxLayout``. Qt asks for it before ``setWidget``, so it is
+    made here. The area is never narrower than the content asks for before its text wraps, and it
+    keeps the width of the scroll bar free, so nothing scrolls sideways. It can be lower than the
+    content, down to a few lines (#2144).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class Content(QtWidgets.QWidget):
+        def heightForWidth(self, width: int) -> int:  # noqa: N802 - the Qt name
+            # A table shrinks before the panel scrolls, and the text never does.
+            return self.layout().minimumHeightForWidth(width)
+
+        def event(self, event: QtCore.QEvent) -> bool:
+            if event.type() == QtCore.QEvent.Type.LayoutRequest and self.parentWidget():
+                # Qt does not tell the dock that what is inside a scroll area grew.
+                self.parentWidget().parentWidget().updateGeometry()
+            return super().event(event)
 
     class Area(QtWidgets.QScrollArea):
         def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
             return self._beside_bar(self.widget().sizeHint())
 
         def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
-            return self._beside_bar(self.widget().minimumSizeHint())
+            least = self._beside_bar(self.widget().minimumSizeHint())
+            lines = _LEAST_LINES * self.fontMetrics().lineSpacing()
+            return QtCore.QSize(least.width(), min(least.height(), lines))
 
         def _beside_bar(self, size: QtCore.QSize) -> QtCore.QSize:
             return size + QtCore.QSize(self.verticalScrollBar().sizeHint().width(), 0)
 
     area = Area()
+    content = Content()
+    layout = QtWidgets.QVBoxLayout(content)
     area.setWidgetResizable(True)
     area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
     area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     # The keyboard reaches the area to scroll it; a click on its text leaves the focus alone.
     area.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
     area.setWidget(content)
-    return area
+    return area, layout
 
 
 class RankerPanel:
@@ -152,19 +208,7 @@ class RankerPanel:
     def __init__(self) -> None:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
-        class Content(QtWidgets.QWidget):
-            def heightForWidth(self, width: int) -> int:  # noqa: N802 - the Qt name
-                # The table shrinks before the panel scrolls, and the text never does.
-                return self.layout().minimumHeightForWidth(width)
-
-            def event(self, event: QtCore.QEvent) -> bool:
-                if event.type() == QtCore.QEvent.Type.LayoutRequest and self.parentWidget():
-                    # Qt does not tell the dock that what is inside a scroll area grew.
-                    self.parentWidget().parentWidget().updateGeometry()
-                return super().event(event)
-
-        content = Content()
-        layout = QtWidgets.QVBoxLayout(content)
+        self._widget, layout = scrolled_panel()
         self._model = QtWidgets.QLabel("No project is open.")
         self._model.setAccessibleName("Ranker model")
         self._score = QtWidgets.QLabel("")
@@ -215,7 +259,6 @@ class RankerPanel:
         self._table.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self._table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self._table, stretch=1)
-        self._widget = _scrolled(content)
         self._widget.setAccessibleName("Ranker")
 
     @property

@@ -365,7 +365,13 @@ def test_each_default_case_runs_at_the_small_size(name: str) -> None:
 @pytest.mark.gui
 def test_the_gui_case_runs_offscreen(qapp) -> None:
     pytest.importorskip("pyqtgraph")
-    assert bench.measure("trace_display", "small", repeats=1)["time_s"] > 0.0
+    try:
+        assert bench.measure("trace_display", "small", repeats=1)["time_s"] > 0.0
+    finally:
+        # The case leaves its window shown, which would keep the focus in later tests (#2190).
+        for window in qapp.topLevelWidgets():
+            if window.isVisible():
+                window.close()
 
 
 def test_the_job_runs_only_for_source_changes_and_compares_base_with_head() -> None:
