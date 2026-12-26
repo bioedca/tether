@@ -14,7 +14,8 @@ screen reader. The Qt-free core tests run without a display; the rest are headle
 movie switcher, and the Analyze page's *Add selection* and *Remove*. #1966 gives
 **Run correction pass…** and the Corrected review buttons, which the correction state turns
 on, a reason that says what is missing and what to do next. #2288 puts the reason of a grey
-menu entry in the menu itself, as text that no user can choose.
+menu entry in the menu itself, as text that no user can choose. #2320 breaks a long reason into
+several lines in the tooltip.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from tether.gui.requirements import (
     REQUIREMENT_PROPERTY,
     REQUIREMENTS,
     STATE_REQUIREMENTS,
+    RequirementGate,
     requirement_status,
     set_menu_reason,
     state_requirement_reason,
@@ -67,6 +69,11 @@ _UNDECLARED: frozenset[tuple[str, str, str]] = frozenset(
         ("project open", "curate", "widget:Time axis in seconds"),
     }
 )
+
+
+def _words(control) -> str:
+    """The words of the tooltip of ``control``; a long reason takes several lines (#2320)."""
+    return control.toolTip().replace("\n", " ")
 
 
 def _readiness(**states: StageState) -> ProjectReadiness:
@@ -230,13 +237,13 @@ def test_the_correction_controls_say_why_they_are_off(section_shell) -> None:
         reason = state_requirement_reason(key, "APPARENT_REVIEW")
         assert reason is not None
         assert not control.isEnabled(), key
-        assert control.toolTip() == control.statusTip() == reason, key
+        assert _words(control) == control.statusTip() == reason, key
         assert control.property(REQUIREMENT_PROPERTY) is not None, key
         if key != "correction-pass":
             assert control.accessibleDescription() == reason, key
     # The menu reads the rule again each time it opens, and says the same.
     shell.corrections_menu.aboutToShow.emit()
-    assert shell.correction_pass_action.toolTip() == state_requirement_reason(
+    assert _words(shell.correction_pass_action) == state_requirement_reason(
         "correction-pass", "APPARENT_REVIEW"
     )
 
@@ -298,8 +305,8 @@ def test_the_helper_applies_each_registered_requirement(section_shell, readiness
     reason = requirement_status(stage, _readiness(**{stage: StageState.NOT_STARTED})).reason
     assert not button.isEnabled()
     assert not action.isEnabled()
-    assert button.toolTip() == reason == button.accessibleDescription() == button.statusTip()
-    assert action.toolTip() == reason == action.statusTip()
+    assert _words(button) == reason == button.accessibleDescription() == button.statusTip()
+    assert _words(action) == reason == action.statusTip()
     # Go to this step follows the action directly in its menu, and opens the section.
     actions = menu.actions()
     assert actions[actions.index(action) + 1] is menu_gate.go_action
@@ -390,6 +397,60 @@ def test_a_long_reason_takes_more_lines_and_none_can_be_chosen(qtbot) -> None:
     qtbot.keyClick(menu, QtCore.Qt.Key.Key_Down)
     assert menu.activeAction() is other
     menu.close()
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("kind", ["button", "menu entry"])
+def test_a_tooltip_wraps_a_long_reason_and_shows_a_name_as_it_is(qtbot, kind) -> None:
+    """A long reason takes several lines, and no name in it is markup (#2320)."""
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    menu = QtWidgets.QMenu()
+    button = QtWidgets.QPushButton("Run")
+    qtbot.addWidget(menu)
+    qtbot.addWidget(button)
+    control = button if kind == "button" else menu.addAction("Run")
+    control.setToolTip("Run the fit")
+    reason = ""
+    gate = RequirementGate(
+        control,
+        PROJECT_OPEN,
+        go_to=lambda _section: None,
+        section_title=lambda _section: None,
+        rule=lambda: reason,
+        project_open=lambda: True,
+    )
+
+    def shown() -> list[str]:
+        """The lines that Qt draws for the tooltip, read as Qt reads a tooltip."""
+        gate.recheck()
+        assert control.statusTip() == reason
+        if kind == "button":
+            assert control.accessibleDescription() == reason
+        text = control.toolTip()
+        if QtGui.Qt.mightBeRichText(text):
+            document = QtGui.QTextDocument()
+            document.setHtml(text)
+            text = document.toPlainText()
+        return text.splitlines()
+
+    reason = "Not available: no series is selected in a & b  2.tether."
+    assert shown() == [reason]
+    reason = "Not available: <b>x</b> &lt; a & b  2.tether is open."
+    assert shown() == [reason]
+    for name in ("trace.tether", "a & b.tether", "<b>x</b>.tether"):
+        for reason in (
+            f"Not available: {name} has no fit. " + "Fit the molecules in Analyze. " * 5 + "End.",
+            "Not available. " + "Fit the molecules in Analyze. " * 5 + f"Then open {name}.",
+        ):
+            lines = shown()
+            assert " ".join(lines) == reason
+            assert 2 < len(lines) < 5
+            assert max(map(len, lines)) <= 70
+    reason = ""
+    gate.recheck()
+    assert control.isEnabled() and control.toolTip() == "Run the fit"
 
 
 @pytest.mark.gui
@@ -504,7 +565,7 @@ def test_movie_add_selection_and_remove_name_what_is_missing(section_shell, tmp_
     analysis.layers.setCurrentRow(-1)
     # No series is selected: Remove says what it needs instead.
     assert not remove.isEnabled()
-    assert remove.toolTip() == NO_SERIES_TEXT == remove.accessibleDescription()
+    assert _words(remove) == NO_SERIES_TEXT == remove.accessibleDescription()
     assert not _gate_of(shell, remove).go_action.isVisible()
 
     analysis.add_menu.aboutToShow.emit()
@@ -514,7 +575,7 @@ def test_movie_add_selection_and_remove_name_what_is_missing(section_shell, tmp_
     assert remove.toolTip() == "" == remove.accessibleDescription()
     analysis.layers.setCurrentRow(-1)
     assert not remove.isEnabled()
-    assert remove.toolTip() == NO_SERIES_TEXT
+    assert _words(remove) == NO_SERIES_TEXT
     analysis.layers.setCurrentRow(0)
     remove.click()
     assert analysis.series == ()
@@ -568,7 +629,7 @@ def test_an_unread_readiness_does_not_close_the_project_for_its_gates(
     assert shell.movie_switcher.isEnabled() and analysis.add_button.isEnabled()
     assert shell.movie_switcher.toolTip() == "" == analysis.add_button.toolTip()
     analysis.layers.setCurrentRow(-1)  # the default layer opened selected (#1973)
-    assert analysis.remove_button.toolTip() == NO_SERIES_TEXT
+    assert _words(analysis.remove_button) == NO_SERIES_TEXT
     assert shell.close_project()
     assert analysis.add_button.toolTip() == NO_PROJECT_TEXT
 
