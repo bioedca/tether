@@ -173,6 +173,8 @@ class ResultSnapshot:
     #: Why the snapshot is stale, or ``None``.
     stale: StaleMark | None
     owner_path: Path = field(repr=False)
+    #: The stored JSON text of the snapshot, which ``sha256`` is the checksum of.
+    document: str = field(repr=False)
 
     @property
     def instance(self) -> str:
@@ -295,6 +297,7 @@ def _snapshot(row: np.void, path: Path, marks: Mapping[str, StaleMark]) -> Resul
         app_version=_text(row["app_version"]),
         stale=marks.get(_instance(snapshot_id, number)),
         owner_path=path,
+        document=text,
     )
 
 

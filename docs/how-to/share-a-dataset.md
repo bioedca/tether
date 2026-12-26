@@ -102,6 +102,11 @@ Exit code `0` of the last command means that the package is whole. Give each map
 calibration of the project used with `--map`, in the first two commands. Do not change the
 folder after this step. A changed file stops the upload.
 
+To deposit a result or an analysis set, name it in the first two commands. The option
+`--result 3` adds result snapshot 3 of the project. Its data tables and its analysis set go with
+it. The option `--analysis-set "WT/v2"` adds version 2 of the analysis set `WT`. Tether also adds
+each other project that takes part in the set. The package does not have the figure files.
+
 `tether package create` also needs `--download` when a file is only in the cloud. Without it, the
 command names each such file with its bytes, exits with code `2` and writes nothing. With it, the
 command downloads the files and writes the package. Make sure first that the disk has space for

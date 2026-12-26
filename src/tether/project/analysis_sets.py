@@ -323,6 +323,8 @@ class AnalysisSetVersion:
     frozen_at: str
     app_version: str
     owner_path: Path = field(repr=False)
+    #: The stored JSON text of the version, which ``sha256`` is the checksum of.
+    document: str = field(repr=False)
 
     @property
     def instance(self) -> str:
@@ -1021,6 +1023,7 @@ def _version(row: np.void, path: Path) -> AnalysisSetVersion:
         frozen_at=_text(row["timestamp"]),
         app_version=_text(row["app_version"]),
         owner_path=path,
+        document=text,
     )
 
 

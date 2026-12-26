@@ -213,3 +213,45 @@ A sandbox row is a test and never a publication, so it has no citation.
 **Names.** Since #957, the published rows of `/deposits/table` also hold names: the creators
 that the user gave and that Zenodo published. A project that goes into a later package keeps
 them. The README of a package already says that a project file can hold names.
+
+## Amendment, 2026-12-26 — the entries of analysis sets and result snapshots (#1853)
+
+The section "Analysis sets and result snapshots (#1853)" above left the links of these entries to
+the issue. They need new rels and one new kind, so a package that holds such an entry has manifest
+version 2. A package with none of them has the manifest of version 1, with the same text as before.
+
+**The files.** A project stores a frozen version and a result snapshot as a JSON text with its
+SHA-256 (ADR-0178). The file of the entry is that text, byte for byte. So the SHA-256 of the entry
+is the one that the project stores, and the one that a result names for its analysis set. The file
+name is `<set id>-v<version>.json` or `<snapshot id>-v<version>.json`.
+
+A result also has data tables, which the project stores too. Each one is a CSV file in `results/`
+with the new kind `result_table`. The figure files are not in the project, so they are not in the
+package. The snapshot has their names, sizes and checksums.
+
+**The links.** Each entry of the three kinds has links with these rels:
+
+| Rel | On | What it names |
+|---|---|---|
+| `record` | `analysis_set`, `result_snapshot` | The `project` entry that stores the record. With `set_id`, `set_version` and `name`, or with `snapshot_id` and `snapshot_version` |
+| `member` | `analysis_set`, `result_snapshot` | A `project` entry that takes part in the set, or that the figure shows, with its `ref` in the set |
+| `movie` | `analysis_set`, `result_snapshot` | A movie of the molecules: the `project` entry and the `source_id` of its source registry (#912) |
+| `analysis_set` | `result_snapshot` | The `entry` of the analysis set that the result was made from |
+| `result` | `analysis_set` | The `entry` of a result of the package that was made from the set |
+| `table` | `result_table` | The `entry` of the result, with the name of the `table` |
+
+The `name` of a set is text that a user typed, copied as it is. The record holds no name of a
+curator and no path. The label of a replicate and the names of the exported files are in it as the
+user gave them.
+
+**The plan.** `plan_package` takes the frozen versions and the results by name or by id. Each
+project of the set enters the package, also when the caller gave only the project that stores the
+set. A project that moved is known by the checksum of its link (ADR-0178). A result brings its
+analysis set. The package is refused when a project does not have each molecule, each movie and
+each data table of a record. A copy of some molecules (§5.4) is such a project. Data that changed
+after the freeze, and a stale result, are reported and do not stop the package. The record states
+what was analyzed, and the project copy states what the project holds now.
+
+**The verify.** `verify_package` plans these entries again from the project copies in the package.
+An entry must have the checksum and the links of that plan. Each entry of that plan must be in the
+manifest. An entry that no project copy stores is a problem.

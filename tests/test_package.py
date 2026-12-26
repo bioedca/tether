@@ -296,7 +296,7 @@ def test_a_newer_or_unsafe_manifest_is_refused(tmp_path) -> None:
     out, _ = _write(tmp_path, [project.path])
     data = json.loads((out / P.MANIFEST_NAME).read_text(encoding="utf-8"))
     for change, message in (
-        ({"version": P.PACKAGE_VERSION + 1}, "reads up to version 1"),
+        ({"version": P.PACKAGE_VERSION + 1}, "reads up to version 2"),
         ({"format": "other"}, "not a tether-package manifest"),
         ({"entries": [{**data["entries"][0], "path": "/etc/passwd"}]}, "unsafe"),
         ({"entries": [{**data["entries"][0], "path": "../x"}]}, "unsafe"),
