@@ -516,6 +516,69 @@ def test_simple_level_shows_no_technical_word(qtbot, tmp_path: Path, monkeypatch
     assert "Join two conditions?" in messages
 
 
+def test_each_unnamed_condition_shows_a_stable_hint_of_its_files(qtbot, tmp_path: Path) -> None:
+    """#2038: the Files column tells unnamed conditions apart, also after one is named."""
+    specs = [
+        ("k0", "slide_A_007.tif", "cond-a"),
+        ("k1", "slide_B_001.tif", "cond-b"),
+        ("k2", "slide_B_001.tif", "cond-b"),  # a second molecule of the same movie
+        ("k3", "slide_C_003.tif", "cond-c"),
+        ("k4", "slide_C_001.tif", "cond-c"),
+        ("k5", "slide_C_002.tif", "cond-c"),
+        ("k6", "", "cond-d"),
+    ]
+    dlg = _dialog(qtbot, _seed(tmp_path, specs))
+    files = dlg._COLUMNS.index("Files")
+
+    def shown() -> dict[str, tuple[str, str]]:
+        table = dlg.table
+        return {
+            cid: (table.item(row, 0).text(), table.item(row, files).text())
+            for row, cid in enumerate(dlg.row_condition_ids())
+        }
+
+    before = shown()
+    assert before == {
+        "cond-a": ("Unnamed condition 1", "slide_A_007.tif"),
+        "cond-b": ("Unnamed condition 2", "slide_B_001.tif"),
+        "cond-c": ("Unnamed condition 3", "slide_C_003.tif and 2 more"),
+        "cond-d": ("Unnamed condition 4", "file name not recorded"),
+    }
+    assert not dlg.table.isColumnHidden(files)
+    assert dlg.table.horizontalHeader().visualIndex(files) == 1  # beside the condition
+
+    # Naming one condition moves the numbers of the others, and no hint.
+    key = ConditionKey(construct_variant="A")
+    dlg.apply_correction("cond-a", key)
+    after = shown()
+    assert after.pop(key.condition_id()) == ("A", "")
+    assert after["cond-b"][0] == "Unnamed condition 1"
+    assert {cid: hint for cid, (_, hint) in after.items()} == {
+        cid: hint for cid, (_, hint) in before.items() if cid != "cond-a"
+    }
+
+
+def test_the_file_hint_counts_movies_that_share_a_file_name(qtbot, tmp_path: Path) -> None:
+    """#2038: two movies of two folders can have one file name, and both count."""
+    project = _seed(tmp_path, [("k0", "movie.tif", "cond-a"), ("k1", "movie.tif", "cond-a")])
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"][TABLE]
+        rows = table[:]
+        rows["movie_id"] = ["mov-1", "mov-2"]
+        table[:] = rows
+    dlg = _dialog(qtbot, project)
+    assert dlg.table.item(0, dlg._COLUMNS.index("Files")).text() == "movie.tif and 1 more"
+
+
+def test_the_files_column_is_hidden_when_every_condition_has_a_name(qtbot, tmp_path: Path) -> None:
+    """#2038: the hint is for a condition with no name, so the column goes with the last one."""
+    dlg = _dialog(qtbot, _faithful(tmp_path, [("k0", _FILE_A10), ("k1", _FILE_NM)]))
+    files = dlg._COLUMNS.index("Files")
+    assert not dlg.table.isColumnHidden(files)
+    dlg.materialize()
+    assert dlg.table.isColumnHidden(files)
+
+
 def test_expert_level_keeps_the_technical_terms_in_one_table(qtbot, tmp_path: Path) -> None:
     """#1968: the technical term is in the details at the Expert level."""
     from tether.gui.conditions import ConditionValidationDialog

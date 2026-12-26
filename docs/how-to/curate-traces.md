@@ -382,6 +382,12 @@ when it loads the model. When another session holds the lock, **Retrain model** 
 dock and its tooltip name the session that holds it. The model still sorts the list. A
 project that is open read-only cannot retrain either.
 
+When you [correct a condition](#name-the-conditions), the dock follows it. After you close the
+**Conditions** window, the dock shows the corrected condition and its model. **Retrain model**
+then trains that model. A loaded model sorts the next movies of its condition, and the movie
+that is open keeps its order. The model file of the old condition does not change. A retrain that
+was running for the old condition is not saved, and the dock says so.
+
 ### Seed a condition from another condition
 
 A new condition has no model, so its first movie has no pre-sort. You can seed its model from
@@ -924,7 +930,9 @@ molecules, its status and its tags. The status is one of these:
 - **not named yet**: the project does not keep its details yet. To name each of these
   conditions from its movie file names, click **Use the names from the file names**. When the
   file names cannot name a condition, it shows as *Unnamed condition 1*, *2* and so on. Name
-  it yourself.
+  it yourself. The **Files** column shows which movies it holds. It gives the name of one file
+  and the number of other files. When you name another condition, the *1* or *2* can change,
+  but the files do not. The column shows only while a condition has no name.
 - **needs checking**: its details changed after it was named. Name it again.
 
 To name a condition yourself, select it and click **Name this condition…**. You can also
