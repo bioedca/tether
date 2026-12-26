@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any, Final
 from tether import __version__
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
 __all__ = [
     "DIALOG_TOPICS",
@@ -481,15 +481,23 @@ def hint_card(
     return card
 
 
-def place_hint_card(card: Any, page: Any) -> None:
-    """Put ``card``, a child of ``page``, at the top right of it, over all else on it."""
+def place_hint_card(card: Any, page: Any, below: Any | None = None) -> None:
+    """Put ``card``, a child of ``page``, at the top right of it, over all else on it.
+
+    With ``below``, a widget that shows on the page, the card starts no higher than the top of
+    that widget, so it leaves what is above it free (#2211). It stays inside the page.
+    """
     margin = 12
     width = max(200, min(380, page.width() - 2 * margin))
     card.setFixedWidth(width)
     # Not adjustSize: for a widget that is not a window it takes the height of the size hint,
     # which is for the text wrapped at the hint's own width, not at this one (#2108).
     card.resize(width, card.heightForWidth(width))
-    card.move(page.rect().right() - width - margin, margin)
+    top = margin
+    if below is not None and below.isVisibleTo(page):
+        lowest = page.height() - card.height() - margin
+        top = max(margin, min(below.mapTo(page, below.rect().topLeft()).y(), lowest))
+    card.move(page.rect().right() - width - margin, top)
     card.raise_()
 
 
@@ -509,17 +517,17 @@ def HelpWatcher(  # noqa: N802 - a lazy class constructor
     open_topic: Callable[[HelpTopic], object],
     *,
     shown: Callable[[], object] = lambda: None,
-    page: Any | None = None,
+    pages: Sequence[Any] = (),
     page_moved: Callable[[], object] = lambda: None,
 ) -> Any:
     """Make the event filter that gives each dialog of ``window`` its help (module text).
 
     It watches ``window`` and each dialog it handled, so a dialog opened from another dialog
     gets its help too. ``shown`` is called once, the first time ``window`` shows, and
-    ``page_moved`` each time ``page``, a widget inside it, changes its place or size.
+    ``page_moved`` each time one of ``pages``, widgets inside it, changes its place or size.
     ``remove()`` takes the filter off again.
     """
-    return _watcher_class()(window, open_topic, shown, page, page_moved)
+    return _watcher_class()(window, open_topic, shown, pages, page_moved)
 
 
 @cache
@@ -535,19 +543,19 @@ def _watcher_class() -> type:
             window: Any,
             open_topic: Callable[[HelpTopic], object],
             shown: Callable[[], object],
-            page: Any | None,
+            pages: Sequence[Any],
             page_moved: Callable[[], object],
         ) -> None:
             super().__init__(window)
             self._open_topic = open_topic
             self._shown = shown
-            self._page = page
+            self._pages = tuple(pages)
             self._page_moved = page_moved
             self._window = window
             self._first_show = True
             self._watched: list[Any] = [window]
             window.installEventFilter(self)
-            if page is not None:
+            for page in self._pages:
                 self._watched.append(page)
                 page.installEventFilter(self)
 
@@ -560,7 +568,7 @@ def _watcher_class() -> type:
             elif watched is self._window and kind == event_type.Show and self._first_show:
                 self._first_show = False
                 self._shown()
-            elif watched is self._page and kind in (event_type.Resize, event_type.Move):
+            elif watched in self._pages and kind in (event_type.Resize, event_type.Move):
                 self._page_moved()
             elif kind == event_type.Show and isinstance(watched, QtWidgets.QDialog):
                 self._attach(watched)
