@@ -2051,8 +2051,14 @@ exactly the dependent idealizations stale again, with a scope for each factor
 The group attributes are these. `type`, `nstates`, `dtype` (the idealized quantity, such as
 `FRET`), `intensity_quantity`, `nstates_selected_by`, `app_version` and `created_utc`.
 `n_molecules` is the **fitted** count, `n_fitted` above, not the molecule count of the store.
-`elbo` and `elbo_by_nstates` (a JSON string) are present when the fitter produced them. These
-names are reserved, and the `extra_attrs` of a caller cannot override them
+`elbo` and `elbo_by_nstates` (a JSON string) are present when the fitter produced them.
+
+`condition_id` and `condition_label` (strings) are present when the fit was made for one condition.
+They give the ID and the readable label that the condition had at the fit. A refit of the model
+keeps them. A fit of the whole project or of several conditions does not have them. Nor does an
+imported model, or a model from an earlier version of Tether.
+
+These names are all reserved, and the `extra_attrs` of a caller cannot override them
 ([`_RESERVED_MODEL_ATTRS`](https://github.com/bioedca/tether/blob/main/src/tether/project/idealize.py)).
 
 ## `/features` — the ML feature cache

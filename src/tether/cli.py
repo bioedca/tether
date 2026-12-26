@@ -162,6 +162,8 @@ from tether.services import (
     CalibrationChangedRequest,
     CalibrationChangedResult,
     CommandFailed,
+    ConditionFitsRequest,
+    ConditionFitsResult,
     ExtractRequest,
     ExtractResult,
     FinishReviewRequest,
@@ -1586,7 +1588,8 @@ def _add_idealize_parser(subparsers: argparse._SubParsersAction, summary: str) -
             "Fit a hidden Markov model to the molecules of a .tether project (FR-IDEALIZE) "
             "and store it under /idealization/<model>. Rejected molecules are left out. "
             "With --stale-only, refit each stored model that has a molecule whose inputs "
-            "changed since its fit. The fit runs in the tMAVEN sidecar; the command holds "
+            "changed since its fit. With --each-condition, fit each condition separately, as "
+            "a model of its own. The fit runs in the tMAVEN sidecar; the command holds "
             "the project's lock while it runs. Exit codes: 0 fitted (or nothing stale), "
             "1 failed, 2 usage, 3 the sidecar was not available (nothing written)."
         ),
@@ -1617,8 +1620,9 @@ def _add_idealize_parser(subparsers: argparse._SubParsersAction, summary: str) -
         default=None,
         metavar="NAME",
         help=(
-            "store the fit as /idealization/NAME (default: the method); with --stale-only, "
-            "refit only this model"
+            "store the fit as /idealization/NAME (default: the method, and with "
+            "--each-condition the condition and the method); with --stale-only, refit only "
+            "this model"
         ),
     )
     idealize.add_argument(
@@ -1637,7 +1641,10 @@ def _add_idealize_parser(subparsers: argparse._SubParsersAction, summary: str) -
     idealize.add_argument(
         "--overwrite",
         action="store_true",
-        help="replace a model of the same name (default: refuse)",
+        help=(
+            "replace a model of the same name (default: refuse); with --each-condition, only an "
+            "earlier fit of the same condition with the same method"
+        ),
     )
     idealize.add_argument(
         "--seed",
@@ -1680,8 +1687,113 @@ def _add_idealize_parser(subparsers: argparse._SubParsersAction, summary: str) -
     )
 
 
+#: The namespace attribute that ``--each-condition`` sets to its registered command.
+IDEALIZE_ROUTE = "idealize_service_command"
+
+
+def _add_each_condition_options(subparsers: argparse._SubParsersAction, summary: str) -> None:
+    """Add ``--each-condition`` and its own option to the parser of ``tether idealize`` (#2222)."""
+    idealize = subparsers.choices["idealize"]
+    idealize.add_argument(
+        "--each-condition",
+        action="store_const",
+        const=ConditionFitsRequest.COMMAND,
+        dest=IDEALIZE_ROUTE,
+        help=(
+            f"{summary}, named for the condition and the method; with --condition, only those "
+            "conditions, each by its ID or its label"
+        ),
+    )
+    idealize.add_argument(
+        "--keep-both",
+        action="store_true",
+        help=(
+            "with --each-condition, give a new model the next free number when its name is in "
+            "use (default: refuse)"
+        ),
+    )
+
+
+def _each_condition_request(args: argparse.Namespace) -> ConditionFitsRequest:
+    """Build the ``idealize --each-condition`` request from the parsed options."""
+    if args.stale_only:
+        raise RequestRefused(
+            "--stale-only refits each stored model as it was fitted, so it does not go with "
+            "--each-condition"
+        )
+    if args.keep_both and args.overwrite:
+        raise RequestRefused("give --keep-both or --overwrite, not both")
+    if args.model_name is not None and len(args.conditions or ()) != 1:
+        raise RequestRefused("with --each-condition, --model-name needs exactly one --condition")
+    return ConditionFitsRequest(
+        project=args.project,
+        conditions=tuple(args.conditions or ()),
+        model_names=() if args.model_name is None else (args.model_name,),
+        on_existing="keep_both" if args.keep_both else "replace" if args.overwrite else "",
+        method=args.method,
+        nstates=args.nstates,
+        nstates_grid=args.nstates_grid,
+        include_rejected=args.include_rejected,
+        seed=args.seed,
+        max_restarts=args.max_restarts,
+        sidecar_timeout=args.sidecar_timeout,
+        sidecar_python=args.sidecar_python,
+    )
+
+
+def _format_each_condition(result: ConditionFitsResult) -> str:
+    """The table of an ``idealize --each-condition`` result, one line for each condition."""
+    heads = ("condition", "state", "molecules", "states", "model")
+    rows = [
+        (
+            c.label,
+            c.state,
+            str(c.n_molecules) if c.state == "saved" else "-",
+            "-" if c.nstates is None else str(c.nstates),
+            c.model_name if c.state == "saved" else "-",
+        )
+        for c in result.conditions
+    ]
+    widths = [max(map(len, column)) for column in zip(heads, *rows, strict=True)]
+    saved = len(result.in_state("saved"))
+    lines = [f"{result.project}: {saved} of {len(rows)} conditions fitted ({result.method})"]
+    for row in (heads, *rows):
+        cells = (cell.ljust(width) for cell, width in zip(row, widths, strict=True))
+        lines.append(("  " + "  ".join(cells)).rstrip())
+    if result.n_no_condition:
+        lines.append(f"  not fitted: {result.n_no_condition} molecule(s) with no condition")
+    return "\n".join(lines)
+
+
+def _run_each_condition(args: argparse.Namespace) -> int:
+    """Handle ``tether idealize --each-condition``: the exit codes of ``tether idealize``.
+
+    ``1`` when a condition that has molecules was not saved. The saved models stay.
+    """
+    try:
+        result: ConditionFitsResult = run_service(_each_condition_request(args))
+    except (RequestRefused, SidecarUnavailable, CommandFailed) as exc:
+        print(f"tether idealize: {exc}", file=sys.stderr)
+        if isinstance(exc, RequestRefused):
+            return 2
+        return EXIT_SIDECAR_UNAVAILABLE if isinstance(exc, SidecarUnavailable) else 1
+    print(_format_each_condition(result))
+    for warning in result.warnings:
+        print(f"  warning: {warning}.", file=sys.stderr)
+    for c in result.conditions:
+        if c.reason:
+            print(f"tether idealize: {c.label} {c.state}: {c.reason}", file=sys.stderr)
+    if result.stopped:
+        print(f"tether idealize: the run stopped: {result.stopped}", file=sys.stderr)
+    if result.in_state("saved"):
+        _warn_apparent_e()
+    return 1 if result.unsaved else 0
+
+
 def _idealize_request(args: argparse.Namespace) -> IdealizeRequest:
     """Build the ``idealize`` request from the parsed options."""
+    if args.keep_both:
+        raise RequestRefused("--keep-both needs --each-condition")
     return IdealizeRequest(
         project=args.project,
         method=args.method,
@@ -2652,6 +2764,9 @@ _ROUTES: dict[str, _Route] = {
     "batch": _Route(_add_batch_parser, _batch_request, _run_batch),
     "import": _Route(_add_import_parser, _import_request, _run_import),
     "idealize": _Route(_add_idealize_parser, _idealize_request, _run_idealize),
+    ConditionFitsRequest.COMMAND: _Route(
+        _add_each_condition_options, _each_condition_request, _run_each_condition
+    ),
     "scan run": _Route(add_scan_run_parser, scan_run_request, run_scan_run),
     "scan retry": _Route(add_scan_retry_parser, scan_retry_request, run_scan_retry),
     "compute-feature-values": _Route(
@@ -3114,6 +3229,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or getattr(args, PACKAGE_ROUTE, None)
         or getattr(args, DEPOSIT_ROUTE, None)
         or getattr(args, SCAN_ROUTE, None)
+        or getattr(args, IDEALIZE_ROUTE, None)
         or command
     )
     if route is not None:

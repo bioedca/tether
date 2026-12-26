@@ -124,3 +124,41 @@ semantics, staleness detection, and `schema-guard`-green additivity.
 - [Bronson2009] Bronson, Fei, Hofman, Gonzalez & Wiggins, *Biophys. J.* (2009) — vbFRET;
   max-evidence (ELBO) VB-HMM model selection. [CheriefAbdellatif2018] Chérief-Abdellatif,
   *Consistency of ELBO maximization for model selection* (2018).
+
+## Amendment, 2026-12-26 — a fit of one condition (#2222)
+
+`tether idealize --each-condition` makes one fit for each condition, and a project then holds
+several models of one method. This amendment says how such a model is named and what it records. It
+changes no rule above.
+
+**Two attributes.** A model that was made for one condition has the attributes `condition_id` and
+`condition_label`, both strings. They hold the ID and the readable label that the condition had at
+the fit. A fit of the whole project or of several conditions has neither, and nor has an imported
+model. A refit of the model keeps them. They are data of a model group, so the frozen schema and
+`SCHEMA_VERSION` do not change. An earlier version of Tether reads the model and ignores them. A
+refit with an earlier version drops them.
+
+**The name.** The default name of the model is the label and the method, such as `WT_vbconhmm`. The
+label is the construct. When two conditions have the same construct, each label also has the other
+fields of its condition, and the `condition_id` when those are the same too. A character other than
+a letter, a digit, `_`, `.`, `+` or `-` becomes `-`. When two conditions still get the same name,
+the later one gets the next free number. The name does not hold the `condition_id` in other cases,
+because this ID changes when a person corrects the condition. The caller can give another name. The
+attributes, not the name, say which condition a model is for.
+
+**A name in use.** A run refuses it before the first fit, unless the caller chooses one of two ways:
+
+- *Keep both*: the new model gets the next free number, such as `WT_vbconhmm_2`. No stored model
+  changes.
+- *Replace*: only a model that records the same `condition_id` and the same method is replaced. A
+  fit of the whole project, an imported model and a model that records no condition are never
+  replaced.
+
+**Consequences.**
+
+- Good: a fit of one condition no longer replaces the fit of the whole project or of another
+  condition.
+- Trade-off: a corrected condition has a new `condition_id`. So its earlier fit is not replaced, and
+  the caller keeps both models or gives another name.
+- Trade-off: a condition fit that an earlier version made records no condition, so it is not
+  replaced either.

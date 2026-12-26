@@ -38,7 +38,6 @@ from tether.project.analysis_sets import (
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tether.idealize.driver import IdealizationResult
-    from tether.io.filename import ConditionKey
     from tether.project.core import Project
     from tether.project.idealize import StoredIdealization
 
@@ -49,10 +48,12 @@ __all__ = [
     "ScanFitFacts",
     "ScanPart",
     "candidate_name",
+    "free_name",
     "group_of_condition",
     "read_fit_input",
     "read_scan_candidates",
     "read_scan_model",
+    "readable_name",
     "require_current_candidate",
     "scan_parts",
     "scan_version",
@@ -233,13 +234,16 @@ def group_of_condition(version: AnalysisSetVersion, text: str) -> str:
 
 def _labelled(parts: list[ScanPart], paths: Mapping[str, Path]) -> tuple[ScanPart, ...]:
     """Name each condition in no group by its construct, and by more only where two are equal."""
-    from tether.project.conditions import read_condition_keys  # noqa: PLC0415
+    from tether.project.conditions import condition_words, read_condition_keys  # noqa: PLC0415
 
     known = {ref: read_condition_keys(paths[ref]) for ref in {p.project for p in parts} - {""}}
     words = [
         [p.group, "", ""]
         if p.group
-        else [*_condition_words(known[p.project].get(p.condition_id), p), paths[p.project].stem]
+        else [
+            *condition_words(known[p.project].get(p.condition_id), p.condition_id),
+            paths[p.project].stem,
+        ]
         for p in parts
     ]
     levels = [[" ".join(filter(None, w[:n])) for w in words] for n in (1, 2, 3)]
@@ -250,33 +254,22 @@ def _labelled(parts: list[ScanPart], paths: Mapping[str, Path]) -> tuple[ScanPar
     return tuple(out)
 
 
-def _condition_words(key: ConditionKey | None, part: ScanPart) -> tuple[str, str]:
-    """Return the construct of a condition (its id when it has none) and its other fields."""
-    if key is None:
-        return part.condition_id, ""
-
-    def number(value: float | None, unit: str) -> str:
-        return "" if value is None else f"{value:g}{unit}"
-
-    others = (
-        key.dye,
-        key.ligand,
-        number(key.ligand_concentration, key.ligand_concentration_unit),
-        key.buffer,
-        number(key.temperature_c, "C"),
-        number(key.laser_power, "laser"),
-    )
-    return key.construct_variant or part.condition_id, " ".join(w for w in others if w)
-
-
 def candidate_name(label: str, family: str, nstates: int, taken: Collection[str]) -> str:
     """Return the name of a new candidate, for example ``WT_vbconhmm_K3``.
 
     A character of ``label`` that is not a letter, a digit, ``_``, ``.``, ``+`` or ``-``
     becomes ``-``. A name in ``taken`` gets the next free number.
     """
-    readable = re.sub(r"[^\w.+-]", "-", label)
-    base = f"{readable}_{family}_K{nstates}"
+    return free_name(f"{readable_name(label)}_{family}_K{nstates}", taken)
+
+
+def readable_name(label: str) -> str:
+    """Return ``label`` with ``-`` for each character that the name of a fit cannot have."""
+    return re.sub(r"[^\w.+-]", "-", label)
+
+
+def free_name(base: str, taken: Collection[str]) -> str:
+    """Return ``base``, or ``base`` with the next free number when ``taken`` has it."""
     name, n = base, 2
     while name in taken:
         name, n = f"{base}_{n}", n + 1
