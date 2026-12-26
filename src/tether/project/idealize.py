@@ -844,6 +844,38 @@ def _fill_model_group(
     g.create_dataset("input_hash", data=list(model.input_hashes), dtype=str_dt)
 
 
+def _mark_results_of_replaced_fit(
+    path: Path,
+    model: StoredIdealization,
+    overwrite: bool,
+    write_guard: Callable[[], None] | None,
+) -> None:
+    """Mark stale each result snapshot in ``path`` that drew another fit named as ``model``.
+
+    ``model`` is about to be written there. The mark is that of edge 25 of ADR-0103 (#2323). A
+    snapshot that drew a fit with the same identity gets none, and neither does a write that
+    is refused because the name is taken.
+    """
+    import h5py
+
+    from tether.project.jobs import mark_stale_in
+    from tether.project.snapshots import fit_identity
+
+    if not overwrite:
+        with h5py.File(path, "r") as f:
+            if IDEALIZATION_GROUP in f and model.model_name in f[IDEALIZATION_GROUP]:
+                return
+    _inputs, identity = fit_identity(
+        model_type=model.model_type,
+        nstates=model.nstates,
+        selected_by=model.nstates_selected_by,
+        intensity_quantity=model.intensity_quantity,
+        molecule_ids=model.molecule_ids,
+        input_hashes=model.input_hashes,
+    )
+    mark_stale_in(path, "fit", model.model_name, identity, write_guard=write_guard)
+
+
 def write_idealization_model(
     path: Path,
     *,
@@ -899,6 +931,11 @@ def write_idealization_model(
     absent rather than as an out-of-range float attr). ``extra_attrs`` carries any
     writer-specific provenance (e.g. the importer's source SMD/model paths + match
     counts) and **may not override a canonical attr** (`_RESERVED_MODEL_ATTRS`).
+
+    Each result snapshot of this project that drew another fit with the name ``model_name``
+    gets a stale mark (edge 25 of ADR-0103, #2323). With ``write_guard`` the mark and the model
+    are published together, or not at all. Without it the mark is written first, so a crash
+    can leave a mark with the old model, and never the new model without its mark.
 
     Raises ``ValueError`` if the row-aligned inputs (``molecule_ids`` / ``input_hashes``
     / ``idealized`` / ``state_paths``) disagree with ``molecule_keys`` in length, or if
@@ -988,6 +1025,8 @@ def write_idealization_model(
     try:
         if write_guard is not None:
             write_guard()
+        # Before the model: a write in place that stops here leaves a mark too many (#2323).
+        _mark_results_of_replaced_fit(write_path, stored, overwrite, write_guard)
         with h5py.File(write_path, "r+") as f:
             parent = f.require_group(IDEALIZATION_GROUP)
             if model_name in parent and not overwrite:  # re-checked under the write handle

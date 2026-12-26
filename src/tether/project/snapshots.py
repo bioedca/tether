@@ -18,7 +18,8 @@ the snapshot together, and it is the one caller of [`save_result_snapshot`][].
   version.
 * **Stale.** A snapshot records its analysis-set version and its fits as inputs
   ([`tether.project.jobs`][]). A new version of the set marks the snapshot stale (edge 24 of
-  ADR-0103). It stays readable, and [`ResultSnapshot.stale`][] has the mark.
+  ADR-0103), and so does a new fit with the name of a drawn fit in the same project (edge 25).
+  It stays readable, and [`ResultSnapshot.stale`][] has the mark.
 * **Copies of some molecules.** [`export_subset_tether`][tether.project.export.export_subset_tether]
   copies each snapshot, but not the tables of a figure that read a molecule the copy does not
   have ([`tables_to_leave_out`][]).
@@ -66,6 +67,7 @@ __all__ = [
     "ResultSnapshot",
     "SnapshotFile",
     "SnapshotSeries",
+    "fit_identity",
     "read_drawn_fit",
     "read_result_snapshot",
     "read_result_snapshots",
@@ -228,6 +230,33 @@ class ResultSnapshot:
         return data.decode("utf-8")
 
 
+def fit_identity(
+    *,
+    model_type: str,
+    nstates: int,
+    selected_by: str,
+    intensity_quantity: str,
+    molecule_ids: Sequence[str],
+    input_hashes: Sequence[str],
+) -> tuple[str, str]:
+    """Return ``DrawnFit.inputs_sha256`` and ``DrawnFit.sha256`` of a fit with these values.
+
+    The writer of a fit uses it for a fit that is not stored yet, and [`read_drawn_fit`][] for
+    a stored one (#2323). ``molecule_ids`` and ``input_hashes`` have one entry for each
+    molecule, in the same order.
+    """
+    pairs = sorted([i, h] for i, h in zip(molecule_ids, input_hashes, strict=True))
+    inputs = _sha256(_canonical(pairs))
+    identity = {
+        "type": model_type,
+        "nstates": int(nstates),
+        "nstates_selected_by": selected_by,
+        "intensity_quantity": intensity_quantity,
+        "inputs_sha256": inputs,
+    }
+    return inputs, _sha256(_canonical(identity))
+
+
 def read_drawn_fit(path: str | Path, model_name: str, *, project: str = OWNER) -> DrawnFit:
     """Describe the fit ``model_name`` of the project at ``path`` as it is now (a read).
 
@@ -244,15 +273,14 @@ def read_drawn_fit(path: str | Path, model_name: str, *, project: str = OWNER) -
         attrs = {k: _text(group.attrs.get(k, "")) for k in ("type", "created_utc", "app_version")}
         selected_by = _text(group.attrs.get("nstates_selected_by", "fixed"))
         nstates = int(group.attrs["nstates"])
-    pairs = sorted([i, h] for i, h in zip(stamp.molecule_ids, stamp.input_hashes, strict=True))
-    inputs = _sha256(_canonical(pairs))
-    identity = {
-        "type": attrs["type"],
-        "nstates": nstates,
-        "nstates_selected_by": selected_by,
-        "intensity_quantity": stamp.intensity_quantity,
-        "inputs_sha256": inputs,
-    }
+    inputs, sha256 = fit_identity(
+        model_type=attrs["type"],
+        nstates=nstates,
+        selected_by=selected_by,
+        intensity_quantity=stamp.intensity_quantity,
+        molecule_ids=stamp.molecule_ids,
+        input_hashes=stamp.input_hashes,
+    )
     return DrawnFit(
         project=project,
         model_name=model_name,
@@ -262,7 +290,7 @@ def read_drawn_fit(path: str | Path, model_name: str, *, project: str = OWNER) -
         created_utc=attrs["created_utc"],
         app_version=attrs["app_version"],
         inputs_sha256=inputs,
-        sha256=_sha256(_canonical(identity)),
+        sha256=sha256,
     )
 
 
@@ -368,13 +396,14 @@ def save_result_snapshot(
     ``recipe`` names the drawn project under ``"project"``, by its reference. ``tables`` and
     ``figures`` are the files of the export, and the tables are copied into the project. The
     snapshot, its tables and its recorded inputs are published in one staged copy of the
-    project, or not at all. A snapshot that is made from an earlier version of the set is
-    stale from the start.
+    project, or not at all. A snapshot that is made from an earlier version of the set, or
+    from a fit of ``project`` that was replaced since, is stale from the start.
 
     Raises
     ------
     KeyError, ValueError
-        ``project`` does not hold ``version``, or holds another version with its number.
+        ``project`` does not hold ``version`` or one of its own ``fits``, or holds another
+        version with its number.
     tether.project.lock.LockedError
         If ``project`` does not hold the writer lock.
     """
@@ -439,5 +468,9 @@ def save_result_snapshot(
                 jobs.mark_stale_in(
                     staged, _SET_NODE, version.instance, latest.identity, write_guard=guard
                 )
+            for name in {fit.model_name for fit in fits if fit.project == OWNER}:
+                # Another thread can replace the fit after the figure was drawn (#2323).
+                now = read_drawn_fit(staged, name).sha256
+                jobs.mark_stale_in(staged, "fit", name, now, write_guard=guard)
             saved = read_result_snapshot(staged, number)
     return replace(saved, owner_path=project.path)
