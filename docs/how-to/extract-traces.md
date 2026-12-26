@@ -394,8 +394,8 @@ under the panel then gives the residual and the gate. It says what that means:
 
 Tether decides nothing for you. The note gives the two choices:
 
-`Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or continue with
-Extract….`
+`Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or click
+Extract… to continue.`
 
 1. To use a channel map, click **Use a channel map file**. **Registration** becomes
    **Channel map file (.npz)**. Choose the file in **Map file**, or choose **Deep-LASI .tmap**
