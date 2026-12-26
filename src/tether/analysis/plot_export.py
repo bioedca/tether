@@ -122,10 +122,12 @@ __all__ = [
     "series_style",
 ]
 
-#: Raster (PNG) resolution in dots-per-inch. Vector formats are resolution-independent;
-#: this only governs the PNG. A named default (not hardcoded per call), following the
-#: ``tether.analysis`` module-constant convention — a cosmetic output knob, not a §11.2
-#: scientific/algorithmic tunable.
+#: Raster resolution in dots-per-inch: of the PNG, and of the heatmap cells in the PDF and
+#: SVG. Each ``pcolormesh`` is drawn with ``rasterized=True``, because cells written as
+#: separate shapes show the background between them in programs that smooth each edge
+#: (#2317). Text, axes and lines stay vector shapes. A named default (not hardcoded per
+#: call), following the ``tether.analysis`` module-constant convention — a cosmetic output
+#: knob, not a §11.2 scientific/algorithmic tunable.
 DEFAULT_EXPORT_DPI = 200
 
 #: Default figure size (inches). Single-panel analysis plots.
@@ -1548,6 +1550,7 @@ def render_histogram2d(
             cmap="magma",
             norm=norm,
             shading="flat",
+            rasterized=True,
         )
         ax.set_xlabel("Time (s)" if h.time_dt != 1.0 else "Frame")
         ax.set_ylabel("Apparent FRET efficiency $E$")
@@ -1582,7 +1585,9 @@ def _one_histogram2d(
     fig = _new_figure(figsize)
     ax = fig.add_subplot()
     # counts is [time, signal]; show time on x, signal on y → transpose so rows=signal.
-    mesh = ax.pcolormesh(time_edges, signal_edges, counts.T, cmap="magma", shading="flat")
+    mesh = ax.pcolormesh(
+        time_edges, signal_edges, counts.T, cmap="magma", shading="flat", rasterized=True
+    )
     fig.colorbar(mesh, ax=ax, label="Density" if hist.density else "Counts")
     ax.set_xlabel("Time (s)" if hist.time_dt != 1.0 else "Frame")
     ax.set_ylabel("Apparent FRET efficiency $E$")
@@ -1750,6 +1755,7 @@ def render_transition_density(
             cmap=cmap,
             norm=norm,
             shading="flat",
+            rasterized=True,
         )
         lo, hi = d.signal_range
         ax.plot([lo, hi], [lo, hi], color="w", lw=0.8, ls=":", alpha=0.7)
@@ -1833,6 +1839,7 @@ def _one_transition_density(
             cmap=cmap,
             norm=_tdp_norm(counts, color_scale),
             shading="flat",
+            rasterized=True,
         )
         label = "Density" if tdp.density else "Counts"
     setattr(fig, _DISPLAY_ATTR, display)
@@ -2471,7 +2478,13 @@ def render_raw_fret_cloud(
         if c.density is not None:
             density = np.asarray(c.density, dtype="float64")
             mesh = ax.pcolormesh(
-                time_edges, signal_edges, density.T, cmap="Blues", norm=norm, shading="flat"
+                time_edges,
+                signal_edges,
+                density.T,
+                cmap="Blues",
+                norm=norm,
+                shading="flat",
+                rasterized=True,
             )
             if c.hdr_levels is not None:
                 levels = np.asarray(c.hdr_levels, dtype="float64")
@@ -2532,7 +2545,9 @@ def _one_raw_fret_cloud(
     ax = fig.add_subplot()
     if cloud.density is not None:
         density = np.asarray(cloud.density, dtype="float64")  # (time_bins, signal_bins)
-        mesh = ax.pcolormesh(time_edges, signal_edges, density.T, cmap="Blues", shading="flat")
+        mesh = ax.pcolormesh(
+            time_edges, signal_edges, density.T, cmap="Blues", shading="flat", rasterized=True
+        )
         fig.colorbar(mesh, ax=ax, label="KDE density")
         if cloud.hdr_levels is not None:
             centers_t = _bin_centers(time_edges)
@@ -2976,6 +2991,7 @@ def render_transition_sync_histogram2d(
             cmap="magma",
             norm=norm,
             shading="flat",
+            rasterized=True,
         )
         ax.axvline(0.0, color="w", lw=0.8, ls=":", alpha=0.8)
         seconds = h.time_dt != 1.0
@@ -3015,7 +3031,9 @@ def _one_transition_sync_histogram2d(
     fig = _new_figure(figsize)
     ax = fig.add_subplot()
     # counts is [time, signal]; show time on x, signal on y → transpose so rows=signal.
-    mesh = ax.pcolormesh(time_edges, signal_edges, counts.T, cmap="magma", shading="flat")
+    mesh = ax.pcolormesh(
+        time_edges, signal_edges, counts.T, cmap="magma", shading="flat", rasterized=True
+    )
     fig.colorbar(mesh, ax=ax, label="Density" if hist.density else "Counts")
     ax.axvline(0.0, color="w", lw=0.8, ls=":", alpha=0.8)
     seconds = hist.time_dt != 1.0

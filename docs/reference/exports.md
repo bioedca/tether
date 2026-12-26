@@ -724,7 +724,7 @@ print(result.paths)              # {'pdf': ..., 'svg': ..., 'png': ...}
 | Write order | Always the canonical `pdf, svg, png`, whatever order you pass. The loop iterates `DEFAULT_PLOT_FORMATS` and skips. |
 | Filenames | The extension is **appended** to `out_stem`, never substituted: a stem `my.plot.v2` gives `my.plot.v2.pdf`. Nothing comes from the plot kind, the title or the timestamp. |
 | Figure size | `DEFAULT_FIGSIZE = (6.4, 4.8)` **inches**. |
-| Raster resolution | `DEFAULT_EXPORT_DPI = 200`, PNG only: a 1280 × 960 px PNG at the default figure size. The vector formats are resolution-independent and ignore it. |
+| Raster resolution | `DEFAULT_EXPORT_DPI = 200`: a 1280 × 960 px PNG at the default figure size. In the PDF and the SVG, only the cells of a heatmap and the colors of a color bar use it, because each is one image (note 3). Text, axes and lines stay vector shapes. |
 | Background | The opaque white of Matplotlib. Tether never passes `transparent=`. |
 | Determinism | A **freshly re-rendered** figure, exported again at the same pinned `created_utc`, is byte-identical in all three formats (note 2). The *same* `Figure` object is **not**, because `stamp=True` draws another footer onto it. |
 | Return value | `PlotExportResult(stem, paths, provenance_path, formats, data_paths)`. `data_paths` is empty unless `data_csv=True`. |
@@ -735,6 +735,14 @@ print(result.paths)              # {'pdf': ..., 'svg': ..., 'png': ...}
    `ValueError("at least one export format is required")`.
 2. `savefig` runs inside `rc_context({"svg.hashsalt": _SVG_HASHSALT})`, so the SVG element ids are
    stable across processes.
+3. If the cells were separate shapes, some programs would draw thin light lines between them. So
+   an editor for PDF or SVG files shows the cells as one image: you cannot select or recolor one
+   cell there. Text, axes, contour lines and points stay shapes that you can edit.
+    - The image has the colors of the PNG and sharp edges between the cells. A program can still
+      smooth those edges when you zoom in a long way.
+    - At the default size and resolution, a heatmap is about 1,000 px wide. If it has more columns
+      than that, the image cannot show each one. The PNG has the same limit.
+    - A higher `dpi=` gives a finer image. A smaller figure at the same `dpi=` has fewer pixels.
 
 Tether stamps a plot export in **three** ways:
 
