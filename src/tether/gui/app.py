@@ -68,6 +68,7 @@ __all__ = [
     "install_file_open_handler",
     "install_wheel_guard",
     "main",
+    "make_application",
 ]
 
 _ORGANIZATION = "MondragonLab"
@@ -386,6 +387,25 @@ def install_wheel_guard(app: Any) -> Any:
     return guard
 
 
+def make_application() -> Any:
+    """Return the ``QApplication`` of this process; make it, with shared OpenGL contexts, if new.
+
+    Qt destroys the OpenGL context of the movie canvas when its dock leaves the main window,
+    and vispy, which napari draws with, goes on using what it made in that context. On macOS
+    this ended the process (#2426). With ``AA_ShareOpenGLContexts``, the canvas keeps one
+    context in every window. Qt reads the attribute only while it makes the application, so
+    each start of Tether that makes one calls this function.
+    """
+    from PySide6 import QtCore, QtWidgets
+
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        share = QtCore.Qt.ApplicationAttribute.AA_ShareOpenGLContexts
+        QtCore.QCoreApplication.setAttribute(share)
+        app = QtWidgets.QApplication([])
+    return app
+
+
 def create_shell(
     argv: Sequence[str] | None = None,
     *,
@@ -399,7 +419,8 @@ def create_shell(
     shell, without blocking on ``app.exec()``.
 
     Reuses an existing ``QApplication`` when one is already running (``qtbot`` provides
-    one under test), since Qt permits only a single instance per process.
+    one under test), since Qt permits only a single instance per process
+    ([`make_application`][]).
 
     A project that fails to open is reported on the status bar by
     [`load_project`][tether.gui.shell.TetherShell.load_project] and leaves the shell empty
@@ -440,14 +461,12 @@ def create_shell(
     """
     args = build_parser().parse_args(argv)
 
-    # PySide6 directly, not pyqtgraph.Qt: importing pyqtgraph loads NumPy, and the
-    # splash must be on the screen before that. pyqtgraph then picks the same binding.
-    from PySide6 import QtWidgets
-
     from tether.gui import splash as startup
     from tether.gui.identity import APPLICATION_NAME, apply_application_identity
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    # It imports PySide6 directly, not pyqtgraph.Qt: importing pyqtgraph loads NumPy, and the
+    # splash must be on the screen before that. pyqtgraph then picks the same binding.
+    app = make_application()
     app.setApplicationName(APPLICATION_NAME)
     app.setApplicationDisplayName(APPLICATION_NAME)
     app.setOrganizationName(_ORGANIZATION)
