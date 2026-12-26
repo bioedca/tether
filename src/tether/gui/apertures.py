@@ -30,6 +30,7 @@ The module imports no Qt at import time; the class imports it when it is built.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,6 +54,8 @@ ReviewInputs = tuple[str, "ExtractOptions", dict[str, Any]]
 _POLL_MS = 50
 #: How long the page waits after a change before it reviews again, in ms.
 _DEBOUNCE_MS = 300
+#: The size each plot asks for, in px: the size a new pyqtgraph plot has.
+_PLOT_SIZE = (640, 480)
 _STATUS_WORDS = {
     "ok": "",
     "overlap": "overlaps a neighbour",
@@ -101,6 +104,7 @@ class ApertureSection:
         import pyqtgraph as pg
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        plot_class = _plot_class()
         page = self._widget = QtWidgets.QWidget()
         page.setAccessibleName("Apertures and background")
         layout = QtWidgets.QVBoxLayout(page)
@@ -127,7 +131,7 @@ class ApertureSection:
 
         splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
         layout.addWidget(splitter, 1)
-        self._image_plot = pg.PlotWidget()
+        self._image_plot = plot_class()
         self._image_plot.setAccessibleName("Apertures on the frame")
         self._image_plot.invertY(True)
         self._image_plot.setAspectLocked(True)
@@ -151,7 +155,7 @@ class ApertureSection:
         )
         self._spot_list.itemSelectionChanged.connect(self._show_traces)
         lower.addWidget(self._spot_list)
-        self._trace_plot = pg.PlotWidget()
+        self._trace_plot = plot_class()
         self._trace_plot.setAccessibleName("Preview traces")
         self._trace_plot.setLabel("bottom", "frame")
         self._trace_plot.setLabel("left", "intensity")
@@ -397,6 +401,23 @@ class ApertureSection:
 
 #: The item data role that holds a molecule's row (``Qt.ItemDataRole.UserRole``).
 _ROLE = 0x0100
+
+
+@cache
+def _plot_class() -> Any:
+    """Return the class of the two plots: a ``PlotWidget`` that always asks for one size (#2415).
+
+    A ``PlotWidget`` asks for the size it had last. The layout gives it a little less, so each new
+    layout, such as after a change of theme, made the page and its Options box smaller.
+    """
+    import pyqtgraph as pg
+    from pyqtgraph.Qt import QtCore
+
+    class Plot(pg.PlotWidget):
+        def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return QtCore.QSize(*_PLOT_SIZE)
+
+    return Plot
 
 
 def _review_task(movie: str, options: ExtractOptions, kwargs: dict[str, Any]) -> Callable[[], Any]:

@@ -58,6 +58,17 @@ def page(qtbot):
     section.close()
 
 
+@pytest.fixture
+def window_theme(qapp):
+    """Set the window theme, and give the session its own back after the test."""
+    from tether.gui import theme
+
+    before = theme.mode()
+    theme.install(qapp)
+    yield theme.set_mode
+    theme.set_mode(before)
+
+
 def _wait(qtbot, tab) -> None:
     qtbot.waitUntil(lambda: not tab.busy, timeout=60_000)
 
@@ -70,6 +81,66 @@ def test_the_view_is_part_of_the_prepare_page(page) -> None:
     page.show_view(1)
     assert page.views.currentWidget() is page.apertures.widget
     assert page.apertures.last_review is None and page.apertures.n_drawn == 0
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_change_of_theme_keeps_the_size_of_the_page(page, qapp, window_theme) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    window_theme("dark")
+    page.widget.resize(1300, 850)
+    page.widget.show()
+    options = next(
+        box
+        for box in page.widget.findChildren(QtWidgets.QGroupBox)
+        if box.accessibleName() == "Extraction options"
+    )
+    # The content of the page scrolls, and in it the box has a scroll area of its own.
+    outer, inner = (
+        area
+        for area in page.widget.findChildren(QtWidgets.QScrollArea)
+        if area.isAncestorOf(options)
+    )
+    assert outer.isAncestorOf(inner)
+
+    def sizes() -> tuple[int, int, int]:
+        for _ in range(3):  # a layout can ask for one more
+            qapp.processEvents()
+        return outer.widget().height(), inner.height(), inner.verticalScrollBar().maximum()
+
+    for view in (1, 0):  # Apertures and background, then Stages
+        page.show_view(view)
+        before = sizes()
+        assert before[2] == 0  # the box shows all of its content
+        after = []
+        for name in ("light", "dark", "light", "dark"):
+            window_theme(name)
+            after.append(sizes())
+        assert after == [before] * 4
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_plots_follow_their_splitters(page, qapp) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    page.widget.resize(1300, 850)
+    page.widget.show()
+    page.show_view(1)
+    qapp.processEvents()
+    rows, columns = page.apertures.widget.findChildren(QtWidgets.QSplitter)
+    image, traces = rows.widget(0), columns.widget(1)
+    heights, widths = [], []
+    for first, second in ((200, 600), (600, 200)):
+        rows.setSizes([first, second])
+        columns.setSizes([first, second])
+        qapp.processEvents()
+        heights.append((image.height(), traces.height()))
+        widths.append(traces.width())
+    assert heights[0][0] < heights[1][0]  # the frame grows as its splitter moves down
+    assert heights[0][1] > heights[1][1]  # and the traces under it shrink
+    assert widths[0] > widths[1]
 
 
 @pytest.mark.gui
