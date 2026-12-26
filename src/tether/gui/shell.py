@@ -754,9 +754,9 @@ def _elided_label() -> Any:
 def _step_control(readiness: Any, keymap: Keymap) -> str:
     """The control that does the next step, to follow its text on the section bar (#1935).
 
-    Return ``""`` when the step has no control of its own: a job to wait for or to retry, or
-    accept and reject with no key. The text for the fits names the menu of Curate and
-    correct, whose section the step opens.
+    Return ``""`` when the step has no control of its own: a job to wait for or to retry, a
+    model scan to run again, or accept and reject with no key. The text for the fits names the
+    menu of Curate and correct, whose section the step opens.
     """
     from tether.gui import corrected_review as review
     from tether.gui.keymap_editor import chord_label
@@ -789,6 +789,9 @@ def _step_control(readiness: Any, keymap: Keymap) -> str:
         # A stale fit that came from tMAVEN goes back there, not to a fit of the window.
         if step.action.startswith("hand "):
             return "choose Process → Hand to tMAVEN… in Curate and correct"
+        # Only candidates of a model scan, all stale: the window has no scan page yet (#940).
+        if step.action.startswith("freeze "):
+            return ""
         return "choose Process → Idealize project… in Curate and correct"
     return ""
 
