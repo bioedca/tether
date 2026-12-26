@@ -114,7 +114,7 @@ def test_a_project_with_no_seed_reads_and_settles_with_no_write(store) -> None:
     path, *_ = store
     before = _digest(path)
     assert P.pending_seeds(path) == {}
-    assert P.settle_seed(path, _record(path)) is False
+    assert P.settle_seed(path, "cond", _record(path)) is False
     assert _digest(path) == before
     with h5py.File(path, "r") as f:
         assert "pending_seeds" not in f["settings"]
@@ -156,7 +156,7 @@ def test_the_newest_of_two_merged_seeds_counts_and_the_other_waits(store) -> Non
     assert P.pending_seeds(path) == {cond_a: first, cond_b: second}
     rekey_condition(path, cond_b, read_condition_keys(path)[cond_a], confirm=True)
     assert P.pending_seeds(path) == {cond_a: second}
-    assert P.settle_seed(path, second)
+    assert P.settle_seed(path, cond_a, second)
     assert P.pending_seeds(path) == {cond_a: first}  # kept: no model has it
 
 
@@ -166,13 +166,52 @@ def test_a_settled_seed_is_recorded_once_and_ends_the_seeds_before_it(store) -> 
     other = _seed(path, cond_a, _record(path, T2))
     second = _seed(path, cond_b, _record(path, T3))
     assert P.pending_seeds(path)[cond_b] == second
-    assert P.settle_seed(path, _record(path, T3, source_sha256="1" * 64)) is False
-    assert P.settle_seed(path, second) is True
+    assert P.settle_seed(path, cond_b, _record(path, T3, source_sha256="1" * 64)) is False
+    assert P.settle_seed(path, cond_b, second) is True
     assert _states(path) == ["replaced", "waiting", "recorded"]
     assert P.pending_seeds(path) == {cond_a: other}
     before = _digest(path)
-    assert P.settle_seed(path, second) is False
+    assert P.settle_seed(path, cond_b, second) is False
     assert _digest(path) == before
+
+
+def test_a_seed_with_no_label_that_trains_gives_way_to_the_older_one(store) -> None:
+    """A fit trains on a decision and not on the prior under it, so that seed is not named."""
+    from tether.project.conditions import read_condition_keys, rekey_condition, sync_conditions
+    from tether.project.labels import set_curation_label
+
+    path, cond_a, cond_b = store
+    sync_conditions(path)
+    first = _seed(path, cond_a, _record(path, T1))
+    newest = _seed(path, cond_b, _record(path, T2))
+    decided = _keys(path, cond_b)
+    rekey_condition(path, cond_b, read_condition_keys(path)[cond_a], confirm=True)
+    for key in decided[:-1]:
+        set_curation_label(path, key, 1)
+    assert P.pending_seeds(path) == {cond_a: newest}  # one of its labels still trains
+    set_curation_label(path, decided[-1], -1)
+    assert P.pending_seeds(path) == {cond_a: first}
+    set_curation_label(path, decided[-1], 0)  # an undo brings the label back
+    assert P.pending_seeds(path) == {cond_a: newest}
+
+
+def test_a_seed_that_a_correction_took_elsewhere_is_not_replaced(store) -> None:
+    """Two seeds of one condition id, of which the first now backs another condition."""
+    from tether.io.filename import ConditionKey
+    from tether.project.conditions import read_condition_keys, rekey_condition, sync_conditions
+
+    path, cond_a, cond_b = store
+    sync_conditions(path)
+    key_a = read_condition_keys(path)[cond_a]
+    moved = ConditionKey(construct_variant="corrected", dye="cy3cy5")
+    first = _seed(path, cond_a, _record(path, T1))
+    rekey_condition(path, cond_a, moved)
+    rekey_condition(path, cond_b, key_a)
+    second = _seed(path, cond_a, _record(path, T2))
+    assert P.pending_seeds(path) == {moved.condition_id(): first, cond_a: second}
+    assert P.settle_seed(path, cond_a, second)
+    assert _states(path) == ["waiting", "recorded"]
+    assert P.pending_seeds(path) == {moved.condition_id(): first}
 
 
 def test_a_failed_append_leaves_no_blank_row(store, monkeypatch) -> None:

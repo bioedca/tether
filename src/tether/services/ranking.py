@@ -920,13 +920,13 @@ def _settle_seed(model: PortableRankerModel, project: Any) -> None:
     A failed write is logged and not raised: the model is saved, and its record is what a later
     fit carries forward, so the row can wait for the next save.
     """
-    from tether.project.pending_seeds import settle_seed  # noqa: PLC0415
+    from tether.project.pending_seeds import holding_for_seed, settle_seed  # noqa: PLC0415
 
     if model.seed is None:
         return
     try:
-        project._assert_held_lock()
-        settle_seed(project.path, model.seed)
+        with holding_for_seed(project):
+            settle_seed(project.path, model.condition_id, model.seed)
     except Exception as exc:  # noqa: BLE001 - the model is saved; the next save settles it
         _log.warning("the seed of condition %s still waits: %s", model.condition_id, exc)
 

@@ -16,27 +16,31 @@ with no row reads as before. The ``state`` of a row is ``waiting`` until a saved
 record. Then it is ``recorded``, and each earlier waiting row of the same condition is
 ``replaced``, because a model has one seed record.
 
-**Whose seed it is.** A waiting row counts only while a molecule's latest provisional label is
-one that this seed wrote, and it belongs to the condition that this molecule has **now**. So a
-row whose labels were never written, or are not in this file, counts for no condition, and a
+**Whose seed it is.** A waiting row counts only while a molecule that nobody has accepted or
+rejected has, as its latest provisional label, one that this seed wrote: that is a label that
+a fit trains on. The row belongs to the condition that this molecule has **now**. So a row
+whose labels were never written, or are not in this file, counts for no condition, and a
 corrected condition keeps its seed.
 
 As for every module-level ``r+`` writer in this package, the single-writer ``.lock`` is the
-caller's responsibility.
+caller's responsibility; [`holding_for_seed`][] holds it for a write.
 """
 
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import numpy as np
 
     from tether.ml.persistence import SeedRecord
 
-__all__ = ["add_pending_seed", "pending_seeds", "settle_seed"]
+__all__ = ["add_pending_seed", "holding_for_seed", "pending_seeds", "settle_seed"]
 
 _SETTINGS = "settings"
 _DATASET = "pending_seeds"
@@ -87,6 +91,24 @@ def _rows(f: Any) -> np.ndarray | None:
         return None
     rows = settings[_DATASET][()]
     return rows if any(_text(state) == _WAITING for state in rows["state"]) else None
+
+
+@contextmanager
+def holding_for_seed(project: Any) -> Iterator[None]:
+    """Run a block of short writes while ``project`` provably holds its writer lock.
+
+    The locks are those of a re-key, in its order: the transition lock of the file, then the
+    lock's own guard ([`holding`][tether.project.lock.holding]). So a takeover waits until the
+    block ends, and one that came first, also during the wait for the transition lock,
+    refuses the block with [`LockedError`][tether.project.lock.LockedError] before it writes.
+    """
+    from tether.project import lock  # noqa: PLC0415
+    from tether.project.correction_states import _transition_lock  # noqa: PLC0415
+
+    with _transition_lock(project.path):
+        project._assert_held_lock()
+        with lock.holding(project.path, project._held_lock):
+            yield
 
 
 def add_pending_seed(path: str | Path, condition_id: str, record: SeedRecord) -> None:
@@ -151,15 +173,13 @@ def _record(row: np.void, project: Path) -> SeedRecord:
     )
 
 
-def pending_seeds(path: str | Path) -> dict[str, SeedRecord]:
-    """Return the waiting seed of each condition of the project at ``path`` (a read, no lock).
+def _seeded_conditions(f: Any, *, undecided: bool) -> dict[tuple[str, str] | None, set[str]]:
+    """Return the conditions of the open file ``f`` that hold labels of each seed now.
 
-    The keys are the conditions that the seeded molecules have now. The newest seed counts
-    when a condition has more than one. ``project`` of each record is ``path``, the file that
-    holds the labels, also when it was moved after the seed.
+    A seed is its timestamp and the condition that it seeded. A molecule counts for the seed
+    that wrote its latest provisional label; with ``undecided``, only while nobody has accepted
+    or rejected it, as a decision takes the place of the label in a fit.
     """
-    import h5py  # noqa: PLC0415
-
     from tether.io.schema import TABLE  # noqa: PLC0415
     from tether.project.labels import (  # noqa: PLC0415
         LABEL_SOURCE_CROSS_CONDITION,
@@ -167,28 +187,41 @@ def pending_seeds(path: str | Path) -> dict[str, SeedRecord]:
         CurationLabel,
     )
 
+    uncurated = int(CurationLabel.UNCURATED)
+    # None is a clear, or a prior of another source.
+    seed_of: dict[str, tuple[str, str] | None] = {}
+    for row in f["labels"][TABLE][()]:
+        source = _text(row["source"])
+        if source in PROVISIONAL_LABEL_SOURCES:
+            seeded = source == LABEL_SOURCE_CROSS_CONDITION and int(row["label_value"]) != uncurated
+            seed_of[_text(row["molecule_key"])] = (
+                (_text(row["timestamp"]), _text(row["condition_id"])) if seeded else None
+            )
+    table = f["molecules"][TABLE]
+    out: dict[tuple[str, str] | None, set[str]] = {}
+    for key, cond, label in zip(
+        table["molecule_key"][:], table["condition_id"][:], table["curation_label"][:], strict=True
+    ):
+        if not undecided or int(label) == uncurated:
+            out.setdefault(seed_of.get(_text(key)), set()).add(_text(cond))
+    return out
+
+
+def pending_seeds(path: str | Path) -> dict[str, SeedRecord]:
+    """Return the waiting seed of each condition of the project at ``path`` (a read, no lock).
+
+    The keys are the conditions that the seeded molecules have now. Only a seed with a label
+    that a fit would train on counts, and the newest one counts when a condition has more than
+    one. ``project`` of each record is ``path``, the file that holds the labels, also when it
+    was moved after the seed.
+    """
+    import h5py  # noqa: PLC0415
+
     with h5py.File(path, "r") as f:
         rows = _rows(f)
         if rows is None:
             return {}
-        labels = f["labels"][TABLE][()]
-        table = f["molecules"][TABLE]
-        molecules = list(zip(table["molecule_key"][:], table["condition_id"][:], strict=True))
-    # The latest provisional label of each molecule: (timestamp, condition) of the seed that
-    # wrote it, or None when it is a clear or a prior of another source.
-    seed_of: dict[str, tuple[str, str] | None] = {}
-    for row in labels:
-        source = _text(row["source"])
-        if source in PROVISIONAL_LABEL_SOURCES:
-            seeded = source == LABEL_SOURCE_CROSS_CONDITION and int(row["label_value"]) != int(
-                CurationLabel.UNCURATED
-            )
-            seed_of[_text(row["molecule_key"])] = (
-                (_text(row["timestamp"]), _text(row["condition_id"])) if seeded else None
-            )
-    conditions: dict[tuple[str, str] | None, set[str]] = {}
-    for key, cond in molecules:
-        conditions.setdefault(seed_of.get(_text(key)), set()).add(_text(cond))
+        conditions = _seeded_conditions(f, undecided=True)
     out: dict[str, SeedRecord] = {}
     for row in rows:
         if _text(row["state"]) == _WAITING:
@@ -198,12 +231,14 @@ def pending_seeds(path: str | Path) -> dict[str, SeedRecord]:
     return out
 
 
-def settle_seed(path: str | Path, record: SeedRecord) -> bool:
-    """Mark the waiting row of ``record`` as recorded, once a saved model has the record.
+def settle_seed(path: str | Path, condition_id: str, record: SeedRecord) -> bool:
+    """Mark the waiting row of ``record`` as recorded, once a model of ``condition_id`` has it.
 
     The row is the one with the timestamp and the source model of ``record``. Each earlier
-    waiting row of the same seeded condition becomes ``replaced``. Returns whether a row
-    changed; a project with no such row is not opened for writing.
+    waiting row of the same seeded condition becomes ``replaced``, unless a molecule of another
+    condition than ``condition_id`` holds one of its labels now: a correction took that seed
+    there, and it still waits. Returns whether a row changed; a project with no such row is not
+    opened for writing.
     """
     import h5py  # noqa: PLC0415
 
@@ -213,25 +248,32 @@ def settle_seed(path: str | Path, record: SeedRecord) -> bool:
     with _transition_lock(path):
         with h5py.File(path, "r") as f:
             rows = _rows(f)
-        if rows is None:
-            return False
-        waiting = [i for i, row in enumerate(rows) if _text(row["state"]) == _WAITING]
-        wanted = (record.timestamp, record.source_sha256)
-        found = next(
-            (
-                i
-                for i in waiting
-                if (_text(rows[i]["timestamp"]), _text(rows[i]["source_sha256"])) == wanted
-            ),
-            None,
-        )
-        if found is None:
-            return False
+            if rows is None:
+                return False
+            waiting = [i for i, row in enumerate(rows) if _text(row["state"]) == _WAITING]
+            wanted = (record.timestamp, record.source_sha256)
+            found = next(
+                (
+                    i
+                    for i in waiting
+                    if (_text(rows[i]["timestamp"]), _text(rows[i]["source_sha256"])) == wanted
+                ),
+                None,
+            )
+            if found is None:
+                return False
+            conditions = _seeded_conditions(f, undecided=False)
         now = _utc_now_iso()
+        seeded = _text(rows[found]["condition_id"])
         for i in waiting:
-            if i <= found and _text(rows[i]["condition_id"]) == _text(rows[found]["condition_id"]):
-                rows[i]["state"] = _RECORDED if i == found else _REPLACED
-                rows[i]["state_utc"] = now
+            if i > found or _text(rows[i]["condition_id"]) != seeded:
+                continue
+            if i != found and conditions.get((_text(rows[i]["timestamp"]), seeded), set()) - {
+                str(condition_id)
+            }:
+                continue
+            rows[i]["state"] = _RECORDED if i == found else _REPLACED
+            rows[i]["state_utc"] = now
         with h5py.File(path, "r+") as f:
             f[_SETTINGS][_DATASET][...] = rows
     return True

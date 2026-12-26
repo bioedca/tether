@@ -386,7 +386,7 @@ def write_seed_held(
         append_provisional_labels,
         default_labeler,
     )
-    from tether.project.pending_seeds import add_pending_seed  # noqa: PLC0415
+    from tether.project.pending_seeds import add_pending_seed, holding_for_seed  # noqa: PLC0415
     from tether.project.weighting import (  # noqa: PLC0415
         human_counts_by_condition,
         training_curation_codes,
@@ -479,17 +479,17 @@ def write_seed_held(
         timestamp=timestamp,
     )
     try:
-        project._assert_held_lock()
-        add_pending_seed(path, target, record)  # first: the labels never lack it
-        append_provisional_labels(
-            path,
-            labels,
-            source=LABEL_SOURCE_CROSS_CONDITION,
-            weight=weight,
-            labeler=labeler,
-            source_file=source.path.name,
-            timestamp=timestamp,
-        )
+        with holding_for_seed(project):  # a takeover waits for both writes
+            add_pending_seed(path, target, record)  # first: the labels never lack it
+            append_provisional_labels(
+                path,
+                labels,
+                source=LABEL_SOURCE_CROSS_CONDITION,
+                weight=weight,
+                labeler=labeler,
+                source_file=source.path.name,
+                timestamp=timestamp,
+            )
     except (KeyError, ValueError) as exc:
         raise CommandFailed(f"the seed labels were not written: {exc}") from exc
     except Exception as exc:  # noqa: BLE001 - a lost lock or a failed write; nothing written
