@@ -632,6 +632,11 @@ in `tether.project.export.PATH_ATTRS` keeps only its file name. Today that is th
 each `/models/<condition_id>` reference. So the reference in the copy names the model file but not
 its folder.
 
+With the option, the copy leaves out the deposit metadata record (`/settings/deposit_metadata`).
+The record holds the authors of a deposit, with their affiliations and ORCID iDs. A deposit package
+copies the project itself, so it does not need the record in this copy. Without the option, the copy
+keeps the record. `tether.project.export.OMITTED_WITH_ALIAS` lists each dataset that is left out.
+
 Tether writes each table that holds names directly from its aliased rows, so those fields store
 only their new values. The count covers the names in the records selected for export. It excludes a
 name whose only labels stay behind, for example on a rejected molecule. A blank prefix raises

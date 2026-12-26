@@ -214,6 +214,39 @@ A sandbox row is a test and never a publication, so it has no citation.
 that the user gave and that Zenodo published. A project that goes into a later package keeps
 them. The README of a package already says that a project file can hold names.
 
+## Amendment, 2026-12-24 — the project keeps only the last metadata record (#1989)
+
+The section "Where a project keeps the deposit data" above puts the deposit metadata record in
+`/settings/deposit_metadata`. The first form of that dataset (#955) was append-only: each save
+added a row. So an author whom the user removed from the record stayed in the earlier rows. A
+package copies a project byte for byte, so a published package held that name too. The
+maintainer decided on 2026-12-13 that the project keeps only the last record (card
+`b3-1989-earlier-rows`, answer `last`).
+
+`save_deposit_metadata` now replaces the record in place, as the jobs table of ADR-0126 is
+changed in place. The dataset has one row, and its fields, its type and `SCHEMA_VERSION` do not
+change. A project that already holds more rows keeps them until the next save, which leaves
+only the last record.
+
+**The bytes of the file.** A replacement alone is not enough. HDF5 (2.1.0, the locked version)
+keeps such a string in a block with other strings. It frees the space of a replaced string and
+does not clear it. In a check on 2026-12-24, a plain replacement of a record of 25 authors
+(2.7 kB) left names of them in the file. So a save writes spaces of the same length over each
+old record, and opens the file again for each step, so that HDF5 uses only the block of that
+record. No text of an earlier record is then in the bytes of the file. The tests search the
+bytes for records from 0.3 kB to 50 kB.
+
+**A save that stops.** The new record first goes in a row of its own at the end. The old rows are
+then written over, the record is put in the first row, and the other rows are removed. The last
+row that has text is the record, so a save that stops at any step leaves the new record or the one
+before. The next save removes what is left of the others.
+
+**A copy for sharing.** With `curator_alias`, a copy for sharing (#620) leaves the record out,
+because its authors are real names. A deposit does not use that copy.
+
+Consequence: the project holds no history of the record. The deposit table keeps what each
+published record said (amendment of 2026-12-12).
+
 ## Amendment, 2026-12-26 — the entries of analysis sets and result snapshots (#1853)
 
 The section "Analysis sets and result snapshots (#1853)" above left the links of these entries to
