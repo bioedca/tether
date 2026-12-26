@@ -257,7 +257,15 @@ class RankerPanel:
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
-        self._table.horizontalHeader().setStretchLastSection(True)
+        # The names take the width that the values and the units leave, and a row grows with its
+        # wrapped name, so each name shows whole and the dock gets no wider (#2345).
+        modes = QtWidgets.QHeaderView.ResizeMode
+        columns = self._table.horizontalHeader()
+        columns.setSectionResizeMode(modes.ResizeToContents)
+        columns.setSectionResizeMode(0, modes.Stretch)
+        self._table.verticalHeader().setSectionResizeMode(modes.ResizeToContents)
+        # In a low dock a row can be higher than the table: every line of it can be scrolled to.
+        self._table.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
         layout.addWidget(self._table, stretch=1)
         self._widget.setAccessibleName("Ranker")
 
@@ -361,6 +369,7 @@ class RankerPanel:
                     table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
                 else:
                     item.setText(text)
+            table.item(r, 0).setToolTip(cells[0])
 
     def show_problem(self, text: str) -> None:
         """Show ``text`` in place of a molecule that the panel could not show (#1885)."""

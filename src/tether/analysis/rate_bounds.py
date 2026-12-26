@@ -209,6 +209,7 @@ def model_rate_bounds(
     *,
     dt: float,
     created_utc: str | None = None,
+    include_stale: bool = False,
 ) -> RateBounds:
     """[`dirichlet_rate_bounds`][] of the count matrix of a stored idealization model.
 
@@ -218,10 +219,16 @@ def model_rate_bounds(
     project file name and the model's name, type, app version and creation time). The
     project is only read; nothing is written to it.
 
+    The matrix is one for all the molecules of the fit, so it cannot leave out the ones that
+    changed. An active fit of a model scan (``scan_candidates/<name>``) that is stale is
+    refused, unless ``include_stale``.
+
     Raises
     ------
     KeyError
         When the project has no such model.
+    CandidateStale
+        When the model is a stale fit of a model scan, and not ``include_stale``.
     ValueError
         When the model has no supported transition output
         ([`tether.analysis.capabilities`][]) or stores no count matrix, or for the reasons
@@ -230,8 +237,14 @@ def model_rate_bounds(
     from tether.analysis.capabilities import require_output
     from tether.project.core import Project as _Project
     from tether.project.idealize import read_idealization
+    from tether.project.scan import CandidateStale
+    from tether.project.scan_active import active_model_is_stale, is_active_model_name
 
+    path = project.path if isinstance(project, _Project) else Path(project)
     model = read_idealization(project, model_name)
+    refuses = is_active_model_name(model_name) and not include_stale
+    if refuses and active_model_is_stale(path, model_name):
+        raise CandidateStale(f"{model_name} is stale, so it gives no current rates")
     require_output(model.model_type, model_name, "rates")
     if model.tmatrix is None:
         raise ValueError(
@@ -239,7 +252,6 @@ def model_rate_bounds(
             "count matrix (tmatrix), so it has no Dirichlet rate bounds"
         )
     result = dirichlet_rate_bounds(model.tmatrix, dt)
-    path = project.path if isinstance(project, _Project) else Path(project)
     provenance: dict[str, object] = {
         "analysis": "rate_bounds",
         "method": RATE_BOUNDS_METHOD,
