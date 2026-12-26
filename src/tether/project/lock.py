@@ -145,6 +145,8 @@ _GUARD_RETRY_INTERVAL_S = 0.01
 _ATOMIC_REPLACE_TIMEOUT_S = 5.0
 _ATOMIC_REPLACE_RETRY_INTERVAL_S = 0.01
 _WINDOWS_SHARING_WINERRORS = {5, 32, 33}
+#: Only Windows refuses to replace a file because another program has it open.
+_RETRY_SHARING_REFUSALS = os.name == "nt"
 _ACTIVE_GUARD_FDS: set[int] = set()
 _GUARD_REGISTRY_LOCK = Lock()
 
@@ -452,24 +454,47 @@ def _atomic_write(lp: Path, info: LockInfo) -> None:
     _atomic_write_json(lp, info.to_dict(), tag=info.nonce)
 
 
+def _is_sharing_refusal(exc: OSError) -> bool:
+    """Whether ``exc`` is Windows refusing a file that another handle has open."""
+    return _RETRY_SHARING_REFUSALS and (
+        isinstance(exc, PermissionError)
+        or getattr(exc, "winerror", None) in _WINDOWS_SHARING_WINERRORS
+    )
+
+
+def _replace_with_retry(
+    source: str | Path,
+    destination: str | Path,
+    *,
+    timeout_s: float,
+    check: Callable[[], None] | None = None,
+) -> None:
+    """Run ``check`` and ``os.replace``, again while Windows refuses the replace (#2370).
+
+    ``check`` runs directly before each try, and an exception from it ends the tries. A
+    refusal is not tried again once ``timeout_s`` has passed, and is then raised. Any
+    other error, and any error on macOS or Linux, is raised at the first try.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if check is not None:
+            check()
+        try:
+            os.replace(source, destination)
+            return
+        except OSError as exc:
+            next_try = time.monotonic() + _ATOMIC_REPLACE_RETRY_INTERVAL_S
+            if not _is_sharing_refusal(exc) or next_try > deadline:
+                raise
+        time.sleep(_ATOMIC_REPLACE_RETRY_INTERVAL_S)
+
+
 def _atomic_write_json(lp: Path, data: dict[str, object], *, tag: str) -> None:
     """Write ``data`` as JSON to ``lp`` via a temp file and an atomic ``os.replace``."""
     tmp = lp.with_name(f"{lp.name}.tmp-{tag}")
-    deadline = time.monotonic() + _ATOMIC_REPLACE_TIMEOUT_S
     try:
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        while True:
-            try:
-                os.replace(tmp, lp)
-                return
-            except OSError as exc:
-                windows_sharing_violation = os.name == "nt" and (
-                    isinstance(exc, PermissionError)
-                    or getattr(exc, "winerror", None) in _WINDOWS_SHARING_WINERRORS
-                )
-                if not windows_sharing_violation or time.monotonic() >= deadline:
-                    raise
-                time.sleep(_ATOMIC_REPLACE_RETRY_INTERVAL_S)
+        _replace_with_retry(tmp, lp, timeout_s=_ATOMIC_REPLACE_TIMEOUT_S)
     finally:
         with suppress(FileNotFoundError):
             tmp.unlink()

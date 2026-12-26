@@ -22,6 +22,7 @@ import time
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -836,6 +837,45 @@ def test_atomic_write_removes_temp_after_replace_failure(tmp_path: Path, monkeyp
 
     assert not lock_file.exists()
     assert list(tmp_path.glob(f"{lock_file.name}.tmp-*")) == []
+
+
+def test_the_tries_of_a_project_replace_end_before_another_process_stops_waiting() -> None:
+    """The tries hold the lifecycle guard, so they end well before a waiter gives up (#2370)."""
+    from tether.project import _guarded_publish
+
+    assert lock._ATOMIC_REPLACE_TIMEOUT_S == 5.0
+    assert 0 < _guarded_publish._PROJECT_REPLACE_TIMEOUT_S <= 3.0
+    assert lock._GUARD_ACQUIRE_TIMEOUT_S == 5.0
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_a_refused_replace_of_the_lock_file_is_tried_again_for_5_s_only_on_windows(
+    tmp_path: Path, monkeypatch, windows: bool
+) -> None:
+    """The lock file shares the rule of the project's replace and keeps its own limit (#2370)."""
+    now = 0.0
+    tries: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def refuse(_source, _destination):
+        tries.append(now)
+        raise PermissionError("destination is busy")
+
+    monkeypatch.setattr(lock, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    monkeypatch.setattr(lock, "_RETRY_SHARING_REFUSALS", windows)
+    monkeypatch.setattr(lock.os, "replace", refuse)
+
+    with pytest.raises(PermissionError, match="busy"):
+        lock._atomic_write_json(tmp_path / "exp.tether.lock", {}, tag="busy")
+
+    if windows:
+        assert 4.9 < tries[-1] <= 5.0
+    else:
+        assert tries == [0.0]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_atomic_write_removes_partial_temp_after_write_failure(tmp_path: Path, monkeypatch) -> None:
@@ -1917,12 +1957,13 @@ def test_a_failed_guarded_replace_leaves_no_record_for_the_stage(
         # ``os`` is shared, so fail only the project's replace, not the record write.
         if os.fspath(src) == os.fspath(stage):
             recorded.append(stage_record.exists())
-            raise OSError(13, "Permission denied")
+            # Not a sharing refusal, which Windows would answer with more tries (#2370).
+            raise OSError(28, "No space left on device")
         real_replace(src, dst)
 
     with lock.publish_lock(project) as guard:
         monkeypatch.setattr(_guarded_publish.os, "replace", refuse_the_project_replace)
-        with pytest.raises(OSError, match="Permission denied"):
+        with pytest.raises(OSError, match="No space left"):
             _guarded_publish.publish_staged_project(stage, project, publish_guard=guard)
         monkeypatch.undo()
         assert recorded == [True]  # the record existed when the replace failed

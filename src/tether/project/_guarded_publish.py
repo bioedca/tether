@@ -20,6 +20,7 @@ from tether.project.lock import (
     PublishGuardRequiredError,
     RecoveryAction,
     _lifecycle_guard,  # noqa: PLC2701
+    _replace_with_retry,  # noqa: PLC2701
     file_identity,
     holding,
     lock_path,
@@ -30,6 +31,11 @@ from tether.project.lock import (
 )
 
 _LOG = logging.getLogger(__name__)
+
+# How long a refused replace of a project is tried again on Windows (#2370). The tries hold
+# the lock's lifecycle guard, and another process waits only 5 s for that guard
+# (``lock._GUARD_ACQUIRE_TIMEOUT_S``), so this limit stays well below it.
+_PROJECT_REPLACE_TIMEOUT_S = 3.0
 
 # The staged siblings this context is writing into right now. A guarded writer asked to
 # update one of them writes in place: the enclosing ``guarded_project_write`` already
@@ -82,10 +88,12 @@ def publish_staged_project(
 ) -> None:
     """Publish a complete, closed ``stage`` project onto ``destination`` atomically.
 
-    With a ``publish_guard`` the guard runs immediately before one ``os.replace``, and
+    With a ``publish_guard`` the guard runs immediately before the ``os.replace``, and
     both run inside [`holding`][tether.project.lock.holding] on the lock record that
     ``<destination>.lock`` carries, so a steal by another process waits for the replace
-    to end instead of landing between the check and the move (#1720, ADR-0112).
+    to end instead of landing between the check and the move (#1720, ADR-0112). When
+    Windows refuses the replace because another program has the file open, the guard and
+    the replace run again for at most 3 s (#2370).
     Without one the destination must not exist: the stage is hard-linked to the new
     name, which fails rather than replaces if another writer created it meanwhile,
     and is then unlinked. Where the filesystem has no hard links, the destination's
@@ -144,7 +152,7 @@ def publish_staged_project(
 def _replace_while_held(
     stage: str | Path, destination: str | Path, publish_guard: Callable[[], None]
 ) -> None:
-    """Run ``publish_guard`` and one ``os.replace`` of ``stage`` onto ``destination`` while held.
+    """Run ``publish_guard`` and the ``os.replace`` of ``stage`` onto ``destination`` while held.
 
     The order is the application's (``tether.services.exports._publish``): the identity
     record moves with the file outside the lock's lifecycle guard
@@ -153,7 +161,9 @@ def _replace_while_held(
     that ``<destination>.lock`` carries. Every acquire, steal, refresh and release takes
     that guard too, so a steal that starts after the check waits until the replace has
     ended (#1720, ADR-0112). A record that changed before ``holding`` is refused there;
-    one that changed before it was read fails ``publish_guard`` inside it.
+    one that changed before it was read fails ``publish_guard`` inside it. A replace that
+    Windows refuses for a moment is tried again inside the same ``holding``, each time
+    directly after ``publish_guard`` (#2370).
 
     Raises
     ------
@@ -170,24 +180,27 @@ def _replace_while_held(
         publish_guard()
         raise LockError(f"{lock_path(destination)} lock ownership changed before publish")
     with replacement_identity(stage, destination), holding(destination, held):
-        publish_guard()
-        os.replace(stage, destination)
+        _replace_with_retry(
+            stage, destination, timeout_s=_PROJECT_REPLACE_TIMEOUT_S, check=publish_guard
+        )
 
 
 def _replace_project(stage: Path, project: Path, check_publish: Callable[[], None]) -> None:
-    """Run the last ``check_publish`` of a staged write and its one ``os.replace`` (#1744).
+    """Run the last ``check_publish`` of a staged write and its ``os.replace`` (#1744).
 
     With a ``<project>.lock``, both run inside ``holding`` as in ``publish_staged_project``,
     and a corrupt or vanished record is refused after the check runs. With none, the project
     has no lock to hold or to steal: an unlocked project passes ``assert_writable``, so the
-    check runs and the replace follows, as before.
+    check runs and the replace follows, as before. Either way, a replace that Windows
+    refuses for a moment is tried again, each time directly after the check (#2370).
     """
     if os.path.lexists(lock_path(project)):
         _replace_while_held(stage, project, check_publish)
         return
-    check_publish()
     with replacement_identity(stage, project):
-        os.replace(stage, project)
+        _replace_with_retry(
+            stage, project, timeout_s=_PROJECT_REPLACE_TIMEOUT_S, check=check_publish
+        )
 
 
 def _publish_over_reserved_name(stage: str | Path, destination: str | Path) -> None:
@@ -370,6 +383,8 @@ def guarded_project_write(
     carries, so a steal by another process that starts after the check waits until the
     replace has ended (#1744, ADR-0112). A corrupt record is refused there. A project
     with no ``<project>.lock`` has no lock to hold, and publishes on the check alone.
+    When Windows refuses the replace because another program has the project open, the
+    check and the replace run again for at most 3 s before the write fails (#2370).
 
     The canonical file's identity ([`file_identity`][tether.project.lock.file_identity])
     is taken before the copy and checked again before the publish. If another writer
