@@ -309,8 +309,8 @@ def test_each_feature_name_shows_whole_in_the_default_dock(qtbot, shell, tmp_pat
     for row in (1, 4):
         shell.molecule_list.setCurrentRow(row)
         shell.ranker_panel.widget.grab()  # lays the table out, as a paint does
+        qtbot.waitUntil(lambda: not _cut_names(table))  # the rows grow in the event loop
         assert [name for name, _value, _unit in shell.ranker_panel.rows()] == names
-        assert _cut_names(table) == []
         assert table.horizontalScrollBar().maximum() == 0  # every column is in view
     assert [table.item(r, 0).toolTip() for r in range(table.rowCount())] == names
 
@@ -321,6 +321,7 @@ def test_the_names_do_not_widen_the_dock_and_follow_its_width(qtbot) -> None:
 
     panel = RankerPanel()
     qtbot.addWidget(panel.widget)
+    table = panel._table
     empty = panel.widget.minimumSizeHint().width()
     values = [FeatureValue(n, *shown, -1.234e-05) for n, shown in FEATURE_DISPLAY.items()]
     panel.show_molecule(0.5, values)
@@ -330,12 +331,16 @@ def test_the_names_do_not_widen_the_dock_and_follow_its_width(qtbot) -> None:
     for width in (least, 2 * least, least):
         panel.widget.resize(width, 700)
         panel.widget.grab()
-        assert _cut_names(panel._table) == []
-    panel.widget.resize(least, 200)  # a row can be higher than the table: each line is reachable
+        qtbot.waitUntil(lambda: not _cut_names(table))  # the rows grow in the event loop
+
+    def each_line_is_reachable() -> bool:
+        rows = sum(table.rowHeight(r) for r in range(table.rowCount()))
+        return table.verticalScrollBar().maximum() >= rows - table.viewport().height() > 0
+
+    panel.widget.resize(least, 200)  # a row can be higher than the table
     panel.widget.grab()
-    table, rows = panel._table, sum(panel._table.rowHeight(r) for r in range(len(values)))
-    assert table.verticalScrollBar().maximum() >= rows - table.viewport().height() > 0
-    panel._table.hide()  # the other parts of the dock ask for as much width as it has
+    qtbot.waitUntil(each_line_is_reachable)
+    table.hide()  # the other parts of the dock ask for as much width as it has
     panel.widget.widget().layout().activate()
     assert panel.widget.minimumSizeHint().width() == least
 
