@@ -4088,6 +4088,9 @@ and `remote.doi` the DOI.
 A published record on the production site prints its citation. `tether status` also shows the
 deposit state of the project.
 
+In stored values and answers of Zenodo, the text output of this command and of `tether deposit
+publish` escapes each character that cannot be printed.
+
 **Exit codes:**
 
 - `0`: Tether read each deposit.
