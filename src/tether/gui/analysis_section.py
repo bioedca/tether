@@ -3345,7 +3345,6 @@ class PlotDrill:
             "Open the selected molecule in Curate and correct, with its frames of the selected "
             "part marked. A double click on the molecule, or Enter, does the same."
         )
-        self.open_button.setVisible(open_molecule is not None)
         self.only_button = self._button(
             "analysis-layer-of-region", "Add as layer", lambda: self.add_layer(without=False)
         )
@@ -3364,6 +3363,8 @@ class PlotDrill:
         listed.addLayout(actions)
         listed.addStretch(1)
         column.addWidget(self.results)
+        # In the page first: a button with no parent would show as a window (#2190).
+        self.open_button.setVisible(open_molecule is not None)
         self.widget.setVisible(False)
 
     @staticmethod
