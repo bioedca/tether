@@ -1196,11 +1196,11 @@ have no coordinates.
 ## `/settings` — provenance of each pipeline stage
 
 Empty until a stage runs. Every child is a **group carrying scalar attributes and no datasets**,
-with twenty-one exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
+with twenty-two exceptions. `condition_audit`, `molecule_audit`, `tag_audit`, `lock_takeovers`, `jobs`,
 `recorded_inputs`, `stale_marks`, `correction_transitions`, `gamma_contributors`,
 `gamma_contributor_decisions`, `approvals`, `leakage_factors`, `correction_versions`,
-`review_snapshots`, `curation_finishes`, `analysis_sets`, `analysis_set_versions` and
-`result_snapshots` are datasets. `analysis_set_projects` is a group of datasets,
+`review_snapshots`, `curation_finishes`, `pending_seeds`, `analysis_sets`, `analysis_set_versions`
+and `result_snapshots` are datasets. `analysis_set_projects` is a group of datasets,
 `result_snapshot_tables` is a group of groups of datasets, and `scan_candidates` is a group of model
 groups.
 
@@ -1226,6 +1226,7 @@ groups.
 | `correction_versions` | `tether.project.correction_versions` | A **dataset**: the append-only frozen correction versions, one for each approval of the factors, created when it is first needed. |
 | `review_snapshots` | `tether.project.review_snapshots` | A **dataset**: the append-only review snapshots, one for each finished review, created when it is first needed ([review snapshots](#review-snapshots)). |
 | `curation_finishes` | `tether.project.curation_finishes` | A **dataset**: the append-only finishes and reopens of the curation of each movie, created when it is first needed ([curation finishes](#curation-finishes), ADR-0171). |
+| `pending_seeds` | `tether.project.pending_seeds` | A **dataset** with one row for each seed of a condition's ranker, created when it is first needed ([ranker seeds](#ranker-seeds), ADR-0182). The state of a row changes when a model with the seed is saved. |
 | `analysis_sets` | `tether.project.analysis_sets` | A **dataset**: the append-only revisions of each analysis set, created when it is first needed ([analysis sets](#analysis-sets), ADR-0178). |
 | `analysis_set_versions` | `tether.project.analysis_sets` | A **dataset**: the append-only frozen versions of the analysis sets, created when it is first needed. |
 | `analysis_set_projects` | `tether.project.analysis_sets` | A group with one **dataset** for each other project that a set refers to. Linking a moved project again replaces its path. |
@@ -1360,6 +1361,38 @@ no row. It is append-only and never rewritten.
 | `ousted_pid` | `i8` | scalar | — | `-1` (corrupt lock) | The process ID of the ousted lock. |
 | `ousted_timestamp` | `str:utf-8` | scalar | — | `""` (corrupt lock) | The last acquire or refresh of the ousted lock. |
 | `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
+
+### Ranker seeds
+
+A curator can seed the ranker of a condition from the model of another condition.
+`/settings/pending_seeds` is a resizable 1-D compound dataset with one row for each seed
+([`_dtype`](https://github.com/bioedca/tether/blob/main/src/tether/project/pending_seeds.py) in
+`src/tether/project/pending_seeds.py`,
+[ADR-0182](../adr/0182-a-ranker-seed-waits-in-the-project-until-a-saved-model-records-it.md)). The
+row is written **before** the seed labels in `/labels`. It keeps the seed's record until a saved
+model has it, because the first fit after a seed does not always finish. No row is removed.
+
+| Field | Type | Shape | Unit | Empty value | Meaning |
+|---|---|---|---|---|---|
+| `condition_id` | `str:utf-8` | scalar | — | — | The condition that was seeded, with the ID that it had at the seed. |
+| `source_condition` | `str:utf-8` | scalar | — | — | The condition of the source model. |
+| `source_path` | `str:utf-8` | scalar | — | — | The full path of the source model file at the seed. |
+| `source_sha256` | `str:utf-8` | scalar | — | — | The SHA-256 of the source model file that was used. |
+| `n_labels` | `i8` | scalar | count | — | The number of seed labels. |
+| `drifted` | `i1` | scalar | — | `-1` (the check could not run) | `1` when the drift check flagged the seed, `0` when it did not. |
+| `drifted_features` | `str:utf-8` | scalar | — | `[]` | A JSON array of the features that drifted. |
+| `alpha` | `f8` | scalar | — | — | The family-wise level of the drift check. |
+| `override` | `u1` | scalar | — | — | `1` when the curator used a seed that was flagged or could not be checked. |
+| `labeler` | `str:utf-8` | scalar | — | — | Who made the seed. |
+| `timestamp` | `str:utf-8` | scalar | — | — | When the seed was made. Its rows in `/labels` have the same `timestamp`. |
+| `state` | `str:utf-8` | scalar | — | — | `waiting`, `recorded` or `replaced`. |
+| `state_utc` | `str:utf-8` | scalar | — | — | When the state was set. |
+| `app_version` | `str:utf-8` | scalar | — | — | The Tether version that made the seed. |
+
+A row is `waiting` until a saved model has the seed's record, and then it is `recorded`. Each
+earlier waiting row of the same condition then becomes `replaced`. A waiting row counts for a
+condition only while a molecule of the condition has one of the seed's labels as its latest
+provisional label. So a row whose labels are not in the file counts for no condition.
 
 ### Jobs, recorded inputs and stale marks
 

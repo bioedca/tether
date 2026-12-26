@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The waiting seed of a condition in ``/settings/pending_seeds`` (#1992, ADR-0182).
 
-Headless, over the two-condition stores of ``tests/test_project_drift.py``.
+Headless, over the two-condition stores of ``tests/test_project_drift.py`` and
+``tests/_analysis_store.py``.
 """
 
 from __future__ import annotations
@@ -190,3 +191,25 @@ def test_a_failed_append_leaves_no_blank_row(store, monkeypatch) -> None:
     monkeypatch.undo()
     assert _states(path) == ["waiting"]
     assert P.pending_seeds(path) == {cond_b: record}
+
+
+def test_a_copy_for_sharing_holds_no_seed_record(tmp_path) -> None:
+    """The row has a person's name and a full path; an aliased copy leaves both out."""
+    from _analysis_store import MEANS, build_store_with_model
+    from test_export_subset_aliases import _state_matrix
+
+    from tether.project.export import export_subset_tether
+
+    project, keys = build_store_with_model(tmp_path, _state_matrix(), MEANS)
+    path = Path(project.path)
+    project.accept(keys[0], labeler="alice-pw2")
+    P.add_pending_seed(path, "cond", _record(path))
+    plain, shared = tmp_path / "plain.tether", tmp_path / "shared.tether"
+    export_subset_tether(project, plain, include_rejected=True)
+    result = export_subset_tether(project, shared, include_rejected=True, curator_alias="curator")
+    assert b"erin-zq5" in plain.read_bytes()
+    assert b"erin-zq5" not in shared.read_bytes()
+    with h5py.File(shared, "r") as f:
+        assert "pending_seeds" not in f["settings"]
+        assert int(f.attrs["tether_subset_n_aliased_names"]) == 1  # alice only
+    assert result.provenance_path.is_file()
