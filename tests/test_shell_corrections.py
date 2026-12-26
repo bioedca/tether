@@ -116,7 +116,7 @@ def test_the_pass_stamps_each_molecule_and_shows_the_summary_field_by_field(
         "Total correction failure": "no",
         "Apparent E only (by choice)": "no",
         "Source": "accurate-fret",
-        "Correction state": "GAMMA_REVIEW",
+        "Correction state": "the γ evidence waits for your review",
     }
     assert summary.banner_kind is None
     assert summary.dialog.isVisible()
@@ -242,6 +242,7 @@ def test_a_real_total_failure_raises_the_failure_banner(shell, qtbot, tmp_path) 
 def test_the_action_is_enabled_from_the_correction_state(
     shell, qtbot, tmp_path, events, state
 ) -> None:
+    from tether.gui.corrected_review import state_words
     from tether.project import correction_states as cs
 
     project = _loaded(shell, tmp_path, factors=bool(events))
@@ -261,7 +262,8 @@ def test_the_action_is_enabled_from_the_correction_state(
 
     action = shell.correction_pass_action
     assert not action.isEnabled()
-    assert state in action.toolTip()
+    assert state_words(state) in action.toolTip()
+    assert state not in action.toolTip()  # no name of a state (#2142)
     assert shell.run_correction_pass() is False
     assert not shell.is_idealizing
     assert f"the correction state is {state}" in shell.messages.latest.text

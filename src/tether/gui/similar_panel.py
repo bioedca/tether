@@ -36,7 +36,7 @@ __all__ = [
     "SimilarPanel",
     "distance_text",
     "header_text",
-    "no_result_text",
+    "no_search_text",
 ]
 
 #: The text of each scope in the dock's scope box, in the order of
@@ -57,9 +57,12 @@ def distance_text(distance: float) -> str:
     return f"{distance:.3f}"
 
 
-def no_result_text(name: str, scope: str) -> str:
-    """Return what happened when a search found nothing: ``"No traces like … in its movie"``."""
-    return f"No traces like {name} in {_SCOPE_WORDS.get(scope, scope)}"
+def no_search_text(name: str) -> str:
+    """Return what happened when no search was possible: ``"No search ran for mol-0"`` (#2142).
+
+    It does not say that there are no similar traces, since nothing was compared.
+    """
+    return f"No search ran for {name}"
 
 
 def header_text(
@@ -74,10 +77,10 @@ def header_text(
 ) -> str:
     """Return the header of a result: what was searched, and what "similar" means.
 
-    ``reason`` replaces the result with why there is none.
+    ``reason`` replaces the result with why no search ran.
     """
     if reason is not None:
-        return f"{no_result_text(name, scope)}: {reason}."
+        return f"{no_search_text(name)}: {reason}."
     where = _SCOPE_WORDS.get(scope, scope)
     noun = "molecule" if count == 1 else "molecules"
     lines = [f"Traces like {name} in {where}, the nearest first: {count} {noun}."]

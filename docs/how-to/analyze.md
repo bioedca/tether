@@ -132,9 +132,8 @@ A plot of the changes between states needs a fit with two states or more. These 
 transition-density plot, the transition-probability histogram and the transition-synchronized
 heatmap.
 
-Some figure titles end in a code, such as `(B2)`. It is the plot's number in Tether's
-requirements. To see the code in the list, choose **Expert** in **Edit → Preferences…**, then
-point to the plot.
+Some plots have a code in Tether's requirements, such as B2. To see the code, choose
+**Expert** in **Edit → Preferences…**, then point to the plot in the list.
 
 ### Change how a plot looks, and read its values
 

@@ -147,6 +147,16 @@ def test_a_rectangles_layout_reads_its_two_rectangles() -> None:
     assert sp._to_text((1, 49, 64, 96)) == "1, 49, 64, 96"
 
 
+def test_the_page_names_the_deep_lasi_entry_with_no_stray_dot(qapp) -> None:
+    """The sentence ended "Deep-LASI bundle….", with four dots (#2142)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    page = ex.ExtractionSection(status=lambda _m: None)
+    texts = [label.text() for label in page.widget.findChildren(QtWidgets.QLabel)]
+    (intro,) = (text for text in texts if "Deep-LASI bundle" in text)
+    assert intro.endswith("choose Deep-LASI bundle… in the Import menu.")
+
+
 def test_a_preview_that_raises_closes_the_movie(tmp_path, monkeypatch) -> None:
     import tether.project.preview as preview_module
     from tether.io.movie import MovieReader

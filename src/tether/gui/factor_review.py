@@ -597,6 +597,7 @@ class FactorReviewDock:
         self._sync_gamma_controls()
 
     def _show_blocked(self) -> None:
+        from tether.gui.corrected_review import state_words
         from tether.gui.corrections import failure_banner_text
 
         evidence = self._blocked
@@ -604,13 +605,13 @@ class FactorReviewDock:
             self._bl_reason.setText("")
         elif not evidence.blocked:
             self._bl_reason.setText(
-                f"The project is not blocked: the correction state is {evidence.state}."
+                f"The project is not blocked. Corrections: {state_words(evidence.state)}."
             )
         else:
             text = (
                 failure_banner_text(evidence.failure)
                 if evidence.failure is not None
-                else f"The correction state is {evidence.state}, so corrected analysis waits."
+                else "The corrections are blocked, so corrected analysis waits."
             )
             if evidence.reason:
                 text += f" Last step: {evidence.reason}."
@@ -958,6 +959,7 @@ class FactorReviewDock:
         report is written for them; the *confirm bleedthrough factor* event is still sent when
         an earlier send of it failed.
         """
+        from tether.gui.corrected_review import state_words
         from tether.gui.corrections import condition_label
         from tether.services.correction_commands import _confirmed_before
         from tether.services.correction_evidence import (
@@ -1001,7 +1003,8 @@ class FactorReviewDock:
                 self._status(
                     f"Nothing stored: the bleedthrough factor of {condition_label(condition)} is "
                     f"confirmed with these values already, version {result.factor.version}{event} "
-                    f"(state {result.state}; still missing: {labels(result.missing)})"
+                    f"(still missing: {labels(result.missing)}). Corrections: "
+                    f"{state_words(result.state)}"
                 )
 
             return self._run_write("Confirm factor", again, said, background=False)
@@ -1018,8 +1021,8 @@ class FactorReviewDock:
         def done(result: Any) -> None:
             self._status(
                 f"Confirmed the bleedthrough factor of {condition_label(condition)}, version "
-                f"{result.factor.version} (state {result.state}; still missing: "
-                f"{labels(result.missing)})"
+                f"{result.factor.version} (still missing: {labels(result.missing)}). "
+                f"Corrections: {state_words(result.state)}"
             )
 
         # A small write in place: it runs now, so no read meets the file open for writing.
@@ -1054,11 +1057,13 @@ class FactorReviewDock:
             return set_gamma_contributor_held(project, key, include=include, reason=reason)
 
         def done(result: object) -> None:
+            from tether.gui.corrected_review import state_words
+
             self._gm_reason.clear()
             if result is None:  # nothing to store: the choice was stored before (#2187)
                 self._status(
-                    f"The pending event is sent now (state {self._state}); the inclusion of the γ "
-                    f"contributor {key} was stored already"
+                    f"The pending event is sent now; the inclusion of the γ contributor {key} was "
+                    f"stored already. Corrections: {state_words(str(self._state))}"
                 )
                 return
             word = "Included" if include else "Excluded"
@@ -1086,8 +1091,8 @@ class FactorReviewDock:
 
         def done(result: Any) -> None:
             self._status(
-                f"Approved the correction factors as version {result.version} "
-                "(state CALIBRATION_APPROVED)"
+                f"Approved the correction factors as version {result.version}; they are not "
+                "applied yet"
             )
 
         return self._run_write("Approve", work, done)

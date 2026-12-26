@@ -197,13 +197,15 @@ class PlotSpec:
     """One entry of the plot registry.
 
     ``id`` is the name of the population function in [`tether.analysis`][] and ``title`` the
-    words the section lists. ``needs_model`` says the plot reads an ``/idealization`` model;
+    words that the section, its messages and the figure show. ``needs_model`` says the plot
+    reads an ``/idealization`` model;
     ``states`` names the state options it takes (``state`` for the dwell times,
     ``init_state`` and ``final_state`` for the transition probabilities). ``time_keyword``
     is the population function's frame-time keyword (``dt`` or ``time_dt``) when the plot
     has a time axis or a rate, else ``None`` (#376). ``efficiency_choice`` says the plot can
     be drawn in corrected E as well as apparent E (#362); every other plot pools apparent E
-    only.
+    only. ``code`` is the plot's code in the PRD, such as ``B2``, or ``None``: no message and no
+    figure shows it (#2142).
     """
 
     id: str
@@ -214,6 +216,7 @@ class PlotSpec:
     states: tuple[str, ...] = ()
     time_keyword: str | None = None
     efficiency_choice: bool = False
+    code: str | None = None
 
     def state_defaults(self) -> dict[str, int]:
         """Return the state options of this plot with the value the section starts from."""
@@ -641,12 +644,14 @@ def _spec(
     states: tuple[str, ...] = (),
     time: str | None = None,
     efficiency: bool = False,
+    code: str | None = None,
 ) -> PlotSpec:
     if efficiency:
         compute = _call_efficiency(name)
     else:
         compute = _call_model(name, time) if model else _call(name, time)
-    return PlotSpec(name, title, model, compute, _render(renderer), states, time, efficiency)
+    render = _render(renderer)
+    return PlotSpec(name, title, model, compute, render, states, time, efficiency, code)
 
 
 #: The sixteen population plots, in the order the section lists them: the trace views
@@ -654,26 +659,30 @@ def _spec(
 PLOTS: tuple[PlotSpec, ...] = (
     _spec(
         "population_apparent_e_histogram",
-        "FRET-efficiency histogram (A1)",
+        "FRET-efficiency histogram",
         "render_histogram1d",
         efficiency=True,
+        code="A1",
     ),
     _spec(
         "population_apparent_e_histogram_ci",
-        "FRET-efficiency histogram with bootstrap band (A1)",
+        "FRET-efficiency histogram with bootstrap band",
         "render_histogram1d",
         efficiency=True,
+        code="A1",
     ),
     _spec(
         "per_condition_apparent_e_histograms",
-        "Per-condition FRET-efficiency histograms (A1)",
+        "Per-condition FRET-efficiency histograms",
         "render_per_condition_histograms",
+        code="A1",
     ),
     _spec(
         "population_time_signal_histogram2d",
-        "Time-vs-signal heatmap (A2)",
+        "Time-vs-signal heatmap",
         "render_histogram2d",
         time="time_dt",
+        code="A2",
     ),
     _spec(
         "population_cross_correlation",
@@ -706,46 +715,52 @@ PLOTS: tuple[PlotSpec, ...] = (
     ),
     PlotSpec(
         "population_model_gaussian_overlay",
-        "FRET-efficiency histogram with model Gaussians (A1)",
+        "FRET-efficiency histogram with model Gaussians",
         True,
         _gaussian_overlay,
         _render_gaussian_overlay,
+        code="A1",
     ),
     _spec(
         "population_transition_sync_histogram2d",
-        "Transition-synchronized heatmap (A2b)",
+        "Transition-synchronized heatmap",
         "render_transition_sync_histogram2d",
         model=True,
         time="time_dt",
+        code="A2b",
     ),
     _spec(
         "population_transition_density",
-        "Transition-density plot (B1)",
+        "Transition-density plot",
         "render_transition_density",
         model=True,
+        code="B1",
     ),
     PlotSpec(
         "population_dwell_times",
-        "Dwell-time survival (B2)",
+        "Dwell-time survival",
         True,
         _dwell,
         _render("render_dwell_survival"),
         ("state",),
         "dt",
+        code="B2",
     ),
     PlotSpec(
         "population_transition_prob_histogram",
-        "Transition-probability histogram (B3)",
+        "Transition-probability histogram",
         True,
         _transition_prob,
         _render("render_transition_prob"),
         ("init_state", "final_state"),
+        code="B3",
     ),
     _spec(
         "population_state_number",
-        "State-number distribution (C1)",
+        "State-number distribution",
         "render_state_number",
         model=True,
+        code="C1",
     ),
 )
 
@@ -1621,13 +1636,18 @@ def rate_refusal(
 
 
 def _frame_warnings(frame_times: Sequence[SeriesFrameTime]) -> tuple[str, ...]:
-    """Say which series of a time plot are drawn in frames, for want of a frame time."""
-    return tuple(
-        f"{entry.label!r} has no verified frame time, so its times are in frames and any "
-        "rate is per frame, not per second. Confirm the frame time on the Import dock to "
-        "draw it in seconds."
-        for entry in frame_times
-        if entry.dt is None
+    """Say once which series of a time plot are drawn in frames, for want of a frame time."""
+    labels = [repr(entry.label) for entry in frame_times if entry.dt is None]
+    if not labels:
+        return ()
+    if len(labels) == 1:
+        which, it = f"{labels[0]} has no verified frame time, so its times", "it"
+    else:
+        names = f"{', '.join(labels[:-1])} and {labels[-1]}"
+        which, it = f"{names} have no verified frame time, so their times", "them"
+    return (
+        f"{which} are in frames and any rate is per frame, not per second. Confirm the frame "
+        f"time on the Import dock to draw {it} in seconds.",
     )
 
 

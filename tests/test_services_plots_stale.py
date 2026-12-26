@@ -282,7 +282,7 @@ def test_a_refused_overlay_keeps_the_stale_counts_it_made(stale_store) -> None:
     )
     assert not outcome.drawn and outcome.figure is None
     assert outcome.missing.startswith(
-        "FRET-efficiency histogram with model Gaussians (A1) cannot be drawn for 'stale': "
+        "FRET-efficiency histogram with model Gaussians cannot be drawn for 'stale': "
         f"model '{MODEL}' describes no molecule of this selection"
     )
     assert [(e.label, e.stale, e.excluded) for e in outcome.staleness] == [
