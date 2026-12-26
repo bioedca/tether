@@ -197,7 +197,6 @@ def test_a_copy_for_sharing_holds_no_seed_record(tmp_path) -> None:
     """The row has a person's name and a full path; an aliased copy leaves both out."""
     from _analysis_store import MEANS, build_store_with_model
     from test_export_subset_aliases import _state_matrix
-
     from tether.project.export import export_subset_tether
 
     project, keys = build_store_with_model(tmp_path, _state_matrix(), MEANS)
