@@ -1047,6 +1047,14 @@ class NapariMoviePanel:
             self._switcher.deleteLater()
             self._switcher = None
         self._viewer.close()
+        # vispy makes the OpenGL context of its canvas current and never releases it. The
+        # garbage collector can free that context on a worker thread, and Qt then keeps a
+        # pointer to it on this thread and crashes at the next window it destroys (#2037).
+        from qtpy.QtGui import QOpenGLContext
+
+        context = QOpenGLContext.currentContext()
+        if context is not None:
+            context.doneCurrent()
 
     def __enter__(self) -> NapariMoviePanel:
         return self

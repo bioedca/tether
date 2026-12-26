@@ -257,8 +257,8 @@ RULE_TEXTS = {
 #: What an over-gate registration means, and the two choices the user has.
 OVER_GATE_TEXTS = (
     OVER_GATE_MEANING,
-    "Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or continue "
-    "with Extract….",
+    "Choose one: use a channel map file or a Deep-LASI .tmap in Registration, or click "
+    "Extract… to continue.",
     "Extract… asks you again before it writes. If you accept, it keeps every molecule and tags "
     "each one low-confidence-registration. Nothing later in Tether removes a tagged molecule.",
 )

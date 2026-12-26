@@ -236,6 +236,81 @@ def test_a_merge_that_fails_after_a_write_empties_the_undo_list(
     assert not shell.undo_action.isEnabled()
 
 
+def _finish_review(path):
+    """Store the transition that a finished review writes: the project is ANALYSIS_READY."""
+    from datetime import UTC, datetime
+
+    import h5py
+
+    from tether.project import correction_states as cs
+
+    row = {
+        "scope": cs.PROJECT_SCOPE,
+        "from_state": cs.CorrectionState.CORRECTED_REVIEW.value,
+        "event": cs.CorrectionEvent.FINISH_REVIEW.value,
+        "to_state": cs.CorrectionState.ANALYSIS_READY.value,
+        "by": "person",
+        "actor": "owner",
+        "detail": "{}",
+        "timestamp": datetime.now(UTC).isoformat(timespec="microseconds"),
+        "app_version": "test",
+    }
+    with h5py.File(path, "r+") as f:
+        cs._append_open(f, row)
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["merged", "a later file fails"])
+def test_a_merge_with_analyze_open_updates_its_plot_and_the_readiness(
+    shell, qtbot, tmp_path, monkeypatch, fails
+) -> None:
+    """An adopted reject leaves the plot, and the project goes back to its review (#1883)."""
+    from tether.services import merge_curation
+    from tether.services.base import CommandFailed
+
+    project, keys = _store(tmp_path)
+    split = _split_with_labels(project, keys)
+    _finish_review(project.path)
+    assert shell.load_project(project.path) is not None
+    shell.set_section("analyze")
+    section = shell.analysis_section
+    assert section.outcome.results[0][1].n_molecules == 3
+    assert shell.readiness.correction_state == "ANALYSIS_READY"
+    if fails:
+        merge = merge_curation.merge_held
+
+        def stopped(*args, **kwargs):
+            merge(*args, **kwargs)
+            raise CommandFailed("merge of rt.ben.tether failed: disk full")
+
+        monkeypatch.setattr(merge_curation, "merge_held", stopped)
+
+    outcome = shell.merge_labels_from([split], confirm=lambda previews: True)
+
+    assert (outcome is None) is fails
+    said = shell.status_message
+    assert said.startswith("Merge labels failed" if fails else "Merged labels from 1 file(s)")
+    qtbot.waitUntil(lambda: section.outcome.results[0][1].n_molecules == 2)
+    qtbot.waitUntil(lambda: shell.readiness.correction_state == "CORRECTED_REVIEW")
+    # The redraw does not replace what the merge said: a model to retrain, or the failure.
+    assert shell.status_message == said
+
+
+def test_a_merge_outside_analyze_queues_the_redraw_of_its_plot(shell, qtbot, tmp_path) -> None:
+    project, keys = _store(tmp_path)
+    split = _split_with_labels(project, keys)
+    assert shell.load_project(project.path) is not None
+    section = shell.analysis_section
+    shell.set_section("analyze")
+    assert section.outcome.results[0][1].n_molecules == 3
+    shell.set_section("curate")
+
+    assert shell.merge_labels_from([split], confirm=lambda previews: True) is not None
+
+    said = shell.status_message
+    qtbot.waitUntil(lambda: section.outcome.results[0][1].n_molecules == 2)
+    assert shell.status_message == said
+
+
 def test_a_file_of_another_project_is_refused(shell, tmp_path) -> None:
     project, _ = _store(tmp_path)
     other_dir = tmp_path / "other"

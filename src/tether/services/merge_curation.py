@@ -12,7 +12,8 @@ service commands, and they import the core only when they run (ADR-0100).
   it never writes, it copies into a new file the molecules, as
   [`create_split_curation`][tether.project.lock.create_split_curation] does, and the traces,
   movies and records that the curation view reads, so the split opens like any project. The
-  file takes its name only when it is complete (#1891). The copy does not take the
+  file takes its name only when it is complete (#1891), and in another folder it still
+  names the movies and source files of the project (#1883). The copy does not take the
   ``/labels`` log, the ranker references of ``/models`` (the owner-curator saves the model,
   §7.5) or the lock takeover record of the locked project.
   [`suggested_copy_path`][] names a free file for it beside the project.
@@ -35,6 +36,7 @@ A file that is not a split of the open project is refused with the message of
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -205,15 +207,51 @@ def _reset_label_reviews(src: Any, dst: Any) -> None:
     )
 
 
+def _keep_paths(source: Path, target: Path, dst: Any) -> None:
+    """Make each relative path of ``dst`` name the file it names in ``source`` (#1883).
+
+    ``dst`` is the open copy that will be ``target``. The ``uri`` of ``/movies`` and the
+    ``relative_path`` of ``/sources`` are read from the folder of the project file, so in
+    another folder they would name other files. Each is found as the movie panel finds it and
+    recorded again as an extraction into ``target`` would
+    ([`project_movie_uri`][tether.project.sources.project_movie_uri]): absolute only where no
+    relative path leads to the file. An absolute path stays as it is.
+    """
+    from tether.project.sources import (  # noqa: PLC0415
+        _is_absolute,  # noqa: PLC2701
+        project_movie_uri,
+    )
+    from tether.services.movies import _resolve  # noqa: PLC0415, PLC2701
+
+    folder = source.absolute().parent
+    if os.path.samefile(folder, target.absolute().parent):
+        return
+    for group, field in (("movies", "uri"), ("sources", "relative_path")):
+        table = dst[group]["table"]
+        rows = table[:]
+        for row in rows:
+            stored = _text(row[field])
+            if not stored or _is_absolute(stored):
+                continue
+            if group == "movies":
+                file = _resolve(stored, folder, int(row["file_size"]), float(row["mtime"]))
+            else:
+                file = folder / stored
+            row[field] = project_movie_uri(target, file)
+        if rows.shape[0]:
+            table[:] = rows
+
+
 def create_personal_copy(project_path: str | Path, destination: str | Path) -> PersonalCopy:
     """Make a split file of the locked ``project_path`` at ``destination`` to curate into.
 
     The locked project is only read, in one open, so the molecules and their traces are of
     one state of it, also when its owner extracts a movie again meanwhile. The copy is built
     in a temporary file beside ``destination`` and takes that name when it is complete, so
-    a copy that fails or is interrupted leaves no file there. ``destination`` must be a new
-    file, and its file name must not be the project's: each label names the file it was made
-    in, and the merge refuses labels that name the project's own file.
+    a copy that fails or is interrupted leaves no file there. A copy in another folder names
+    the same movies and source files as the project. ``destination`` must be a new file, and
+    its file name must not be the project's: each label names the file it was made in, and
+    the merge refuses labels that name the project's own file.
 
     Raises
     ------
@@ -255,6 +293,7 @@ def create_personal_copy(project_path: str | Path, destination: str | Path) -> P
             create_project(stage)
             with h5py.File(stage, "r+") as dst:
                 molecules = _copy_records(src, dst)
+                _keep_paths(source, target, dst)
         publish_staged_project(stage, target, publish_guard=None)
     except (FileExistsError, PublishGuardRequiredError):
         # Made by someone else since the check above: it is kept.

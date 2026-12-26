@@ -16,6 +16,7 @@ The stores are the two-condition stores of ``tests/test_project_drift.py``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -537,6 +538,69 @@ def test_a_seed_without_the_lock_or_with_a_failed_write_is_refused(tmp_path, mon
 
     with pytest.raises(CommandFailed, match="cannot read"):
         write_seed_held(Gone(), source, cond_b, advisory, override=False)
+
+
+def test_the_models_lock_is_held_from_the_seed_labels_to_the_fit(tmp_path) -> None:
+    from tether.project.lock import LockIdentity, lock_path, steal_lock
+    from tether.project.model_artifact import model_writer
+    from tether.services import RequestRefused
+    from tether.services.ranking import ModelSession
+    from tether.services.ranking_seed import seed_model_lock
+
+    path = tmp_path / "b.tethermodel"
+    other = LockIdentity(host="lab-2", user="other", pid=1)
+    session = ModelSession.open("b", path)
+    entered = []
+    with (
+        model_writer(path, identity=other),
+        pytest.raises(RequestRefused, match="other@lab-2 holds the model's lock"),
+        seed_model_lock(session),
+    ):
+        entered.append("held by another session")
+    assert not entered and not session.owner
+
+    # A seed that writes nothing gives back the lock that it took.
+    with pytest.raises(RequestRefused, match="nothing to seed"), seed_model_lock(session):
+        assert session.owner
+        raise RequestRefused("nothing to seed")
+    assert not session.owner and not lock_path(path).exists()
+
+    # The lock stays for the fit, and a later refused seed does not release it.
+    with seed_model_lock(session):
+        pass
+    assert session.owner and lock_path(path).exists()
+    with pytest.raises(RequestRefused, match="nothing to seed"), seed_model_lock(session):
+        raise RequestRefused("nothing to seed")
+    assert session.owner
+
+    # A lock that was stolen since is not a lock that this session holds.
+    steal_lock(path, identity=other)
+    with pytest.raises(RequestRefused, match="other@lab-2"), seed_model_lock(session):
+        entered.append("stolen")
+    assert not entered and not session.owner
+    assert lock_path(path).exists()  # the other session's lock is not touched
+
+
+def test_a_seed_is_refused_when_the_model_file_exists(tmp_path) -> None:
+    from tether.ml.persistence import save_model
+    from tether.services import RequestRefused
+    from tether.services.ranking import ModelSession
+    from tether.services.ranking_seed import seed_model_lock
+
+    path = tmp_path / "m.tethermodel"
+    trusted: set[str] = set()
+    model, _, _ = _toy_fit()
+    session = ModelSession.open(model.condition_id, path, trusted=trusted)
+    save_model(model, path)  # another session saved the first model
+    with (
+        pytest.raises(RequestRefused, match="only after you choose it"),
+        seed_model_lock(session),
+    ):
+        raise AssertionError("a file that is not trusted")
+    trusted.add(hashlib.sha256(path.read_bytes()).hexdigest())
+    with pytest.raises(RequestRefused, match="has a model"), seed_model_lock(session):
+        raise AssertionError("a condition that has a model")
+    assert not session.owner
 
 
 # --- the seed weight and the mark ------------------------------------------------------------

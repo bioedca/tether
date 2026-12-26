@@ -240,6 +240,28 @@ def test_2_only_that_widget_is_gone():
     assert [shiboken6.isValid(kept) for kept in KEPT] == [False, True]
 """
 
+_AN_ACCESSIBILITY_OBJECT_LEFT_BEHIND = """
+import shiboken6
+from PySide6 import QtGui, QtWidgets
+
+APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+KEPT = []
+
+
+def test_1_keeps_the_accessibility_object_of_a_widget():
+    button = QtWidgets.QPushButton("Fit")
+    held = QtGui.QAccessible.queryAccessibleInterface(button)
+    KEPT.extend([button, held])
+    assert shiboken6.isValid(held)
+    assert held.text(QtGui.QAccessible.Text.Name) == "Fit"
+
+
+def test_2_it_is_released_and_the_widget_is_not():
+    assert [shiboken6.isValid(kept) for kept in KEPT] == [True, False]
+    again = QtGui.QAccessible.queryAccessibleInterface(KEPT[0])
+    assert again.text(QtGui.QAccessible.Text.Name) == "Fit"
+"""
+
 _A_HIDDEN_WINDOW_WITH_THE_FOCUS = """
 import shiboken6
 from PySide6 import QtWidgets
@@ -369,6 +391,14 @@ def test_a_hidden_window_does_not_keep_the_focus_for_the_next_test(tmp_path) -> 
 @pytest.mark.gui
 def test_a_widget_that_a_test_scheduled_for_deletion_is_gone_for_the_next_test(tmp_path) -> None:
     proc = _run(tmp_path, _A_WIDGET_SCHEDULED_FOR_DELETION)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "2 passed" in proc.stdout
+
+
+@pytest.mark.gui
+def test_an_accessibility_object_that_a_test_kept_is_released(tmp_path) -> None:
+    """Else Qt can put a new widget at its address, and PySide6 returns the old object (#2359)."""
+    proc = _run(tmp_path, _AN_ACCESSIBILITY_OBJECT_LEFT_BEHIND)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "2 passed" in proc.stdout
 

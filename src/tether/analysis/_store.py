@@ -43,7 +43,9 @@ __all__ = [
     "windowed_channels_with_factors",
     "windowed_channels_with_keys",
     "windowed_state_and_channels",
+    "windowed_state_and_channels_with_movies",
     "windowed_states",
+    "windowed_states_with_movies",
 ]
 
 
@@ -382,6 +384,22 @@ def windowed_state_and_channels(
     ValueError
         The store lacks the requested trace layer.
     """
+    return [
+        (state, donor, acceptor)
+        for _movie, state, donor, acceptor in windowed_state_and_channels_with_movies(
+            project, model_name, molecule_keys, intensity_quantity, include_rejected
+        )
+    ]
+
+
+def windowed_state_and_channels_with_movies(
+    project: ProjectRef,
+    model_name: str,
+    molecule_keys: Selection,
+    intensity_quantity: str,
+    include_rejected: bool,
+) -> list[tuple[str, np.ndarray, np.ndarray, np.ndarray]]:
+    """`windowed_state_and_channels` with the ``movie_id`` of each molecule before its arrays."""
     from tether.idealize import NO_STATE
     from tether.imaging.extract import read_molecules, read_traces
     from tether.project.core import Project as _Project
@@ -419,7 +437,7 @@ def windowed_state_and_channels(
     wanted = {str(k) for k in molecule_keys} if molecule_keys is not None else None
     molecule_key_col = molecules["molecule_key"]
 
-    out: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    out: list[tuple[str, np.ndarray, np.ndarray, np.ndarray]] = []
     for i, mid in enumerate(stored.molecule_ids):
         j = id_to_row.get(_to_str(mid))
         if j is None or not bool(accepted[j]):
@@ -436,7 +454,7 @@ def windowed_state_and_channels(
         state_win = np.asarray(state_full[lo:hi], dtype=np.int64)
         donor_win = np.asarray(donor_all[j, lo:hi], dtype=np.float64)
         acceptor_win = np.asarray(acceptor_all[j, lo:hi], dtype=np.float64)
-        out.append((state_win, donor_win, acceptor_win))
+        out.append((_to_str(molecules["movie_id"][j]), state_win, donor_win, acceptor_win))
         _note_read(molecules, j, lo, state_win, donor_win, acceptor_win)
     return out
 
@@ -486,6 +504,21 @@ def windowed_states(
     KeyError
         No ``/idealization/{model_name}`` in the store.
     """
+    return [
+        state
+        for _movie, state in windowed_states_with_movies(
+            project, model_name, molecule_keys, include_rejected
+        )
+    ]
+
+
+def windowed_states_with_movies(
+    project: ProjectRef,
+    model_name: str,
+    molecule_keys: Selection,
+    include_rejected: bool,
+) -> list[tuple[str, np.ndarray]]:
+    """`windowed_states` with the ``movie_id`` of each molecule before its state path."""
     from tether.idealize import NO_STATE
     from tether.imaging.extract import read_molecules
     from tether.project.core import Project as _Project
@@ -510,7 +543,7 @@ def windowed_states(
     wanted = {str(k) for k in molecule_keys} if molecule_keys is not None else None
     molecule_key_col = molecules["molecule_key"]
 
-    out: list[np.ndarray] = []
+    out: list[tuple[str, np.ndarray]] = []
     for i, mid in enumerate(stored.molecule_ids):
         j = id_to_row.get(_to_str(mid))
         if j is None or not bool(accepted[j]):
@@ -522,8 +555,9 @@ def windowed_states(
         if valid.size == 0:
             continue
         lo, hi = int(valid[0]), int(valid[-1]) + 1
-        out.append(np.asarray(state_full[lo:hi], dtype=np.int64))
-        _note_read(molecules, j, lo, out[-1])
+        states = np.asarray(state_full[lo:hi], dtype=np.int64)
+        out.append((_to_str(molecules["movie_id"][j]), states))
+        _note_read(molecules, j, lo, states)
     cohort = _COHORT.get()
     if cohort is not None:  # the levels that a caller gives the states
         cohort.note(stored.means)

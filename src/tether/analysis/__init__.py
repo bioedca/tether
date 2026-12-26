@@ -321,6 +321,15 @@ from tether.analysis.region import (
     RegionMolecules,
     molecules_in_region,
 )
+from tether.analysis.replicates import (
+    DEFAULT_MIN_REPLICATES,
+    INTERVAL_METHOD,
+    ReplicateAssignment,
+    ReplicateInterval,
+    ReplicateLevel,
+    population_intervals,
+    replicate_interval,
+)
 from tether.analysis.saved_selection import (
     SavedSelection,
     SelectionFilter,
@@ -408,6 +417,13 @@ if TYPE_CHECKING:  # static checkers see the real types; runtime resolves them l
     )
 
 __all__ = [
+    "DEFAULT_MIN_REPLICATES",
+    "INTERVAL_METHOD",
+    "ReplicateAssignment",
+    "ReplicateInterval",
+    "ReplicateLevel",
+    "population_intervals",
+    "replicate_interval",
     "AREA_METHODS",
     "DEFAULT_ALPHA_FACTOR",
     "DEFAULT_ANTICORR_MIN_MAGNITUDE",

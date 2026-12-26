@@ -69,6 +69,7 @@ from tether.project.idealize import (  # noqa: E402
     live_molecule_keys,
     read_idealization,
     read_model_states,
+    refit_membership,
     reidealize,
     stale_molecule_keys,
     write_idealization_model,
@@ -799,6 +800,151 @@ def test_reidealize_leaves_out_a_rejected_row_that_shares_a_members_key(tmp_path
 
     assert refreshed.molecule_ids == [ids[0], ids[2]]
     assert len(calls[0]["smd"].molecule_keys) == 2
+
+
+# --- the exact rows, by molecule_id (#2221) ------------------------------------
+
+
+def _shared_key_store(path: Path) -> tuple[Project, list[str]]:
+    """Molecules 0 and 1 in condition A, 2 and 3 in B; 0 and 2 share one ``molecule_key``."""
+    proj, _ = _build_store(path, _step_trace(4, 24), _step_trace(4, 24) * 0.5)
+    with h5py.File(path, "r+") as f:
+        mol = f["molecules"][TABLE][:]
+        mol["molecule_key"][2] = mol["molecule_key"][0]
+        mol["condition_id"] = ["cond-A", "cond-A", "cond-B", "cond-B"]
+        f["molecules"][TABLE][:] = mol
+    return proj, [_to_str(x) for x in mol["molecule_id"]]
+
+
+def _new_ids(path: Path, *rows: int) -> list[str]:
+    """Give ``rows`` a new ``molecule_id``, as a new trace generation does; return all ids."""
+    with h5py.File(path, "r+") as f:
+        mol = f["molecules"][TABLE][:]
+        for row in rows:
+            mol["molecule_id"][row] = f"new-{row}"
+        f["molecules"][TABLE][:] = mol
+    return [_to_str(x) for x in mol["molecule_id"]]
+
+
+def test_molecule_ids_select_exactly_those_rows_in_the_order_given(tmp_path) -> None:
+    proj, ids = _shared_key_store(tmp_path / "e.tether")
+    calls: list[dict] = []
+    runner = _make_runner({2: -1.0}, calls)
+
+    idealize_molecules(proj, molecule_ids=[ids[1], ids[0]], nstates=2, _runner=runner)
+
+    stored = read_idealization(Project.open(proj.path), "vbconhmm")
+    assert stored.molecule_ids == [ids[1], ids[0]]
+    np.testing.assert_array_equal(calls[0]["smd"].raw[0, :, 0], _step_trace(4, 24)[1])
+
+
+def test_molecule_ids_leave_out_a_rejected_row_unless_included(tmp_path) -> None:
+    proj, ids = _shared_key_store(tmp_path / "e.tether")
+    with h5py.File(proj.path, "r+") as f:
+        mol = f["molecules"][TABLE][:]
+        mol["curation_label"][2] = int(CurationLabel.REJECT)
+        f["molecules"][TABLE][:] = mol
+    runner = _make_runner({2: -1.0}, [])
+    chosen = {"molecule_ids": ids[2:], "nstates": 2, "overwrite": True, "_runner": runner}
+
+    assert idealize_molecules(proj, **chosen).molecule_ids == [ids[3]]
+    assert idealize_molecules(proj, include_rejected=True, **chosen).molecule_ids == ids[2:]
+
+
+def test_a_bad_selection_by_id_is_refused_before_a_fit(tmp_path) -> None:
+    proj, ids = _shared_key_store(tmp_path / "e.tether")
+    calls: list[dict] = []
+    fit = {"nstates": 2, "_runner": _make_runner({2: -1.0}, calls)}
+
+    with pytest.raises(KeyError, match="no molecule with molecule_id.*'gone'"):
+        idealize_molecules(proj, molecule_ids=[ids[0], "gone"], **fit)
+    with pytest.raises(ValueError, match="more than once"):
+        idealize_molecules(proj, molecule_ids=[ids[0], ids[0]], **fit)
+    with pytest.raises(ValueError, match="not by both"):
+        idealize_molecules(proj, ["key"], molecule_ids=[ids[0]], **fit)
+    with pytest.raises(ValueError, match="no molecules selected"):
+        idealize_molecules(proj, molecule_ids=[], **fit)
+    assert calls == [] and list_idealizations(proj) == []
+
+
+def test_the_dialog_fits_and_counts_the_molecules_of_its_condition(tmp_path, monkeypatch) -> None:
+    from tether.gui.idealize_project import (
+        ProjectFit,
+        accepted_counts,
+        fit_project,
+        skipped_molecules,
+    )
+    from tether.services.curation_finish import undecided_rules
+
+    _gui_sidecar_found(monkeypatch)
+    proj, ids = _shared_key_store(tmp_path / "e.tether")
+    keys = [_to_str(k) for k in read_molecules(proj.path)["molecule_key"]]
+    conditions = ("cond-A", "cond-B")
+
+    def label(*labels: int) -> None:
+        with h5py.File(proj.path, "r+") as f:
+            mol = f["molecules"][TABLE][:]
+            mol["curation_label"] = labels
+            f["molecules"][TABLE][:] = mol
+
+    def fitted(condition: str | None) -> tuple[list[int], dict[str, int]]:
+        fit = ProjectFit(nstates=2, condition=condition)
+        proj.acquire_lock()
+        try:
+            result = fit_project(proj, fit, _runner=_make_runner({2: -1.0}, []))
+        finally:
+            proj.release_lock()
+        stored = read_idealization(Project.open(proj.path), "vbconhmm")
+        rows = [ids.index(mid) for mid in stored.molecule_ids]
+        return rows, skipped_molecules(proj, fit, result, keys)
+
+    label(1, 1, 1, 1)
+    assert accepted_counts(proj, conditions) == {None: 4, "cond-A": 2, "cond-B": 2}
+    assert read_fit_facts(proj).accepted == {None: 4, "cond-A": 2, "cond-B": 2}
+    assert fitted("cond-A") == ([0, 1], {})
+    assert fitted("cond-B") == ([2, 3], {})
+    label(1, 1, 0, 1)  # row 2 is undecided and has the key of row 0, which is accepted
+    assert accepted_counts(proj, conditions) == {None: 3, "cond-A": 2, "cond-B": 1}
+    rules = undecided_rules(proj, conditions)
+    assert {c: rule.open for c, rule in rules.items()} == {
+        None: {ids[2]},
+        "cond-A": frozenset(),
+        "cond-B": {ids[2]},
+    }
+    assert fitted(None) == ([0, 1, 3], {"undecided": 1})
+    assert fitted("cond-B") == ([3], {"undecided": 1})
+    label(1, 1, -1, 1)
+    assert fitted(None) == ([0, 1, 3], {"rejected": 1})
+
+
+@pytest.mark.parametrize(
+    ("fitted", "renewed", "changed", "members", "moved"),
+    [
+        ((2, 3), (2,), (), (2, 3), ()),  # row 0 has the key too, but not the fitted input
+        ((2,), (2,), (), (2,), ()),
+        ((1, 2, 3), (2,), (), (1, 2, 3), ()),
+        ((0, 1, 2, 3), (0, 2), (0, 2), (0, 1, 2, 3), ()),  # both rows of the key are members
+        ((2, 3), (2, 3), (2, 3), (3,), (2,)),  # row 3 is the only one with its key
+        ((1, 2), (2,), (2,), (1,), (2,)),  # row 0 is of the condition of row 1: still not it
+        ((2, 3), (2,), (2,), (3,), (2,)),
+    ],
+)
+def test_a_refit_takes_a_row_by_its_key_only_when_the_choice_is_clear(
+    tmp_path, fitted, renewed, changed, members, moved
+) -> None:
+    proj, ids = _shared_key_store(tmp_path / "e.tether")
+    runner = _make_runner({2: -1.0}, [])
+    idealize_molecules(proj, molecule_ids=[ids[i] for i in fitted], nstates=2, _runner=runner)
+    keys = [_to_str(k) for k in read_molecules(proj.path)["molecule_key"]]
+    ids = _new_ids(proj.path, *renewed)
+    with h5py.File(proj.path, "r+") as f:  # another input, as a new extraction can give
+        for row in changed:
+            f["traces/donor_corrected"][row] = f["traces/donor_corrected"][row] + 1.0
+
+    found = refit_membership(Project.open(proj.path), "vbconhmm")
+
+    assert found.molecule_ids == tuple(ids[i] for i in members)
+    assert found.moved_keys == tuple(keys[i] for i in moved)
 
 
 def test_reidealize_repeats_the_max_elbo_sweep_over_the_recorded_grid(tmp_path) -> None:

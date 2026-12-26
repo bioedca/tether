@@ -10,7 +10,8 @@ activated from the keyboard. These tests press the keys with real key events (no
 ``.click()``) and check that the button activates and that no curation command is
 dispatched, and that the molecule list, the movie switcher and the trace dock
 still curate on the same keys. A focused check box, such as **File order**, keeps only
-Space: the other curation keys still curate.
+Space: the other curation keys still curate. The lists **Condition** and **Source** of the
+Factor review dock keep the keys they use themselves (#2364).
 
 All ``@pytest.mark.gui`` and headless, on a real :class:`TetherShell`.
 """
@@ -199,6 +200,36 @@ def test_other_curation_keys_still_curate_with_a_check_box_focused(
     assert box.isChecked() is before
 
 
+@pytest.mark.parametrize("name", ["_bt_condition", "_bt_source"])
+def test_a_list_of_the_bleedthrough_page_keeps_its_own_keys(shell, qtbot, tmp_path, name) -> None:
+    """Up and Down choose its entry and Space opens it; the molecule and its label stay (#2364)."""
+    from test_correction_versions import _conditions
+    from test_shell_basics import _activate
+
+    project, keys = _store(tmp_path)
+    _conditions(project.path, ["cond-a", "cond-b", "cond-b"])
+    assert shell.load_project(project.path) is not None
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    shell.factor_review.show_page("bleedthrough")
+    shell.molecule_list.setCurrentRow(1)
+    box, before = getattr(shell.factor_review, name), len(shell.controller.history)
+    assert box.count() >= 2
+    box.setCurrentIndex(0)
+
+    _press(qtbot, box, "Key_Down")
+    assert box.currentIndex() == 1
+    _press(qtbot, box, "Key_Up")
+    assert box.currentIndex() == 0
+    _press(qtbot, box, "Key_Space")
+    assert box.view().isVisible()
+    box.hidePopup()
+
+    assert shell.molecule_list.currentRow() == 1
+    assert len(shell.controller.history) == before  # no curation command ran
+    assert project.curation_label(keys[1]) == 0
+
+
 @pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
 def test_an_auto_default_button_is_clicked_once_on_enter(shell, qtbot, monkeypatch, key) -> None:
     """Qt clicks an auto-default button itself; the filter must not click it again."""
@@ -218,3 +249,68 @@ def test_an_auto_default_button_is_clicked_once_on_enter(shell, qtbot, monkeypat
 
     assert pressed == [True]
     assert dispatched == []
+
+
+# --- Enter in Go to molecule (#2141) --------------------------------------------------
+
+
+def _enter_in_go_to(shell, qtbot, text: str, key: str) -> None:
+    """Type ``text`` in **Go to molecule** of the active window and press ``key`` there."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _activate
+
+    _activate(shell, qtbot)
+    field = shell.molecule_view.go_to_field
+    field.setFocus()
+    assert QtWidgets.QApplication.focusWidget() is field
+    qtbot.keyClicks(field, text)
+    qtbot.keyClick(field, _key(key))
+
+
+@pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
+def test_enter_in_go_to_molecule_only_selects_the_molecule(shell, qtbot, tmp_path, key) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+
+    _enter_in_go_to(shell, qtbot, "2", key)
+
+    assert shell.molecule_list.currentRow() == 2
+    assert shell.controller.history == []
+    assert shell.status_message == "Molecule mol-2 (3/3)"
+
+    # The key goes on repeating while it is held, and the list has the focus now.
+    table = QtWidgets.QApplication.focusWidget()
+    assert table is shell.molecule_list
+    held = QtGui.QKeyEvent(
+        QtCore.QEvent.Type.KeyPress,
+        int(_key(key)),
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        "\r",
+        True,
+    )
+    QtWidgets.QApplication.sendEvent(table, held)
+    assert shell.controller.history == []
+    assert shell.status_message == "Molecule mol-2 (3/3)"
+
+    # A new press on the list still jumps.
+    _press(qtbot, table, key)
+    assert [c.action.value for c in shell.controller.history] == ["jump"]
+
+
+@pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
+def test_enter_in_go_to_molecule_with_no_match_only_searches(shell, qtbot, tmp_path, key) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    row = shell.molecule_list.currentRow()
+
+    _enter_in_go_to(shell, qtbot, "nothing", key)
+
+    assert shell.molecule_list.currentRow() == row
+    assert shell.controller.history == []
+    assert shell.status_message == "Go to molecule: no molecule has the name or id 'nothing'"
+    assert QtWidgets.QApplication.focusWidget() is shell.molecule_view.go_to_field

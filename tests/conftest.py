@@ -28,12 +28,14 @@ It also holds the ``section_shell`` fixture of the offscreen GUI harness (#344):
 on a named section over a temporary ``.tether``, closed and checked for leaks when the test ends.
 The harness itself is ``tests/_gui_harness.py``.
 
-While a test runs, the garbage collector does not read the heap that earlier tests left, and
-a pass over the whole heap runs only between tests. A modal window that a test leaves open is
+While a test runs, the garbage collector does not read the heap that earlier tests left, and a
+pass over the whole heap runs only between tests. A modal window that a test leaves open is
 hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below), and the widgets the
-test scheduled for deletion are deleted (#2095). Where the job asks, the pytest-xdist workers
-of a session work in shifts (``pytest_xdist_make_scheduler`` below), and each numeric library
-has one thread in a worker (``pytest_xdist_setupnodes`` below).
+test scheduled for deletion are deleted (#2095). The accessibility objects that a test asked Qt
+for are released when its body ends (#2359, at ``pytest_runtest_call`` below). Where the job
+asks, the pytest-xdist workers of a session work in shifts (``pytest_xdist_make_scheduler``
+below), and each numeric library has one thread in a worker (``pytest_xdist_setupnodes``
+below).
 
 Every pytest run loads this file, the isolated sidecar and deep environments included, so it
 imports only the standard library and pytest, and it loads the runner module only when a
@@ -294,6 +296,40 @@ def _delete_what_the_test_scheduled() -> None:
     core = sys.modules.get("PySide6.QtCore")
     if core is not None and core.QCoreApplication.instance() is not None:
         core.QCoreApplication.sendPostedEvents(None, core.QEvent.Type.DeferredDelete.value)
+
+
+def _release_the_accessibility_objects() -> None:
+    """Take each accessibility object that Python still holds out of the binding's table (#2359).
+
+    ``QAccessible.queryAccessibleInterface`` returns an object that Qt owns and deletes with its
+    widget. PySide6 is not told, so while Python holds the object, its address stays in the table
+    in which PySide6 looks up the Python object of a C++ one. When Qt puts a new widget at that
+    address, the caller gets the old ``QAccessibleWidget`` for it, or the process crashes.
+
+    A test that keeps the object only in a local variable can hold it too. When matplotlib draws
+    a plot while the test waits, its text parser leaves exceptions in reference cycles. Their
+    frames lead back to the frame of the test, so its variables live until the collector runs.
+    """
+    binding = sys.modules.get("shiboken6")
+    gui = sys.modules.get("PySide6.QtGui")
+    if binding is None or gui is None:
+        return
+    wrappers = binding.getAllValidWrappers()
+    # A session holds thousands of wrappers of few classes, so the classes are read first.
+    classes = set(map(type, wrappers))
+    ours = {one for one in classes if issubclass(one, gui.QAccessibleInterface)}
+    if not ours:
+        return
+    for wrapper in wrappers:
+        if type(wrapper) in ours:
+            binding.invalidate(wrapper)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item: pytest.Item):
+    """Release them before the teardown of the test deletes its widgets."""
+    yield
+    _release_the_accessibility_objects()
 
 
 @pytest.hookimpl(hookwrapper=True)

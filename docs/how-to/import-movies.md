@@ -209,7 +209,9 @@ When Tether links a movie again, **Curate and correct** lists the movie from its
 once. This is also true when **Curate and correct** shows beside the Import dock.
 The source stays selected, also when it moves to another row of the list.
 
-The frame-time table names each movie by its file name.
+The frame-time table names each movie by its file name. The tooltip of a name gives the
+whole name, and at the **Expert** detail level the movie id too. The tooltip of a source in the
+table above gives its whole name in the same way.
 
 To give a missing frame time:
 

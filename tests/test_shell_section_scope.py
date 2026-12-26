@@ -86,7 +86,8 @@ def test_each_section_has_the_menus_its_specs_declare(shell) -> None:
     (analyze,) = shell.section_menus("analyze")
     assert _plain(analyze.title()) == "Idealize"
     # The gate's "Go to this step" follows it while the requirement is not met (#898).
-    assert _plain(analyze.actions()[0].text()) == "Idealize project…"
+    # A line above it says why it is off (#2288).
+    assert [entry for _reason, entry in _reasons(analyze)] == ["Idealize project…"]
     with pytest.raises(KeyError):
         shell.section_menus("deposit")
 
@@ -453,6 +454,162 @@ def test_the_event_filter_predicate_gates_dispatch(qapp) -> None:
     assert controller.history == [Command(CurationAction.ACCEPT)]
     # Without a predicate the keymap is always active, as before #342.
     assert CurationEventFilter(CurationController()).active is True
+
+
+# --- a menu of disabled curation entries says which step is missing (#2130) --
+
+
+def _go_items(actions) -> list:
+    """The **Go to this step** items among ``actions`` that show."""
+    from tether.gui.requirements import GO_TO_STEP_TEXT
+
+    return [a for a in actions if a.isVisible() and a.text().startswith(GO_TO_STEP_TEXT)]
+
+
+def _groups(menu) -> list[list]:
+    """The items of ``menu`` that show, one list for each group between two separators."""
+    groups: list[list] = [[]]
+    for action in menu.actions():
+        if action.isSeparator():
+            groups.append([])
+        elif action.isVisible():
+            groups[-1].append(action)
+    return groups
+
+
+def _curation_submenus(shell) -> dict[str, object]:
+    from pyqtgraph.Qt import QtWidgets
+
+    menu = shell.section_menus("curate")[0]
+    return {_plain(m.title()): m for m in menu.findChildren(QtWidgets.QMenu)}
+
+
+def test_each_menu_of_disabled_curation_entries_offers_the_missing_step(shell, tmp_path) -> None:
+    """A menu item has no description, so the item is how a screen reader finds the reason."""
+    from _gui_harness import build_project
+    from tether.gui.requirements import REQUIREMENT_PROPERTY
+    from tether.project import Project
+
+    menu = shell.section_menus("curate")[0]
+    submenus = _curation_submenus(shell)
+    assert list(submenus) == ["Assign category", "Move analysis window"]
+
+    bare = tmp_path / "no-traces.tether"
+    Project.create(bare)
+    assert shell.load_project(bare) is not None
+    for title, submenu in submenus.items():
+        submenu.aboutToShow.emit()
+        (go,) = _go_items(submenu.actions())
+        assert go.text() == "Go to this step: trace generation", title
+        # It is the last item, and the only one that a user can choose.
+        assert submenu.actions()[-1] is go, title
+        assert [a for a in submenu.actions() if a.isEnabled() and not a.isSeparator()] == [go]
+        shell.set_section("curate")
+        go.trigger()
+        assert shell.section == "prepare", title
+    for group in _groups(menu):
+        needs_traces = [a for a in group if a.property(REQUIREMENT_PROPERTY) == "traces"]
+        assert not any(a.isEnabled() for a in needs_traces)
+        offered = _go_items(group)
+        assert bool(offered) is bool(needs_traces), [a.text() for a in group]
+        places = [group.index(a) for a in offered]
+        assert all(b - a > 1 for a, b in zip(places, places[1:], strict=False))
+
+    traced = tmp_path / "traces"
+    traced.mkdir()
+    assert shell.load_project(build_project(traced).path) is not None
+    for shown in (menu, *submenus.values()):
+        shown.aboutToShow.emit()
+        assert _go_items(shown.actions()) == []
+
+
+# --- a menu says itself why its entries are grey (#2288) ---------------------
+
+
+def _reasons(menu) -> list[tuple[str, str]]:
+    """Each reason that ``menu`` shows, with the text of the entry under it."""
+    from tether.gui.requirements import REASON_LINE_PROPERTY
+
+    found, lines = [], []
+    for action in menu.actions():
+        if action.property(REASON_LINE_PROPERTY):
+            assert action.isVisible() and not action.isEnabled()
+            lines.append(action.text())
+        elif lines:
+            found.append((" ".join(lines), _plain(action.text()).split("\t")[0]))
+            lines = []
+    assert not lines
+    return found
+
+
+def test_a_menu_of_grey_entries_says_why_once_in_the_menu(shell, tmp_path) -> None:
+    """The macOS menu bar shows no tooltip, and the status bar no text of a grey entry."""
+    from _gui_harness import build_project
+    from tether.gui.requirements import NO_PROJECT_TEXT, REQUIREMENT_PROPERTY
+    from tether.project import Project
+
+    curation, process = shell.section_menus("curate")
+    menus = [curation, process, *_curation_submenus(shell).values()]
+
+    def shown() -> list[list[str]]:
+        for menu in menus:
+            menu.aboutToShow.emit()
+            # Each gated entry that is grey has its reason in the same menu.
+            texts = [reason for reason, _entry in _reasons(menu)]
+            assert len(texts) == len(set(texts))
+            for action in menu.actions():
+                if action.property(REQUIREMENT_PROPERTY) and not action.isEnabled():
+                    assert action.toolTip() in texts, action.text()
+        return [[reason for reason, _entry in _reasons(menu)] for menu in menus]
+
+    assert shown() == [[NO_PROJECT_TEXT]] * 4
+    entries = [_reasons(menu)[0][1].split(" (")[0] for menu in menus]
+    assert entries[:2] == ["Accept", "Run correction pass…"]
+
+    bare = tmp_path / "no-traces.tether"
+    Project.create(bare)
+    assert shell.load_project(bare) is not None
+    traces = shell._act_accept.toolTip()
+    assert "“trace generation” is not started" in traces
+    correction = shell.correction_pass_action.toolTip()
+    assert shown() == [[traces], [correction, traces], [traces], [traces]]
+
+    traced = tmp_path / "traces"
+    traced.mkdir()
+    assert shell.load_project(build_project(traced).path) is not None
+    (in_curation, in_process, *in_submenus) = shown()
+    assert in_submenus == [[], []]
+    assert in_process == [correction]
+    assert set(in_curation) == {
+        entry.toolTip()
+        for entry in (shell._act_threshold_reject, shell._act_go_recommended)
+        if not entry.isEnabled()
+    }
+
+
+def test_the_process_menu_says_once_that_a_project_is_read_only(shell, tmp_path) -> None:
+    from _gui_harness import build_project
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    process = shell.section_menus("curate")[1]
+    path = build_project(tmp_path).path
+    held = lock.acquire(path, identity=LockIdentity(host="OTHER", user="other", pid=999))
+    try:
+        assert shell.load_project(path) is not None
+        process.aboutToShow.emit()
+        for entry in (shell._act_validate_conditions, shell._act_import):
+            assert not entry.isEnabled()
+        assert not shell.correction_pass_action.isEnabled()
+        ((reason, entry),) = _reasons(process)
+        assert entry == "Conditions…"
+        # A long path can break over two lines.
+        said = reason.replace(" ", "")
+        assert said.startswith("Notavailable:projectisread-only:")
+        assert shell.read_only_reason.replace(" ", "") in said
+    finally:
+        shell.close_project()
+        assert lock.release(path, held)
 
 
 # --- the cheat-sheet lists the keys that act in the current section ---------

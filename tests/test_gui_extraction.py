@@ -985,6 +985,11 @@ def test_a_click_on_the_movie_names_the_nearest_spot_its_position_and_intensity(
         section.close()
 
 
+def test_no_over_gate_text_ends_a_sentence_on_the_name_of_the_extract_button() -> None:
+    """The dots of **Extract…** and a full stop would show as four dots (#2373)."""
+    assert [text for text in ex.OVER_GATE_TEXTS if "…." in text] == []
+
+
 def test_the_extraction_guide_quotes_every_text_of_the_result_panel() -> None:
     """The docs guard of the extraction guide for the panel (#1948): each text is quoted."""
     from pathlib import Path

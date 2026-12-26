@@ -368,6 +368,135 @@ def test_a_publish_that_reads_creators_of_the_wrong_shape_names_the_status_comma
     assert err.splitlines()[-1].startswith("  tether deposit status ")
 
 
+_CLEAR, _TITLE, _RED = "\x1b[2J", "\x1b]0;x\x07", "\x1b[31m"  # terminal control sequences
+
+
+def _as_text(value: str) -> str:
+    """``value`` with its control characters as ``tether status`` shows them."""
+    return value.replace("\x1b", "\\x1b").replace("\x07", "\\x07")
+
+
+def _controls(replay: _Replay) -> None:
+    """Answer from the production site, with control characters in the published record."""
+    text = json.dumps([replay.site, replay.resources, replay.exchanges])
+    text = text.replace("sandbox.zenodo.org", "zenodo.org")
+    replay.site, replay.resources, replay.exchanges = json.loads(text)
+    record = replay.resources["published"]
+    record["doi"] += _CLEAR
+    record["record_url"] += _TITLE
+    record["metadata"]["title"] = f"µ package{_RED}"
+    record["metadata"]["creators"] = [{"name": f"Tester, A.{_CLEAR}"}]
+
+
+def _refusal(replay: _Replay) -> None:
+    """Refuse the first request with a message that holds control characters."""
+    message = f"No µ access.{_CLEAR}\r\nDeposit 7: published"
+    replay.exchanges[0]["response"] = {"status": 403, "json": {"message": message}}
+    del replay.exchanges[1:]
+
+
+def test_publish_and_status_show_a_control_character_as_text(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2350: the DOI, the URL and the citation of a record cannot act on the terminal."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package, site="production")
+    p, k = str(project), str(package)
+    site = _Site(monkeypatch, package, "cli-publish", change=_controls)
+    doi, url = f"10.5072/zenodo.{_DEPOSIT}{_CLEAR}", f"https://zenodo.org/records/1021{_TITLE}"
+    citation = f"Tester, A.{_CLEAR} (2026): µ package{_RED}. Version 1. Zenodo. "
+
+    assert main(["deposit", "publish", p, k, str(_DEPOSIT)]) == 0
+    published = capsys.readouterr().out.splitlines()
+    assert published[1] == _as_text(f"Published the draft {_DEPOSIT}: {doi}, {url}")
+    assert main(["deposit", "status", p]) == 0
+    status = capsys.readouterr().out.splitlines()
+    assert status[1] == _as_text(f"Deposit {_DEPOSIT}: published: {doi}, {url}")
+    assert published[-1] == status[-1]
+    assert status[-1].startswith(_as_text(f"  citation: {citation}"))
+    assert status[-1].endswith(_as_text(f"https://doi.org/{doi}"))
+    assert all(line.isprintable() for line in (*published, *status))
+
+    # The JSON output keeps each value as it is stored.
+    assert main(["deposit", "status", p, "--json"]) == 0
+    (state,) = json.loads(capsys.readouterr().out)["deposits"]
+    row = state["record"]
+    assert (row["doi"], row["record_url"], row["title"]) == (doi, url, f"µ package{_RED}")
+    assert row["creators"] == [f"Tester, A.{_CLEAR}"]
+
+    # The refusal of a second publication names the stored DOI.
+    assert main(["deposit", "publish", p, k, str(_DEPOSIT)]) == 2
+    err = capsys.readouterr().err
+    assert f"is published ({_as_text(doi)})" in err and err.removesuffix("\n").isprintable()
+    assert site.done()
+
+
+def test_a_refusal_with_a_control_character_is_shown_as_text(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2350: a message of Zenodo is one line of text in the row, and in the publish error."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    p, k = str(project), str(package)
+    site = _Site(monkeypatch, package, *["cli-status-draft"] * 3, change=_refusal)
+    message = "HTTP 403: No µ access.\\x1b[2J\\r\\nDeposit 7: published"
+
+    assert main(["deposit", "status", p, "--sandbox"]) == 1
+    _site_shown, row = capsys.readouterr().out.splitlines()
+    assert row.startswith(f"Deposit {_DEPOSIT}: draft; ") and row.endswith(message)
+    assert row.isprintable()
+    assert main(["deposit", "status", p, "--sandbox", "--json"]) == 1
+    (state,) = json.loads(capsys.readouterr().out)["deposits"]
+    assert state["error"].endswith(f"No µ access.{_CLEAR}\r\nDeposit 7: published")
+
+    assert main(["deposit", "publish", p, k, str(_DEPOSIT), "--sandbox"]) == 1
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.endswith(message) and line.isprintable()
+    assert site.done()
+
+
+def test_status_shows_a_control_character_of_the_state_as_text(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2350: the state that Zenodo gives for a draft cannot act on the terminal."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+
+    def change(replay: _Replay) -> None:
+        replay.resources["draft_meta"]["state"] = f"inprogress{_CLEAR}"
+
+    site = _Site(monkeypatch, package, "cli-status-draft", change=change)
+    assert main(["deposit", "status", str(project), "--sandbox"]) == 0
+    row = f"Deposit {_DEPOSIT}: draft; Zenodo shows inprogress\\x1b[2J, 1 files"
+    assert capsys.readouterr().out.splitlines()[1:] == [row]
+    assert site.done()
+
+
+def test_the_status_command_of_a_publish_error_keeps_its_path(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2350: the error is escaped, and the command to run later still names the project."""
+    project, package = _setup(tmp_path / "Run\N{NO-BREAK SPACE}7")
+    _with_draft(project, package)
+
+    def change(replay: _Replay) -> None:
+        replay.resources["published"].update(submitted=False, state=f"waiting{_CLEAR}")
+        replay.exchanges += [replay.exchanges[-1]] * 4  # each read after the publish request
+        replay.exchanges[-1] = {
+            "request": replay.exchanges[-1]["request"],
+            "response": {"status": 403, "json": {"message": f"Not now.{_CLEAR}"}},
+        }
+
+    site = _Site(monkeypatch, package, "cli-publish", change=change)
+    p, k, number = str(project), str(package), str(_DEPOSIT)
+    assert main(["deposit", "publish", p, k, number, "--sandbox"]) == 1
+    error, command = capsys.readouterr().err.splitlines()
+    assert "HTTP 403: Not now.\\x1b[2J" in error and error.isprintable()
+    words = _shell_words(command, tmp_path)
+    assert words == ["deposit", "status", p, "--package", k, "--deposit-id", number, "--sandbox"]
+    assert site.done()
+
+
 def test_status_shows_a_draft_as_zenodo_shows_it(
     tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:

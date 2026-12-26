@@ -27,6 +27,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.analysis.histogram
 
+::: tether.analysis.interval_plot
+
 ::: tether.analysis.kinetics
 
 ::: tether.analysis.overlap
@@ -40,6 +42,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.analysis.rate_bounds
 
 ::: tether.analysis.region
+
+::: tether.analysis.replicates
 
 ::: tether.analysis.saved_selection
 
