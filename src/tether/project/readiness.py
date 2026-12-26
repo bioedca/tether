@@ -129,6 +129,10 @@ _COMMAND_STAGE = {
 #: The ``nstates_selected_by`` of a fit imported from standalone tMAVEN (#367 handoff).
 _IMPORTED = "imported"
 _REFIT_ACTION = "refit the stale models (tether idealize PROJECT --stale-only)"
+_RESCAN_ACTION = (
+    "freeze a new version of the analysis set, if its latest one is out of date, and scan it "
+    "again (tether scan run PROJECT SET)"
+)
 
 #: What to do next in each correction state of G03; ``""`` where nothing is left to do.
 _CORRECTION_ACTIONS = {
@@ -337,10 +341,8 @@ def _text(value: object) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
-def _store_facts(path: Path) -> tuple[bool, int, int, frozenset[str], int]:
+def _store_facts(path: Path) -> tuple[bool, int, int, frozenset[str]]:
     """Read the analysis-only flag, the movies with a map (and low), and the imported fits.
-
-    The last value counts the candidates of model scans (ADR-0181).
 
     A fit imported from standalone tMAVEN is one ``--stale-only`` never refits.
     """
@@ -359,8 +361,20 @@ def _store_facts(path: Path) -> tuple[bool, int, int, frozenset[str], int]:
             for name in (models if models is not None else ())
             if _text(models[name].attrs.get("nstates_selected_by", "")) == _IMPORTED
         )
-        candidates = len(f["settings"].get("scan_candidates", ()))
-    return analysis_only, len(mapped), low, imported, candidates
+    return analysis_only, len(mapped), low, imported
+
+
+def _candidate_reasons(path: Path) -> dict[str, tuple[str, ...]]:
+    """Return why each candidate of a model scan is stale, by its instance (#2314).
+
+    The one rule is [`tether.project.scan.stale_reasons`][], which also refuses a candidate as
+    the active fit. The reasons of a current candidate are empty.
+    """
+    from tether.project import scan  # noqa: PLC0415
+
+    candidates = scan.read_scan_candidates(path)
+    reasons = scan.stale_reasons(path, candidates)
+    return {c.instance: reasons[c.name] for c in candidates}
 
 
 def _prepare_stages(
@@ -484,12 +498,16 @@ def _corrections_stage(status: CorrectionStatus) -> tuple[StageState, str, str]:
 
 
 def _fits_stage(
-    summary: ProjectSummary, imported: frozenset[str], n_candidates: int
+    summary: ProjectSummary, imported: frozenset[str], candidates: dict[str, tuple[str, ...]]
 ) -> tuple[StageState, str, str]:
     models = summary.idealizations
-    if not models and n_candidates:
+    if not models and candidates:
         # A scan ends the fitting; the choice of the active fit is #939.
-        return StageState.READY, _plural(n_candidates, "scan candidate"), ""
+        detail = _plural(len(candidates), "scan candidate")
+        n_stale = sum(bool(why) for why in candidates.values())
+        if n_stale == len(candidates):
+            return StageState.STALE, detail, _RESCAN_ACTION
+        return StageState.READY, f"{detail}, {n_stale} stale" if n_stale else detail, ""
     if not models:
         return StageState.NOT_STARTED, "no fit", "fit the molecules (tether idealize PROJECT)"
     detail = _plural(len(models), "model")
@@ -751,7 +769,9 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         raise ProjectReadinessError(str(exc)) from exc
     store = Path(path)
     try:
-        analysis_only, n_mapped, n_low, imported, n_candidates = _store_facts(store)
+        analysis_only, n_mapped, n_low, imported = _store_facts(store)
+        # A project with a model reads the stage from its models, so it skips this comparison.
+        candidates = {} if summary.idealizations else _candidate_reasons(store)
         correction = correction_states.read_correction_state(store)
         finished = any(
             t.event is correction_states.CorrectionEvent.FINISH_INITIAL_CURATION
@@ -806,6 +826,13 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
                     "(their traces, window or correction factors)",
                 )
             )
+    if candidates and all(candidates.values()):
+        node = _node_name(graph, "fit")
+        stale.extend(
+            StaleItem("fits", f"{node} {instance}", "; ".join(why))
+            for instance, why in candidates.items()
+            if ("fit", instance) not in marked
+        )
     if correction.state is correction_states.CorrectionState.CALIBRATION_STALE:
         stale.append(
             StaleItem("corrections", "correction state", "the calibration evidence changed")
@@ -814,8 +841,10 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     computed = _prepare_stages(summary, analysis_only, n_mapped, n_low)
     computed["curation"] = _curation_stage(summary, finished, rule, open_movies)
     computed["corrections"] = _corrections_stage(correction)
-    computed["fits"] = _fits_stage(summary, imported, n_candidates)
+    computed["fits"] = _fits_stage(summary, imported, candidates)
     stale_stages = {s.stage for s in stale}
+    if candidates:  # the stage counts the stale ones itself, and one current one is enough
+        stale_stages.discard("fits")
     running = {j.stage for j in job_records if j.state == "running"}
     stages: list[StageReadiness] = []
     for key, name, section, issue in STAGES:

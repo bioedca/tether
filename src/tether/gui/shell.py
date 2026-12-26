@@ -98,7 +98,7 @@ from tether.gui.curation import (
     KeymapError,
     action_description,
 )
-from tether.gui.requirements import PROJECT_OPEN, RequirementGate
+from tether.gui.requirements import PROJECT_OPEN, RequirementGate, set_menu_reason
 from tether.gui.sections import (
     DockArea,
     DockSpec,
@@ -141,6 +141,7 @@ from tether.services.curation import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+    from datetime import datetime
     from os import PathLike
     from typing import Protocol
 
@@ -237,10 +238,12 @@ _LOCK_RECOVERY_RECHECK_MAX_MS = 60_000
 _HISTOGRAM_REFRESH_DEBOUNCE_MS = 250
 
 #: After a write that can change a stage (a curation decision, a fit, a return leg), the
-#: guided next step is read again once the writes stop for this long (#897). The read runs
-#: on the main thread, between writes: a read-only handle open on a worker thread would make
-#: HDF5 refuse the next write's ``r+`` open. It took 0.37 s on 2000 molecules of 2000 frames
-#: with one fit, so it waits for a pause in the curation rather than following each key.
+#: guided next step is read again once the writes stop for this long (#897). HDF5 refuses a
+#: write's ``r+`` open while this process has the file open to read. So the read runs on the
+#: main thread, where a curation key also writes, and while a background task runs, which can
+#: write on its worker thread, the timer starts again and nothing is read (#2340). The read
+#: took 0.37 s on 2000 molecules of 2000 frames with one fit, so it waits for a pause in the
+#: curation rather than following each key.
 _READINESS_REFRESH_DEBOUNCE_MS = 1000
 
 #: A whole ``molecule_id``: ``mol-`` and the 32 hexadecimal characters of a UUID.
@@ -283,6 +286,13 @@ _LAYOUT_VERSION = 1
 #: in each direction, and at most this width and height in logical pixels.
 _FIRST_SCREEN_SHARE = 0.8
 _FIRST_SIZE_CAP = (1600, 1000)
+#: The rows of the molecule list that the fit of the docks keeps in view, beside the one that
+#: the list always shows (#2144).
+_LIST_ROWS = 3
+#: The room, in logical pixels, that the title bar and the borders of a window take beside its
+#: size (#2144). Qt knows them only once the window shows. Windows takes the most: 8 px on the
+#: left, on the right and at the bottom, and 31 px at the top.
+_FRAME_ROOM = (16, 40)
 #: The height kept above the start page for the update question of a first start, whose bar
 #: is put there after the window has its size ([`tether.gui.update_notice`][]).
 _QUESTION_ROOM = 80
@@ -1012,14 +1022,28 @@ def _read_lock_recovery(path: str | PathLike[str]) -> Any | None:
         return None
 
 
-def _lock_refusal_text(path: str | PathLike[str], recovery: Any) -> str:
-    """The refusal text for ``recovery``'s current holder, as an open would report it."""
-    from tether.project import lock
+def _local_minute(when: datetime) -> str:
+    """``when`` to the minute in the time of this computer, with the name of its time zone."""
+    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
+        when = when.astimezone()
+    return when.strftime("%Y-%m-%d %H:%M %Z")
 
-    owner = recovery.owner
-    stale = owner is not None and owner.is_stale(timeout_s=lock.DEFAULT_STALENESS_TIMEOUT_S)
-    exc = lock.LockedError(owner, stale=stale, corrupt=recovery.corrupt, path=lock.lock_path(path))
-    return f"write lock unavailable: {exc}"
+
+def _lock_refusal_text(path: str | PathLike[str], holder: Any) -> str:
+    """Why the project at ``path`` cannot be written, naming who holds its lock (#2389).
+
+    ``holder`` is the recovery verdict, or the ``LockedError`` when there is none. Every
+    refresh of a lock stamps it again, so its time is when the holder was last active.
+    """
+    if holder.corrupt:
+        detail = "is locked: the lock file is corrupt (unknown owner)"
+    elif holder.owner is None:
+        detail = "is locked by another writer"
+    else:
+        owner = holder.owner
+        active = _local_minute(owner.acquired_at())
+        detail = f"is locked by {owner.user}@{owner.host} (last active {active})"
+    return f"write lock unavailable: {Path(path).name} {detail}"
 
 
 def _lock_reason(refusal: str, recovery: Any | None) -> str:
@@ -1040,7 +1064,7 @@ def _lock_reason(refusal: str, recovery: Any | None) -> str:
             "close that window to write here"
         )
     elif recovery.available_at is not None:
-        when = recovery.available_at.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+        when = _local_minute(recovery.available_at)
         hint = f"a takeover becomes possible at {when} if the holder stays idle"
     else:  # pragma: no cover - every NONE verdict carries one of the two facts above
         hint = "no takeover is available"
@@ -1094,6 +1118,7 @@ class TetherShell:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
         from tether.gui import theme
+        from tether.gui.ranker_panel import path_label
         from tether.gui.trace_dock import TraceDock
 
         # Fusion style, palette, style sheet and heading font for the whole
@@ -1134,6 +1159,8 @@ class TetherShell:
         # The molecules of each condition that carry a provisional prior in the open project,
         # and the open "Seed from another condition…" dialog (#644).
         self._prior_keys: dict[str, frozenset[str]] = {}
+        # The rows whose carried label waits for review, as `_seed_text` last read them.
+        self._pending_label_rows: frozenset[int] = frozenset()
         self._seed_dialog: Any | None = None
         # The record of each seed written in this run whose model is not saved yet: the next
         # Retrain model of that condition in that project records it (#644). A reload of the
@@ -1356,11 +1383,10 @@ class TetherShell:
         self._readiness_refresh_timer = QtCore.QTimer()
         self._readiness_refresh_timer.setSingleShot(True)
         self._readiness_refresh_timer.setInterval(_READINESS_REFRESH_DEBOUNCE_MS)
-        self._readiness_refresh_timer.timeout.connect(self.refresh_readiness)
-        self._readiness_refresh_timer.timeout.connect(self._refresh_states_if_due)
-        # A label edit can end a finish in force; an idle Idealize project dialog follows.
-        self._readiness_refresh_timer.timeout.connect(self._refresh_idealize_rule)
+        self._readiness_refresh_timer.timeout.connect(self._run_queued_readiness_refresh)
         self._states_refresh_due = False
+        # Reads of the project that wait until no background task runs (`_read_when_free`).
+        self._held_reads: list[Callable[[], object]] = []
         # Why the shown molecule has no idealized path, or None; and what the status bar says
         # of it beside another message, None while the project stores no model (#2132).
         self._no_path_reason: str | None = None
@@ -1490,19 +1516,17 @@ class TetherShell:
         )
         self._exclude_rejected_box.setChecked(True)
         self._exclude_rejected_box.toggled.connect(self.set_exclude_rejected)
-        self._read_only_banner = QtWidgets.QLabel()
+        # Its text names a path and a computer, which must not hold the window wide (#2144).
+        self._read_only_banner = path_label()
         self._read_only_banner.setAccessibleName("Read-only project warning")
-        self._read_only_banner.setWordWrap(True)
         # The theme's style sheet draws it in the "caution" state token.
         self._read_only_banner.setProperty("tetherRole", "caution")
         self._read_only_banner.hide()
         # OneDrive/SharePoint sync-conflict siblings of the open project (PRD §5.4,
         # detect-and-surface): a non-blocking warning, never a dialog or a refusal.
-        self._conflict_copy_banner = QtWidgets.QLabel()
-        self._conflict_copy_banner.setAccessibleName("Sync-conflict copy warning")
-        self._conflict_copy_banner.setWordWrap(True)
         # File names are shown as written: a name holding "<b>" must not become markup.
-        self._conflict_copy_banner.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._conflict_copy_banner = path_label()
+        self._conflict_copy_banner.setAccessibleName("Sync-conflict copy warning")
         self._conflict_copy_banner.setProperty("tetherRole", "caution")
         self._conflict_copy_banner.hide()
         # The total-correction-failure banner (#361, PRD §7.2): a non-blocking warning with
@@ -2111,7 +2135,8 @@ class TetherShell:
         # start page need is read once, now, so View -> Reset layout gives the same size later
         # on the same screen, whatever is open.
         self._first_need = self._read_first_need()
-        self._window.resize(self._first_size())
+        self._curate_need = self._read_curate_need()
+        self._give_first_geometry()
         # The stored layout, last: every dock built at startup exists by now (#628).
         self._restore_layout()
 
@@ -2481,11 +2506,12 @@ class TetherShell:
             self._stored_section_hidden.add(dock_widget.objectName())
         else:
             self._stored_section_hidden.discard(dock_widget.objectName())
-        self._window.removeDockWidget(dock_widget)
         self._dock_default_area.pop(dock_widget, None)
         for docks in self._section_docks.values():
             if dock_widget in docks:
                 docks.remove(dock_widget)
+        # Last: it can draw the dock's widget, and an error of that draw comes back here (#2196).
+        self._window.removeDockWidget(dock_widget)
 
     def _build_sections(self) -> SectionRegistry:
         """The sections this shell hosts, in the order of page 1 of the design (#897).
@@ -3698,6 +3724,7 @@ class TetherShell:
         self._feature_gap = None
         self._presort_read = None
         self._presort_fit = None
+        self._pending_label_rows = frozenset()
         self._recommended = ()
         self._recommend_movie = None
         for gate in self._recommend_gates:
@@ -3930,7 +3957,8 @@ class TetherShell:
             read,
             context=self._presort_token,
             label="Ranking traces",
-            on_finished=self._on_presort_finished,
+            # The sort selects the molecule again, which reads its stored path (#2340).
+            on_finished=lambda end: self._read_when_free(lambda: self._on_presort_finished(end)),
         )
 
     def _on_presort_finished(self, outcome: TaskOutcome) -> None:
@@ -4287,12 +4315,15 @@ class TetherShell:
         if model is None or model.seed is None or read is None or self._project_path is None:
             return ""
         cid = session.condition_id
-        try:  # a carried label that waits for review does not train, so it is not counted
-            pending = pending_rows(self._project_path)
-        except Exception:  # noqa: BLE001 - the area then counts every row, as the list does
-            pending = frozenset()
+        # A carried label that waits for review does not train, so it is not counted. The rows
+        # last read stand while a background task runs: a retrain can end meanwhile (#2340).
+        if not self._project_in_use():
+            try:
+                self._pending_label_rows = pending_rows(self._project_path)
+            except Exception:  # noqa: BLE001 - the area then counts every row, as the list does
+                self._pending_label_rows = frozenset()
         n_human, undecided = condition_counts(
-            self._molecule_view.states, read.condition_of_row, cid, pending
+            self._molecule_view.states, read.condition_of_row, cid, self._pending_label_rows
         )
         priors = self._prior_keys.get(cid, frozenset())
         n_seed = sum(1 for key in undecided if key in priors)  # one for each training row
@@ -4549,17 +4580,26 @@ class TetherShell:
         dialog.set_curation(accepted, rejected, rules)
 
     def _offer_retrain(self, movie: str) -> None:
+        """Offer to retrain the model of the condition of ``movie`` on the labels so far (#640).
+
+        The line never says that the movie is finished: a step to another movie records
+        nothing, and only **Finish curation…** makes that record (#2379).
+        """
         self._retrain_movie = movie
         cid = self._condition_of_movie(movie)
-        session = self._model_sessions.get(cid) if cid is not None else None
-        text = f"Movie {self._movie_name(movie)} is finished."
+        session = self._model_sessions.get(cid) if cid else None
         if session is not None:
             reason = self._model_actions(session)["retrain"]
-            text += (
-                f" Retrain the model of condition {cid} on the labels so far?"
-                if reason is None
-                else f" Retrain unavailable: {reason}."
-            )
+        elif cid:
+            reason = "the model of its condition cannot be read"
+        else:
+            reason = "the movie has no condition"
+        offer = (
+            f"retrain the model of condition {cid} on the labels so far?"
+            if reason is None
+            else f"retrain unavailable: {reason}."
+        )
+        text = f"Movie {self._movie_name(movie)}: {offer}"
         if self._ranker_panel is not None:
             self._ranker_panel.set_offer(text)
         self._status(f"Ranker: {text}")
@@ -4947,13 +4987,15 @@ class TetherShell:
         ([`write_seed_held`][tether.services.ranking_seed.write_seed_held]); then the
         condition's model is fitted on the ranker's worker, as **Retrain model** fits it, and
         saved with the seed's record. Refused, with a status message: a read-only project,
-        idealization running, a flagged seed with no override, or nothing to seed. Returns
-        whether the fit started.
+        idealization running, a flagged seed with no override, nothing to seed, or a model
+        whose lock another session holds
+        ([`seed_model_lock`][tether.services.ranking_seed.seed_model_lock]). A refused seed
+        writes no label. Returns whether the fit started.
         """
         from tether.gui.messages import Level
         from tether.services import CommandFailed, RequestRefused
         from tether.services.ranking import fit_retrain, read_retrain
-        from tether.services.ranking_seed import write_seed_held
+        from tether.services.ranking_seed import seed_model_lock, write_seed_held
 
         verb = "Seed"
         advisory = dialog.advisory
@@ -4970,17 +5012,19 @@ class TetherShell:
             return False
         project, nonce = writable
         try:
-            self._guard_session_write(project, nonce)
-            written = write_seed_held(
-                project,
-                dialog.source,
-                cid,
-                advisory,
-                override=dialog.override,
-                **({} if self._curator_name is None else {"by": self._curator_name}),
-            )
+            with seed_model_lock(session):  # before the labels: the fit needs it (#1994)
+                self._guard_session_write(project, nonce)
+                written = write_seed_held(
+                    project,
+                    dialog.source,
+                    cid,
+                    advisory,
+                    override=dialog.override,
+                    **({} if self._curator_name is None else {"by": self._curator_name}),
+                )
         except RequestRefused as exc:
             self._status(f"{verb} refused: {exc}", Level.WARNING)
+            self._show_condition_model(self._molecule_list.currentRow())
             return False
         except CommandFailed as exc:
             self._status(f"{verb} failed: {exc}", Level.WARNING)
@@ -5717,7 +5761,8 @@ class TetherShell:
         project stores none). The panel's Qt window becomes a dock of Curate and correct.
 
         Returns a note for the open's status message when a recorded movie file cannot be
-        shown, or the panel cannot be built here, else ``None``. A movie whose ``uri`` is
+        shown, or the panel cannot be built here, else ``None``. With no panel and every file
+        there, the note is the panel's reason alone, without a count. A movie whose ``uri`` is
         empty records no file, so it is listed (disabled) without a note. A movie whose
         spots cannot be placed (no channel geometry recorded) is shown without spots, and
         its switcher entry says so.
@@ -5767,6 +5812,8 @@ class TetherShell:
                 for row in openable:
                     switcher.setItemData(row, note, QtCore.Qt.ItemDataRole.ToolTipRole)
                     self._disable_movie_row(row)
+                if not_shown:  # a count covers every movie without a panel (#2382)
+                    not_shown += [self._project_movies[row] for row in openable]
             else:
                 not_shown += self._add_movies(panel, openable, movies.aperture_radius, kept)
                 self._attach_movie_panel(panel)
@@ -6055,10 +6102,9 @@ class TetherShell:
         self._movie_tasks.abandon()
 
     def _finish_movie_job(self, outcome: Any) -> None:
-        """Remember what a locate found, show the movies again, and say what happened."""
+        """Remember what a locate found, then show the movies again (`_show_found_movies`)."""
         from tether.gui.movie_locate import LocateResult
         from tether.gui.tasks import TaskState
-        from tether.services.movies import read_project_movies
 
         feature, project_path = outcome.context
         if project_path != self._project_path:
@@ -6078,6 +6124,18 @@ class TetherShell:
                     s, w.path, w.file_size, w.mtime, self._preferences_file
                 )
             )
+        if not self._read_when_free(lambda: self._show_found_movies(outcome)):
+            self._status(f"{feature}: the movies are read again when the running task ends")
+
+    def _show_found_movies(self, outcome: Any) -> None:
+        """Show the movies after a locate or a download, and say what happened."""
+        from tether.gui.movie_locate import LocateResult
+        from tether.services.movies import read_project_movies
+
+        feature, project_path = outcome.context
+        if project_path != self._project_path:
+            return  # another project was opened while the read waited
+        result = outcome.value
         try:
             movies = self._with_movie_locations(project_path, read_project_movies(project_path))
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
@@ -6085,7 +6143,7 @@ class TetherShell:
             return
         note = self._rewire_movies(movies)
         if isinstance(result, LocateResult):
-            parts = [f"{len(found)} movie(s) found"] + list(result.problems)
+            parts = [f"{len(result.found)} movie(s) found"] + list(result.problems)
         else:
             parts = ["downloaded"]
         if note:
@@ -6485,14 +6543,18 @@ class TetherShell:
         self._roundtrip_site_of_row = {}
         self._roundtrip_error = None
         self._movie_aperture_radius = None
+        if panel is not None:
+            # Before anything moves: a draw after napari's window has left the dock ended the
+            # process on macOS (#2196).
+            self._movie_takedown_step(panel.stop_drawing)
         if dock_widget is not None:
             self._event_filter.remove_scope_widget(dock_widget)
-            self._detach_section_dock(dock_widget)
+            self._movie_takedown_step(lambda: self._detach_section_dock(dock_widget))
         if panel is not None:
             # Take napari's window out of the dock first, so the viewer closes its own
             # top-level window, as it does outside Tether.
-            panel.qt_window.setParent(None)
-            panel.close()
+            self._movie_takedown_step(lambda: panel.qt_window.setParent(None))
+            self._movie_takedown_step(panel.close)
         if dock_widget is not None:
             dock_widget.deleteLater()
         kept = dict(self._movie_reader_of) if keep_readers else {}
@@ -6511,6 +6573,22 @@ class TetherShell:
         self._movie_switcher.blockSignals(False)
         self._movie_gate.recheck()
         return kept
+
+    def _movie_takedown_step(self, step: Callable[[], object]) -> None:
+        """Run one step of the movie panel's takedown; an error goes to the log, not on (#2196).
+
+        The takedown is part of closing a project, of opening another and of quitting. Each of
+        them has more to do after it, such as the release of the session lock.
+        """
+        try:
+            step()
+        except Exception as exc:  # noqa: BLE001 - a viewer that fails must not stop the close
+            from tether.gui.messages import Level
+
+            self._messages.log(
+                f"The movie viewer did not close cleanly: {type(exc).__name__}: {exc}",
+                Level.WARNING,
+            )
 
     # --- what this computer remembers between launches (#628, ADR-0122) -------
 
@@ -6954,7 +7032,7 @@ class TetherShell:
         # must not hold the window larger than a first start shows it.
         self._window.layout().activate()
         # For the screen the window is on now, which need not be the one it started on.
-        self._window.resize(self._first_size())
+        self._give_first_geometry()
         self._fit_section_docks(self._section)
 
     def _fit_section_docks(self, section_id: str) -> None:
@@ -6962,14 +7040,14 @@ class TetherShell:
 
         It runs while the default layout shows, once for each section, when the section
         first shows in a shown window: before that, Qt has no sizes for the docks. Each side
-        dock area takes its widest dock's need, and the window widens, as far as its screen
-        allows, until the section's page keeps its own minimum beside them. The docks
+        dock area takes its widest dock's need, as far as the window has the room: the window
+        keeps its size, which `_first_size` chose for these docks (#2144). The docks
         stacked in one area share its height as their controls ask. A dock the user floated
         keeps its size. In Curate the page holds the traces, so it also keeps at least half
         of the window (#1954). A section whose docks wait for a project is fitted once they
         show (#1931).
         """
-        from pyqtgraph.Qt import QtCore, QtWidgets
+        from pyqtgraph.Qt import QtCore
 
         if self._fitted_sections is None or not self._window.isVisible():
             return
@@ -6980,26 +7058,9 @@ class TetherShell:
             area: max(self._dock_width_need(dock) for dock in stack)
             for area, stack in stacks.items()
         }
-        # What the window needs across: the areas, the page's minimum and the separator Qt
-        # draws between each area and the page. Read from the sizes the docks ask for, not
-        # from the widths they show with, which Qt has not settled yet.
-        separator = self._window.style().pixelMetric(
-            QtWidgets.QStyle.PixelMetric.PM_DockWidgetSeparatorExtent, None, self._window
-        )
-        beside = sum(widths.values()) + separator * len(widths)
-        page = self._section_stack.minimumSizeHint().width()
-        if section_id == CURATE_SECTION:
-            page = max(page, beside)
-        needed = beside + page
-        room = self._available_size().width() - (
-            self._window.frameGeometry().width() - self._window.width()
-        )
-        wanted = min(needed, room)
-        if wanted > self._window.width():
-            self._window.resize(wanted, self._window.height())
         if section_id == CURATE_SECTION:
             # The page takes the odd pixel, so it never has less than half.
-            room = self._window.width() // 2 - separator * len(widths)
+            room = self._window.width() // 2 - self._separator_width() * len(widths)
             widths = self._narrowed(widths, stacks, room)
         self._set_side_widths(section_id, widths)
         for area, stack in stacks.items():
@@ -7021,24 +7082,49 @@ class TetherShell:
         """Return the height to ask for each dock of ``stack``, an area ``width`` px wide.
 
         Beside an image, which is drawn at any height, the other docks get the height their
-        wrapped text needs at that width, and the images share the rest (#1954).
+        wrapped text needs at that width, and the images share the rest (#1954). Where that
+        leaves a dock less than its least, the docks with height to spare give it (#2144): the
+        least is the whole wrapped text, with a few rows of the molecule list, or, for a dock
+        that scrolls and for an image, what Qt lets it shrink to.
         """
+        from pyqtgraph.Qt import QtWidgets
+
         images = {self._movie_dock_widget, self._overlap_dock_widget}
-        n_images = sum(dock in images for dock in stack)
-        if not n_images:
-            return [dock.sizeHint().height() for dock in stack]
+        # Qt counts the tabs of a group in its height, and `height` does not.
+        tabs = {dock: sum(bar.height() for bar in self._tab_bars(dock)) for dock in stack}
+        total = sum(dock.height() + tabs[dock] for dock in stack)
         needs = {}
+        least = {}
         for dock in stack:
-            if dock not in images:
-                content = self._dock_content(dock)
-                layout = content.layout()
-                # The width a scroll area keeps free for its bar is not the text's.
-                bar = dock.widget().minimumSizeHint().width() - content.minimumSizeHint().width()
-                text = 0 if layout is None else layout.minimumHeightForWidth(width - bar)
-                title = dock.sizeHint().height() - dock.widget().sizeHint().height()
-                needs[dock] = title + max(text, content.minimumSizeHint().height())
-        rest = sum(dock.height() for dock in stack) - sum(needs.values())
-        return [needs.get(dock, max(1, rest // n_images)) for dock in stack]
+            least[dock] = tabs[dock] + dock.minimumSizeHint().height()
+            if dock in images:
+                continue
+            content = self._dock_content(dock)
+            layout = content.layout()
+            # The width a scroll area keeps free for its bar is not the text's.
+            bar = dock.widget().minimumSizeHint().width() - content.minimumSizeHint().width()
+            text = 0 if layout is None else layout.minimumHeightForWidth(width - bar)
+            title = dock.sizeHint().height() - dock.widget().sizeHint().height()
+            needs[dock] = tabs[dock] + title + max(text, content.minimumSizeHint().height())
+            if not isinstance(dock.widget(), QtWidgets.QScrollArea):
+                least[dock] = needs[dock]
+            if dock is self._browser_dock:
+                row = self._molecule_list.verticalHeader().defaultSectionSize()
+                least[dock] += _LIST_ROWS * row
+        n_images = len(stack) - len(needs)
+        if n_images:
+            rest = max(0, total - sum(needs.values())) // n_images
+            asked = {dock: needs.get(dock, rest) for dock in stack}
+        else:
+            hints = {dock: tabs[dock] + dock.sizeHint().height() for dock in stack}
+            asked = {dock: hint * total // sum(hints.values()) for dock, hint in hints.items()}
+        short = sum(max(0, least[dock] - asked[dock]) for dock in stack)
+        for dock in stack:
+            spare = asked[dock] - least[dock]
+            given = max(0, min(spare, short))
+            short -= given
+            asked[dock] = max(asked[dock] - given, least[dock])
+        return [asked[dock] for dock in stack]
 
     def _narrowed(
         self, widths: dict[Any, int], stacks: dict[Any, list[Any]], room: int
@@ -7141,26 +7227,68 @@ class TetherShell:
             + sum(bar.sizeHint().height() for bar in bars),
         )
 
+    def _separator_width(self) -> int:
+        """Return the width Qt draws between a side dock area and the page."""
+        from pyqtgraph.Qt import QtWidgets
+
+        return self._window.style().pixelMetric(
+            QtWidgets.QStyle.PixelMetric.PM_DockWidgetSeparatorExtent, None, self._window
+        )
+
+    def _read_curate_need(self) -> int:
+        """Return the width the window needs in Curate to show its docks whole (#2144).
+
+        The docks are hidden now, and those of the right side are built as a project opens. The
+        Ranker is the widest of these, so one that is never shown is measured in their place.
+        """
+        from tether.gui.ranker_panel import RankerPanel
+
+        ranker = RankerPanel().widget
+        left = max(self._dock_width_need(dock) for dock in self._section_docks[CURATE_SECTION])
+        beside = left + ranker.sizeHint().width() + 2 * self._separator_width()
+        # The traces keep half of the window (#1954).
+        return beside + max(self._section_stack.minimumSizeHint().width(), beside)
+
+    def _give_first_geometry(self) -> None:
+        """Give the window its first size, and the middle of its screen as its place (#2144).
+
+        With no place given, Windows chooses one after it has the size. On screens of different
+        scaling it then scales the size for another screen than the one it was chosen for, and
+        the top of the window can lie above the usable area.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        size = self._first_size()
+        self._window.resize(size)
+        screen = self._window.screen()
+        if screen is None:
+            return
+        spare = self._available_size() - size - QtCore.QSize(*_FRAME_ROOM)
+        # `move` places the frame. A window larger than the screen starts at its top left.
+        self._window.move(
+            screen.availableGeometry().topLeft()
+            + QtCore.QPoint(max(0, spare.width() // 2), max(0, spare.height() // 2))
+        )
+
     def _first_size(self) -> QtCore.QSize:
         """Return the size of the window on its screen when no layout is stored (#1930).
 
         It is ``_FIRST_SCREEN_SHARE`` of the available screen, at most ``_FIRST_SIZE_CAP``.
         Where that would cut the section bar or the start page, the window is as large as
-        they need, as far as the screen allows.
+        they need, as far as the screen allows. The docks of Curate count too: they show later,
+        and never widen the window then (#2144).
         """
-        from pyqtgraph.Qt import QtCore, QtWidgets
+        from pyqtgraph.Qt import QtCore
 
         screen = self._available_size()
         share = QtCore.QSize(
             int(screen.width() * _FIRST_SCREEN_SHARE), int(screen.height() * _FIRST_SCREEN_SHARE)
         )
-        title = self._window.style().pixelMetric(
-            QtWidgets.QStyle.PixelMetric.PM_TitleBarHeight, None, self._window
-        )
-        room = screen - QtCore.QSize(0, title)
+        room = screen - QtCore.QSize(*_FRAME_ROOM)
         return (
             share.boundedTo(QtCore.QSize(*_FIRST_SIZE_CAP))
             .expandedTo(self._first_need)
+            .expandedTo(QtCore.QSize(self._curate_need, 0))
             .boundedTo(room)
             .expandedTo(self._window.minimumSizeHint())
         )
@@ -7172,7 +7300,7 @@ class TetherShell:
         width, so what the images of the Movie and Overlap docks ask for is no need: the Movie
         dock needs its bars, and the Overlap dock its text (#1954).
         """
-        from pyqtgraph.Qt import QtCore, QtWidgets
+        from pyqtgraph.Qt import QtWidgets
 
         need = dock.sizeHint().width()
         if dock is self._browser_dock:
@@ -7186,15 +7314,21 @@ class TetherShell:
             need = dock.minimumSizeHint().width()
         elif dock is self._overlap_dock_widget:
             need = max(label.sizeHint().width() for label in dock.findChildren(QtWidgets.QLabel))
+        return max([need, *(bar.sizeHint().width() for bar in self._tab_bars(dock))])
+
+    def _tab_bars(self, dock: Any) -> list[Any]:
+        """Return the shown tab bar of the group ``dock`` is in, or nothing for a dock alone."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
         bars = self._window.findChildren(
             QtWidgets.QTabBar, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
         )
-        for bar in bars:
-            if bar.isVisible() and dock.windowTitle() in {
-                bar.tabText(i) for i in range(bar.count())
-            }:
-                need = max(need, bar.sizeHint().width())
-        return need
+        return [
+            bar
+            for bar in bars
+            if bar.isVisible()
+            and dock.windowTitle() in {bar.tabText(i) for i in range(bar.count())}
+        ]
 
     @property
     def reset_layout_action(self) -> Any:
@@ -7255,6 +7389,10 @@ class TetherShell:
             entry.setEnabled(enabled)
             entry.setToolTip("" if enabled else off)  # "" shows the entry's own text (#2143)
             entry.setStatusTip("" if enabled else off)
+            # The line in the menu has the words of Run correction pass…, which is off for the
+            # same reason, so the Process menu says it once (#2288).
+            why = "" if enabled else self._correction_write_unavailable()
+            set_menu_reason(entry, f"Not available: {why}." if why else "")
         self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
         self._act_import_deeplasi.setEnabled(self._idealize_future is None)
         self._act_import_analysis.setEnabled(self._idealize_future is None)
@@ -7422,6 +7560,7 @@ class TetherShell:
                     refusal = f"write lock unavailable: {exc}"
                     if isinstance(exc, LockedError):
                         recovery = _read_lock_recovery(proj_path)
+                        refusal = _lock_refusal_text(proj_path, recovery or exc)
                     read_only_reason = _lock_reason(refusal, recovery)
                     idealizer = None
                 else:
@@ -8157,6 +8296,7 @@ class TetherShell:
         """Discard the lazily-built overlap / Ranker / movie docks so a re-open rebuilds them."""
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
+        self._held_reads.clear()
         self._stop_movie_job()
         self._keep_side_widths()
         self._reset_movie_panel()
@@ -8564,7 +8704,7 @@ class TetherShell:
             return
         title = self._sections.get(section_id).title
         self._hint_card = help_links.hint_card(
-            self._window, title, hint, lambda: self._status(f"The {title} hint is hidden")
+            self._section_stack, title, hint, lambda: self._status(f"The {title} hint is hidden")
         )
         self._place_hint()
         self._hint_card.show()
@@ -8573,7 +8713,7 @@ class TetherShell:
         if self._hint_card is not None:
             from tether.gui.help_links import place_hint_card
 
-            place_hint_card(self._hint_card, self._window, self._section_stack)
+            place_hint_card(self._hint_card, self._section_stack)
 
     @property
     def first_use_hints(self) -> bool:
@@ -9906,12 +10046,58 @@ class TetherShell:
         if self._project_path is not None:
             self._readiness_refresh_timer.start()
 
+    def _project_in_use(self) -> bool:
+        """Whether a worker thread can have the project file open: a task, or a link again.
+
+        A read that the window starts by itself waits until this is ``False``: HDF5 refuses to
+        open a file to write while the same process has it open to read (#2340).
+        """
+        page = getattr(self, "_import_page", None)
+        return self._tasks.busy or (page is not None and page.writing)
+
+    def _read_when_free(self, read: Callable[[], object]) -> bool:
+        """Run ``read`` now, or with the queued readiness read while the project is in use.
+
+        For the end of a job that no project write waits for, such as the ranker's fit.
+        Return whether it ran now.
+        """
+        if self._project_in_use():
+            self._held_reads.append(read)
+            self._readiness_refresh_timer.start()
+            return False
+        read()
+        return True
+
+    def _run_queued_readiness_refresh(self) -> None:
+        """Read what the last writes changed, once no background task runs (#897, #2340).
+
+        That is the held reads, the readiness with the guided next step, the row states that
+        are due, and the curation that an idle "Idealize project…" dialog shows, as a label
+        edit can end a finish in force. One that fails is a message, and the others still run.
+        """
+        from tether.gui.messages import Level
+
+        if self._project_in_use():
+            self._readiness_refresh_timer.start()
+            return
+        held, self._held_reads = self._held_reads, []
+        held += [self.refresh_readiness, self._refresh_states_if_due, self._refresh_idealize_rule]
+        for read in held:
+            try:
+                read()
+            except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
+                self._status(f"The window could not follow the last change: {exc}", Level.ERROR)
+
     def _run_queued_analysis_refresh(self) -> None:
         """Apply one coalesced refresh of the Analyze plot; a failure shows in its preview.
 
         The redraw posts its summary only while Analyze shows, so it never replaces the
-        curation result that queued it in the status bar (as the old histogram refresh).
+        curation result that queued it in the status bar (as the old histogram refresh). It
+        reads the project, so it waits while a background task runs (#2340).
         """
+        if self._project_in_use():
+            self._analysis_refresh_timer.start()
+            return
         self._analysis_section.refresh(announce=self._section == ANALYZE_SECTION)
 
     # --- handlers ------------------------------------------------------------
@@ -12617,6 +12803,7 @@ class TetherShell:
         self._lock_release_timer.stop()
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
+        self._held_reads.clear()
         future = self._idealize_future
         writable_project = self._curation_project
         session_project = self._session_project
@@ -12647,7 +12834,6 @@ class TetherShell:
         self._detail.changed.disconnect(self._import_page.set_detail_level)
         self._import_page.close()
         self._busy_indicator.stop()
-        self._messages.close()
         theme.unsubscribe(self._apply_menu_icons)
         self._molecule_view.close()
         self._start_page.close()
@@ -12693,6 +12879,7 @@ class TetherShell:
         if self._ranker_panel is not None:
             self._ranker_panel.close()
         self._reset_movie_panel()
+        self._messages.close()  # after the takedown, which can write a line to the log (#2196)
         self._trace_dock.close()
         if close_window:
             self._window.close()

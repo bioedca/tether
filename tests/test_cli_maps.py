@@ -209,6 +209,23 @@ def test_accept_into_a_missing_project_is_refused_before_any_work(tmp_path, caps
     assert sorted(p.name for p in tmp_path.iterdir()) == ["beads.tif"]
 
 
+def test_accept_with_a_removed_pair_that_is_not_there_records_nothing(tmp_path, capsys) -> None:
+    project = tmp_path / "exp.tether"
+    Project.create(project)
+    beads, output = _beads(tmp_path / "beads.tif"), tmp_path / "beads.npz"
+    argv = ["map", "create", str(beads), "-o", str(output), "--accept", str(project)]
+    assert main([*argv, "--remove-pair", "22,30", "--remove-pair", "15,20"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("tether map create: the map is written to ")
+    assert "its acceptance is not recorded" in err and err.endswith(" at 15,20\n")
+    assert output.is_file() and (tmp_path / "beads.json").is_file()
+    assert read_approvals(project) == []
+    # The position of a matched pair: the same command accepts the map.
+    assert main([*argv, "--remove-pair", "22,30", "--overwrite"]) == 0
+    assert "accepted in" in capsys.readouterr().out
+    assert [row.subject for row in read_approvals(project)] == [load_map_asset(output).map_id]
+
+
 # --- map create in a recipe: the map.accept policy ----------------------------------
 
 
