@@ -466,35 +466,40 @@ def _replace_with_retry(
     source: str | Path,
     destination: str | Path,
     *,
-    timeout_s: float,
+    deadline: float,
     check: Callable[[], None] | None = None,
 ) -> None:
     """Run ``check`` and ``os.replace``, again while Windows refuses the replace (#2370).
 
-    ``check`` runs directly before each try, and an exception from it ends the tries. A
-    refusal is not tried again once ``timeout_s`` has passed, and is then raised. Any
-    other error, and any error on macOS or Linux, is raised at the first try.
+    ``check`` runs directly before each try, and an exception from it ends the tries. The
+    first try is always made. No further one starts after ``deadline`` (a
+    ``time.monotonic`` value), also when ``check`` itself took that long, and the last
+    refusal is then raised. Any other error, and any error on macOS or Linux, is raised at
+    the first try.
     """
-    deadline = time.monotonic() + timeout_s
+    refusal: OSError | None = None
     while True:
         if check is not None:
             check()
+        if refusal is not None and time.monotonic() > deadline:
+            raise refusal
         try:
             os.replace(source, destination)
             return
         except OSError as exc:
-            next_try = time.monotonic() + _ATOMIC_REPLACE_RETRY_INTERVAL_S
-            if not _is_sharing_refusal(exc) or next_try > deadline:
+            if not _is_sharing_refusal(exc) or time.monotonic() >= deadline:
                 raise
+            refusal = exc
         time.sleep(_ATOMIC_REPLACE_RETRY_INTERVAL_S)
 
 
 def _atomic_write_json(lp: Path, data: dict[str, object], *, tag: str) -> None:
     """Write ``data`` as JSON to ``lp`` via a temp file and an atomic ``os.replace``."""
     tmp = lp.with_name(f"{lp.name}.tmp-{tag}")
+    deadline = time.monotonic() + _ATOMIC_REPLACE_TIMEOUT_S
     try:
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        _replace_with_retry(tmp, lp, timeout_s=_ATOMIC_REPLACE_TIMEOUT_S)
+        _replace_with_retry(tmp, lp, deadline=deadline)
     finally:
         with suppress(FileNotFoundError):
             tmp.unlink()

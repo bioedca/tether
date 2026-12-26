@@ -1710,6 +1710,8 @@ class _RefusedReplace:
         windows: bool = True,
         then: Callable[[], None] | None = None,
     ) -> None:
+        from tether.project import _guarded_publish
+
         self.now = 0.0
         self.events: list[str] = []
         self.tries: list[tuple[float, bool]] = []
@@ -1732,6 +1734,7 @@ class _RefusedReplace:
 
         clock = SimpleNamespace(monotonic=lambda: self.now, sleep=sleep)
         monkeypatch.setattr(lock, "time", clock)
+        monkeypatch.setattr(_guarded_publish, "time", clock)
         monkeypatch.setattr(lock, "_RETRY_SHARING_REFUSALS", windows)
         monkeypatch.setattr(os, "replace", replace)
 
@@ -1780,7 +1783,7 @@ _LOCKED = pytest.mark.parametrize("locked", [True, False], ids=["held lock", "no
 def test_a_refusal_that_ends_does_not_lose_the_write(
     error: OSError, locked: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Each try follows its own check directly, and all are inside ``holding`` (#2370)."""
+    """Each try follows its own check directly, inside the lock's lifecycle guard (#2370)."""
     from tether.io.schema import create_project
 
     out = create_project(tmp_path / "dest.tether")
@@ -1789,7 +1792,7 @@ def test_a_refusal_that_ends_does_not_lose_the_write(
         _write_an_attribute(out, refused.noting(check))
 
     assert refused.events[-6:] == ["check", "refused"] * 2 + ["check", "replaced"]
-    assert [guarded for _, guarded in refused.tries] == [locked] * 3
+    assert [guarded for _, guarded in refused.tries] == [True] * 3
     assert _has_the_attribute(out)
     assert _no_stage_left(out)
 
@@ -1844,6 +1847,82 @@ def test_a_loss_between_two_tries_stops_the_write(
     assert refused.events[-3:] == ["check", "refused", "check"]
     assert _sha256(out) == left
     assert _no_stage_left(out)
+
+
+@pytest.mark.parametrize("change", ["an edit", "a removed lock"])
+def test_a_change_that_the_check_does_not_see_stops_the_write(
+    change: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``assert_writable`` passes on both, so the project and its lock are compared (#2370)."""
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    held = lock.acquire(out) if change == "a removed lock" else None
+
+    def edit() -> None:
+        with h5py.File(out, "r+") as f:
+            f.attrs["edited"] = True
+
+    then = edit if held is None else lock.lock_path(out).unlink
+    with monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, out, then=then)
+        with pytest.raises(lock.LockError, match="changed by another writer"):
+            _write_an_attribute(out, lambda: lock.assert_writable(out))
+
+    assert len(refused.tries) == 1
+    with h5py.File(out, "r") as f:
+        assert ("edited" in f.attrs) == (held is None)
+    assert not _has_the_attribute(out)
+    assert _no_stage_left(out)
+    if held is not None:
+        lock.release(out, held)
+
+
+def test_a_fit_does_not_replace_a_newer_project_between_two_tries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check of a fit compares only the lock, which a sync client leaves alone (#2370)."""
+    path = tmp_path / "ideal.tether"
+    traces = (_idealize_step_trace(3, 30), _idealize_step_trace(3, 30))
+    proj, _ = _idealize_store(path, *traces)
+    newer = tmp_path / "newer.tether"
+    _idealize_store(newer, *traces)
+    left = _sha256(newer)
+    real_replace = os.replace
+
+    with lock.publish_lock(path) as check, monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, path, then=lambda: real_replace(newer, path))
+        with pytest.raises(lock.LockError, match="changed by another writer"):
+            idealize_molecules(
+                proj, nstates=2, write_guard=check, _runner=_make_runner({2: -1.0}, [])
+            )
+
+    assert len(refused.tries) == 1
+    assert _sha256(path) == left
+    assert _no_stage_left(path)
+
+
+@_LOCKED
+def test_a_check_that_uses_up_the_time_starts_no_further_try(
+    locked: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    before = _sha256(out)
+    with _writer_of(out, locked) as check, monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, out)
+
+        def slow_check() -> None:
+            check()
+            if refused.tries:
+                refused.now += 5.1
+
+        with pytest.raises(PermissionError, match="in use"):
+            _write_an_attribute(out, slow_check)
+
+    assert len(refused.tries) == 1
+    assert _sha256(out) == before
 
 
 @_LOCKED

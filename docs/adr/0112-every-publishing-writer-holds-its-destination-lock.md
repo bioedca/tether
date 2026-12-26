@@ -419,14 +419,19 @@ Windows that step can be tried again:
 
 - The caller's check runs directly before each try. A lock that was lost, or a project that was
   replaced, between two tries stops the write with the same error as before.
-- With a `<destination>.lock`, all tries run inside one `holding`, so a steal waits until the last
-  try has ended. With none, the check alone runs before each try.
+- All tries run inside one hold of the lock's lifecycle guard, so a claim or a steal waits until the
+  last try has ended. With a `<destination>.lock` that is `holding`. A project with no lock now takes
+  the guard too. Before, its check and its replace ran without one.
+- A program that takes no guard, such as a sync client, can still change the project or its lock
+  between two tries, and not every caller's check sees that. So before each try, the identity, the
+  size and the modification time of the project, and the record of its lock, must be what they were
+  before the first try. A change stops the write with `LockError`.
 - Only a sharing refusal is tried again: a `PermissionError`, or Windows error 5, 32 or 33. Any other
   error, and any error on macOS or Linux, fails at the first try. The lock file and the project use
   one function for this rule, `_replace_with_retry` in `lock.py`.
-- A refusal is not tried again once 3 s have passed. The tries hold the lifecycle guard, and another
-  process waits only 5 s for that guard. With 5 s for both, that process could fail. The lock file
-  keeps its 5 s.
+- No further try starts later than 3 s after the step began, also when the check itself is slow.
+  Another process waits only 5 s for the lifecycle guard. With 5 s for both, that process could fail.
+  The lock file keeps its 5 s, which include the write of its temporary file.
 - A refusal that lasts longer fails the write as before: the refusal is raised, the project is
   unchanged and the staged copy is removed. A permission that is missing for good gives the same
   Windows error, so that failure now comes 3 s later.
@@ -434,6 +439,6 @@ Windows that step can be tried again:
 This covers `publish_staged_project` with a guard, its new-path publish without hard links,
 `guarded_project_write` and `write_idealization_model`. The replaces of exports, compositions, maps,
 settings and packages still try once. Enforced by `tests/test_project_guarded_publish.py`, with and
-without a lock record: a refusal that ends, one that lasts, a lock or a project lost between two
-tries, any other error, and a real open handle, which Windows itself refuses.
-`tests/test_lock.py` covers the two limits.
+without a lock record: a refusal that ends, one that lasts, a slow check, a lock or a project that is
+lost or changed between two tries, any other error, and a real open handle, which Windows itself
+refuses. `tests/test_lock.py` covers the two limits.

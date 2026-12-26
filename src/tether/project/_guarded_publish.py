@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import os
 import stat
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -20,6 +21,7 @@ from tether.project.lock import (
     PublishGuardRequiredError,
     RecoveryAction,
     _lifecycle_guard,  # noqa: PLC2701
+    _read_tolerant,  # noqa: PLC2701
     _replace_with_retry,  # noqa: PLC2701
     file_identity,
     holding,
@@ -149,6 +151,44 @@ def publish_staged_project(
     Path(stage).unlink()
 
 
+def _publish_state(destination: str | Path) -> tuple[object, ...]:
+    """What another writer of ``destination`` changes: the file, its contents or its lock."""
+    try:
+        entry = os.stat(destination)
+    except OSError:
+        contents = None
+    else:
+        contents = (entry.st_size, entry.st_mtime_ns)
+    return file_identity(destination), contents, _read_tolerant(lock_path(destination))
+
+
+def _replace_unchanged(
+    stage: str | Path, destination: str | Path, check: Callable[[], None]
+) -> None:
+    """Run ``check`` and the ``os.replace``, again while Windows refuses it (#2370).
+
+    The caller holds the lifecycle guard of ``destination``'s lock, so no cooperating
+    process can claim that lock between two tries. A program that takes no guard, such as
+    a sync client, still can change the project or the lock, and not every ``check`` sees
+    that. So ``destination`` and its lock must be before each try what they were before
+    the first one. ``check`` runs first when they are not, to report the loss in its own
+    words.
+    """
+    deadline = time.monotonic() + _PROJECT_REPLACE_TIMEOUT_S
+    before = _publish_state(destination)
+
+    def check_unchanged() -> None:
+        changed = _publish_state(destination) != before
+        check()
+        if changed:
+            raise LockError(
+                f"{Path(destination).name} or its lock was changed by another writer "
+                "before the publish"
+            )
+
+    _replace_with_retry(stage, destination, deadline=deadline, check=check_unchanged)
+
+
 def _replace_while_held(
     stage: str | Path, destination: str | Path, publish_guard: Callable[[], None]
 ) -> None:
@@ -180,9 +220,7 @@ def _replace_while_held(
         publish_guard()
         raise LockError(f"{lock_path(destination)} lock ownership changed before publish")
     with replacement_identity(stage, destination), holding(destination, held):
-        _replace_with_retry(
-            stage, destination, timeout_s=_PROJECT_REPLACE_TIMEOUT_S, check=publish_guard
-        )
+        _replace_unchanged(stage, destination, publish_guard)
 
 
 def _replace_project(stage: Path, project: Path, check_publish: Callable[[], None]) -> None:
@@ -190,17 +228,17 @@ def _replace_project(stage: Path, project: Path, check_publish: Callable[[], Non
 
     With a ``<project>.lock``, both run inside ``holding`` as in ``publish_staged_project``,
     and a corrupt or vanished record is refused after the check runs. With none, the project
-    has no lock to hold or to steal: an unlocked project passes ``assert_writable``, so the
-    check runs and the replace follows, as before. Either way, a replace that Windows
-    refuses for a moment is tried again, each time directly after the check (#2370).
+    has no lock to hold or to steal: an unlocked project passes ``assert_writable``. The
+    check and the replace then run inside the lifecycle guard of the absent lock, so a
+    claim waits for them to end. Either way, a replace that Windows refuses for a moment is
+    tried again, each time directly after the check (#2370).
     """
-    if os.path.lexists(lock_path(project)):
+    lp = lock_path(project)
+    if os.path.lexists(lp):
         _replace_while_held(stage, project, check_publish)
         return
-    with replacement_identity(stage, project):
-        _replace_with_retry(
-            stage, project, timeout_s=_PROJECT_REPLACE_TIMEOUT_S, check=check_publish
-        )
+    with replacement_identity(stage, project), _lifecycle_guard(lp):
+        _replace_unchanged(stage, project, check_publish)
 
 
 def _publish_over_reserved_name(stage: str | Path, destination: str | Path) -> None:

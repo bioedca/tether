@@ -848,11 +848,12 @@ def test_the_tries_of_a_project_replace_end_before_another_process_stops_waiting
     assert lock._GUARD_ACQUIRE_TIMEOUT_S == 5.0
 
 
+@pytest.mark.parametrize("write_s", [0.0, 4.0])
 @pytest.mark.parametrize("windows", [True, False])
 def test_a_refused_replace_of_the_lock_file_is_tried_again_for_5_s_only_on_windows(
-    tmp_path: Path, monkeypatch, windows: bool
+    tmp_path: Path, monkeypatch, windows: bool, write_s: float
 ) -> None:
-    """The lock file shares the rule of the project's replace and keeps its own limit (#2370)."""
+    """The lock file keeps its own limit, which includes the write of its text (#2370)."""
     now = 0.0
     tries: list[float] = []
 
@@ -864,6 +865,13 @@ def test_a_refused_replace_of_the_lock_file_is_tried_again_for_5_s_only_on_windo
         tries.append(now)
         raise PermissionError("destination is busy")
 
+    real_write_text = Path.write_text
+
+    def slow_write_text(path, *args, **kwargs):
+        sleep(write_s)
+        return real_write_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", slow_write_text)
     monkeypatch.setattr(lock, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
     monkeypatch.setattr(lock, "_RETRY_SHARING_REFUSALS", windows)
     monkeypatch.setattr(lock.os, "replace", refuse)
@@ -874,7 +882,7 @@ def test_a_refused_replace_of_the_lock_file_is_tried_again_for_5_s_only_on_windo
     if windows:
         assert 4.9 < tries[-1] <= 5.0
     else:
-        assert tries == [0.0]
+        assert tries == [write_s]
     assert list(tmp_path.iterdir()) == []
 
 
