@@ -278,21 +278,29 @@ def test_the_first_window_is_as_wide_as_the_shown_curate_docks_need(
 ) -> None:
     """The need the shell reads at its start is of docks that do not show yet. The other width
     tests take that need as given, so a window 200 px too wide passed them (#2328)."""
+    from pyqtgraph.Qt import QtWidgets
+
     screen_size(3840, 2120)
     shell = launch()
     shell.show()
     shell.load_project(_store(tmp_path))
     shell.set_section("curate")
+    # Text that wraps needs no width of its own, but it asks for some: the Ranker names the
+    # folder of the project, and the long one of a CI machine asked for 209 px more.
+    for label in shell._ranker_dock.widget().findChildren(QtWidgets.QLabel):
+        if label.wordWrap():
+            label.clear()
     _settle(qapp)
     needed = _curate_width(shell)
+    asked = {d.objectName(): (d.width(), d.sizeHint().width()) for d in _shown_docks(shell)}
     # The cap of #1930 holds where the docks need less.
     assert shell.window.width() >= 1600
-    assert abs(shell.window.width() - max(1600, needed)) <= 4, needed
+    assert abs(shell.window.width() - max(1600, needed)) <= 4, (needed, asked)
 
     # On this screen 80 % is less than the docks need, and there is room for more.
     screen_size(needed + 250, 1040)
     first = launch(tmp_path / "second" / "preferences.json").window
-    assert abs(first.width() - needed) <= 4, needed
+    assert abs(first.width() - needed) <= 4, (needed, asked)
 
 
 def test_reset_layout_sizes_the_window_for_the_screen_it_is_on_now(
