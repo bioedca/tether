@@ -187,12 +187,43 @@ def _site_line(site: str) -> str:
     return f"Site: production ({SITES[site]})"
 
 
+def _escaped(text: str) -> str:
+    """Return ``text`` with each character that cannot be printed as an escape (#2350).
+
+    A project can come from another person, and an answer comes from Zenodo, so neither may
+    act on the terminal. The rule is the one of ``tether status``.
+    """
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    return _printable(text)
+
+
 def _label(command: str, sandbox: bool) -> str:  # noqa: FBT001 - the --sandbox switch
     """Return the name of a deposit form in an error, with its site."""
     return f"{command} ({site_name(sandbox)} site)"
 
 
 # --- tether package ---------------------------------------------------------------------------
+
+
+def _add_record_options(parser: argparse.ArgumentParser) -> None:
+    """Add the options that name the analysis sets and the results of a package (#1853)."""
+    parser.add_argument(
+        "--analysis-set",
+        action="append",
+        dest="analysis_sets",
+        metavar="SET/vN",
+        help="also put version N of this analysis set in the package, by the name or the id of "
+        "the set, with each project that takes part in it (repeat for each)",
+    )
+    parser.add_argument(
+        "--result",
+        action="append",
+        dest="results",
+        metavar="N",
+        help="also put result snapshot N in the package, by its number or its id, with its data "
+        "tables and its analysis set (repeat for each)",
+    )
 
 
 def add_package_create_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
@@ -216,6 +247,7 @@ def add_package_create_parser(subparsers: argparse._SubParsersAction, summary: s
         metavar="FILE",
         help="a map file that a calibration of the projects used (repeat for each)",
     )
+    _add_record_options(create)
     create.add_argument(
         "--download",
         action="store_true",
@@ -230,6 +262,8 @@ def package_create_request(args: argparse.Namespace) -> PackageCreateRequest:
         projects=tuple(args.projects),
         output=args.output,
         map_files=tuple(args.map_files or ()),
+        analysis_sets=tuple(args.analysis_sets or ()),
+        results=tuple(args.results or ()),
         download=args.download,
     )
 
@@ -241,6 +275,10 @@ def run_package_create(args: argparse.Namespace) -> int:
         return code
     print(f"Wrote the package {result.output}: {result.files} files, {result.size} bytes")
     print(f"  manifest SHA-256: {result.manifest_sha256}")
+    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+    for note in result.notes:  # it holds names that the project stores
+        print(f"  note: {_printable(note)}")
     return 0
 
 
@@ -266,6 +304,7 @@ def add_package_check_parser(subparsers: argparse._SubParsersAction, summary: st
         metavar="FILE",
         help="a map file that a calibration of the projects used (repeat for each)",
     )
+    _add_record_options(check)
     check.add_argument(
         "--download",
         action="store_true",
@@ -281,6 +320,8 @@ def package_check_request(args: argparse.Namespace) -> PackageCheckRequest:
     return PackageCheckRequest(
         projects=tuple(args.projects),
         map_files=tuple(args.map_files or ()),
+        analysis_sets=tuple(args.analysis_sets or ()),
+        results=tuple(args.results or ()),
         report=args.report,
         download=args.download,
     )
@@ -590,10 +631,8 @@ def deposit_status_request(args: argparse.Namespace) -> DepositStatusRequest:
 
 def _remote_text(remote: RemoteDeposit) -> str:
     """Return the state that Zenodo gave, with the DOI of a published record (#2006)."""
-    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
-
     doi = f", {remote.doi}" if remote.published and remote.doi else ""
-    return _printable(f"{remote.state}{doi}")
+    return f"{remote.state}{doi}"
 
 
 def run_deposit_status(args: argparse.Namespace) -> int:
@@ -610,19 +649,21 @@ def run_deposit_status(args: argparse.Namespace) -> int:
     for state in result.deposits:
         row = state.record
         if state.error:
-            print(f"Deposit {row.deposit_id}: {row.state}; {state.error}")
+            print(_escaped(f"Deposit {row.deposit_id}: {row.state}; {state.error}"))
             if state.remote is not None:
-                print(f"  on Zenodo: {_remote_text(state.remote)}")
+                print(_escaped(f"  on Zenodo: {_remote_text(state.remote)}"))
         elif row.is_draft:
             remote = state.remote
             files = len(remote.files) if remote is not None else 0
             shown = remote.state if remote is not None else "not read"
-            print(f"Deposit {row.deposit_id}: draft; Zenodo shows {shown}, {files} files")
+            line = f"Deposit {row.deposit_id}: draft; Zenodo shows {shown}, {files} files"
+            print(_escaped(line))
         else:
             now = " (stored now)" if state.stored else ""
-            print(f"Deposit {row.deposit_id}: published{now}: {row.doi}, {row.record_url}")
+            line = f"Deposit {row.deposit_id}: published{now}: {row.doi}, {row.record_url}"
+            print(_escaped(line))
             if row.is_publication:
-                print(f"  citation: {row.citation()}")
+                print(_escaped(f"  citation: {row.citation()}"))
     return 1 if result.problem() else 0
 
 
@@ -643,6 +684,20 @@ def add_deposit_publish_parser(subparsers: argparse._SubParsersAction) -> None:
     publish.add_argument("--sandbox", action="store_true", help=_SANDBOX_HELP)
 
 
+def _publish_error(args: argparse.Namespace, error: Exception) -> str:
+    """Return ``error`` escaped, but the status command that can end it as it is quoted.
+
+    An error can hold a message of Zenodo or a stored DOI. The command holds only what the
+    person typed, and an escape in it would name another path (#2006).
+    """
+    given = {"--package": args.package, "--deposit-id": args.deposit_id}
+    later = f"\n  {command_line('status', args.project, options=given, sandbox=args.sandbox)}"
+    text = str(error)
+    if text.endswith(later):
+        return _escaped(text.removesuffix(later)) + later
+    return _escaped(text)
+
+
 def run_deposit_publish(args: argparse.Namespace) -> int:
     """Handle ``tether deposit publish``: exit 0, 1 or 2."""
     from tether.services.deposit import publish  # noqa: PLC0415
@@ -651,17 +706,18 @@ def run_deposit_publish(args: argparse.Namespace) -> int:
     try:
         result = publish(args.project, args.package, args.deposit_id, sandbox=args.sandbox)
     except RequestRefused as exc:
-        print(f"tether {label}: {exc}", file=sys.stderr)
+        print(f"tether {label}: {_publish_error(args, exc)}", file=sys.stderr)
         return 2
     except CommandFailed as exc:
-        print(f"tether {label}: {exc}", file=sys.stderr)
+        print(f"tether {label}: {_publish_error(args, exc)}", file=sys.stderr)
         return 1
     row, publication = result.record, result.publication
     print(_site_line(result.site))
-    print(f"Published the draft {row.deposit_id}: {publication.doi}, {publication.record_url}")
+    line = f"Published the draft {row.deposit_id}: {publication.doi}, {publication.record_url}"
+    print(_escaped(line))
     print("  A publication cannot be undone. The project stores the record.")
     if row.is_publication:
-        print(f"  citation: {row.citation()}")
+        print(_escaped(f"  citation: {row.citation()}"))
     else:
         print("  This is a test on the sandbox site: its DOI does not resolve.")
     return 0

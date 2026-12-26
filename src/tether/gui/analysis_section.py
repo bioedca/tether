@@ -369,9 +369,6 @@ _TWO_STATE_PLOTS = frozenset(
     }
 )
 
-#: The PRD's code at the end of a registry title, such as ``(A2b)`` (#1974).
-_PRD_CODE = re.compile(r"\s*\(([A-Z]\d+[a-z]?)\)$")
-
 #: Why *Remove* is off while a project is open: no series of the layer list is selected.
 NO_SERIES_TEXT = "Not available: no series is selected. Select a series in the layer list first."
 
@@ -484,12 +481,6 @@ STATE_CHOICE_TIP = (
     "Each state of the idealization model by its apparent E level, the mean the model "
     "fitted for it, lowest first. The number in brackets is the state's index."
 )
-
-
-def _name_and_code(title: str) -> tuple[str, str | None]:
-    """Split a registry title into the plot's name and its PRD code, if it has one (#1974)."""
-    match = _PRD_CODE.search(title)
-    return (title, None) if match is None else (title[: match.start()], match.group(1))
 
 
 def _plot_list(before_open: Callable[[], None]) -> Any:
@@ -1054,7 +1045,7 @@ class AnalysisSection:
             heading.setFont(font)
             entries.appendRow(heading)
             for plot_id in plot_ids:
-                entry = QtGui.QStandardItem(_name_and_code(plot_spec(plot_id).title)[0])
+                entry = QtGui.QStandardItem(plot_spec(plot_id).title)
                 entry.setEditable(False)
                 entry.setData(plot_id, QtCore.Qt.ItemDataRole.UserRole)
                 entry.setData(PLOT_DESCRIPTIONS[plot_id], self._description_role)
@@ -1185,9 +1176,10 @@ class AnalysisSection:
         apparent_row.addWidget(self._apparent_label, 1)
         self._go_to_button = QtWidgets.QPushButton(GO_TO_CORRECTIONS_TEXT)
         self._go_to_button.setObjectName("analysis-go-to-corrections")
-        self._go_to_button.setVisible(go_to_corrections is not None)
         self._go_to_button.clicked.connect(lambda _c=False: self.go_to_corrections())
         apparent_row.addWidget(self._go_to_button)
+        # In the row first: a button with no parent would show as a window (#2190).
+        self._go_to_button.setVisible(go_to_corrections is not None)
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
         # The model the plot changed to when a fit it asked for ended (#1978).
@@ -2269,7 +2261,7 @@ class AnalysisSection:
 
         if self._project is None:
             return
-        words = _name_and_code(plot_spec(self.plot_id).title)[0].lower()
+        words = plot_spec(self.plot_id).title.lower()
         name = f"{self._project.stem}-{re.sub(r'[^a-z0-9]+', '-', words).strip('-')}"
         folder = self._export_folder or self._project.absolute().parent
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
@@ -2468,8 +2460,8 @@ class AnalysisSection:
         drawn_n = dict(outcome.results)
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
-        for series in self._series:
-            wanted = selected_keys(self._project, series.selection)
+        keys = selected_keys(self._project, [series.selection for series in self._series])
+        for series, wanted in zip(self._series, keys, strict=True):
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())
@@ -2605,7 +2597,7 @@ class AnalysisSection:
         lines = [f"{PLOT_DESCRIPTIONS[plot_id]}.", *([f"{reason}."] if reason else [])]
         combo.setItemData(row, reason, self._reason_role)
         combo.setItemData(row, " ".join(lines), QtCore.Qt.ItemDataRole.AccessibleDescriptionRole)
-        code = _name_and_code(plot_spec(plot_id).title)[1]
+        code = plot_spec(plot_id).code
         if self._expert and code is not None:
             lines.append(f"PRD code: {code}.")
         combo.setItemData(row, "\n".join(lines), QtCore.Qt.ItemDataRole.ToolTipRole)

@@ -50,6 +50,15 @@ def _state(path) -> str:
     return read_correction_state(path).state.value
 
 
+def _words(state: str) -> str:
+    """The words of a correction state, as every line of the window gives them (#2142)."""
+    from tether.gui.corrected_review import state_words
+
+    words = state_words(state)
+    assert "_" not in words and state not in words
+    return words
+
+
 def test_the_text_needs_no_qt_and_names_the_state_and_the_snapshot() -> None:
     from tether.gui.corrected_review import review_text
     from tether.project.correction_states import Actor
@@ -58,7 +67,8 @@ def test_the_text_needs_no_qt_and_names_the_state_and_the_snapshot() -> None:
 
     assert review_text(None) == "No project is open."
     text = review_text(ReviewStatus("CORRECTED_REVIEW", None, None, None))
-    assert "CORRECTED_REVIEW" in text and "No review snapshot yet." in text
+    assert "the traces in corrected E wait for your review. Next: " in text
+    assert "CORRECTED_REVIEW" not in text and "No review snapshot yet." in text
     snapshot = ReviewSnapshot(
         3,
         "project",
@@ -81,15 +91,14 @@ def test_the_text_needs_no_qt_and_names_the_state_and_the_snapshot() -> None:
 
 def test_each_correction_state_reads_in_plain_words_with_the_next_action() -> None:
     """The state line names the state in words, and the next action unless corrected
-    analysis is allowed; the name of the state stays, as ``tether status`` prints it (#1969)."""
+    analysis is allowed (#1969). It shows no name of a state (#2142)."""
     from tether.gui.corrected_review import state_line
     from tether.project.correction_states import CorrectionState
 
     for state in CorrectionState:
         line = state_line(state.value)
-        assert line.startswith("Corrections: ") and f"({state.value})" in line
-        words = line.removeprefix("Corrections: ").split(f" ({state.value})")[0]
-        assert "_" not in words, line
+        assert line.startswith(f"Corrections: {_words(state.value)}. ")
+        assert "_" not in line, line
         assert ("Next: " in line) == (state is not CorrectionState.ANALYSIS_READY), line
     assert "could not be read" in state_line(None)
 
@@ -147,16 +156,19 @@ def test_finish_review_stores_the_snapshot_and_a_label_edit_returns_to_review(
     button = page.finish_button
     assert button.text() == FINISH_TEXT
     assert button.isEnabled(), button.toolTip()
-    assert "CORRECTED_REVIEW" in page.status_label.text()
+    assert _words("CORRECTED_REVIEW") in page.status_label.text()
 
     shell.set_curator_name("Rev Iewer")
     assert shell.finish_review(), shell.messages.latest.text
     assert _state(path) == "ANALYSIS_READY"
     snapshot = review_snapshot_in_force(path)
     assert snapshot is not None and snapshot.finished_by.name == "Rev Iewer"
+    assert shell.messages.latest.text == (
+        "Review finished: snapshot 1 of correction version 1; corrected analysis is allowed"
+    )
     assert "Review snapshot 1" in page.status_label.text()
     assert not button.isEnabled()
-    assert "ANALYSIS_READY" in button.toolTip()
+    assert _words("ANALYSIS_READY") in button.toolTip()
 
     # An edit of a label, through the project handle the window writes with, returns the
     # project to the review.
@@ -208,8 +220,8 @@ def test_finish_review_before_the_review_is_refused(shell, tmp_path) -> None:
     assert shell.load_project(project.path) is not None
     button = shell.review_page.finish_button
     assert not button.isEnabled()
-    assert "GAMMA_REVIEW" in button.toolTip()
-    assert "GAMMA_REVIEW" in shell.review_page.status_label.text()
+    assert _words("GAMMA_REVIEW") in button.toolTip()
+    assert _words("GAMMA_REVIEW") in shell.review_page.status_label.text()
 
 
 def test_the_corrected_review_dock_does_not_widen_the_smallest_window(shell, tmp_path) -> None:
@@ -322,20 +334,23 @@ def test_apply_applies_the_approved_version(shell, qtbot, tmp_path) -> None:
     assert button.text() == APPLY_TEXT
     assert button.isEnabled(), button.toolTip()
     assert page.stale_label.isHidden()
-    assert "CALIBRATION_APPROVED" in page.status_label.text()
+    assert _words("CALIBRATION_APPROVED") in page.status_label.text()
 
     before = shell_mod._project_owner_key(path)
     assert shell.apply_correction_version(), shell.messages.latest.text
     _wait(shell, qtbot)
     assert _state(path) == "CORRECTED_REVIEW"
-    assert "Correction version 1 applied to 12 molecules" in shell.messages.latest.text
+    assert shell.messages.latest.text == (
+        "Correction version 1 applied to 12 molecules; "
+        "the traces in corrected E wait for your review"
+    )
     after = shell_mod._project_owner_key(path)
     assert after != before
     assert shell._claimed_project_key == after
     # The gates read the project again once the write settles.
-    qtbot.waitUntil(lambda: "CORRECTED_REVIEW" in button.toolTip(), timeout=5_000)
+    qtbot.waitUntil(lambda: _words("CORRECTED_REVIEW") in button.toolTip(), timeout=5_000)
     assert not button.isEnabled()
-    assert "CORRECTED_REVIEW" in button.toolTip()
+    assert _words("CORRECTED_REVIEW") in button.toolTip()
     assert page.finish_button.isEnabled(), page.finish_button.toolTip()
 
 
@@ -372,7 +387,7 @@ def test_apply_before_an_approval_is_refused(shell, tmp_path) -> None:
     assert shell.load_project(project.path) is not None
     button = shell.review_page.apply_button
     assert not button.isEnabled()
-    assert "GAMMA_REVIEW" in button.toolTip()
+    assert _words("GAMMA_REVIEW") in button.toolTip()
     assert not shell.apply_correction_version()
     assert "Apply correction version unavailable" in shell.messages.latest.text
 
@@ -403,7 +418,7 @@ def test_evidence_changed_and_calculate_again_lead_back_from_a_stale_version(
     assert (changed.text(), again.text()) == (CHANGED_TEXT, AGAIN_TEXT)
     assert changed.isEnabled(), changed.toolTip()
     assert not again.isEnabled()
-    assert "CORRECTED_REVIEW" in again.toolTip()
+    assert _words("CORRECTED_REVIEW") in again.toolTip()
     assert not page.finish_button.isEnabled()
     assert not page.stale_label.isHidden()
     assert page.stale_label.text().startswith("A version the review depends on is stale")
@@ -415,17 +430,19 @@ def test_evidence_changed_and_calculate_again_lead_back_from_a_stale_version(
     changed.click()
     assert _state(path) == "CALIBRATION_STALE"
     assert "Calibration evidence changes sent" in shell.messages.latest.text
+    assert "; the corrections are out of date. Click" in shell.messages.latest.text
     assert not changed.isEnabled()
-    assert "CALIBRATION_STALE" in changed.toolTip()
+    assert _words("CALIBRATION_STALE") in changed.toolTip()
     assert again.isEnabled(), again.toolTip()
     assert page.stale_label.isHidden()
-    assert "CALIBRATION_STALE" in page.status_label.text()
+    assert _words("CALIBRATION_STALE") in page.status_label.text()
 
     again.click()
     assert _state(path) == "GAMMA_REVIEW"
-    assert "the project is GAMMA_REVIEW" in shell.messages.latest.text
+    done = f"Calculated again; {_words('GAMMA_REVIEW')} ("
+    assert shell.messages.latest.text.startswith(done)
     assert not again.isEnabled()
-    assert "GAMMA_REVIEW" in again.toolTip()
+    assert _words("GAMMA_REVIEW") in again.toolTip()
 
 
 def test_evidence_changed_is_off_while_the_review_is_current(shell, tmp_path) -> None:

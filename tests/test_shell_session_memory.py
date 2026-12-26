@@ -221,12 +221,18 @@ def screen_size(monkeypatch):
     return _set
 
 
-@pytest.mark.parametrize(
-    ("screen", "width"), [((1280, 720), 1024), ((1920, 1040), 1536), ((3840, 2120), 1600)]
-)
-def test_the_first_window_is_sized_from_the_screen(
-    launch, qapp, screen_size, screen, width
-) -> None:
+def _first_width(shell, screen_width: int) -> int:
+    """The width of a first start: 80 % of the screen, at most the cap, and as much more as the
+    section bar and the docks of Curate need, as far as the screen allows (#1930, #2144)."""
+    from tether.gui.shell import _FIRST_SIZE_CAP, _FRAME_ROOM
+
+    share = min(int(0.8 * screen_width), _FIRST_SIZE_CAP[0])
+    need = max(share, shell.section_bar.sizeHint().width(), shell._curate_need)
+    return max(min(need, screen_width - _FRAME_ROOM[0]), shell.window.minimumSizeHint().width())
+
+
+@pytest.mark.parametrize("screen", [(1280, 720), (1920, 1040), (3840, 2120)])
+def test_the_first_window_is_sized_from_the_screen(launch, qapp, screen_size, screen) -> None:
     from tether.gui.shell import _FIRST_SIZE_CAP
 
     assert _FIRST_SIZE_CAP == (1600, 1000)
@@ -234,10 +240,7 @@ def test_the_first_window_is_sized_from_the_screen(
     shell = launch()
     shell.show()
     _settle(qapp)
-    # 80 % of the screen, at most the cap; the section bar (as far as the screen allows) and
-    # the docks can ask for more on a wide font.
-    bar_width = min(shell.section_bar.sizeHint().width(), screen[0])
-    assert shell.window.width() == max(width, bar_width, shell.window.minimumSizeHint().width())
+    assert shell.window.width() == _first_width(shell, screen[0])
     assert shell.window.height() >= int(min(0.8 * screen[1], _FIRST_SIZE_CAP[1]))
     assert shell.window.height() <= max(screen[1], shell.window.minimumSizeHint().height())
     # Every section button shows whole, none in the overflow menu of the bar.
@@ -256,14 +259,222 @@ def test_reset_layout_sizes_the_window_for_the_screen_it_is_on_now(
     shell = launch()
     shell.show()
     _settle(qapp)
-    assert shell.window.width() == 1600
+    first = shell.window.width()
+    assert first == _first_width(shell, 3840)
     # The window goes to a smaller screen, then back to the first one.
     screen_size(1280, 720)
     shell.reset_layout_action.trigger()
-    assert shell.window.width() == max(1024, shell.window.minimumSizeHint().width())
+    assert shell.window.width() == _first_width(shell, 1280)
     screen_size(3840, 2120)
     shell.reset_layout_action.trigger()
-    assert shell.window.width() == 1600
+    assert shell.window.width() == first
+
+
+@pytest.fixture
+def usable_area(monkeypatch):
+    """A screen whose usable area starts below and right of its corner, as beside a taskbar."""
+    from types import SimpleNamespace
+
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    area = QtCore.QRect(60, 57, 1920, 1023)
+    screen = SimpleNamespace(availableGeometry=lambda: QtCore.QRect(area))
+    monkeypatch.setattr(QtWidgets.QMainWindow, "screen", lambda _window: screen)
+    return area
+
+
+def test_the_first_geometry_has_a_place_before_the_window_shows(launch, usable_area) -> None:
+    """With no place given, Windows chose one, scaled the size for another screen and put the
+    top of the window above the usable area (#2144)."""
+    from pyqtgraph.Qt import QtCore
+
+    window = launch().window
+    assert not window.isVisible()
+    assert window.testAttribute(QtCore.Qt.WidgetAttribute.WA_Moved)
+
+    from tether.gui.shell import _FRAME_ROOM
+
+    frame = QtCore.QRect(window.pos(), window.size() + QtCore.QSize(*_FRAME_ROOM))
+    assert usable_area.contains(frame), (usable_area, frame)
+    # In the middle, to a pixel.
+    assert abs((frame.center() - usable_area.center()).x()) <= 1
+    assert abs((frame.center() - usable_area.center()).y()) <= 1
+
+
+def test_reset_layout_returns_the_window_to_its_first_place(launch, qapp, usable_area) -> None:
+    window = (shell := launch()).window
+    first = window.pos()
+    shell.show()
+    _settle(qapp)
+    window.move(usable_area.left() + 200, usable_area.top() - 57)
+    _settle(qapp)
+    assert window.pos() != first
+    shell.reset_layout_action.trigger()
+    _settle(qapp)
+    assert window.pos() == first
+
+
+@pytest.mark.parametrize("through", ["curate", "prepare", "analyze"])
+@pytest.mark.parametrize("screen", [(1920, 1040), (1366, 728)])
+def test_showing_the_curate_docks_keeps_the_window_width(
+    launch, tmp_path, qapp, screen_size, screen, through
+) -> None:
+    """The fit of the docks widened the first window as a project opened (#2144)."""
+    screen_size(*screen)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    first = shell.window.width()
+    shell.set_section(through)
+    shell.load_project(_store(tmp_path))
+    _settle(qapp)
+    shell.set_section("curate")
+    _settle(qapp)
+    assert {"curate-browser", "curate-ranker"} <= {d.objectName() for d in _shown_docks(shell)}
+    assert shell.window.width() == first
+
+
+def test_the_docks_do_not_widen_a_window_the_user_made_narrower(
+    launch, tmp_path, qapp, screen_size
+) -> None:
+    screen_size(1920, 1040)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    # Narrower than the docks ask for, and wider than the least they take.
+    width = int(0.85 * shell.window.width())
+    shell.window.resize(width, shell.window.height())
+    shell.load_project(_store(tmp_path))
+    _settle(qapp)
+    assert shell.window.minimumSizeHint().width() < width
+    assert shell.window.width() == width
+    assert 2 * shell.section_stack.width() >= width
+
+
+#: Why a project is read-only, with the long path and computer name of a live check (#2144).
+_LOCK_REASON = (
+    "write lock unavailable: /private/tmp/user-501/s/622935351474/scratchpad/tmp.XGq1/"
+    "m.tether.lock is locked: held by curator@dhcp-10-0-0-130.wireless.university.example.private "
+    "(pid 38925, acquired 2026-12-24T13:48:46.115651+00:00); a running Tether process on this "
+    "computer holds it (pid 38925); close that window to write here"
+)
+
+
+def _cut_labels(dock) -> list[str]:
+    """The wrapped texts of ``dock`` that get less height than they need."""
+    from pyqtgraph.Qt import QtWidgets
+
+    return [
+        label.text()
+        for label in dock.findChildren(QtWidgets.QLabel)
+        if label.isVisible()
+        and label.wordWrap()
+        and label.text()
+        and label.height() < label.heightForWidth(label.width())
+    ]
+
+
+def _open_ranked(shell, path, qtbot, qapp) -> None:
+    assert shell.load_project(path) is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    _settle(qapp)
+
+
+@pytest.mark.parametrize("screen", [(1920, 1040), (1366, 728)])
+def test_a_read_only_window_keeps_its_width_and_shows_its_reason_whole(
+    launch, qtbot, tmp_path, qapp, screen_size, monkeypatch, screen
+) -> None:
+    """The names of the user and the computer that hold the lock were one long word, which held
+    the docks wide: the window grew, or the list and the banner were cut (#2144)."""
+    from test_services_ranking import ranked_store
+    from tether.gui.shell import TetherShell
+
+    screen_size(*screen)
+    path = ranked_store(tmp_path)[0].path
+    writable = launch()
+    writable.show()
+    _open_ranked(writable, path, qtbot, qapp)
+
+    set_reason = TetherShell._set_read_only_reason
+    monkeypatch.setattr(
+        TetherShell,
+        "_set_read_only_reason",
+        lambda shell, reason: set_reason(shell, reason and _LOCK_REASON),
+    )
+    second = launch(tmp_path / "second" / "preferences.json")
+    second.show()
+    _settle(qapp)
+    first = second.window.width()
+    _open_ranked(second, path, qtbot, qapp)
+    assert second.read_only_banner.text() == f"Read-only project: {_LOCK_REASON}"
+    assert second.window.width() == first
+    assert second.browser_dock.width() == writable.browser_dock.width()
+    if screen[0] == 1920:
+        # The lower screen has no height for all of it.
+        assert _cut_labels(second.browser_dock) == []
+        table = second.molecule_list
+        assert table.viewport().height() >= 3 * table.verticalHeader().defaultSectionSize()
+
+
+#: The header of a search in a live check, where many features had one value (#2144).
+_SIMILAR_HEADER = (
+    "Traces like mol-9 in its movie, the nearest first: 9 molecules.\n"
+    "The distance reads these features, each scaled to the same spread: Total intensity, "
+    "mean(D + A), Signal-to-noise, mean(D + A) / std(D + A), Mean apparent E, Variance of "
+    "apparent E, Donor-acceptor correlation at lag 0, |Cross-correlation| at lag 1, Distance "
+    "to the nearest spot.\n"
+    "These have one value for every molecule, so they add nothing: Analysis window, Second "
+    "molecule in the aperture, Lifetime of the acceptor in frames."
+)
+
+
+@pytest.mark.parametrize("screen", [(2560, 1480), (1366, 728)])
+def test_find_similar_keeps_the_window_width_and_shows_its_text_whole(
+    launch, qtbot, tmp_path, qapp, screen_size, monkeypatch, screen
+) -> None:
+    """The dock that Find similar adds asked for the width of its longest line, and in a window
+    that kept its width its text was cut and its table showed one row (#2144)."""
+    from test_services_ranking import ranked_store
+    from tether.gui import similar_panel
+
+    monkeypatch.setattr(similar_panel, "header_text", lambda *_args, **_options: _SIMILAR_HEADER)
+    screen_size(*screen)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    first = shell.window.width()
+    _open_ranked(shell, ranked_store(tmp_path)[0].path, qtbot, qapp)
+    _attach_wide_movie_dock(shell)
+    # As high as the controls of the movie viewer.
+    shell._movie_dock_widget.widget().setMinimumHeight(145)
+    shell.molecule_list.setCurrentRow(0)
+    assert shell.find_similar().results
+    _settle(qapp)
+    dock, panel = shell._similar_dock, shell._similar_panel
+    assert dock.isVisible()
+    assert shell.window.width() == first
+    assert _cut_labels(dock) == []
+    assert panel.table.viewport().height() >= 2 * panel.table.rowHeight(0)
+    assert panel.table.horizontalScrollBar().maximum() == 0
+    if screen[0] == 2560:
+        # The lower screen has no height for all of it, and there the panel scrolls.
+        assert panel.widget.verticalScrollBar().maximum() == 0
+
+
+def test_a_long_computer_name_does_not_widen_a_dock(qapp) -> None:
+    from tether.gui.ranker_panel import RankerPanel, _breakable, path_label
+
+    panel = RankerPanel()
+    least = panel.widget.minimumSizeHint().width()
+    panel.set_offer(_LOCK_REASON)
+    assert panel.widget.minimumSizeHint().width() == least
+    assert panel.offer_text == _LOCK_REASON
+    label = path_label()
+    label.setText(_LOCK_REASON)
+    assert label.minimumSizeHint().width() < least
+    assert label.text() == _LOCK_REASON
+    # A number stays on one line.
+    assert _breakable("Score 0.870") == "Score 0.870"
 
 
 def test_the_first_window_shows_the_start_page_whole_on_a_desktop_screen(
@@ -292,7 +503,7 @@ def test_a_stored_size_wins_over_the_size_from_the_screen(launch, qapp, screen_s
     _settle(qapp)
     assert second.window.size() == stored
     second.reset_layout_action.trigger()
-    assert second.window.width() == 1536
+    assert second.window.width() == _first_width(second, 1920)
 
 
 def test_reset_layout_returns_a_dock_built_later_to_its_default_place(launch) -> None:

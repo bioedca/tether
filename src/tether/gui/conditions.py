@@ -239,8 +239,9 @@ class ConditionKeyEditor:
         #: The technical note, shown at the Expert detail level only (#1968).
         self._expert_note = QtWidgets.QLabel(_EDITOR_TECHNICAL_NOTE if expert else "")
         self._expert_note.setWordWrap(True)
-        self._expert_note.setVisible(expert)
+        # In the layout first: a widget with no parent would show as a window (#2190).
         layout.addWidget(self._expert_note)
+        self._expert_note.setVisible(expert)
 
         completions = completions or {}
         self._combos: dict[str, QtWidgets.QComboBox] = {}
@@ -494,6 +495,7 @@ class ConditionValidationDialog:
 
         self._apply_detail_level()
         self.refresh()
+        self._fit_to_table()
 
     # --- accessors (test seams) -------------------------------------------- #
 
@@ -585,6 +587,27 @@ class ConditionValidationDialog:
         return self._row_ids[row]
 
     # --- behaviour --------------------------------------------------------- #
+
+    def _fit_to_table(self) -> None:
+        """Open wide enough for every column shown, as far as the screen allows (#2271).
+
+        This sets the first size only, so a width that the user drags to is kept.
+        """
+        from pyqtgraph.Qt import QtGui
+
+        self._dialog.ensurePolished()
+        table = self._table
+        margins = self._dialog.layout().contentsMargins()
+        # Room for the vertical bar too: a later edit can add the row that brings it.
+        bar = table.verticalScrollBar().sizeHint().width()
+        columns = table.horizontalHeader().length() + 2 * table.frameWidth()
+        size = self._dialog.sizeHint()
+        size.setWidth(max(size.width(), columns + bar + margins.left() + margins.right()))
+        # The dialog opens on the screen of its parent. Never ask the dialog for its screen:
+        # PySide ties the screen object to it, and a later call crashes once it is deleted.
+        parent = self._dialog.parentWidget()
+        screen = QtGui.QGuiApplication.primaryScreen() if parent is None else parent.screen()
+        self._dialog.resize(size.boundedTo(screen.availableSize()))
 
     def _on_materialize(self) -> None:
         """Materialize button slot — guarded so a refused/failed write reports, not escapes.

@@ -242,7 +242,7 @@ The series **All molecules** shows in the **Layers** list, the histogram shows b
 status bar reads:
 
 ```text
-FRET-efficiency histogram (A1) — All molecules: 2 molecule(s)
+FRET-efficiency histogram — All molecules: 2 molecule(s)
 ```
 
 There are two molecules, because the histogram leaves out the one that you rejected. Together

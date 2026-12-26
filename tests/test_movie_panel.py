@@ -156,6 +156,16 @@ def test_panel_displays_movie_headless(qtbot) -> None:  # qtbot: ensure a QAppli
         # the napari Qt main window is exposed for embedding
         assert panel.qt_window is not None
 
+        # once stopped, the canvas draws nothing, whatever Qt asks of it (#2196)
+        native = panel.viewer.window._qt_viewer.canvas.native
+        drawn: list[object] = []
+        native._vispy_canvas.events.draw.connect(drawn.append, position="first")
+        panel.stop_drawing()
+        native.initializeGL()
+        native.resizeGL(40, 30)
+        native.paintGL()
+        assert drawn == []
+
 
 @pytest.mark.gui
 @_needs_napari
