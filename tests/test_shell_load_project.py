@@ -1791,7 +1791,7 @@ def test_file_menu_exposes_open_close_and_quit(shell) -> None:
     assert labels == [
         "Ne&w project from a movie…",
         "&Open project…",
-        "Open &recent",
+        "O&pen recent",
         "&Close project",
         "&Import existing analysis…",
         "Save as &recipe…",

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import types
@@ -538,6 +539,21 @@ def test_a_failed_process_with_something_left_open_keeps_its_status(tmp_path: Pa
     assert "a test of this process left something open" in output
 
 
+def test_a_worker_that_ends_with_something_left_open_fails_the_run(tmp_path: Path) -> None:
+    """Each leg of CI runs in workers, and a worker's own status does not reach the run (#2075)."""
+    pytest.importorskip("xdist")
+    root = _tree(tmp_path, {"test_alpha.py": _LEAVES_OPEN})
+    workers = ("-p", "xdist", "-n", "2", "--dist", "load", "--max-worker-restart", "0")
+    code, output, report = _run(root, *workers)
+    assert code == pytest.ExitCode.TESTS_FAILED, output
+    found = re.findall(r"a test of worker (gw[01]) left something open: (.*)", output)
+    assert [line for _, line in found] == ["tether.gui.splash._LIVE holds ['a splash']"], output
+    # Every test still ran and passed, so only what was left open failed the run.
+    outcomes = _outcomes(report)
+    assert outcomes[("checks.test_alpha", "test_leaves_a_splash")] == "passed"
+    assert len(outcomes) == 9 and set(outcomes.values()) == {"passed", "skipped"}
+
+
 def test_one_process_for_every_module_is_not_checked_at_its_end(tmp_path: Path) -> None:
     """There the tests that read a registry see what each earlier module left, as before."""
     root = _tree(tmp_path, {"test_alpha.py": _LEAVES_OPEN})
@@ -576,11 +592,11 @@ def test_the_joined_report_goes_where_pytest_writes_its_own(tmp_path: Path) -> N
 # --- The name of the variable ---------------------------------------------------------------
 
 
-def test_the_workflow_sets_the_variable_that_the_plugin_reads() -> None:
-    """``tests/test_marker_contract.py`` pins the workflow's name. This pins the plugin's."""
+def test_the_contract_of_the_workflow_names_the_variable_that_the_plugin_reads() -> None:
+    """``tests/test_marker_contract.py`` refuses the workflow's name. This pins the plugin's."""
     assert processes.PROCESSES_ENV == "TETHER_PYTEST_PROCESSES"
-    workflow = (TESTS_DIR.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert workflow.count(f"          {processes.PROCESSES_ENV}: ${{{{ runner.os") == 1
+    contract = (TESTS_DIR / "test_marker_contract.py").read_text(encoding="utf-8")
+    assert contract.count(f'_PROCESSES_VARIABLE = "{processes.PROCESSES_ENV}"') == 1
 
 
 # --- The joined report and the command, in the cases that a review found ---------------------

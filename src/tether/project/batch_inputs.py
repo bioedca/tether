@@ -44,6 +44,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 
+from tether.project._guarded_publish import is_abandoned_reservation
 from tether.project.lock import file_identity
 
 __all__ = [
@@ -486,6 +487,15 @@ def output_stems(movies: Sequence[Path]) -> tuple[str, ...]:
             )
 
 
+def _is_free(output: Path) -> bool:
+    """Whether a run creates its project at ``output``, because no other file is there.
+
+    That is an absent output, and one where a killed publish left only its empty file
+    (#2366): the writer of a new project replaces that file. This only reads.
+    """
+    return not os.path.lexists(output) or is_abandoned_reservation(output)
+
+
 def describe_checkpoint(
     output: Path,
     *,
@@ -498,7 +508,8 @@ def describe_checkpoint(
     """Say what a batch run will do with the existing output ``output``, without writing.
 
     The answer follows the runner's per-stage checkpoint
-    ([`tether.project.batch.run_batch`][]): an absent output is ``new``; a complete one is
+    ([`tether.project.batch.run_batch`][]): an absent output is ``new``, and so is the empty
+    file that a killed publish left, without ``--overwrite`` (#2366); a complete one is
     skipped; a partial one resumes at its first missing stage; an output that holds no
     extraction is replaced only with ``--overwrite``, and fails also with it when it holds
     labels, tags or an audit log (#2199); under ``policy="fail"`` a saved extraction over
@@ -519,7 +530,7 @@ def describe_checkpoint(
     """
     from tether.project import batch  # noqa: PLC0415 - h5py only when an output exists
 
-    if not os.path.lexists(output):
+    if not os.path.lexists(output) or (not overwrite and is_abandoned_reservation(output)):
         return "new"
     try:
         batch._assert_output_not_newer(output)
@@ -643,13 +654,14 @@ def describe_append(
     """Say what an ``--into`` run will do with ``movie``, without writing (#1151).
 
     ``first`` is whether ``movie`` is the first of the run, which creates an absent
-    project. A movie already in the project is skipped; any other is appended. A project
-    written by a newer Tether, or one that cannot be read, is named as a failure.
-    ``acceptor`` is the acceptor movie of a pair whose donor is ``movie`` (#1609).
+    project. The empty file that a killed publish left counts as absent (#2366). A movie
+    already in the project is skipped; any other is appended. A project written by a newer
+    Tether, or one that cannot be read, is named as a failure. ``acceptor`` is the acceptor
+    movie of a pair whose donor is ``movie`` (#1609).
     """
     from tether.project import batch  # noqa: PLC0415 - h5py only when the project exists
 
-    if not os.path.lexists(project):
+    if _is_free(project):
         return "new project: will be created with this movie" if first else "will be appended"
     try:
         batch._assert_output_not_newer(project)

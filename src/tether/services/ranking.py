@@ -51,6 +51,10 @@ owner-curator. The UC3 loop is again in parts, so that no file is open while a m
 3. [`save_retrain`][] saves the model under its lock and records it in the project's
    ``/models`` ([`tether.project.model_artifact.ModelWriter.save`][]).
 
+The waiting seed of the condition, if the project holds one
+([`tether.project.pending_seeds`][]), goes into the first model that is saved after it
+(#1992, ADR-0182): [`read_retrain`][] reads it and [`save_retrain`][] settles it.
+
 The three parts give the model of
 [`train_condition_model`][tether.project.condition_model.train_condition_model] or
 [`retrain_condition_model`][tether.project.condition_model.retrain_condition_model] for the
@@ -68,8 +72,9 @@ and its command-line route is a later issue.
 
 from __future__ import annotations
 
+import logging
 import math
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -113,6 +118,8 @@ __all__ = [
     "save_retrain",
     "similar_traces",
 ]
+
+_log = logging.getLogger(__name__)
 
 #: ``feature name -> (label, unit)`` for the panel beside the trace, in the order of
 #: [`FEATURE_NAMES`][tether.ml.features.FEATURE_NAMES]. A feature that a newer cache records
@@ -220,7 +227,11 @@ class PresortFit:
     n_train, n_good:
         How many labeled molecules the model fitted on, and how many of them are accepts.
     reason:
-        Why no model was fitted, else ``None``; the two maps are then empty.
+        Why no model was fitted, else ``None``; the maps are then empty.
+    model_by_row:
+        The words that name the condition's model behind the score of each ``/molecules`` row
+        that such a model scored (#1920). A scored row that is not here has its score from the
+        fit of the project itself, on ``n_train`` labels.
     """
 
     rank_by_row: dict[int, int] = field(default_factory=dict)
@@ -228,6 +239,7 @@ class PresortFit:
     n_train: int = 0
     n_good: int = 0
     reason: str | None = None
+    model_by_row: dict[int, str] = field(default_factory=dict)
 
 
 #: Why there is no ranking, in the words of the docks: no Python name and no path (#1924).
@@ -449,13 +461,25 @@ def default_model_path(project_path: str | Path, condition_id: str) -> Path:
 
 
 def _owner_text(exc: BaseException) -> str:
+    """Return why this session cannot save the model, naming the session that can (#2374).
+
+    ``exc`` is the ``LockedError``. Every refresh of a lock stamps it again, so its time is when
+    the holder last renewed it. It is given in the time of this computer.
+    """
+    from tether.project.lock import DEFAULT_STALENESS_TIMEOUT_S  # noqa: PLC0415
+
     owner = getattr(exc, "owner", None)
     if owner is None:
         return "another session holds the model's lock"
-    stale = "; stale" if getattr(exc, "stale", False) else ""
+    when = owner.acquired_at()
+    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
+        when = when.astimezone()
+    renewed = when.strftime("%Y-%m-%d %H:%M %Z")
+    if getattr(exc, "stale", False):
+        renewed += f", more than {DEFAULT_STALENESS_TIMEOUT_S / 60:.0f} minutes ago"
     return (
-        f"{owner.user}@{owner.host} holds the model's lock (since {owner.timestamp}{stale}): "
-        "only the condition-owner curator saves the model"
+        f"{owner.user}@{owner.host} holds the model's lock (last renewed {renewed}), "
+        "and only that session can save the model"
     )
 
 
@@ -809,8 +833,9 @@ class RetrainRead:
     reason:
         Why no fit can run, in plain words, else ``None``.
     seed:
-        The seed from another condition that the training rows hold, for the fit to record
-        ([`tether.services.ranking_seed`][]; #644), else ``None``.
+        The waiting seed of the condition ([`tether.project.pending_seeds`][]), for the fit to
+        record (#644, #1992). ``None`` when no seed waits, or when ``parent`` has a seed record
+        of its own, which the fit carries forward.
     detail:
         The technical cause of ``reason``, for a log, or ``None``.
     needs_values:
@@ -863,7 +888,6 @@ def read_retrain(
     project: Any,
     *,
     video_id: str | None,
-    seed: SeedRecord | None = None,
 ) -> RetrainRead:
     """Read what a retrain of ``session``'s model fits on, on the thread that writes the project.
 
@@ -872,8 +896,9 @@ def read_retrain(
     lock) by the decay law, and reads the condition's training rows from every project the
     model records. A model file that the session does not trust ([`ModelSession`][]) is not
     unpickled. No exception for a retrain that cannot run: the result then carries the
-    ``reason``, for example how many labels a first fit still needs. ``seed`` is carried to
-    the fit, which records it on the model (#644).
+    ``reason``, for example how many labels a first fit still needs. The seed of the
+    condition that waits in the project goes to the fit, which records it on the model, unless
+    the model on disk has a seed record of its own (#644, #1992).
     """
     from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
@@ -883,6 +908,7 @@ def read_retrain(
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
+    from tether.project.pending_seeds import pending_seeds  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
@@ -935,6 +961,14 @@ def read_retrain(
         )
     except (OSError, SourceProjectUnavailableError, LockError) as exc:
         return RetrainRead(cid, parent=parent, reason=str(exc))
+    seed = None
+    if parent is None or parent.seed is None:
+        try:
+            seed = pending_seeds(project.path).get(cid)
+        except (OSError, KeyError, ValueError) as exc:
+            # No fit without it: the model would train on the seed's labels and not say so.
+            reason = "the waiting seed of the condition cannot be read"
+            return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:
         return RetrainRead(
@@ -998,7 +1032,8 @@ def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any
     Returns the SHA-256 of the file written, which the session then trusts. Raises what
     [`ModelWriter.save`][tether.project.model_artifact.ModelWriter.save] raises when the
     file on disk is unchanged; ``ModelNotRecordedError`` when the file was saved but the
-    reference was not; ``RuntimeError`` when the session does not hold the lock.
+    reference was not; ``RuntimeError`` when the session does not hold the lock. The waiting
+    seed that ``model`` records is then settled in the project (#1992).
     """
     writer = session._writer
     if writer is None:
@@ -1013,7 +1048,25 @@ def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any
         _adopt(session, model, digest)
         raise ModelNotRecordedError(session.path, digest, exc) from exc
     _adopt(session, model, digest)
+    _settle_seed(model, project)
     return digest
+
+
+def _settle_seed(model: PortableRankerModel, project: Any) -> None:
+    """Settle the waiting seed of ``project`` that the saved ``model`` records (#1992).
+
+    A failed write is logged and not raised: the model is saved, and its record is what a later
+    fit carries forward, so the row can wait for the next save.
+    """
+    from tether.project.pending_seeds import holding_for_seed, settle_seed  # noqa: PLC0415
+
+    if model.seed is None:
+        return
+    try:
+        with holding_for_seed(project):
+            settle_seed(project.path, model.condition_id, model.seed)
+    except Exception as exc:  # noqa: BLE001 - the model is saved; the next save settles it
+        _log.warning("the seed of condition %s still waits: %s", model.condition_id, exc)
 
 
 def _adopt(session: ModelSession, model: PortableRankerModel, digest: str) -> None:
@@ -1051,19 +1104,26 @@ def model_scores(model: PortableRankerModel, read: PresortRead) -> dict[int, flo
 
 
 def combined_fit(
-    read: PresortRead, base: PresortFit | None, scores: Mapping[int, float]
+    read: PresortRead,
+    base: PresortFit | None,
+    scores: Mapping[int, float],
+    models: Mapping[int, str],
 ) -> PresortFit:
     """Return the pre-sort of ``base`` with ``scores`` in place of the rows they name.
 
-    ``scores`` are the rows that a condition's model scores ([`model_scores`][]). The rank of
+    ``scores`` are the rows that a condition's model scores ([`model_scores`][]), and ``models``
+    names that model for each of them
+    ([`condition_model_identity`][tether.services.ranking_reject.condition_model_identity]);
+    every other row keeps the model that ``base`` names for it. The rank of
     every scored row is its place in one ranking of all of them, best first, with ties broken
     on the ``molecule_id`` ([`rank_by_score`][tether.ml.ranking.rank_by_score]); a pre-sort
     compares ranks inside a movie only.
     """
     from tether.ml.ranking import rank_by_score  # noqa: PLC0415
 
-    merged = dict(base.score_by_row) if base is not None and base.reason is None else {}
-    merged.update(scores)
+    kept = base if base is not None and base.reason is None else PresortFit()
+    merged = {**kept.score_by_row, **scores}
+    named = {**kept.model_by_row, **{row: models[row] for row in scores}}
     id_of_row = {row: mid for mid, row in read.row_of_id.items()}
     rows = [row for row in sorted(merged) if row in id_of_row]
     ranked = rank_by_score([id_of_row[r] for r in rows], [merged[r] for r in rows]).molecule_ids
@@ -1073,6 +1133,7 @@ def combined_fit(
         score_by_row={r: merged[r] for r in rows},
         n_train=0 if base is None else base.n_train,
         n_good=0 if base is None else base.n_good,
+        model_by_row={r: named[r] for r in rows if r in named},
     )
 
 

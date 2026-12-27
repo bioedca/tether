@@ -49,6 +49,17 @@ def _state(path: Path) -> str:
     return read_correction_state(path).state.value
 
 
+def _in_words(text: str) -> str:
+    """Check that a text of the window has no name of a state and no issue number (#2374)."""
+    import re
+
+    from tether.project.correction_states import CorrectionState
+
+    assert not [s.value for s in CorrectionState if s.value in text], text
+    assert re.search(r"#\d", text) is None, text
+    return text
+
+
 def _wait(shell, qtbot) -> None:
     qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20_000)
 
@@ -595,8 +606,10 @@ def test_a_change_of_a_frozen_factor_is_off_and_writes_no_report(shell, qtbot, t
     assert review._bt_confirm.isEnabled()
     review._bt_alpha.setText("0.12")
     assert not review._bt_confirm.isEnabled()
-    assert "frozen in CALIBRATION_APPROVED" in review._bt_hint.text()
+    frozen = "frozen in the state “the factors are approved but not applied”; apply the approved"
+    assert frozen in _in_words(review._bt_hint.text())
     assert not review.confirm_factor()
+    assert frozen in _in_words(shell.messages.latest.text)
     assert sorted((tmp_path / "g-reports").iterdir()) == reports
 
 
@@ -818,7 +831,29 @@ def test_approve_freezes_the_factors_with_the_page_report(shell, qtbot, tmp_path
         "Approved the correction factors as version 1; they are not applied yet"
     )
     assert not review._gm_approve.isEnabled()
-    assert "CALIBRATION_APPROVED" in review._gm_hint.text()
+    refused = (
+        "the correction state is “the factors are approved but not applied”, and the factors are "
+        "approved in the state “the γ evidence waits for your review”"
+    )
+    assert refused in _in_words(review._gm_hint.text())
+    assert not review.approve()
+    assert refused in _in_words(shell.messages.latest.text)
+
+
+def test_a_change_of_frozen_gamma_evidence_is_refused_in_words(shell, qtbot, tmp_path) -> None:
+    """#2374: the store refuses the exclusion, and the message names no state."""
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    assert review.approve(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    review._gm_table.selectRow(0)
+    review._gm_reason.setText("noisy step")
+    review.set_contributor(include=False)
+    _wait(shell, qtbot)
+    text = _in_words(shell.messages.latest.text)
+    assert "failed: the γ contributor evidence is frozen in the state “the factors are " in text
+    assert text.endswith("; apply the correction version first")
+    assert _state(path) == "CALIBRATION_APPROVED"
 
 
 # --- the blocked view --------------------------------------------------------------------------

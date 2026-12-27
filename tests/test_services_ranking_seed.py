@@ -527,6 +527,9 @@ def test_a_seed_without_the_lock_or_with_a_failed_write_is_refused(tmp_path, mon
         write_seed_held(held, source, cond_b, advisory, override=False)
     held.release_lock()
     monkeypatch.undo()
+    from tether.project.pending_seeds import pending_seeds
+
+    assert pending_seeds(project.path) == {}  # a seed with no labels counts for no condition
 
     missing = Path(project.path).with_name("missing.tether")
 
@@ -538,6 +541,118 @@ def test_a_seed_without_the_lock_or_with_a_failed_write_is_refused(tmp_path, mon
 
     with pytest.raises(CommandFailed, match="cannot read"):
         write_seed_held(Gone(), source, cond_b, advisory, override=False)
+
+
+def test_no_takeover_lands_between_the_writes_of_a_seed(tmp_path, monkeypatch) -> None:
+    """A takeover waits for the record and the labels, and one that came first refuses both."""
+    import h5py
+
+    from tether.project import labels, lock
+    from tether.project import pending_seeds as module
+    from tether.project.labels import read_labels
+    from tether.project.lock import LockIdentity, steal_lock
+    from tether.services import CommandFailed, ranking
+    from tether.services.ranking_seed import read_seed_source, seed_advisory, write_seed_held
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    held = _held(project)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, cond_b)
+    other = LockIdentity(host="lab-2", user="other", pid=1)
+    monkeypatch.setattr(lock, "_GUARD_ACQUIRE_TIMEOUT_S", 0.05)
+    waited: list[str] = []
+
+    def steals_first(module_, name):
+        real = getattr(module_, name)
+
+        def write(*args, **kwargs):
+            with pytest.raises(TimeoutError):
+                steal_lock(path, identity=other)
+            waited.append(name)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(module_, name, write)
+
+    steals_first(module, "add_pending_seed")
+    steals_first(labels, "append_provisional_labels")
+    steals_first(module, "settle_seed")
+    record = write_seed_held(held, source, cond_b, advisory, override=False).record
+    session = ranking.ModelSession.open(cond_b, ranking.default_model_path(path, cond_b))
+    read = ranking.read_retrain(session, held, video_id=None)
+    ranking.save_retrain(session, ranking.fit_retrain(read), held)
+    session.close()
+    assert session.model.seed == record
+    assert waited == ["add_pending_seed", "append_provisional_labels", "settle_seed"]
+    assert module.pending_seeds(path) == {}
+    monkeypatch.undo()
+
+    # A takeover after the first check, while the source model scores the molecules.
+    before = len(read_labels(path))
+    stamp = labels._utc_now_iso
+
+    def stolen():
+        steal_lock(path, identity=other)
+        return stamp()
+
+    monkeypatch.setattr(labels, "_utc_now_iso", stolen)
+    with pytest.raises(CommandFailed, match="not written"):
+        write_seed_held(held, source, cond_b, advisory, override=False)
+    assert len(read_labels(path)) == before
+    with h5py.File(path, "r") as f:
+        assert f["settings/pending_seeds"].shape == (1,)
+
+
+def test_a_seed_that_a_save_could_not_settle_is_settled_by_the_next_save(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    """The model carries the record from its save on, so a late settle records nothing twice."""
+    from tether.project import pending_seeds as module
+    from tether.services import ranking
+    from tether.services.ranking_seed import (
+        pending_seed_text,
+        read_seed_source,
+        seed_advisory,
+        seed_model_lock,
+        write_seed_held,
+    )
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    held = _held(project)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, cond_b)
+    session = ranking.ModelSession.open(cond_b, ranking.default_model_path(path, cond_b))
+    with seed_model_lock(session):
+        record = write_seed_held(held, source, cond_b, advisory, override=False).record
+    assert module.pending_seeds(path) == {cond_b: record}
+    read = ranking.read_retrain(session, held, video_id=None)
+    assert read.seed == record
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:  # no fit trains on the labels and leaves the seed out
+        patch.setattr(module, "pending_seeds", broken)
+        refused = ranking.read_retrain(session, held, video_id=None)
+    assert refused.reason == "the waiting seed of the condition cannot be read"
+    assert refused.detail == "disk full"
+
+    with monkeypatch.context() as patch, caplog.at_level("WARNING", "tether.services.ranking"):
+        patch.setattr(module, "settle_seed", broken)
+        ranking.save_retrain(session, ranking.fit_retrain(read), held)
+    assert "still waits: disk full" in caplog.text
+    assert session.model.seed == record
+    assert module.pending_seeds(path) == {cond_b: record}
+    assert pending_seed_text(record, session.model) == ""  # the model has it
+
+    again = ranking.read_retrain(session, held, video_id=None)
+    assert again.seed is None
+    ranking.save_retrain(session, ranking.fit_retrain(again), held)
+    assert session.model.seed == record
+    assert module.pending_seeds(path) == {}
+    session.close()
+    held.release_lock()
 
 
 def test_the_models_lock_is_held_from_the_seed_labels_to_the_fit(tmp_path) -> None:
