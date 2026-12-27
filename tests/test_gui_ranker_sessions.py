@@ -24,6 +24,16 @@ A threshold reject (#643) follows the models of the sessions too (#1920):
    after a load or a retrain, and the earlier one in the open movie, which keeps its scores.
 7. **Threshold-reject…** turns on when a load or a first retrain gives the first scores.
 
+The controls and the records follow the sessions (#1897):
+
+8. The buttons and the offer change with no new selection when another writer or the ranker starts
+   or ends, and when the project's lock is lost.
+9. **Retrain model** has the state of the condition that it retrains, and its tooltip names it.
+10. An offer that is made during a retrain stands after it.
+11. A refused **Load model…** leaves the model in use as it is, with its lock.
+12. A takeover of the project's lock during the fit refuses the save.
+13. A model lock that cannot be released is tried again, and the window still closes.
+
 All tests run headless over real ``.tether`` stores and the real Conditions window.
 """
 
@@ -599,3 +609,345 @@ def test_threshold_reject_stays_off_when_a_load_gives_no_score(qtbot, shell, tmp
     assert _threshold_controls(shell) == {False}
     assert "no scores for this list" in shell.threshold_reject_button.toolTip()
     assert shell.show_threshold_reject() is None and shell.threshold_reject(1.0) == 0
+
+
+# --- 8. the controls follow the other writers and the lock (#1897) --------------------------
+
+
+def _assert_model_buttons(shell, reason: str | None, *keys: str) -> None:
+    """Each button of ``keys`` is on (``None``), or off with ``reason``."""
+    for key in keys or ("load", "retrain", "seed"):
+        button = shell.ranker_panel.button(key)
+        assert button.isEnabled() is (reason is None), (key, button.toolTip())
+        if reason is not None:
+            assert button.toolTip() == f"Not available: {reason}"
+
+
+def test_the_buttons_and_the_offer_follow_a_background_task(qtbot, shell, tmp_path) -> None:
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    assert shell.finish_movie()
+    offer = shell.ranker_panel.offer_text
+    assert offer.endswith("on the labels so far?")
+    _assert_model_buttons(shell, None)
+    release = threading.Event()
+    try:
+        # As every task of the window does: the controls are synchronized at its start and end.
+        shell._tasks.start(
+            lambda: release.wait(20), on_finished=lambda _: shell._sync_project_write_controls()
+        )
+        shell._sync_project_write_controls()
+        reason = shell._model_write_blocked()
+        assert reason is not None
+        _assert_model_buttons(shell, reason)
+        assert shell.ranker_panel.offer_text.endswith(f"retrain unavailable: {reason}.")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not shell._tasks.busy, timeout=20000)
+    _assert_model_buttons(shell, None)
+    assert shell.ranker_panel.offer_text == offer
+
+
+def test_the_buttons_follow_a_link_again(qtbot, shell, tmp_path, monkeypatch) -> None:
+    from tether.gui import import_page
+    from tether.services.base import RequestRefused
+
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    release = threading.Event()
+
+    def held(*_args, **_kwargs):
+        release.wait(20)
+        raise RequestRefused("the checksum differs")
+
+    monkeypatch.setattr(import_page.mi, "relink_source", held)
+    retrain = shell.ranker_panel.button("retrain")
+    try:
+        assert shell._import_page.relink("movie:mov-1", tmp_path / "moved.tif")
+        qtbot.waitUntil(lambda: not retrain.isEnabled(), timeout=5000)
+        _assert_model_buttons(
+            shell, "a source of the project is being linked again; wait for it to finish"
+        )
+    finally:
+        release.set()
+    qtbot.waitUntil(retrain.isEnabled, timeout=20000)
+    _assert_model_buttons(shell, None)
+
+
+def test_the_dock_gives_the_reason_of_a_lost_lock(qtbot, shell, tmp_path) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    assert shell.finish_movie()
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    taken, _ = lock.steal_lock(project.path, identity=kim)
+    try:
+        shell._refresh_project_lock()  # the timer's slot
+        assert shell.read_only_reason.startswith("session lock lost")
+        _assert_dock_gives(shell, shell.read_only_reason)
+    finally:
+        assert lock.release(project.path, taken)
+
+
+def test_the_dock_says_that_a_models_lock_is_lost(qtbot, shell, tmp_path) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    _retrain(qtbot, shell)
+    (session,) = shell.model_sessions.values()
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    taken, _ = lock.steal_lock(session.path, identity=kim)
+    try:
+        shell._refresh_project_lock()
+        assert "lock was lost" in session.unavailable
+        _assert_model_buttons(shell, session.unavailable, "retrain")
+        assert session.unavailable in shell.ranker_panel.condition_model_text
+    finally:
+        assert lock.release(session.path, taken)
+
+
+def test_the_buttons_come_back_after_a_first_sort_that_failed(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.services import ranking
+
+    project, _ = ranked_store(tmp_path)
+    release = threading.Event()
+
+    def held(_read):
+        release.wait(20)
+        raise ValueError("no fit")
+
+    monkeypatch.setattr(ranking, "fit_presort", held)
+    try:
+        assert shell.load_project(project.path) is not None
+        _assert_model_buttons(shell, "the ranker is busy")
+    finally:
+        release.set()
+    _idle(qtbot, shell)
+    assert "the fit failed" in shell.ranker_panel.model_text
+    _assert_model_buttons(shell, None)
+
+
+# --- 9. and 10. the target of a retrain, and an offer during it (#1897) ----------------------
+
+
+def _two_conditions(tmp_path):
+    """A store whose second movie is of another condition: ``(project, first, second)``."""
+    import h5py
+
+    from tether.project.conditions import register_condition
+
+    project, _ = ranked_store(tmp_path)
+    register_condition(project.path, _CORRECTED)
+    second = [movie == "mov-2" for movie in _column(project.path, "movie_id")]
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules"]["table"]
+        data = table[:]
+        first = data["condition_id"][0].decode()
+        data["condition_id"][second] = _NEW
+        table[:] = data
+    return project, first, _NEW
+
+
+def _hold_fit(monkeypatch) -> threading.Event:
+    """Hold each fit of a condition's model until the returned event is set."""
+    from tether.project import condition_model
+
+    release = threading.Event()
+    real = condition_model.fit_condition_training
+
+    def held(*args, **kwargs):
+        release.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(condition_model, "fit_condition_training", held)
+    return release
+
+
+def test_retrain_has_the_state_of_the_condition_that_it_retrains(qtbot, shell, tmp_path) -> None:
+    project, first, second = _two_conditions(tmp_path)
+    second_row = _column(project.path, "movie_id").index("mov-2")
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    _select(shell, second_row)  # the first movie ends: the dock offers to retrain its condition
+    button = shell.ranker_panel.button("retrain")
+    of_first = f"condition {first}, the condition of movie mov-1"
+
+    shell.model_sessions[second].unavailable = "ana@lab-3 holds the model's lock"
+    _select(shell, second_row + 1)
+    assert second in shell.ranker_panel.condition_model_text
+    assert button.isEnabled() and of_first in button.toolTip()
+    assert "ana@lab-3" in shell.ranker_panel.button("seed").toolTip()
+
+    shell.model_sessions[second].unavailable = None
+    shell.model_sessions[first].unavailable = "kim@lab-2 holds the model's lock"
+    _select(shell, second_row)
+    assert not button.isEnabled()
+    assert button.toolTip() == f"Not available: for {of_first}: kim@lab-2 holds the model's lock"
+    assert shell.ranker_panel.button("seed").isEnabled()
+
+    shell.model_sessions[first].unavailable = None
+    _select(shell, second_row + 1)
+    assert button.isEnabled()
+    _retrain(qtbot, shell)
+    assert shell.model_sessions[first].model is not None
+    assert shell.model_sessions[second].model is None
+    # The offer is answered, so the button is for the open movie again.
+    assert button.isEnabled() and first not in button.toolTip()
+
+
+def test_an_offer_during_a_retrain_stands_after_it(qtbot, shell, tmp_path, monkeypatch) -> None:
+    project, first, second = _two_conditions(tmp_path)
+    second_row = _column(project.path, "movie_id").index("mov-2")
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    release = _hold_fit(monkeypatch)
+    try:
+        assert shell.retrain_model(), shell.ranker_panel.offer_text
+        _select(shell, second_row)
+        assert shell.finish_movie()  # the second movie ends while the first one's model fits
+        assert "Movie mov-2: retrain unavailable: the ranker is busy." in (
+            shell.ranker_panel.offer_text
+        )
+    finally:
+        release.set()
+    _idle(qtbot, shell)
+
+    result, offer = shell.ranker_panel.offer_text.splitlines()
+    assert f"Model of condition {first} retrained and saved" in result
+    assert offer == f"Movie mov-2: retrain the model of condition {second} on the labels so far?"
+    assert shell.ranker_panel.button("retrain").isEnabled()
+    _retrain(qtbot, shell)
+    assert shell.model_sessions[second].model is not None
+    assert "Movie " not in shell.ranker_panel.offer_text  # each offer is answered
+
+
+# --- 11. a refused load (#1897) -------------------------------------------------------------
+
+
+def test_a_refused_load_keeps_the_model_in_use_and_its_lock(qtbot, shell, tmp_path) -> None:
+    project, _ = ranked_store(tmp_path)
+    (cid,) = set(_column(project.path, "condition_id"))
+    chosen = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    assert shell.load_model_file(chosen)
+    session, model = shell.model_sessions[cid], shell.model_sessions[cid].model
+    order = shell.list_store_rows
+    moved = chosen.rename(tmp_path / "moved.tethermodel")  # the file in use moves meanwhile
+    wrong = tmp_path / "wrong.tethermodel"
+    wrong.write_bytes(b"not a model")
+
+    assert not shell.load_model_file(wrong)
+    assert "Load model refused" in shell.status_message
+    assert not shell.load_model_file(tmp_path / "none.tethermodel")
+    assert "no model file" in shell.status_message
+    assert shell.model_sessions[cid] is session
+    assert session.model is model and session.owner and session.unavailable is None
+    assert shell.list_store_rows == order
+
+    moved.rename(chosen)
+    _retrain(qtbot, shell)  # the session can still save
+
+
+def test_the_file_in_use_can_be_loaded_again(qtbot, shell, tmp_path) -> None:
+    from tether.ml.persistence import load_model
+    from tether.project.model_artifact import artifact_sha256
+
+    project, _ = ranked_store(tmp_path)
+    (cid,) = set(_column(project.path, "condition_id"))
+    chosen = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    assert shell.load_model_file(chosen)
+    chosen.write_bytes(b"not a model")  # another program wrote to it
+    held = shell.model_sessions[cid]
+    assert not shell.load_model_file(chosen)
+    assert shell.model_sessions[cid] is held and held.owner
+
+    folder = tmp_path / "newer"
+    folder.mkdir()
+    chosen.write_bytes(_model_file(folder).read_bytes())
+    order = shell.list_store_rows
+    assert shell.load_model_file(chosen), shell.status_message
+    session = shell.model_sessions[cid]
+    assert session is not held and session.owner and not held.owner
+    assert session.sha256 == artifact_sha256(chosen)
+    movie = _column(project.path, "movie_id")
+    assert [r for r in shell.list_store_rows if movie[r] == movie[0]] == [
+        r for r in order if movie[r] == movie[0]
+    ]
+    _retrain(qtbot, shell)
+    assert load_model(chosen).n_retrains == 1
+
+
+# --- 12. a takeover during the fit (#1897) ---------------------------------------------------
+
+
+def test_a_takeover_during_the_fit_refuses_the_save(qtbot, shell, tmp_path, monkeypatch) -> None:
+    from tether.project import lock
+    from tether.project.model_artifact import read_model_reference
+
+    project, _ = ranked_store(tmp_path)
+    (cid,) = set(_column(project.path, "condition_id"))
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    path, order = shell.model_sessions[cid].path, shell.list_store_rows
+    release = _hold_fit(monkeypatch)
+    try:
+        assert shell.retrain_model(), shell.ranker_panel.offer_text
+        kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+        taken, _ = lock.steal_lock(project.path, identity=kim)
+        assert lock.release(project.path, taken)  # the other writer has left again
+    finally:
+        release.set()
+    _idle(qtbot, shell)
+
+    assert "was not saved" in shell.ranker_panel.offer_text
+    assert not path.exists() and read_model_reference(project.path, cid) is None
+    assert shell.read_only_reason.startswith("session lock lost")
+    assert shell.list_store_rows == order
+
+
+# --- 13. a lock that cannot be released (#1897) ----------------------------------------------
+
+
+def test_a_model_lock_that_cannot_be_released_is_tried_again(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    _retrain(qtbot, shell)
+    (session,) = shell.model_sessions.values()
+    away = {"on": True}
+    real = lock.release
+
+    def release(path, info):
+        if away["on"] and Path(path) == session.path:
+            raise OSError("the share is away")
+        return real(path, info)
+
+    monkeypatch.setattr(lock, "release", release)
+    try:
+        shell.close()
+        assert shell.window.isHidden()  # the whole teardown ran
+        assert lock.read_lock(project.path) is None
+        assert lock.read_lock(session.path) is not None
+        assert shell.lock_release_pending
+        shell._retry_session_release()  # the timer's slot, while the share is still away
+        assert shell.lock_release_pending
+    finally:
+        away["on"] = False
+        shell._retry_session_release()
+    assert lock.read_lock(session.path) is None
+    assert not shell.lock_release_pending

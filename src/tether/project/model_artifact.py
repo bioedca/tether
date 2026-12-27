@@ -261,6 +261,21 @@ def _assert_project_writable(project: ProjectRef, identity: LockIdentity | None)
         lock.assert_writable(_project_path(project), identity=identity)
 
 
+def _assert_project_epoch(project: ProjectRef, nonce: str | None) -> None:
+    """Refuse a write to ``project`` unless its handle still holds the lock ``nonce`` (#1897).
+
+    ``None`` checks nothing. The check of `_assert_project_writable` passes after another writer
+    took the lock and released it again; this one does not.
+    """
+    if nonce is None:
+        return
+    from tether.project.core import Project  # noqa: PLC0415
+
+    if not isinstance(project, Project):
+        raise TypeError("project_nonce needs the Project handle that holds the project's lock")
+    project._assert_held_lock(expected_nonce=nonce)
+
+
 def _project_write(
     project: ProjectRef, identity: LockIdentity | None
 ) -> AbstractContextManager[None]:
@@ -291,6 +306,7 @@ def record_model_reference(
     *,
     artifact_sha256: str | None = None,
     identity: LockIdentity | None = None,
+    project_nonce: str | None = None,
     now: datetime | None = None,
 ) -> ModelReference:
     """Record in ``project`` where its condition's model file is (``/models/<condition_id>``).
@@ -319,6 +335,11 @@ def record_model_reference(
         The writer identity for the project-lock check. By default a
         [`Project`][tether.project.core.Project] handle's own identity, and this process for a
         path.
+    project_nonce:
+        The nonce of the project's lock that the write belongs to. When given, ``project`` is
+        the [`Project`][tether.project.core.Project] handle that holds the lock, and the write
+        is refused unless it still holds that same lock. The default checks only that no other
+        writer holds it.
     now:
         Injectable timestamp for reproducible tests.
 
@@ -329,7 +350,8 @@ def record_model_reference(
     ValueError
         ``model.condition_id`` cannot name an HDF5 group, or the project holds no molecule of it.
     LockedError
-        Another writer holds the project's lock.
+        Another writer holds the project's lock, or the lock is not the one of
+        ``project_nonce`` any more.
     """
     import h5py  # noqa: PLC0415
 
@@ -351,15 +373,17 @@ def record_model_reference(
     )
     # Check and write under the project's lock guard, so a writer that takes the lock
     # after the early check waits for this write instead of finding the file changed.
-    with _project_write(project, identity), h5py.File(path, "r+") as f:
-        models = f[_MODELS]
-        group = (
-            models[condition_id]
-            if condition_id in models
-            else models.create_group(condition_id, track_order=True)
-        )
-        for key, value in _reference_attrs(reference).items():
-            group.attrs[key] = value
+    with _project_write(project, identity):
+        _assert_project_epoch(project, project_nonce)
+        with h5py.File(path, "r+") as f:
+            models = f[_MODELS]
+            group = (
+                models[condition_id]
+                if condition_id in models
+                else models.create_group(condition_id, track_order=True)
+            )
+            for key, value in _reference_attrs(reference).items():
+                group.attrs[key] = value
     return reference
 
 
@@ -508,6 +532,7 @@ class ModelWriter:
         model: PortableRankerModel,
         *,
         project: ProjectRef | None = None,
+        project_nonce: str | None = None,
         replace: bool = False,
         now: datetime | None = None,
     ) -> str:
@@ -533,6 +558,12 @@ class ModelWriter:
             saved: the model is not lost, and the project's reference still names the earlier
             version ([`ModelReference.is_current`][] is false) until it is recorded again.
             Hold the project's lock for the session to rule that out.
+        project_nonce:
+            The nonce of the project's lock under which the training rows were read. When given,
+            ``project`` is the [`Project`][tether.project.core.Project] handle that holds the
+            lock, and the save is refused unless it still holds that same lock: a takeover
+            during the fit is refused also after the other writer released the lock again. The
+            default checks only that no other writer holds the lock.
         replace:
             Replace the model on disk even when ``model`` is not a retrain of it (a deliberate
             fresh fit). The lock and the version checks still apply.
@@ -547,7 +578,8 @@ class ModelWriter:
         Raises
         ------
         LockedError
-            The session's lock was stolen or removed; nothing was saved.
+            The session's lock was stolen or removed, or the project's lock is not the one of
+            ``project_nonce`` any more; nothing was saved.
         ModelArtifactConflictError
             The file changed on disk after the session opened it; nothing was saved.
         StaleModelError
@@ -555,13 +587,16 @@ class ModelWriter:
             was saved.
         """
         with self._session_lock:
-            return self._save(model, project=project, replace=replace, now=now)
+            return self._save(
+                model, project=project, project_nonce=project_nonce, replace=replace, now=now
+            )
 
     def _save(
         self,
         model: PortableRankerModel,
         *,
         project: ProjectRef | None,
+        project_nonce: str | None,
         replace: bool,
         now: datetime | None,
     ) -> str:
@@ -572,6 +607,7 @@ class ModelWriter:
             # Check the project before the model file changes, so that a refused reference
             # does not normally leave a saved model the project does not record.
             _assert_project_writable(project, None)
+            _assert_project_epoch(project, project_nonce)
             condition_id = _require_safe_condition_id(model.condition_id)
             _require_condition(_project_path(project), condition_id)
         current = self.load()  # also refuses a file that changed since the session opened it
@@ -592,7 +628,14 @@ class ModelWriter:
         with suppress(lock.LockedError):
             self.held = lock.refresh(self.path, self.held)
         if project is not None:
-            record_model_reference(project, model, self.path, artifact_sha256=digest, now=now)
+            record_model_reference(
+                project,
+                model,
+                self.path,
+                artifact_sha256=digest,
+                project_nonce=project_nonce,
+                now=now,
+            )
         return digest
 
     def _assert_still_held(self) -> None:

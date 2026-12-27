@@ -352,6 +352,7 @@ def _refused_for_a_file(qtbot, shell, tmp_path, action: str):
     path, _, cond_b, source = _store(tmp_path, fret_b=0.5)
     _open(qtbot, shell, path)
     b_row = _select_condition(shell, path, cond_b)
+    assert shell.finish_movie()  # Retrain model is for the open movie now, of condition B
     panel = shell.ranker_panel
     assert panel.button("seed").isEnabled() and panel.button("retrain").isEnabled()
     x = np.random.default_rng(0).normal(size=(20, len(FEATURE_NAMES)))
@@ -360,7 +361,6 @@ def _refused_for_a_file(qtbot, shell, tmp_path, action: str):
     if action == "seed":
         _seed(qtbot, shell, shell.seed_from_file(source))
     else:
-        assert shell.finish_movie()  # the open movie is of condition B
         assert not shell.retrain_model()
     message = shell.window.statusBar().currentMessage()
     assert "loads one only after you choose it" in message, message
@@ -420,6 +420,19 @@ def test_the_dock_offers_seed_and_retrain_again_once_the_file_is_gone(
 
 
 # --- 3. an unflagged seed: no warning -------------------------------------------------------
+
+
+def test_a_seed_keeps_the_offer_of_a_movie_of_another_condition(qtbot, shell, tmp_path) -> None:
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_a)
+    _select_condition(shell, path, cond_b)  # the movie of condition A ends (#1897)
+    offer = f"Movie mov-A: retrain the model of condition {cond_a} on the labels so far?"
+    assert shell.ranker_panel.offer_text == offer
+    _seed(qtbot, shell, shell.seed_from_file(model_path))
+    result, standing = shell.ranker_panel.offer_text.splitlines()
+    assert f"Model of condition {cond_b} seeded from condition {cond_a}" in result
+    assert standing == offer
 
 
 def test_an_unflagged_seed_is_used_without_a_warning(qtbot, shell, tmp_path) -> None:

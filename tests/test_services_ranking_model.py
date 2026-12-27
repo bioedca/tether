@@ -12,6 +12,8 @@ Qt-free. The rules under test:
 5. ``model_scores`` scores only the model's condition, and ``combined_fit`` ranks every
    scored row and drops none.
 6. ``default_model_path`` names a file beside the project that a file system can hold.
+7. A reference names the version that the session loaded, a save is refused when the project's lock
+   changed hands since the training rows were read, and a failed release is tried again (#1897).
 """
 
 from __future__ import annotations
@@ -716,3 +718,99 @@ def test_a_save_refused_before_the_write_changes_nothing(tmp_path) -> None:
         session.close()
         project.release_lock()
     assert session.model is None and not session.path.exists()
+
+
+# --- the records and the locks of a session (#1897) -----------------------------------------
+
+
+def test_the_reference_names_the_version_that_the_session_loaded(tmp_path) -> None:
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import retrain_condition_model
+    from tether.project.model_artifact import artifact_sha256, read_model_reference
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    loaded = artifact_sha256(path)
+    session = ranking.ModelSession.open(cid, path, writable=False, trust_file=True)
+    # The owner of the model saves a newer version before this session records its own.
+    save_model(retrain_condition_model(session.model, project.path), path)
+    try:
+        ranking.remember_model(session, _held(project))
+    finally:
+        project.release_lock()
+    reference = read_model_reference(project.path, cid)
+    assert reference.artifact_sha256 == loaded == session.sha256 != artifact_sha256(path)
+    assert reference.n_retrains == session.model.n_retrains
+    assert not reference.is_current()
+
+
+def test_a_save_is_bound_to_the_project_lock_of_its_training_rows(tmp_path) -> None:
+    from tether.project.lock import LockedError
+    from tether.project.model_artifact import read_model_reference
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+        model = ranking.fit_retrain(read)
+        project.release_lock()
+        project.acquire_lock()  # held again, and another writer can have been here meanwhile
+        with pytest.raises(LockedError):
+            ranking.save_retrain(session, model, project, project_nonce=read.project_nonce)
+        assert not session.path.exists() and session.model is None
+        assert read_model_reference(project.path, cid) is None
+        again = ranking.read_retrain(session, project, video_id=None)
+        ranking.save_retrain(session, model, project, project_nonce=again.project_nonce)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read_model_reference(project.path, cid).is_current()
+
+
+def test_a_failed_release_is_kept_for_a_retry(tmp_path, monkeypatch) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    assert session.owner and not session.release_pending
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away")
+
+    with monkeypatch.context() as away:
+        away.setattr(lock, "release", refused)
+        session.close()
+        assert session.release_pending and not session.owner
+        session.close()
+        assert session.release_pending
+        assert lock.read_lock(path) is not None
+    # The session takes the lock again: its own lock on the disk does not refuse it.
+    parent, reason = session.take_parent()
+    assert reason is None and parent is not None and session.owner
+    assert not session.release_pending
+    session.close()
+    assert lock.read_lock(path) is None
+
+
+@pytest.mark.parametrize(
+    ("condition", "name"),
+    [
+        ("NUL", "_NUL"),
+        ("con", "_con"),
+        ("Com1.v2", "_Com1.v2"),
+        ("LPT9", "_LPT9"),
+        ("COM\u00b9", "_COM\u00b9"),
+        ("NULL", "NULL"),
+        ("COM10", "COM10"),
+        ("x.NUL", "x.NUL"),
+    ],
+)
+def test_the_default_model_path_is_no_windows_device(tmp_path, condition, name) -> None:
+    path = ranking.default_model_path(tmp_path / "p.tether", condition)
+    assert path == tmp_path / f"{name}.tethermodel"
