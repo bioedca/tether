@@ -453,20 +453,29 @@ def test_the_line_under_the_composition_buttons_goes_with_its_project(
     assert section.notice_text == ""
 
 
-def test_a_limit_still_typed_when_the_project_closes_leaves_no_line(
-    qtbot, section, dynamic_path
+@pytest.mark.parametrize("then", ["another", "closed"])
+def test_a_limit_still_typed_when_the_project_goes_leaves_no_line(
+    qtbot, section, dynamic_path, tmp_path, then
 ) -> None:
     from pyqtgraph.Qt import QtWidgets
 
+    other = tmp_path / "other.tether"
+    shutil.copy(dynamic_path, other)
     section.set_project(dynamic_path)
     with qtbot.waitExposed(section.widget):
         section.widget.show()
     low, _high = section.setting_fields["x_range"]
     low.setFocus()
     low.lineEdit().setText("2.0")  # not entered: the box reads it when it loses the focus
-    section.set_project(None)
-    assert QtWidgets.QApplication.focusWidget() is not low
+    section.set_project(other if then == "another" else None)
     assert section.notice_text == ""
+    if then == "closed":
+        assert QtWidgets.QApplication.focusWidget() is not low
+        return
+    # The number typed for the project before is gone, so to leave the box later adds no line.
+    assert low.value() == -0.25 and section.settings == {}
+    section.plot_combo.setFocus()
+    assert section.notice_text == "" and section.settings == {}
 
 
 @pytest.mark.parametrize(
