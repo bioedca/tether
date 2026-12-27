@@ -179,8 +179,9 @@ from the older fit, and the plot says so:
 `Idealized path: WT_vbconhmm (older fit; WT_vbconhmm_2 left this molecule out)`. Only a newer fit of
 the whole project, or of the condition of the molecule, gives this note.
 
-A fit of the whole project gives the note only when it has molecules of more than one condition.
-One of these must be the condition of the molecule.
+A newer fit of the whole project always gives the note when all molecules have the same condition.
+The same is true when no molecule has a condition. In any other project, the fit must have molecules
+of more than one condition. One of these must be the condition of the molecule.
 
 Press the S key, or choose **Curation → Show idealized path**, to
 hide or show the path and its lines. This changes the view only. The path stays in the project.
