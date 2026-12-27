@@ -137,12 +137,21 @@ from tether.cli_maps import (
 )
 from tether.cli_scan import (
     SCAN_ROUTE,
+    add_scan_list_parser,
+    add_scan_report_parser,
     add_scan_retry_parser,
     add_scan_run_parser,
+    add_scan_select_parser,
+    run_scan_list,
+    run_scan_report,
     run_scan_retry,
     run_scan_run,
+    run_scan_select,
+    scan_list_request,
+    scan_report_request,
     scan_retry_request,
     scan_run_request,
+    scan_select_request,
 )
 from tether.cli_sets import (
     SET_ROUTE,
@@ -219,7 +228,7 @@ if TYPE_CHECKING:
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
     from tether.services.import_movies import ImportedMovie
-    from tether.services.recipe import StepOutcome
+    from tether.services.recipe import ApprovalStop, StepOutcome
 
 
 #: The attribute of the parsed namespace that names the extraction flags given on the
@@ -2689,6 +2698,30 @@ def _resume_line(args: argparse.Namespace) -> str:
     return _command_line("tether", "run", path=args.recipe, options=("--resume",))
 
 
+def _print_select(args: argparse.Namespace, stop: ApprovalStop) -> None:
+    """Print the ``tether scan select`` command of a run that stopped at ``fit.select``.
+
+    The subject is ``<set id>/v<version>``, and ``/<condition key>`` for one condition. The person
+    writes one of the names that are listed for ``CANDIDATE``.
+    """
+    import json  # noqa: PLC0415
+
+    set_id, _, rest = stop.subject.partition("/v")
+    version, _, part = rest.partition("/")
+    options = [f"--set-version={version}", *([f"--condition={part}"] if part else [])]
+    select = ("tether", "scan", "select", stop.project, set_id, "CANDIDATE", *options)
+    names = []
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        with open(stop.report, "rb") as fh:
+            fits = json.load(fh)["fits"]
+        names = [fit["name"] for fit in fits if not fit["stale"]]
+    if names:
+        print(*_printable_lines([f"  candidates: {', '.join(names)}"]), file=sys.stderr)
+    print(f"  select:   {_command_line(*select, '--report', stop.report)}", file=sys.stderr)
+    print("            (write the name of one candidate for CANDIDATE)", file=sys.stderr)
+    print(f"  continue: {_resume_line(args)}", file=sys.stderr)
+
+
 def _print_stop(args: argparse.Namespace, stop: object) -> None:
     from tether.services.recipe import ApprovalStop  # noqa: PLC0415
 
@@ -2696,6 +2729,9 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     print(*_printable_lines([f"tether run: {stop}."]), file=sys.stderr)
     if stop.report:
         print(f"  evidence: {stop.report}", file=sys.stderr)
+    if stop.step == "fit.select" and stop.report:  # an approval names no fit (#944)
+        _print_select(args, stop)
+        return
     report = stop.report or "REPORT.json"
     # argparse reads a separate word that starts with "-" as an option (#2183).
     dashed = stop.subject.startswith("-")
@@ -2811,6 +2847,9 @@ _ROUTES: dict[str, _Route] = {
     "set show": _Route(add_set_show_parser, set_show_request, run_set_show),
     "scan run": _Route(add_scan_run_parser, scan_run_request, run_scan_run),
     "scan retry": _Route(add_scan_retry_parser, scan_retry_request, run_scan_retry),
+    "scan list": _Route(add_scan_list_parser, scan_list_request, run_scan_list),
+    "scan report": _Route(add_scan_report_parser, scan_report_request, run_scan_report),
+    "scan select": _Route(add_scan_select_parser, scan_select_request, run_scan_select),
     "compute-feature-values": _Route(
         _add_compute_feature_values_parser,
         _compute_feature_values_request,

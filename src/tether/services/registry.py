@@ -38,6 +38,7 @@ from tether.services import (
     reextract,
     review,
     scan,
+    scan_compare,
 )
 from tether.services.base import Request, RequestError, request_from_mapping
 
@@ -183,6 +184,28 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=scan.ScanResult,
         run=scan.retry,
         summary="run again the fits of model scans that were not stored",
+    ),
+    ServiceCommand(
+        name="scan list",
+        request_type=scan_compare.ListFitsRequest,
+        result_type=scan_compare.FitListResult,
+        run=scan_compare.run_list,
+        summary="list the scan candidates with their scores, their ranks and the active fit",
+    ),
+    ServiceCommand(
+        name="scan report",
+        request_type=scan_compare.ReportFitsRequest,
+        result_type=scan_compare.FitReportResult,
+        run=scan_compare.run_report,
+        summary="write the comparison of the scan candidates to a report",
+    ),
+    ServiceCommand(
+        name="scan select",
+        request_type=scan_compare.SelectFitRequest,
+        result_type=scan_compare.SelectFitResult,
+        run=scan_compare.select,
+        summary="select a scan candidate as the active fit of an analysis-set version",
+        approval_steps=("fit.select",),
     ),
     ServiceCommand(
         name="compute-feature-values",

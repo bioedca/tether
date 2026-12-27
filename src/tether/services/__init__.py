@@ -124,6 +124,14 @@ from tether.services.registry import (
 )
 from tether.services.review import FinishReviewRequest, FinishReviewResult
 from tether.services.scan import ScanRequest, ScanResult, ScanRetryRequest
+from tether.services.scan_compare import (
+    FitListResult,
+    FitReportResult,
+    ListFitsRequest,
+    ReportFitsRequest,
+    SelectFitRequest,
+    SelectFitResult,
+)
 
 __all__ = [
     "COMMANDS",
@@ -167,6 +175,8 @@ __all__ = [
     "ExtractionProfile",
     "FinishReviewRequest",
     "FinishReviewResult",
+    "FitListResult",
+    "FitReportResult",
     "HandOffRequest",
     "HandOffResult",
     "IdealizeRequest",
@@ -175,6 +185,7 @@ __all__ = [
     "ImportResult",
     "LabelRejectRequest",
     "LabelRejectResult",
+    "ListFitsRequest",
     "MapCheckRequest",
     "MapCheckResult",
     "MapCreateRequest",
@@ -191,6 +202,7 @@ __all__ = [
     "PackageVerifyResult",
     "ReextractRequest",
     "ReextractResult",
+    "ReportFitsRequest",
     "Request",
     "RequestError",
     "RequestRefused",
@@ -201,6 +213,8 @@ __all__ = [
     "ScanRequest",
     "ScanResult",
     "ScanRetryRequest",
+    "SelectFitRequest",
+    "SelectFitResult",
     "ServiceCommand",
     "ServiceError",
     "SetAddRequest",

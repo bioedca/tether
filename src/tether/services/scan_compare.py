@@ -15,8 +15,8 @@ side with no rank between them, and [`rank`][] refuses to rank them.
 * each selection has its evidence: the command writes the comparison to a JSON report, and the
   approval records its checksum.
 
-[`SelectFitRequest`][] is not in the command registry, because every registered command has a
-command-line route, and those routes are #944.
+The commands are ``scan list`` ([`run_list`][]), ``scan report`` ([`run_report`][], the same
+comparison with no selection) and ``scan select`` ([`select`][]) (#944).
 """
 
 from __future__ import annotations
@@ -42,10 +42,16 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "REPORT_FORMAT",
     "ComparedFit",
+    "FitListResult",
+    "FitReportResult",
+    "ListFitsRequest",
+    "ReportFitsRequest",
     "SelectFitRequest",
     "SelectFitResult",
     "compare_fits",
     "rank",
+    "run_list",
+    "run_report",
     "score_context",
     "select",
     "select_held",
@@ -120,6 +126,65 @@ class SelectFitRequest(Request):
     condition: str = ""
     candidate: str | None = None
     by: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ReportFitsRequest(Request):
+    """Write the comparison of the fits that a person can select from, and select none.
+
+    The fields are those of [`SelectFitRequest`][]. When the same comparison is at ``report``
+    already, that file stays and no new one is written.
+    """
+
+    COMMAND: ClassVar[str] = "scan report"
+    VERSION: ClassVar[int] = 1
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "report")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    analysis_set: str
+    report: str
+    version: int | None = None
+    condition: str = ""
+
+    def writes_project(self) -> bool:
+        """Return ``False``: the command only reads the project."""
+        return False
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ListFitsRequest(Request):
+    """List the scan candidates of every version of ``analysis_set``, or of each set."""
+
+    COMMAND: ClassVar[str] = "scan list"
+    VERSION: ClassVar[int] = 1
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project",)
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    analysis_set: str | None = None
+
+    def writes_project(self) -> bool:
+        """Return ``False``: the command only reads the project."""
+        return False
+
+
+@dataclasses.dataclass(frozen=True)
+class FitListResult:
+    """The candidates, in the order they were made, and the name of each set by its id."""
+
+    project: Path
+    fits: tuple[ComparedFit, ...]
+    set_names: dict[str, str]
+
+
+@dataclasses.dataclass(frozen=True)
+class FitReportResult:
+    """The compared fits and the report that holds them."""
+
+    project: Path
+    fits: tuple[ComparedFit, ...]
+    report: Path
 
 
 @dataclasses.dataclass(frozen=True)
@@ -233,11 +298,45 @@ def rank(path: str | Path, names: Sequence[str]) -> tuple[str, ...]:
         raise RequestRefused(str(exc)) from exc
 
 
+def run_list(request: ListFitsRequest) -> FitListResult:
+    """List the candidates, each with its place in its score context (a read).
+
+    Raises [`RequestRefused`][tether.services.base.RequestRefused] when the project cannot be
+    opened or has no such set.
+    """
+    from tether.project.analysis_sets import read_analysis_sets
+    from tether.services.analysis_sets import find_set
+    from tether.services.scan import _open
+
+    path = _open(request.project).path
+    try:
+        only = None
+        if request.analysis_set is not None:
+            only = find_set(path, request.analysis_set).set_id
+        names = {i: s.definition.name for i, s in read_analysis_sets(path).items()}
+        fits = tuple(f for f in compare_fits(path) if only in (None, f.candidate.set_id))
+    except (OSError, ValueError, KeyError) as exc:
+        raise CommandFailed(f"cannot read the scan candidates of {path.name}: {exc}") from exc
+    return FitListResult(path, fits, names)
+
+
+def run_report(request: ReportFitsRequest) -> FitReportResult:
+    """Write the report of the fits of a version, or of one condition of it; select none.
+
+    The errors are those of [`select`][], without the ones of the lock and the selection.
+    """
+    from tether.services.scan import _open
+
+    path = _open(request.project).path
+    fits = _candidates_of(request, path)[3]
+    return FitReportResult(path, fits, _write_report(request, fits, "").path)
+
+
 # --- the selection ------------------------------------------------------------------------------
 
 
 def _candidates_of(
-    request: SelectFitRequest, path: Path
+    request: SelectFitRequest | ReportFitsRequest, path: Path
 ) -> tuple[str, int, str, tuple[ComparedFit, ...]]:
     """Return the set, the version, the key of the condition, and the fits to select from."""
     from tether.services.scan import _version
@@ -382,7 +481,9 @@ def _place_of(report: Path, content: bytes) -> tuple[Path, bool]:
     return path, False
 
 
-def _write_report(request: SelectFitRequest, fits: Sequence[ComparedFit], chosen: str) -> _Report:
+def _write_report(
+    request: SelectFitRequest | ReportFitsRequest, fits: Sequence[ComparedFit], chosen: str
+) -> _Report:
     """Write the comparison that a selection is based on; it names no folder and no person."""
     from tether.project.jobs import _app_version, _now
 
@@ -527,7 +628,7 @@ def _select(
     return SelectFitResult(project.path, active, after, report=report.path)
 
 
-def select(request: SelectFitRequest, *, approvals: ApprovalGate | None = None) -> SelectFitResult:
+def select(request: SelectFitRequest, *, approvals: Any = None) -> SelectFitResult:
     """Select the active fit of a version, or of one condition of it.
 
     Parameters

@@ -38,7 +38,7 @@ The command line has these subcommands:
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
 | [`tether set`](#tether-set) | Makes, changes, freezes and shows an analysis set. |
-| [`tether scan`](#tether-scan) | Fits an analysis set with several model families and state counts, and keeps every fit. |
+| [`tether scan`](#tether-scan) | Fits an analysis set with several model families and state counts, compares the fits and selects the active one. |
 | [`tether compute-feature-values`](#tether-compute-feature-values) | Computes the feature values that the ranker and the similar-trace search read. |
 | [`tether metadata`](#tether-metadata) | Shows or gives the frame time, the pixel size and the channel roles of the movies of a project. |
 | [`tether export`](#tether-export) | Writes the molecule table, the trace text file or a subset project. |
@@ -1804,9 +1804,15 @@ For a recipe that idealizes, select the sidecar interpreter on your computer wit
 
 **Approval steps.** At a step that needs a person, a policy that the recipe names for the step
 decides (ADR-0102). With no policy and no recorded approval, the run stops with exit code `4`. It
-prints the command that approves the step and the command that continues the run. No command
-reaches an approval step yet. So today Tether refuses a recipe that names a policy, and it gives
-the reason.
+prints the command that approves the step and the command that continues the run.
+
+Two commands reach an approval step: [`tether map create`](#tether-map-create) the step
+`map.accept`, and [`tether scan select`](#tether-scan-select) the step `fit.select`. Tether refuses
+a recipe with such a policy for another command, and it gives the reason.
+
+At `fit.select`, a person must select one of the fits, and an approval alone selects none. So the
+run prints a `tether scan select` command in place of `tether approve`, and the names of the
+candidates. Write one of the names in the place of `CANDIDATE`.
 
 **Exit codes:**
 
@@ -1864,6 +1870,9 @@ The approval is one row of `/settings/approvals`. The row holds the step and the
 `person` and the name, the SHA-256 of each report file, and the time. When `tether run` stopped
 in this project, the row also names that recipe. `tether run RECIPE --resume` then goes on past
 the step.
+
+An approval of `fit.select` names no fit, so it selects none. Use
+[`tether scan select`](#tether-scan-select) for that step.
 
 For a subject that starts with a hyphen, write `--subject=SUBJECT`, for example `--subject=-FMN`.
 If the subject also holds a space, put quotes around the whole word, for example
@@ -3657,12 +3666,15 @@ WT 35 pM (set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b): revision 5, 394 members, versio
 ## `tether scan`
 
 Fit a frozen version of an [analysis set](reference/tether-format.md#analysis-sets) with several
-model families and several state counts, and keep every fit. One subcommand has two forms:
+model families and several state counts, and keep every fit. One subcommand has five forms:
 
 | Form | What it does |
 |---|---|
 | [`tether scan run`](#tether-scan-run) | Fits each family with each state count, as one shared model or for each condition separately. |
 | [`tether scan retry`](#tether-scan-retry) | Runs again the fits that were not stored. |
+| [`tether scan list`](#tether-scan-list) | Lists the stored fits with their scores, their ranks and the active fit. |
+| [`tether scan report`](#tether-scan-report) | Writes the comparison of the fits to a file, and selects none. |
+| [`tether scan select`](#tether-scan-select) | Selects one fit as the active fit. |
 
 - **Each fit is one job.** Tether stores every job before the first fit starts. A fit that fails
   does not stop the other fits.
@@ -3670,20 +3682,22 @@ model families and several state counts, and keep every fit. One subcommand has 
   seed and the ids of its molecules
   ([candidates of a model scan](reference/tether-format.md#candidates-of-a-model-scan)).
 - **A scan replaces nothing.** It changes no model of `tether idealize` and no other candidate.
-- **A scan does not select an active fit.** The Python module
-  [`tether.services.scan_compare`](api/services.md#tether.services.scan_compare) compares the
-  candidates and selects one. Its commands are planned work.
+- **A scan does not select an active fit.** A person selects it with `tether scan select`, or a
+  recipe selects it with a policy.
 
-Both forms fit in the tMAVEN sidecar and hold the lock of the project while they run. Close the
-project in the desktop application first. The fits read apparent E, so both print the
+`run` and `retry` fit in the tMAVEN sidecar and hold the lock of the project while they run. Close
+the project in the desktop application first. The fits read apparent E, so both print the
 [apparent-E warning](#the-apparent-e-warning) on stderr when a fit was stored.
 
-**Exit codes:**
+**Exit codes of `run` and `retry`:**
 
 - `0`: every fit is stored.
 - `1`: at least one fit was not stored, or the command could not take or keep the lock.
 - `2`: bad command-line arguments, or a refusal to start. Nothing was written.
 - `3`: the sidecar was not available. Nothing was written.
+
+The other three forms exit `0` when they are done, `1` when they failed, and `2` for bad
+command-line arguments or a refusal. After a refusal, nothing was written.
 
 ## `tether scan run`
 
@@ -3814,6 +3828,119 @@ exp.tether: 1 of 1 fits stored
   WT_vbconhmm_K3: WT, 3 states, 6973.46 (ELBO), best, 40 molecules, 2.6 s
   Mutant_vbconhmm_K2: Mutant, 2 states, 5120.18 (ELBO), 31 molecules, 1.8 s
   Mutant_vbconhmm_K3: Mutant, 3 states, 5133.72 (ELBO), best, 31 molecules, 4.4 s
+```
+
+## `tether scan list`
+
+```text
+tether scan list [-h] [--json] project [analysis_set]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | each one | The name or the id of the set. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The command opens the project read-only and takes no lock. It lists each stored candidate of each
+version of the set, under one line for each group of fits that can be compared.
+
+**The rank.** Tether ranks a fit only among the fits of one group. They have the same version,
+condition, family, type of score and clip range, and they read the same data. The rank counts the
+fits of all scans. So it can differ from the `best` of `tether scan run`, which counts the fits of
+one scan. A fit that cannot be ranked says why.
+
+Two groups can differ only in their data, for example when a fit was run again after a trace
+changed. The line of each group then gives the start of the checksum of its data.
+
+**The marks.** `ACTIVE` marks the active fit of its version or its condition. `stale` gives each
+reason that a candidate is stale. A stale candidate cannot be selected. `no parity evidence` is the
+mark that [`tether scan run`](#tether-scan-run) prints.
+
+### Example — one family, three state counts
+
+```console
+$ tether scan list exp.tether WT
+WT, version 1: 3 candidate(s)
+  whole version, vbconhmm (ELBO), clip -1 to 2
+    all_vbconhmm_K1: 1 states, 6110.2, rank 3
+    all_vbconhmm_K2: 2 states, 6973.46, rank 1, ACTIVE
+    all_vbconhmm_K3: 3 states, 6946.85, rank 2
+```
+
+The numbers above are an example, not a reference result.
+
+## `tether scan report`
+
+```text
+tether scan report [-h] -o FILE [--set-version N] [--condition NAME] [--json]
+                   project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `-o FILE`, `--output FILE` | *(required)* | The report to write. The name must end in `.json`. |
+| `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
+| `--condition NAME` | the whole version | The fits of this condition, by its label, its condition ID or its condition group. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The report holds each candidate that a person can choose from, with its score, its rank, its states
+and its marks. It is the file that `tether scan select` writes, but with no selected fit. The
+command does not write the project.
+
+Tether never replaces a report, because it can be the evidence of an approval. When the file is
+there, the new report gets the next free name, such as `fits-2.json`. When that file already holds
+the same comparison, Tether writes nothing and prints its name.
+
+## `tether scan select`
+
+```text
+tether scan select [-h] --report FILE [--set-version N] [--condition NAME]
+                   [--by NAME] [--json]
+                   project analysis_set candidate
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `candidate` | *(required)* | The name of the candidate, as `tether scan list` prints it. |
+| `--report FILE` | *(required)* | The report to write as the evidence. The name must end in `.json`. |
+| `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
+| `--condition NAME` | the whole version | The fits of this condition, by its label, its condition ID or its condition group. |
+| `--by NAME` | your login name | The name of the person who selects the fit. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The candidate becomes the [active fit](reference/tether-format.md#active-fits) of the version, or of
+one condition of it. The selection is the approval step `fit.select`
+([ADR-0102](adr/0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy.md)). So the
+project records the name of the person and the checksum of the report.
+
+Another selection for the same version and condition replaces the active fit. The earlier candidate
+stays. Each result that was made from it becomes stale. The command holds the lock of the project
+for a short time.
+
+**In a recipe.** A `scan select` step names no candidate, and Tether refuses one that does. A fit
+can have another name in another project, so the policy names what to select:
+
+- `best-score` takes the best score of one `family`,
+- `model` takes the fit of one `family` with `n_states` states.
+
+With no policy, the run stops with exit code `4`, and a person selects the fit. A step that finds a
+current active fit keeps it. So `tether run --resume` goes on after the selection.
+
+### Example — select the fit with two states
+
+```console
+$ tether scan select exp.tether WT all_vbconhmm_K2 --report runs/fits.json --by "A. Curator"
+exp.tether: the active fit is all_vbconhmm_K2, selected by A. Curator
+  whole version, vbconhmm (ELBO), clip -1 to 2
+    all_vbconhmm_K1: 1 states, 6110.2, rank 3
+    all_vbconhmm_K2: 2 states, 6973.46, rank 1, ACTIVE
+    all_vbconhmm_K3: 3 states, 6946.85, rank 2
+Report: runs/fits.json
 ```
 
 ## `tether compute-feature-values`
@@ -4745,6 +4872,9 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether set show` | `tether.services.analysis_sets.SetShowRequest` (version 1) | `tether.services.analysis_sets.SetShowResult` | print an analysis set, its counts and its versions, or list the sets |
 | `tether scan run` | `tether.services.scan.ScanRequest` (version 1) | `tether.services.scan.ScanResult` | fit an analysis set with each of several model families and state counts |
 | `tether scan retry` | `tether.services.scan.ScanRetryRequest` (version 1) | `tether.services.scan.ScanResult` | run again the fits of model scans that were not stored |
+| `tether scan list` | `tether.services.scan_compare.ListFitsRequest` (version 1) | `tether.services.scan_compare.FitListResult` | list the scan candidates with their scores, their ranks and the active fit |
+| `tether scan report` | `tether.services.scan_compare.ReportFitsRequest` (version 1) | `tether.services.scan_compare.FitReportResult` | write the comparison of the scan candidates to a report |
+| `tether scan select` | `tether.services.scan_compare.SelectFitRequest` (version 1) | `tether.services.scan_compare.SelectFitResult` | select a scan candidate as the active fit of an analysis-set version |
 | `tether compute-feature-values` | `tether.services.feature_values.ComputeFeatureValuesRequest` (version 1) | `tether.services.feature_values.ComputeFeatureValuesResult` | compute the feature values that the ranker and the similar-trace search read |
 | `tether map` | `tether.services.maps.MapCreateRequest` (version 1) | `tether.services.maps.MapCreateResult` | make a channel map file (.npz) from a bead video or image, with its report |
 | `tether map check` | `tether.services.maps.MapCheckRequest` (version 1) | `tether.services.maps.MapCheckResult` | check whether a map file may register a movie (the reuse check) |
@@ -4923,7 +5053,7 @@ items:
 
 - the step and its subject,
 - the report that is the evidence,
-- the command that approves the step,
+- the command that approves the step, or for the active fit the command that selects a fit,
 - the command that continues the run.
 
 Tether keeps the work done before the stop, and the continued run does not do it again. A run
