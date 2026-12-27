@@ -263,6 +263,54 @@ def test_tab_reaches_every_entry_in_order(shell, qtbot) -> None:
     assert reached == expected
 
 
+def test_each_entry_shows_the_keyboard_focus_in_each_theme(qtbot, tmp_path) -> None:
+    """**Open project…** is the default button and a recent entry is flat (#2510)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui import theme
+
+    theme.install()
+    recent = tmp_path / "recent.tether"
+    recent.write_bytes(b"")
+    page, calls = _page(qtbot, recent_projects=lambda: [recent])
+    page.widget.resize(900, 900)
+    page.widget.show()
+    page.widget.activateWindow()
+    QtWidgets.QApplication.processEvents()  # the recent list, made at the show, gets its place
+    (entry,) = page.recent_buttons
+    buttons = [button for button, _text in page.entries()]
+    buttons[3:3] = [entry]
+    plain = QtWidgets.QPushButton(entry.text(), page.widget)
+    plain.setFlat(True)
+    plain.hide()
+
+    def pictures():
+        return [button.grab().toImage() for button in buttons]
+
+    try:
+        for name in theme.THEME_NAMES:
+            theme.set_mode(name)
+            page.widget.setFocus()
+            qtbot.waitUntil(lambda: not any(button.hasFocus() for button in buttons))
+            sizes, without = [button.size() for button in buttons], pictures()
+            plain.resize(entry.size())
+            assert without[3] == plain.grab().toImage(), name  # no focus: a flat button of Qt
+            buttons[0].setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+            qtbot.waitUntil(buttons[0].hasFocus)
+            for before, button, picture in zip(buttons, buttons[1:], without[1:], strict=False):
+                qtbot.keyClick(before, QtCore.Qt.Key.Key_Tab)
+                assert button.hasFocus()
+                assert button.grab().toImage() != picture, (name, button.text())
+            assert [button.size() for button in buttons] == sizes
+        # A click gives the focus too, but Qt marks only a focus that the keyboard moved.
+        qtbot.mouseClick(entry, QtCore.Qt.MouseButton.LeftButton)
+        assert calls == [recent] and entry.hasFocus()
+        assert entry.grab().toImage() == without[3]
+    finally:
+        theme.set_mode("system")
+        page.close()
+
+
 @pytest.mark.parametrize("key", ["Key_Space", "Key_Return", "Key_Enter"])
 def test_a_focused_entry_activates_on_enter_or_space(shell, qtbot, monkeypatch, key) -> None:
     from pyqtgraph.Qt import QtCore
