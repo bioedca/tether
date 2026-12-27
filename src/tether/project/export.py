@@ -512,7 +512,8 @@ _SUBSET_VERBATIM_GROUPS: tuple[str, ...] = ("conditions", "settings", "calibrati
 
 #: The members of those groups that a subset does not carry. A candidate of a model scan
 #: (ADR-0181) holds the state path of every molecule of its fit, also of those not exported.
-_SUBSET_LEFT_OUT: frozenset[str] = frozenset({"/settings/scan_candidates"})
+#: An active fit (#939) names a candidate, so it stays behind too.
+_SUBSET_LEFT_OUT: frozenset[str] = frozenset({"/settings/scan_candidates", "/settings/active_fits"})
 
 
 def _selected_keys(molecules: np.ndarray, rows: list[int]) -> set[str]:
@@ -1290,8 +1291,9 @@ def export_subset_tether(
     provenance rows and their ``/labels/reject_log`` reasons, their
     ``/calibration_windows`` rows (#1471), and the
     ``/conditions``/``/settings``/``/calibration``/``/models`` metadata verbatim, without
-    the candidates of a model scan (``/settings/scan_candidates``, ADR-0181) and the data
-    tables of a result snapshot whose figure read a molecule outside the subset. The
+    the candidates of a model scan and the active fits (``/settings/scan_candidates``, ADR-0181,
+    and ``/settings/active_fits``), and without the data tables of a result snapshot whose figure
+    read a molecule outside the subset. The
     source **raw** traces are embedded only when ``include_raw=True``.
 
     Movie-less & raw-reconstructability (§5.4). The subset carries **no** ``/movies``
@@ -1388,8 +1390,9 @@ def export_subset_tether(
     KeyError
         If a requested ``molecule_key`` matches no store row (a typo — fail loudly).
     FileExistsError
-        If ``out_path`` already exists and ``overwrite`` is ``False``, or appears there
-        during the export.
+        If ``out_path`` already exists and ``overwrite`` is ``False``, unless it is the
+        empty file that a killed publish left (#1874). Also if another writer creates a
+        file there during the export.
     LockError
         What ``publish_guard`` raises, such as
         [`LockError`][tether.project.lock.LockError] when the lock of ``out_path`` was
@@ -1414,12 +1417,14 @@ def export_subset_tether(
         assert_is_compatible_project,
         create_project,
     )
+    from tether.project._guarded_publish import is_abandoned_reservation  # noqa: PLC0415
 
     path = _project_path(project)
     assert_is_compatible_project(path)
     out_path = Path(out_path)
     refuse_source_destination(path, out_path)
-    if out_path.exists() and not overwrite:
+    # A killed publish's empty file is no project: _publish_new replaces it (#1874).
+    if out_path.exists() and not overwrite and not is_abandoned_reservation(out_path):
         # Enforced here (not via create_project's w- mode) because the subset is staged
         # to a temp sibling and atomically moved into place — os.replace always clobbers.
         raise FileExistsError(f"{out_path} already exists; pass overwrite=True to replace it")

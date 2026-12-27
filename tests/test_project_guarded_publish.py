@@ -23,12 +23,13 @@ or the last check fails.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -834,7 +835,7 @@ def _publish_a_staged_project(tmp_path: Path, out: Path, guard: Callable[[], Non
     publish_staged_project(stage, out, publish_guard=guard)
 
 
-def _extract_a_movie(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
+def _extract_a_movie(tmp_path: Path, out: Path, guard: Callable[[], None] | None) -> None:
     for module in ("scipy", "skimage", "tifffile"):
         pytest.importorskip(module)
     from test_extract_cli import _WINDOW, _make_movie  # noqa: PLC0415, PLC2701
@@ -842,26 +843,34 @@ def _extract_a_movie(tmp_path: Path, out: Path, guard: Callable[[], None]) -> No
 
     movie = _make_movie(tmp_path)
     options = ExtractOptions(window=_WINDOW)
-    extract_movie(movie, out, options=options, overwrite=True, publish_guard=guard)
+    extract_movie(movie, out, options=options, overwrite=guard is not None, publish_guard=guard)
 
 
-def _reconstruct_a_project(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
+def _reconstruct_a_project(tmp_path: Path, out: Path, guard: Callable[[], None] | None) -> None:
     from test_reconstruct import _MAT, _movie_meta  # noqa: PLC0415, PLC2701
     from tether.io.deeplasi import read_deeplasi_mat
     from tether.project.reconstruct import reconstruct_project
 
     export = read_deeplasi_mat(_MAT)
     movie = _movie_meta(export.n_frames)
-    reconstruct_project(out, export=export, movie=movie, overwrite=True, publish_guard=guard)
+    reconstruct_project(
+        out, export=export, movie=movie, overwrite=guard is not None, publish_guard=guard
+    )
 
 
-def _import_an_analysis_only_project(tmp_path: Path, out: Path, guard: Callable[[], None]) -> None:
+def _import_an_analysis_only_project(
+    tmp_path: Path, out: Path, guard: Callable[[], None] | None
+) -> None:
     from test_analysis_import import _SMD4  # noqa: PLC0415, PLC2701
     from tether.idealize import read_smd
     from tether.project.analysis_import import import_analysis_only_project
 
     import_analysis_only_project(
-        out, source=read_smd(_SMD4), source_name=_SMD4.name, overwrite=True, publish_guard=guard
+        out,
+        source=read_smd(_SMD4),
+        source_name=_SMD4.name,
+        overwrite=guard is not None,
+        publish_guard=guard,
     )
 
 
@@ -1243,13 +1252,9 @@ def _dead_pid() -> int:
     return child.pid
 
 
-@pytest.mark.parametrize("route", ["links", "no links"])
-def test_a_publish_replaces_the_reservation_a_killed_publish_left(
-    route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An empty file whose lock names a dead process of this user here is no project (#1762)."""
+def _killed_publish(tmp_path: Path) -> Path:
+    """The output of a publish without hard links that was killed before its replace."""
     from tether.io.schema import create_project
-    from tether.project._guarded_publish import publish_staged_project
 
     out = tmp_path / "new.tether"
     killed = create_project(tmp_path / ".new.tether.killed.tmp")
@@ -1265,6 +1270,18 @@ def test_a_publish_replaces_the_reservation_a_killed_publish_left(
     left = lock.read_lock(out)
     assert left is not None
     assert left.pid != os.getpid()
+    return out
+
+
+@pytest.mark.parametrize("route", ["links", "no links"])
+def test_a_publish_replaces_the_reservation_a_killed_publish_left(
+    route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty file whose lock names a dead process of this user here is no project (#1762)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    out = _killed_publish(tmp_path)
 
     if route == "no links":
         monkeypatch.setattr(os, "link", _no_links)
@@ -1277,16 +1294,19 @@ def test_a_publish_replaces_the_reservation_a_killed_publish_left(
     assert lock.read_lock(out) is None
 
 
-@pytest.mark.parametrize(
-    "case", ["not empty", "holder runs", "no lock", "another computer", "another user", "corrupt"]
-)
-def test_a_publish_still_refuses_a_file_that_is_not_an_abandoned_reservation(
-    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only an empty file whose lock holder is gone from here is replaced (#1762)."""
-    from tether.io.schema import create_project
-    from tether.project._guarded_publish import publish_staged_project
+_NOT_ABANDONED = [
+    "not empty",
+    "holder runs",
+    "no lock",
+    "another computer",
+    "another user",
+    "corrupt",
+]
 
+
+@contextmanager
+def _not_an_abandoned_reservation(case: str, tmp_path: Path) -> Iterator[Path]:
+    """An entry of the kind ``case``, which no publish may replace."""
     out = tmp_path / "new.tether"
     out.write_bytes(_EXISTING if case == "not empty" else b"")
     me = lock.local_identity()
@@ -1299,23 +1319,35 @@ def test_a_publish_still_refuses_a_file_that_is_not_an_abandoned_reservation(
         holder = lock.LockIdentity(host=f"{me.host}-elsewhere", user=me.user, pid=holder.pid)
     elif case == "another user":
         holder = lock.LockIdentity(host=me.host, user=f"{me.user}-other", pid=holder.pid)
-    if case == "corrupt":
-        lock.lock_path(out).write_text("{not json", encoding="utf-8")
-    elif case != "no lock":
-        lock.acquire(out, identity=holder)
-    before = (out.read_bytes(), _lock_bytes(out))
-    monkeypatch.setattr(os, "link", _no_links)
-    stage = create_project(tmp_path / ".new.tether.stage.tmp")
-
     try:
-        with pytest.raises(lock.PublishGuardRequiredError):
-            publish_staged_project(stage, out, publish_guard=None)
+        if case == "corrupt":
+            lock.lock_path(out).write_text("{not json", encoding="utf-8")
+        elif case != "no lock":
+            lock.acquire(out, identity=holder)
+        yield out
     finally:
         if running is not None:
             running.kill()
             running.wait()
 
-    assert (out.read_bytes(), _lock_bytes(out)) == before
+
+@pytest.mark.parametrize("case", _NOT_ABANDONED)
+def test_a_publish_still_refuses_a_file_that_is_not_an_abandoned_reservation(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an empty file whose lock holder is gone from here is replaced (#1762)."""
+    from tether.io.schema import create_project
+    from tether.project._guarded_publish import publish_staged_project
+
+    monkeypatch.setattr(os, "link", _no_links)
+    stage = create_project(tmp_path / ".new.tether.stage.tmp")
+
+    with _not_an_abandoned_reservation(case, tmp_path) as out:
+        before = (out.read_bytes(), _lock_bytes(out))
+        with pytest.raises(lock.PublishGuardRequiredError):
+            publish_staged_project(stage, out, publish_guard=None)
+
+        assert (out.read_bytes(), _lock_bytes(out)) == before
     assert stage.exists()
 
 
@@ -1554,3 +1586,391 @@ def test_a_publish_leaves_another_lock_of_an_absent_name(
     assert not out.exists()
     assert _lock_bytes(out) == before
     assert stage.exists()
+
+
+# --- #1874: the early check of the writers of a new project --------------------------
+
+
+def _export_a_subset(tmp_path: Path, out: Path, guard: Callable[[], None] | None) -> None:
+    from _analysis_store import build_store_with_model  # noqa: PLC0415, PLC2701
+    from tether.project.export import export_subset_tether
+
+    states = np.array([[0, 0, 1, 1], [1, 1, 0, 0]])
+    source, _keys = build_store_with_model(tmp_path, states, np.array([0.2, 0.8]))
+    export_subset_tether(source, out, overwrite=guard is not None, publish_guard=guard)
+
+
+_NEW_PROJECT_WRITERS = pytest.mark.parametrize(
+    "write",
+    [
+        _extract_a_movie,
+        _reconstruct_a_project,
+        _import_an_analysis_only_project,
+        _export_a_subset,
+    ],
+    ids=["extract_movie", "reconstruct_project", "analysis_import", "export_subset_tether"],
+)
+
+
+@_NEW_PROJECT_WRITERS
+def test_a_new_project_is_written_over_the_reservation_a_killed_publish_left(
+    write: Callable[[Path, Path, Callable[[], None] | None], None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The early check lets the reservation pass and leaves it as it is for the publish (#1874)."""
+    from tether.io.schema import assert_is_compatible_project
+    from tether.project import _guarded_publish
+
+    out = _killed_publish(tmp_path)
+    left = (out.read_bytes(), _lock_bytes(out))
+    at_publish = []
+    clear = _guarded_publish._clear_abandoned_reservation
+
+    def watched_clear(destination):
+        at_publish.append((Path(destination).read_bytes(), _lock_bytes(Path(destination))))
+        clear(destination)
+
+    monkeypatch.setattr(_guarded_publish, "_clear_abandoned_reservation", watched_clear)
+    write(tmp_path, out, None)
+
+    assert at_publish == [left]
+    assert_is_compatible_project(out)
+    assert lock.read_lock(out) is None
+
+
+@_NEW_PROJECT_WRITERS
+def test_a_new_project_refuses_an_empty_file_whose_lock_is_no_regular_file(
+    write: Callable[[Path, Path, Callable[[], None] | None], None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The early check never opens such a lock: a named pipe would block it for ever (#1874)."""
+    from tether.project import _guarded_publish
+    from tether.project.extract import ExtractionError
+
+    def no_read(*_args, **_kwargs):
+        pytest.fail("the early check read the lock")
+
+    out = tmp_path / "new.tether"
+    out.write_bytes(b"")
+    make = getattr(os, "mkfifo", os.mkdir)  # Windows has no named pipe in a folder
+    make(lock.lock_path(out))
+    monkeypatch.setattr(_guarded_publish, "lock_recovery", no_read)
+
+    with pytest.raises((FileExistsError, ExtractionError), match="exists"):
+        write(tmp_path, out, None)
+
+    assert out.read_bytes() == b""
+
+
+@_NEW_PROJECT_WRITERS
+@pytest.mark.parametrize("case", _NOT_ABANDONED)
+def test_a_new_project_still_refuses_any_other_entry_before_it_builds(
+    case: str,
+    write: Callable[[Path, Path, Callable[[], None] | None], None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only an empty file whose lock holder is gone from here passes the early check (#1874)."""
+    from tether.project import _guarded_publish
+    from tether.project.extract import ExtractionError
+
+    def no_publish(*_args, **_kwargs):
+        pytest.fail("the writer reached its publish")
+
+    monkeypatch.setattr(_guarded_publish, "_clear_abandoned_reservation", no_publish)
+    with _not_an_abandoned_reservation(case, tmp_path) as out:
+        before = (out.read_bytes(), _lock_bytes(out))
+        with pytest.raises((FileExistsError, ExtractionError), match="exists"):
+            write(tmp_path, out, None)
+
+        assert (out.read_bytes(), _lock_bytes(out)) == before
+
+
+# --- #2370: Windows refuses a replace while another program has the project open ---
+
+
+def _winerror(code: int) -> OSError:
+    refusal = OSError(22, "the file is in use")
+    refusal.winerror = code
+    return refusal
+
+
+class _RefusedReplace:
+    """Refuse the first ``times`` replaces of ``project``, and note every check and try."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        project: Path,
+        *,
+        times: float = 1,
+        error: OSError | None = None,
+        windows: bool = True,
+        then: Callable[[], None] | None = None,
+    ) -> None:
+        from tether.project import _guarded_publish
+
+        self.now = 0.0
+        self.events: list[str] = []
+        self.tries: list[tuple[float, bool]] = []
+        real_replace = os.replace
+
+        def replace(src, dst, *args, **kwargs):
+            if Path(dst) != project:
+                return real_replace(src, dst, *args, **kwargs)
+            self.tries.append((self.now, bool(lock._ACTIVE_GUARD_FDS)))
+            if len(self.tries) > times:
+                self.events.append("replaced")
+                return real_replace(src, dst, *args, **kwargs)
+            self.events.append("refused")
+            if then is not None:
+                then()
+            raise PermissionError("the file is in use") if error is None else error
+
+        def sleep(seconds: float) -> None:
+            self.now += seconds
+
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=sleep)
+        monkeypatch.setattr(lock, "time", clock)
+        monkeypatch.setattr(_guarded_publish, "time", clock)
+        monkeypatch.setattr(lock, "_RETRY_SHARING_REFUSALS", windows)
+        monkeypatch.setattr(os, "replace", replace)
+
+    def noting(self, check: Callable[[], None]) -> Callable[[], None]:
+        def noting_check() -> None:
+            self.events.append("check")
+            check()
+
+        return noting_check
+
+
+@contextmanager
+def _writer_of(project: Path, locked: bool) -> Iterator[Callable[[], None]]:
+    """The ownership check of a writer that holds the lock, or of an unlocked project."""
+    if locked:
+        with lock.publish_lock(project) as check:
+            yield check
+    else:
+        yield lambda: lock.assert_writable(project)
+
+
+def _write_an_attribute(project: Path, check: Callable[[], None]) -> None:
+    from tether.project._guarded_publish import guarded_project_write
+
+    with (
+        guarded_project_write(project, write_guard=check, label="refused") as stage,
+        h5py.File(stage, "r+") as f,
+    ):
+        f.attrs["staged_change"] = True
+
+
+def _has_the_attribute(project: Path) -> bool:
+    with h5py.File(project, "r") as f:
+        return "staged_change" in f.attrs
+
+
+_LOCKED = pytest.mark.parametrize("locked", [True, False], ids=["held lock", "no lock"])
+
+
+@_LOCKED
+@pytest.mark.parametrize(
+    "error",
+    [PermissionError("the file is in use"), _winerror(5), _winerror(32), _winerror(33)],
+    ids=["PermissionError", "5", "32", "33"],
+)
+def test_a_refusal_that_ends_does_not_lose_the_write(
+    error: OSError, locked: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each try follows its own check directly, inside the lock's lifecycle guard (#2370)."""
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    with _writer_of(out, locked) as check, monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, out, times=2, error=error)
+        _write_an_attribute(out, refused.noting(check))
+
+    assert refused.events[-6:] == ["check", "refused"] * 2 + ["check", "replaced"]
+    assert [guarded for _, guarded in refused.tries] == [True] * 3
+    assert _has_the_attribute(out)
+    assert _no_stage_left(out)
+
+
+@_LOCKED
+def test_a_refusal_that_lasts_fails_the_write_after_3_s(
+    locked: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    before = _sha256(out)
+    with _writer_of(out, locked) as check, monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, out, times=float("inf"))
+        with pytest.raises(PermissionError, match="in use"):
+            _write_an_attribute(out, check)
+
+    assert 2.9 < refused.tries[-1][0] <= 3.0
+    assert _sha256(out) == before
+    assert _no_stage_left(out)
+
+
+@_LOCKED
+@pytest.mark.parametrize("loss", ["lock", "project"])
+def test_a_loss_between_two_tries_stops_the_write(
+    loss: str, locked: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lock that another writer took, or a project it replaced, gives the present error."""
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    other = create_project(tmp_path / "other.tether")
+    owner = lock.LockIdentity(host="OTHER", user="bob", pid=9)
+    real_replace = os.replace
+    expected = out if loss == "lock" else other
+    left = _sha256(expected)
+
+    def lose() -> None:
+        if loss == "project":
+            real_replace(other, out)
+        else:
+            # Straight into the file, as a synced folder does: no guard stops that.
+            record = lock._new_info(owner)
+            lock.lock_path(out).write_text(json.dumps(record.to_dict()), encoding="utf-8")
+
+    with _writer_of(out, locked) as check, monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, out, then=lose)
+        message = "was replaced by another writer" if loss == "project" else "lock"
+        with pytest.raises(lock.LockError, match=message):
+            _write_an_attribute(out, refused.noting(check))
+
+    assert refused.events[-3:] == ["check", "refused", "check"]
+    assert _sha256(out) == left
+    assert _no_stage_left(out)
+
+
+@pytest.mark.parametrize("change", ["an edit", "a removed lock"])
+def test_a_change_that_the_check_does_not_see_stops_the_write(
+    change: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``assert_writable`` passes on both, so the project and its lock are compared (#2370)."""
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    held = lock.acquire(out) if change == "a removed lock" else None
+
+    def edit() -> None:
+        with h5py.File(out, "r+") as f:
+            f.attrs["edited"] = True
+
+    then = edit if held is None else lock.lock_path(out).unlink
+    with monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, out, then=then)
+        with pytest.raises(lock.LockError, match="changed by another writer"):
+            _write_an_attribute(out, lambda: lock.assert_writable(out))
+
+    assert len(refused.tries) == 1
+    with h5py.File(out, "r") as f:
+        assert ("edited" in f.attrs) == (held is None)
+    assert not _has_the_attribute(out)
+    assert _no_stage_left(out)
+    if held is not None:
+        lock.release(out, held)
+
+
+def test_a_fit_does_not_replace_a_newer_project_between_two_tries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check of a fit compares only the lock, which a sync client leaves alone (#2370)."""
+    path = tmp_path / "ideal.tether"
+    traces = (_idealize_step_trace(3, 30), _idealize_step_trace(3, 30))
+    proj, _ = _idealize_store(path, *traces)
+    newer = tmp_path / "newer.tether"
+    _idealize_store(newer, *traces)
+    left = _sha256(newer)
+    real_replace = os.replace
+
+    with lock.publish_lock(path) as check, monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, path, then=lambda: real_replace(newer, path))
+        with pytest.raises(lock.LockError, match="changed by another writer"):
+            idealize_molecules(
+                proj, nstates=2, write_guard=check, _runner=_make_runner({2: -1.0}, [])
+            )
+
+    assert len(refused.tries) == 1
+    assert _sha256(path) == left
+    assert _no_stage_left(path)
+
+
+@_LOCKED
+def test_a_check_that_uses_up_the_time_starts_no_further_try(
+    locked: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    before = _sha256(out)
+    with _writer_of(out, locked) as check, monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, out)
+
+        def slow_check() -> None:
+            check()
+            if refused.tries:
+                refused.now += 5.1
+
+        with pytest.raises(PermissionError, match="in use"):
+            _write_an_attribute(out, slow_check)
+
+    assert len(refused.tries) == 1
+    assert _sha256(out) == before
+
+
+@_LOCKED
+@pytest.mark.parametrize("case", ["macOS or Linux", "another error"])
+def test_any_other_refusal_fails_at_the_first_try(
+    case: str, locked: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    before = _sha256(out)
+    windows = case == "another error"
+    error = OSError(28, "No space left on device") if windows else PermissionError("denied")
+    with _writer_of(out, locked) as check, monkeypatch.context() as patches:
+        refused = _RefusedReplace(patches, out, error=error, windows=windows)
+        with pytest.raises(OSError, match="No space left" if windows else "denied"):
+            _write_an_attribute(out, check)
+
+    assert len(refused.tries) == 1
+    assert _sha256(out) == before
+    assert _no_stage_left(out)
+
+
+@_LOCKED
+def test_a_write_outlasts_a_program_that_has_the_project_open(
+    locked: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real open handle: Windows itself refuses the first try, and no other system does."""
+    from tether.io.schema import create_project
+
+    out = create_project(tmp_path / "dest.tether")
+    refusals: list[OSError] = []
+    real_replace = os.replace
+    with out.open("rb") as reader:
+
+        def replace(src, dst, *args, **kwargs):
+            try:
+                real_replace(src, dst, *args, **kwargs)
+            except OSError as exc:
+                if Path(dst) == out:
+                    refusals.append(exc)
+                    reader.close()  # the other program lets go after the first refusal
+                raise
+
+        with _writer_of(out, locked) as check, monkeypatch.context() as patches:
+            patches.setattr(os, "replace", replace)
+            _write_an_attribute(out, check)
+
+    assert [type(exc) for exc in refusals] == ([PermissionError] if os.name == "nt" else [])
+    assert _has_the_attribute(out)
+    assert _no_stage_left(out)

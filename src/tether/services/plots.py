@@ -84,6 +84,10 @@ function read ([`SeriesMolecules`][]), so an export's provenance file tells two 
 the same size apart. Equal identities mean the same read cohort, not necessarily the same
 event contributors or figure data.
 
+**A part of a plot** (#662). [`region_molecules`][] lists the molecules behind a region of one
+series of a drawn plot, for each plot of [`REGION_PLOTS`][], and [`region_layer`][] makes the
+series that draws those molecules alone, or the plot without them.
+
 Like a status read ([`tether.services.status`][]), drawing a plot writes nothing, so it is a
 plain function here and not a registered service command. It imports no Qt module, and it
 imports the core and Matplotlib only when it runs.
@@ -107,6 +111,7 @@ if TYPE_CHECKING:
 
     from matplotlib.figure import Figure
 
+    from tether.analysis.region import PlotRegion, RegionMolecules
     from tether.analysis.replicates import ReplicateAssignment, ReplicateInterval
     from tether.analysis.saved_selection import SavedSelection
     from tether.analysis.selection import MoleculeSelection
@@ -124,6 +129,7 @@ __all__ = [
     "PRESET_TITLES",
     "RATE_PLOTS",
     "RATE_UNITS",
+    "REGION_PLOTS",
     "SETTING_LIMITS",
     "STALE_REASON",
     "TDP_SMOOTH_BINS",
@@ -139,9 +145,14 @@ __all__ = [
     "check_settings",
     "compose_plot",
     "idealization_models",
+    "is_replaced_active_fit",
+    "new_active_fit",
+    "plot_region",
     "plot_spec",
     "population_rows",
     "rate_refusal",
+    "region_layer",
+    "region_molecules",
     "selected_keys",
     "selection_presets",
     "series_color",
@@ -342,12 +353,15 @@ class SeriesMolecules:
     so the count can be above the ``N`` on the figure. Two series with the same cohort can
     therefore differ in the molecules that add to the plot, and in the data drawn.
     ``uncorrected_ids`` are the molecules that a histogram of corrected E left out for want of
-    a valid correction, and ``None`` for any other plot.
+    a valid correction, and ``None`` for any other plot. ``fingerprint`` is a hash of the data
+    that was read of them (#662). It tells whether the project still gives the plot, and an
+    export does not record it.
     """
 
     label: str
     molecule_ids: tuple[str, ...]
     uncorrected_ids: tuple[str, ...] | None = None
+    fingerprint: str | None = None
 
     def record(self) -> dict[str, Any]:
         """Return the provenance record: the identity of each of the two sets."""
@@ -375,6 +389,8 @@ class PlotOutcome:
     when a figure was drawn. ``settings`` holds the display settings the figure was drawn
     with, the defaults included ([`setting_defaults`][], #1975). ``rate_refusal`` says why a
     plot of [`RATE_PLOTS`][] cannot be drawn in s⁻¹ now, and is ``None`` when it can (#941).
+    ``series`` holds the series that were drawn, when a figure was: those given, with a one-shot
+    iterable of keys read into a list, so they can be read again (#662).
     ``intervals`` holds the replicate intervals of each series, in the same order, when they
     were asked for (ADR-0180).
     """
@@ -389,6 +405,7 @@ class PlotOutcome:
     molecules: tuple[SeriesMolecules, ...] = ()
     include_rejected: bool = False
     settings: Mapping[str, Any] = field(default_factory=dict)
+    series: tuple[PlotSeries, ...] = ()
     intervals: tuple[tuple[ReplicateInterval, ...], ...] = ()
     rate_refusal: str | None = None
 
@@ -1011,10 +1028,40 @@ def plot_spec(plot_id: str) -> PlotSpec:
 
 
 def idealization_models(project: str | PathLike[str]) -> list[str]:
-    """Return the names of the models under ``/idealization`` of ``project``, sorted."""
-    from tether.project.idealize import list_idealizations  # noqa: PLC0415
+    """Return the names of the models of ``project`` that a plot can read.
 
-    return list_idealizations(project)
+    The active fits of the shared models of its analysis sets come first (#939), each as
+    ``scan_candidates/<name>``, because the active fit drives the plots (PRD §7.4). The models
+    under ``/idealization`` follow, sorted. A stale active fit is last.
+    """
+    from tether.project.idealize import list_idealizations  # noqa: PLC0415
+    from tether.project.scan_active import active_model_names  # noqa: PLC0415
+
+    current, stale = active_model_names(project)
+    return [*current, *list_idealizations(project), *stale]
+
+
+def new_active_fit(models: Sequence[str], listed: Sequence[str]) -> str | None:
+    """Return the active fit that was selected since the models ``listed`` were read, or ``None``.
+
+    ``models`` is what [`idealization_models`][] returns now. The newest selection is first
+    there, and a stale one is never a new active fit.
+    """
+    from tether.project.scan_active import is_active_model_name  # noqa: PLC0415
+
+    first = models[0] if models else ""
+    return first if is_active_model_name(first) and first not in listed else None
+
+
+def is_replaced_active_fit(project: str | PathLike[str], model_name: str) -> bool:
+    """Whether ``model_name`` was an active fit until another one took its place (#939).
+
+    A plot can still read it by name, as an opened composition does. It is not in
+    [`idealization_models`][], because a new plot reads the active fit.
+    """
+    from tether.project.scan_active import is_replaced_active_model  # noqa: PLC0415
+
+    return is_replaced_active_model(project, model_name)
 
 
 def state_levels(project: str | PathLike[str], model_name: str) -> list[float | None]:
@@ -1184,6 +1231,14 @@ def _missing_states(spec: PlotSpec, options: Mapping[str, Any], n_states: int) -
                 f"the states 0 to {n_states - 1}; {_STATE_WORDS[name]} {value} is not one."
             )
     return None
+
+
+def _models(project: str | PathLike[str]) -> list[str]:
+    """Return the names of [`idealization_models`][], in another order and with no data read."""
+    from tether.project.idealize import list_idealizations  # noqa: PLC0415
+    from tether.project.scan_active import readable_model_names  # noqa: PLC0415
+
+    return [*readable_model_names(project), *list_idealizations(project)]
 
 
 def _missing_model(spec: PlotSpec, models: Sequence[str], model_name: str | None) -> str | None:
@@ -1824,7 +1879,8 @@ def compose_plot(
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
     if spec.needs_model:
-        missing = _missing_model(spec, idealization_models(project), model_name)
+        replaced = model_name is not None and is_replaced_active_fit(project, model_name)
+        missing = None if replaced else _missing_model(spec, _models(project), model_name)
         if missing is not None:
             return PlotOutcome(plot_id, missing=missing)
         options["model_name"] = model_name
@@ -1839,6 +1895,11 @@ def compose_plot(
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
         if spec.id == "population_model_gaussian_overlay":
             warnings = _overlay_warnings(staleness)
+        if replaced:
+            warnings = (
+                *warnings,
+                f"{model_name!r} is not the active fit: another fit was selected after it.",
+            )
     resolved: tuple[SeriesFrameTime, ...] = ()
     per_frame_only: str | None = None
     if spec.time_keyword is not None:
@@ -1908,7 +1969,8 @@ def compose_plot(
             )
         results.append((entry.label, result))
         left_out = tuple(sorted(cohort.uncorrected_ids)) if efficiency == "corrected" else None
-        molecules.append(SeriesMolecules(entry.label, tuple(sorted(cohort.molecule_ids)), left_out))
+        ids = tuple(sorted(cohort.molecule_ids))
+        molecules.append(SeriesMolecules(entry.label, ids, left_out, cohort.fingerprint))
     banded = spec.id == _MOLECULE_BAND
     found: list[tuple[ReplicateInterval, ...]] = []
     if spec.id in INTERVAL_PLOTS and (
@@ -1981,6 +2043,114 @@ def compose_plot(
         molecules=tuple(molecules),
         include_rejected=include_rejected,
         settings=drawn_with,
+        series=tuple(series),
         intervals=tuple(found),
         rate_refusal=per_frame_only,
     )
+
+
+#: The plots with regions (#662), each with the words of its x axis and of its y axis, or
+#: ``None`` where a region is a range of x alone.
+REGION_PLOTS: Mapping[str, tuple[str, str | None]] = {
+    "population_apparent_e_histogram": ("E", None),
+    "population_apparent_e_histogram_ci": ("E", None),
+    "population_model_gaussian_overlay": ("E", None),
+    "population_time_signal_histogram2d": ("Time", "E"),
+    "population_transition_density": ("E before", "E after"),
+    "population_dwell_times": ("Dwell", None),
+}
+
+
+def plot_region(x: tuple[float, float], y: tuple[float, float] | None = None) -> PlotRegion:
+    """Return the region between the two values ``x``, and between ``y`` on a 2-D plot (#662).
+
+    It is a [`PlotRegion`][tether.analysis.region.PlotRegion]. The order of two values does not
+    matter; raises `ValueError` when one of them is not finite.
+    """
+    from tether.analysis.region import PlotRegion  # noqa: PLC0415
+
+    return PlotRegion(x, y)
+
+
+def region_molecules(
+    project: str | PathLike[str],
+    outcome: PlotOutcome,
+    index: int,
+    region: PlotRegion,
+) -> RegionMolecules | None:
+    """Return the molecules behind ``region`` of series ``index`` of a drawn plot (#662).
+
+    The molecules are those of
+    [`molecules_in_region`][tether.analysis.region.molecules_in_region]. ``None`` means that
+    the project does not give the data of the drawn plot any more: draw it again first. Raises
+    `ValueError` for a plot that is not one of [`REGION_PLOTS`][] or was not drawn.
+    """
+    from tether.analysis.region import PlotChangedError, molecules_in_region  # noqa: PLC0415
+
+    if outcome.plot_id not in REGION_PLOTS or not outcome.drawn:
+        raise ValueError(f"{plot_spec(outcome.plot_id).title} has no part to select")
+    entry = outcome.series[index]
+    result = outcome.results[index][1]
+    keys: Any = entry.selection
+    options: dict[str, Any] = {}
+    if outcome.staleness:
+        model_name = outcome.staleness[index].model_name
+        if outcome.plot_id == _OVERLAY:  # its histogram reads no model
+            result = result[0]
+            keys = keys if entry.include_stale else _without_stale(project, model_name, keys)
+        else:
+            options = {"model_name": model_name, "include_stale": entry.include_stale}
+    try:
+        return molecules_in_region(
+            project,
+            result,
+            region,
+            molecule_keys=keys,
+            include_rejected=outcome.include_rejected,
+            fingerprint=outcome.molecules[index].fingerprint,
+            **options,
+        )
+    except PlotChangedError:
+        return None
+
+
+def region_layer(
+    project: str | PathLike[str],
+    source: PlotSeries,
+    found: RegionMolecules,
+    name: str,
+    *,
+    without: bool = False,
+) -> PlotSeries:
+    """Return a series of the molecules behind a region, named ``name`` (#662).
+
+    With ``without``, the series has the other molecules that the plot read from ``source``.
+    Either is a frozen [`SavedSelection`][tether.analysis.saved_selection.SavedSelection], so
+    a composition saves it, and it keeps the ``include_stale`` choice of ``source``.
+
+    A selection draws every row of each ``molecule_key`` in it, and that key is not unique
+    (§7.10). As [`value_selections`][] does, this refuses, with `ValueError`, a selection that
+    would also draw a molecule that is not one of its own, and one with no molecule.
+    """
+    from tether.analysis.saved_selection import SavedSelection  # noqa: PLC0415
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+
+    chosen = found.others if without else [(m.molecule_id, m.molecule_key) for m in found.molecules]
+    if not chosen:
+        raise ValueError("it would have no molecules")
+    ids = {molecule_id for molecule_id, _ in chosen}
+    keys = tuple(dict.fromkeys(key for _, key in chosen))
+    wanted = set(keys)
+    rows = read_molecules(project)
+    shared = {
+        _text(key)
+        for key, molecule_id in zip(rows["molecule_key"], rows["molecule_id"], strict=True)
+        if _text(key) in wanted and _text(molecule_id) not in ids
+    }
+    if shared:
+        raise ValueError(
+            f"{len(shared)} of its molecules share a key with a molecule outside it, "
+            "which would be drawn too"
+        )
+    selection = SavedSelection(name, str(project), keys)
+    return PlotSeries(name, selection, include_stale=source.include_stale)

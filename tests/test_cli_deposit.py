@@ -497,6 +497,111 @@ def test_the_status_command_of_a_publish_error_keeps_its_path(
     assert site.done()
 
 
+def _form(name: str, project: Path, package: Path, folder: Path) -> list[str]:
+    """The arguments of ``tether deposit name`` on the sandbox site."""
+    given = ["deposit", name, str(project), str(package)]
+    if name == "draft":
+        given += ["--metadata", str(_metadata(folder / "metadata.json"))]
+    return [*given, "--sandbox"]
+
+
+@pytest.mark.parametrize("name", ["draft", "upload", "reconcile"])
+def test_a_refusal_of_zenodo_is_one_line_of_text_in_each_form(
+    name: str,
+    tmp_path: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """#2411: a message of Zenodo cannot act on the terminal, and printable text stays."""
+    project, package = _setup(tmp_path)
+    if name != "draft":
+        _with_draft(project, package)
+    site = _Site(monkeypatch, package, f"cli-{name}", change=_refusal)
+    assert main(_form(name, project, package, tmp_path)) == 1
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith(f"tether deposit {name} (sandbox site): ") and line.isprintable()
+    assert line.endswith("HTTP 403: No µ access.\\x1b[2J\\r\\nDeposit 7: published")
+    assert site.done()
+
+
+def _extra_file(replay: _Replay) -> None:
+    """Add a file whose name holds a control character to each recorded file list."""
+    extra = {"id": "extra", "filename": f"µ{_CLEAR}", "filesize": 1, "checksum": "0" * 32}
+    for exchange in replay.exchanges:
+        if exchange["request"]["url"].endswith("/files"):
+            exchange["response"]["json"].append(extra)
+
+
+@pytest.mark.parametrize("name", ["upload", "reconcile"])
+def test_a_file_name_of_zenodo_is_shown_as_text(
+    name: str,
+    tmp_path: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """#2411: the name of a file that is not in the package comes from Zenodo."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    site = _Site(monkeypatch, package, *[f"cli-{name}"] * 2, change=_extra_file)
+    args = _form(name, project, package, tmp_path)
+    assert main(args) == 3
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == "  not in the package: µ\\x1b[2J"
+    assert all(line.isprintable() for line in lines)
+    if name == "reconcile":  # the JSON output keeps the name
+        assert main([*args, "--json"]) == 3
+        report = json.loads(capsys.readouterr().out)
+        assert report["reconciliation"]["extra"] == [f"µ{_CLEAR}"] and site.done()
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_the_command_of_a_draft_error_keeps_its_path(
+    recorded: bool,  # noqa: FBT001 - a test parameter
+    tmp_path: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """#2411: the error is escaped, and the command to run later still names each path."""
+    folder = tmp_path / "Run\N{NO-BREAK SPACE}7"
+    project, package = _setup(folder)
+
+    def change(replay: _Replay) -> None:
+        refused = {"status": 403, "json": {"message": f"Not now.{_CLEAR}"}}
+        replay.exchanges[-1]["response"] = refused
+
+    def not_recorded(*args: object) -> None:
+        raise OSError(f"Not now.{_CLEAR}")
+
+    if not recorded:
+        monkeypatch.setattr("tether.project.deposits.record_draft", not_recorded)
+    _Site(monkeypatch, package, "cli-draft", change=change)
+    given = _form("draft", project, package, folder)
+    assert main(given) == 1
+    error, command = capsys.readouterr().err.splitlines()
+    assert "Not now.\\x1b[2J" in error and error.isprintable()
+    words = [*given[:-1], "--deposit-id", str(_DEPOSIT), "--sandbox"]
+    assert _shell_words(command, tmp_path) == words
+
+
+def test_the_errors_of_a_metadata_file_keep_one_line_each(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """#2411: the escaping leaves the line breaks between the errors of the file."""
+    folder = tmp_path / "Run\N{NO-BREAK SPACE}7"
+    project, package = _setup(folder)
+    args = _form("draft", project, package, folder)
+    _metadata(folder / "metadata.json", title="", description="")
+    _Site(monkeypatch, package)
+    assert main(args) == 2
+    head, *errors = capsys.readouterr().err.splitlines()
+    assert "Run\\xa07" in head and head.endswith("has errors, so nothing was sent:")
+    names = ("title", "description")
+    assert errors == [f"  {name}: give the {name} of the record" for name in names]
+
+
 def test_status_shows_a_draft_as_zenodo_shows_it(
     tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:

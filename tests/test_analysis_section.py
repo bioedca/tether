@@ -38,7 +38,11 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). The section builds
   row, a heatmap with nothing to count says "No data" and draws no color field, and the note of
   the alpha shape and the stamp of an export lie on no other text or line (#2150);
 * a project selects the same model when it opens, whatever project was open before (#2209);
-* the line on the molecules of the layers opens the project once, whatever their number (#2306).
+* an open plot follows the selection of an active fit, and an opened composition keeps the fit
+  that it was saved with (#939);
+* the line on the molecules of the layers opens the project once, whatever their number (#2306);
+* a change to a model without a chosen state draws the plot in its starting states and says so,
+  and a layer row that is too long ends in an ellipsis (#2410).
 """
 
 from __future__ import annotations
@@ -52,6 +56,9 @@ import numpy as np
 import pytest
 
 import test_shell_idealize_project as fits
+from test_scan import _request as _scan_request
+from test_scan import frozen  # noqa: F401
+from test_scan import sidecar as scan_sidecar  # noqa: F401
 from tether.services.plots import ALL_MOLECULES, COLOR_PLOTS, PLOTS, PlotOutcome, PlotSeries
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -458,6 +465,99 @@ def test_a_project_selects_the_same_model_whatever_was_open_before(
     assert section.model_name == models[-1]
     section.set_project(path)
     assert section.model_name == "added"
+
+
+def test_an_open_plot_follows_the_active_fit_and_a_composition_keeps_its_own(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+) -> None:
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+    stored = "m"  # the model of this project under /idealization
+    fit = "scan_candidates/all_vbconhmm_K{}".format
+
+    def select(nstates: int) -> None:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    assert section.model_name == stored
+    select(3)
+    section.refresh()
+    assert section.model_name == fit(3) and section.outcome.drawn
+    assert section.model_change_text == f"Plot now uses model {fit(3)} (previously {stored})."
+    saved = tmp_path / "saved.json"
+    assert section.save_composition(saved) is not None
+    select(2)
+    section.refresh()
+    assert section.model_name == fit(2) and section.outcome.drawn
+    # A choice of the person stays until the next selection.
+    section.set_model(stored)
+    section.refresh()
+    assert section.model_name == stored and section.model_change_text is None
+
+    section.open_composition(saved)
+    assert section.model_name == fit(3) and section.outcome.drawn
+    assert "is not the active fit" in section.stale_warning_text
+    select(1)
+    section.refresh()
+    assert section.model_name == fit(3) and section.model_change_text is None
+    section.set_model(fit(1))
+    section.refresh()
+    listed = [section.model_combo.itemText(i) for i in range(section.model_combo.count())]
+    assert listed == [fit(1), stored]
+
+
+def test_a_replaced_fit_leaves_the_list_when_another_model_is_chosen(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+    qtbot,
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+    combo = section.model_combo
+
+    def select(nstates: int) -> None:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+
+    def listed() -> list[str]:
+        return [combo.itemText(i) for i in range(combo.count())]
+
+    select(3)
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    replaced, stored = listed()
+    saved = tmp_path / "saved.json"
+    assert section.save_composition(saved) is not None
+    select(2)
+    section.open_composition(saved)
+    active = "scan_candidates/all_vbconhmm_K2"
+    assert listed() == [active, stored, replaced] and section.model_name == replaced
+    # The same model chosen again: the composition keeps its fit.
+    combo.activated.emit(combo.currentIndex())
+    section.refresh()
+    assert section.model_name == replaced and section.outcome.drawn
+    # Another one, chosen with the keyboard as a person does.
+    qtbot.keyClick(combo, QtCore.Qt.Key.Key_Home)
+    assert section.model_name == active and section.outcome.drawn
+    assert listed() == [active, stored]
+    assert "is not the active fit" not in (section.stale_warning_text or "")
 
 
 def test_a_project_opened_after_another_draws_a_plot_that_reads_its_model(
@@ -1476,7 +1576,8 @@ def test_a_plot_that_draws_fewer_says_how_many_it_left_out_and_why(section, stal
         "the plot draws 2 of 4: 2 have a stale fit (left out)."
     )
     assert section.outcome.results[0][1].n_molecules == 2
-    assert section.layers.item(0).toolTip() == section.population_text
+    row = section.layers.item(0)
+    assert row.toolTip() == f"{row.text()}\n{section.population_text}"
 
 
 def test_a_shortfall_takes_the_named_counts_then_the_plots_own_rule() -> None:
@@ -3054,3 +3155,312 @@ def test_the_stamp_of_an_export_is_clear_of_the_axis_label(
     # Below it, not only beside it: a longer version or plot name would reach the label.
     label = _box(figure.axes[0].xaxis.label)
     assert all(_box(stamp).y1 < label.y0 for stamp in figure.texts)
+
+
+# --- a model without a chosen state, and a long layer row (#2410) --------------
+
+_DWELL = "population_dwell_times"
+_PROBABILITY = "population_transition_prob_histogram"
+
+
+def _fit(path, keys, name: str, n_states: int) -> None:
+    """Write (or write again) the model ``name`` of ``n_states`` states over every molecule."""
+    from _analysis_store import fresh_input_hashes, read_molecules, to_str
+    from tether.project.idealize import write_idealization_model
+
+    paths = np.array([[(j // (3 + i)) % n_states for j in range(48)] for i in range(len(keys))])
+    means = np.linspace(0.2, 0.8, n_states)
+    write_idealization_model(
+        path,
+        model_name=name,
+        model_type="vbconhmm",
+        nstates=n_states,
+        dtype="FRET",
+        means=means,
+        variances=np.full(n_states, 0.01),
+        tmatrix=None,
+        norm_tmatrix=None,
+        elbo=1.0,
+        idealized=means[paths],
+        state_paths=paths,
+        molecule_keys=list(keys),
+        molecule_ids=[to_str(x) for x in read_molecules(path)["molecule_id"]],
+        input_hashes=fresh_input_hashes(path),
+        intensity_quantity="corrected",
+        selected_by="fixed",
+        elbo_by_nstates=None,
+        app_version="test",
+        created_utc="2026-01-01T00:00:00Z",
+        overwrite=True,
+    )
+
+
+@pytest.fixture
+def two_models(three_levels):
+    """The store of ``three_levels`` (three states) with a two-state model named ``two``."""
+    path, keys = three_levels
+    _fit(path, keys, "two", 2)
+    return path, keys
+
+
+def _states(section) -> dict[str, int]:
+    return {name: box.value() for name, box in section.state_boxes.items()}
+
+
+def test_a_model_without_the_chosen_state_draws_the_first_state_and_says_so(
+    section, two_models
+) -> None:
+    path, _keys = two_models
+    section.set_project(path)
+    section.set_plot(_DWELL)
+    section.set_model(MODEL)
+    section.state_boxes["state"].setValue(2)
+    assert section.outcome.drawn and section.model_change_text is None
+
+    section.model_combo.setCurrentText("two")
+    assert section.outcome.drawn, section.empty_text
+    assert section.outcome.results[0][1].state == 0
+    assert section.state_choice.currentData() == 0
+    line = "Model two does not have state 2. The plot now uses: State 0."
+    assert section.model_change_text == line
+    # The line is about the plot that reads the state, and goes when another one is chosen.
+    section.set_plot(_PROBABILITY)
+    assert section.model_change_text is None and section.outcome.drawn
+    section.set_plot(_DWELL)
+    assert section.model_change_text == line
+    section.state_boxes["state"].setValue(1)
+    assert section.model_change_text is None
+    # A state that the new model has does not change.
+    section.set_model(MODEL)
+    assert section.outcome.drawn and section.state_boxes["state"].value() == 1
+    assert section.model_change_text is None
+
+
+@pytest.mark.parametrize("before", [(2, 0), (0, 2), (2, 1)])
+def test_both_states_of_a_transition_start_again_when_one_is_missing(
+    section, two_models, before
+) -> None:
+    path, _keys = two_models
+    section.set_project(path)
+    section.set_plot(_PROBABILITY)
+    section.set_model(MODEL)
+    for name, value in zip(("init_state", "final_state"), before, strict=True):
+        section.state_boxes[name].setValue(value)
+    section.set_model("two")
+    assert section.outcome.drawn, section.empty_text
+    states = _states(section)
+    assert (states["init_state"], states["final_state"]) == (0, 1)
+    assert section.model_change_text == (
+        "Model two does not have state 2. The plot now uses: From state 0, To state 1."
+    )
+
+
+def test_a_model_with_one_state_keeps_the_states_and_the_message(section, two_models) -> None:
+    path, keys = two_models
+    _fit(path, keys, "one", 1)
+    section.set_project(path)
+    section.set_plot(_PROBABILITY)
+    section.set_model(MODEL)
+    section.state_boxes["init_state"].setValue(2)
+    section.set_model("one")
+    assert not section.outcome.drawn and section.model_change_text is None
+    assert "the from-state 2 is not one" in section.empty_text
+    assert _states(section)["init_state"] == 2
+
+
+def test_a_change_of_model_behind_another_plot_starts_the_states_again(section, two_models) -> None:
+    path, _keys = two_models
+    section.set_project(path)
+    section.set_plot(_DWELL)
+    section.set_model(MODEL)
+    section.state_boxes["state"].setValue(2)
+    section.set_plot("population_transition_density")
+    section.set_model("two")
+    section.set_plot(_DWELL)
+    assert section.outcome.drawn and section.outcome.results[0][1].state == 0
+    assert section.model_change_text.startswith("Model two does not have state 2.")
+
+
+def test_each_plot_keeps_the_line_about_its_own_states(section, two_models) -> None:
+    path, _keys = two_models
+    section.set_project(path)
+    section.set_plot(_PROBABILITY)
+    section.set_model(MODEL)
+    section.state_boxes["init_state"].setValue(2)
+    section.set_plot(_DWELL)
+    section.state_boxes["state"].setValue(2)
+    section.set_model("two")
+    dwell = "Model two does not have state 2. The plot now uses: State 0."
+    assert section.model_change_text == dwell
+    section.set_plot(_PROBABILITY)
+    assert section.model_change_text == dwell.replace("State 0", "From state 0, To state 1")
+    section.set_plot(_DWELL)
+    assert section.model_change_text == dwell
+
+
+def test_the_same_model_fitted_again_with_fewer_states_starts_the_states_again(
+    section, two_models
+) -> None:
+    path, keys = two_models
+    _fit(path, keys, "again", 3)
+    section.set_project(path)
+    section.set_plot(_DWELL)
+    section.set_model("again")
+    section.state_boxes["state"].setValue(2)
+    assert section.outcome.drawn
+    _fit(path, keys, "again", 2)
+    section.refresh()
+    assert section.outcome.drawn and section.outcome.results[0][1].state == 0
+    assert section.model_change_text == (
+        "Model again does not have state 2. The plot now uses: State 0."
+    )
+    # The line is about the fit that lacks the state, not about its name.
+    _fit(path, keys, "again", 3)
+    section.refresh()
+    assert section.outcome.drawn and section.model_change_text is None
+
+
+def test_a_model_that_cannot_be_read_at_first_still_starts_the_states_again(
+    section, two_models, monkeypatch
+) -> None:
+    from tether.gui import analysis_section
+
+    path, _keys = two_models
+    section.set_project(path)
+    section.set_plot(_DWELL)
+    section.set_model(MODEL)
+    section.state_boxes["state"].setValue(2)
+
+    def unreadable(_project, _model):
+        raise OSError("the file is in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_section, "state_levels", unreadable)
+        section.set_model("two")
+        assert section.state_boxes["state"].value() == 2
+    section.refresh()
+    assert section.outcome.drawn and section.state_boxes["state"].value() == 0
+
+
+def test_a_new_active_fit_with_fewer_states_starts_the_states_again(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+) -> None:
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+
+    def select(nstates: int) -> str:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+        return f"scan_candidates/{name}"
+
+    three = select(3)
+    section.set_project(path)
+    section.set_plot(_DWELL)
+    assert section.model_name == three
+    section.state_boxes["state"].setValue(2)
+    two = select(2)
+    section.refresh()
+    assert section.model_name == two and section.state_boxes["state"].value() == 0
+    assert section.outcome.drawn, section.empty_text
+    assert section.model_change_text == (
+        f"Plot now uses model {two} (previously {three}).\n"
+        f"Model {two} does not have state 2. The plot now uses: State 0."
+    )
+
+
+def test_a_composition_with_a_state_its_model_lacks_is_still_refused(
+    section, two_models, tmp_path
+) -> None:
+    from tether.services import SaveCompositionRequest, run
+    from tether.services.compositions import series_text
+
+    path, keys = two_models
+    out = tmp_path / "c.json"
+    run(
+        SaveCompositionRequest(
+            path=str(out),
+            project=str(path),
+            plot=_DWELL,
+            series=(series_text(_saved(path, "early", keys[:2])),),
+            model="two",
+            states=("state=2",),
+        )
+    )
+    section.set_project(path)
+    section.set_plot(_DWELL)
+    section.set_model(MODEL)
+    section.open_composition(out)
+    for _ in range(2):  # a later draw does not change it either
+        assert not section.outcome.drawn and section.model_change_text is None
+        assert "the state 2 is not one" in section.empty_text
+        assert section.state_boxes["state"].value() == 2
+        section.refresh()
+    # Another model that lacks the state is a change of the person.
+    _fit(path, keys, "other", 2)
+    section.set_model("other")
+    assert section.outcome.drawn and section.state_boxes["state"].value() == 0
+
+
+def test_a_composition_whose_model_comes_later_keeps_its_state(
+    section, two_models, tmp_path, monkeypatch
+) -> None:
+    from tether.gui import analysis_section
+    from tether.services import SaveCompositionRequest, run
+    from tether.services.compositions import series_text
+
+    path, keys = two_models
+    out = tmp_path / "c.json"
+    run(
+        SaveCompositionRequest(
+            path=str(out),
+            project=str(path),
+            plot=_DWELL,
+            series=(series_text(_saved(path, "early", keys[:2])),),
+            model="two",
+            states=("state=2",),
+        )
+    )
+    real = analysis_section.idealization_models
+    monkeypatch.setattr(analysis_section, "idealization_models", lambda _path: [MODEL])
+    section.set_project(path)
+    section.open_composition(out)
+    assert section.model_name is None and not section.outcome.drawn
+    monkeypatch.setattr(analysis_section, "idealization_models", real)
+    section.refresh()
+    assert section.model_name == "two" and section.state_boxes["state"].value() == 2
+    assert "the state 2 is not one" in section.empty_text
+
+
+def test_a_long_layer_row_fits_the_list_and_its_tooltip_has_the_whole_text(
+    section, qtbot, tmp_path
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from _analysis_store import build_store_with_model
+
+    states = np.array([[(j // (4 + i % 5)) % 2 for j in range(24)] for i in range(40)])
+    project, _keys = build_store_with_model(
+        tmp_path, states, np.array([0.25, 0.75]), stale=[i < 39 for i in range(40)]
+    )
+    section.set_project(project.path)
+    section.set_plot("population_transition_density")
+    section.widget.resize(section.widget.sizeHint().width(), 700)
+    with qtbot.waitExposed(section.widget):
+        section.widget.show()
+    layers = section.layers
+    row = layers.item(0)
+    badge = "39 stale excluded (inputs changed since the fit)"
+    assert row.text() == f"{ALL_MOLECULES} — {badge}"
+    assert not layers.horizontalScrollBar().isVisible()
+    assert layers.horizontalScrollBar().maximum() == 0
+    # The row ends where the list does, so Qt draws the ellipsis inside the list.
+    assert layers.visualItemRect(row).width() <= layers.viewport().width()
+    assert layers.textElideMode() == QtCore.Qt.TextElideMode.ElideRight
+    assert row.toolTip() == f"{row.text()}\n{section.population_text}"

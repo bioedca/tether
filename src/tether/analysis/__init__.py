@@ -314,6 +314,13 @@ from tether.analysis.rate_bounds import (
     dirichlet_rate_bounds,
     model_rate_bounds,
 )
+from tether.analysis.region import (
+    PlotChangedError,
+    PlotRegion,
+    RegionMolecule,
+    RegionMolecules,
+    molecules_in_region,
+)
 from tether.analysis.replicates import (
     DEFAULT_MIN_REPLICATES,
     INTERVAL_METHOD,
@@ -490,10 +497,14 @@ __all__ = [
     "MoleculeMatch",
     "MoleculeSelection",
     "PerConditionHistograms",
+    "PlotChangedError",
+    "PlotRegion",
     "PopulationAnticorrelation",
     "RateBounds",
     "SavedSelection",
     "RawFretCloud",
+    "RegionMolecule",
+    "RegionMolecules",
     "Selection",
     "SelectionFilter",
     "SmoothedTransitionDensity",
@@ -523,6 +534,7 @@ __all__ = [
     "mean_dwell_time",
     "model_gaussian_overlay",
     "model_rate_bounds",
+    "molecules_in_region",
     "occupied_state_count",
     "per_condition_apparent_e_histograms",
     "pooled_exit_rates",

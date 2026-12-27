@@ -44,6 +44,14 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - **Plot** — the list of plots, in [three groups](#the-plots-of-the-list). A plot that reads a
   fit, such as the TDP, also shows the **Idealization model** to read. The dwell times and the
   transition probabilities also show the states.
+
+  An [active fit](../reference/tether-format.md#active-fits) of an analysis set is first in the
+  list of models. Its name there starts with `scan_candidates/`. The active fit of one condition
+  is not in the list. A stale active fit is last, and the plot leaves out its molecules.
+
+  When you select another active fit, an open plot changes to it. A composition that you opened
+  keeps the fit that it was saved with. When that fit is not the active one, a line above the
+  figure says so.
 - **Layers** — the series of the plot. A project opens with one series, **All molecules**.
   **Add selection** adds **All molecules**, or one series for each condition, movie or source
   file of the project. It also adds one series for each decision (**Accepted**,
@@ -185,6 +193,54 @@ other settings do. A different number of bins counts the same values again. The 
 heatmap that the plot leaves out are also not in an exported data table. An export records every
 setting.
 
+### See the molecules behind a part of a plot
+
+You can select a part of a plot, see which molecules it comes from, and look at their traces:
+
+1. Drag over the figure to select a part of it. Or type its limits in the fields under the
+   figure.
+2. Choose **Show molecules**. The list shows each molecule with data in that part, the
+   molecule with the most data first.
+3. Double-click a molecule, or select it and press **Enter** or choose **Open trace**.
+   **Curate and correct** opens on that molecule. The frames of the selected part are marked on its trace.
+4. Choose **Back to the plot** above the trace. The same part is still selected.
+
+The line above the list gives the total of the part. It is the sum of the counts in the list:
+
+```text
+E 0.3957 to 0.7036, All molecules: 2631 frames from 28 molecules.
+```
+
+What you select, and what the list counts, depends on the plot:
+
+- On a FRET-efficiency histogram, a range of E. The list counts frames. This is also true of the
+  histogram with the bootstrap band and of the histogram with model Gaussians.
+- On the time-vs-signal heatmap, a range of time and a range of E. The list counts frames.
+- On the transition-density plot, a range of E before the change of state and a range of E
+  after it. The list counts transitions. The trace has a mark on the frame before each one and
+  on the next two frames. The plot takes the E after the change from the second of them.
+- On the dwell-time plot, a range of dwell times. The list counts the dwells of the state that
+  the plot shows. Dwells that start or end outside the trace are not in the plot, so they are
+  not in the list.
+
+The other plots have no parts to select. A part always holds whole bins, so its limits can move
+a little when the list shows. The counts are those before smoothing. If you select no part,
+**Show molecules** lists the molecules of all that the axes show.
+
+The list is of one series. Select the series in **Layers** first. When a plot has one panel for
+each series, a drag over a panel selects its series. **Clear** removes the selection. The selected part is
+never in an exported figure.
+
+The list can become a series of its own:
+
+- **Add as layer** adds a series of the molecules in the list.
+- **Add layer without them** adds a series of the other molecules that the plot reads from the
+  same series.
+
+A [composition](#save-the-composition-and-open-it-again) saves such a series with its molecules.
+Tether does not add the series when a molecule in it shares its key with a molecule outside it.
+A message then says so.
+
 ### Undecided molecules after a finished curation
 
 Undecided molecules are drawn, as accepted ones are, until you
@@ -231,7 +287,8 @@ model in **Idealization model**. A fit from a menu does not change the model of 
 **Dwell-time survival** draws one state of the fit. **State** lists each state by its E
 level, the lowest first, for example `E ≈ 0.35 (state 1)`. The level is the mean that the fit
 found for the state, in apparent E. The number in brackets is the state's index, which the
-figure title and a saved composition use.
+figure title and a saved composition use. If a new model lacks the chosen
+state, the plot returns to its first states and a line says so.
 
 A line above the figure counts the dwells and the molecules behind each series' curve. Where a
 fit is drawn, it also gives the R² of the fit, for example:

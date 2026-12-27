@@ -312,6 +312,7 @@ def _shared_destination(form: str, targets: list[tuple[Path, Path]]) -> str | No
 def _export_one(form: str, source: Path, out: Path, args: argparse.Namespace):
     """Run one export; raise on any failure, return the function's ``ExportResult``."""
     from tether.io.schema import assert_is_compatible_project
+    from tether.project._guarded_publish import is_abandoned_reservation
     from tether.project.export import (
         export_deeplasi_txt,
         export_molecule_table_csv,
@@ -321,8 +322,10 @@ def _export_one(form: str, source: Path, out: Path, args: argparse.Namespace):
     # A clear error for a missing or non-project file, before anything is written.
     assert_is_compatible_project(source)
     if not args.overwrite:
+        # A killed publish's empty file is no project: the subset replaces it (#1874).
+        abandoned = form == "subset" and is_abandoned_reservation(out)
         for path in (out, out.with_name(out.name + _SIDECAR_SUFFIX)):
-            if path.exists():
+            if path.exists() and not (abandoned and path == out):
                 raise FileExistsError(f"{path} already exists; pass --overwrite to replace it")
 
     if form == "table":
