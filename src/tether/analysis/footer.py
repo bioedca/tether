@@ -56,12 +56,9 @@ RATE_SENTENCES = {
     "s": "Times are in seconds and rates in s⁻¹.",
     "frame": "Times are in frames and rates are per frame.",
 }
-#: What an error bar with no length says about a value that was observed: the replicates agree,
-#: and the bootstrap of a few equal values has no spread (ADR-0180).
-NO_LENGTH = (
-    "An error bar with no length means that all replicates have the same value, not that the "
-    "value is certain."
-)
+#: What an error bar with no length says about a value that was observed: its resamples have no
+#: spread (ADR-0180). It says nothing about the replicates, which can still differ.
+NO_LENGTH = "An error bar with no visible length does not mean that the value is certain."
 #: The most series that the footer counts one by one. With more, it gives the total of each
 #: replicate level. A limit of the layout, not a §11.2 tunable.
 SERIES_LISTED = 6
@@ -142,25 +139,28 @@ class FigureFacts:
     n_states: int | None = None
 
 
-def interval_sentence(result: object) -> str:
-    """Return the sentence that says what the error bars or the band of ``result`` show.
+def interval_sentence(*results: object) -> str:
+    """Return the sentences that say what the error bars or the bands of a figure show.
 
-    ``result`` is what a population function returned.
+    ``results`` holds what a population function returned for each series of the figure.
     """
-    if isinstance(result, HistogramBootstrapCI):
-        band = (
-            f"The band is the pointwise {result.ci_level * 100:g}% percentile interval of "
-            f"{result.n_resamples} bootstrap resamples of the molecules, not of the replicates "
-            f"(seed {result.seed})."
-        )
-        empty = bool((result.histogram.counts == 0).any())
-        return f"{band} An empty bin means {NOT_OBSERVED}." if empty else band
-    return NO_INTERVAL
+    bands = [result for result in results if isinstance(result, HistogramBootstrapCI)]
+    if not bands:
+        return NO_INTERVAL
+    sentences = [
+        f"The band is the pointwise {band.ci_level * 100:g}% percentile interval of "
+        f"{band.n_resamples} bootstrap resamples of the molecules, not of the replicates "
+        f"(seed {band.seed})."
+        for band in bands
+    ]
+    if any((band.histogram.counts == 0).any() for band in bands):
+        sentences.append(f"An empty bin means {NOT_OBSERVED}.")
+    return " ".join(dict.fromkeys(sentences))
 
 
 def _no_length(interval: ReplicateInterval) -> bool:
     """Return whether an observed value of ``interval`` has an error bar with no length."""
-    fixed = (interval.std < 1e-12) & ~interval.not_observed
+    fixed = (interval.high - interval.low < 1e-12) & ~interval.not_observed
     if interval.statistic == "survival":
         fixed = fixed[1:]  # a survival curve starts at 1 by definition
     return bool(fixed.any())
@@ -178,23 +178,35 @@ def replicate_interval_sentences(
     """
     drawn = [(label, i) for label, given in series for i in given if i.drawn]
     several = len(series) > 1
+
+    def whose(same: Sequence[tuple[str, ReplicateInterval]]) -> str:
+        """Name what ``same`` is of, unless it is each interval of the figure."""
+        names = []
+        for label in dict.fromkeys(label for label, _ in same):
+            mine = [i.statistic for name, i in same if name == label]
+            whole = len(mine) == sum(name == label for name, _ in drawn)
+            names.append(label if whole else f"{label} ({', '.join(mine)})")
+        if len(same) == len(drawn) and len(names) == len(series):
+            return ""
+        return f" of {', '.join(names)}"
+
     sentences = []
     for nested, unit in (
         (True, "biological replicates"),
         (False, "movies, so they show technical variation only"),
     ):
-        same = [(label, i) for label, i in drawn if (i.level == "nested") is nested]
-        if not same:
-            continue
-        levels = ", ".join(dict.fromkeys(f"{i.ci_level * 100:g}%" for _, i in same))
-        labels = list(dict.fromkeys(label for label, _ in same))
-        whose = f" of {', '.join(labels)}" if len(labels) < len(series) else ""
-        sentences.append(f"The error bars{whose} are pointwise {levels} CIs over {unit}.")
-    if drawn:
-        first = drawn[0][1]
-        sentences.append(
-            f"Method: {first.method}, {first.n_resamples} resamples (seed {first.seed})."
-        )
+        unit_of = [(label, i) for label, i in drawn if (i.level == "nested") is nested]
+        for level in dict.fromkeys(i.ci_level for _, i in unit_of):
+            same = [(label, i) for label, i in unit_of if i.ci_level == level]
+            sentences.append(
+                f"The error bars{whose(same)} are pointwise {level * 100:g}% CIs over {unit}."
+            )
+    methods = [(i.method, i.n_resamples, i.seed) for _, i in drawn]
+    for method in dict.fromkeys(methods):
+        same = [entry for entry, its in zip(drawn, methods, strict=True) if its == method]
+        named = whose(same) if len(same) < len(drawn) else ""
+        name, n_resamples, seed = method
+        sentences.append(f"Method{named}: {name}, {n_resamples} resamples (seed {seed}).")
     if any(i.is_share for _, i in drawn):
         sentences.append("The coverage of these CIs is unreliable for a share near 0 or 1.")
     if any(_no_length(i) for _, i in drawn):
@@ -250,15 +262,19 @@ def _count(n: int, one: str, many: str | None = None) -> str:
 
 
 def _replicates(series: Sequence[SeriesReplicates]) -> list[str]:
-    """Return one sentence for each series, or for each level when the series are many."""
+    """Return one sentence for each series, or for each level when the series are many.
+
+    Two analysis sets can group the same movies in different ways. So the nested series have
+    one total for each grouping, and no total mixes two.
+    """
     if len(series) <= SERIES_LISTED:
         several = len(series) > 1
         return [f"{s.label}: {_level(s)}." if several else f"{_level(s)}." for s in series]
     sentences = []
-    for nested in (False, True):
-        same = [s for s in series if s.nested is nested]
-        if not same:
-            continue
+    groups: dict[object, list[SeriesReplicates]] = {None: []}
+    for s in series:
+        groups.setdefault(frozenset(s.biological.items()) if s.nested else None, []).append(s)
+    for same in filter(None, groups.values()):
         # A movie has a replicate in the total only when each series that draws it gives it one.
         # So the total has the level of its series, whatever they cover together.
         without = {m for s in same for m in s.movies.values() if m not in s.biological}
@@ -268,7 +284,9 @@ def _replicates(series: Sequence[SeriesReplicates]) -> list[str]:
             {m: name for s in same for m, name in s.biological.items() if m not in without},
             technical={m: file for s in same for m, file in s.technical.items()},
         )
-        sentences.append(f"{len(same)} of the {len(series)} series: {_level(total)}.")
+        sets = dict.fromkeys(s.analysis_set for s in same if s.nested and s.analysis_set)
+        named = f" ({', '.join(sets)})" if sets and len(groups) > 2 else ""
+        sentences.append(f"{len(same)} of the {len(series)} series{named}: {_level(total)}.")
     return sentences
 
 

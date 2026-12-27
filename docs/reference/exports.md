@@ -718,7 +718,7 @@ print(result.paths)              # {'pdf': ..., 'svg': ..., 'png': ...}
 > **Render the figure again before you export it again.** `export_figure` mutates the figure that
 > you pass: it draws the stamp onto the `Figure` object. So two exports of the same figure with
 > `stamp=True` leave two overlapping stamps with two different timestamps. A figure that shows a
-> [footer](#the-footer-of-a-figure) keeps only the stamp of the last export.
+> [footer](#the-footer-of-a-figure) has its stamp in the files only, so you can export it again.
 
 | Property | Value |
 |---|---|
@@ -828,6 +828,10 @@ The two replicate levels start with different words:
   You give a movie its biological replicate in an analysis set, or in the `replicates` argument of
   `compose_plot`.
 
+Two movies of the project with the same file checksum count as one movie. Two analysis sets can group
+the same movies in different ways. A figure with more than six series then gives one total for each of
+the sets.
+
 A figure with [error bars over replicates](../how-to/analyze.md#5-add-error-bars-over-replicates)
 gives the limits of its intervals too:
 
@@ -835,9 +839,8 @@ gives the limits of its intervals too:
   values at once.
 - Their coverage is unreliable for a share near 0 or 1. So the interval of a rare state is often too
   narrow.
-- An error bar with no length means that all replicates have the same value. It does not mean that
-  the value is certain. An example is a plot of the number of states in which each molecule has two
-  states.
+- An error bar with no visible length does not mean that the value is certain. An example is a plot
+  of the number of states in which each molecule has two states.
 - An empty bin means `"not observed", not "demonstrated absent"`. No resample can fill an empty bin,
   so its interval has no width.
 
@@ -846,13 +849,16 @@ When only some movies of a series have a biological replicate, the level is
 itself counts fewer molecules than Tether read, the footer gives both numbers.
 
 The setting `footer` of `compose_plot` puts another text in the footer, or hides it with an empty
-text. The default text is always kept: `parameters.footer` holds `default` and `shown`, and `shown`
+text. Footer text that is too wide for the figure goes on the next line, also in the middle of a long
+word. When the footer needs more than half of the height of the figure, the files are higher than the
+figure. The default text is always kept: `parameters.footer` holds `default` and `shown`, and `shown`
 is `null` for a hidden footer. Each [data table](#the-numbers-behind-a-figure) has the default text
 in a `# footer:` line.
 
 A figure that you render in a script has no footer until you give it one. Call
 `set_figure_footer(figure, text)` before you export it. `draw_intervals` gives such a figure the
-sentences about its intervals.
+sentences about its intervals. In the default footer of a figure of `compose_plot`, it replaces what
+the footer says about error bars.
 
 ### What each renderer draws
 

@@ -11,7 +11,9 @@ the text that the provenance file and the data tables hold.
 from __future__ import annotations
 
 import json
+import re
 import shutil
+import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -25,10 +27,15 @@ from test_review_snapshots import corrected_review_project  # noqa: E402, PLC270
 from tether import __version__  # noqa: E402
 from tether.analysis import footer as ft  # noqa: E402
 from tether.analysis.capabilities import FAMILIES, NO_PARITY_EVIDENCE  # noqa: E402
-from tether.analysis.plot_export import export_figure, set_figure_footer  # noqa: E402
+from tether.analysis.plot_export import (  # noqa: E402
+    _room_for_the_footer,  # noqa: E402, PLC2701
+    export_figure,
+    set_figure_footer,
+)
 from tether.io.schema import TABLE  # noqa: E402
 from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project.correction_states import Actor, AnalysisMode  # noqa: E402
+from tether.services.compositions import PlotComposition  # noqa: E402
 from tether.services.plots import (  # noqa: E402
     APPARENT_E_PLOTS,
     FOOTER_LIMIT,
@@ -38,6 +45,7 @@ from tether.services.plots import (  # noqa: E402
     check_settings,
     compose_plot,
     plot_spec,
+    setting_defaults,
 )
 
 MODEL = "vbgmm_vbhmm"
@@ -45,6 +53,11 @@ HISTOGRAM = "population_apparent_e_histogram"
 TDP = "population_transition_density"
 ME = Actor.person("A. Curator")
 TWO = {"m1": "a", "m2": "a", "m3": "b"}
+
+
+def drawn_footer(figure) -> str:
+    """The footer on the figure: the one text that is of no panel."""
+    return "\n".join(text.get_text() for text in figure.texts)
 
 
 def _facts(*series: ft.SeriesReplicates, **changes: object) -> ft.FigureFacts:
@@ -173,6 +186,26 @@ def test_many_series_with_only_some_replicates_are_not_totaled_as_nested() -> No
     assert "(2 of the movies have no biological replicate)" in ft.figure_footer(_facts(*series))
 
 
+@pytest.mark.parametrize("turned", [False, True])
+def test_many_series_of_two_sets_are_totaled_for_each_set(turned) -> None:
+    """The sets group the same movies in different ways, and each layer draws only one movie."""
+    apart = {"a": "prep 1", "b": "prep 2"}
+    together = {"a": "prep 1", "b": "prep 1"}
+    series = [
+        ft.SeriesReplicates("s0", {"m1": "a"}, apart, analysis_set="apart, version 1"),
+        ft.SeriesReplicates("s1", {"m2": "b"}, apart, analysis_set="apart, version 1"),
+        *(
+            ft.SeriesReplicates(f"t{k}", {"m2": "b"}, together, analysis_set="together, version 1")
+            for k in range(ft.SERIES_LISTED)
+        ),
+    ]
+    text = ft.figure_footer(_facts(*(series[::-1] if turned else series)))
+    counts = "biological replicates, 2 movies, 2 molecules."
+    assert f"2 of the 8 series (apart, version 1): {ft.NESTED}: 2 {counts}" in text
+    counts = "biological replicate, 1 movie, 1 molecule."
+    assert f"6 of the 8 series (together, version 1): {ft.NESTED}: 1 {counts}" in text
+
+
 def test_a_set_that_only_some_series_draw_names_them() -> None:
     text = ft.figure_footer(
         _facts(
@@ -246,7 +279,7 @@ def test_every_plot_type_has_the_footer_of_the_one_template(store, plot_id) -> N
     outcome = compose_plot(project.path, plot_id, [PlotSeries("all")], model_name=MODEL)
     assert outcome.drawn, outcome.missing
     text = outcome.footer
-    assert outcome.figure.get_supxlabel() == text
+    assert drawn_footer(outcome.figure) == text
     e = "apparent E" if plot_id in APPARENT_E_PLOTS else "no FRET efficiency"
     assert text.startswith(f"The plot shows {e}. {ft.TECHNICAL_ONLY}: 2 movies, 6 molecules")
     assert text.endswith(f"Tether {__version__}.")
@@ -271,6 +304,9 @@ def test_the_bootstrap_band_is_named_with_its_unit_and_its_parameters(store) -> 
     assert 'An empty bin means "not observed", not "demonstrated absent".' in outcome.footer
     full = replace(result, histogram=replace(result.histogram, counts=result.counts + 1))
     assert "empty bin" not in ft.interval_sentence(full)
+    # An empty bin of any layer has its words, and layers with the same settings share a sentence.
+    for layers in ((full, result), (result, full)):
+        assert ft.interval_sentence(*layers) == ft.interval_sentence(result)
 
 
 @pytest.mark.parametrize(
@@ -370,6 +406,18 @@ def test_a_set_version_gives_the_replicates_and_its_name(store) -> None:
     assert ft.TECHNICAL_ONLY in text and ft.NESTED not in text
 
 
+def test_a_copy_of_a_movie_adds_no_replicate_without_an_analysis_set(store, tmp_path) -> None:
+    """Two movies with one checksum are one technical replicate (ADR-0180)."""
+    path = tmp_path / "copy.tether"
+    shutil.copyfile(store[0].path, path)
+    with h5py.File(path, "r+") as f:
+        rows = f["movies"][TABLE][()]
+        rows["sha256"] = b"c" * 64
+        f["movies"][TABLE][()] = rows
+    text = compose_plot(path, HISTOGRAM, [PlotSeries("all")]).footer
+    assert f"{ft.TECHNICAL_ONLY}: 1 movie, 6 molecules." in text
+
+
 def test_two_movies_of_one_file_are_one_technical_replicate(store, monkeypatch) -> None:
     project, keys = store
     version = _version(project, keys, "one file")
@@ -400,27 +448,37 @@ def test_the_files_keep_the_default_text_whatever_the_figure_shows(store, tmp_pa
     default = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")]).footer
     assert outcome.footer == default
     shown = default if own is None else own
-    assert outcome.figure.get_supxlabel() == shown
+    assert drawn_footer(outcome.figure) == shown
 
     parameters, table = _export(outcome, tmp_path / "figure")
     assert parameters["footer"] == {"default": default, "shown": shown or None}
     assert f"# footer: {default}\n" in table
 
 
-def test_the_stamp_is_the_last_line_of_the_footer_and_is_drawn_one_time(store, tmp_path) -> None:
+def _svg_lines(stem) -> list[str]:
+    """The drawn lines of an exported figure: Matplotlib writes each beside its glyphs."""
+    text = stem.with_suffix(".svg").read_text(encoding="utf-8")
+    return re.findall(r"<!-- (.*?) -->", text, flags=re.DOTALL)
+
+
+def test_the_stamp_is_the_last_line_of_the_footer_of_the_files_alone(store, tmp_path) -> None:
     project, _keys = store
     outcome = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")])
+    stamp = "plot:test · 2026-01-01T00:00:00+00:00"
     for name in ("first", "second"):
         _export(outcome, tmp_path / name, created_utc="2026-01-01T00:00:00+00:00")
-        assert outcome.figure.get_supxlabel() == (
-            f"{outcome.footer}\nplot:test · 2026-01-01T00:00:00+00:00"
-        )
-        assert len(outcome.figure.texts) == 1
+        assert _svg_lines(tmp_path / name).count(stamp) == 1
+        assert drawn_footer(outcome.figure) == outcome.footer
+    # An export with no stamp has none, also after an export with one, or after one that failed.
+    with pytest.raises(OSError):
+        _export(outcome, tmp_path / "no such folder" / "figure")
+    assert drawn_footer(outcome.figure) == outcome.footer
+    _export(outcome, tmp_path / "clean", stamp=False)
+    assert not any("plot:test" in line for line in _svg_lines(tmp_path / "clean"))
 
     own = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")], settings={"footer": "Mine"})
     _export(own, tmp_path / "own", created_utc="2026-01-01T00:00:00+00:00")
-    assert own.figure.get_supxlabel().startswith(f"Mine\nTether {__version__} · plot:test")
-    _export(own, tmp_path / "clean", stamp=False)
+    assert _svg_lines(tmp_path / "own")[-2:] == ["Mine", f"Tether {__version__} · {stamp}"]
 
 
 def test_the_caller_cannot_give_another_footer_than_the_figure_has(store, tmp_path) -> None:
@@ -454,6 +512,66 @@ def test_the_footer_stays_inside_the_figure_and_clear_of_the_panels(store, size)
     assert all(ax.get_tightbbox(renderer).y0 >= footer.y1 for ax in figure.axes)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x" * 200,
+        "a word " + "y" * 300 + " and more",
+        "\n".join(f"line {k}" for k in range(100)),
+        "a cost of $\\foo{$ and " + "z" * 150,
+    ],
+)
+def test_a_long_word_and_many_lines_are_written_in_full(store, tmp_path, text) -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    project, _keys = store
+    outcome = compose_plot(project.path, HISTOGRAM, [PlotSeries("all")], settings={"footer": text})
+    figure = outcome.figure
+    size = tuple(figure.get_size_inches())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # Matplotlib warns of a layout with no room
+        _export(outcome, tmp_path / "long", stamp=False)
+        assert tuple(figure.get_size_inches()) == size
+        with _room_for_the_footer(figure):
+            canvas = FigureCanvasAgg(figure)
+            canvas.draw()
+            width, height = figure.get_size_inches() * figure.dpi
+            ((footer,), (axes,)) = figure.texts, figure.axes
+            box = footer.get_window_extent(canvas.get_renderer())
+            panel, frame = axes.get_tightbbox(canvas.get_renderer()), axes.bbox.frozen()
+    assert box.x0 >= 0 and box.x1 <= width * 0.995 and box.y0 >= 0 and box.y1 <= height
+    assert panel.y0 >= box.y1
+    assert frame.height > 0.3 * size[1] * figure.dpi
+    drawn = "".join(line for line in _svg_lines(tmp_path / "long"))
+    assert text.replace("\n", "").replace(" ", "") in drawn.replace(" ", "")
+
+
+def test_a_shared_axis_label_stays_above_the_footer() -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    figure = Figure(layout="constrained")
+    figure.subplots(1, 2)
+    label = figure.supxlabel("Time (s)")
+    canvas = FigureCanvasAgg(figure)
+    canvas.draw()
+    alone = label.get_window_extent(canvas.get_renderer()).y0
+
+    set_figure_footer(figure, "The plot shows apparent E.")
+    canvas.draw()
+    renderer = canvas.get_renderer()
+    assert figure.get_supxlabel() == "Time (s)"
+    (footer,) = (t for t in figure.texts if t is not label)
+    box = label.get_window_extent(renderer)
+    assert box.y0 >= footer.get_window_extent(renderer).y1
+    assert all(ax.get_tightbbox(renderer).y0 >= box.y1 for ax in figure.axes)
+
+    set_figure_footer(figure, "The plot shows apparent E.", "")
+    canvas.draw()
+    assert figure.texts == [label] and figure.get_supxlabel() == "Time (s)"
+    assert label.get_window_extent(canvas.get_renderer()).y0 == pytest.approx(alone)
+
+
 def test_a_second_footer_replaces_the_first() -> None:
     from matplotlib.figure import Figure
 
@@ -465,12 +583,27 @@ def test_a_second_footer_replaces_the_first() -> None:
     set_figure_footer(figure, "default", "other")
     assert [t.get_text() for t in figure.texts] == ["other"]
     set_figure_footer(figure, "default", "")
-    assert figure.get_supxlabel() == ""
+    assert drawn_footer(figure) == ""
     figure.draw_without_rendering()
 
 
-@pytest.mark.parametrize("value", [3, None, "x" * (FOOTER_LIMIT + 1)])
+@pytest.mark.parametrize("value", [3, "x" * (FOOTER_LIMIT + 1)])
 def test_a_footer_that_is_not_a_short_text_is_refused(value) -> None:
     with pytest.raises(ValueError, match="'footer' is a text of at most"):
         check_settings(HISTOGRAM, {"footer": value})
     assert check_settings(HISTOGRAM, {"footer": "  \n"}) == {"footer": ""}
+
+
+@pytest.mark.parametrize("plot_id", [HISTOGRAM, TDP, "population_dwell_times"])
+def test_the_settings_of_a_figure_draw_it_again(store, plot_id) -> None:
+    """Also those that nobody chose, which are ``None`` by default."""
+    project, _keys = store
+    series = [PlotSeries("all")]
+    assert check_settings(plot_id, {"footer": None, "x_range": None}) == {}
+    defaults = {k: v for k, v in setting_defaults(plot_id).items() if k != "rate_unit"}
+    first = compose_plot(project.path, plot_id, series, model_name=MODEL, settings=defaults)
+    again = compose_plot(project.path, plot_id, series, model_name=MODEL, settings=first.settings)
+    assert again.drawn, again.missing
+    assert again.settings == first.settings and again.footer == first.footer
+    saved = PlotComposition(HISTOGRAM, project.path, series, settings=(("footer", None),))
+    assert saved.to_dict()["version"] == 1

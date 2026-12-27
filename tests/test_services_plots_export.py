@@ -47,7 +47,7 @@ def store(tmp_path_factory):
     return project.path, keys
 
 
-def _outcome(store, plot_id: str) -> PlotOutcome:
+def _outcome(store, plot_id: str, **changes: object) -> PlotOutcome:
     path, keys = store
     outcome = compose_plot(
         path,
@@ -55,6 +55,7 @@ def _outcome(store, plot_id: str) -> PlotOutcome:
         [PlotSeries("early", keys[:3], include_stale=True), PlotSeries("late", keys[3:])],
         model_name=MODEL,
         frame_times={"mov-1": 0.05},
+        **changes,
     )
     assert outcome.drawn, outcome.missing
     return outcome
@@ -122,21 +123,32 @@ def test_a_copy_of_the_figure_exports_to_the_same_bytes(store, tmp_path, plot_id
 @pytest.mark.parametrize(
     "plot_id", ["per_condition_apparent_e_histograms", "population_transition_sync_histogram2d"]
 )
-def test_the_stamp_covers_no_axis_label(store, tmp_path, plot_id) -> None:
-    """Without room for it, the stamp of a plot with a long id runs into the axis label."""
+@pytest.mark.parametrize("footer", [None, ""])
+def test_the_stamp_covers_no_axis_label(store, tmp_path, monkeypatch, plot_id, footer) -> None:
+    """Without room for it, the stamp of a plot with a long id runs into the axis label.
+
+    The stamp is a line of the footer, or of its own when the footer is hidden (#946). It is
+    looked at as each file is written, because the footer has it only then.
+    """
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-    outcome = _outcome(store, plot_id)
+    outcome = _outcome(store, plot_id, settings={"footer": footer})
+    figure, write, seen = outcome.figure, outcome.figure.savefig, []
+
+    def look_and_write(*args, **kwargs) -> None:
+        canvas = FigureCanvasAgg(figure)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        stamps = [t for t in figure.texts if "plot:" in t.get_text() or WHEN in t.get_text()]
+        for box in (stamp.get_window_extent(renderer) for stamp in stamps):
+            for ax in figure.axes:
+                assert not ax.xaxis.label.get_window_extent(renderer).overlaps(box)
+        seen.append(len(stamps))
+        write(*args, **kwargs)
+
+    monkeypatch.setattr(figure, "savefig", look_and_write)
     export_plot(store[0], outcome, tmp_path / "plot", created_utc=WHEN)
-    canvas = FigureCanvasAgg(outcome.figure)
-    canvas.draw()
-    renderer = canvas.get_renderer()
-    stamps = [t for t in outcome.figure.texts if "plot:" in t.get_text() or WHEN in t.get_text()]
-    assert stamps
-    for stamp in stamps:
-        box = stamp.get_window_extent(renderer)
-        for ax in outcome.figure.axes:
-            assert not ax.xaxis.label.get_window_extent(renderer).overlaps(box)
+    assert seen == [1 if footer is None else 2] * 3
 
 
 def test_an_equal_figure_exports_to_the_same_bytes(store, tmp_path) -> None:

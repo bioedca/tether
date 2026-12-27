@@ -21,6 +21,7 @@ pytest.importorskip("matplotlib")
 h5py = pytest.importorskip("h5py")
 
 from _analysis_store import build_replicate_store  # noqa: E402
+from test_analysis_footer import drawn_footer  # noqa: E402
 from tether.analysis import footer as ft  # noqa: E402
 from tether.analysis.replicates import ReplicateLevel  # noqa: E402
 from tether.io.schema import TABLE  # noqa: E402
@@ -101,6 +102,6 @@ def test_the_page_draws_the_intervals_of_the_set(qtbot, owner, finished) -> None
         ((interval, *_),) = page.outcome.intervals
         assert interval.level is ReplicateLevel.NESTED
         for text in (LEVEL, NESTED, "Analysis set: days, version 1."):
-            assert text in page.outcome.footer == page.figure.get_supxlabel()
+            assert text in page.outcome.footer == drawn_footer(page.figure)
     finally:
         page.close()

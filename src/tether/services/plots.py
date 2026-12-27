@@ -1004,7 +1004,8 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
     """Return ``settings`` with each range as a tuple of floats, or raise `ValueError`.
 
     A setting the plot does not take, or a value that is not one it can be, is refused with
-    the reason. Only the settings given come back; [`setting_defaults`][] has the others.
+    the reason. Only the settings given come back; [`setting_defaults`][] has the others. A
+    setting that is ``None`` by default can be given as ``None``, and does not come back.
     """
     title = plot_spec(plot_id).title
     known = setting_defaults(plot_id)
@@ -1012,6 +1013,8 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
     for name, value in settings.items():
         if name not in known:
             raise ValueError(f"{title} takes no setting {name!r}")
+        if value is None and known[name] is None:
+            continue
         if name in ("x_range", "y_range"):
             if (
                 not isinstance(value, list | tuple)
@@ -1642,7 +1645,8 @@ def _assigned_replicates(
     """Return the replicates of the movies of one series, for its intervals and its footer.
 
     They are the ``given`` ones, else those that the analysis-set version of the series froze
-    (#934). Else each movie is a technical replicate, the default of PRD §7.7.
+    (#934). Else each movie is a technical replicate, the default of PRD §7.7, and two movies
+    of one file are one (ADR-0180).
     """
     from tether.analysis.replicates import ReplicateAssignment  # noqa: PLC0415
 
@@ -1650,8 +1654,24 @@ def _assigned_replicates(
         return given
     version = _set_version(entry)
     if version is None:
-        return ReplicateAssignment()
+        return ReplicateAssignment(technical=_copies(project))
     return ReplicateAssignment.from_movies(version.movies_in(project).values())
+
+
+def _copies(project: Any) -> dict[str, str]:
+    """Return the first movie with the same file, for each movie that is a copy in the project."""
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    first: dict[str, str] = {}
+    copies: dict[str, str] = {}
+    with h5py.File(project.path, "r") as f:
+        for row in f["movies"][TABLE][()]:
+            movie, sha256 = (_text(row[name]) for name in ("movie_id", "sha256"))
+            if sha256 and first.setdefault(sha256, movie) != movie:
+                copies[movie] = first[sha256]
+    return copies
 
 
 def _set_version(entry: PlotSeries) -> AnalysisSetVersion | None:
@@ -1729,12 +1749,7 @@ def footer_height(figure: Figure) -> float:
     ``0.0`` with no footer. The footer wraps at the width of the figure, so a narrower figure
     has a higher one.
     """
-    label = getattr(figure, "_supxlabel", None)
-    if label is None or not label.get_text():
-        return 0.0
-    engine = figure.get_layout_engine()
-    pad = 0.0 if engine is None else engine.get().get("h_pad", 0.0)
-    return float(label.get_window_extent().height + 2 * pad * figure.dpi)
+    return float(_plot_export()._footer_height(figure))
 
 
 def _seconds(dt: float | None) -> str:
@@ -2169,7 +2184,7 @@ def compose_plot(
         labels = [entry.label for entry in series]
         interval = template.replicate_interval_sentences(list(zip(labels, found, strict=True)))
     else:
-        interval = template.interval_sentence(results[0][1])
+        interval = template.interval_sentence(*(result for _, result in results))
     footer = _default_footer(
         spec,
         project,

@@ -57,7 +57,8 @@ import inspect
 import json
 import math
 import os
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -232,6 +233,10 @@ _FOOTER_MARGIN = 0.01
 #: ``shown`` on the figure (`None` for a hidden footer). `export_figure` writes both to
 #: ``parameters.footer``.
 _FOOTER_ATTR = "_tether_footer"
+
+#: Figure attribute that holds the drawn text of the footer. It is an artist of its own, so
+#: the shared x label of a figure (`Figure.supxlabel`) stays as it is.
+_FOOTER_TEXT_ATTR = "_tether_footer_text"
 
 #: Figure attribute a ``render_*`` helper sets when it was given a sequence of series:
 #: one record per series, which `export_figure` writes to ``parameters.series``.
@@ -483,24 +488,88 @@ def _embedded_metadata(
 
 
 class _FooterText(Text):
-    """A wrapped text that keeps the same margin on the right as on the left (#946).
+    """A wrapped text that stays inside the figure at each width (#946).
 
-    Matplotlib wraps a text at the very edge of the figure and has no public setting for a
-    margin. A Matplotlib that no longer calls this method wraps at the edge again.
+    Matplotlib wraps a text at the very edge of the figure, never breaks a word that is wider
+    than the figure, and reads dollar signs as math when it measures a line. It has no public
+    setting for these. A Matplotlib that no longer calls these methods wraps in its own way.
     """
 
     def _get_wrap_line_width(self) -> float:
         width: float = super()._get_wrap_line_width()
         return width * (1 - 2 * _FOOTER_MARGIN) / (1 - _FOOTER_MARGIN)
 
+    def _get_rendered_text_width(self, text: str) -> float:
+        # Each draw measures the same words again, so keep the widths, as Matplotlib does.
+        widths: dict[tuple[object, ...], float] = self.__dict__.setdefault("_widths", {})
+        key = (text, type(self._renderer), self.get_figure(root=True).dpi)
+        if key not in widths:
+            font = self.get_fontproperties()
+            size = self._renderer.get_text_width_height_descent(text, font, False)
+            widths[key] = float(size[0])
+        return widths[key]
+
+    def _get_wrapped_text(self) -> str:
+        room = self._get_wrap_line_width()
+        text = self._text
+        lines = [
+            " ".join(self._broken(word, room) for word in line.split(" "))
+            for line in text.split("\n")
+        ]
+        self._text = "\n".join(lines)
+        try:
+            return str(super()._get_wrapped_text())
+        finally:
+            self._text = text
+
+    def _broken(self, word: str, room: float) -> str:
+        """Return ``word`` with line breaks where it is wider than ``room`` pixels."""
+        pieces = []
+        while len(word) > 1 and self._get_rendered_text_width(word) > room:
+            fits, over = 1, len(word)
+            while over - fits > 1:
+                half = (fits + over) // 2
+                if self._get_rendered_text_width(word[:half]) > room:
+                    over = half
+                else:
+                    fits = half
+            pieces.append(word[:fits])
+            word = word[fits:]
+        return "\n".join([*pieces, word])
+
+
+class _FooterLayout(ConstrainedLayoutEngine):
+    """The constrained layout, with room under the panels for the footer of the figure (#946)."""
+
+    def execute(self, fig: Figure) -> Any:
+        """Put the footer at the bottom, and lay the panels and the shared label out above it."""
+        room = _footer_height(fig) / fig.bbox.height
+        if not room:
+            return super().execute(fig)
+        left, low, width, height = given = self.get()["rect"]
+        bottom = min(max(low, room), 0.95)  # a footer with no room for a panel is no error here
+        text = getattr(fig, _FOOTER_TEXT_ATTR)
+        text.set_position((_FOOTER_MARGIN, self.get()["h_pad"] / fig.get_figheight()))
+        self.set(rect=(left, bottom, width, max(low + height - bottom, 0.01)))
+        try:
+            return super().execute(fig)
+        finally:
+            self.set(rect=given)
+            # The layout keeps room for this label above the footer and draws it at the bottom.
+            label = getattr(fig, "_supxlabel", None)
+            if label is not None and getattr(label, "_autopos", False):
+                x, y = label.get_position()
+                label.set_position((x, y + bottom))
+
 
 def set_figure_footer(figure: Figure, default: str, shown: str | None = None) -> None:
     """Draw the footer of ``figure`` under its panels, and record its text (#946).
 
     The text wraps at the width of the figure and the layout keeps room for it, so it stays
-    clear of the panels at each size of the figure. A second call replaces the footer of the
-    first. [`export_figure`][] writes both texts to the provenance file, and the default text
-    to each data table.
+    clear of the panels at each size of the figure. A word that is wider than the figure is
+    broken. A shared x label of the figure stays, above the footer. A second call replaces the
+    footer of the first. [`export_figure`][] writes both texts to the provenance file, and the
+    default text to each data table.
 
     Parameters
     ----------
@@ -524,27 +593,68 @@ def set_figure_footer(figure: Figure, default: str, shown: str | None = None) ->
     >>> from tether.analysis.plot_export import render_histogram1d, set_figure_footer
     >>> fig = render_histogram1d(apparent_e_histogram(np.array([0.2, 0.3, 0.7, 0.8])))
     >>> set_figure_footer(fig, "The plot shows apparent E.")
-    >>> fig.get_supxlabel()
+    >>> fig.texts[-1].get_text()
     'The plot shows apparent E.'
     """
     text = default if shown is None else shown
     setattr(figure, _FOOTER_ATTR, {"default": default, "shown": text or None})
-    if text or figure.get_supxlabel():
-        _draw_footer(figure, text)
+    _draw_footer(figure, text)
 
 
 def _draw_footer(figure: Figure, text: str) -> None:
-    """Draw ``text`` as the figure's one label under the panels, which the layout makes room for."""
-    label = figure.supxlabel(
+    """Draw ``text`` under the panels in place of the footer that is there; ``""`` draws none."""
+    old = getattr(figure, _FOOTER_TEXT_ATTR, None)
+    if old is not None and old in figure.texts:
+        old.remove()
+    setattr(figure, _FOOTER_TEXT_ATTR, None)
+    if not text:
+        return
+    drawn = figure.text(
+        _FOOTER_MARGIN,
+        0.01,
         text,
-        x=_FOOTER_MARGIN,
         ha="left",
+        va="bottom",
         fontsize=_FOOTER_FONTSIZE,
-        fontweight="normal",
         wrap=True,
         parse_math=False,
     )
-    label.__class__ = _FooterText
+    drawn.__class__ = _FooterText
+    setattr(figure, _FOOTER_TEXT_ATTR, drawn)
+    engine = figure.get_layout_engine()
+    if isinstance(engine, ConstrainedLayoutEngine) and not isinstance(engine, _FooterLayout):
+        compress = getattr(engine, "_compress", False)
+        figure.set_layout_engine(_FooterLayout(compress=compress, **engine.get()))
+
+
+def _footer_height(figure: Figure) -> float:
+    """Return the height of the drawn footer with the space around it, in pixels, or ``0.0``."""
+    text = getattr(figure, _FOOTER_TEXT_ATTR, None)
+    if text is None or text not in figure.texts:
+        return 0.0
+    engine = figure.get_layout_engine()
+    pad = 0.0 if engine is None else engine.get().get("h_pad", 0.0)
+    extent = text.get_window_extent(figure._get_renderer())  # type: ignore[attr-defined]
+    return float(extent.height + 2 * pad * figure.dpi)
+
+
+@contextmanager
+def _room_for_the_footer(figure: Figure) -> Iterator[None]:
+    """Make ``figure`` higher while its files are written, when its footer needs it (#946).
+
+    The panels keep at least half of the height that the figure has. So a long footer is
+    written in full, and a figure with a footer of the usual length keeps its size.
+    """
+    width, height = figure.get_size_inches()
+    needed = height / 2 + _footer_height(figure) / figure.dpi
+    if needed <= height:
+        yield
+        return
+    figure.set_size_inches(width, needed, forward=False)
+    try:
+        yield
+    finally:
+        figure.set_size_inches(width, height, forward=False)
 
 
 def _add_footer(figure: Figure, *, version: str, created_iso: str, kind: str) -> None:
@@ -748,12 +858,13 @@ def export_figure(
     stamp : bool, optional
         Whether to draw the visible provenance stamp on the figure: the Tether version, the
         export kind and the time. The default is ``True``. On a figure with a footer
-        ([`set_figure_footer`][]) the stamp is the last line of the footer.
+        ([`set_figure_footer`][]) the stamp is the last line of the footer in the files, and
+        the figure itself does not change.
     created_utc : str or None, optional
         A fixed ISO-8601 UTC timestamp for the stamp. With it, the export of a freshly
         rendered, equal figure gives the same files again. Export each figure once: with
-        ``stamp=True`` a figure with no footer gets one more stamp from each call, so a
-        second export of the same figure differs. The default ``None`` uses the current time.
+        ``stamp=True`` a figure that shows no footer gets one more stamp from each call, so
+        a second export of the same figure differs. The default ``None`` uses the current time.
     data_csv : bool, optional
         Whether to also write the numbers behind the figure (#661): the main table to
         ``<stem>.csv`` and each further table (a model curve, fit parameters, a density
@@ -849,29 +960,32 @@ def export_figure(
     kind = tether_export
     doc_title = title if title is not None else tether_export
 
-    if stamp:
-        _add_footer(figure, version=version, created_iso=created_iso, kind=kind)
-
     paths: dict[str, Path] = {}
-    with rc_context({"svg.hashsalt": _SVG_HASHSALT}):
-        for fmt in DEFAULT_PLOT_FORMATS:
-            if fmt not in formats:
-                continue
-            out_path = stem.with_name(stem.name + f".{fmt}")
-            figure.savefig(
-                out_path,
-                format=fmt,
-                dpi=dpi,
-                metadata=_embedded_metadata(
-                    fmt,
-                    title=doc_title,
-                    kind=kind,
-                    version=version,
-                    created_iso=created_iso,
-                    created=created,
-                ),
-            )
-            paths[fmt] = out_path
+    try:
+        if stamp:
+            _add_footer(figure, version=version, created_iso=created_iso, kind=kind)
+        with rc_context({"svg.hashsalt": _SVG_HASHSALT}), _room_for_the_footer(figure):
+            for fmt in DEFAULT_PLOT_FORMATS:
+                if fmt not in formats:
+                    continue
+                out_path = stem.with_name(stem.name + f".{fmt}")
+                figure.savefig(
+                    out_path,
+                    format=fmt,
+                    dpi=dpi,
+                    metadata=_embedded_metadata(
+                        fmt,
+                        title=doc_title,
+                        kind=kind,
+                        version=version,
+                        created_iso=created_iso,
+                        created=created,
+                    ),
+                )
+                paths[fmt] = out_path
+    finally:
+        if footer is not None and stamp:
+            _draw_footer(figure, footer["shown"] or "")  # the stamp is of these files alone
 
     data_paths: dict[str, Path] = {}
     if data_csv:

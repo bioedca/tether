@@ -55,6 +55,7 @@ import numpy as np
 import pytest
 
 import test_shell_idealize_project as fits
+from test_analysis_footer import drawn_footer
 from test_scan import _request as _scan_request
 from test_scan import frozen  # noqa: F401
 from test_scan import sidecar as scan_sidecar  # noqa: F401
@@ -2528,24 +2529,24 @@ def footer_dialog(monkeypatch):
 def test_the_footer_can_be_edited_hidden_and_restored(section, dynamic_path, footer_dialog) -> None:
     section.set_project(dynamic_path)
     default = section.outcome.footer
-    assert "apparent E" in default and section.figure.get_supxlabel() == default
+    assert "apparent E" in default and drawn_footer(section.figure) == default
     button, actions = section.footer_button, _footer_actions(section)
     assert (button.text(), actions["Show footer"].isChecked()) == ("Default", True)
 
     footer_dialog.answer = ("Wild type at 25 °C.\n", True)
     actions["Edit footer…"].trigger()
-    assert section.figure.get_supxlabel() == "Wild type at 25 °C."
+    assert drawn_footer(section.figure) == "Wild type at 25 °C."
     assert section.outcome.footer == default  # the exports keep it
     assert button.text() == "Your text"
 
     actions["Show footer"].trigger()
-    assert section.figure.get_supxlabel() == "" and section.settings == {"footer": ""}
+    assert drawn_footer(section.figure) == "" and section.settings == {"footer": ""}
     assert (button.text(), actions["Show footer"].isChecked()) == ("Hidden", False)
     actions["Show footer"].trigger()  # the user's own text comes back
-    assert section.figure.get_supxlabel() == "Wild type at 25 °C."
+    assert drawn_footer(section.figure) == "Wild type at 25 °C."
 
     actions["Default footer"].trigger()
-    assert section.figure.get_supxlabel() == default and section.settings == {}
+    assert drawn_footer(section.figure) == default and section.settings == {}
     assert footer_dialog.opened == [default]
 
 
@@ -2565,7 +2566,7 @@ def test_the_footer_dialog_starts_from_the_text_and_can_be_cancelled(
     assert "at most 2000 characters" in section.notice_text
     # An empty text hides the footer; the default text is the default again, not a copy of it.
     footer_dialog.answer = (" ", True)
-    assert section.edit_footer().figure.get_supxlabel() == ""
+    assert drawn_footer(section.edit_footer().figure) == ""
     footer_dialog.answer = (default, True)
     assert section.edit_footer().drawn and section.settings == {}
     # A reset forgets the hidden text too.
@@ -2573,7 +2574,7 @@ def test_the_footer_dialog_starts_from_the_text_and_can_be_cancelled(
     section.show_footer(False)
     section.reset_settings()
     section.show_footer(False)
-    assert section.show_footer(True).figure.get_supxlabel() == default
+    assert drawn_footer(section.show_footer(True).figure) == default
 
 
 @pytest.mark.parametrize("restore", ["menu", "dialog"])
@@ -2590,7 +2591,7 @@ def test_a_restored_default_footer_forgets_the_hidden_text(
         footer_dialog.answer = (default, True)
         section.edit_footer()
     section.show_footer(False)
-    assert section.show_footer(True).figure.get_supxlabel() == default
+    assert drawn_footer(section.show_footer(True).figure) == default
 
 
 def test_a_composition_keeps_the_edited_footer(section, dynamic_path, tmp_path) -> None:
@@ -2603,7 +2604,7 @@ def test_a_composition_keeps_the_edited_footer(section, dynamic_path, tmp_path) 
     assert json.loads(out.read_text(encoding="utf-8"))["version"] == 6
     section.show_footer(False)
     assert section.open_composition(out) is not None, section.notice_text
-    assert section.figure.get_supxlabel() == "Mine."
+    assert drawn_footer(section.figure) == "Mine."
 
 
 # --- the plot chooser's groups, lines and reasons (#1974) ---------------------------------

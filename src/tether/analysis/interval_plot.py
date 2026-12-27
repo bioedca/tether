@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from tether.analysis.dwell import DwellTimeAnalysis
-from tether.analysis.footer import replicate_interval_sentences
+from tether.analysis.footer import NO_INTERVAL, replicate_interval_sentences
 from tether.analysis.histogram import Histogram1D, HistogramBootstrapCI
 from tether.analysis.plot_export import (
     _FOOTER_ATTR,
@@ -42,6 +42,8 @@ __all__ = ["draw_intervals"]
 
 _BAND = {"alpha": 0.25, "linewidth": 0}
 _REPLICATE = {"lw": 0.6, "alpha": 0.6}
+#: Figure attribute with the sentences about the intervals that are drawn, as its footer has them.
+_SAID_ATTR = "_tether_footer_intervals"
 
 
 def draw_intervals(
@@ -57,7 +59,9 @@ def draw_intervals(
     ``data_csv=True`` it also writes the tables ``intervals`` and ``replicates``.
 
     A figure that has no footer gets one that says what the intervals are and where they are
-    unreliable (#946), so that a figure from a script says it too.
+    unreliable (#946), so that a figure from a script says it too. In the default footer of
+    [`compose_plot`][tether.services.plots.compose_plot], these sentences replace what it said
+    about error bars. A footer that you edited or hid stays edited or hidden.
 
     Parameters
     ----------
@@ -113,9 +117,16 @@ def draw_intervals(
         for record, given in zip(records, intervals, strict=True)
     ]
     setattr(figure, _SERIES_ATTR, stamped)
-    if getattr(figure, _FOOTER_ATTR, None) is None:
-        named = [(str(label), given) for (label, _), given in zip(series, intervals, strict=True)]
-        set_figure_footer(figure, replicate_interval_sentences(named))
+    named = [(str(label), given) for (label, _), given in zip(series, intervals, strict=True)]
+    said = " ".join(replicate_interval_sentences(named).split())  # one line, as a footer is
+    footer = getattr(figure, _FOOTER_ATTR, None)
+    if footer is None:
+        set_figure_footer(figure, said)
+    else:
+        before, shown = footer["default"], footer["shown"]
+        default = before.replace(getattr(figure, _SAID_ATTR, NO_INTERVAL), said)
+        set_figure_footer(figure, default, None if shown == before else shown or "")
+    setattr(figure, _SAID_ATTR, said)
 
 
 def _statistics(result: Any) -> tuple[str, ...]:

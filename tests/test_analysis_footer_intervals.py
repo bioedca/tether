@@ -24,13 +24,16 @@ import pytest
 pytest.importorskip("matplotlib")
 pytest.importorskip("h5py")
 
-from matplotlib.text import Text  # noqa: E402
-
 from _analysis_store import build_replicate_store  # noqa: E402
+from test_analysis_footer import drawn_footer  # noqa: E402
 from tether.analysis import footer as ft  # noqa: E402
 from tether.analysis.histogram import population_apparent_e_histogram  # noqa: E402
 from tether.analysis.interval_plot import draw_intervals  # noqa: E402
-from tether.analysis.plot_export import export_figure, render_histogram1d  # noqa: E402
+from tether.analysis.plot_export import (  # noqa: E402
+    export_figure,
+    render_histogram1d,
+    set_figure_footer,
+)
 from tether.analysis.replicates import (  # noqa: E402
     ReplicateAssignment,
     population_intervals,
@@ -141,7 +144,9 @@ def test_the_figure_export_of_analyze_carries_the_limits_in_each_format(rare, tm
         assert text in provenance["parameters"]["footer"]["shown"]
     # A PNG file has no text to read, so look for ink in each line of the footer.
     image = imread(result.paths["png"])
-    (label,) = [t for t in outcome.figure.findobj(Text) if t.get_text().startswith(outcome.footer)]
+    # The file has the stamp as one more line, which is not on the figure.
+    set_figure_footer(outcome.figure, outcome.footer, f"{outcome.footer}\nthe stamp")
+    (label,) = outcome.figure.texts
     outcome.figure.set_dpi(provenance["parameters"]["dpi"])  # the pixels of the file
     outcome.figure.draw_without_rendering()
     assert outcome.figure.bbox.height == image.shape[0]
@@ -211,6 +216,26 @@ def test_a_figure_from_a_script_carries_the_limits_too(rare, tmp_path) -> None:
         assert text in drawn
 
 
+@pytest.mark.parametrize("own", [None, "Mine.", ""])
+def test_intervals_that_a_script_adds_to_a_plot_are_in_its_footer(rare, tmp_path, own) -> None:
+    path, preparations = rare
+    settings = {} if own is None else {"footer": own}
+    outcome = compose_plot(path, HISTOGRAM, [PlotSeries("two\nlines")], settings=settings)
+    assert ft.NO_INTERVAL in outcome.footer
+    ((_, histogram),) = outcome.results
+    given = {"movies": None, "nested": preparations}
+    for assignment in given.values():  # the second call replaces the sentences of the first
+        found = population_intervals(path, histogram, assignment=assignment)
+        draw_intervals(outcome.figure, [found])
+    result = _export(outcome.figure, tmp_path / "added", outcome.export_parameters())
+    provenance = json.loads(result.provenance_path.read_text(encoding="utf-8"))
+    footer = provenance["parameters"]["footer"]
+    assert ft.NO_INTERVAL not in footer["default"]
+    assert NESTED in footer["default"] and TECHNICAL not in footer["default"]
+    assert footer["shown"] == (footer["default"] if own is None else own or None)
+    assert (NESTED in _drawn_text(result.paths["svg"])) is (own is None)
+
+
 @pytest.mark.parametrize("plot_id", sorted(INTERVAL_PLOTS))
 def test_each_plot_with_intervals_says_their_unit_and_their_limits(rare, plot_id) -> None:
     path, preparations = rare
@@ -220,7 +245,7 @@ def test_each_plot_with_intervals_says_their_unit_and_their_limits(rare, plot_id
             path, plot_id, [PlotSeries("all")], model_name=MODEL, intervals=True, **changes
         )
         assert outcome.drawn, outcome.missing
-        assert outcome.figure.get_supxlabel() == outcome.footer
+        assert drawn_footer(outcome.figure) == outcome.footer
         return outcome.footer
 
     nested, technical = footer(replicates=preparations), footer()
@@ -276,10 +301,11 @@ def test_the_limits_are_stated_only_where_they_hold() -> None:
     # The bar of an empty bin has no length either, but there the zero has its own words.
     empty = ft.replicate_interval_sentences([("all", [_interval("histogram", EMPTY_ROWS)])])
     assert EMPTY_BIN in empty and ft.NO_LENGTH not in empty
-    # Each survival curve starts at 1, so only a later value that all replicates share counts.
+    # Each survival curve starts at 1, so only a later value counts.
     for shares, said in (([1.0, 0.5], False), ([1.0, 1.0], True)):
-        std = np.array([0.0, 0.0 if said else 0.1])
-        same = replace(full, statistic="survival", estimate=np.array(shares), std=std)
+        value = np.array(shares)
+        low = value - [0.0, 0.0 if said else 0.1]
+        same = replace(full, statistic="survival", estimate=value, low=low, high=value)
         assert (ft.NO_LENGTH in ft.replicate_interval_sentences([("all", [same])])) is said
     # A mean E or a rate is no share, so the coverage near 0 says nothing about it.
     mean = _interval("state mean E", [[3, 4], [4, 3], [5, 6]], limits=(-np.inf, np.inf))
@@ -288,6 +314,33 @@ def test_the_limits_are_stated_only_where_they_hold() -> None:
     unvisited = _interval("state share", [[3, 0], [4, 0], [5, 0]])
     text = ft.replicate_interval_sentences([("all", [unvisited])])
     assert 'A state share of 0 means "not observed", not "demonstrated absent".' in text
+
+
+def test_a_bar_with_no_length_says_nothing_about_the_replicates() -> None:
+    """Two resamples can be equal by chance, while the replicates have 10, 20 and 30 %."""
+    chance = _interval("histogram", [[1, 9], [2, 8], [3, 7]], n_resamples=2, seed=6)
+    assert np.allclose(chance.low, chance.high)
+    assert len(np.unique(chance.replicate_values[:, 0])) == 3
+    text = ft.replicate_interval_sentences([("all", [chance])])
+    assert ft.NO_LENGTH in text and "replicates have" not in text
+
+
+def test_intervals_with_different_settings_are_each_named() -> None:
+    rows = [[3, 4], [4, 3], [5, 6]]
+    before = _interval("histogram", rows, ci_level=0.9, n_resamples=100, seed=0)
+    after = _interval("histogram", rows, ci_level=0.95, n_resamples=200, seed=1)
+    text = ft.replicate_interval_sentences([("before", [before]), ("after", [after])])
+    for label, level, how in (
+        ("before", "90%", "100 resamples (seed 0)"),
+        ("after", "95%", "200 resamples (seed 1)"),
+    ):
+        assert f"The error bars of {label} are pointwise {level} CIs over movies" in text
+        assert f"Method of {label}: {before.method}, {how}." in text
+    # The two can also be of one series, and then the statistic is named too.
+    share = replace(after, statistic="state share")
+    text = ft.replicate_interval_sentences([("all", [before, share])])
+    assert "The error bars of all (histogram) are pointwise 90% CIs" in text
+    assert f"Method of all (state share): {before.method}, 200 resamples (seed 1)." in text
 
 
 def test_series_of_two_levels_and_one_with_no_interval_are_each_named() -> None:

@@ -403,9 +403,9 @@ A name such as `movie-dwell-time-survival` gives four files:
   the choice about stale fits. A plot with a time axis records the frame time and its source.
 
 The files hold the plot, the series, the colors and the limits that you see. Their size does not
-follow the window: a figure of one panel is 6.4 × 4.8 inches. Each file has the
-[footer](#the-footer-of-the-figure) under the plot. The last line gives the kind of plot and the
-time.
+follow the window: a figure of one panel is 6.4 × 4.8 inches. A very long footer makes it higher.
+Each file has the [footer](#the-footer-of-the-figure) under the plot. The last line gives the kind
+of plot and the time.
 
 Tether writes all four files or none. A large heatmap can take some
 seconds. **Open folder** shows the files.
@@ -704,8 +704,7 @@ Each interval resamples whole replicates, not molecules. Read an interval with t
 - An empty bin has an interval of zero width. It means "not observed" in these data. It does not
   show that the state is absent. The table `intervals` of the export marks such a value with
   `observed` = 0.
-- An error bar can have no length because all replicates have the same value. This does not show that
-  the value is certain.
+- An error bar can have no visible length. This does not show that the value is certain.
 
 [ADR-0180](../adr/0180-an-interval-resamples-whole-replicates-and-uses-student-s-t.md) has the
 method, its literature and its measured coverage.
