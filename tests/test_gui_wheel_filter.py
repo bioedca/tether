@@ -410,7 +410,8 @@ def test_tab_stops_at_the_drop_down_lists_on_a_mac(
 
     from test_shell_basics import _activate
 
-    shell = section_shell(movie=False)
+    # Prepare and Analyze show their lists with no project too, and are built faster without one.
+    shell = section_shell(project=section == "curate", movie=False)
     shell.set_section(section)
     _activate(shell, qtbot)
     behind = "curate-factor-review"  # it shares its place with the Browser, which is in front
