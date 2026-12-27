@@ -776,7 +776,7 @@ class ModelSession:
 
     @property
     def release_pending(self) -> bool:
-        """Whether a lock of this session is still on the disk because its release failed."""
+        """Whether a lock of this session can still be on the disk because its release failed."""
         return self._unreleased is not None
 
     def _retry_release(self) -> None:
@@ -785,22 +785,40 @@ class ModelSession:
         if self._unreleased is not None:
             with suppress(OSError):
                 lock.release(*self._unreleased)  # it removes only the lock of this record
+            self._forget_released_lock()
+
+    def _forget_released_lock(self) -> None:
+        """Drop the waiting release when the lock file shows that it has nothing to do.
+
+        As for the project's lock: a file that cannot be read does not show it, and
+        ``lock.release`` returns False for one instead of raising.
+        """
+        from tether.project import lock  # noqa: PLC0415
+
+        if self._unreleased is None:
+            return
+        path, held = self._unreleased
+        with suppress(OSError, lock.LockError):
+            current = lock.read_lock(path)
+            if current is None or current.nonce != held.nonce:
                 self._unreleased = None
 
     def close(self) -> None:
         """Release the model file's lock, if this session holds it.
 
-        A release that the file system refuses, as on a network share that is away, raises
+        A release that did not work, as on a network share that is away, raises
         nothing: ``release_pending`` is then true, and the next ``close`` tries it again (#1897).
         """
         self._retry_release()
         writer, self._writer = self._writer, None
+        if writer is not None:
+            self._unreleased = (writer.path, writer.held)
         try:
             self._stack.close()
         except OSError:
             if writer is None:
                 raise
-            self._unreleased = (writer.path, writer.held)
+        self._forget_released_lock()
 
     def _hand_over_lock(self, new: ModelSession) -> None:
         """Give the held lock to ``new``, a session that loaded the same file without it."""

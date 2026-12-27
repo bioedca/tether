@@ -798,6 +798,48 @@ def test_a_failed_release_is_kept_for_a_retry(tmp_path, monkeypatch) -> None:
     assert lock.read_lock(path) is None
 
 
+@pytest.mark.parametrize("first", ["unreadable", "refused"])
+def test_a_release_that_cannot_read_the_lock_file_is_tried_again(
+    tmp_path, monkeypatch, first
+) -> None:
+    """``lock.release`` returns False for a lock file that it cannot read, and raises nothing."""
+    from tether.project import lock
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away")
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    sidecar = lock.lock_path(path)
+    record = sidecar.read_bytes()
+    if first == "refused":
+        with monkeypatch.context() as away:
+            away.setattr(lock, "release", refused)
+            session.close()
+        assert session.release_pending
+    sidecar.write_bytes(b"")
+    session.close()
+    assert session.release_pending and not session.owner
+    sidecar.write_bytes(record)  # the share is back
+    session.close()
+    assert not session.release_pending and lock.read_lock(path) is None
+
+
+def test_a_lock_that_another_session_took_is_not_released_again(tmp_path) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    taken, _ = lock.steal_lock(path, identity=lock.LockIdentity(host="lab-2", user="kim", pid=1))
+    session.close()
+    assert not session.release_pending
+    assert lock.read_lock(path).nonce == taken.nonce
+
+
 @pytest.mark.parametrize(
     ("condition", "name"),
     [
