@@ -140,7 +140,7 @@ from tether.services.curation import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from datetime import datetime
     from os import PathLike
     from typing import Protocol
@@ -1802,7 +1802,7 @@ class TetherShell:
         # Build the window-wide Messages dock before saving the default layout (#627).
         from tether.gui.messages import Level, MessageCenter, MessagesPanel
 
-        self._messages = MessageCenter(self._window)
+        self._messages = MessageCenter(self._window, main_controls=self._main_controls)
         self._messages_panel = MessagesPanel(self._messages)
         self._messages_dock = QtWidgets.QDockWidget("Messages", self._window)
         self._messages_dock.setObjectName("messages")
@@ -3696,6 +3696,24 @@ class TetherShell:
     def messages(self) -> Any:
         """The [`MessageCenter`][tether.gui.messages.MessageCenter] of the window (#627)."""
         return self._messages
+
+    def _main_controls(self) -> Iterator[Any]:
+        """The controls to try for the focus when the one that had it is gone (#2504).
+
+        The molecule list is first in Curate and correct. The controls of the section's page
+        that Tab reaches follow, in that order.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        if self._section == CURATE_SECTION:
+            yield self._molecule_list
+        page = self._section_pages[self._section]
+        control = page.nextInFocusChain()
+        while control is not page:
+            tabbed = control.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus
+            if tabbed and page.isAncestorOf(control):
+                yield control
+            control = control.nextInFocusChain()
 
     @property
     def messages_panel(self) -> Any:
