@@ -97,7 +97,7 @@ _EXPECTED_OPTION_COUNTS = {
     "scan select": 5,
     "results list": 1,
     "results show": 1,
-    "results export": 3,
+    "results export": 2,
     "metadata": 5,
     "export table": 5,
     "export traces": 5,

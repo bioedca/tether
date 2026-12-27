@@ -49,6 +49,7 @@ __all__ = [
     "SelectFitRequest",
     "SelectFitResult",
     "compare_fits",
+    "fit_document",
     "rank",
     "run_list",
     "run_report",
@@ -129,35 +130,10 @@ class SelectFitRequest(Request):
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
-class ReportFitsRequest(Request):
-    """Write the comparison of the fits that a person can select from, and select none.
-
-    The fields are those of [`SelectFitRequest`][]. When the same comparison is at ``report``
-    already, that file stays and no new one is written.
-    """
-
-    COMMAND: ClassVar[str] = "scan report"
-    VERSION: ClassVar[int] = 1
-    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "report")
-    PROJECT_FIELD: ClassVar[str | None] = "project"
-
-    project: str
-    analysis_set: str
-    report: str
-    version: int | None = None
-    condition: str = ""
-
-    def writes_project(self) -> bool:
-        """Return ``False``: the command only reads the project."""
-        return False
-
-
-@dataclasses.dataclass(frozen=True, kw_only=True)
 class ListFitsRequest(Request):
     """List the scan candidates of every version of ``analysis_set``, or of each set."""
 
     COMMAND: ClassVar[str] = "scan list"
-    VERSION: ClassVar[int] = 1
     PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project",)
     PROJECT_FIELD: ClassVar[str | None] = "project"
 
@@ -167,6 +143,23 @@ class ListFitsRequest(Request):
     def writes_project(self) -> bool:
         """Return ``False``: the command only reads the project."""
         return False
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ReportFitsRequest(ListFitsRequest):
+    """Write the comparison of the fits that a person can select from, and select none.
+
+    The fields are those of [`SelectFitRequest`][]. When the same comparison is at ``report``
+    already, that file stays and no new one is written.
+    """
+
+    COMMAND: ClassVar[str] = "scan report"
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "report")
+
+    analysis_set: str
+    report: str
+    version: int | None = None
+    condition: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -481,6 +474,32 @@ def _place_of(report: Path, content: bytes) -> tuple[Path, bool]:
     return path, False
 
 
+def fit_document(fit: ComparedFit) -> dict[str, Any]:
+    """Return one fit of a comparison, as the report and ``--json`` give it."""
+    candidate = fit.candidate
+    states = candidate.facts.states
+    return {
+        "name": fit.name,
+        "family": fit.context.family,
+        "model_type": candidate.model_type,
+        "nstates": fit.nstates,
+        "nstates_fit": candidate.nstates_fit,
+        "score": fit.score,
+        "score_type": fit.context.score_type,
+        "clip": fit.context.clip,
+        "data": fit.context.data,
+        "rank": fit.rank,
+        "delta_from_best": fit.delta,
+        "unranked": fit.unranked,
+        "parity": fit.parity,
+        "stale": list(fit.stale),
+        "means": [_finite(v) for v in states.means],
+        "populations": [_finite(v) for v in states.populations],
+        "n_molecules": states.n_molecules,
+        "seed": candidate.facts.seed,
+    }
+
+
 def _write_report(
     request: SelectFitRequest | ReportFitsRequest, fits: Sequence[ComparedFit], chosen: str
 ) -> _Report:
@@ -499,29 +518,7 @@ def _write_report(
         "condition": first.part.key,
         "condition_label": first.part.label,
         "selected": chosen or None,
-        "fits": [
-            {
-                "name": f.name,
-                "family": f.context.family,
-                "model_type": f.candidate.model_type,
-                "nstates": f.nstates,
-                "nstates_fit": f.candidate.nstates_fit,
-                "score": f.score,
-                "score_type": f.context.score_type,
-                "clip": f.context.clip,
-                "data": f.context.data,
-                "rank": f.rank,
-                "delta_from_best": f.delta,
-                "unranked": f.unranked,
-                "parity": f.parity,
-                "stale": list(f.stale),
-                "means": [_finite(v) for v in f.candidate.facts.states.means],
-                "populations": [_finite(v) for v in f.candidate.facts.states.populations],
-                "n_molecules": f.candidate.facts.states.n_molecules,
-                "seed": f.candidate.facts.seed,
-            }
-            for f in fits
-        ],
+        "fits": [fit_document(f) for f in fits],
         "app_version": _app_version(),
         "created_utc": _now(),
     }
@@ -656,18 +653,8 @@ def select(request: SelectFitRequest, *, approvals: Any = None) -> SelectFitResu
         that this process holds already is refused too: a caller with a locked handle uses
         [`select_held`][].
     """
-    from tether.project import lock
-    from tether.services.scan import _open
+    from tether.services.scan import _open, _writer_lock
 
     project = _open(request.project)
-    me = lock.local_identity()
-    try:
-        # Not acquire_lock: it takes the lock over from another handle of this process, and the
-        # release below would then leave that handle with no lock.
-        project._held_lock = lock.acquire(project.path, identity=me, allow_existing_owner=False)
-    except (lock.LockError, OSError) as exc:
-        raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
-    try:
+    with _writer_lock(project):
         return select_held(request, project, approvals=approvals)
-    finally:
-        project.release_lock()

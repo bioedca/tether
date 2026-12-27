@@ -114,6 +114,7 @@ from tether.cli_deposit import (
     run_package_verify,
 )
 from tether.cli_export import add_export_parser, run_export
+from tether.cli_forms import FORM_ROUTE, build_request
 from tether.cli_handoff import (
     add_hand_off_parser,
     add_return_leg_parser,
@@ -136,19 +137,14 @@ from tether.cli_maps import (
     run_map_show,
 )
 from tether.cli_results import (
-    RESULTS_ROUTE,
     add_results_export_parser,
     add_results_list_parser,
     add_results_show_parser,
-    results_export_request,
-    results_list_request,
-    results_show_request,
     run_results_export,
     run_results_list,
     run_results_show,
 )
 from tether.cli_scan import (
-    SCAN_ROUTE,
     add_scan_list_parser,
     add_scan_report_parser,
     add_scan_retry_parser,
@@ -159,14 +155,10 @@ from tether.cli_scan import (
     run_scan_retry,
     run_scan_run,
     run_scan_select,
-    scan_list_request,
-    scan_report_request,
     scan_retry_request,
     scan_run_request,
-    scan_select_request,
 )
 from tether.cli_sets import (
-    SET_ROUTE,
     add_set_add_parser,
     add_set_create_parser,
     add_set_freeze_parser,
@@ -177,13 +169,6 @@ from tether.cli_sets import (
     run_set_change,
     run_set_freeze,
     run_set_show,
-    set_add_request,
-    set_create_request,
-    set_freeze_request,
-    set_group_request,
-    set_remove_request,
-    set_replicates_request,
-    set_show_request,
 )
 from tether.extract_choices import (
     COLOCALIZATION_POLICIES,
@@ -2850,21 +2835,21 @@ _ROUTES: dict[str, _Route] = {
     ConditionFitsRequest.COMMAND: _Route(
         _add_each_condition_options, _each_condition_request, _run_each_condition
     ),
-    "set create": _Route(add_set_create_parser, set_create_request, run_set_change),
-    "set add": _Route(add_set_add_parser, set_add_request, run_set_change),
-    "set remove": _Route(add_set_remove_parser, set_remove_request, run_set_change),
-    "set group": _Route(add_set_group_parser, set_group_request, run_set_change),
-    "set replicates": _Route(add_set_replicates_parser, set_replicates_request, run_set_change),
-    "set freeze": _Route(add_set_freeze_parser, set_freeze_request, run_set_freeze),
-    "set show": _Route(add_set_show_parser, set_show_request, run_set_show),
+    "set create": _Route(add_set_create_parser, build_request, run_set_change),
+    "set add": _Route(add_set_add_parser, build_request, run_set_change),
+    "set remove": _Route(add_set_remove_parser, build_request, run_set_change),
+    "set group": _Route(add_set_group_parser, build_request, run_set_change),
+    "set replicates": _Route(add_set_replicates_parser, build_request, run_set_change),
+    "set freeze": _Route(add_set_freeze_parser, build_request, run_set_freeze),
+    "set show": _Route(add_set_show_parser, build_request, run_set_show),
     "scan run": _Route(add_scan_run_parser, scan_run_request, run_scan_run),
     "scan retry": _Route(add_scan_retry_parser, scan_retry_request, run_scan_retry),
-    "scan list": _Route(add_scan_list_parser, scan_list_request, run_scan_list),
-    "scan report": _Route(add_scan_report_parser, scan_report_request, run_scan_report),
-    "scan select": _Route(add_scan_select_parser, scan_select_request, run_scan_select),
-    "results list": _Route(add_results_list_parser, results_list_request, run_results_list),
-    "results show": _Route(add_results_show_parser, results_show_request, run_results_show),
-    "results export": _Route(add_results_export_parser, results_export_request, run_results_export),
+    "scan list": _Route(add_scan_list_parser, build_request, run_scan_list),
+    "scan report": _Route(add_scan_report_parser, build_request, run_scan_report),
+    "scan select": _Route(add_scan_select_parser, build_request, run_scan_select),
+    "results list": _Route(add_results_list_parser, build_request, run_results_list),
+    "results show": _Route(add_results_show_parser, build_request, run_results_show),
+    "results export": _Route(add_results_export_parser, build_request, run_results_export),
     "compute-feature-values": _Route(
         _add_compute_feature_values_parser,
         _compute_feature_values_request,
@@ -3318,9 +3303,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or getattr(args, CORRECT_ROUTE, None)
         or getattr(args, PACKAGE_ROUTE, None)
         or getattr(args, DEPOSIT_ROUTE, None)
-        or getattr(args, SCAN_ROUTE, None)
-        or getattr(args, SET_ROUTE, None)
-        or getattr(args, RESULTS_ROUTE, None)
+        or getattr(args, FORM_ROUTE, None)
         or getattr(args, IDEALIZE_ROUTE, None)
         or command
     )

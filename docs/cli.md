@@ -3515,9 +3515,8 @@ all molecules now and curate them later.
 **Two molecules can have one key.** A set names its members by key, so it cannot take one of the
 two without the other. The command prints a note when another molecule comes with a named one.
 
-**A project that moved.** Give its new path with `--from`. When the project is not at its earlier
-path and its checksum is the same, Tether changes the link. Each set and each frozen version then
-finds the project again.
+**A project that moved.** Remove it with `tether set remove --all` and its earlier path. Then add its
+molecules again from the new path.
 
 ## `tether set remove`
 
@@ -3546,7 +3545,7 @@ prints.
 ## `tether set group`
 
 ```text
-tether set group [-h] [--condition NAME] [--from PROJECT] [--remove] [--by NAME]
+tether set group [-h] --condition NAME [--from PROJECT] [--remove] [--by NAME]
                  [--json]
                  project analysis_set group
 ```
@@ -3556,9 +3555,9 @@ tether set group [-h] [--condition NAME] [--from PROJECT] [--remove] [--by NAME]
 | `project` | *(required)* | The `.tether` project that stores the set. |
 | `analysis_set` | *(required)* | The name or the id of the set. |
 | `group` | *(required)* | The name of the condition group. |
-| `--condition NAME` | none | A condition, by its label or its id. Give it again for more. |
+| `--condition NAME` | *(required)* | A condition, by its label or its id. Give it again for more. |
 | `--from PROJECT` | the project of the set | The conditions are of this other `.tether` project. |
-| `--remove` | off | Take the conditions out. Without `--condition`, remove the whole group. |
+| `--remove` | off | Take the conditions out. A group with no condition is removed. |
 | `--by NAME` | your login name | The name of the person who made the change. |
 | `--json` | off | Print one JSON document in place of the text. |
 
@@ -3587,14 +3586,14 @@ tether set replicates [-h] [--by NAME] [--json] project analysis_set table
 | `--json` | off | Print one JSON document in place of the text. |
 
 A movie is a technical replicate. A *biological replicate* is a fact about your experiment, so
-only you can give it. The file is a CSV file in UTF-8 with commas. Its first line names the
+only you can give it. The file is a CSV file in UTF-8 with commas. Its first line names these three
 columns, in any order:
 
 | Column | Meaning |
 |---|---|
+| `project` | The project of the movie. An empty cell is the project of the set. |
 | `movie` | The movie, by its file name or its `movie_id`. |
 | `replicate` | The name of its biological replicate. An empty cell gives none. |
-| `project` | The project of the movie (optional). An empty cell is the project of the set. |
 
 ```text
 project,movie,replicate
@@ -3603,12 +3602,12 @@ project,movie,replicate
 day2.tether,movie_003.tif,prep 2
 ```
 
-A `project` cell holds the file name of the project, its path from the folder of the table, or its
-reference in the set. The project must have members in the set.
+A `project` cell holds the file name of the project, or its path from the folder of the table. The
+project must have members in the set.
 
 - **The file is the whole assignment.** A movie that is not in it has no biological replicate.
-- **One movie has one replicate.** Tether refuses a second line for a movie. It also refuses two
-  replicates for one movie file that is in two projects.
+- **One movie has one replicate.** Tether refuses a second replicate for a movie. This is also so
+  for one movie file that is in two projects.
 - **A line with an error changes nothing.** The message gives the number of the line.
 
 ## `tether set freeze`
@@ -3648,13 +3647,10 @@ tether set show [-h] [--json] project [analysis_set]
 
 The command opens the project read-only and takes no lock. For one set, it prints these:
 
-- the settings and the number of members in each project,
-- for each condition or group, the molecules that a freeze takes, the movies and the biological
-  replicates,
-- each reason to refuse a freeze now, if there is one,
+- the settings and the number of members of each project,
+- the condition groups, and the number of movies of each biological replicate,
+- each reason to refuse a freeze now, or the number of molecules that a freeze takes,
 - each frozen version.
-
-A condition in which no movie has a biological replicate shows `technical replicates only`.
 
 ### Example — a set with one reason to refuse a freeze
 
@@ -3663,8 +3659,10 @@ $ tether set show day1.tether "WT 35 pM"
 WT 35 pM (set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b): revision 5, 394 members, version 1
   apparent E, filter not_rejected, scope pooled, kinetic
   214 members of this project
-  180 members of /data/day2.tether (prj-8d1e5a7c3b9f4e2d6a0c8b4f1e7d3a5c)
-  condition group WT: 371 molecules, 5 movies, 2 biological replicate(s)
+  180 members of /data/day2.tether
+  condition group WT: 2 condition(s)
+  biological replicate prep 1: 2 movie(s)
+  biological replicate prep 2: 3 movie(s)
   a freeze is refused: a kinetic set needs one frame time, and its movies have (0.1 s: this project mov-1; 0.2 s: day2.tether mov-7)
   version 1, frozen 2026-12-27T21:04:11.120394+00:00: 371 molecules, 5 movies
 ```
@@ -4022,20 +4020,19 @@ The checksums and the footer are cut here. The command prints them whole.
 ## `tether results export`
 
 ```text
-tether results export [-h] -o FOLDER [--force] [--json] project result
+tether results export [-h] -o FOLDER [--json] project result
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `project` | *(required)* | The `.tether` project that has the result. |
 | `result` | *(required)* | The number of the result. |
-| `-o FOLDER`, `--output FOLDER` | *(required)* | The folder to write to. Tether makes it when it is not there. |
-| `--force` | off | Replace the files of these names that are there. |
+| `-o FOLDER`, `--output FOLDER` | *(required)* | The new folder to write to. |
 | `--json` | off | Print one JSON document in place of the text. |
 
 The command writes each data table with the name and the exact bytes of the first export. It also
-writes `result-<number>.json`, the stored record. Tether writes all the files or none. Without
-`--force`, it refuses a folder that has a file with one of the names.
+writes `result-<number>.json`, the stored record. Tether makes the folder and refuses one that is
+there already.
 
 ### Example — write the tables of a result
 
@@ -4980,7 +4977,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether scan report` | `tether.services.scan_compare.ReportFitsRequest` (version 1) | `tether.services.scan_compare.FitReportResult` | write the comparison of the scan candidates to a report |
 | `tether scan select` | `tether.services.scan_compare.SelectFitRequest` (version 1) | `tether.services.scan_compare.SelectFitResult` | select a scan candidate as the active fit of an analysis-set version |
 | `tether results list` | `tether.services.snapshots_read.ResultsListRequest` (version 1) | `tether.services.snapshots_read.ResultsListResult` | list the result snapshots of a .tether project |
-| `tether results show` | `tether.services.snapshots_read.ResultsShowRequest` (version 1) | `tether.services.snapshots_read.ResultsShowResult` | print the record of a result snapshot |
+| `tether results show` | `tether.services.snapshots_read.ResultsShowRequest` (version 1) | `tether.services.snapshots_read.ResultsListResult` | print the record of a result snapshot |
 | `tether results export` | `tether.services.snapshots_read.ResultsExportRequest` (version 1) | `tether.services.snapshots_read.ResultsExportResult` | write the data tables and the record of a result snapshot to a folder |
 | `tether compute-feature-values` | `tether.services.feature_values.ComputeFeatureValuesRequest` (version 1) | `tether.services.feature_values.ComputeFeatureValuesResult` | compute the feature values that the ranker and the similar-trace search read |
 | `tether map` | `tether.services.maps.MapCreateRequest` (version 1) | `tether.services.maps.MapCreateResult` | make a channel map file (.npz) from a bead video or image, with its report |

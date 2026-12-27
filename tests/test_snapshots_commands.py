@@ -88,14 +88,13 @@ def test_export_writes_the_bytes_of_the_first_export(exported, tmp_path, capsys)
     assert {name: written[name] for name in tables} == {name: original[name] for name in tables}
     assert written["result-1.json"] == stored.document.encode()
 
-    (folder / "result-1.json").write_text("mine")
-    argv = ["results", "export", str(path), "1", "-o", str(folder)]
-    assert main(argv) == 2
-    assert "already; nothing was written" in capsys.readouterr().err
-    assert (folder / "result-1.json").read_text() == "mine"
-    assert main([*argv, "--force", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["record"] == str(folder / "result-1.json")
+    argv = ["results", "export", str(path), "1", "-o"]
+    assert main([*argv, str(folder)]) == 2
+    assert "is there already; nothing was written" in capsys.readouterr().err
     assert _files(folder) == written
+    assert main([*argv, str(tmp_path / "json"), "--json"]) == 0
+    record = str(tmp_path / "json" / "result-1.json")
+    assert json.loads(capsys.readouterr().out)["record"] == record
     assert _bytes(path) == before
 
 

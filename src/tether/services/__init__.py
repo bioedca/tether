@@ -138,7 +138,6 @@ from tether.services.snapshots_read import (
     ResultsListRequest,
     ResultsListResult,
     ResultsShowRequest,
-    ResultsShowResult,
 )
 
 __all__ = [
@@ -219,7 +218,6 @@ __all__ = [
     "ResultsListRequest",
     "ResultsListResult",
     "ResultsShowRequest",
-    "ResultsShowResult",
     "ReturnLegRequest",
     "ReturnLegResult",
     "SaveCompositionRequest",

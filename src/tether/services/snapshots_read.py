@@ -16,7 +16,6 @@ No command here writes a project. The commands import the core only when they ru
 from __future__ import annotations
 
 import dataclasses
-import tempfile
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, ClassVar
 
@@ -31,7 +30,6 @@ __all__ = [
     "ResultsListRequest",
     "ResultsListResult",
     "ResultsShowRequest",
-    "ResultsShowResult",
     "run_export",
     "run_list",
     "run_show",
@@ -70,35 +68,22 @@ class ResultsShowRequest(_ReadRequest):
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class ResultsExportRequest(_ReadRequest):
-    """Write the data tables and the record of the snapshot ``result`` to the folder ``output``.
-
-    ``force`` replaces the files of these names that are there; without it they are refused.
-    """
+    """Write the data tables and the record of ``result`` to the new folder ``output``."""
 
     COMMAND: ClassVar[str] = "results export"
     PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "output")
 
     result: int
     output: str
-    force: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
 class ResultsListResult:
-    """The snapshots, oldest first, and the name of each analysis set by its id."""
+    """The snapshots, oldest first, or the one asked for; and the name of each set by its id."""
 
     project: Path
     results: tuple[ResultSnapshot, ...]
     set_names: dict[str, str]
-
-
-@dataclasses.dataclass(frozen=True)
-class ResultsShowResult:
-    """One snapshot, and the name of its analysis set."""
-
-    project: Path
-    result: ResultSnapshot
-    set_name: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -111,39 +96,27 @@ class ResultsExportResult:
     record: Path
 
 
-def _read(project: str) -> tuple[Path, list[ResultSnapshot], dict[str, str]]:
+def run_list(request: _ReadRequest) -> ResultsListResult:
+    """List the snapshots (a read)."""
     from tether.project.analysis_sets import read_analysis_sets
-    from tether.project.core import Project
     from tether.project.snapshots import read_result_snapshots
+    from tether.services.scan import _open
 
-    try:
-        path = Project.open(project).path
-    except (OSError, ValueError) as exc:
-        raise RequestRefused(f"cannot open {project}: {exc}") from exc
+    path = _open(request.project).path
     try:
         names = {i: s.definition.name for i, s in read_analysis_sets(path).items()}
-        return path, read_result_snapshots(path), names
+        return ResultsListResult(path, tuple(read_result_snapshots(path)), names)
     except (OSError, KeyError, ValueError) as exc:
         raise CommandFailed(f"cannot read the results of {path.name}: {exc}") from exc
 
 
-def _one(project: str, number: int) -> tuple[Path, ResultSnapshot, str]:
-    path, results, names = _read(project)
-    for result in results:
-        if result.version == number:
-            return path, result, names.get(result.set_id, result.set_id)
-    raise RequestRefused(f"{path.name} has no result {number}")
-
-
-def run_list(request: ResultsListRequest) -> ResultsListResult:
-    """List the snapshots (a read)."""
-    path, results, names = _read(request.project)
-    return ResultsListResult(path, tuple(results), names)
-
-
-def run_show(request: ResultsShowRequest) -> ResultsShowResult:
+def run_show(request: ResultsShowRequest | ResultsExportRequest) -> ResultsListResult:
     """Read one snapshot; refuse a number that the project does not have."""
-    return ResultsShowResult(*_one(request.project, request.result))
+    listed = run_list(request)
+    found = tuple(r for r in listed.results if r.version == request.result)
+    if not found:
+        raise RequestRefused(f"{listed.project.name} has no result {request.result}")
+    return dataclasses.replace(listed, results=found)
 
 
 def _is_plain(name: str) -> bool:
@@ -156,63 +129,36 @@ def _is_plain(name: str) -> bool:
     )
 
 
-def _contents(result: ResultSnapshot) -> dict[str, tuple[str, bytes]]:
-    """Return the file name and the bytes of each table, by the name of the table."""
-    out = {}
-    for name, file in result.tables.items():
-        if not _is_plain(file.file):  # a project can come from another person
-            raise CommandFailed(f"the table {name!r} has a file name with a folder: {file.file!r}")
-        try:
-            out[name] = (file.file, result.table(name).encode())
-        except KeyError as exc:  # a copy of some molecules, which says so
-            raise CommandFailed(str(exc.args[0])) from exc
-        except (OSError, ValueError) as exc:
-            raise CommandFailed(str(exc)) from exc
-    return out
-
-
 def run_export(request: ResultsExportRequest) -> ResultsExportResult:
-    """Write the tables and the record, all of them or none.
+    """Write the tables and the record.
 
     Raises
     ------
     tether.services.base.RequestRefused
-        The project has no such result, or a file is there and ``force`` is not set.
+        The project has no such result, or ``output`` is there already.
     tether.services.base.CommandFailed
         The project does not hold the tables, a table does not match its SHA-256, or a file
         cannot be written.
     """
-    path, result, _ = _one(request.project, request.result)
+    shown = run_show(request)
+    (result,) = shown.results
     folder = Path(request.output)
-    contents = _contents(result)
-    record = f"result-{result.version}.json"
-    files = [*contents.values(), (record, result.document.encode())]
-    names = [name.casefold() for name, _ in files]
-    if len(set(names)) != len(names):
-        raise CommandFailed(f"two files of the result {result.version} have one name")
+    if folder.exists():
+        raise RequestRefused(f"{folder} is there already; nothing was written")
+    tables = {name: folder / file.file for name, file in result.tables.items()}
+    record = folder / f"result-{result.version}.json"
     try:
-        _write(folder, files, record, force=request.force)
-    except (OSError, TimeoutError) as exc:
+        # Every table is read and checked before the folder is made.
+        files = [(path, result.table(name).encode()) for name, path in tables.items()]
+    except (OSError, KeyError, ValueError) as exc:  # a copy without the tables says so
+        raise CommandFailed(str(exc.args[0]) if exc.args else str(exc)) from exc
+    if not all(_is_plain(path) for path in (f.file for f in result.tables.values())):
+        raise CommandFailed(f"a table of the result {result.version} has a file name with a folder")
+    try:
+        folder.mkdir(parents=True)
+        for path, content in [*files, (record, result.document.encode())]:
+            with path.open("xb") as fh:  # two files with one name are refused
+                fh.write(content)
+    except OSError as exc:
         raise CommandFailed(f"cannot write the result to {folder}: {exc}") from exc
-    tables = {table: folder / name for table, (name, _) in contents.items()}
-    return ResultsExportResult(path, result, tables, folder / record)
-
-
-def _write(folder: Path, files: list[tuple[str, bytes]], record: str, *, force: bool) -> None:
-    from tether.services.exports import _destination_guard, _drop, _place
-
-    if folder.exists() and not folder.is_dir():
-        raise RequestRefused(f"{folder} is not a folder")
-    folder.mkdir(parents=True, exist_ok=True)
-    with (
-        tempfile.TemporaryDirectory(dir=folder, prefix=".tether-export-") as temporary,
-        _destination_guard(folder / record),
-    ):
-        staged = Path(temporary)
-        there = [name for name, _ in files if (folder / name).exists()]
-        if there and not force:
-            raise RequestRefused(f"{folder} has {', '.join(there)} already; nothing was written")
-        for name, data in files:
-            (staged / name).write_bytes(data)
-        kept, _ = _place([(staged / name, folder / name) for name, _ in files], staged / record)
-        _drop(kept)
+    return ResultsExportResult(shown.project, result, tables, record)

@@ -762,11 +762,7 @@ def _next_step(stages: tuple[StageReadiness, ...], jobs: list[JobRecord]) -> Nex
         stale = [s for s in stale if order.index(s.key) <= last]
     for stage in stale or [s for s in open_stages if s.key not in _OPTIONAL_STAGES]:
         return NextStep(stage.key, stage.section, stage.action)
-    if open_stages:
-        names = ", ".join(s.name for s in open_stages)
-        text = f"nothing: each stage that a project needs is ready ({names}: optional)"
-        return NextStep(None, None, text)
-    return NextStep(None, None, "nothing: every stage available in this version is ready")
+    return NextStep(None, None, "nothing: every stage that a project needs is ready")
 
 
 def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:

@@ -2,13 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """``tether results``: list, show and export the result snapshots of a project (#944).
 
-Three registered service commands of [`tether.services.snapshots_read`][] share the ``results``
-subcommand. Each form's parser names its command in the namespace attribute
-[`RESULTS_ROUTE`][], so ``tether.cli.main`` runs the route of that command.
-
-Each form exits ``0`` when it is done, ``1`` when the command failed and ``2`` when the request
-was refused. Only `argparse` and the service modules, which import only the standard library,
-are imported here, so ``tether --version`` stays free of the HDF5 stack.
+The forms are the service commands of [`tether.services.snapshots_read`][], and share the parts
+of [`tether.cli_forms`][]. Each one exits ``0`` when it is done, ``1`` when the command failed and
+``2`` when the request was refused.
 """
 
 from __future__ import annotations
@@ -17,122 +13,61 @@ import argparse
 import json
 from typing import TYPE_CHECKING, Any
 
-from tether.cli_sets import call, print_json, print_lines
-from tether.services.snapshots_read import (
-    ResultsExportRequest,
-    ResultsListRequest,
-    ResultsShowRequest,
-)
+from tether.cli_forms import add_form, add_json, run_form
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tether.project.snapshots import ResultSnapshot
+    from tether.services.snapshots_read import ResultsExportResult, ResultsListResult
 
 __all__ = [
-    "RESULTS_ROUTE",
     "add_results_export_parser",
     "add_results_list_parser",
     "add_results_show_parser",
-    "results_export_request",
-    "results_list_request",
-    "results_show_request",
     "run_results_export",
     "run_results_list",
     "run_results_show",
 ]
 
-#: The namespace attribute that names the registered command of a ``results`` form.
-RESULTS_ROUTE = "results_service_command"
-
-_EXIT_CODES = "Exit codes: 0 done, 1 failed, 2 refused (nothing written)."
-
-
-def _form(
-    subparsers: argparse._SubParsersAction, name: str, summary: str, description: str
-) -> argparse.ArgumentParser:
-    existing = subparsers.choices.get("results")
-    if existing is None:
-        text = "list, show and export the result snapshots of a project"
-        existing = subparsers.add_parser("results", help=text, description=f"{text.capitalize()}.")
-        existing.add_subparsers(dest="results_action", metavar="<action>", required=True)
-    forms = next(
-        a
-        for a in existing._actions  # noqa: SLF001 - argparse has no public accessor
-        if isinstance(a, argparse._SubParsersAction)  # noqa: SLF001
-    )
-    parser = forms.add_parser(name, help=summary, description=f"{description} {_EXIT_CODES}")
-    parser.set_defaults(**{RESULTS_ROUTE: f"results {name}"})
-    parser.add_argument("project", help="the .tether project")
-    if name != "list":
-        parser.add_argument("result", type=int, help="the number of the result")
-    return parser
-
 
 def add_results_list_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register ``tether results list`` (the ``results list`` service command)."""
-    listed = _form(
-        subparsers,
-        "list",
-        summary,
-        "List each result snapshot of a project with its number, its plot, the version of its "
-        "analysis set and whether it is stale.",
-    )
-    listed.add_argument("--json", action="store_true", help="print the result as JSON")
+    text = "List each result snapshot of a project, also the stale ones."
+    add_json(add_form(subparsers, "results list", summary, text))
 
 
-def results_list_request(args: argparse.Namespace) -> ResultsListRequest:
-    """Build the ``results list`` request from the parsed options."""
-    return ResultsListRequest(project=args.project)
+def _add_result(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("result", type=int, help="the number of the result")
 
 
 def add_results_show_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register ``tether results show`` (the ``results show`` service command)."""
-    show = _form(
-        subparsers,
-        "show",
-        summary,
-        "Print the record of one result: what it was made from, its series, its fits, its files "
-        "and its footer.",
-    )
-    show.add_argument("--json", action="store_true", help="print the result as JSON")
-
-
-def results_show_request(args: argparse.Namespace) -> ResultsShowRequest:
-    """Build the ``results show`` request from the parsed options."""
-    return ResultsShowRequest(project=args.project, result=args.result)
+    text = "Print what one result was made from, its files and its footer."
+    show = add_form(subparsers, "results show", summary, text)
+    _add_result(show)
+    add_json(show)
 
 
 def add_results_export_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
     """Register ``tether results export`` (the ``results export`` service command)."""
-    export = _form(
-        subparsers,
-        "export",
-        summary,
-        "Write the data tables of one result and its record to a folder. The tables have the "
+    text = (
+        "Write the data tables of one result and its record to a new folder. The tables have the "
         "names and the bytes of the first export. A project does not hold the figure files, so "
-        "none is written; the record names each one with its SHA-256.",
+        "none is written; the record names each one with its SHA-256."
     )
+    export = add_form(subparsers, "results export", summary, text)
+    _add_result(export)
     export.add_argument(
-        "-o", "--output", required=True, metavar="FOLDER", help="the folder to write to"
+        "-o", "--output", required=True, metavar="FOLDER", help="the folder to make"
     )
-    export.add_argument(
-        "--force", action="store_true", help="replace the files of these names that are there"
-    )
-    export.add_argument("--json", action="store_true", help="print the result as JSON")
+    add_json(export)
 
 
-def results_export_request(args: argparse.Namespace) -> ResultsExportRequest:
-    """Build the ``results export`` request from the parsed options."""
-    return ResultsExportRequest(
-        project=args.project, result=args.result, output=args.output, force=args.force
-    )
-
-
-def _head(result: ResultSnapshot, set_name: str) -> dict[str, Any]:
+def _document(result: ResultSnapshot, set_names: dict[str, str]) -> dict[str, Any]:
     return {
         "result": result.version,
         "snapshot_id": result.snapshot_id,
         "plot": result.recipe["plot"],
-        "analysis_set": set_name,
+        "analysis_set": set_names.get(result.set_id),
         "set_id": result.set_id,
         "set_version": result.set_version,
         "stale": None if result.stale is None else result.stale.event,
@@ -143,69 +78,71 @@ def _head(result: ResultSnapshot, set_name: str) -> dict[str, Any]:
     }
 
 
-def _head_line(result: ResultSnapshot, set_name: str) -> str:
+def _line(result: ResultSnapshot, set_names: dict[str, str]) -> str:
     stale = "" if result.stale is None else f", STALE: {result.stale.event}"
     return (
-        f"result {result.version}: {result.recipe['plot']}, {set_name} version "
-        f"{result.set_version}, {result.created_utc}{stale}"
+        f"result {result.version}: {result.recipe['plot']}, "
+        f"{set_names.get(result.set_id, result.set_id)} version {result.set_version}, "
+        f"{result.created_utc}{stale}"
     )
+
+
+def _list_document(listed: ResultsListResult) -> dict[str, Any]:
+    return {"results": [_document(result, listed.set_names) for result in listed.results]}
+
+
+def _list_lines(listed: ResultsListResult) -> list[str]:
+    lines = [_line(result, listed.set_names) for result in listed.results]
+    return lines or [f"{listed.project} has no result"]
 
 
 def run_results_list(args: argparse.Namespace) -> int:
     """Handle ``tether results list``: exit 0, 1 or 2."""
-    code, listed = call(results_list_request(args))
-    if listed is None:
-        return code
-    named = [(r, listed.set_names.get(r.set_id, r.set_id)) for r in listed.results]
-    if args.json:
-        print_json({"project": str(listed.project), "results": [_head(*one) for one in named]})
-    elif not named:
-        print_lines([f"{listed.project} has no result"])
-    else:
-        print_lines(_head_line(*one) for one in named)
-    return 0
+    return run_form(args, _list_document, _list_lines)
+
+
+def _show_document(shown: ResultsListResult) -> dict[str, Any]:
+    (result,) = shown.results
+    return {**_document(result, shown.set_names), "record": json.loads(result.document)}
+
+
+def _show_lines(shown: ResultsListResult) -> list[str]:
+    (result,) = shown.results
+    files = [(f"figure {fmt}", file) for fmt, file in result.figures.items()]
+    files += [(f"table {name}", file) for name, file in result.tables.items()]
+    files.append(("provenance", result.provenance))
+    return [
+        _line(result, shown.set_names),
+        f"  {result.snapshot_id}, saved by {result.saved_by.name}, {result.saved_at}",
+        *(f"  series {s.label}: {len(s.molecule_ids)} molecules" for s in result.series),
+        *(f"  fit {f.model_name}: {f.model_type}, {f.nstates} states" for f in result.fits),
+        *(f"  {kind}: {f.file}, {f.size} bytes, sha256 {f.sha256}" for kind, f in files),
+        *(f"  footer: {line}" for line in result.footer.splitlines()),
+    ]
 
 
 def run_results_show(args: argparse.Namespace) -> int:
     """Handle ``tether results show``: exit 0, 1 or 2."""
-    code, shown = call(results_show_request(args))
-    if shown is None:
-        return code
-    result = shown.result
-    if args.json:
-        record = json.loads(result.document)
-        head = {"project": str(shown.project), **_head(result, shown.set_name)}
-        print_json({**head, "record": record})
-        return 0
-    lines = [_head_line(result, shown.set_name)]
-    lines.append(f"  {result.snapshot_id}, saved by {result.saved_by.name}, {result.saved_at}")
-    lines += (f"  series {s.label}: {len(s.molecule_ids)} molecules" for s in result.series)
-    lines += (f"  fit {f.model_name}: {f.model_type}, {f.nstates} states" for f in result.fits)
-    kinds = [(f"figure {fmt}", file) for fmt, file in result.figures.items()]
-    kinds += [(f"table {name}", file) for name, file in result.tables.items()]
-    kinds.append(("provenance", result.provenance))
-    lines += (f"  {kind}: {f.file}, {f.size} bytes, sha256 {f.sha256}" for kind, f in kinds)
-    lines += (f"  footer: {line}" for line in result.footer.splitlines())
-    print_lines(lines)
-    return 0
+    return run_form(args, _show_document, _show_lines)
+
+
+def _export_document(written: ResultsExportResult) -> dict[str, Any]:
+    return {
+        "result": written.result.version,
+        "tables": {name: str(path) for name, path in written.tables.items()},
+        "record": str(written.record),
+    }
+
+
+def _export_lines(written: ResultsExportResult) -> list[str]:
+    return [
+        f"{written.project}: result {written.result.version}",
+        *(f"  table {name}: {path}" for name, path in written.tables.items()),
+        f"  record: {written.record}",
+        "  The project does not hold the figure files; the record names them.",
+    ]
 
 
 def run_results_export(args: argparse.Namespace) -> int:
     """Handle ``tether results export``: exit 0, 1 or 2."""
-    code, written = call(results_export_request(args))
-    if written is None:
-        return code
-    if args.json:
-        tables = {name: str(path) for name, path in written.tables.items()}
-        document = {"project": str(written.project), "result": written.result.version}
-        print_json({**document, "tables": tables, "record": str(written.record)})
-        return 0
-    print_lines(
-        [
-            f"{written.project}: result {written.result.version}",
-            *(f"  table {name}: {path}" for name, path in written.tables.items()),
-            f"  record: {written.record}",
-            "  The project does not hold the figure files; the record names them.",
-        ]
-    )
-    return 0
+    return run_form(args, _export_document, _export_lines)

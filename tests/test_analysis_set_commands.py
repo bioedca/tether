@@ -101,19 +101,20 @@ def test_members_come_and_go_by_condition_movie_and_key(tmp_path, capsys) -> Non
     assert "added 4 member(s)" in capsys.readouterr().out
     definition = _set(path).definition
     everything = definition.members[OWNER]
-    rows = {m.molecule_key: m for m in sets.check_analysis_set(path, definition).molecules}
-    conditions = [m.condition_id for m in rows.values()]
+    table = read_molecules(path)
+    keys, conditions, movies = (
+        [v.decode() for v in table[c]] for c in ("molecule_key", "condition_id", "movie_id")
+    )
     minor = min(conditions, key=conditions.count)
-    alone = [k for k, m in rows.items() if m.condition_id == minor]
+    alone = [k for k, c in zip(keys, conditions, strict=True) if c == minor]
 
     assert main(["set", "remove", str(path), "S", "--condition", minor]) == 0
     assert set(_set(path).definition.members[OWNER]) == set(everything) - set(alone)
     assert main(["set", "add", str(path), "S", "--molecule", alone[0]]) == 0
     assert _set(path).definition.members[OWNER] == everything
 
-    movie = next(iter(rows.values())).movie_id
-    of_movie = {k for k, m in rows.items() if m.movie_id == movie}
-    assert main(["set", "remove", str(path), "S", "--movie", movie]) == 0
+    of_movie = {k for k, m in zip(keys, movies, strict=True) if m == movies[0]}
+    assert main(["set", "remove", str(path), "S", "--movie", movies[0]]) == 0
     assert set(_set(path).definition.members.get(OWNER, ())) == set(everything) - of_movie
 
 
@@ -131,9 +132,7 @@ def test_an_add_that_changes_nothing_writes_nothing(one, capsys) -> None:
     before = _bytes(path)
     capsys.readouterr()
     assert main(["set", "add", str(path), "WT", "--all"]) == 0
-    out = capsys.readouterr().out
-    assert "nothing changed" in out
-    assert "note: 4 member(s) were in the set already" in out
+    assert "nothing changed" in capsys.readouterr().out
     assert _bytes(path) == before
 
 
@@ -154,13 +153,13 @@ def test_a_choice_that_is_not_there_is_refused_and_leaves_no_link(one, tmp_path,
     remove = ("set", "remove", str(path), "WT", "--molecule", "no")
     assert "has no member of the project one.tether" in _refused(capsys, *remove)
     assert main([*add, "--molecule", keys[0]]) == 0
-    assert "has no member no" in _refused(capsys, *remove)
+    assert "the set has no molecule no" in _refused(capsys, *remove)
     assert sets.read_project_links(path) == {}
 
 
 def test_a_project_that_is_gone_can_leave_the_set(two, capsys) -> None:
     path, other, ref = two
-    condition = sets.check_analysis_set(path, _set(path).definition).molecules[0].condition_id
+    condition = read_molecules(path)["condition_id"][0].decode()
     table = path.with_name("replicates.csv")
     table.write_text("project,movie,replicate\n,mov-one,prep 1\ntwo.tether,mov-two,prep 2\n")
     group = ["set", "group", str(path), "WT", "both", "--condition", condition]
@@ -177,32 +176,23 @@ def test_a_project_that_is_gone_can_leave_the_set(two, capsys) -> None:
     assert after.biological_replicates == {OWNER: {"mov-one": "prep 1"}}
 
 
-def test_a_project_that_moved_keeps_its_reference(two, tmp_path) -> None:
-    path, other, ref = two
-    moved = tmp_path / "moved.tether"
-    other.rename(moved)
-    key = _set(path).definition.members[ref][0]
-    assert main(["set", "add", str(path), "WT", "--from", str(moved), "--molecule", key]) == 0
-    assert {r: link.path for r, link in sets.read_project_links(path).items()} == {ref: moved}
-    assert main(["set", "freeze", str(path), "WT"]) == 0
-
-
 def test_a_group_takes_conditions_of_two_projects_and_gives_them_back(two, capsys) -> None:
     path, other, ref = two
-    condition = sets.check_analysis_set(path, _set(path).definition).molecules[0].condition_id
+    condition = read_molecules(path)["condition_id"][0].decode()
     base = ["set", "group", str(path), "WT"]
     choice = ["--condition", condition]
     assert main([*base, "both", *choice]) == 0
     assert main([*base, "both", *choice, "--from", str(other)]) == 0
     assert set(_set(path).definition.groups["both"]) == {(OWNER, condition), (ref, condition)}
 
-    assert "is in the group 'both'" in _refused(capsys, *base, "more", *choice)
-    assert "has no group 'more'" in _refused(capsys, *base, "more", "--remove")
-    assert "name the conditions" in _refused(capsys, *base, "more")
+    assert "is in 2 groups" in _refused(capsys, *base, "more", *choice)
+    capsys.readouterr()
     assert main([*base, "both", *choice, "--remove"]) == 0
+    assert "the group 'both' has 1 condition(s)" in capsys.readouterr().out
     assert _set(path).definition.groups == {"both": ((ref, condition),)}
-    assert "has no condition" in _refused(capsys, *base, "both", *choice, "--remove")
-    assert main([*base, "both", "--remove"]) == 0
+    assert main([*base, "both", *choice, "--remove"]) == 0
+    assert "nothing changed" in capsys.readouterr().out
+    assert main([*base, "both", *choice, "--from", str(other), "--remove"]) == 0
     assert _set(path).definition.groups == {}
 
 
@@ -218,7 +208,7 @@ def _table(path: Path, text: str) -> str:
 def test_a_table_assigns_the_movies_of_two_projects(two, capsys) -> None:
     path, _, ref = two
     base = ["set", "replicates", str(path), "WT"]
-    text = "Replicate,Project,Movie\nprep 1,,mov-one\nprep 1,../day2/two.tether,mov-two\n"
+    text = "replicate,project,movie\nprep 1,,mov-one\nprep 1,../day2/two.tether,mov-two\n,,\n"
     assert main([*base, _table(path, text)]) == 0
     assert _set(path).definition.biological_replicates == {
         OWNER: {"mov-one": "prep 1"},
@@ -229,19 +219,23 @@ def test_a_table_assigns_the_movies_of_two_projects(two, capsys) -> None:
     assert {m.biological_replicate for m in version.movies} == {"prep 1"}
 
     # The table is the whole assignment, and an empty label is no replicate.
-    assert main([*base, _table(path, "movie,replicate\nmov-one,\n")]) == 0
+    assert main([*base, _table(path, "project,movie,replicate\n,mov-one,\n")]) == 0
     assert _set(path).definition.biological_replicates == {}
 
 
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ("", "must name the columns movie and replicate"),
-        ("movie,label\nmov-one,1\n", "must name the columns movie and replicate"),
-        ("movie,replicate\nmov-one\n", "line 2 of replicates.csv has 1 cells"),
-        ("movie,replicate\n,1\n", "line 2 of replicates.csv names no movie"),
-        ("movie,replicate\nmov-x,1\n", "line 2 of replicates.csv: one.tether has no movie 'mov-x'"),
-        ("movie,replicate\nmov-one,1\n\nmov-one,1\n", "line 4 of replicates.csv names the movie"),
+        ("", "must name the columns project, movie, replicate"),
+        ("movie,replicate\nmov-one,1\n", "must name the columns project, movie, replicate"),
+        ("project,movie,replicate\n,mov-one\n", "line 2 of replicates.csv does not have three"),
+        ("project,movie,replicate\n,mov-one,1,2\n", "line 2 of replicates.csv does not have three"),
+        (
+            "project,movie,replicate\n,mov-x,1\n",
+            "one.tether has no movie 'mov-x'",
+        ),
+        ("project,movie,replicate\n,,1\n", "line 2 of replicates.csv: one.tether has no movie ''"),
+        ("project,movie,replicate\n,mov-one,1\n\n,mov-one,2\n", "another replicate than line 2"),
         ("project,movie,replicate\nx.tether,mov-one,1\n", "the set has no project 'x.tether'"),
     ],
 )
@@ -256,18 +250,12 @@ def test_one_movie_file_in_two_projects_has_one_replicate(two, capsys) -> None:
         _edit(project, "movies", sha256=["ab" * 32])
     base = ("set", "replicates", str(path), "WT")
     text = "project,movie,replicate\n,mov-one,1\ntwo.tether,mov-two,{}\n"
-    assert "the two are one movie file" in _refused(capsys, *base, _table(path, text.format(2)))
+    err = _refused(capsys, *base, _table(path, text.format(2)))
+    assert "line 3 of replicates.csv gives the movie 'mov-two' another replicate than line 2" in err
     # The link knows the movies of the other project by their checksum, so it is linked anew.
     assert main(["set", "remove", str(path), "WT", "--from", str(other), "--all"]) == 0
     assert main(["set", "add", str(path), "WT", "--from", str(other), "--all"]) == 0
     assert main([*base, _table(path, text.format(1))]) == 0
-
-
-def test_a_movie_with_no_member_is_reported(one, capsys) -> None:
-    path, _ = one
-    table = _table(path, "movie,replicate\nmov-one,1\n")
-    assert main(["set", "replicates", str(path), "WT", table]) == 0
-    assert "note: 1 movie(s) of one.tether have no molecule in the set" in capsys.readouterr().out
 
 
 # --- the freeze ---------------------------------------------------------------------------------
@@ -311,7 +299,7 @@ def test_a_set_that_cannot_be_frozen_says_why(one, capsys) -> None:
 # --- show ---------------------------------------------------------------------------------------
 
 
-def test_show_counts_each_condition_and_names_what_a_freeze_refuses(two, capsys) -> None:
+def test_show_names_what_a_freeze_takes_and_what_it_refuses(two, capsys) -> None:
     path, other, ref = two
     reject(path, _set(path).definition.members[OWNER][0])
     text = "project,movie,replicate\n,mov-one,prep 1\n"
@@ -324,16 +312,12 @@ def test_show_counts_each_condition_and_names_what_a_freeze_refuses(two, capsys)
     assert shown["projects"] == {ref: str(other)}
     assert [v["version"] for v in shown["versions"]] == [1]
     assert shown["freeze"]["problems"] == []
-    counts = {
-        c["project"]: (c["n_molecules"], c["n_movies"], c["biological_replicates"])
-        for c in shown["freeze"]["conditions"]
-    }
-    assert counts == {OWNER: (3, 1, ["prep 1"]), ref: (4, 1, [])}
+    assert shown["freeze"]["n_molecules"] == 7
 
     assert main(["set", "show", str(path), "WT"]) == 0
     out = capsys.readouterr().out
-    assert "3 molecules, 1 movies, 1 biological replicate(s)" in out
-    assert "4 molecules, 1 movies, technical replicates only" in out
+    assert "  biological replicate prep 1: 1 movie(s)" in out
+    assert "  4 members of this project" in out
     assert "a freeze takes 7 molecules" in out
 
     other.rename(other.with_name("away.tether"))

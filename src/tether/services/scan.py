@@ -19,7 +19,8 @@ import dataclasses
 import math
 import secrets
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -486,6 +487,26 @@ def _open(path: str) -> Project:
     except (OSError, ValueError) as exc:
         raise RequestRefused(f"cannot open {path}: {exc}") from exc
     return project
+
+
+@contextmanager
+def _writer_lock(project: Project) -> Iterator[None]:
+    """Hold the writer lock of ``project`` for a short write.
+
+    Not ``acquire_lock``: it takes the lock over from another handle of this process, and the
+    release would then leave that handle with no lock.
+    """
+    from tether.project import lock
+
+    me = lock.local_identity()
+    try:
+        project._held_lock = lock.acquire(project.path, identity=me, allow_existing_owner=False)
+    except (lock.LockError, OSError) as exc:
+        raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
+    try:
+        yield
+    finally:
+        project.release_lock()
 
 
 def _locked(project: Project, held: Callable[[], ScanResult]) -> ScanResult:
