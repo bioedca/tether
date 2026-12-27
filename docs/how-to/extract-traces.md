@@ -322,7 +322,8 @@ it. The panel lists it with this line:
 If the movie is already in the open project when you click **Cancel**, it stays there. Tether
 then stops only the calculation of the feature values.
 
-If you close the window of Tether during an extraction, Tether cancels it the same way. The
+If you close the window of Tether during an extraction, Tether cancels the extraction. The open
+project stays as it was, and there is no new project. To add the movie, extract it again. The
 project stays locked until the extraction has stopped.
 
 ### When the registration is over the gate
