@@ -743,8 +743,9 @@ def stored_path(project_path: str | Path, row: int, molecule_key: str) -> Stored
 
     A newer model that does not hold the molecule is named with the path when it could have
     taken it (#2224): it records the molecule's own condition, or it records none and its
-    molecules are from more than one condition, as in a fit of the whole project. The
-    conditions of the molecules are read only for a newer model that records none.
+    molecules are from more than one condition, the molecule's own among them, as in a fit of
+    the whole project. The conditions of the molecules are read only for a newer model that
+    records none.
     """
     import h5py
 
@@ -797,7 +798,7 @@ def stored_path(project_path: str | Path, row: int, molecule_key: str) -> Stored
             if not fitted_for and not condition_of:
                 rows = zip(table["molecule_id"], table["condition_id"], strict=True)
                 condition_of = {text(each): text(condition) for each, condition in rows}
-            whole = not fitted_for and len({condition_of.get(each, "") for each in ids} - {""}) > 1
-            if whole or (fitted_for and fitted_for == own):
+            taken = {fitted_for} if fitted_for else {condition_of.get(each) for each in ids}
+            if own in taken and (fitted_for or len(taken - {"", None}) > 1):
                 return StoredPath(path=path, model_name=name, left_out_by=other)
         return StoredPath(path=path, model_name=name)

@@ -1369,14 +1369,19 @@ def test_only_a_newer_fit_of_its_own_condition_makes_a_path_older(shell, tmp_pat
 
 @pytest.mark.parametrize(
     ("fitted", "older"),
-    [([1, 2], " (older fit; second left this molecule out)"), ([1], ""), ([1, 3], "")],
-    ids=["two conditions", "one condition", "one condition and no condition"],
+    [
+        ([1, 2], " (older fit; second left this molecule out)"),
+        ([1], ""),
+        ([1, 3], ""),
+        ([2, 4], ""),  # `tether idealize --condition Mutant --condition Other` (#2473)
+    ],
+    ids=["two conditions", "one condition", "one condition and no condition", "two others"],
 )
-def test_a_newer_model_with_no_recorded_condition_counts_only_with_two_conditions(
+def test_a_newer_model_with_no_recorded_condition_counts_only_as_a_whole_project_fit(
     shell, tmp_path, fitted, older
 ) -> None:
-    project = _of_conditions(tmp_path, ["WT", "WT", "Mutant", ""])
-    levels = [0.2, 0.4, 0.6, 0.8]
+    project = _of_conditions(tmp_path, ["WT", "WT", "Mutant", "", "Other"])
+    levels = [0.2, 0.4, 0.6, 0.8, 0.9]
     _stored_fit(tmp_path, levels, model_name="first", project=project, day=1)
     _stored_fit(tmp_path, levels, fitted=fitted, model_name="second", project=project)
     assert _notes(shell, project.path)[0] == f"Idealized path: first{older}"
