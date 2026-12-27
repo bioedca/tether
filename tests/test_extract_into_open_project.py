@@ -268,8 +268,9 @@ def test_a_cancelled_add_leaves_the_project_as_it_was(shell, qtbot, monkeypatch,
         qtbot.waitUntil(persisted.is_set, timeout=20_000)
         assert list(path.parent.glob(".*.append.tmp"))  # what the cancel has to remove
         (job,) = shell.jobs.running
-        qtbot.waitUntil(lambda: page.stage_label.text() != "Reading the movie…", timeout=5_000)
-        assert page.stage_label.text() == "Writing the project… 8 of 9 stages done"
+        # The page follows the worker by a poll, so an earlier stage can still be on show.
+        writing = "Writing the project… 8 of 9 stages done"
+        qtbot.waitUntil(lambda: page.stage_label.text() == writing, timeout=5_000)
         assert job.progress_text() == "8 of 9"
         if where == "page":
             page.preview_busy.cancel_button.click()
