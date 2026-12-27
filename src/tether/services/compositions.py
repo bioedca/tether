@@ -80,6 +80,8 @@ __all__ = [
     "PlotComposition",
     "SaveCompositionRequest",
     "SaveCompositionResult",
+    "missing_series",
+    "read_composition",
     "run_open",
     "run_save",
     "series_text",
@@ -842,7 +844,8 @@ def _project_keys(project: str) -> frozenset[str] | str:
         return f"the project {project} cannot be read: {exc}"
 
 
-def _check(composition: PlotComposition) -> tuple[tuple[str, str], ...]:
+def missing_series(composition: PlotComposition) -> tuple[tuple[str, str], ...]:
+    """Return ``(label, reason)`` for each series that its project cannot give now (a read)."""
     keys = _project_keys(composition.project_path)
     missing: list[tuple[str, str]] = []
     for series in composition.series:
@@ -902,20 +905,24 @@ def _rate_refusal(composition: PlotComposition, missing: Sequence[str] = ()) -> 
     )
 
 
+def read_composition(path: str | os.PathLike[str]) -> PlotComposition:
+    """Read the composition file ``path``, and no project; refuse a file that is not one."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RequestRefused(f"cannot read {path}: {exc}") from exc
+    try:
+        return PlotComposition.from_text(text)
+    except (ValueError, TypeError) as exc:
+        raise RequestRefused(f"{path}: {exc}") from exc
+
+
 def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
     """Read the file and name each series that cannot be drawn; refuse a file it cannot read."""
-    path = Path(request.path)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise RequestRefused(f"cannot read {request.path}: {exc}") from exc
-    try:
-        composition = PlotComposition.from_text(text)
-    except (ValueError, TypeError) as exc:
-        raise RequestRefused(f"{request.path}: {exc}") from exc
-    missing = _check(composition)
+    composition = read_composition(request.path)
+    missing = missing_series(composition)
     return OpenCompositionResult(
-        path=path,
+        path=Path(request.path),
         composition=composition,
         missing=missing,
         efficiency_refusal=_efficiency_refusal(composition),

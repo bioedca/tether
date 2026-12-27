@@ -27,6 +27,7 @@ The command line has these subcommands:
 | [`tether correct`](#tether-correct) | Runs the correction pass, and reviews, approves and applies the correction factors. |
 | [`tether save-composition`](#tether-save-composition) | Saves a plot composition of the plot builder to a file. |
 | [`tether open-composition`](#tether-open-composition) | Reads a saved plot composition and names each series that cannot be found. |
+| [`tether plot`](#tether-plot) | Draws a saved plot composition and writes it as a PDF, SVG or PNG file. |
 | [`tether hand-off`](#tether-hand-off) | Writes the molecules of a project to an SMD file for the standalone tMAVEN window. |
 | [`tether return-leg`](#tether-return-leg) | Reads what the SMD file that tMAVEN saved changes, and writes the changes that you name. |
 | [`tether deeplasi-import`](#tether-deeplasi-import) | Makes a project from a folder of Deep-LASI files, without re-extraction. |
@@ -1778,7 +1779,7 @@ make a recipe not valid:
 - a **publish step**. A recipe can make and upload a deposit draft, but it can never publish.
 - an `approve` step. A recipe approves only with a policy.
 - a `finish-review`, `finish-curation` or `reopen-curation` step with no `policy` field. The
-  field holds the text of the rule.
+  field holds the text of the rule. A `plot` step with an `analysis_set` needs it too.
 - a field that names an account secret.
 
 **A recipe from a later version of Tether.** A request holds every field, even a field that holds
@@ -2523,6 +2524,84 @@ series out of the layer list and never draws it.
   it now. Or the file states rates in s⁻¹, and they are not available now.
 - `2`: Tether refused the file. It cannot be read, it is not a plot composition, or it is of a
   format version that this Tether does not read.
+
+## `tether plot`
+
+Draw a saved plot composition, and write the figure and its provenance file. The composition comes
+from *Save composition…* in the Analyze section, or from
+[`tether save-composition`](#tether-save-composition). The figure is the one that *Export figure…*
+writes for the same composition, with the same data and the same provenance. The command needs no
+display.
+
+```text
+tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--set-version N]
+            [--by NAME] [--force]
+            composition [project]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `composition` | required | The composition file to draw. |
+| `project` | the project of the file | The `.tether` project to draw in place of the one that the file names (note 1). |
+| `-o FILE`, `--output FILE` | required | The figure file to write. Its ending, `.pdf`, `.svg` or `.png`, is the format. |
+| `--format {pdf,svg,png}` | the ending of the output | A format to write, for an output name with no such ending. Give it once for each format. |
+| `--data-csv` | off | Also write the [numbers behind the figure](reference/exports.md#the-numbers-behind-a-figure) as CSV files. `--set` always writes them. |
+| `--set SET` | none | Draw a frozen version of this analysis set of the project, given by its name or its id (note 2). |
+| `--set-version N` | the latest | With `--set`: the version of the set. |
+| `--by NAME` | your login name | With `--set`: the name of the person who saves the result. The default is the operating-system login name, as for `tether approve`. |
+| `--force` | off | Replace files that exist. |
+
+1. **Another project.** To draw one composition for several projects, run the command once for
+   each. A series of every molecule is then every molecule of that project. A series of a
+   preset, such as `condition=WT`, is that condition of that project now. Some series are only a
+   list of molecules, such as a part of a plot. No filter can select them in another project, so
+   Tether refuses the composition.
+2. **An analysis set.** The series of every molecule becomes the whole version. Another series
+   becomes the series of the version that has the name of its selection, such as a condition. When
+   there is none, it becomes the one that has its own name. The project must own the set. The command also stores a
+   [result snapshot](reference/exports.md#a-figure-with-its-result-snapshot) in the project, so it
+   needs the writer lock. Without `--set`, the command writes nothing to the project.
+
+The command follows the rules of the Analyze section:
+
+- A model-derived plot leaves out the fits that are stale, unless the series includes them.
+- The frame time comes from the movies. A plot with a time axis is refused when its movies have
+  different frame times.
+- After [`tether finish-curation`](#tether-finish-curation), a series follows its choice for the
+  undecided molecules.
+
+There is one difference. When a project cannot give a series, the application leaves the series
+out and says so. The command writes no figure.
+
+Tether prints each file that it wrote, and one line for each series. That line has the number of
+molecules read, the stale fits and the frame time. Warnings go to stderr. All the files are
+written, or none. A file of another format from an earlier export stays, and the new provenance
+file does not name it.
+
+**Exit codes:**
+
+- `0`: Tether wrote the files.
+- `1`: the plot cannot be drawn, or a file cannot be written. The message gives the reason. For
+  example, a series cannot be found, or the movies have different frame times. With `--set`, the
+  project is locked, or its data are not those of the version.
+- `2`: Tether refused before any write. The file is not a composition, or the project cannot be
+  found. Or a file exists and `--force` is not given. Or the output gives no format. Or the
+  analysis set has no such version or series.
+
+### Example — draw one composition for two projects
+
+```console
+$ tether plot dwell.json -o day1.pdf
+Wrote day1.pdf
+Wrote day1.provenance.json
+  population_dwell_times of /data/day1.tether
+  series All molecules: 212 molecule(s) read, 0.1 s per frame
+$ tether plot dwell.json /data/day2.tether -o day2.pdf
+Wrote day2.pdf
+Wrote day2.provenance.json
+  population_dwell_times of /data/day2.tether
+  series All molecules: 187 molecule(s) read, 0.1 s per frame
+```
 
 ## `tether hand-off`
 
@@ -4480,6 +4559,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether correct apply` | `tether.services.correction_commands.CorrectApplyRequest` (version 1) | `tether.services.correction_commands.CorrectApplyResult` | apply the approved correction version to the molecules |
 | `tether save-composition` | `tether.services.compositions.SaveCompositionRequest` (version 1) | `tether.services.compositions.SaveCompositionResult` | save a plot composition of the plot builder to a file (no trace data) |
 | `tether open-composition` | `tether.services.compositions.OpenCompositionRequest` (version 1) | `tether.services.compositions.OpenCompositionResult` | open a saved plot composition and name each series that cannot be found |
+| `tether plot` | `tether.services.exports.PlotRequest` (version 1) | `tether.services.exports.PlotResult` | draw a saved plot composition and write it as a PDF, SVG or PNG file |
 | `tether hand-off` | `tether.services.handoff.HandOffRequest` (version 1) | `tether.services.handoff.HandOffResult` | write the molecules of a .tether project to an SMD file for standalone tMAVEN |
 | `tether return-leg` | `tether.services.handoff.ReturnLegRequest` (version 1) | `tether.services.handoff.ReturnLegResult` | read what a tMAVEN return leg changes, and write the changes a person names |
 | `tether deeplasi-import` | `tether.services.deeplasi.DeepLasiImportRequest` (version 1) | `tether.services.deeplasi.DeepLasiImportResult` | import the Deep-LASI acquisitions of a folder into a .tether project |

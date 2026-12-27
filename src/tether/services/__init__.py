@@ -69,6 +69,7 @@ from tether.services.deposit import (
     DepositUploadRequest,
     DepositUploadResult,
 )
+from tether.services.exports import PlotRequest, PlotResult
 from tether.services.extract import ExtractRequest, ExtractResult
 from tether.services.handoff import (
     HandOffRequest,
@@ -177,6 +178,8 @@ __all__ = [
     "PackageCreateResult",
     "PackageVerifyRequest",
     "PackageVerifyResult",
+    "PlotRequest",
+    "PlotResult",
     "ReextractRequest",
     "ReextractResult",
     "Request",

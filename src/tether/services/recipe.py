@@ -113,6 +113,7 @@ _POLICY_ACTOR = {
     "finish-review": "finish a review",
     "finish-curation": "finish curation",
     "reopen-curation": "reopen curation",
+    "plot": "save a result snapshot",
 }
 
 
@@ -400,9 +401,10 @@ def _check_step(number: int, data: Any, folder: Path, policy_source: str | None)
         request = request_from_mapping(request_data, entry.request_type)
     except RequestError as exc:
         raise RecipeError(f"{where}: {exc}") from exc
-    if name in _POLICY_ACTOR and getattr(request, "policy", None) is None:
+    if name in _POLICY_ACTOR and request.writes_project() and request.policy is None:
         # ADR-0102 §4: a recipe records its rule, never a person who did not finish (#931);
-        # a finished or reopened curation is recorded the same way (#1927, ADR-0171).
+        # a finished or reopened curation is recorded the same way (#1927, ADR-0171), and so
+        # is the result snapshot of a plot of an analysis set (#659).
         raise RecipeError(
             f"{where}: a recipe cannot {_POLICY_ACTOR[name]} for a person; give the step's "
             "'policy' field the text of the rule it follows"

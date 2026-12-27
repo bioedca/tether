@@ -217,6 +217,23 @@ def test_a_recipe_cannot_finish_a_review_for_a_person(tmp_path) -> None:
     assert read.request.policy == "finish when every input is current"
 
 
+def test_a_recipe_plots_a_set_only_under_a_policy(tmp_path) -> None:
+    """A figure of an analysis set stores a snapshot, with its author; a plain one stores none."""
+    fields = {"composition": "c.json", "output": "fig.pdf"}
+    (read,) = rc.read_recipe(_write(tmp_path, _recipe(_step("plot", **fields)))).steps
+    assert read.request.composition == str(tmp_path / "c.json")
+    assert read.request.output == str(tmp_path / "fig.pdf")
+    assert not read.request.writes_project()
+    fields["analysis_set"] = "WT"
+    for more in ({}, {"by": "A. Curator"}):
+        step = _step("plot", **fields, **more)
+        with pytest.raises(rc.RecipeError, match="cannot save a result snapshot for a person"):
+            rc.read_recipe(_write(tmp_path, _recipe(step)))
+    step = _step("plot", **fields, policy="plot each version")
+    (read,) = rc.read_recipe(_write(tmp_path, _recipe(step))).steps
+    assert read.request.writes_project()
+
+
 @pytest.mark.parametrize(
     "name",
     [

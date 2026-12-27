@@ -16,12 +16,21 @@ writes nothing, and the files are the ones the function writes for the same argu
 prints, and [`error_text`][] the message of a failed one, unchanged from the function.
 
 Like [`tether.services.movies`][], this is not a registered service command: ``tether
-export`` is the command-line route to the same functions.
+export`` is the command-line route to the same functions. ``plot`` below is one.
 
 **Figures** (#377, FR-PLOT). [`export_plot`][] exports the figure of a
 [`PlotOutcome`][tether.services.plots.PlotOutcome] with
 [`export_figure`][tether.analysis.plot_export.export_figure]: **Export figure…** of the Analyze
 section calls it. It writes the three figure files and the provenance file, all of them or none.
+
+**A saved composition** (#659, FR-PLOT). The service command ``plot`` ([`PlotRequest`][],
+[`run_plot`][]) reads a composition file, draws it with
+[`compose_plot`][tether.services.plots.compose_plot] under the rules of the Analyze section, and
+exports it with [`export_plot`][], so a file has the figure and the provenance that the
+application gives it. It can draw the composition for another project, and over a frozen version
+of an analysis set. A figure of a version goes through
+[`export_result`][tether.services.snapshots.export_result], which stores a result snapshot. No
+Qt module is imported.
 """
 
 from __future__ import annotations
@@ -32,22 +41,30 @@ import tempfile
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from contextlib import AbstractContextManager
 
     from matplotlib.figure import Figure
 
     from tether.analysis.plot_export import PlotExportResult
+    from tether.project.analysis_sets import AnalysisSetVersion
+    from tether.project.correction_states import Actor
     from tether.project.export import ExportResult
+    from tether.project.snapshots import ResultSnapshot
+    from tether.services.compositions import PlotComposition
     from tether.services.plots import PlotOutcome
 
 __all__ = [
     "DEFAULT_CURATOR_ALIAS",
     "ExportKind",
     "ExportRequest",
+    "PlotRequest",
+    "PlotResult",
     "default_destination",
     "error_text",
     "export_message",
@@ -56,6 +73,7 @@ __all__ = [
     "figure_stem",
     "include_rejected_default",
     "run_export",
+    "run_plot",
     "with_suffix",
 ]
 
@@ -382,6 +400,13 @@ def _undo(kept: list[tuple[Path, Path]], placed: list[Path]) -> None:
         os.replace(aside, target)
 
 
+def _refuse_existing(targets: Iterable[Path]) -> None:
+    """Raise ``FileExistsError`` when one of ``targets`` exists, and name them all."""
+    taken = [target.name for target in targets if os.path.lexists(target)]
+    if taken:
+        raise FileExistsError(f"{', '.join(taken)} exists; give --force to replace it")
+
+
 def _drop(kept: list[tuple[Path, Path]]) -> None:
     """Delete the files set aside, once every move succeeded."""
     for aside, _target in kept:
@@ -443,6 +468,9 @@ def export_plot(
     outcome: PlotOutcome,
     out_stem: str | os.PathLike[str],
     *,
+    formats: tuple[str, ...] | None = None,
+    data_csv: bool = False,
+    overwrite: bool = True,
     created_utc: str | None = None,
 ) -> PlotExportResult:
     """Write the figure of ``outcome``, drawn from ``project_path``, to files at ``out_stem``.
@@ -454,22 +482,27 @@ def export_plot(
     each series, its stale-fit choice and its frame time with the source. The project is named
     by its file name only, and it is not read. ``export_figure`` draws its stamp on a figure that
     shows no footer, so export each outcome once. With a fixed ``created_utc``, an equal outcome
-    gives the same files again.
+    gives the same files again. ``formats`` names the figure files to write, all three by
+    default, and ``data_csv`` also writes the numbers behind the figure, both as
+    ``export_figure`` takes them.
 
     The files are written to a temporary folder beside the destination and then moved into
     place, so a failed export leaves the earlier files as they were. Files with the same names
-    are replaced: ask first ([`figure_files`][]).
+    are replaced: ask first ([`figure_files`][]), or pass ``overwrite=False``. A file of
+    another format from an earlier export stays, and the provenance file does not name it.
 
     Raises
     ------
     ValueError
         When ``outcome`` holds no figure; the message is the reason that it gives.
+    FileExistsError
+        Without ``overwrite``, when a file with one of the names exists. Nothing is written.
     TimeoutError
         When another export kept publishing to the same destination for too long.
     OSError
         When the folder or a file cannot be written.
     """
-    from tether.analysis.plot_export import export_figure
+    from tether.analysis.plot_export import DEFAULT_PLOT_FORMATS, export_figure
 
     if outcome.figure is None:
         raise ValueError(outcome.missing)
@@ -483,16 +516,22 @@ def export_plot(
             tether_export=f"plot:{outcome.plot_id}",
             source=Path(project_path).name,
             parameters=outcome.export_parameters(),
+            formats=DEFAULT_PLOT_FORMATS if formats is None else formats,
             created_utc=created_utc,
+            data_csv=data_csv,
         )
-        moves = [(folder / target.name, target) for target in figure_files(stem)]
+        written = [*staged.paths.values(), *staged.data_paths.values(), staged.provenance_path]
+        moves = [(path, stem.with_name(path.name)) for path in written]
         with _destination_guard(stem):
+            if not overwrite:
+                _refuse_existing(target for _source, target in moves)
             kept, _placed = _place(moves, folder)
         _drop(kept)
     return replace(
         staged,
         stem=stem,
         paths={fmt: stem.with_name(path.name) for fmt, path in staged.paths.items()},
+        data_paths={name: stem.with_name(path.name) for name, path in staged.data_paths.items()},
         provenance_path=stem.with_name(staged.provenance_path.name),
     )
 
@@ -510,3 +549,295 @@ def error_text(error: BaseException | None) -> str:
 def include_rejected_default(kind: ExportKind) -> bool:
     """Return the ``include_rejected`` default of the function of ``kind``."""
     return INCLUDE_REJECTED[kind]
+
+
+# --- plot: a saved composition to files (#659) -----------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlotRequest(Request):
+    """Draw the composition file ``composition`` and write the figure to ``output``.
+
+    ``output`` ends in ``.pdf``, ``.svg`` or ``.png``, or it is a stem and ``formats`` names one
+    or more of them. ``project`` is the project to draw in place of the one that the composition
+    names. Each series then takes its filter to that project ([`run_plot`][]). ``data_csv`` also
+    writes the numbers behind the figure. Files that exist are replaced only with ``overwrite``.
+
+    ``analysis_set`` is the name or the id of an analysis set of the drawn project: the series
+    are then those of its frozen version ``set_version`` (``None`` for the latest). The project
+    gets a result snapshot, saved by ``by`` (``None`` for the login name) or under ``policy``,
+    the rule of a recipe step.
+    """
+
+    COMMAND: ClassVar[str] = "plot"
+    VERSION: ClassVar[int] = 1
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("composition", "output", "project")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    composition: str
+    output: str
+    project: str | None = None
+    formats: tuple[str, ...] = ()
+    data_csv: bool = False
+    analysis_set: str | None = None
+    set_version: int | None = None
+    by: str | None = None
+    policy: str | None = None
+    overwrite: bool = False
+
+    def writes_project(self) -> bool:
+        """Whether the project gets a result snapshot: only with ``analysis_set``."""
+        return self.analysis_set is not None
+
+
+@dataclass(frozen=True)
+class PlotResult:
+    """The outcome of ``plot``: the files, and what was drawn.
+
+    ``composition`` is what was drawn, over the project that was drawn. ``rules`` says, by
+    series label, what a finished curation did with the undecided molecules (#1927).
+    ``snapshot`` is the result snapshot of a figure of an analysis-set version.
+    """
+
+    files: PlotExportResult
+    composition: PlotComposition
+    outcome: PlotOutcome
+    rules: dict[str, str]
+    snapshot: ResultSnapshot | None = None
+
+
+def _figure_output(request: PlotRequest) -> tuple[Path, tuple[str, ...]]:
+    """Return the stem and the formats of the files, or refuse."""
+    known = tuple(ending[1:] for ending in _FIGURE_ENDINGS[:-1])
+    path = Path(request.output)
+    unknown = sorted(set(request.formats) - set(known))
+    if unknown:
+        raise RequestRefused(f"the format is one of {', '.join(known)}, not {', '.join(unknown)}")
+    if path.is_dir():
+        raise RequestRefused(f"{request.output} is a folder: give the name of the figure file")
+    if not path.parent.is_dir():
+        raise RequestRefused(f"the folder {path.parent} does not exist")
+    named = path.suffix[1:].lower()
+    if named in known:
+        if set(request.formats) - {named}:
+            raise RequestRefused(
+                f"{path.name} is a {named.upper()} file, and the formats name another: give the "
+                "name without its ending"
+            )
+        return path.with_suffix(""), (named,)
+    if not request.formats:
+        raise RequestRefused(
+            f"{path.name} does not name a format: end it in .pdf, .svg or .png, or give --format"
+        )
+    return path, tuple(fmt for fmt in known if fmt in request.formats)
+
+
+def _in_project(composition: PlotComposition, project: Path) -> PlotComposition:
+    """Return ``composition`` over ``project``: each series is its filter, run there now.
+
+    A selection names the molecules of one project, so the frozen molecules cannot be drawn in
+    another one. A series with no filter, such as a part of a plot, is refused.
+    """
+    from tether.analysis.saved_selection import SavedSelection, SelectionFilter
+
+    series = []
+    for entry in composition.series:
+        chosen = entry.selection
+        if chosen is not None:
+            if chosen.filter == SelectionFilter():
+                raise RequestRefused(
+                    f"the series {entry.label!r} is a list of molecules of "
+                    f"{Path(chosen.project_path).name}, with no filter that selects them in "
+                    f"{project.name}"
+                )
+            keys = chosen.filter.run(project)
+            if not keys:
+                raise CommandFailed(
+                    f"{project.name} has no molecule for the series {entry.label!r}"
+                    + (" ({} {!r})".format(*chosen.filter.group) if chosen.filter.group else "")
+                )
+            entry = replace(  # noqa: PLW2901 - the same series, over the other project
+                entry, selection=SavedSelection(chosen.name, str(project), keys, chosen.filter)
+            )
+        series.append(entry)
+    return replace(composition, project_path=str(project), series=tuple(series))
+
+
+def _set_version(project: Path, name: str, number: int | None) -> AnalysisSetVersion:
+    """Return a frozen version of the analysis set ``name`` of ``project``, or refuse."""
+    from tether.project.analysis_sets import read_analysis_set_versions, read_analysis_sets
+
+    sets = read_analysis_sets(project)
+    found = [name] if name in sets else [i for i, s in sets.items() if s.definition.name == name]
+    if len(found) != 1:
+        why = "several analysis sets have the name" if found else "no analysis set"
+        raise RequestRefused(f"{why} {name!r} in {project.name}")
+    versions = {v.version: v for v in read_analysis_set_versions(project, found[0])}
+    if not versions:
+        raise RequestRefused(f"the analysis set {name!r} has no frozen version; freeze it first")
+    if number is None:
+        number = max(versions)
+    if number not in versions:
+        raise RequestRefused(
+            f"the analysis set {name!r} has no version {number}; its versions are "
+            f"{', '.join(map(str, sorted(versions)))}"
+        )
+    return versions[number]
+
+
+def _over_version(
+    composition: PlotComposition, project: Path, version: AnalysisSetVersion
+) -> PlotComposition:
+    """Return ``composition`` with each series taken from ``version``, or refuse.
+
+    The series of every molecule becomes the whole version. Any other one becomes the series
+    of the version with the name of its selection, such as the condition of a preset, or else
+    with its label.
+    """
+    parts = {part.label: part for part in version.series()}
+    series = []
+    for entry in composition.series:
+        part: Any = version
+        if entry.selection is not None:
+            part = parts.get(entry.selection.name) or parts.get(entry.label)
+        if part is None:
+            raise RequestRefused(
+                f"version {version.version} of the analysis set {version.definition.name!r} has "
+                f"no series {entry.label!r}; it has {', '.join(map(repr, parts))}"
+            )
+        series.append(replace(entry, selection=part))
+    return replace(composition, project_path=str(project), series=tuple(series))
+
+
+def _export_composition(
+    composition: PlotComposition,
+    stem: Path,
+    formats: tuple[str, ...],
+    request: PlotRequest,
+    created_utc: str | None,
+) -> PlotResult:
+    """Draw ``composition`` as the Analyze section does, and write its files."""
+    from tether.services.compositions import missing_series
+    from tether.services.curation_finish import layer_rules
+    from tether.services.plots import _verified_frame_times, compose_plot, plot_spec
+
+    missing = missing_series(composition)
+    if missing:
+        raise CommandFailed("; ".join(f"{label}: {reason}" for label, reason in missing))
+    project = composition.project_path
+    series, words = list(composition.series), {}
+    # The undecided molecules that a finished curation leaves out (ADR-0171), as in the window.
+    for k, (keys, rule) in enumerate(layer_rules(project, [s.selection for s in series]) or ()):
+        if keys is not None:
+            series[k] = replace(series[k], selection=keys)
+        if rule.left_out or rule.kept:
+            words[series[k].label] = rule.text(undecided_join=True)
+    spec = plot_spec(composition.plot)
+    outcome = compose_plot(
+        project,
+        composition.plot,
+        series,
+        model_name=composition.model_name,
+        states=dict(composition.states),
+        frame_times=_verified_frame_times(project) if spec.time_keyword else None,
+        efficiency=composition.efficiency,
+        settings=dict(composition.settings),
+    )
+    if outcome.figure is None:
+        raise CommandFailed(outcome.missing or f"{spec.title} cannot be drawn")
+    files = export_plot(
+        project,
+        outcome,
+        stem,
+        formats=formats,
+        data_csv=request.data_csv,
+        overwrite=request.overwrite,
+        created_utc=created_utc,
+    )
+    return PlotResult(files, composition, outcome, words)
+
+
+def _export_version(
+    composition: PlotComposition,
+    project: Path,
+    stem: Path,
+    formats: tuple[str, ...],
+    request: PlotRequest,
+    actor: Actor,
+    created_utc: str | None,
+) -> PlotResult:
+    """Draw ``composition`` over the version, and store its result snapshot in ``project``."""
+    from tether.project.core import Project
+    from tether.services.snapshots import export_result
+
+    owner = Project.open(project)
+    with owner.write_lock():
+        version = _set_version(project, str(request.analysis_set), request.set_version)
+        composition = _over_version(composition, project, version)
+        result = export_result(
+            owner,
+            composition,
+            stem,
+            actor,
+            formats=formats,
+            overwrite=request.overwrite,
+            created_utc=created_utc,
+        )
+    return PlotResult(result.files, composition, result.outcome, {}, result.snapshot)
+
+
+def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotResult:
+    """Draw a saved composition and write its files, all of them or none.
+
+    The figure is the one that **Export figure…** writes for the composition: with the same
+    ``created_utc``, the files have the same bytes. Fits that are stale are left out unless
+    the series includes them, and a mix of frame times is refused, as in the window. A series
+    that its project cannot give is an error: the figure is never drawn without it.
+
+    With ``project``, a series of every molecule is every molecule of that project, and any
+    other series is its filter, run in that project now. When ``project`` is the project of
+    the composition, the series keep the molecules they name.
+
+    Raises
+    ------
+    RequestRefused
+        The composition or an option cannot be used, a file exists and ``overwrite`` is not
+        set, the analysis set has no such version or series, or a series has no filter to take
+        to ``project``. Nothing is written.
+    CommandFailed
+        The plot cannot be drawn, or a file or the snapshot cannot be written.
+    """
+    from tether.project.lock import LockError
+    from tether.services.compositions import read_composition
+    from tether.services.curation_finish import _actor
+
+    stem, formats = _figure_output(request)
+    if request.analysis_set is None and (request.set_version, request.by, request.policy) != (
+        None,
+        None,
+        None,
+    ):
+        raise RequestRefused("a version, a person or a policy needs an analysis set (--set)")
+    composition = read_composition(request.composition)
+    project = Path(composition.project_path if request.project is None else request.project)
+    if not project.is_file():
+        raise RequestRefused(f"the project {project} cannot be found")
+    likely = [stem.with_name(f"{stem.name}.{fmt}") for fmt in (*formats, "provenance.json")]
+    for target in (*likely, stem.with_name(f"{stem.name}.csv")):
+        for source in (project, Path(request.composition)):
+            if target.exists() and os.path.samefile(target, source):
+                raise RequestRefused(f"the figure would replace {source}; give another name")
+    try:
+        if not request.overwrite:
+            _refuse_existing(likely)  # before the draw; checked again when the files are placed
+        if request.analysis_set is not None:
+            actor = _actor(request.by, request.policy, "a result snapshot")
+            return _export_version(composition, project, stem, formats, request, actor, created_utc)
+        named = Path(composition.project_path)
+        if not (named.exists() and os.path.samefile(project, named)):
+            composition = _in_project(composition, project.resolve())
+        return _export_composition(composition, stem, formats, request, created_utc)
+    except FileExistsError as exc:
+        raise RequestRefused(str(exc)) from exc
+    except (OSError, ValueError, KeyError, LockError) as exc:
+        raise CommandFailed(error_text(exc)) from exc
