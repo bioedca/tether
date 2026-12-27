@@ -13,7 +13,10 @@ pytest-qt ``QApplication``. Opening a browser or a file manager goes through
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import importlib.util
+import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -715,6 +718,18 @@ def _clock(when: dt.datetime) -> str:
     return when.astimezone().strftime("%Y-%m-%d %H:%M %Z")
 
 
+def _dead_pid() -> int:
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def _elsewhere(*, minutes_ago: int) -> dt.datetime:
+    """A past time as another time zone writes it, so a time that is not converted shows."""
+    zone = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    return dt.datetime.now(zone) - dt.timedelta(minutes=minutes_ago)
+
+
 def test_the_banner_of_a_locked_project_says_when_the_holder_was_last_active(
     shell, tmp_path
 ) -> None:
@@ -723,10 +738,7 @@ def test_the_banner_of_a_locked_project_says_when_the_holder_was_last_active(
     from tether.project.lock import LockIdentity
 
     project = _store(tmp_path)
-    # A stamp from another time zone, so a time that is not converted shows.
-    stamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))) - dt.timedelta(
-        minutes=20
-    )
+    stamp = _elsewhere(minutes_ago=20)
     timeout = dt.timedelta(seconds=lock.DEFAULT_STALENESS_TIMEOUT_S)
     kim = LockIdentity(host="lab-2", user="kim", pid=1)
     held = lock.acquire(project.path, identity=kim, now=stamp)
@@ -760,7 +772,10 @@ def test_the_banner_of_a_lock_file_that_cannot_be_read_names_no_holder(shell, tm
     assert refusal == (
         "write lock unavailable: basics.tether is locked: the lock file is corrupt (unknown owner)"
     )
-    assert hint.startswith("a takeover becomes possible at ")
+    # The time comes from the age of the file, so no holder is named here either (#2413).
+    age = dt.timedelta(seconds=lock.DEFAULT_STALENESS_TIMEOUT_S)
+    written = dt.datetime.fromtimestamp(lock.lock_path(project.path).stat().st_mtime, dt.UTC)
+    assert hint == f"a takeover becomes possible at {_clock(written + age)}"
     assert shell.read_only_reason in shell.status_message
 
 
@@ -779,6 +794,120 @@ def test_a_lock_time_with_no_local_time_does_not_stop_the_open(shell, tmp_path) 
         assert shell.load_project(project.path) is not None
         assert "is locked by kim@lab-2 (last active " in shell.read_only_reason
         assert "Take over… is available" in shell.read_only_reason
+    finally:
+        assert lock.release(project.path, held)
+
+
+def test_a_lost_lock_says_who_took_it_and_when_they_were_last_active(shell, tmp_path) -> None:
+    """The banner and the status line, in this computer's time (#2413)."""
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    assert shell.curation_project is not None
+    kim = LockIdentity(host="lab-2", user="kim", pid=1)
+    stamp = _elsewhere(minutes_ago=5)
+    held, _ousted = lock.steal_lock(project.path, identity=kim, now=stamp)
+    try:
+        shell._refresh_project_lock()
+
+        reason = (
+            f"session lock lost: basics.tether is locked by kim@lab-2 (last active {_clock(stamp)})"
+        )
+        assert shell.read_only_reason == reason
+        assert shell.read_only_banner.text() == f"Read-only project: {reason}"
+        assert shell.status_message == f"Project became read-only: {reason}"
+    finally:
+        assert lock.release(project.path, held)
+
+
+@pytest.mark.parametrize("content", [None, "not a lock"], ids=["gone", "unreadable"])
+def test_a_lost_lock_with_no_readable_file_names_no_holder_and_no_time(
+    shell, tmp_path, content
+) -> None:
+    from tether.project import lock
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    sidecar = lock.lock_path(project.path)
+    if content is None:
+        sidecar.unlink()
+    else:
+        sidecar.write_text(content, encoding="utf-8")
+
+    shell._refresh_project_lock()
+
+    assert shell.read_only_reason.startswith("session lock lost: basics.tether is locked")
+    assert shell.read_only_reason in shell.read_only_banner.text()
+    assert shell.read_only_reason in shell.status_message
+    assert "@" not in shell.read_only_reason
+    assert "last active" not in shell.read_only_reason
+
+    # The shell keeps its claim while the file cannot be read; let it go before the test ends.
+    sidecar.unlink(missing_ok=True)
+    shell._retry_session_release()
+    assert not shell.holds_project_claim
+
+
+@pytest.mark.parametrize("label", ["Recover", "Take over"])
+def test_a_refused_lock_action_says_who_has_the_lock_now(shell, tmp_path, label) -> None:
+    """Another writer takes the lock between the offer and the click (#2413)."""
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    project = _store(tmp_path)
+    if label == "Recover":  # a session of this user here that no longer runs
+        me = lock.local_identity()
+        first = LockIdentity(host=me.host, user=me.user, pid=_dead_pid())
+        lock.acquire(project.path, identity=first)
+        act = shell.recover_project_lock
+    else:
+        first = LockIdentity(host="lab-3", user="lee", pid=2)
+        lock.acquire(project.path, identity=first, now=_elsewhere(minutes_ago=600))
+        act = functools.partial(shell.take_over_project_lock, confirmation="basics.tether")
+    assert shell.load_project(project.path) is not None
+    assert shell.lock_recovery.owner.identity == first
+
+    kim = LockIdentity(host="lab-2", user="kim", pid=1)
+    stamp = _elsewhere(minutes_ago=5)
+    held, _ousted = lock.steal_lock(project.path, identity=kim, now=stamp)
+    try:
+        assert act() is None
+        assert shell.status_message == (
+            f"{label} refused because the lock changed: basics.tether is locked by kim@lab-2 "
+            f"(last active {_clock(stamp)})"
+        )
+    finally:
+        assert lock.release(project.path, held)
+
+
+def test_the_take_over_question_says_when_the_holder_was_last_active(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    project = _store(tmp_path)
+    kim = LockIdentity(host="lab-2", user="kim", pid=1)
+    stamp = _elsewhere(minutes_ago=600)
+    held = lock.acquire(project.path, identity=kim, now=stamp)
+    questions: list[str] = []
+
+    def cancel(_parent, _title, label, *_args, **_kwargs):
+        questions.append(label)
+        return "", False
+
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", cancel)
+    try:
+        assert shell.load_project(project.path) is not None
+        assert shell.take_over_project_lock() is None
+        (question,) = questions
+        assert question.startswith(
+            f"kim@lab-2 holds this lock (pid 1, last active {_clock(stamp)}).\n"
+        )
     finally:
         assert lock.release(project.path, held)
 
