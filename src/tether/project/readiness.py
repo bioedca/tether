@@ -744,8 +744,8 @@ def _next_step(stages: tuple[StageReadiness, ...], jobs: list[JobRecord]) -> Nex
             section_of.get(job.stage or ""),
             f"wait for the running {job.command} job {job.job_id[:8]}",
         )
-    # Never the results: a project can be complete with none, and no command or page makes a
-    # result yet (#935). A stale one is in the list of stale records.
+    # Never the results: a project can be complete with none, and a stale one is in the list of
+    # stale records.
     left_out = {s.key for s in stages if s.state is StageState.NOT_AVAILABLE} | {"results"}
     open_stages = [s for s in stages if s.key not in left_out and not s.state.done]
     stale = [s for s in open_stages if s.state is StageState.STALE]
