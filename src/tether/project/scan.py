@@ -236,25 +236,44 @@ def group_of_condition(version: AnalysisSetVersion, text: str) -> str:
 
 
 def _labelled(parts: list[ScanPart], paths: Mapping[str, Path]) -> tuple[ScanPart, ...]:
-    """Name each condition in no group by its construct, and by more only where two are equal."""
+    """Give each part a label that no other part has (#2445).
+
+    A group has its name. A condition in no group has its construct, and more words only where
+    two labels are equal: its other fields, its project, and then its [`ScanPart.key`][].
+    """
     from tether.project.conditions import condition_words, read_condition_keys  # noqa: PLC0415
 
     known = {ref: read_condition_keys(paths[ref]) for ref in {p.project for p in parts} - {""}}
     words = [
-        [p.group, "", ""]
+        (p.group, "", "", "")
         if p.group
-        else [
+        else (
             *condition_words(known[p.project].get(p.condition_id), p.condition_id),
             paths[p.project].stem,
-        ]
+            p.key,
+        )
         for p in parts
     ]
     levels = [[" ".join(filter(None, w[:n])) for w in words] for n in (1, 2, 3)]
-    out = []
-    for i, part in enumerate(parts):
-        label = next((t[i] for t in levels if t.count(t[i]) == 1), levels[-1][i])
-        out.append(replace(part, label=part.group or label))
-    return tuple(out)
+    # How many of its words each label has.
+    used = [
+        next((n for n, t in enumerate(levels, 1) if t.count(t[i]) == 1), len(levels))
+        for i in range(len(parts))
+    ]
+    while True:
+        labels = [" ".join(filter(None, w[:n])) for w, n in zip(words, used, strict=True)]
+        # A longer label can be the construct of another condition, so all are compared again.
+        # Of the parts with one label, those with the fewest words get more.
+        fewest: dict[str, int] = {}
+        for label, n in zip(labels, used, strict=True):
+            fewest[label] = min(n, fewest.get(label, n))
+        longer = [
+            n < len(w) and n == fewest[label] and labels.count(label) > 1
+            for w, label, n in zip(words, labels, used, strict=True)
+        ]
+        if not any(longer):
+            return tuple(replace(p, label=a) for p, a in zip(parts, labels, strict=True))
+        used = [n + more for n, more in zip(used, longer, strict=True)]
 
 
 def candidate_name(label: str, family: str, nstates: int, taken: Collection[str]) -> str:
