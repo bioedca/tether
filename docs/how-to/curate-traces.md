@@ -174,6 +174,14 @@ The FRET plot names the model of the line at its top left, for example
 `Idealized path: vbconhmm`. When several stored models fitted the molecule, the line is from the
 model that was written last. So two molecules can show lines from different models.
 
+A newer fit can leave a molecule out, for example because you rejected it. The line is then still
+from the older fit, and the plot says so:
+`Idealized path: WT_vbconhmm (older fit; WT_vbconhmm_2 left this molecule out)`. Only a newer fit of
+the whole project, or of the condition of the molecule, gives this note.
+
+A fit of the whole project gives the note only when it has molecules of more than one condition.
+One of these must be the condition of the molecule.
+
 Press the S key, or choose **Curation → Show idealized path**, to
 hide or show the path and its lines. This changes the view only. The path stays in the project.
 
@@ -445,9 +453,15 @@ labels and your labels. Each seed label has the weight w₀ / (1 + n), where n i
 your labels of the condition.
 
 The fit cannot always run at once. For example, all the seed labels can be accepts, and the
-condition then has no reject. The seed labels stay in the label log. Give the labels that the
-fit needs, then select **Retrain model**. That fit records the seed, as the first fit does. Do
-this before you close the project: a model fitted after that does not record the seed.
+condition then has no reject. The seed labels stay in the label log, and the project keeps the
+record of the seed. The **Ranker** dock says that the seed is not in a model yet.
+
+Give the labels that the fit needs, then select **Retrain model**. That fit records the seed, as
+the first fit does. You can close the project before that, and do it in a later session.
+
+You can also select **Load model…** before that fit. If the model that you load has no seed
+record, its next retrain records the seed. If it has one, it keeps its own, and the project keeps
+the record of your seed.
 
 The **Ranker** dock then marks the model "Seeded from" the other condition. It states the
 weight of each seed label now, and of all of them together. The weight changes with each label

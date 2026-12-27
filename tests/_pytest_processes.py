@@ -34,7 +34,9 @@ Some tests assert that a registry of the application is empty, or holds their ow
 (``tests/_gui_harness.py``, ``tests/test_lock.py``, ``tests/test_gui_splash.py``). In one
 process for a whole leg, such a test also failed for what a test of an earlier module had left
 open. A process of a split run holds one part of the modules, so it reads those registries at
-its end (``left_open``): a process that ends with an entry in one of them fails the run.
+its end (``left_open``): a process that ends with an entry in one of them fails the run. A
+pytest-xdist worker runs a part of the tests too, so it reads them at its end as well, and the
+controller fails the run (#2075).
 
 Where ``$TETHER_RUNNER_REPORT`` names a folder, each pytest process also reports its peak
 resident memory at its end (#2096): each process of a split run, and each pytest-xdist worker.
@@ -77,6 +79,10 @@ REPORT_ENV = "TETHER_RUNNER_REPORT"
 _PART = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 _SPLIT = pytest.StashKey[tuple[int, int] | None]()
 _REPORT_FOLDER = pytest.StashKey[str]()
+#: What the pytest-xdist workers of this run left open, one line for each registry of a worker.
+_LEFT_BY_WORKERS = pytest.StashKey[list[str]]()
+#: The key under which a worker sends that to its controller.
+_LEFT_OPEN = "tether_left_open"
 #: Options that make pytest print something and run no test: such a command is never split.
 _NO_RUN = ("help", "version", "showfixtures", "show_fixtures_per_test")
 #: The part of a file comes from this text and the name of the file (``in_part``). It is one of
@@ -253,20 +259,37 @@ def _report_peak_memory(config: pytest.Config) -> None:
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session) -> None:
-    """Report the peak memory, and fail a split process whose tests left something open.
+    """Report the peak memory, and fail a run of which a process or worker left something open.
 
-    Only a process that would have passed changes its status: a failed test already fails the
-    run. A run of every module in one process is not checked here, and it needs no check: there
-    the tests that read a registry see what each earlier module left.
+    A pytest-xdist worker cannot fail the run with its own status, so it sends what it found to
+    the controller, which ends after its workers (``pytest_testnodedown``). Only a run that would
+    have passed changes its status: a failed test already fails it. A run of every module in one
+    process is not checked here, and it needs no check: there the tests that read a registry see
+    what each earlier module left.
     """
-    _report_peak_memory(session.config)
-    if part_of(session.config) is None or hasattr(session.config, "workerinput"):
+    config = session.config
+    _report_peak_memory(config)
+    if hasattr(config, "workerinput"):
+        config.workeroutput[_LEFT_OPEN] = left_open()
         return
-    found = left_open()
+    found = config.stash.get(_LEFT_BY_WORKERS, [])
     for line in found:
-        _say(f"a test of this process left something open: {line}")
+        print(f"\n[pytest-xdist] {line}", flush=True)  # as in `_report_peak_memory`
+    if part_of(config) is not None:
+        here = left_open()
+        for line in here:
+            _say(f"a test of this process left something open: {line}")
+        found = [*found, *here]
     if found and session.exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.hookimpl(optionalhook=True)  # a hook of pytest-xdist, where it is installed
+def pytest_testnodedown(node: object, error: object) -> None:
+    """Keep what a worker that ended says its tests left open. One that died says nothing."""
+    found = (getattr(node, "workeroutput", None) or {}).get(_LEFT_OPEN, [])
+    lines = [f"a test of worker {node.gateway.id} left something open: {line}" for line in found]
+    node.config.stash.setdefault(_LEFT_BY_WORKERS, []).extend(lines)
 
 
 def processes(config: pytest.Config, environ: dict[str, str] | None = None) -> int:

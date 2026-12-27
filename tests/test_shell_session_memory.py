@@ -581,6 +581,34 @@ def test_a_click_does_not_move_the_control_under_the_pointer(small_gamma_window,
     assert area.verticalScrollBar().value() == value
 
 
+@pytest.mark.parametrize("small_gamma_window", ["writable", "read-only"], indirect=True)
+def test_a_return_from_another_window_leaves_the_browser_where_it_was(
+    small_gamma_window, qtbot
+) -> None:
+    """Qt gives the focus back to the control that had it: the user moved nothing (#2452)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    window, app = small_gamma_window.window, QtWidgets.QApplication
+    bar = small_gamma_window.browser_dock.widget().verticalScrollBar()
+    other = QtWidgets.QWidget()
+    qtbot.addWidget(other)
+    other.show()
+    moved = []
+    for control in _browser_controls(small_gamma_window):
+        for value in (0, bar.maximum()):
+            window.activateWindow()
+            qtbot.waitUntil(lambda: app.activeWindow() is window)
+            control.setFocus()
+            bar.setValue(value)
+            other.activateWindow()
+            qtbot.waitUntil(lambda: app.activeWindow() is other)
+            window.activateWindow()
+            qtbot.waitUntil(lambda c=control: app.focusWidget() is c)
+            if bar.value() != value:
+                moved.append((control.accessibleName() or control.text(), value, bar.value()))
+    assert moved == []
+
+
 #: The header of a search in a live check, where many features had one value (#2144).
 _SIMILAR_HEADER = (
     "Traces like mol-9 in its movie, the nearest first: 9 molecules.\n"

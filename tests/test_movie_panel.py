@@ -34,6 +34,7 @@ from tether.gui.movie_panel import (
     NapariMoviePanel,
     _display_array,
     _first_frame_contrast,
+    _hide_idle_marker,
     _NativeDisplayArray,
     _to_rowcol,
     _validate_xy,
@@ -302,10 +303,63 @@ def _assert_first_frame_contrast(panel, reader) -> None:
     assert list(panel.movie_layer.contrast_limits) == [int(frame0.min()), int(frame0.max())]
 
 
+def _markers_shown(panel) -> list[bool]:
+    """Whether each spot layer draws napari's marker for highlighted spots (#2475)."""
+    visuals = panel.viewer.window._qt_viewer.canvas.layer_to_visual
+    return [
+        visuals[layer].node.selection_markers.visible
+        for layer in (
+            panel.donor_layer,
+            panel.acceptor_layer,
+            panel.donor_aperture_layer,
+            panel.acceptor_aperture_layer,
+        )
+    ]
+
+
+@pytest.mark.gui
+@_needs_napari
+def test_the_highlight_marker_draws_only_while_a_spot_is_highlighted(qtbot, monkeypatch) -> None:
+    # napari draws a marker of size 0 for an empty highlight, which covered the movie with a blue
+    # square on some computers (#2475). The spot visual is made without a viewer and without an
+    # OpenGL context, so this test runs on macOS too.
+    from napari._vispy.layers import base  # noqa: PLC0415
+    from napari._vispy.layers.points import VispyPointsLayer  # noqa: PLC0415
+    from napari.layers import Points  # noqa: PLC0415
+
+    monkeypatch.setattr(base, "get_max_texture_sizes", lambda: (2048, 2048))
+    layer = Points(np.array([[12.0, 10.0], [22.0, 20.0]]), size=3)
+    marker = VispyPointsLayer(layer).node.selection_markers
+    assert marker.visible  # napari's own state: nothing is highlighted, and it is drawn
+    _hide_idle_marker(layer, marker)
+    assert not marker.visible
+
+    layer.mode = "select"
+    layer.selected_data = {1}
+    assert marker.visible
+    # The highlighted spot leaves the view and comes back: napari sends no highlight event.
+    layer.shown = [True, False]
+    assert not marker.visible
+    layer.shown = True
+    assert marker.visible
+    layer.selected_data = set()
+    assert not marker.visible
+
+    # The pointer over a spot, and off it again.
+    layer._value = 0
+    layer._set_highlight()
+    assert marker.visible
+    layer._value = None
+    layer._set_highlight()
+    assert not marker.visible
+
+
 @pytest.mark.gui
 @_needs_napari
 @_needs_gl
 def test_overlays_present_for_multiple_movies(qtbot, tmp_path) -> None:
+    from tether.gui import theme
+
     # A second movie with a different shape + intensity range, native-endian (so
     # the display path also exercises the zero-copy branch of _display_array).
     frames = ((np.arange(8 * 48 * 32).reshape(8, 48, 32) % 500) + 100).astype("<u2")
@@ -353,6 +407,7 @@ def test_overlays_present_for_multiple_movies(qtbot, tmp_path) -> None:
         # colour, transparent face — not a copy of the donor layer (#745 GUI-F15)
         _assert_acceptor_rings(panel, ov0)
         _assert_first_frame_contrast(panel, m0)
+        assert _markers_shown(panel) == [False] * 4  # no spot is highlighted (#2475)
 
         # switch to the second movie: overlays + image follow, no layer pile-up
         panel.set_active_movie(1)
@@ -368,6 +423,18 @@ def test_overlays_present_for_multiple_movies(qtbot, tmp_path) -> None:
         # exactly one layer of each kind (switch swaps in place, never appends)
         for kind in ("movie", "donor", "acceptor", "donor aperture", "acceptor aperture"):
             assert sum(1 for ly in panel.layers if ly.name == kind) == 1
+
+        # No idle highlight marker after the switch, a zoom, a new canvas size or a new theme.
+        assert _markers_shown(panel) == [False] * 4
+        canvas = panel.viewer.window._qt_viewer.canvas
+        panel.viewer.camera.zoom *= 3
+        canvas.on_draw(None)  # napari takes the new scale into the layers here
+        assert _markers_shown(panel) == [False] * 4
+        canvas.size = (293, 677)
+        canvas.on_draw(None)
+        assert _markers_shown(panel) == [False] * 4
+        panel.apply_theme(theme.theme("dark"))
+        assert _markers_shown(panel) == [False] * 4
 
 
 @pytest.mark.gui
@@ -690,6 +757,11 @@ def test_at_expert_napari_keys_act_again(qtbot) -> None:
         panel.add_movie(reader, overlay=_overlay())
         assert panel.donor_layer.editable
         panel.layers.selection.active = panel.donor_layer
+        # A selected spot gets napari's highlight, and loses it again (#2475).
+        panel.donor_layer.selected_data = {1}
+        assert _markers_shown(panel) == [True, False, False, False]
+        panel.donor_layer.selected_data = set()
+        assert _markers_shown(panel) == [False] * 4
         _press(qtbot, panel, Qt.Key.Key_Delete, Qt.KeyboardModifier.ControlModifier)
         assert "donor" not in [layer.name for layer in panel.layers]
 
