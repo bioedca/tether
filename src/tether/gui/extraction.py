@@ -995,7 +995,7 @@ class ExtractionSection:
         page_layout.addWidget(self._action_bar)
         page_layout.addWidget(self._plan_label)
 
-        right = QtWidgets.QWidget()
+        right = _form_widgets().Column()
         right_layout = QtWidgets.QVBoxLayout(right)
         self._stage_table = QtWidgets.QTableWidget(0, 3)
         self._stage_table.setAccessibleName("Extraction stages")
@@ -1021,7 +1021,7 @@ class ExtractionSection:
         # What the preview found, each count with one line on what it means (#1948).
         self._result_box = QtWidgets.QGroupBox("Preview result")
         self._result_box.setAccessibleName("Preview result")
-        self._result_form = QtWidgets.QFormLayout(self._result_box)
+        self._result_form = _form_widgets().Form(self._result_box)
         self._result_box.setHidden(True)
         right_layout.addWidget(self._result_box)
         self._over_gate_box = QtWidgets.QFrame()
@@ -2652,7 +2652,11 @@ def _napari_panel() -> Any:
 
 @cache
 def _form_widgets() -> Any:
-    """Return the ``Form``, ``Label`` and ``Field`` that keep the left column whole (#2479)."""
+    """Return the widgets that show the texts and fields of the page whole.
+
+    ``Form``, ``Label`` and ``Field`` are for the left column (#2479); ``Column`` is the right
+    one, whose **Preview result** is a ``Form`` too (#2318).
+    """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     class Label(QtWidgets.QLabel):
@@ -2724,7 +2728,25 @@ def _form_widgets() -> Any:
                 if field and field.geometry().left() == rect.left() + margins.left() + gap:
                     field.setGeometry(field.geometry().adjusted(-gap, 0, 0, 0))
 
-    return SimpleNamespace(Form=Form, Label=Label, Field=Field)
+    class Column(QtWidgets.QWidget):
+        """A column of a splitter that is never lower than its wrapped texts need.
+
+        A ``QSplitter`` passes on the smallest height of a column, but not a height that
+        depends on the width, so the page stayed too short and the layout cut the texts.
+        """
+
+        def event(self, event: QtCore.QEvent) -> bool:
+            done = super().event(event)
+            kinds = QtCore.QEvent.Type
+            if event.type() in (kinds.Resize, kinds.LayoutRequest, kinds.Show):
+                self.setMinimumHeight(self.layout().totalMinimumHeightForWidth(self.width()))
+            elif event.type() == kinds.Hide and self.isHidden():
+                # Another view of the page takes its place, and keeps its own height. With the
+                # whole page out of view the height stays, and so does the place it is scrolled to.
+                self.setMinimumHeight(0)
+            return done
+
+    return SimpleNamespace(Form=Form, Label=Label, Field=Field, Column=Column)
 
 
 def _with_button(field: Any, text: str, slot: Callable[[], None]) -> Any:
