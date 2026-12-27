@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from tether.services import (
+    analysis_sets,
     approve,
     batch,
     bleach_windows,
@@ -119,6 +120,55 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=condition_fits.ConditionFitsResult,
         run=condition_fits.run,
         summary="fit each condition of a .tether project separately, as a model of its own",
+    ),
+    ServiceCommand(
+        name="set create",
+        request_type=analysis_sets.SetCreateRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_create,
+        summary="make an analysis set with no member in a .tether project",
+    ),
+    ServiceCommand(
+        name="set add",
+        request_type=analysis_sets.SetAddRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_add,
+        summary="add molecules of one or more .tether projects to an analysis set",
+    ),
+    ServiceCommand(
+        name="set remove",
+        request_type=analysis_sets.SetRemoveRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_remove,
+        summary="remove molecules or a project from an analysis set",
+    ),
+    ServiceCommand(
+        name="set group",
+        request_type=analysis_sets.SetGroupRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_group,
+        summary="put conditions of an analysis set in a group that is analyzed as one",
+    ),
+    ServiceCommand(
+        name="set replicates",
+        request_type=analysis_sets.SetReplicatesRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_replicates,
+        summary="give the movies of an analysis set their biological replicates from a CSV file",
+    ),
+    ServiceCommand(
+        name="set freeze",
+        request_type=analysis_sets.SetFreezeRequest,
+        result_type=analysis_sets.SetFreezeResult,
+        run=analysis_sets.run_freeze,
+        summary="freeze an analysis set as its next version",
+    ),
+    ServiceCommand(
+        name="set show",
+        request_type=analysis_sets.SetShowRequest,
+        result_type=analysis_sets.SetShowResult,
+        run=analysis_sets.run_show,
+        summary="print an analysis set, its counts and its versions, or list the sets",
     ),
     ServiceCommand(
         name="scan run",

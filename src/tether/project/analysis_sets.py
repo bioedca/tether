@@ -285,6 +285,9 @@ class AnalysisSetCheck:
     #: ``(project reference, molecule_id)`` of each place.
     duplicates: Mapping[str, tuple[tuple[str, str], ...]]
     n_molecules: int
+    #: What the freeze would take, for the projects that can be read.
+    movies: tuple[FrozenMovie, ...] = field(default=(), repr=False)
+    molecules: tuple[FrozenMolecule, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -1006,7 +1009,10 @@ def _document(
         "movies": [vars(m) for m in movies],
         "molecules": [vars(m) for m in molecules],
     }
-    return document, AnalysisSetCheck(tuple(problems), _duplicates(molecules), len(molecules))
+    check = AnalysisSetCheck(
+        tuple(problems), _duplicates(molecules), len(molecules), tuple(movies), tuple(molecules)
+    )
+    return document, check
 
 
 def check_analysis_set(path: str | Path, definition: AnalysisSetDefinition) -> AnalysisSetCheck:

@@ -37,6 +37,7 @@ The command line has these subcommands:
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
+| [`tether set`](#tether-set) | Makes, changes, freezes and shows an analysis set. |
 | [`tether scan`](#tether-scan) | Fits an analysis set with several model families and state counts, and keeps every fit. |
 | [`tether compute-feature-values`](#tether-compute-feature-values) | Computes the feature values that the ranker and the similar-trace search read. |
 | [`tether metadata`](#tether-metadata) | Shows or gives the frame time, the pixel size and the channel roles of the movies of a project. |
@@ -3387,6 +3388,272 @@ movie_010.tether
 
 The numbers above are an example, not a reference result.
 
+## `tether set`
+
+Make, change, freeze and show an [analysis set](reference/tether-format.md#analysis-sets). A set
+names the molecules of one or more projects that are analyzed together. One subcommand has seven
+forms:
+
+| Form | What it does |
+|---|---|
+| [`tether set create`](#tether-set-create) | Makes a set with no member. |
+| [`tether set add`](#tether-set-add) | Adds molecules of a project. |
+| [`tether set remove`](#tether-set-remove) | Removes molecules, or a whole project. |
+| [`tether set group`](#tether-set-group) | Puts conditions in a group that is analyzed as one condition. |
+| [`tether set replicates`](#tether-set-replicates) | Gives the movies their biological replicates from a table file. |
+| [`tether set freeze`](#tether-set-freeze) | Freezes the set as its next version. |
+| [`tether set show`](#tether-set-show) | Prints a set, or lists the sets of a project. |
+
+- **One project stores the set.** This is the `project` of each form. Another project that has
+  members is only read. The set keeps a link to it.
+- **Each change is one revision.** It never changes a frozen version, and no data of a project.
+  A form that would change nothing writes nothing.
+- **An analysis reads a frozen version**, not the set. So freeze the set after the last change.
+
+Each form except `show` holds the lock of the project for a short time. Close the project in the
+desktop application first.
+
+**In a recipe.** A step that changes or freezes a set needs the text of its rule in the field
+`policy`, as for [`tether finish-curation`](#tether-finish-curation). A recipe is never recorded as
+a person.
+
+**Exit codes:**
+
+- `0`: the command is done, also when nothing changed.
+- `1`: the command failed, for example because the project is locked or cannot be read.
+- `2`: bad command-line arguments, or a refusal. No set changed.
+
+### Example — a set of two projects
+
+```console
+$ tether set create day1.tether "WT 35 pM" --mode apparent
+day1.tether: 'WT 35 pM': made the set, with no member
+  revision 1, 0 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set add day1.tether "WT 35 pM" --all
+day1.tether: 'WT 35 pM': added 214 member(s) of day1.tether
+  revision 2, 214 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set add day1.tether "WT 35 pM" --from day2.tether --condition WT
+day1.tether: 'WT 35 pM': added 180 member(s) of day2.tether
+  revision 3, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set freeze day1.tether "WT 35 pM"
+day1.tether: froze version 1 of 'WT 35 pM'
+  371 molecules, 5 movies
+  sha256 0c9a4e7d51f2b8c3a6e0d4f7b1c5a9e8d2f6b0c4a7e1d5f9b3c8a2e6d0f4b7c1
+```
+
+The freeze took 371 of the 394 members, because the other ones are rejected.
+
+## `tether set create`
+
+```text
+tether set create [-h] --mode {apparent,corrected}
+                  [--filter {not-rejected,accepted}] [--scope {pooled,per-movie}]
+                  [--not-kinetic] [--by NAME] [--json]
+                  project name
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `name` | *(required)* | The name of the new set. No other set of the project has it. |
+| `--mode` | *(required)* | The E that the set is analyzed in: `apparent` or `corrected`. |
+| `--filter` | `not-rejected` | The members that a freeze takes: each one that is not rejected, or only accepted ones. |
+| `--scope` | `pooled` | Analyze the movies of a condition together, or each movie alone. |
+| `--not-kinetic` | off | No time or rate is read from the set, so its movies can have different frame times. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+A corrected set can be frozen only when each of its projects is `ANALYSIS_READY`
+([the correction states](reference/tether-format.md#correction-states)).
+
+## `tether set add`
+
+```text
+tether set add [-h] [--from PROJECT] [--all] [--condition NAME] [--movie MOVIE]
+               [--molecule KEY] [--by NAME] [--json]
+               project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `--from PROJECT` | the project of the set | Take the molecules from this other `.tether` project. |
+| `--all` | off | Every molecule that the project has now. |
+| `--condition NAME` | none | The molecules of this condition (note 1). Give it again for more. |
+| `--movie MOVIE` | none | The molecules of this movie, by its file name or its id. Give it again for more. |
+| `--molecule KEY` | none | The molecule with this `molecule_key`. Give it again for more. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+**Notes**
+
+1. NAME is the label of the condition, which is its construct where that is clear, or its
+   condition ID.
+
+Give `--all`, or one or more of the other three. Each molecule that one of the options names is
+added. A molecule that joins the project later is not a member until you add it.
+
+**Rejected molecules can be members.** The filter of the set works at the freeze. So you can add
+all molecules now and curate them later.
+
+**Two molecules can have one key.** A set names its members by key, so it cannot take one of the
+two without the other. The command prints a note when another molecule comes with a named one.
+
+**A project that moved.** Give its new path with `--from`. When the project is not at its earlier
+path and its checksum is the same, Tether changes the link. Each set and each frozen version then
+finds the project again.
+
+## `tether set remove`
+
+```text
+tether set remove [-h] [--from PROJECT] [--all] [--condition NAME] [--movie MOVIE]
+                  [--molecule KEY] [--by NAME] [--json]
+                  project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `--from PROJECT` | the project of the set | Remove members of this other `.tether` project. |
+| `--all` | off | Remove the whole project from the set. |
+| `--condition NAME` | none | The members of this condition, by its label or its id. Give it again for more. |
+| `--movie MOVIE` | none | The members of this movie, by its file name or its id. Give it again for more. |
+| `--molecule KEY` | none | The member with this `molecule_key`. Give it again for more. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+`--all` also takes the conditions of the project out of the groups and removes its replicates. It
+works when the file of the project is not there any more: give the path that `tether set show`
+prints.
+
+## `tether set group`
+
+```text
+tether set group [-h] [--condition NAME] [--from PROJECT] [--remove] [--by NAME]
+                 [--json]
+                 project analysis_set group
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `group` | *(required)* | The name of the condition group. |
+| `--condition NAME` | none | A condition, by its label or its id. Give it again for more. |
+| `--from PROJECT` | the project of the set | The conditions are of this other `.tether` project. |
+| `--remove` | off | Take the conditions out. Without `--condition`, remove the whole group. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+A condition that is in no group stays separate in each project, also when two projects have the
+same condition. To analyze it as one, put the condition of each project in one group:
+
+```console
+$ tether set group day1.tether "WT 35 pM" WT --condition WT
+$ tether set group day1.tether "WT 35 pM" WT --condition WT --from day2.tether
+```
+
+A condition is in one group at most. To move it, take it out of its group first.
+
+## `tether set replicates`
+
+```text
+tether set replicates [-h] [--by NAME] [--json] project analysis_set table
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `table` | *(required)* | The CSV file with the replicate of each movie. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+A movie is a technical replicate. A *biological replicate* is a fact about your experiment, so
+only you can give it. The file is a CSV file in UTF-8 with commas. Its first line names the
+columns, in any order:
+
+| Column | Meaning |
+|---|---|
+| `movie` | The movie, by its file name or its `movie_id`. |
+| `replicate` | The name of its biological replicate. An empty cell gives none. |
+| `project` | The project of the movie (optional). An empty cell is the project of the set. |
+
+```text
+project,movie,replicate
+,movie_010.tif,prep 1
+,movie_011.tif,prep 2
+day2.tether,movie_003.tif,prep 2
+```
+
+A `project` cell holds the file name of the project, its path from the folder of the table, or its
+reference in the set. The project must have members in the set.
+
+- **The file is the whole assignment.** A movie that is not in it has no biological replicate.
+- **One movie has one replicate.** Tether refuses a second line for a movie. It also refuses two
+  replicates for one movie file that is in two projects.
+- **A line with an error changes nothing.** The message gives the number of the line.
+
+## `tether set freeze`
+
+```text
+tether set freeze [-h] [--by NAME] [--json] project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `--by NAME` | your login name | The name of the person who freezes the set. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+A version holds the molecules, their analysis windows, the correction version of each project and
+the replicate of each movie. No later action changes it. The version is the same one that each
+other part of Tether gets for this set. When nothing changed since the latest version, the command
+writes nothing and names that version.
+
+Tether refuses a set that cannot be analyzed, and it prints each reason. For example, a kinetic set
+needs one frame time for all its movies. `tether set show` gives the reasons before the freeze.
+
+A new version makes the fits and the results of the earlier versions stale.
+
+## `tether set show`
+
+```text
+tether set show [-h] [--json] project [analysis_set]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | each one | The name or the id of the set. Without it, print one line for each set. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The command opens the project read-only and takes no lock. For one set, it prints these:
+
+- the settings and the number of members in each project,
+- for each condition or group, the molecules that a freeze takes, the movies and the biological
+  replicates,
+- each reason to refuse a freeze now, if there is one,
+- each frozen version.
+
+A condition in which no movie has a biological replicate shows `technical replicates only`.
+
+### Example — a set with one reason to refuse a freeze
+
+```console
+$ tether set show day1.tether "WT 35 pM"
+WT 35 pM (set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b): revision 5, 394 members, version 1
+  apparent E, filter not_rejected, scope pooled, kinetic
+  214 members of this project
+  180 members of /data/day2.tether (prj-8d1e5a7c3b9f4e2d6a0c8b4f1e7d3a5c)
+  condition group WT: 371 molecules, 5 movies, 2 biological replicate(s)
+  a freeze is refused: a kinetic set needs one frame time, and its movies have (0.1 s: this project mov-1; 0.2 s: day2.tether mov-7)
+  version 1, frozen 2026-12-27T21:04:11.120394+00:00: 371 molecules, 5 movies
+```
+
 ## `tether scan`
 
 Fit a frozen version of an [analysis set](reference/tether-format.md#analysis-sets) with several
@@ -4469,6 +4736,13 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether import` | `tether.services.import_movies.ImportRequest` (version 1) | `tether.services.import_movies.ImportResult` | append movies to a .tether project with extraction, and print their sources |
 | `tether idealize` | `tether.services.idealize.IdealizeRequest` (version 1) | `tether.services.idealize.IdealizeResult` | fit the molecules of a .tether project, or refit its stale models |
 | `tether idealize --each-condition` | `tether.services.condition_fits.ConditionFitsRequest` (version 1) | `tether.services.condition_fits.ConditionFitsResult` | fit each condition of a .tether project separately, as a model of its own |
+| `tether set create` | `tether.services.analysis_sets.SetCreateRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | make an analysis set with no member in a .tether project |
+| `tether set add` | `tether.services.analysis_sets.SetAddRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | add molecules of one or more .tether projects to an analysis set |
+| `tether set remove` | `tether.services.analysis_sets.SetRemoveRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | remove molecules or a project from an analysis set |
+| `tether set group` | `tether.services.analysis_sets.SetGroupRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | put conditions of an analysis set in a group that is analyzed as one |
+| `tether set replicates` | `tether.services.analysis_sets.SetReplicatesRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | give the movies of an analysis set their biological replicates from a CSV file |
+| `tether set freeze` | `tether.services.analysis_sets.SetFreezeRequest` (version 1) | `tether.services.analysis_sets.SetFreezeResult` | freeze an analysis set as its next version |
+| `tether set show` | `tether.services.analysis_sets.SetShowRequest` (version 1) | `tether.services.analysis_sets.SetShowResult` | print an analysis set, its counts and its versions, or list the sets |
 | `tether scan run` | `tether.services.scan.ScanRequest` (version 1) | `tether.services.scan.ScanResult` | fit an analysis set with each of several model families and state counts |
 | `tether scan retry` | `tether.services.scan.ScanRetryRequest` (version 1) | `tether.services.scan.ScanResult` | run again the fits of model scans that were not stored |
 | `tether compute-feature-values` | `tether.services.feature_values.ComputeFeatureValuesRequest` (version 1) | `tether.services.feature_values.ComputeFeatureValuesResult` | compute the feature values that the ranker and the similar-trace search read |

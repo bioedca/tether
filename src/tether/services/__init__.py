@@ -19,6 +19,18 @@ True
 
 from __future__ import annotations
 
+from tether.services.analysis_sets import (
+    SetAddRequest,
+    SetChangeResult,
+    SetCreateRequest,
+    SetFreezeRequest,
+    SetFreezeResult,
+    SetGroupRequest,
+    SetRemoveRequest,
+    SetReplicatesRequest,
+    SetShowRequest,
+    SetShowResult,
+)
 from tether.services.approve import ApproveRequest, ApproveResult
 from tether.services.base import (
     CommandFailed,
@@ -151,6 +163,8 @@ __all__ = [
     "DepositUploadResult",
     "ExtractRequest",
     "ExtractResult",
+    "ExtractionFields",
+    "ExtractionProfile",
     "FinishReviewRequest",
     "FinishReviewResult",
     "HandOffRequest",
@@ -159,8 +173,6 @@ __all__ = [
     "IdealizeResult",
     "ImportRequest",
     "ImportResult",
-    "ExtractionFields",
-    "ExtractionProfile",
     "LabelRejectRequest",
     "LabelRejectResult",
     "MapCheckRequest",
@@ -191,6 +203,16 @@ __all__ = [
     "ScanRetryRequest",
     "ServiceCommand",
     "ServiceError",
+    "SetAddRequest",
+    "SetChangeResult",
+    "SetCreateRequest",
+    "SetFreezeRequest",
+    "SetFreezeResult",
+    "SetGroupRequest",
+    "SetRemoveRequest",
+    "SetReplicatesRequest",
+    "SetShowRequest",
+    "SetShowResult",
     "SidecarUnavailable",
     "command",
     "profile_from_text",

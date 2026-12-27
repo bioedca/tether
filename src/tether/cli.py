@@ -144,6 +144,26 @@ from tether.cli_scan import (
     scan_retry_request,
     scan_run_request,
 )
+from tether.cli_sets import (
+    SET_ROUTE,
+    add_set_add_parser,
+    add_set_create_parser,
+    add_set_freeze_parser,
+    add_set_group_parser,
+    add_set_remove_parser,
+    add_set_replicates_parser,
+    add_set_show_parser,
+    run_set_change,
+    run_set_freeze,
+    run_set_show,
+    set_add_request,
+    set_create_request,
+    set_freeze_request,
+    set_group_request,
+    set_remove_request,
+    set_replicates_request,
+    set_show_request,
+)
 from tether.extract_choices import (
     COLOCALIZATION_POLICIES,
     DEFAULT_COLOCALIZATION_POLICY,
@@ -2782,6 +2802,13 @@ _ROUTES: dict[str, _Route] = {
     ConditionFitsRequest.COMMAND: _Route(
         _add_each_condition_options, _each_condition_request, _run_each_condition
     ),
+    "set create": _Route(add_set_create_parser, set_create_request, run_set_change),
+    "set add": _Route(add_set_add_parser, set_add_request, run_set_change),
+    "set remove": _Route(add_set_remove_parser, set_remove_request, run_set_change),
+    "set group": _Route(add_set_group_parser, set_group_request, run_set_change),
+    "set replicates": _Route(add_set_replicates_parser, set_replicates_request, run_set_change),
+    "set freeze": _Route(add_set_freeze_parser, set_freeze_request, run_set_freeze),
+    "set show": _Route(add_set_show_parser, set_show_request, run_set_show),
     "scan run": _Route(add_scan_run_parser, scan_run_request, run_scan_run),
     "scan retry": _Route(add_scan_retry_parser, scan_retry_request, run_scan_retry),
     "compute-feature-values": _Route(
@@ -3238,6 +3265,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or getattr(args, PACKAGE_ROUTE, None)
         or getattr(args, DEPOSIT_ROUTE, None)
         or getattr(args, SCAN_ROUTE, None)
+        or getattr(args, SET_ROUTE, None)
         or getattr(args, IDEALIZE_ROUTE, None)
         or command
     )

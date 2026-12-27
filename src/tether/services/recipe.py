@@ -113,6 +113,12 @@ _POLICY_ACTOR = {
     "finish-review": "finish a review",
     "finish-curation": "finish curation",
     "reopen-curation": "reopen curation",
+    "set create": "make an analysis set",
+    "set add": "change an analysis set",
+    "set remove": "change an analysis set",
+    "set group": "change an analysis set",
+    "set replicates": "change an analysis set",
+    "set freeze": "freeze an analysis set",
 }
 
 
