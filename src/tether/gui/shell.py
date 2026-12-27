@@ -1947,7 +1947,7 @@ class TetherShell:
         self._act_close_project.setEnabled(False)
         # File -> Open recent (#628): the last projects opened on this computer, newest
         # first; one whose file is missing shows disabled, with its path.
-        self._recent_menu = QtWidgets.QMenu("Open &recent", self._window)
+        self._recent_menu = QtWidgets.QMenu("O&pen recent", self._window)
         self._file_menu.insertMenu(self._act_close_project, self._recent_menu)
         self._recent_menu.aboutToShow.connect(self._sync_recent_menu)
         self._sync_recent_menu()
@@ -3331,7 +3331,7 @@ class TetherShell:
             menu, "Mark photo&bleach", CurationAction.PHOTOBLEACH
         )
         # The P key over the selected molecule's movie (#1959): one service command, one undo.
-        self._act_mark_photobleach = menu.addAction("Mark &photobleach for all molecules")
+        self._act_mark_photobleach = menu.addAction("Mar&k photobleach for all molecules")
         self._act_mark_photobleach.triggered.connect(lambda: self.mark_photobleach_all())
         self._act_mark_photobleach.setStatusTip(
             "End the analysis window of each molecule of the movie at its photobleach, as P "
@@ -3360,7 +3360,7 @@ class TetherShell:
         self.require(self._act_reset_view, "traces")
         # The idealized path and its state markers (#1972): a view, on by default. Its key
         # is the curation key S, which toggles this action, so the two never disagree.
-        self._act_show_idealized = menu.addAction("Show &idealized path")
+        self._act_show_idealized = menu.addAction("Show ideali&zed path")
         self._act_show_idealized.setCheckable(True)
         self._act_show_idealized.setChecked(self._trace_dock.idealization_shown)
         self._act_show_idealized.toggled.connect(self._set_idealized_shown)

@@ -171,7 +171,7 @@ def check_sidecar(
         return None, "No file was chosen."
     candidate = Path(text)
     if not candidate.is_absolute():
-        return None, f"{candidate} is not a full path. Choose the file with Locate…."
+        return None, f"{candidate} is not a full path. Choose the file with Locate…"
     if candidate.is_dir():
         inner = env_interpreter(candidate, platform)
         if not inner.is_file():
@@ -711,7 +711,7 @@ class IdealizeProjectDialog:
         if self._sidecar is not None:
             # Shown, with Locate… and Use the default, so a stored choice can be replaced
             # even when the sidecar it names does not start.
-            self._located.setText(f"Using {self._sidecar}, chosen with Locate….")
+            self._located.setText(f"Using {self._sidecar}, chosen with Locate…")
 
         # --- the running fit, and its end (#1971) -----------------------------------------
         self._stage = QtWidgets.QLabel()
