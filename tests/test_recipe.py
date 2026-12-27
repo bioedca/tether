@@ -1934,6 +1934,36 @@ def test_resume_runs_a_step_that_a_killed_publish_stopped(tmp_path, capsys) -> N
     assert job.state is JobState.DONE
 
 
+def test_the_steps_that_create_a_project_are_the_commands_with_an_output_project() -> None:
+    fields = {e.name: e.request_type.PROJECT_FIELD for e in registry.COMMANDS}
+    creating = {name for name, field in fields.items() if field not in (None, "project")}
+    assert creating == set(_CREATING_STEPS) == rc._CREATES_PROJECT
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        _step("map", source="beads.tif", output="beads.npz", project="new.tether"),
+        _step("idealize", project="new.tether"),
+    ],
+    ids=["map", "idealize"],
+)
+def test_a_step_that_needs_a_project_does_not_run_beside_a_killed_publish(
+    tmp_path, capsys, step
+) -> None:
+    """Its command cannot create the project, so it fails before it writes anything."""
+    _write_beads(tmp_path / "beads.tif")
+    path = _write(tmp_path, _recipe(step))
+    project = _killed_publish(tmp_path)
+    left, names = _entry(project), sorted(os.listdir(tmp_path))
+
+    for resume in ([], ["--resume"]):
+        assert main(["run", str(path), *resume]) == 1
+        assert "cannot store the job of the step" in capsys.readouterr().out
+        assert _entry(project) == left
+        assert sorted(os.listdir(tmp_path)) == names
+
+
 @pytest.mark.parametrize("case", _NOT_ABANDONED)
 def test_a_step_still_fails_at_any_other_entry_and_leaves_it(tmp_path, capsys, case) -> None:
     _make_movie(tmp_path, name="m.tif")
