@@ -153,10 +153,16 @@ def test_model_scores_and_the_combined_fit(tmp_path) -> None:
     X = np.asarray([read.features_by_row[r] for r in sorted(scores)])
     np.testing.assert_array_equal([scores[r] for r in sorted(scores)], model.score(X))
 
-    fit = ranking.combined_fit(read, None, scores)
+    fit = ranking.combined_fit(read, None, scores, dict.fromkeys(scores, "model A"))
     assert sorted(fit.rank_by_row.values()) == list(range(len(scores)))
     best = sorted(scores, key=fit.rank_by_row.__getitem__)
     assert [scores[r] for r in best] == sorted(scores.values(), reverse=True)
+    assert fit.model_by_row == dict.fromkeys(scores, "model A")
+    # A row keeps the name of its model until another model scores it (#1920).
+    again = ranking.combined_fit(read, fit, {0: 0.5}, {0: "model B"})
+    assert again.model_by_row == {**fit.model_by_row, 0: "model B"}
+    base = ranking.fit_presort(read)
+    assert ranking.combined_fit(read, base, {0: 0.5}, {0: "model B"}).model_by_row == {0: "model B"}
 
     other = ranking.PresortRead(
         feature_names=read.feature_names,

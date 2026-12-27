@@ -44,6 +44,7 @@ __all__ = [
     "PIPELINE_TAG_TIP",
     "TAG_FIELD_CHARS",
     "TagPanel",
+    "elided_label",
     "fit_text",
     "keep_enter",
 ]
@@ -89,6 +90,43 @@ def fit_text(field: QtWidgets.QLineEdit, *texts: str) -> int:
     width = max(metrics.horizontalAdvance(text) for text in texts) + chrome + 1
     field.setMinimumWidth(width)
     return width
+
+
+def elided_label(shortest: str) -> Any:
+    """Make a one-line label that cuts its text with ``…`` where it has too little room (#1935).
+
+    ``text()`` stays whole, for the tooltip and a screen reader; ``shown_text()`` is the text
+    as drawn. The label can shrink to the width of ``shortest``, so no text of it, however
+    long, pushes the item after it out of a bar or makes a window wider (#1920).
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    class _ElidedLabel(QtWidgets.QLabel):
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - Qt override
+            width = self.fontMetrics().horizontalAdvance(shortest)
+            return QtCore.QSize(width, super().minimumSizeHint().height())
+
+        def shown_text(self) -> str:
+            return self.fontMetrics().elidedText(
+                self.text(), QtCore.Qt.TextElideMode.ElideRight, self.contentsRect().width()
+            )
+
+        def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
+            painter = QtGui.QPainter(self)
+            self.style().drawItemText(
+                painter,
+                self.contentsRect(),
+                self.alignment(),
+                self.palette(),
+                self.isEnabled(),
+                self.shown_text(),
+                self.foregroundRole(),
+            )
+            painter.end()
+
+    label = _ElidedLabel()
+    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    return label
 
 
 def keep_enter(field: QtWidgets.QLineEdit) -> Any:
