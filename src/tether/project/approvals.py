@@ -252,7 +252,8 @@ def record_approval(
 
     HDF5 does not open a file to write while this process has it open to read. When another
     thread reads the project, the call tries again for at most 5 s after the first refusal and
-    then raises ``OSError``. Nothing is stored in that case.
+    then raises ``OSError``. Nothing is stored in that case. Other threads can write between two
+    tries, unless the caller itself has the transition lock: they then wait for this call.
     """
     import h5py  # noqa: PLC0415
 
@@ -292,7 +293,7 @@ def record_approval(
                     project._assert_held_lock(expected_nonce=nonce)
                     _append_approval(f[_SETTINGS], approval)
                 return approval
-        time.sleep(_READER_POLL_S)  # with both locks free, so that no other writer waits for it
+        time.sleep(_READER_POLL_S)  # both locks are free, except one that the caller had before
 
 
 def read_approvals(path: str | Path) -> list[Approval]:
