@@ -1100,11 +1100,14 @@ def _local_minute(when: datetime) -> str:
     return when.strftime("%Y-%m-%d %H:%M %Z")
 
 
-def _lock_refusal_text(path: str | PathLike[str], holder: Any) -> str:
+def _lock_refusal_text(
+    path: str | PathLike[str], holder: Any, what: str = "write lock unavailable"
+) -> str:
     """Why the project at ``path`` cannot be written, naming who holds its lock (#2389).
 
     ``holder`` is the recovery verdict, or the ``LockedError`` when there is none. Every
     refresh of a lock stamps it again, so its time is when the holder was last active.
+    ``what`` opens the sentence with what happened.
     """
     if holder.corrupt:
         detail = "is locked: the lock file is corrupt (unknown owner)"
@@ -1114,7 +1117,7 @@ def _lock_refusal_text(path: str | PathLike[str], holder: Any) -> str:
         owner = holder.owner
         active = _local_minute(owner.acquired_at())
         detail = f"is locked by {owner.user}@{owner.host} (last active {active})"
-    return f"write lock unavailable: {Path(path).name} {detail}"
+    return f"{what}: {Path(path).name} {detail}"
 
 
 def _lock_reason(refusal: str, recovery: Any | None) -> str:
@@ -1136,7 +1139,9 @@ def _lock_reason(refusal: str, recovery: Any | None) -> str:
         )
     elif recovery.available_at is not None:
         when = _local_minute(recovery.available_at)
-        hint = f"a takeover becomes possible at {when} if the holder stays idle"
+        hint = f"a takeover becomes possible at {when}"
+        if owner is not None:  # with no readable record, the time is from the file's age
+            hint += " if the holder stays idle"
     else:  # pragma: no cover - every NONE verdict carries one of the two facts above
         hint = "no takeover is available"
     return f"{refusal}; {hint}"
@@ -1327,6 +1332,9 @@ class TetherShell:
             go_to_corrections=lambda: self.go_to_corrections(),
             # The offer of a plot whose molecules lack a fit (#1978).
             idealize_now=lambda: self.idealize_for_plot(),
+            # The molecules behind a part of a plot, and the way back (#662).
+            open_molecule=lambda molecule_id: self.open_molecule(molecule_id),
+            back_to_plot=lambda: self.set_section(ANALYZE_SECTION),
         )
         # The static overlap-view seam: molecule_key -> patch + NN distance. None (no
         # project) leaves the dock unbuilt; make_store_overlap(project) wires the real
@@ -3018,8 +3026,66 @@ class TetherShell:
             open_in_curate=self.open_in_curate,
             # The low-confidence dialog offers the mapping page (#351, #917).
             open_mapping=lambda: self._channel_map.open_mapping(),
+            # Add to the open project writes under the session lock (#352).
+            publish=self.publish_extraction,
         )
+        self._extraction.gate_destination(self.require)
         return self._extraction.widget
+
+    def _sync_extraction_project(self) -> None:
+        """Tell the extraction page which project is open and why it takes no movie now (#352)."""
+        extraction = getattr(self, "_extraction", None)
+        if extraction is None:
+            return
+        extraction.set_project(
+            self._project_path,
+            writable=self._curation_project is not None,
+            refusal=self._correction_write_unavailable(),
+        )
+
+    def publish_extraction(
+        self,
+        label: str,
+        work: Callable[[Callable[[], None]], Any],
+        done: Callable[[TaskOutcome], str],
+    ) -> bool:
+        """Run one write of the extraction page into the open project; return whether it started.
+
+        ``work(guard)`` runs on the background-task service (#343), so every other project
+        write is frozen until it ends, and ``guard`` asserts the exact nonce of the session
+        lock held now: a lock lost during the run refuses the publish (#352). ``done(outcome)``
+        then shows the outcome on the page and returns its line. After a write that succeeded
+        the project is read again, as [`load_project`][] reads it, so the molecule list and
+        the plots show the grown project; a movie extracted again also opens the
+        reconciliation of its new generation (#923). A refusal is a status message.
+        """
+        from tether.gui.tasks import TaskState
+
+        writable = self._writable_project(label)
+        if writable is None:
+            return False
+        project, nonce = writable
+
+        def guard() -> None:
+            project._assert_held_lock(expected_nonce=nonce)
+
+        def finished(outcome: TaskOutcome) -> None:
+            line = done(outcome)
+            # A lost lock turns the window read-only here. After a write that succeeded, the
+            # project is then opened anew below, so the window still shows the grown file.
+            self._refresh_project_lock()
+            if outcome.state is not TaskState.DONE:
+                return
+            quantity = self._intensity_quantity
+            if self.load_project(project.path, intensity_quantity=quantity) is None:
+                return
+            if outcome.value.reconciliation is not None:
+                self.show_generation_reconcile()
+            self._status(line)
+
+        return self._start_replacing_write(
+            label, project, lambda: work(guard), finished, go_to=CURATE_SECTION
+        )
 
     def open_in_curate(self, path: str | PathLike[str]) -> Project | None:
         """Open the ``.tether`` at ``path`` and show it in Curate, first molecule selected.
@@ -4204,7 +4270,7 @@ class TetherShell:
             problem = f"The values of this molecule cannot be shown: {exc}"
             panel.show_problem(problem)
             self._status(f"Ranker: {problem}", Level.WARNING)
-        self._show_condition_model(row)
+        self._show_condition_model(row, selected=True)
 
     # --- the condition's model: load, retrain, save (#640) --------------------
 
@@ -4355,8 +4421,11 @@ class TetherShell:
             return "Idealize in progress; wait for it to finish"
         return None
 
-    def _show_condition_model(self, row: int) -> None:
+    def _show_condition_model(self, row: int, *, selected: bool = False) -> None:
         """Show the model of the condition of list row ``row`` and the state of its actions.
+
+        ``selected`` says that the curator selected the row now: a refusal for a model file
+        then ends when that file is gone (#2386).
 
         It never raises, for the same reason as [`_show_ranker_row`][]: when the model cannot
         be shown, the area and a message say so, and every action is off (#1885).
@@ -4369,6 +4438,9 @@ class TetherShell:
         try:
             cid = self._condition_of_row(row)
             session = self._model_sessions.get(cid) if cid is not None else None
+            ended = selected and session is not None and session.recheck()
+            if ended and self._retrain_movie is not None:  # its offer named the file that is gone
+                self._offer_retrain(self._retrain_movie)
             text = "" if session is None else session.summary()
             seed = self._seed_text(session)
             actions = self._model_actions(session)
@@ -4692,8 +4764,12 @@ class TetherShell:
         from tether.gui.messages import Level
 
         text = f"Retrain unavailable: {reason}."
+        cid = self._condition_of_row(self._molecule_list.currentRow())
+        session = self._model_sessions.get(cid) if cid is not None else None
         if self._ranker_panel is not None:
-            self._ranker_panel.set_offer(text)
+            # The model area gives the reason for a refused file: the dock says it once (#2386).
+            shown = session is not None and session.problem == reason
+            self._ranker_panel.set_offer("" if shown else text)
         details = () if detail is None else (detail,)
         self._messages.post(f"Ranker: {text}", Level.WARNING, details=details)
         self._show_condition_model(self._molecule_list.currentRow())
@@ -4933,6 +5009,8 @@ class TetherShell:
             except Exception as exc:  # noqa: BLE001 - the model is in use; only the record failed
                 note = f" The project does not record it: {exc}."
         self._resort_by_model(cid)
+        if self._retrain_movie is not None:
+            self._offer_retrain(self._retrain_movie)  # it can say that this file is not loaded
         self._status(
             f"Ranker: the model of condition {cid} is {new.path}. The next movies are sorted by "
             f"it; the movie that is open keeps its order.{note}"
@@ -5312,6 +5390,19 @@ class TetherShell:
                 row = self._list_row(stored.row)
                 return None if row < 0 else row
         return None
+
+    def open_molecule(self, molecule_id: str) -> Any:
+        """Show the molecule ``molecule_id`` in Curate and correct (#662).
+
+        Return the trace dock that shows it, or ``None``, with nothing changed, when no list
+        row is that molecule.
+        """
+        row = self._row_of_id(molecule_id)
+        if row is None:
+            return None
+        self.set_section(CURATE_SECTION)
+        self._select_shown(row)
+        return self._trace_dock
 
     def _remember_molecule_columns(self, shown: tuple[str, ...], widths: dict[str, int]) -> None:
         """Keep the molecule table's shown columns and widths for the next launch."""
@@ -7480,6 +7571,7 @@ class TetherShell:
         for gate in (self._calibration_changed_gate, self._calculate_again_gate):
             if gate is not None:
                 gate.recheck()
+        self._sync_extraction_project()
 
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.
@@ -7755,6 +7847,7 @@ class TetherShell:
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
+        self._sync_extraction_project()
         self._jobs_panel.refresh()  # a Go to result of this project's section is offered (#2063)
         self._traces_layer = None
         self.refresh_readiness()
@@ -7872,8 +7965,25 @@ class TetherShell:
             refusal = _lock_refusal_text(self._project_path, recovery)
             self._lock_refusal = refusal
             reason = _lock_reason(refusal, recovery)
+        before = self._curation_read_only_reason
         self._set_read_only_reason(reason)
         self._set_lock_recovery(recovery)
+        if before is not None and reason != before:
+            self._renew_ranker_reason(before, reason)
+
+    def _renew_ranker_reason(self, before: str, reason: str) -> None:
+        """Give the Ranker dock the new ``reason`` of the locked project (#2416).
+
+        Each model session, and the line that offers a retrain, took the reason when it was
+        made. A session with another reason than ``before`` keeps its own.
+        """
+        for session in self._model_sessions.values():
+            if session.unavailable == before:
+                session.unavailable = reason
+        panel = self._ranker_panel
+        if panel is not None and before in panel.offer_text:
+            panel.set_offer(panel.offer_text.replace(before, reason))
+        self._show_condition_model(self._molecule_list.currentRow())
 
     def recover_project_lock(self) -> Project | None:
         """Take a lock left by a stopped session of this user here, and reopen writable.
@@ -7933,7 +8043,8 @@ class TetherShell:
         try:
             taken, ousted = lock.recover_lock(path, recovery)
         except LockedError as exc:
-            self._status(f"{label} refused: the lock changed ({exc})")
+            what = f"{label} refused because the lock changed"
+            self._status(_lock_refusal_text(path, exc, what))
             self._recheck_lock_recovery()
             return None
         except OSError as exc:
@@ -7978,7 +8089,8 @@ class TetherShell:
             if recovery.owner is None
             else (
                 f"{recovery.owner.user}@{recovery.owner.host} holds this lock "
-                f"(pid {recovery.owner.pid}, last refreshed {recovery.owner.timestamp})."
+                f"(pid {recovery.owner.pid}, "
+                f"last active {_local_minute(recovery.owner.acquired_at())})."
             )
         )
         text, ok = QtWidgets.QInputDialog.getText(
@@ -8275,7 +8387,10 @@ class TetherShell:
             self._reject_active_conditions_dialog()
             self._drop_idealize_choice()
             self._curation_project = None
-            self._set_read_only_reason(f"session lock lost: {exc}")
+            lost = f"session lock lost: {exc}"
+            if isinstance(exc, LockedError):
+                lost = _lock_refusal_text(project.path, exc, "session lock lost")
+            self._set_read_only_reason(lost)
             self._import_page.set_project(self._project_path, None)
             self._idealizer = None
             self._conditions = None
@@ -8582,6 +8697,7 @@ class TetherShell:
         self._pending_seeds = {}
         self._analysis_section.set_project(None)
         self._import_page.set_project(None, None)
+        self._sync_extraction_project()
         self._jobs_panel.refresh()  # no section result is offered with no project (#2063)
         self._readiness = None
         self._corrections_unread = False
@@ -8651,6 +8767,8 @@ class TetherShell:
         if not files:
             self._status("New project from a movie: no movie chosen")
             return False
+        # With a project open, the page would add the movie to it (#352).
+        self._extraction.new_choice.setChecked(True)
         return bool(self._import_page.add_movies(files))
 
     def _ask_new_project_movies(self) -> list[str]:  # pragma: no cover - interactive dialog
@@ -10014,13 +10132,36 @@ class TetherShell:
             settle(None, result)
             return True
 
+        def finished(outcome: TaskOutcome) -> None:
+            if outcome.state is not TaskState.DONE:
+                settle(outcome.error)
+            else:
+                settle(None, outcome.value)
+
+        return self._start_replacing_write(label, project, lambda: work(project, guard), finished)
+
+    def _start_replacing_write(
+        self,
+        label: str,
+        project: Project,
+        work: Callable[[], Any],
+        on_finished: Callable[[TaskOutcome], None],
+        *,
+        go_to: str | None = None,
+    ) -> bool:
+        """Start ``work()``, whose publish replaces the open project's file; return if it started.
+
+        The new file has no owner key until this window's claim moves to it, so the path is
+        held from now until then, and no other window of the process can claim it in between.
+        ``on_finished`` gets the outcome once the write controls are on again.
+        """
         claimed = self._claimed_project_key
         token = self._project_owner_token
         publishing = _hold_publishing_path(project.path, token)
 
         def task() -> Any:
             try:
-                return work(project, guard)
+                return work()
             finally:
                 rebound = _rebind_gui_project(claimed, project.path, token)
                 if rebound != claimed:
@@ -10031,13 +10172,12 @@ class TetherShell:
             self._sync_project_write_controls()
             if self._curation_project is None:
                 self._retry_session_release()
-            if outcome.state is not TaskState.DONE:
-                settle(outcome.error)
-            else:
-                settle(None, outcome.value)
+            on_finished(outcome)
 
         self._status(f"{label}…")
-        started = self._tasks.start(task, context=project.path, label=label, on_finished=finished)
+        started = self._tasks.start(
+            task, context=project.path, label=label, on_finished=finished, go_to=go_to
+        )
         if started is None:
             _drop_publishing_path(publishing, token)
         self._sync_project_write_controls()

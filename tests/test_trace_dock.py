@@ -1519,7 +1519,6 @@ def test_reset_view_restores_every_plot_after_a_drag(qtbot) -> None:
         with qtbot.waitExposed(dock.widget):
             dock.widget.show()
         dock.set_trace(trace_from_smd(smd.raw, 0, frame_time=0.1))
-        qtbot.wait(10)
         plots = {
             "intensity": dock.intensity_plot,
             "intensity histogram": dock.intensity_histogram,
@@ -1527,6 +1526,22 @@ def test_reset_view_restores_every_plot_after_a_drag(qtbot) -> None:
             "E histogram": dock.fret_histogram,
             "cross-correlation": dock.crosscorr_plot,
         }
+
+        def settled() -> dict[str, list]:
+            """The ranges of every plot, once two more paints in a row leave them as they are.
+
+            An axis takes the width of its values when it is painted. That can change the size of
+            the plots, and the margin of an automatic range depends on that size in pixels. So a
+            range read earlier depends on the default font (#2422).
+            """
+            readings: list[dict[str, list]] = []
+            for _ in range(20):
+                dock.graphics.grab()
+                qtbot.wait(10)
+                readings.append({name: p.getViewBox().viewRange() for name, p in plots.items()})
+                if len(readings) > 2 and readings[-1] == readings[-2] == readings[-3]:
+                    return readings[-1]
+            pytest.fail(f"the ranges still change after 20 paints: {readings[-2:]}")
 
         def moved(plot, shown) -> list[float]:
             """How far the plot's x and y ranges are from ``shown``, in parts of their spans."""
@@ -1537,7 +1552,7 @@ def test_reset_view_restores_every_plot_after_a_drag(qtbot) -> None:
                 )
             ]
 
-        shown = {name: plot.getViewBox().viewRange() for name, plot in plots.items()}
+        shown = settled()
         for name, plot in plots.items():
             view = dock.graphics
             box = view.mapFromScene(plot.getViewBox().sceneBoundingRect()).boundingRect()
@@ -1550,9 +1565,8 @@ def test_reset_view_restores_every_plot_after_a_drag(qtbot) -> None:
             assert min(moved(plot, shown[name])) > 0.4, name
 
             dock.reset_view_button.click()
-            qtbot.wait(10)
-            # Not equal to the last digit: the margin of an auto range depends on the plot's size
-            # in pixels, and the layout can still settle after the first reading (on Windows).
+            settled()
+            # Not equal to the last digit: the plots can settle at a slightly different size.
             for other in plots:
                 assert max(moved(plots[other], shown[other])) < 0.1, (name, other)
 

@@ -3471,8 +3471,8 @@ families are `kmeans_vbhmm` and `vbfret`
 ([what each fit can be used for](reference/exports.md#what-each-fit-can-be-used-for)).
 
 **The scores.** The line of each candidate gives its score and the type of the score. `best` marks
-the largest score among the fits of one scan, one condition and one family. Scores of different
-families cannot be compared, because they are not the same quantity.
+the largest score among the fits of one scan, one condition and one family that read the same
+traces. Scores of different families cannot be compared, because they are not the same quantity.
 
 `kmeans_vbhmm` has no `best`, because its score does not compare state counts. For `vbfret`, Tether
 adds up the best score of each trace. Each trace can use fewer states than the state count, so a
@@ -3518,6 +3518,12 @@ the scan.
 
 Each fit takes the version that the scan took. When the set has a later version, or its data
 changed, the fit fails, and the message says why. Run a new scan then.
+
+For a set of apparent E, a new correction does not count as such a change, so the fit runs on the
+changed traces. Tether does not compare it with the earlier fits of the scan. It marks a fit as
+`best` only among the fits of the same traces, so one family can have two. When a family has fits
+of different traces, a fit that is alone with its traces has no `best`. To compare all the state
+counts, run a new scan.
 
 ### Example — run the failed fit again
 
@@ -3994,6 +4000,12 @@ download and check these files, give `--download`. An earlier report that is a p
 not read either: without `--download`, the check refuses that path for `--report`
 ([#1899](https://github.com/bioedca/tether/issues/1899)).
 
+**Changed data.** The text has a `note` line when the data changed after an analysis set was
+frozen, or when a result is stale. In the JSON report, the field `notes` lists these notes. The
+list is empty when nothing changed. A note does not stop the package and does not change the exit
+code
+([#2431](https://github.com/bioedca/tether/issues/2431)).
+
 **The limits are an estimate.** Tether compares the package with the limits that Zenodo
 documented on the date in the output. Zenodo can change them, and your draft can have more
 storage. The check does not read the storage of a draft.
@@ -4073,6 +4085,8 @@ These rules apply to all the forms:
   record stays public.
 - **The printed commands.** A form can print the command to run next, or the one that recovers
   from a failure. You can paste each one as it is, because its paths are quoted for your shell.
+- **Escaped text.** The text output and the errors escape each character that cannot be printed
+  in a stored value or an answer of Zenodo.
 - **No test sends to Zenodo.** The tests of these forms replay recorded answers.
 
 ## `tether deposit draft`
@@ -4193,9 +4207,6 @@ and `remote.doi` the DOI.
 
 A published record on the production site prints its citation. `tether status` also shows the
 deposit state of the project.
-
-In stored values and answers of Zenodo, the text output of this command and of `tether deposit
-publish` escapes each character that cannot be printed.
 
 **Exit codes:**
 

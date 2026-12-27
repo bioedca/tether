@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("h5py")
+h5py = pytest.importorskip("h5py")
 
 
 from test_analysis_sets import MODEL, OWNER, _definition, _edit, _frozen, _store  # noqa: E402
@@ -465,32 +465,49 @@ def test_an_approval_that_lands_during_a_selection_is_never_lost(scanned, monkey
     evidence.write_text("{}", encoding="utf-8")
     append = approvals._append_approval
     with _locked(Project.open(path)) as project:
+        given = {"step": "map.accept", "subject": "map-1", "by": "person", "actor": "B"}
+        other = threading.Thread(
+            target=approvals.record_approval,
+            args=(project,),
+            kwargs={**given, "report": evidence},
+            daemon=True,
+        )
 
         def beside(settings, approval):
             monkeypatch.setattr(approvals, "_append_approval", append)
-            other = threading.Thread(
-                target=approvals.record_approval,
-                args=(project,),
-                kwargs={
-                    "step": "map.accept",
-                    "subject": "map-1",
-                    "by": "person",
-                    "actor": "B",
-                    "report": evidence,
-                },
-            )
             other.start()
-            other.join()
+            other.join(timeout=0.3)  # it waits for the selection
+            assert other.is_alive()
+            return append(settings, approval)
+
+        monkeypatch.setattr(approvals, "_append_approval", beside)
+        compare.select_held(_select(path, "all_vbconhmm_K2"), project)
+        other.join(timeout=10)
+        assert not other.is_alive()
+    assert [a.step for a in approvals.read_approvals(path)] == ["fit.select", "map.accept"]
+    assert active.current_active_fit(path, version.set_id, 1).name == "all_vbconhmm_K2"
+
+
+def test_a_write_in_place_during_a_selection_refuses_the_selection(scanned, monkeypatch) -> None:
+    # Some writers do not wait for a staged write, so the selection must not replace theirs.
+    path, _ = scanned
+    append = approvals._append_approval
+    with _locked(Project.open(path)) as project:
+
+        def beside(settings, approval):
+            monkeypatch.setattr(approvals, "_append_approval", append)
+            with h5py.File(path, "r+") as f:
+                f["settings"].attrs["written_meanwhile"] = True
             return append(settings, approval)
 
         monkeypatch.setattr(approvals, "_append_approval", beside)
         with pytest.raises(CommandFailed, match="was changed during the selection; try again"):
             compare.select_held(_select(path, "all_vbconhmm_K2"), project)
-        assert [a.step for a in approvals.read_approvals(path)] == ["map.accept"]
+        with h5py.File(path, "r") as f:
+            assert f["settings"].attrs["written_meanwhile"]
+        assert approvals.read_approvals(path) == []
         assert not path.with_name("fits.json").exists()  # the evidence of nothing
-        compare.select_held(_select(path, "all_vbconhmm_K2"), project)
-    assert [a.step for a in approvals.read_approvals(path)] == ["map.accept", "fit.select"]
-    assert active.current_active_fit(path, version.set_id, 1).name == "all_vbconhmm_K2"
+        assert compare.select_held(_select(path, "all_vbconhmm_K2"), project).selected
 
 
 def test_a_policy_never_replaces_what_a_person_selects_meanwhile(scanned, monkeypatch) -> None:

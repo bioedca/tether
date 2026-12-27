@@ -650,14 +650,18 @@ def test_the_sidecar_tests_fail_rather_than_skip_where_the_job_requires_them() -
 #: The worker options of the required matrix (#1904, ADR-0170): a stated number of pytest-xdist
 #: workers, the ``load`` distribution, and no restart of a crashed worker, so a worker that dies
 #: fails the leg. They change how the tests are scheduled and nothing about which tests run. They
-#: reach the non-Linux command through the step's ``TEST_WORKER_OPTIONS``, set on Windows alone:
-#: Linux has none until #2037 is fixed, and macOS none until #2007 is fixed.
+#: reach the non-Linux command through the step's ``TEST_WORKER_OPTIONS``, set on Windows and on
+#: macOS (#2074): Linux has none until #2037 is fixed.
 _MATRIX_WORKERS = r"-n ([1-9][0-9]*) --dist load --max-worker-restart 0"
-_WORKERS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '" + _MATRIX_WORKERS + r"' \|\| '' \}\}"
+_WORKERS_OFF_LINUX = (
+    rf"\$\{{\{{ runner\.os == 'Windows' && '{_MATRIX_WORKERS}'"
+    rf" \|\| runner\.os == 'macOS' && '{_MATRIX_WORKERS}' \|\| '' \}}\}}"
+)
 #: The worker processes work in shifts, one after the other (#2118, the amendment of ADR-0170):
 #: a worker ends when its shift is done, which gives back the memory its tests left. The step's
 #: ``TETHER_TEST_SHIFTS`` gives the number of shifts to ``tests/conftest.py``, on Windows alone,
-#: and the worker count is that many times the three workers that run at a time.
+#: and the worker count is that many times the three workers that run at a time. The macOS leg
+#: has no shifts, so its worker count is those three.
 _SHIFTS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '([2-9])' \|\| '' \}\}"
 _WORKERS_AT_A_TIME = 3
 #: The deselection of the modules that run on the Linux leg only (#1905, ADR-0172): one step,
@@ -670,13 +674,13 @@ _OS_SCOPE_STEP = {
     "run": 'python scripts/os_scope.py --github-output "$GITHUB_OUTPUT"',
 }
 _OS_SCOPE_OPTIONS = "${{ steps.os_scope.outputs.options }}"
-#: The macOS and Linux legs run their tests as several pytest processes, one after another
+#: The Linux leg runs its tests as several pytest processes, one after another
 #: (ADR-0176): a process ends when its part of the test modules is done, which gives back the
 #: memory its tests left. The step's ``TETHER_PYTEST_PROCESSES`` gives the number of processes
 #: to ``tests/_pytest_processes.py``, and ``tests/test_pytest_processes.py`` holds that module
 #: to running each test once. The number changes how many processes run the tests and nothing
-#: about which tests run. The Windows leg has none: its tests run in workers.
-_PROCESSES_OFF_WINDOWS = r"\$\{\{ runner\.os != 'Windows' && '([2-9]|[1-9][0-9])' \|\| '' \}\}"
+#: about which tests run. The macOS and Windows legs have none: their tests run in workers.
+_PROCESSES_ON_LINUX = r"\$\{\{ runner\.os == 'Linux' && '([2-9]|[1-9][0-9])' \|\| '' \}\}"
 
 
 def _assert_the_required_matrix(path: Path) -> None:
@@ -687,21 +691,25 @@ def _assert_the_required_matrix(path: Path) -> None:
     lines = _command_lines(step["run"])
     # The Linux leg alone runs the same command under `coverage run -m` (#724, ADR-0072), with no
     # pytest-xdist workers until #2037 is fixed; the other legs end it with the worker options,
-    # which only the Windows leg sets until #2007 is fixed (ADR-0170).
+    # which the Windows and macOS legs set (ADR-0170).
     linux = r'xvfb-run -a coverage run -m pytest -v -m "([^"]+)"(' + _JUNIT_REPORT + ")"
     match = re.fullmatch(linux, lines[1]) if len(lines) > 1 else None
     assert match, f"the matrix step must keep its Linux/other two-line form: {lines}"
     expression, report = match.groups()
     options = str((step.get("env") or {}).get("TEST_WORKER_OPTIONS"))
-    workers = re.fullmatch(_WORKERS_ON_WINDOWS, options)
+    workers = re.fullmatch(_WORKERS_OFF_LINUX, options)
     assert workers, (
-        f"TEST_WORKER_OPTIONS must give the worker options to the Windows leg alone: {options!r}"
+        "TEST_WORKER_OPTIONS must give the worker options to the Windows leg and to the macOS "
+        f"leg, and none to the Linux leg: {options!r}"
     )
     asked = str((step.get("env") or {}).get("TETHER_TEST_SHIFTS"))
     shifts = re.fullmatch(_SHIFTS_ON_WINDOWS, asked)
     assert shifts, f"TETHER_TEST_SHIFTS must give the shifts to the Windows leg alone: {asked!r}"
     assert int(workers.group(1)) == _WORKERS_AT_A_TIME * int(shifts.group(1)), (
         f"each shift must have {_WORKERS_AT_A_TIME} workers: {options!r} in {asked!r} shifts"
+    )
+    assert int(workers.group(2)) == _WORKERS_AT_A_TIME, (
+        f"the macOS leg must have {_WORKERS_AT_A_TIME} workers and no shifts: {options!r}"
     )
     scope = str((step.get("env") or {}).get("TEST_OS_SCOPE_OPTIONS"))
     assert scope == _OS_SCOPE_OPTIONS, f"TEST_OS_SCOPE_OPTIONS must come from the list: {scope!r}"
@@ -710,9 +718,9 @@ def _assert_the_required_matrix(path: Path) -> None:
     assert scoped == [_OS_SCOPE_STEP], f"the os_scope step must be {_OS_SCOPE_STEP}: {scoped}"
     assert steps.index(scoped[0]) < steps.index(step), "the os_scope step must run before pytest"
     processes = str((step.get("env") or {}).get("TETHER_PYTEST_PROCESSES"))
-    assert re.fullmatch(_PROCESSES_OFF_WINDOWS, processes), (
-        "TETHER_PYTEST_PROCESSES must give a whole number of processes above 1 to the macOS "
-        f"and Linux legs, and none to the Windows leg: {processes!r}"
+    assert re.fullmatch(_PROCESSES_ON_LINUX, processes), (
+        "TETHER_PYTEST_PROCESSES must give a whole number of processes above 1 to the Linux "
+        f"leg, and none to the macOS and Windows legs, which have workers: {processes!r}"
     )
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
@@ -741,21 +749,23 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
     """The one command that gates every merge, pinned (DCS-F2).
 
     On each platform the ``test`` job runs ``pytest -v -m "not A and not B ..."`` over the whole
-    tree -- no path argument, no option but a JUnit report and, on Windows, the worker options,
-    and on macOS and Windows the deselection of ``tests/os_scope.toml``, nothing after them --
-    and the markers it excludes are
-    exactly the tiers another workflow selects with ``-m``. So a new exclusion (``and not gui``)
-    or a typo (``not largge``, which excludes nothing) fails here, and so does a tier that the
-    matrix stops excluding.
+    tree -- no path argument, no option but a JUnit report and, on macOS and Windows, the worker
+    options and the deselection of ``tests/os_scope.toml``, nothing after them -- and the markers
+    it excludes are exactly the tiers another workflow selects with ``-m``. So a new exclusion
+    (``and not gui``) or a typo (``not largge``, which excludes nothing) fails here, and so does a
+    tier that the matrix stops excluding.
     """
     _assert_the_required_matrix(CI_WORKFLOW)
 
 
 _WORKERS_IN_CI = " $TEST_WORKER_OPTIONS"
 _OPTIONS_IN_CI = "'-n 9 --dist load --max-worker-restart 0'"
+_MACOS_OPTIONS_IN_CI = "'-n 3 --dist load --max-worker-restart 0'"
+_ON_WINDOWS_IN_CI = "runner.os == 'Windows' && " + _OPTIONS_IN_CI + " || "
+_ON_MACOS_IN_CI = "runner.os == 'macOS' && " + _MACOS_OPTIONS_IN_CI + " || "
 _SHIFTS_IN_CI = "TETHER_TEST_SHIFTS: ${{ runner.os == 'Windows' && '3' || '' }}"
 _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
-_PROCESSES_IN_CI = "TETHER_PYTEST_PROCESSES: ${{ runner.os != 'Windows' && '6' || '' }}"
+_PROCESSES_IN_CI = "TETHER_PYTEST_PROCESSES: ${{ runner.os == 'Linux' && '6' || '' }}"
 
 
 @pytest.mark.parametrize(
@@ -785,10 +795,25 @@ _PROCESSES_IN_CI = "TETHER_PYTEST_PROCESSES: ${{ runner.os != 'Windows' && '6' |
         # The Linux leg in workers before #2037 is fixed.
         (_REPORT_IN_CI, _REPORT_IN_CI + _WORKERS_IN_CI, 1),
         (_REPORT_IN_CI, _REPORT_IN_CI + " -n 3 --dist load --max-worker-restart 0", 1),
-        # The macOS leg in workers before #2007 is fixed.
-        ("runner.os == 'Windows' && '-n", "runner.os != 'Linux' && '-n", 1),
-        ("runner.os == 'Windows' && '-n", "runner.os == 'macOS' && '-n", 1),
-        ("&& " + _OPTIONS_IN_CI + " || ''", "&& " + _OPTIONS_IN_CI + " || " + _OPTIONS_IN_CI, 1),
+        (_ON_MACOS_IN_CI, _ON_MACOS_IN_CI.replace("== 'macOS'", "!= 'Windows'"), 1),
+        (_ON_MACOS_IN_CI + "''", _ON_MACOS_IN_CI + _MACOS_OPTIONS_IN_CI, 1),
+        # The macOS leg (#2074): no workers, one of their options dropped or changed, another
+        # number of workers, the workers of the Windows leg, or shifts.
+        (_ON_MACOS_IN_CI, "", 1),
+        (_MACOS_OPTIONS_IN_CI, "'--dist load --max-worker-restart 0'", 1),
+        (_MACOS_OPTIONS_IN_CI, "'-n 3 --max-worker-restart 0'", 1),
+        (_MACOS_OPTIONS_IN_CI, "'-n 3 --dist load'", 1),
+        (_MACOS_OPTIONS_IN_CI, _MACOS_OPTIONS_IN_CI.replace("-n 3", "-n 0"), 1),
+        (_MACOS_OPTIONS_IN_CI, _MACOS_OPTIONS_IN_CI.replace("-n 3", "-n auto"), 1),
+        (_MACOS_OPTIONS_IN_CI, _MACOS_OPTIONS_IN_CI.replace("load", "loadfile"), 1),
+        (_MACOS_OPTIONS_IN_CI, _MACOS_OPTIONS_IN_CI.replace("restart 0", "restart 2"), 1),
+        (_MACOS_OPTIONS_IN_CI, _OPTIONS_IN_CI, 1),
+        (_ON_WINDOWS_IN_CI + _ON_MACOS_IN_CI, "runner.os != 'Linux' && " + _OPTIONS_IN_CI, 1),
+        # The Windows leg with no workers, or with one of their options dropped.
+        (_ON_WINDOWS_IN_CI, "", 1),
+        (_OPTIONS_IN_CI, "'--dist load --max-worker-restart 0'", 1),
+        (_OPTIONS_IN_CI, "'-n 9 --max-worker-restart 0'", 1),
+        (_OPTIONS_IN_CI, "'-n 9 --dist load'", 1),
         # A module deselected that tests/os_scope.toml does not list, or the list on Linux.
         ("$TEST_OS_SCOPE_OPTIONS", "--deselect tests/test_cli.py::", 1),
         ("$TEST_OS_SCOPE_OPTIONS", "$TEST_OS_SCOPE_OPTIONS --deselect tests/test_cli.py::", 1),
@@ -800,16 +825,18 @@ _PROCESSES_IN_CI = "TETHER_PYTEST_PROCESSES: ${{ runner.os != 'Windows' && '6' |
         (" and not reference_download", "", -1),
         ('-m "not large and', '-m "not gui and not large and', -1),
         ("not sidecar", "not sidcar", -1),
-        # The pytest processes of the macOS and Linux legs: none, one, no number, every leg,
-        # the Windows leg alone, and one part of the tests in place of all of them.
+        # The pytest processes of the Linux leg: none, one, no number, every leg, a leg that has
+        # workers (macOS beside Linux or alone, Windows alone), and one part of the tests in
+        # place of all of them.
         (_PROCESSES_IN_CI, "", 1),
         (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("'6'", "'1'"), 1),
         (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("'6'", "'0'"), 1),
         (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("'6'", "'auto'"), 1),
         (_PROCESSES_IN_CI, "TETHER_PYTEST_PROCESSES: '6'", 1),
         (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("|| ''", "|| '6'"), 1),
-        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("!= 'Windows'", "== 'Windows'"), 1),
-        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("!= 'Windows'", "== 'macOS'"), 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("== 'Linux'", "!= 'Windows'"), 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("'Linux'", "'macOS'"), 1),
+        (_PROCESSES_IN_CI, _PROCESSES_IN_CI.replace("'Linux'", "'Windows'"), 1),
         (_REPORT_IN_CI, _REPORT_IN_CI + " --process-part=1/6", -1),
     ],
 )

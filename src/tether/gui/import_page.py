@@ -44,6 +44,9 @@ user:
   At the Expert detail level ([`set_detail_level`][ImportPage.set_detail_level]) the tooltip
   of a movie in the frame-time table gives the movie id too.
 
+With the keyboard, a line goes around the list, the table or the image view that has the focus,
+and Tab brings the whole control into view (#2322).
+
 Every step is a function of [`tether.services.movie_import`][] (ADR-0100), so this page adds
 no direct call into the core. The module imports no Qt at import time; the class imports it
 when it is built.
@@ -56,7 +59,7 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from tether.gui.geometry_steps import StepsEditor
+from tether.gui.geometry_steps import _FOCUS_GAP, _FOCUS_LINE, StepsEditor, _FocusRing
 from tether.gui.messages import Place, RefusalMessage, show_refusal
 from tether.services import movie_import as mi
 from tether.services.base import RequestRefused, ServiceError
@@ -369,7 +372,8 @@ class ImportPage:
         outer.setAccessibleName("Import")
         outer_layout = QtWidgets.QVBoxLayout(outer)
         outer_layout.setContentsMargins(0, 0, 0, 0)
-        scroll = self._scroll = QtWidgets.QScrollArea()
+        scroll = self._scroll = _FocusScrollArea()
+        outer.on_tab = scroll.show_focus
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         outer_layout.addWidget(scroll)
@@ -401,7 +405,7 @@ class ImportPage:
             QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection
         )
         self._movie_list.currentRowChanged.connect(self._show_entry)
-        layout.addWidget(self._movie_list)
+        layout.addWidget(_FocusRing(self._movie_list))
 
         self._metadata_table = QtWidgets.QTableWidget(0, 3)
         self._metadata_table.setAccessibleName("Movie details")
@@ -414,7 +418,7 @@ class ImportPage:
         )
         self._metadata_table.setTabKeyNavigation(False)  # Tab leaves the table (#2229)
         self._metadata_table.itemChanged.connect(self._detail_edited)
-        layout.addWidget(self._metadata_table)
+        layout.addWidget(_FocusRing(self._metadata_table))
 
         geometry = QtWidgets.QGroupBox("Channels")
         form = self._layout_form = QtWidgets.QFormLayout(geometry)
@@ -498,7 +502,7 @@ class ImportPage:
             item.setVisible(False)
             self._plot.addItem(item)
             self._rect_items[role] = item
-        layout.addWidget(self._plot)
+        layout.addWidget(_FocusRing(self._plot))
         layout.addWidget(self._build_channel_views())
         # The contrast control: the values shown as black and as white.
         contrast = QtWidgets.QHBoxLayout()
@@ -543,7 +547,7 @@ class ImportPage:
         self._project_note.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         project_layout.addWidget(self._project_note)
         self._source_table = _table(("Source", "Role", "State"), "Project sources")
-        project_layout.addWidget(self._source_table)
+        project_layout.addWidget(_FocusRing(self._source_table))
         self._relink_button = QtWidgets.QPushButton("&Link again…")
         self._relink_button.clicked.connect(self._relink_dialog)
         project_layout.addWidget(self._relink_button)
@@ -564,7 +568,7 @@ class ImportPage:
         rows = self._time_table.verticalHeader()
         rows.setMinimumSectionSize(rows.defaultSectionSize())
         rows.setSectionResizeMode(modes.ResizeToContents)
-        project_layout.addWidget(self._time_table)
+        project_layout.addWidget(_FocusRing(self._time_table))
         time_row = QtWidgets.QHBoxLayout()
         self._time_field = QtWidgets.QDoubleSpinBox()
         self._time_field.setAccessibleName("Frame time in seconds")
@@ -642,7 +646,7 @@ class ImportPage:
         graphics = pg.GraphicsLayoutWidget()
         graphics.setAccessibleName("Donor and acceptor image after the steps")
         graphics.setFixedHeight(180)
-        column.addWidget(graphics)
+        column.addWidget(_FocusRing(graphics))
         self._channel_items = {}
         for col, role in enumerate(("donor", "acceptor")):
             view = graphics.addViewBox(
@@ -2084,7 +2088,14 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
             super().__init__()
             # On the instance: a class whose closure reaches its instance is never freed (#2095).
             self._on_drop = on_drop
+            self.on_tab: Callable[[], object] = lambda: None
             self.setAcceptDrops(True)
+
+        def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802
+            """Show the control that Tab reaches from below the scrolled content too (#2322)."""
+            moved = super().focusNextPrevChild(forward)
+            self.on_tab()
+            return moved
 
         @staticmethod
         def _paths(event: Any) -> list[str]:
@@ -2108,3 +2119,29 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
                 self._on_drop(paths)
 
     return DropWidget(on_drop)
+
+
+def _FocusScrollArea() -> Any:  # noqa: N802 - a widget class
+    """Return a ``QScrollArea`` that shows the whole control that Tab goes to (#2322).
+
+    Qt scrolls to the cursor of the control with a margin of 50 px. That is the current cell of
+    a table, and only the top left corner of an image view.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    class FocusScrollArea(QtWidgets.QScrollArea):
+        def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802
+            moved = super().focusNextPrevChild(forward)
+            self.show_focus()
+            return moved
+
+        def show_focus(self) -> None:
+            """Scroll up or down until the control with the focus, and its ring, are in view."""
+            control = QtWidgets.QApplication.focusWidget()
+            if control is None or not self.widget().isAncestorOf(control):
+                return
+            y = control.mapTo(self.widget(), control.rect().center()).y()
+            room = control.height() // 2 + 1 + _FOCUS_LINE + _FOCUS_GAP
+            self.ensureVisible(self.horizontalScrollBar().value(), y, 0, room)
+
+    return FocusScrollArea()
