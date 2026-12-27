@@ -64,7 +64,7 @@ that is cut short can lose the rows that still wait.
 that was moved names its new path.
 
 **The states.** A row starts as `waiting`. When a model with the record has been saved, the row
-becomes `recorded`. Each earlier waiting row of the same condition then becomes `replaced`,
+becomes `recorded`. Each earlier waiting row with the same `condition_id` then becomes `replaced`,
 because a model has one seed record and the newest seed counts. An earlier row whose labels a
 correction has taken to another condition is not replaced: it still waits. No row is removed.
 
@@ -72,18 +72,23 @@ correction has taken to another condition is not replaced: it still waits. No ro
 row with no labels. It never leaves seed labels whose record is lost. The project's writer lock
 is held from the first write to the last, so a takeover comes before both or after both.
 
-**Whose seed it is.** A waiting row counts for a condition while a molecule that is in the
-condition **now**, and that nobody has accepted or rejected, has, as its latest provisional
-label, one that this seed wrote (the same timestamp and seeded condition in `/labels`). This rule
-has five results:
+**Whose seed it is.** A waiting row counts for a condition while a fit of the condition would
+train on one of the seed's labels. That label is the latest provisional label of a molecule that
+is in the condition **now**, and it has the timestamp and the seeded condition of the row. The
+molecule has feature values, nobody has accepted or rejected it, and it does not wait for a review
+after a re-extraction (ADR-0136). A project with no feature table has no fit, so there the test of
+the feature values is left out. This rule has six results:
 
 - a row whose labels were never written counts for no condition;
 - a seed whose molecules all have a decision counts for no condition, because a fit trains on the
   decisions and not on the seed;
+- a seed whose molecules all wait for a review counts for no condition, because a fit leaves them
+  out;
 - when the Conditions window corrects a condition, the seed goes with its molecules;
 - a subset with none of the seeded molecules, or a personal copy with no `/labels`, has no seed
   that waits;
-- when two seeded conditions are merged, the newest seed counts, and the other one waits.
+- when two seeded conditions are merged, a fit takes the newest seed that counts, and the other
+  one waits.
 
 **Which fit records it.** `read_retrain` gives the waiting seed of the condition to the fit when
 the model on disk has no seed record, or when there is no model. That includes a model that
@@ -105,7 +110,11 @@ next retrain in a newer Tether adds it.
 - Good: the provenance of a seed no longer depends on one session of the application.
 - Good: the application has no memory of its own to keep in step. It reads the project.
 - Trade-off: a model has one seed record. A model that trains on the labels of two seeds names
-  one of them. The project keeps the other as `waiting`.
+  one of them. When the two seeds were of different conditions, the project keeps the other as
+  `waiting`.
+- Trade-off: a `recorded` row does not wait again. When a condition is corrected after a model has
+  the record, the first model of the corrected condition trains on the seed labels and does not
+  name the seed ([#2464](https://github.com/bioedca/tether/issues/2464)).
 - Trade-off: a row holds a curator's name and the full path of a file. A copy for sharing
   (`curator_alias`, #620) leaves the dataset out, as it does the deposit metadata. The labels stay
   in the copy, with aliases, and a model that is fitted there does not name their seed.

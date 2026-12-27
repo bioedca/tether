@@ -1392,12 +1392,13 @@ model has it, because the first fit after a seed does not always finish. No row 
 | `app_version` | `str:utf-8` | scalar | — | — | The Tether version that made the seed. |
 
 A row is `waiting` until a saved model has the seed's record, and then it is `recorded`. Each
-earlier waiting row of the same condition then becomes `replaced`, unless a correction has taken
-its labels to another condition.
+earlier waiting row with the same `condition_id` then becomes `replaced`, unless a correction has
+taken its labels to another condition.
 
-A waiting row counts for a condition only while a molecule of the condition has one of the seed's
-labels as its latest provisional label. A molecule that is accepted or rejected does not count. So
-a row whose labels are not in the file counts for no condition.
+A waiting row counts for a condition only while a fit would train on one of the seed's labels. That
+label is the latest provisional label of a molecule of the condition. A molecule that is accepted
+or rejected does not count. Nor does one that waits for a review after a re-extraction, or one with
+no feature values. So a row whose labels are not in the file counts for no condition.
 
 ### Jobs, recorded inputs and stale marks
 
