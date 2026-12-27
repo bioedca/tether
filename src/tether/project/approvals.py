@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,6 +62,13 @@ _FIELDS = (
     "timestamp",
     "app_version",
 )
+
+# HDF5 refuses to open a file to write while the same process has it open to read. The open is
+# tried again for this long after the first refusal. The longest run of reads of a scan took
+# 2.4 s for 10,000 molecules of 1,500 frames.
+_READER_REFUSAL = "already open for read-only"
+_READER_TIMEOUT_S = 5.0
+_READER_POLL_S = 0.02
 
 
 @dataclass(frozen=True)
@@ -241,6 +249,10 @@ def record_approval(
     transition lock, as the store of a scan fit or the selection of the active fit does.
     Such a write replaces the project with a changed copy, and an approval that landed after
     the copy was made would be lost (#2407). A thread that has that lock already can call this.
+
+    HDF5 does not open a file to write while this process has it open to read. When another
+    thread reads the project, the call tries again for at most 5 s after the first refusal and
+    then raises ``OSError``. Nothing is stored in that case.
     """
     import h5py  # noqa: PLC0415
 
@@ -262,12 +274,25 @@ def record_approval(
     )
     # The transition lock first: the publish of a staged write takes ``holding`` under it too,
     # and ``holding`` must be held only briefly.
-    with _transition_lock(project.path), lock.holding(project.path, held):
-        project._assert_writable()
-        with h5py.File(project.path, "r+") as f:
-            project._assert_held_lock(expected_nonce=nonce)
-            _append_approval(f[_SETTINGS], approval)
-    return approval
+    deadline = None  # from the first refusal, so that a long wait for a lock uses none of it
+    while True:
+        with _transition_lock(project.path), lock.holding(project.path, held):
+            project._assert_writable()
+            try:
+                f = h5py.File(project.path, "r+")
+            except OSError as exc:
+                if _READER_REFUSAL not in str(exc):
+                    raise
+                now = time.monotonic()
+                deadline = now + _READER_TIMEOUT_S if deadline is None else deadline
+                if now >= deadline:
+                    raise
+            else:
+                with f:
+                    project._assert_held_lock(expected_nonce=nonce)
+                    _append_approval(f[_SETTINGS], approval)
+                return approval
+        time.sleep(_READER_POLL_S)  # with both locks free, so that no other writer waits for it
 
 
 def read_approvals(path: str | Path) -> list[Approval]:

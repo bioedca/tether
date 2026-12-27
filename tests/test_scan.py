@@ -13,8 +13,10 @@ import ast
 import hashlib
 import shutil
 import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -594,6 +596,65 @@ def test_an_approval_that_another_thread_records_while_a_fit_is_stored_stays(
             assert not other.is_alive()
     assert result.failed == () and len(store.read_scan_candidates(path)) == len(others) == 2
     assert {a.subject for a in approvals.read_approvals(path)} == {"map-0", "map-1"}
+
+
+@pytest.mark.parametrize("closes", [True, False])
+def test_an_approval_waits_a_limited_time_for_a_thread_that_reads(
+    frozen, monkeypatch, closes
+) -> None:
+    # HDF5 opens no file to write while the same process has it open to read.
+    path, _ = frozen
+    evidence = path.with_name("map.json")
+    evidence.write_text("{}", encoding="utf-8")
+    reader, tries = h5py.File(path, "r"), []
+
+    def write() -> None:
+        with _transition_lock(path), lock.holding(path, project._held_lock):
+            pass
+
+    def wait(_seconds) -> None:
+        other = threading.Thread(target=write, daemon=True)
+        other.start()
+        other.join(timeout=5)
+        tries.append("a lock is held" if other.is_alive() else "both locks are free")
+        if closes:
+            reader.close()
+        else:
+            now[0] += 60.0
+
+    now = [0.0]
+    monkeypatch.setattr(approvals, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=wait))
+    given = {"step": "map.accept", "subject": "map-0", "by": "person", "actor": "B"}
+    with _locked(Project.open(path)) as project, reader:
+        if closes:
+            approvals.record_approval(project, **given, report=evidence)
+        else:
+            with pytest.raises(OSError, match="already open for read-only"):
+                approvals.record_approval(project, **given, report=evidence)
+    assert tries == ["both locks are free"]
+    assert [a.subject for a in approvals.read_approvals(path)] == (["map-0"] if closes else [])
+
+
+def test_a_long_wait_for_the_transition_lock_leaves_the_time_for_a_reader(
+    frozen, monkeypatch
+) -> None:
+    path, _ = frozen
+    evidence = path.with_name("map.json")
+    evidence.write_text("{}", encoding="utf-8")
+    now, reader = [0.0], h5py.File(path, "r")
+
+    @contextmanager
+    def after_a_long_store(_path):
+        now[0] += 60.0
+        yield
+
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda _seconds: reader.close())
+    monkeypatch.setattr(approvals, "time", clock)
+    monkeypatch.setattr("tether.project.correction_states._transition_lock", after_a_long_store)
+    given = {"step": "map.accept", "subject": "map-0", "by": "person", "actor": "B"}
+    with _locked(Project.open(path)) as project, reader:
+        approvals.record_approval(project, **given, report=evidence)
+    assert [a.subject for a in approvals.read_approvals(path)] == ["map-0"]
 
 
 def test_a_thread_that_has_the_transition_lock_can_record_an_approval(frozen) -> None:
