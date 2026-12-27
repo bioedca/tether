@@ -556,35 +556,42 @@ def _delete(widget) -> None:
     QtCore.QCoreApplication.sendPostedEvents(widget, QtCore.QEvent.Type.DeferredDelete)
 
 
-@pytest.mark.parametrize("used", ["", "key", "click"])
+@pytest.mark.parametrize("used", ["", "key", "click", "click in a table"])
 def test_dismiss_gives_the_focus_back_to_a_control_in_a_floating_dock(
     curating, qtbot, used
 ) -> None:
     """The click makes the main window active first, which moves the focus to its last control."""
+    from pyqtgraph import GraphicsLayoutWidget
     from pyqtgraph.Qt import QtCore, QtWidgets
 
-    shell, trace = curating.shell, curating.shell.trace_dock.widget
+    shell = curating.shell
+    # The plots, which a click on the trace view gives the focus to. They pass the click on to
+    # their parent, and a table does not.
+    last = shell.trace_dock.widget.findChild(GraphicsLayoutWidget)
+    if used == "click in a table":
+        shell.messages_dock.show()
+        last = shell.messages_panel.table
     shell._browser_dock.setFloating(True)
     box = shell._molecule_view.go_to_field
     floating = box.window()
     assert floating is not shell.window
     shell.window.activateWindow()
-    trace.setFocus()
-    qtbot.waitUntil(lambda: _focus() is trace, timeout=5000)
+    last.setFocus()
+    qtbot.waitUntil(lambda: _focus() is last, timeout=5000)
     floating.activateWindow()
     box.setFocus()
     qtbot.waitUntil(lambda: _focus() is box, timeout=5000)
     shell._status(_WARNING)
 
     shell.window.activateWindow()
-    qtbot.waitUntil(lambda: _focus() is trace, timeout=5000)
+    qtbot.waitUntil(lambda: _focus() is last, timeout=5000)
     if used == "key":
-        qtbot.keyClick(trace, QtCore.Qt.Key.Key_Space)  # a curation key
-    elif used == "click":
-        qtbot.mouseClick(trace, QtCore.Qt.MouseButton.LeftButton)
+        qtbot.keyClick(last, QtCore.Qt.Key.Key_Space)  # a curation key
+    elif used:
+        qtbot.mouseClick(last.viewport(), QtCore.Qt.MouseButton.LeftButton)
     _press_button(qtbot, shell.messages.dismiss_button, "click")
-    if used:  # the person was at the trace view, after all
-        assert _focus() is trace
+    if used:  # the person was at that control, after all
+        assert _focus() is last
         return
     qtbot.waitUntil(lambda: QtWidgets.QApplication.activeWindow() is floating, timeout=5000)
     assert _focus() is box
