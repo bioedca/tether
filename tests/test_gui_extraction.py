@@ -1681,6 +1681,8 @@ def test_every_text_of_the_preview_result_is_whole_at_every_width(
     group = page.result_box
     texts = [label for label in group.findChildren(QtWidgets.QLabel) if label.wordWrap()]
     assert len(texts) == 8  # five counts, two halves and the note on the halves
+    form = group.layout()
+    beside = {text: form.labelForField(text) for text in texts[:-1]}
     # Wide enough for the longest text to take one line in any font.
     line = max(text.fontMetrics().horizontalAdvance(text.text()) for text in texts)
     wide = _NARROW + 3 * line
@@ -1690,13 +1692,24 @@ def test_every_text_of_the_preview_result_is_whole_at_every_width(
         _resize_page(page, width)
         assert _cut_texts(page, column) == [], f"in a page {width} px wide"
         lines = [text.height() / text.fontMetrics().lineSpacing() for text in texts]
+        under = [text for text, label in beside.items() if text.y() > label.geometry().bottom()]
         if width == wide:
             assert max(lines) < 2  # no text is given a second line that it does not need
+            assert under == []
         if width == _NARROW:
-            assert max(lines) > 2
+            assert max(lines) > 2 and under  # a long label has its text under it
+        # No text is a strip of a word or two beside its label, which made the group very high.
+        for text in texts:
+            assert text.width() >= 30 * text.fontMetrics().averageCharWidth()
         assert group.height() <= group.heightForWidth(group.width())
         # The page is as high as before at the same width: the viewer does not make it grow.
         assert heights.setdefault(width, column.height()) == column.height()
+    # A second preview, with the group on show already, gives a group of the same size.
+    first = (group.size(), group.minimumWidth())
+    assert page.preview() is True
+    _wait(qtbot, page)
+    _resize_page(page, _NARROW)
+    assert (group.size(), group.minimumWidth()) == first and _cut_texts(page, column) == []
 
 
 @pytest.mark.gui

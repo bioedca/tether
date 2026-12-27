@@ -189,8 +189,11 @@ _TETHER_FILTER = "Tether project (*.tether)"
 _POLL_MS = 50
 #: How long the movie field waits for typing to settle before it reads the movie, in ms.
 _SUMMARY_WAIT_MS = 300
-#: The height that the movie viewer always has, in px. A taller page gives it more.
-_VIEWER_PX = 480
+#: The room that a text of **Preview result** needs beside its label, in characters.
+_TEXT_CHARS = 30
+#: The height that the movie viewer always has, in px: a square movie fills it in the narrowest
+#: column. A taller page gives it more.
+_VIEWER_PX = 360
 #: The summary line before a movie is chosen.
 _NO_MOVIE = "No movie chosen yet."
 #: The words under **Frame time** for each origin of its value (#1951).
@@ -1024,6 +1027,7 @@ class ExtractionSection:
         self._result_box = QtWidgets.QGroupBox("Preview result")
         self._result_box.setAccessibleName("Preview result")
         self._result_form = _form_widgets().Form(self._result_box)
+        self._result_form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
         self._result_box.setHidden(True)
         right_layout.addWidget(self._result_box)
         self._over_gate_box = QtWidgets.QFrame()
@@ -1954,11 +1958,32 @@ class ExtractionSection:
             note = QtWidgets.QLabel(HALVES_NOTE)
             note.setWordWrap(True)
             form.addRow(note)
+        self._keep_result_width()
         self._result_box.setHidden(not lines and not halves)
         over_gate = None if preview is None else over_gate_text(preview)
         self._over_gate_label.setText(over_gate or "")
         self._over_gate_box.setHidden(over_gate is None)
         self._spot_label.setText("")
+
+    def _keep_result_width(self) -> None:
+        """Let a text of **Preview result** go under its label where the column is narrow (#2318).
+
+        Beside a long label it would be a word or two wide, and the group about twice as high.
+        The smallest width of the group stays the one with every text beside its label.
+        """
+        form, box = self._result_form, self._result_box
+        # Not the size hint of the form: it leaves out the rows added since the last event.
+        labels = [form.itemAt(row, form.ItemRole.LabelRole) for row in range(form.rowCount())]
+        names = [label.widget() for label in labels if label is not None]
+        texts = [form.itemAt(row, form.ItemRole.FieldRole).widget() for row in range(len(names))]
+        width = form.horizontalSpacing()
+        for widgets in (names, texts):
+            width += max((widget.minimumSizeHint().width() for widget in widgets), default=0)
+        for margins in (form.contentsMargins(), box.contentsMargins()):
+            width += margins.left() + margins.right()
+        box.setMinimumWidth(width)
+        for text in texts:
+            text.setMinimumWidth(_TEXT_CHARS * text.fontMetrics().averageCharWidth())
 
     def use_map_file(self) -> None:
         """Choose a channel map file as the registration, as **Use a channel map file** does.
