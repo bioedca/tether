@@ -455,7 +455,14 @@ def hint_card(
     card.setObjectName("first-use-hint")
     card.setAccessibleName(f"First-use hint: {section_title}")
     card.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
-    card.setAutoFillBackground(True)
+    # The card has the color of the page, so its edge alone sets it apart. Fusion derives the
+    # color of a frame from the window color, and in a dark theme the two are the same to the
+    # eye (#2360). The edge has the theme's muted text color, and both follow the theme. A style
+    # sheet with a border turns autoFillBackground off, so the background is named here too.
+    card.setStyleSheet(
+        f"#{card.objectName()} {{ border: 1px solid palette(placeholder-text); "
+        "background: palette(window); }"
+    )
     column = QtWidgets.QVBoxLayout(card)
     heading = QtWidgets.QLabel(section_title)
     heading.setFont(theme.heading_font())
