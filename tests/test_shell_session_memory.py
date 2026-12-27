@@ -499,6 +499,11 @@ def test_a_first_window_wider_than_its_wayland_screen_gets_the_size_of_that_scre
     assert shell.window.isVisible()
     assert shell.window.size() == wanted != first
 
+    # With QT_SCREEN_SCALE_FACTORS a screen can report 1.5 itself: the window is on that one.
+    two_screens.large.devicePixelRatio = lambda: 1.5
+    shell.reset_layout_action.trigger()
+    assert shell.window.size() == first
+
 
 @pytest.mark.parametrize("through", ["curate", "prepare", "analyze"])
 @pytest.mark.parametrize("screen", [(1920, 1040), (1366, 728)])

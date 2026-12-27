@@ -7433,15 +7433,18 @@ class TetherShell:
         On Wayland, Qt names the first screen that the window touched. A window wider than its
         screen touches the one beside it too, and Qt can name that one (#2290). The desktop
         gives the window the scale of the screen it is on, and a screen reports its own scale
-        as the next whole number, so the scale finds the screen where the two differ.
+        as the next whole number, so the scale finds the screen where the two differ. A window
+        with the very scale that the named screen reports is on it, as where the user set the
+        scale of that screen for Qt.
         """
         from pyqtgraph.Qt import QtGui
 
         named = self._window.screen()
         if named is None or not self._on_wayland():
             return named
-        scale = math.ceil(self._window.devicePixelRatioF())
-        if named.devicePixelRatio() == scale:
+        given = self._window.devicePixelRatioF()
+        scale = math.ceil(given)
+        if named.devicePixelRatio() in (given, scale):
             return named
         fitting = [s for s in QtGui.QGuiApplication.screens() if s.devicePixelRatio() == scale]
         return fitting[0] if len(fitting) == 1 else named
