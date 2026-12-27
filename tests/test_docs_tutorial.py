@@ -184,9 +184,19 @@ def _extract_in_the_application(qtbot, shell, folder: Path, monkeypatch) -> None
     """Do step 3 on the extraction page: its buttons are clicked, its two file dialogs answered."""
     from pyqtgraph.Qt import QtCore, QtWidgets
 
+    import tether.gui.shell as shell_module
+
     step = _step(_page(), 3)
     shell.set_section("prepare")
     section = shell.extraction
+    no_panel = shell_module._movie_panel_unavailable()
+    if no_panel:
+        # A napari viewer ends the process on macOS offscreen, so the page is told that it has
+        # none, as on a computer without OpenGL. The counts and the lines do not need it.
+        def no_viewer():
+            raise RuntimeError(no_panel)
+
+        monkeypatch.setattr(section, "_panel_factory", no_viewer)
     left = QtCore.Qt.MouseButton.LeftButton
 
     # Choose the movie.
