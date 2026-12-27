@@ -673,7 +673,10 @@ def test_a_stale_fit_comes_first_while_the_curation_is_open(tmp_path: Path) -> N
 def test_a_finished_correction_review_leaves_no_correction_step(tmp_path: Path) -> None:
     r = rd.read_project_readiness(_curated(tmp_path, "ANALYSIS_READY"))
     assert r.stage("corrections").state is rd.StageState.READY
-    assert r.next_step.stage != "corrections"
+    # A project with no result is complete (#944).
+    assert r.stage("results").state is rd.StageState.NOT_STARTED
+    done = "nothing: every stage that a project needs is ready"
+    assert r.next_step == rd.NextStep(None, None, done)
 
 
 # --- stages a later issue adds ------------------------------------------------------------
