@@ -450,9 +450,6 @@ def _press_button(qtbot, button, way: str) -> None:
     from pyqtgraph.Qt import QtCore
 
     if way == "click":
-        # A click gives a button the focus on Windows and Linux. On macOS it does so only with
-        # full keyboard access, so the test gives it by hand.
-        button.setFocus()
         qtbot.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
         return
     for _step in range(200):
@@ -559,24 +556,94 @@ def _delete(widget) -> None:
     QtCore.QCoreApplication.sendPostedEvents(widget, QtCore.QEvent.Type.DeferredDelete)
 
 
-def test_dismiss_gives_the_focus_back_to_a_control_in_a_floating_dock(curating, qtbot) -> None:
-    from pyqtgraph.Qt import QtWidgets
+@pytest.mark.parametrize("used", ["", "key", "click"])
+def test_dismiss_gives_the_focus_back_to_a_control_in_a_floating_dock(
+    curating, qtbot, used
+) -> None:
+    """The click makes the main window active first, which moves the focus to its last control."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
 
-    shell, dismiss = curating.shell, curating.shell.messages.dismiss_button
+    shell, trace = curating.shell, curating.shell.trace_dock.widget
     shell._browser_dock.setFloating(True)
     box = shell._molecule_view.go_to_field
     floating = box.window()
     assert floating is not shell.window
+    shell.window.activateWindow()
+    trace.setFocus()
+    qtbot.waitUntil(lambda: _focus() is trace, timeout=5000)
     floating.activateWindow()
     box.setFocus()
     qtbot.waitUntil(lambda: _focus() is box, timeout=5000)
     shell._status(_WARNING)
+
     shell.window.activateWindow()
-    dismiss.setFocus()
-    qtbot.waitUntil(lambda: _focus() is dismiss, timeout=5000)
-    _press_button(qtbot, dismiss, "click")
+    qtbot.waitUntil(lambda: _focus() is trace, timeout=5000)
+    if used == "key":
+        qtbot.keyClick(trace, QtCore.Qt.Key.Key_Space)  # a curation key
+    elif used == "click":
+        qtbot.mouseClick(trace, QtCore.Qt.MouseButton.LeftButton)
+    _press_button(qtbot, shell.messages.dismiss_button, "click")
+    if used:  # the person was at the trace view, after all
+        assert _focus() is trace
+        return
     qtbot.waitUntil(lambda: QtWidgets.QApplication.activeWindow() is floating, timeout=5000)
     assert _focus() is box
+
+
+@pytest.mark.parametrize("active", ["before the click", "after the click"])
+def test_a_desktop_that_keeps_a_floating_dock_inactive_leaves_the_keys_here(
+    curating, qtbot, monkeypatch, active
+) -> None:
+    """Sway refuses by default to activate a window that asks for it."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    shell, box = curating.shell, curating.shell._molecule_view.go_to_field
+    shell._browser_dock.setFloating(True)
+    floating = box.window()
+    floating.activateWindow()
+    box.setFocus()
+    qtbot.waitUntil(lambda: _focus() is box, timeout=5000)
+    shell._status(_WARNING)
+    asked: list[bool] = []
+    monkeypatch.setattr(floating, "activateWindow", lambda: asked.append(True))
+
+    def main_is_active() -> bool:
+        return QtWidgets.QApplication.activeWindow() is shell.window
+
+    shell.window.activateWindow()
+    if active == "before the click":
+        qtbot.waitUntil(main_is_active, timeout=5000)
+    _press_button(qtbot, shell.messages.dismiss_button, "click")
+    qtbot.waitUntil(main_is_active, timeout=5000)
+    assert asked == [True] and _focus().window() is shell.window
+    qtbot.keyClick(_focus(), QtCore.Qt.Key.Key_Space)
+    assert curating.project.curation_label(curating.keys[1]) == 1
+    assert shell.section == "curate"
+
+
+def test_a_line_that_hides_a_button_takes_no_focus_from_a_floating_dock(curating, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    shell, center = curating.shell, curating.shell.messages
+    shell._browser_dock.setFloating(True)
+    box = shell._molecule_view.go_to_field
+    earlier = shell.trace_dock.widget
+    earlier.setFocus()
+    center.post("Exported a.csv", Level.INFO, action=("Open folder", lambda: None))
+    center.action_button.setFocus()
+    box.window().activateWindow()
+    box.setFocus()
+    qtbot.waitUntil(
+        lambda: QtWidgets.QApplication.activeWindow() is box.window() and _focus() is box,
+        timeout=5000,
+    )
+    assert shell.window.focusWidget() is center.action_button  # for when the window is next used
+    shell._status("Molecule mol-1 (2/3)")
+    assert center.action_button.isHidden() and _focus() is box
+    shell.window.activateWindow()
+    qtbot.waitUntil(lambda: _focus() is not box, timeout=5000)
+    # The control of this window that had the focus before the button, not the section bar.
+    assert _focus() is earlier
 
 
 def test_a_closed_dialog_is_not_the_control_to_go_back_to(curating, qtbot) -> None:

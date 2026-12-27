@@ -42,7 +42,7 @@ import logging
 import os
 import re
 import weakref
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from logging.handlers import RotatingFileHandler
@@ -519,9 +519,10 @@ class MessageCenter:
         self._buttons = (self._action_button, self._show, self._dismiss)
         for button in self._buttons:
             self._status_bar.addPermanentWidget(button)
-        # The control that had the focus before one of the buttons took it, held weakly, whether
-        # Tab took it there, and the controls for when that one is gone (#2504).
-        self._before: Callable[[], Any] = lambda: None
+        # The control where the person last was, held weakly; whether another window gave the
+        # focus to the one that has it now; and whether Tab took it to a button (#2504).
+        self._origin: Callable[[], Any] = lambda: None
+        self._given = False
         self._tabbed = False
         self._main_controls = main_controls or (lambda: ())
         _follow_focus(self)
@@ -701,18 +702,33 @@ class MessageCenter:
         self._action_button.setVisible(offered is not None)
         self._show_latest()
 
-    def _note_focus(self, old: Any, new: Any, tabbed: bool) -> None:
-        """Keep the control that gives the focus to one of the buttons, and if Tab moved it."""
-        if new not in self._buttons or old is None or old in self._buttons:
-            return
-        from pyqtgraph.Qt import QtCore
+    def _note_focus(self, old: Any, new: Any, tabbed: bool) -> bool:
+        """Keep the control where the person was before one of the buttons took the focus.
 
-        # A floating dock is a tool window. A dialog that closes gives the focus back to the
-        # button, and is not a place to return to.
-        window = old.window()
-        if window is self._window or window.windowType() == QtCore.Qt.WindowType.Tool:
-            self._before = weakref.ref(old)
+        A click on a button from a floating dock first makes this window active, and Qt gives
+        the focus to the control that had it last there. The person was not at that control
+        until they use it. Return whether that is to be watched for.
+        """
+        from pyqtgraph.Qt import QtCore, isQObjectAlive
+
+        tool = QtCore.Qt.WindowType.Tool  # the window of a floating dock
+        if old is not None and old in self._buttons:
+            return False
+        # A dialog that closes gives the focus back, and is not a place to return to.
+        window = None if old is None or self._given else old.window()
+        if window is not None and (window is self._window or window.windowType() == tool):
+            self._origin = weakref.ref(old)
+        self._given = False
+        if new is None:
+            return False
+        if new in self._buttons:
             self._tabbed = tabbed
+            return False
+        origin = self._origin()
+        if origin is not None and isQObjectAlive(origin):
+            moved = old is None or old.window() is not new.window()
+            self._given = moved and origin.window().windowType() == tool
+        return self._given
 
     def _give_focus_back(self, button: Any) -> None:
         """Move the focus off ``button``, which is about to hide (#2504).
@@ -721,16 +737,31 @@ class MessageCenter:
         bar, where Space opens a section. After Tab, the control before is only the neighbour
         of the button in that order, and not where the person was, so the main control is first.
         """
-        controls = [[self._before()], self._main_controls()]
-        if self._tabbed:
-            controls.reverse()
-        control = next((c for part in controls for c in part if self._takes_focus(c)), None)
+        from pyqtgraph.Qt import QtWidgets
+
+        def usable() -> Iterator[Any]:
+            groups = [[self._origin()], self._main_controls()]
+            for group in reversed(groups) if self._tabbed else groups:
+                yield from filter(self._takes_focus, group)
+
+        # In a floating dock or a dialog now: the button is only where this window was left.
+        current = QtWidgets.QApplication.focusWidget()
+        elsewhere = current is not None and current.window() is not self._window
+        control = current if elsewhere else next(usable(), None)
         if control is None:
             return
-        focused = button.hasFocus()
         control.setFocus()
-        if focused and control.window() is not self._window:
-            control.window().activateWindow()  # a floating dock gets the keys only then
+        if control.window() is self._window:
+            return
+        # A desktop can refuse to activate the other window (Sway does by default). A control
+        # of this window has the keys until then.
+        here = next((c for c in usable() if c.window() is self._window), None)
+        if here is not None:
+            here.setFocus()
+        if elsewhere:
+            control.setFocus()
+        if current is not None:
+            control.window().activateWindow()
 
     def _takes_focus(self, control: Any | None) -> bool:
         """Whether ``control`` still exists, is in sight and is enabled."""
@@ -1091,25 +1122,47 @@ def _opening_filter(panel: MessagesPanel) -> Any:
 
 def _follow_focus(center: MessageCenter) -> None:
     """Tell ``center`` of each move of the focus, for as long as its status bar exists."""
-    from pyqtgraph.Qt import QtCore, QtWidgets
+    from pyqtgraph.Qt import QtCore, QtWidgets, isQObjectAlive
 
     held = weakref.ref(center)  # weak, as in the status-bar filter
     tab = (QtCore.Qt.FocusReason.TabFocusReason, QtCore.Qt.FocusReason.BacktabFocusReason)
+    kinds = QtCore.QEvent.Type
+    # The curation keys take a press before a control sees it, but not the event ahead of it.
+    use = (kinds.ShortcutOverride, kinds.KeyPress, kinds.MouseButtonPress)
 
     class _Follower(QtCore.QObject):
         tabbed = False
+        watched: Any = None
 
-        def eventFilter(self, _watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
-            # Only this event has the reason. A button gets it before the signal comes.
-            if event.type() == QtCore.QEvent.Type.FocusIn:
-                self.tabbed = event.reason() in tab
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+            shown, kind = held(), event.type()
+            if shown is None:
+                return False
+            if watched in shown._buttons:
+                # Only this event has the reason. A button gets it before the signal comes.
+                if kind == kinds.FocusIn:
+                    self.tabbed = event.reason() in tab
+            elif kind in use:
+                shown._given = False
+                self.watch(None)
             return False
+
+        def watch(self, control: Any | None) -> None:
+            """See the keys and clicks of ``control``, and of no other one."""
+            last = None if self.watched is None else self.watched()
+            self.watched = None if control is None else weakref.ref(control)
+            for part, act in ((last, "removeEventFilter"), (control, "installEventFilter")):
+                if part is None or not isQObjectAlive(part):
+                    continue
+                getattr(part, act)(self)
+                if isinstance(part, QtWidgets.QAbstractScrollArea):
+                    getattr(part.viewport(), act)(self)  # it gets the clicks
 
         @QtCore.Slot(QtWidgets.QWidget, QtWidgets.QWidget)
         def follow(self, old: Any, new: Any) -> None:
             shown = held()
             if shown is not None:
-                shown._note_focus(old, new, self.tabbed)
+                self.watch(new if shown._note_focus(old, new, self.tabbed) else None)
 
     follower = _Follower(center._status_bar)
     for button in center._buttons:

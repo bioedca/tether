@@ -3701,19 +3701,17 @@ class TetherShell:
         """The controls to try for the focus when the one that had it is gone (#2504).
 
         The molecule list is first in Curate and correct. The controls of the section's page
-        that Tab reaches follow, in that order.
+        that Tab reaches follow.
         """
-        from pyqtgraph.Qt import QtCore
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
         if self._section == CURATE_SECTION:
             yield self._molecule_list
-        page = self._section_pages[self._section]
-        control = page.nextInFocusChain()
-        while control is not page:
-            tabbed = control.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus
-            if tabbed and page.isAncestorOf(control):
+        # Not along ``nextInFocusChain``: PySide makes the control that it returns a child of
+        # the one before, so the wrapper of the window can die with some other control.
+        for control in self._section_pages[self._section].findChildren(QtWidgets.QWidget):
+            if control.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus:
                 yield control
-            control = control.nextInFocusChain()
 
     @property
     def messages_panel(self) -> Any:
