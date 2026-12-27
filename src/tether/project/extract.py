@@ -130,6 +130,7 @@ from tether.extract_choices import (
     PREALIGN_MODES,
 )
 from tether.imaging.calibrate import (
+    HALVES_EXCHANGED,
     NewerMapFileError,
     OverGateRegistrationWarning,
     RegistrationMap,
@@ -976,6 +977,7 @@ def _map_file_registration_map(map_path: str | os.PathLike[str]) -> Registration
     # The file's own default frame steps are the map's default (#1435); a key inherited in
     # the provenance (a calibration saved with save_project_map) is not.
     provenance.pop(_MAP_FRAME_STEPS, None)
+    provenance.pop(HALVES_EXCHANGED, None)  # it is this file's map, however the file was made
     if asset.frame_steps is not None:
         provenance[_MAP_FRAME_STEPS] = str(asset.frame_steps)
     return replace(reg_map, provenance=provenance)

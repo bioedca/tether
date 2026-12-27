@@ -268,6 +268,25 @@ def test_a_map_file_is_used_again_from_the_project(tmp_path: Path) -> None:
     assert back.reference_geometry == used.reference_geometry
 
 
+def test_the_saved_file_of_an_exchanged_map_names_that_map_only(tmp_path: Path) -> None:
+    movie, project = _movie(tmp_path), tmp_path / "experiment.tether"
+    made = extract_movie(movie, tmp_path / "native.tether", options=_options())
+    first = tmp_path / "first.npz"
+    save_project_map(tmp_path / "native.tether", made.calibration_id, first)
+    extract_movie(movie, project, options=_options(), map_path=first)
+    exchanged = _exchange(project, movie).extraction.calibration_id
+    saved = save_project_map(project, exchanged, tmp_path / "saved.npz")
+
+    # Extracted with the saved file, the map is the one of that file ...
+    other = tmp_path / "other.tether"
+    used = extract_movie(movie, other, options=_options(), map_path=tmp_path / "saved.npz")
+    again = save_project_map(other, used.calibration_id, tmp_path / "again.npz")
+    assert again.map_id == saved.map_id
+    # ... and the exchanged one is not, although it is the first map again.
+    back = _exchange(other, movie).extraction.calibration_id
+    assert save_project_map(other, back, tmp_path / "back.npz").map_id != saved.map_id
+
+
 def _first_calibration(project: Path) -> str:
     inputs = read_generation(project, _movie_id(project), 1).generation.inputs
     return inputs["map"]["calibration_id"]
@@ -333,6 +352,27 @@ def test_a_movie_pair_has_no_halves(tmp_path: Path) -> None:
     assert "is a movie pair" in _refusal(project)
     with lock.publish_lock(project) as guard, pytest.raises(CommandFailed, match="movie pair"):
         exchange_halves(project, _movie_id(project), donor, publish_guard=guard)
+
+
+def test_two_crops_of_a_pair_that_change_sides_are_no_exchange(tmp_path: Path) -> None:
+    """The crops cut two files, so the same place in the other file is another spot."""
+    stack, project = _stack(), tmp_path / "pair.tether"
+    donor = _write(tmp_path / "donor.tif", stack)
+    acceptor = _write(tmp_path / "acceptor.tif", stack + 1.0)
+    left, right = (ChannelRecipe.parse(f"crop 1 {x} 124 {x + 63}") for x in (1, 65))
+    pair = {"options": _options(), "acceptor_movie": acceptor}
+    extract_movie(donor, project, donor_recipe=left, acceptor_recipe=right, **pair)
+    with lock.publish_lock(project) as guard:
+        summary = reextract_movie(
+            project,
+            donor,
+            donor_recipe=right,
+            acceptor_recipe=left,
+            publish_guard=guard,
+            **pair,
+        )
+    assert summary.extraction.n_molecules == len(_DONOR)
+    assert (summary.n_carried, summary.generation.match_px) == (0, GENERATION_MATCH_PX)
 
 
 def test_a_registration_that_was_over_its_gate_may_be_so_again(tmp_path: Path) -> None:

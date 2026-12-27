@@ -850,8 +850,8 @@ def _halves_exchanged(previous_movie: Any, new_movie: Any) -> bool:
 
     Each channel's part of the raw camera frame is read from the two ``/movies`` rows
     (#1953). The halves are exchanged when each new part shares more pixels with the other
-    previous part than with its own. The two channels of a movie pair are both the whole
-    frame, so a pair is never exchanged.
+    previous part than with its own. This is for a movie with both channels in each frame: the
+    parts of a movie pair are of two files, so where they lie says nothing.
     """
 
     def part(row: Any, channel: str) -> tuple[np.ndarray, np.ndarray]:
@@ -1104,7 +1104,12 @@ def write_generation(
         previous_molecules = f["molecules"][TABLE][old_rows]
         movie_row = _build_movie_row(movie)
         movie_row["frame_time"] = stored_movie["frame_time"]
-        exchanged = _halves_exchanged(stored_movie, movie_row[0])
+        # The content hash of a pair names its two files in order, so they never change places.
+        pair = any(
+            "movie_pair" in profile
+            for profile in (previous.inputs.get("options") or {}, settings or {})
+        )
+        exchanged = not pair and _halves_exchanged(stored_movie, movie_row[0])
         if match_px is None:
             # After an exchange, the previous position is where the map put the acceptor, and
             # the new one is the spot found there. The colocalization distance is what makes
