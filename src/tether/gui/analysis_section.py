@@ -494,6 +494,9 @@ _FOOTER_TIP = (
     "you wrote it."
 )
 
+#: The width, in pixels, that the dialog of *Edit footer…* opens with (#946).
+_FOOTER_DIALOG_WIDTH = 560
+
 #: What the notice says when a layer control is used with no layer selected (#1975).
 _NO_LAYER_STYLE = "Select a series in the layer list to change its name or its color."
 
@@ -1484,13 +1487,15 @@ class AnalysisSection:
 
     def _build_footer_menu(self) -> QtWidgets.QToolButton:
         """Build the menu that edits the figure's footer, hides it or restores it (#946)."""
-        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
 
         self._footer_button = QtWidgets.QToolButton()
         self._footer_button.setObjectName("analysis-footer")
         self._footer_button.setAccessibleName("Footer")
         self._footer_button.setToolTip(_FOOTER_TIP)
         self._footer_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        # With the default settings of a Mac, Tab passes over a tool button of Qt's own policy.
+        self._footer_button.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         menu = QtWidgets.QMenu(self._footer_button)
         menu.addAction("Edit footer…").triggered.connect(lambda _c=False: self.edit_footer())
         self._show_footer = menu.addAction("Show footer")
@@ -1859,14 +1864,10 @@ class AnalysisSection:
         The dialog starts from the text on the figure, or from the one that was hidden. An
         empty text hides the footer, and the default text makes it follow the plot again.
         """
-        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
-
         default = self._outcome.footer
         shown = self.settings.get("footer") or self._hidden_footers.get(self.plot_id) or default
-        text, accepted = QtWidgets.QInputDialog.getMultiLineText(
-            self._widget, "Edit footer", "The text under the plot:", shown
-        )
-        if not accepted:
+        text = self._ask_footer(shown)
+        if text is None:
             return None
         text = text.strip()
         try:
@@ -1874,6 +1875,25 @@ class AnalysisSection:
         except ValueError as exc:
             self._notice.setText(f"The footer was not changed: {exc}.")
             return None
+
+    def _ask_footer(self, text: str) -> str | None:
+        """Show ``text`` in a dialog, in whole lines, and return the edited text, if any."""
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        dialog = QtWidgets.QInputDialog(self._widget)
+        dialog.setWindowTitle("Edit footer")
+        dialog.setLabelText("The text under the plot:")
+        dialog.setOption(QtWidgets.QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+        dialog.setTextValue(text)
+        # Qt wraps no line here, and a footer is one long line.
+        field = dialog.findChild(QtWidgets.QPlainTextEdit)
+        field.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.WidgetWidth)
+        dialog.resize(_FOOTER_DIALOG_WIDTH, dialog.sizeHint().height())
+        try:
+            accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
+            return dialog.textValue() if accepted else None
+        finally:
+            dialog.deleteLater()
 
     def show_footer(self, shown: bool) -> PlotOutcome:
         """Show or hide the footer of the plot (#946). Your own text comes back with it."""

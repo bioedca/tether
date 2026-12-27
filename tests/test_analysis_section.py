@@ -2513,16 +2513,19 @@ def _footer_actions(section) -> dict[str, object]:
 
 @pytest.fixture
 def footer_dialog(monkeypatch):
-    """Stand in for the dialog of *Edit footer…*: it records its text and gives ``answer``."""
+    """Answer the dialog of *Edit footer…*: record its text, then give ``answer``."""
     from pyqtgraph.Qt import QtWidgets
 
-    dialog = SimpleNamespace(opened=[], answer=("", True))
+    dialog = SimpleNamespace(opened=[], answer=("", True), look=lambda _dialog: None)
 
-    def ask(_parent, _title, _label, text):
-        dialog.opened.append(text)
-        return dialog.answer
+    def answer(shown):
+        dialog.opened.append(shown.textValue())
+        dialog.look(shown)
+        text, accepted = dialog.answer
+        shown.setTextValue(text)
+        return QtWidgets.QDialog.DialogCode(int(accepted))
 
-    monkeypatch.setattr(QtWidgets.QInputDialog, "getMultiLineText", ask)
+    monkeypatch.setattr(QtWidgets.QInputDialog, "exec", answer)
     return dialog
 
 
@@ -2575,6 +2578,49 @@ def test_the_footer_dialog_starts_from_the_text_and_can_be_cancelled(
     section.reset_settings()
     section.show_footer(False)
     assert drawn_footer(section.show_footer(True).figure) == default
+
+
+def test_the_footer_dialog_shows_the_whole_text(section, dynamic_path, footer_dialog) -> None:
+    """A footer is one long line, so the dialog wraps it (live check of #2309)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    def look(dialog) -> None:
+        dialog.show()
+        (field,) = dialog.findChildren(QtWidgets.QPlainTextEdit)
+        assert field.isVisible() and dialog.windowTitle() == "Edit footer"
+        assert field.horizontalScrollBar().maximum() == 0
+        assert field.verticalScrollBar().maximum() == 0
+        looked.append(dialog)
+
+    looked: list = []
+    footer_dialog.look, footer_dialog.answer = look, ("", False)
+    section.set_project(dynamic_path)
+    section.edit_footer()
+    assert looked and len(footer_dialog.opened[0]) > 100
+
+
+def test_tab_reaches_the_footer_button_with_the_settings_of_a_mac(
+    qtbot, section, dynamic_path
+) -> None:
+    """By default, Tab on a Mac stops at text fields and lists, and at each strong focus."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    section.set_project(dynamic_path)
+    hints = QtWidgets.QApplication.styleHints()
+    before = hints.tabFocusBehavior()
+    hints.setTabFocusBehavior(QtCore.Qt.TabFocusBehavior(3))  # text controls and lists
+    try:
+        with qtbot.waitActive(section.widget):
+            section.widget.show()
+            section.widget.activateWindow()
+        section.label_edit.setFocus()
+        reached = []
+        while (at := QtWidgets.QApplication.focusWidget()) not in reached:
+            reached.append(at)
+            qtbot.keyClick(at, QtCore.Qt.Key.Key_Tab)
+    finally:
+        hints.setTabFocusBehavior(before)
+    assert section.label_edit in reached and section.footer_button in reached
 
 
 @pytest.mark.parametrize("restore", ["menu", "dialog"])
