@@ -1747,9 +1747,12 @@ def footer_height(figure: Figure) -> float:
 
     It is that of the lines and of the space that the layout keeps above and below them, or
     ``0.0`` with no footer. The footer wraps at the width of the figure, so a narrower figure
-    has a higher one.
+    has a higher one. The lines under a title wrap too, and what that adds to their height
+    counts here (#2321). So a caller that gives the figure this height more keeps the plot
+    readable at each width.
     """
-    return float(_plot_export()._footer_height(figure))
+    export = _plot_export()
+    return float(export._footer_height(figure) + export._wrapped_height(figure))
 
 
 def _seconds(dt: float | None) -> str:

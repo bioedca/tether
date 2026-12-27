@@ -110,7 +110,7 @@ Population:
   state of the idealization. It needs a fit.
 - **Time-vs-signal heatmap**: FRET efficiency against time, all molecules together.
 - **State-number distribution**: How many molecules visit one state, two states and so on. It
-  needs a fit.
+  needs a fit. With one layer, the number of molecules, `N`, is under the title.
 
 Kinetics:
 
