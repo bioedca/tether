@@ -103,6 +103,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.snapshots
 
+::: tether.services.snapshots_read
+
 ::: tether.services.sources
 
 ::: tether.services.status

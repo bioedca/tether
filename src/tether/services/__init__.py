@@ -132,6 +132,14 @@ from tether.services.scan_compare import (
     SelectFitRequest,
     SelectFitResult,
 )
+from tether.services.snapshots_read import (
+    ResultsExportRequest,
+    ResultsExportResult,
+    ResultsListRequest,
+    ResultsListResult,
+    ResultsShowRequest,
+    ResultsShowResult,
+)
 
 __all__ = [
     "COMMANDS",
@@ -206,6 +214,12 @@ __all__ = [
     "Request",
     "RequestError",
     "RequestRefused",
+    "ResultsExportRequest",
+    "ResultsExportResult",
+    "ResultsListRequest",
+    "ResultsListResult",
+    "ResultsShowRequest",
+    "ResultsShowResult",
     "ReturnLegRequest",
     "ReturnLegResult",
     "SaveCompositionRequest",

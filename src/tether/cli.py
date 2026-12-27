@@ -135,6 +135,18 @@ from tether.cli_maps import (
     run_map_create,
     run_map_show,
 )
+from tether.cli_results import (
+    RESULTS_ROUTE,
+    add_results_export_parser,
+    add_results_list_parser,
+    add_results_show_parser,
+    results_export_request,
+    results_list_request,
+    results_show_request,
+    run_results_export,
+    run_results_list,
+    run_results_show,
+)
 from tether.cli_scan import (
     SCAN_ROUTE,
     add_scan_list_parser,
@@ -2850,6 +2862,9 @@ _ROUTES: dict[str, _Route] = {
     "scan list": _Route(add_scan_list_parser, scan_list_request, run_scan_list),
     "scan report": _Route(add_scan_report_parser, scan_report_request, run_scan_report),
     "scan select": _Route(add_scan_select_parser, scan_select_request, run_scan_select),
+    "results list": _Route(add_results_list_parser, results_list_request, run_results_list),
+    "results show": _Route(add_results_show_parser, results_show_request, run_results_show),
+    "results export": _Route(add_results_export_parser, results_export_request, run_results_export),
     "compute-feature-values": _Route(
         _add_compute_feature_values_parser,
         _compute_feature_values_request,
@@ -3305,6 +3320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or getattr(args, DEPOSIT_ROUTE, None)
         or getattr(args, SCAN_ROUTE, None)
         or getattr(args, SET_ROUTE, None)
+        or getattr(args, RESULTS_ROUTE, None)
         or getattr(args, IDEALIZE_ROUTE, None)
         or command
     )

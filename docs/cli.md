@@ -39,6 +39,7 @@ The command line has these subcommands:
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
 | [`tether set`](#tether-set) | Makes, changes, freezes and shows an analysis set. |
 | [`tether scan`](#tether-scan) | Fits an analysis set with several model families and state counts, compares the fits and selects the active one. |
+| [`tether results`](#tether-results) | Lists, shows and exports the results of a project. |
 | [`tether compute-feature-values`](#tether-compute-feature-values) | Computes the feature values that the ranker and the similar-trace search read. |
 | [`tether metadata`](#tether-metadata) | Shows or gives the frame time, the pixel size and the channel roles of the movies of a project. |
 | [`tether export`](#tether-export) | Writes the molecule table, the trace text file or a subset project. |
@@ -3042,7 +3043,7 @@ The stages, in the order of the workflow, and the section of the application tha
 | `corrections` | corrections | Curate and correct | the correction state is `ANALYSIS_READY` |
 | `analysis_sets` | analysis sets | Analyze | not available in this version |
 | `fits` | fits | Analyze | the project has a fit and no fit is stale, or it has only candidates of a model scan and one is not stale |
-| `results` | results | Analyze | not available in this version |
+| `results` | results | Analyze | the project has a result, and at least one result is not stale |
 | `deposit` | deposit | Deposit | not available in this version |
 
 Each stage has one of these states:
@@ -3066,6 +3067,11 @@ With at least one candidate that is not stale, the stage stays `ready`. Its deta
 number of stale ones, for example `3 scan candidates, 1 stale`. Tether finds a stale candidate by
 the same rule that refuses it as the active fit. For this it reads the traces of the molecules of
 the candidates, also those in a linked project.
+
+The results stage counts the [results](#tether-results) of the project. It is `stale` when every
+result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
+the number of stale ones. A project can be complete with no result, so a results stage that is
+`not started` is never the next step.
 
 The corrections stage also names the correction state of the project
 ([the correction states](reference/tether-format.md#correction-states),
@@ -3099,7 +3105,7 @@ terminal. The error of a job that holds several lines shows on one line.
    successfully after its latest attempt,
 2. a running job to wait for,
 3. the first stale stage,
-4. the first stage that is not ready.
+4. the first stage that is not ready, but not the results stage.
 
 Once curation is ready, the corrections come before a stale stage after them, such as a
 stale fit. A fit made before the corrections apply goes stale again when they do.
@@ -3134,7 +3140,7 @@ out/movie_010.tether
   Analyze
     analysis sets: not available in this version (#935)
     fits: stale (1 model)
-    results: not available in this version (#944)
+    results: not started (no result)
   Deposit
     deposit: not available in this version (#956)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
@@ -3941,6 +3947,104 @@ exp.tether: the active fit is all_vbconhmm_K2, selected by A. Curator
     all_vbconhmm_K2: 2 states, 6973.46, rank 1, ACTIVE
     all_vbconhmm_K3: 3 states, 6946.85, rank 2
 Report: runs/fits.json
+```
+
+## `tether results`
+
+List, show and export the [result snapshots](reference/tether-format.md#result-snapshots) of a
+project. A result is the record of one exported figure. It says what the figure was drawn from, and
+it holds the data tables and the checksum of each file. One subcommand has three forms:
+
+| Form | What it does |
+|---|---|
+| [`tether results list`](#tether-results-list) | Prints one line for each result. |
+| [`tether results show`](#tether-results-show) | Prints the record of one result. |
+| [`tether results export`](#tether-results-export) | Writes the data tables and the record of one result to a folder. |
+
+**The project does not hold the figures.** It holds the data tables and the record. So no form
+writes a PDF, SVG or PNG file. Keep the files of the first export. The record has the SHA-256 of
+each one, so you can check that a file is the one of the result.
+
+Each form opens the project read-only and takes no lock. A stale result stays in the list, and you
+can show and export it.
+
+**Exit codes:**
+
+- `0`: the command is done.
+- `1`: the command failed. For example, a stored table does not match its checksum. A subset export
+  has the record of a result but not its tables, so its result cannot be exported.
+- `2`: bad command-line arguments, or a refusal. Nothing was written.
+
+## `tether results list`
+
+```text
+tether results list [-h] [--json] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that has the results. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+Each line gives the number of the result, its plot, its analysis set and the time of the figure. A
+stale result has `STALE` and the reason.
+
+## `tether results show`
+
+```text
+tether results show [-h] [--json] project result
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that has the result. |
+| `result` | *(required)* | The number of the result. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+With `--json`, the key `record` holds the stored record with all its keys
+([result snapshots](reference/tether-format.md#result-snapshots)).
+
+### Example — one result
+
+```console
+$ tether results show exp.tether 3
+result 3: population_apparent_e_histogram, WT version 1, 2026-12-27T21:10:42+00:00
+  res-6b2d9e4f8a1c4735b0d6e2f9a8c3b517, saved by A. Curator, 2026-12-27T21:10:43.512201+00:00
+  series WT: 371 molecules
+  figure pdf: fig2.pdf, 18344 bytes, sha256 5d0c…
+  table data: fig2.csv, 2210 bytes, sha256 91fe…
+  provenance: fig2.provenance.json, 4120 bytes, sha256 c37a…
+  footer: The plot shows apparent E. …
+```
+
+The checksums and the footer are cut here. The command prints them whole.
+
+## `tether results export`
+
+```text
+tether results export [-h] -o FOLDER [--force] [--json] project result
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that has the result. |
+| `result` | *(required)* | The number of the result. |
+| `-o FOLDER`, `--output FOLDER` | *(required)* | The folder to write to. Tether makes it when it is not there. |
+| `--force` | off | Replace the files of these names that are there. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The command writes each data table with the name and the exact bytes of the first export. It also
+writes `result-<number>.json`, the stored record. Tether writes all the files or none. Without
+`--force`, it refuses a folder that has a file with one of the names.
+
+### Example — write the tables of a result
+
+```console
+$ tether results export exp.tether 3 -o tables
+exp.tether: result 3
+  table data: tables/fig2.csv
+  record: tables/result-3.json
+  The project does not hold the figure files; the record names them.
 ```
 
 ## `tether compute-feature-values`
@@ -4875,6 +4979,9 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether scan list` | `tether.services.scan_compare.ListFitsRequest` (version 1) | `tether.services.scan_compare.FitListResult` | list the scan candidates with their scores, their ranks and the active fit |
 | `tether scan report` | `tether.services.scan_compare.ReportFitsRequest` (version 1) | `tether.services.scan_compare.FitReportResult` | write the comparison of the scan candidates to a report |
 | `tether scan select` | `tether.services.scan_compare.SelectFitRequest` (version 1) | `tether.services.scan_compare.SelectFitResult` | select a scan candidate as the active fit of an analysis-set version |
+| `tether results list` | `tether.services.snapshots_read.ResultsListRequest` (version 1) | `tether.services.snapshots_read.ResultsListResult` | list the result snapshots of a .tether project |
+| `tether results show` | `tether.services.snapshots_read.ResultsShowRequest` (version 1) | `tether.services.snapshots_read.ResultsShowResult` | print the record of a result snapshot |
+| `tether results export` | `tether.services.snapshots_read.ResultsExportRequest` (version 1) | `tether.services.snapshots_read.ResultsExportResult` | write the data tables and the record of a result snapshot to a folder |
 | `tether compute-feature-values` | `tether.services.feature_values.ComputeFeatureValuesRequest` (version 1) | `tether.services.feature_values.ComputeFeatureValuesResult` | compute the feature values that the ranker and the similar-trace search read |
 | `tether map` | `tether.services.maps.MapCreateRequest` (version 1) | `tether.services.maps.MapCreateResult` | make a channel map file (.npz) from a bead video or image, with its report |
 | `tether map check` | `tether.services.maps.MapCheckRequest` (version 1) | `tether.services.maps.MapCheckResult` | check whether a map file may register a movie (the reuse check) |

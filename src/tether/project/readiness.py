@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 from tether.project.summary import ProjectSummaryError
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from os import PathLike
 
     from tether.project.correction_states import CorrectionStatus
@@ -84,7 +85,7 @@ STAGES: tuple[tuple[str, str, str, int | None], ...] = (
     ("corrections", "corrections", "curate", None),
     ("analysis_sets", "analysis sets", "analyze", 935),
     ("fits", "fits", "analyze", None),
-    ("results", "results", "analyze", 944),
+    ("results", "results", "analyze", None),
     ("deposit", "deposit", "deposit", 956),
 )
 
@@ -134,6 +135,11 @@ _RESCAN_ACTION = (
     "freeze a new version of the analysis set, if its latest one is out of date, and scan it "
     "again (tether scan run PROJECT SET)"
 )
+
+_RESULT_ACTION = "export a figure of the latest frozen version of an analysis set as a result"
+#: A project can be complete without these: nobody must export a result from each project. They
+#: are the next step only when a record of them is stale.
+_OPTIONAL_STAGES = frozenset({"results"})
 
 #: What to do next in each correction state of G03; ``""`` where nothing is left to do.
 _CORRECTION_ACTIONS = {
@@ -527,6 +533,19 @@ def _fits_stage(
     return StageState.STALE, detail, ", then ".join(actions)
 
 
+def _results_stage(
+    results: Collection[str], marked: Collection[str]
+) -> tuple[StageState, str, str]:
+    """Return the stage of the result snapshots: one current result is enough (#944)."""
+    if not results:
+        return StageState.NOT_STARTED, "no result", _RESULT_ACTION
+    detail = _plural(len(results), "result")
+    n_stale = sum(instance in marked for instance in results)
+    if n_stale == len(results):
+        return StageState.STALE, detail, _RESULT_ACTION
+    return StageState.READY, f"{detail}, {n_stale} stale" if n_stale else detail, ""
+
+
 def _job_status(job: JobRecord) -> JobStatus:
     return JobStatus(
         job_id=job.job_id,
@@ -741,8 +760,12 @@ def _next_step(stages: tuple[StageReadiness, ...], jobs: list[JobRecord]) -> Nex
         # are done, only a stale stage up to them comes before them.
         last = order.index("corrections")
         stale = [s for s in stale if order.index(s.key) <= last]
-    for stage in stale or open_stages:
+    for stage in stale or [s for s in open_stages if s.key not in _OPTIONAL_STAGES]:
         return NextStep(stage.key, stage.section, stage.action)
+    if open_stages:
+        names = ", ".join(s.name for s in open_stages)
+        text = f"nothing: each stage that a project needs is ready ({names}: optional)"
+        return NextStep(None, None, text)
     return NextStep(None, None, "nothing: every stage available in this version is ready")
 
 
@@ -761,6 +784,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     from tether.project import dependency_graph as graph  # noqa: PLC0415
     from tether.project import deposits as deposit_records  # noqa: PLC0415
     from tether.project.generation_reconcile import reconciliation_counts  # noqa: PLC0415
+    from tether.project.snapshots import result_instances  # noqa: PLC0415
     from tether.project.summary import read_project_summary  # noqa: PLC0415
 
     given = os.fspath(path)
@@ -782,7 +806,9 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
         stored_jobs = jobs.read_jobs(store)
         job_records = tuple(_job_status(j) for j in stored_jobs)
         recorded = jobs.read_recorded_inputs(store)
-        marks = _outstanding(jobs.read_stale_marks(store), recorded)
+        every_mark = jobs.read_stale_marks(store)
+        marks = _outstanding(every_mark, recorded)
+        results = result_instances(store)
         changed = _compared(store, recorded)
         reconciliation = reconciliation_counts(store)
         listing, applied = correction_versions._versions_and_applied(store)
@@ -843,9 +869,14 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     computed["curation"] = _curation_stage(summary, finished, rule, open_movies)
     computed["corrections"] = _corrections_stage(correction)
     computed["fits"] = _fits_stage(summary, imported, candidates)
+    computed["results"] = _results_stage(
+        results, {m.instance for m in every_mark if m.node == "result_snapshot"}
+    )
     stale_stages = {s.stage for s in stale}
     if candidates:  # the stage counts the stale ones itself, and one current one is enough
         stale_stages.discard("fits")
+    if results:
+        stale_stages.discard("results")
     running = {j.stage for j in job_records if j.state == "running"}
     stages: list[StageReadiness] = []
     for key, name, section, issue in STAGES:

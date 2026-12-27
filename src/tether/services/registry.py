@@ -39,6 +39,7 @@ from tether.services import (
     review,
     scan,
     scan_compare,
+    snapshots_read,
 )
 from tether.services.base import Request, RequestError, request_from_mapping
 
@@ -206,6 +207,27 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         run=scan_compare.select,
         summary="select a scan candidate as the active fit of an analysis-set version",
         approval_steps=("fit.select",),
+    ),
+    ServiceCommand(
+        name="results list",
+        request_type=snapshots_read.ResultsListRequest,
+        result_type=snapshots_read.ResultsListResult,
+        run=snapshots_read.run_list,
+        summary="list the result snapshots of a .tether project",
+    ),
+    ServiceCommand(
+        name="results show",
+        request_type=snapshots_read.ResultsShowRequest,
+        result_type=snapshots_read.ResultsShowResult,
+        run=snapshots_read.run_show,
+        summary="print the record of a result snapshot",
+    ),
+    ServiceCommand(
+        name="results export",
+        request_type=snapshots_read.ResultsExportRequest,
+        result_type=snapshots_read.ResultsExportResult,
+        run=snapshots_read.run_export,
+        summary="write the data tables and the record of a result snapshot to a folder",
     ),
     ServiceCommand(
         name="compute-feature-values",
