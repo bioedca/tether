@@ -365,6 +365,141 @@ def test_reset_layout_returns_the_window_to_its_first_place(launch, qapp, usable
     assert window.pos() == first
 
 
+@pytest.fixture
+def two_screens(monkeypatch, qapp):
+    """Two screens side by side: ``large`` at scale 1 and ``small`` at 1.5, which a screen reports
+    as 2. ``go_to`` has the desktop put a window on one of them, as Wayland tells it to Qt."""
+    from types import SimpleNamespace
+
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    def _screen(area: tuple[int, int, int, int], scale: float) -> SimpleNamespace:
+        return SimpleNamespace(
+            availableGeometry=lambda: QtCore.QRect(*area), devicePixelRatio=lambda: scale
+        )
+
+    screens = SimpleNamespace(
+        large=_screen((0, 0, 1920, 1080), 1.0), small=_screen((1920, 0, 1366, 768), 2.0)
+    )
+    screens.now = screens.large
+    monkeypatch.setattr(QtWidgets.QMainWindow, "screen", lambda _window: screens.now)
+
+    def _go_to(window, screen) -> None:
+        screens.now = screen
+        handle = window.windowHandle()
+        handle.screenChanged.emit(handle.screen())
+        _settle(qapp)
+
+    screens.go_to = _go_to
+    return screens
+
+
+def _first_size_on(launch, two_screens, screen, folder: Path):
+    """The size of a first start on ``screen``."""
+    two_screens.now = screen
+    size = launch(folder / "alone" / "preferences.json").window.size()
+    two_screens.now = two_screens.large
+    return size
+
+
+@pytest.mark.parametrize("project", [False, True], ids=["no-project", "project"])
+def test_the_first_window_gets_the_size_of_the_screen_it_shows_on(
+    launch, tmp_path, qapp, two_screens, project
+) -> None:
+    """On Wayland the desktop chooses the screen, and Qt learns it after the window shows: the
+    window kept the size for the other screen, higher than its own (#2290)."""
+    wanted = _first_size_on(launch, two_screens, two_screens.small, tmp_path)
+    shell = launch()
+    first = shell.window.size()
+    assert first.height() > 768 > wanted.height()
+    if project:
+        shell.load_project(_store(tmp_path))
+        shell.set_section("curate")
+    shell.show()
+    _settle(qapp)
+    assert shell.window.size() == first
+    two_screens.go_to(shell.window, two_screens.small)
+    assert shell.window.isVisible()
+    assert shell.window.size() == wanted
+    assert two_screens.small.availableGeometry().contains(shell.window.geometry())
+    if project:
+        # The docks fit the new size: the traces keep half of the window (#1954).
+        assert 2 * shell.section_stack.width() >= shell.window.width()
+    # Once: the window goes back and keeps its size.
+    two_screens.go_to(shell.window, two_screens.large)
+    assert shell.window.size() == wanted
+
+
+def test_a_window_moved_to_another_screen_later_keeps_its_size(
+    launch, qapp, qtbot, two_screens
+) -> None:
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    first = shell.window.size()
+    qtbot.waitUntil(lambda: not shell._first_screen_timer.isActive())
+    two_screens.go_to(shell.window, two_screens.small)
+    assert shell.window.size() == first
+
+
+def test_a_window_that_the_desktop_gave_another_size_keeps_it(launch, qapp, two_screens) -> None:
+    """A desktop that tiles its windows chooses their size as well (#2290)."""
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    shell.window.resize(1360, 740)
+    two_screens.go_to(shell.window, two_screens.small)
+    assert (shell.window.width(), shell.window.height()) == (1360, 740)
+
+
+def test_a_restored_window_keeps_its_size_on_another_screen(launch, qapp, two_screens) -> None:
+    first = launch()
+    first.show()
+    _settle(qapp)
+    # Smaller than the offscreen screen: restoreGeometry shrinks a window that fills it.
+    first.window.resize(first.window.minimumSizeHint())
+    stored = first.window.size()
+    first.close()
+
+    second = launch()
+    second.show()
+    _settle(qapp)
+    assert second.window.size() == stored
+    two_screens.go_to(second.window, two_screens.small)
+    assert second.window.size() == stored
+
+
+def test_a_first_window_wider_than_its_wayland_screen_gets_the_size_of_that_screen(
+    launch, tmp_path, qapp, two_screens, monkeypatch
+) -> None:
+    """The window touched the screen beside its own, and Qt named that one. Only the scale that
+    the desktop gave the window told the right one (#2290)."""
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    wanted = _first_size_on(launch, two_screens, two_screens.small, tmp_path)
+    scale = [1.0]
+    monkeypatch.setattr(TetherShell, "_on_wayland", staticmethod(lambda: True))
+    monkeypatch.setattr(QtWidgets.QMainWindow, "devicePixelRatioF", lambda _window: scale[0])
+    monkeypatch.setattr(
+        QtGui.QGuiApplication,
+        "screens",
+        staticmethod(lambda: [two_screens.large, two_screens.small]),
+    )
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+    first = shell.window.size()
+    assert first.width() > two_screens.small.availableGeometry().width()
+    scale[0] = 1.5
+    qapp.sendEvent(shell.window, QtCore.QEvent(QtCore.QEvent.Type.DevicePixelRatioChange))
+    _settle(qapp)
+    assert two_screens.now is two_screens.large
+    assert shell.window.isVisible()
+    assert shell.window.size() == wanted != first
+
+
 @pytest.mark.parametrize("through", ["curate", "prepare", "analyze"])
 @pytest.mark.parametrize("screen", [(1920, 1040), (1366, 728)])
 def test_showing_the_curate_docks_keeps_the_window_width(
