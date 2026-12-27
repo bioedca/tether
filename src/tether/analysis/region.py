@@ -86,8 +86,17 @@ class PlotChangedError(ValueError):
 class PlotRegion:
     """A part of a plot: a range of its x axis, and one of its y axis where a bin has both.
 
-    The ranges are in the units of the axes. ``y`` is ``None`` for a histogram of E and for
-    the dwell times, whose y axis is a count.
+    ``y`` is ``None`` for a histogram of E and for the dwell times, whose y axis is a count.
+    The ranges are in the units of the axes. E is a ratio, so a range of E has no unit. A range
+    of time is in the unit of the frame duration that the result was made with, which is a field
+    of it: in seconds when that is the seconds per frame, and in frames when it is the default,
+    ``1.0``.
+
+    * ``Histogram1D``: ``x`` is E.
+    * ``Histogram2D``: ``x`` is the time from the start of the analysis window, in the unit that
+      ``time_dt`` sets, and ``y`` is E.
+    * ``TransitionDensityPlot``: ``x`` is the E before the transition, and ``y`` the E after it.
+    * ``DwellTimeAnalysis``: ``x`` is the dwell time, in the unit that ``dt`` sets.
     """
 
     x: tuple[float, float]
@@ -170,7 +179,10 @@ def molecules_in_region(
         ``population_time_signal_histogram2d``, ``population_transition_density``, or one
         state of ``population_dwell_times``.
     region
-        The part of the plot, in the units of its axes.
+        The part of the plot, in the units of its axes. An E, on either axis, has no unit. The
+        time of a ``Histogram2D`` is in the unit of ``result.time_dt``, and a dwell time in the
+        unit of ``result.dt``: seconds when that field is the seconds per frame, and frames
+        when it is the default, ``1.0``. [`PlotRegion`][] gives the ranges of each plot.
     model_name
         The idealization model, for a transition-density plot or dwell times.
     molecule_keys, include_rejected, include_stale

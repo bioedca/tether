@@ -3471,8 +3471,8 @@ families are `kmeans_vbhmm` and `vbfret`
 ([what each fit can be used for](reference/exports.md#what-each-fit-can-be-used-for)).
 
 **The scores.** The line of each candidate gives its score and the type of the score. `best` marks
-the largest score among the fits of one scan, one condition and one family. Scores of different
-families cannot be compared, because they are not the same quantity.
+the largest score among the fits of one scan, one condition and one family that read the same
+traces. Scores of different families cannot be compared, because they are not the same quantity.
 
 `kmeans_vbhmm` has no `best`, because its score does not compare state counts. For `vbfret`, Tether
 adds up the best score of each trace. Each trace can use fewer states than the state count, so a
@@ -3518,6 +3518,12 @@ the scan.
 
 Each fit takes the version that the scan took. When the set has a later version, or its data
 changed, the fit fails, and the message says why. Run a new scan then.
+
+For a set of apparent E, a new correction does not count as such a change, so the fit runs on the
+changed traces. Tether does not compare it with the earlier fits of the scan. It marks a fit as
+`best` only among the fits of the same traces, so one family can have two. When a family has fits
+of different traces, a fit that is alone with its traces has no `best`. To compare all the state
+counts, run a new scan.
 
 ### Example — run the failed fit again
 

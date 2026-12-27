@@ -11,7 +11,8 @@ Headless ``pytest-qt`` tests of the Analyze page and of the window around it. Th
 * the listed molecules, or the others, become a layer, which a composition saves;
 * one action opens a listed molecule in Curate and correct with its events marked on the
   trace, and one action returns to the plot, where the part is still selected;
-* the marks follow the time axis and are not drawn on the trace of another molecule.
+* the marks follow the time axis and are not drawn on the trace of another molecule;
+* a refusal says what happened, why and what to do next, and only the log has its cause.
 """
 
 from __future__ import annotations
@@ -75,15 +76,9 @@ def page(qtbot, store):
 
 
 @pytest.fixture
-def shell(qtbot, store):
-    from tether.gui.shell import TetherShell
-
-    window = TetherShell()
-    qtbot.addWidget(window.window)
-    window.load_project(store[0])
-    window.set_section("analyze")
-    yield window
-    window.close()
+def shell(section_shell, store):
+    """A shell on Analyze over the store. The harness checks its teardown (see ``_gui_harness``)."""
+    return section_shell("analyze", project=store[0])
 
 
 def _drag(qtbot, section, axes, start, stop) -> None:
@@ -106,6 +101,17 @@ def _drag(qtbot, section, axes, start, stop) -> None:
 def _names(section) -> list[str]:
     table = section.drill.table
     return [table.item(row, 0).text() for row in range(table.rowCount())]
+
+
+def _check_refusal(shell, what: str, why: str, todo: str, cause: str | None = None) -> None:
+    """The line under the figure has the three parts, and only the log has the ``cause``."""
+    summary = shell.analysis_section.drill.summary
+    assert summary.text().splitlines() == [what, f"Why: {why}", f"What to do: {todo}"]
+    assert not summary.isHidden()
+    log = shell.messages.log_file.read_text(encoding="utf-8")
+    assert log.count(what) == 1
+    if cause is not None:
+        assert cause not in summary.text() and log.count(cause) == 1
 
 
 def _set_fields(section, *values) -> None:
@@ -255,12 +261,107 @@ def test_the_listed_molecules_become_a_layer(page, store, tmp_path) -> None:
     assert page.series[1].selection.molecule_keys == (keys[0],)
 
 
-def test_a_layer_that_cannot_be_made_says_why(page) -> None:
+def test_a_layer_of_no_molecules_says_what_to_do(shell) -> None:
+    page = shell.analysis_section
     page.set_plot(E_HISTOGRAM)
     page.drill.show_button.click()
     page.drill.others_button.click()  # all molecules are in the part: there are no others
     assert page.series_labels == [ALL_MOLECULES]
-    assert "no molecules" in page.drill.summary.text()
+    _check_refusal(
+        shell,
+        "Tether cannot make the layer.",
+        "the list has all the molecules that the plot draws of this layer.",
+        "select a smaller part, press Show molecules, then press Add layer without them.",
+        "ValueError: it would have no molecules",
+    )
+    # The list stays, and the step that the message gives works.
+    assert len(_names(page)) == N
+    _set_fields(page, 0.6, 0.95)
+    page.drill.show_button.click()
+    page.drill.others_button.click()
+    assert len(page.series_labels) == 2
+
+
+@pytest.mark.parametrize("button", ["only_button", "others_button"])
+def test_a_layer_that_would_draw_a_copy_says_what_to_do(section_shell, store, button) -> None:
+    import h5py
+
+    path, keys, _states = store
+    with h5py.File(path, "r+") as f:  # the last molecule, alone out of the part, is a copy
+        table = f["molecules/table"]
+        rows = table[:]
+        rows["molecule_key"][-1] = keys[0]
+        table[:] = rows
+    shell = section_shell("analyze", project=path)
+    page = shell.analysis_section
+    page.set_plot(E_HISTOGRAM)
+    _set_fields(page, 0.6, 0.95)
+    page.drill.show_button.click()
+    assert len(_names(page)) == N - 1
+    getattr(page.drill, button).click()
+    assert page.series_labels == [ALL_MOLECULES]
+    _check_refusal(
+        shell,
+        "Tether cannot make the layer.",
+        "the project holds a second copy of a molecule of this layer, and the layer would draw "
+        "that copy too.",
+        "select a part that has both copies or none of them, press Show molecules, then press "
+        f"{getattr(page.drill, button).text()}.",
+        "ValueError: 1 of its molecules share a key",
+    )
+
+
+def test_a_project_that_cannot_be_read_says_what_to_do(shell, monkeypatch) -> None:
+    from tether.gui import analysis_section
+
+    def unread(*_args, **_kwargs):
+        raise OSError("unable to open file: errno = 2")
+
+    page = shell.analysis_section
+    page.set_plot(E_HISTOGRAM)
+    page.drill.show_button.click()
+    cause = "OSError: unable to open file: errno = 2"
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_section, "region_layer", unread)
+        page.drill.only_button.click()
+    assert page.series_labels == [ALL_MOLECULES]
+    _check_refusal(
+        shell,
+        "Tether cannot make the layer.",
+        "it could not read the molecules from the project.",
+        "make sure that the project file is still in its folder, then press Add as layer again.",
+        cause,
+    )
+    shell.messages.log_file.write_text("", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_section, "region_molecules", unread)
+        page.drill.show_button.click()
+    assert page.drill.found is None and page.drill.results.isHidden()
+    _check_refusal(
+        shell,
+        "Tether cannot list the molecules.",
+        "it could not read them from the project.",
+        "make sure that the project file is still in its folder, then press Show molecules again.",
+        cause,
+    )
+    page.drill.show_button.click()  # it can be read again
+    assert len(_names(page)) == N and "Tether cannot" not in page.drill.summary.text()
+
+
+def test_a_project_that_keeps_changing_says_what_to_do(shell, monkeypatch) -> None:
+    from tether.gui import analysis_section
+
+    page = shell.analysis_section
+    page.set_plot(E_HISTOGRAM)
+    monkeypatch.setattr(analysis_section, "region_molecules", lambda *_args: None)
+    page.drill.show_button.click()
+    assert page.drill.found is None and page.drill.results.isHidden()
+    _check_refusal(
+        shell,
+        "Tether cannot list the molecules.",
+        "the project changed again while Tether drew the plot.",
+        "wait until the other work on the project ends, then press Show molecules.",
+    )
 
 
 def test_a_change_of_the_project_draws_the_plot_again_before_the_list(page, store) -> None:
@@ -628,15 +729,36 @@ def test_the_marks_follow_the_time_axis(qtbot) -> None:
     assert marks.bands[0].spans == [(0.75, 1.75)]
 
 
-def test_a_molecule_the_list_does_not_have_is_not_opened(shell) -> None:
+def test_a_molecule_the_list_does_not_have_is_not_opened(shell, store, tmp_path) -> None:
     page = shell.analysis_section
     page.set_plot(E_HISTOGRAM)
+    page.set_setting("bins", 20)
+    _set_fields(page, 0.6, 0.95)
     page.drill.show_button.click()
+    page.drill.only_button.click()
+    listed, labels = _names(page), page.series_labels
     assert shell.open_molecule("mol-" + "0" * 32) is None
     assert shell.section == "analyze"
-    page.drill._open_molecule = lambda _id: None
-    assert not page.drill.open_selected()
-    assert "is not in the molecule list" in page.drill.summary.text()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(page.drill, "_open_molecule", lambda _id: None)
+        assert not page.drill.open_selected()
+    _check_refusal(
+        shell,
+        f"Tether cannot open the trace of {listed[0]}.",
+        "this molecule is not in the molecule list of Curate and correct.",
+        "press Save composition… to keep the layers and the settings. Open this project again "
+        "with File → Open project…, and press Open composition…. Then select this part again and "
+        "press Show molecules.",
+    )
+    # The steps of the message lead back to the same list, on the same plot.
+    page.save_composition(tmp_path / "layers.json")
+    shell.load_project(store[0])
+    assert page.series_labels == [ALL_MOLECULES] and page.settings == {}
+    page.open_composition(tmp_path / "layers.json")
+    assert page.series_labels == labels and page.settings == {"bins": 20}
+    _set_fields(page, 0.6, 0.95)
+    page.drill.show_button.click()
+    assert _names(page) == listed and page.drill.open_selected()
 
 
 def test_the_page_alone_opens_no_trace(page) -> None:

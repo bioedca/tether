@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from tether.services.base import CommandFailed, Request, RequestRefused
+from tether.services.extract import held_movie_id
 from tether.services.profile import ExtractionFields, frame_steps_from_text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -272,43 +273,9 @@ def _append(
 def _present(request: ImportRequest, movie: str) -> str | None:
     """Return the ``movie_id`` of the project's movie with ``movie``'s content, or ``None``.
 
-    The content is what the core's duplicate check compares (the ``/movies.sha256`` of the
-    movie, or of the pair, #909). A movie is hashed only when the project holds a movie of
-    its file size, as ``tether batch --into`` does (#1151). A file that is not a project is
-    refused before this reads it (#1662); one without the ``/movies`` table holds no movie,
-    so this is ``None``.
+    A file that is not a project is refused before this reads it (#1662).
     """
-    import h5py  # noqa: PLC0415
-
-    from tether.io.pair import pair_sha256  # noqa: PLC0415
-    from tether.io.schema import TABLE  # noqa: PLC0415
-
-    # The core's own content identity, which tether.project.batch_inputs also reads.
-    from tether.project.extract import _hash_movie  # noqa: PLC0415, PLC2701
-
-    project = Path(request.into)
-    if not os.path.lexists(project):
-        return None
-    with h5py.File(project, "r") as f:
-        movies = f.get("movies")
-        if not isinstance(movies, h5py.Group) or not isinstance(movies.get(TABLE), h5py.Dataset):
-            return None
-        table = movies[TABLE][:]
-    size = Path(movie).stat().st_size
-    rows = [row for row in table if int(row["file_size"]) in (size, 0)]
-    if not rows:
-        return None
-    sha256 = _hash_movie(Path(movie))[0]
-    if request.acceptor_movie is not None:
-        sha256 = pair_sha256(sha256, _hash_movie(Path(request.acceptor_movie))[0])
-
-    def text(value: object) -> str:
-        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
-
-    for row in rows:
-        if text(row["sha256"]).lower() == sha256.lower():
-            return text(row["movie_id"])
-    return None
+    return held_movie_id(request.into, movie, request.acceptor_movie)
 
 
 def _give_frame_time(project: Path, movie_id: str, seconds: float) -> tuple[FrameTime, str]:
