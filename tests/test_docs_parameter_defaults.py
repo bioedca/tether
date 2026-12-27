@@ -44,6 +44,11 @@ the keywords a cell *spells*, so a surface written bare (``train_classifier(…)
 its other constant-backed defaults unbound; :data:`_UNSPELLED_CONSTANT_BACKED` now lists every
 other public default spelled with a printed constant, and that list is checked against the
 source both ways (#749).
+
+The page is also the one place that lists the options of the application's extraction page
+(#603): :func:`_extraction_label_problems` compares the labels its Set via cells give in bold
+with ``OPTION_TEXTS`` of ``tether.gui.extraction``, and the **Expert** mark with
+``BASIC_OPTIONS``.
 """
 
 from __future__ import annotations
@@ -2703,6 +2708,104 @@ def test_a_misspelt_or_orphan_flag_is_reported() -> None:
     assert len(_cli_flag_problems([orphan], options)) == 1
     unknown = ["`x`", "`1`", "", "", "`tether batches --policy`", "**no**"]
     assert "no subcommand" in _cli_flag_problems([unknown], options)[0]
+
+
+# --- The labels of the extraction page (#603) -----------------------------------
+# The extraction guide links this page for the options instead of a list of its own, so a
+# label renamed in the application would leave the reader without a way to find the control.
+
+_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
+#: What a Set via cell says after the labels: the page, and the detail level when a control
+#: shows only at Expert.
+_ON_THE_PAGE = " on the extraction page"
+_AT_EXPERT = " at **Expert**"
+
+
+def _extraction_options() -> tuple[dict[str, str], frozenset[str]]:
+    """The label of each option by its code name, and the options the Simple level shows."""
+    labels: dict[str, str] = {}
+    basic: frozenset[str] = frozenset()
+    for node in _module_source("tether.gui.extraction").body:
+        if not isinstance(node, ast.AnnAssign) or node.value is None:
+            continue
+        name = ast.unparse(node.target)
+        if name == "OPTION_TEXTS":
+            assert isinstance(node.value, ast.Dict)
+            for key, value in zip(node.value.keys, node.value.values, strict=True):
+                assert key is not None and isinstance(value, ast.Call)
+                labels[_literal(key)] = _literal(value.args[0])
+        elif name == "BASIC_OPTIONS":
+            assert isinstance(node.value, ast.Call)
+            basic = frozenset(_literal(node.value.args[0]))
+    return labels, basic
+
+
+def _extraction_label_problems(
+    rows: list[list[str]], labels: dict[str, str], basic: frozenset[str]
+) -> list[str]:
+    """What the Set via cells say wrongly, or leave out, about the extraction page's controls.
+
+    The three fields of a layout (``channel_layout_donor`` and the two rectangles) have no row
+    of their own: the ``channel_layout`` row gives their labels, as it gives their flags.
+    """
+    problems: list[str] = []
+    wanted: dict[str, list[str]] = {}
+    for name in labels:
+        row_name = "channel_layout" if name.startswith("channel_layout_") else name
+        wanted.setdefault(row_name, []).append(name)
+    cells: dict[str, str] = {}
+    for row in rows:
+        if len(row) != 6 or "/settings/extraction" not in row[5]:
+            continue
+        code = _BACKTICKED_RE.search(row[0])
+        if code is not None:
+            cells[code.group(1)] = row[4]
+    for row_name, names in wanted.items():
+        cell = cells.get(row_name, "")
+        lead, found, rest = cell.partition(_ON_THE_PAGE)
+        if not found:
+            problems.append(f"`{row_name}`: the Set via cell names no control")
+            continue
+        if _BOLD_RE.findall(lead) != [labels[name] for name in names]:
+            problems.append(f"`{row_name}`: {lead!r} is not {[labels[n] for n in names]}")
+        expert = not set(names) & basic
+        if rest.startswith(_AT_EXPERT) is not expert:
+            problems.append(f"`{row_name}`: the Expert mark is wrong")
+        if "no GUI control" in rest:
+            problems.append(f"`{row_name}`: the cell denies the control it names")
+    problems += [
+        f"`{name}`: names a control the extraction page does not have"
+        for name, cell in cells.items()
+        if _ON_THE_PAGE in cell and name not in wanted
+    ]
+    return problems
+
+
+def test_every_option_of_the_extraction_page_is_on_the_page_with_its_label() -> None:
+    labels, basic = _extraction_options()
+    assert len(labels) > 20 and basic and basic <= set(labels)
+    problems = _extraction_label_problems(ROWS, labels, basic)
+    assert not problems, "\n".join(problems)
+
+
+def test_a_wrong_label_or_expert_mark_is_reported() -> None:
+    def row(name: str, cell: str) -> list[str]:
+        return [f"`{name}`", "", "", "", cell, "`/settings/extraction`"]
+
+    labels = {"window": "Aperture window", "donor_side": "Donor half"}
+    basic = frozenset({"donor_side"})
+    window = row("window", "**Aperture window** on the extraction page at **Expert**, a flag")
+    donor = row("donor_side", "**Donor half** on the extraction page, a flag")
+    assert _extraction_label_problems([window, donor], labels, basic) == []
+    for bad in (
+        row("window", "**Window** on the extraction page at **Expert**, a flag"),
+        row("window", "**Aperture window** on the extraction page, a flag"),
+        row("window", "**Aperture window** on the extraction page at **Expert** — no GUI control"),
+        row("window", "`tether extract --window`"),
+    ):
+        assert len(_extraction_label_problems([bad, donor], labels, basic)) == 1, bad
+    extra = row("other", "**Other** on the extraction page, a flag")
+    assert len(_extraction_label_problems([window, donor, extra], labels, basic)) == 1
 
 
 def _string_constants(tree: ast.Module) -> dict[str, str]:
