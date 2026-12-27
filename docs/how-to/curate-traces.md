@@ -174,6 +174,14 @@ The FRET plot names the model of the line at its top left, for example
 `Idealized path: vbconhmm`. When several stored models fitted the molecule, the line is from the
 model that was written last. So two molecules can show lines from different models.
 
+A newer fit can leave a molecule out, for example because you rejected it. The line is then still
+from the older fit, and the plot says so:
+`Idealized path: WT_vbconhmm (older fit; WT_vbconhmm_2 left this molecule out)`. Only a newer fit of
+the whole project, or of the condition of the molecule, gives this note.
+
+A fit of the whole project gives the note only when it has molecules of more than one condition.
+One of these must be the condition of the molecule.
+
 Press the S key, or choose **Curation → Show idealized path**, to
 hide or show the path and its lines. This changes the view only. The path stays in the project.
 
