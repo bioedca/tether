@@ -234,6 +234,7 @@ else would make it a worse historical record in exchange for a working link.
 | [0179](0179-a-correction-report-names-its-project-and-the-factors-of-its-decision.md) | A correction report names its project and the factors of its decision | accepted | §7.2 (FR-CORRECT, the correction states), §7.13 (FR-WORKFLOW, approvals) |
 | [0180](0180-an-interval-resamples-whole-replicates-and-uses-student-s-t.md) | An interval resamples whole replicates and uses Student's t | accepted | §7.7 (two replicate levels, the interval rule), §11.2 |
 | [0181](0181-a-model-scan-is-one-job-for-each-fit-and-its-candidates-are-stored-apart-from-the-models.md) | A model scan is one job for each fit, and its candidates are stored apart from the models | accepted | §7.4 (model scan), §11.2 (model scan settings) |
+| [0182](0182-a-ranker-seed-waits-in-the-project-until-a-saved-model-records-it.md) | A ranker seed waits in the project until a saved model records it | accepted | §7.5 (cross-condition seed), §5 (data model) |
 
 <!-- gen:adr-index end -->
 
