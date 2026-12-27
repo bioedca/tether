@@ -211,6 +211,7 @@ STAGE_TEXTS: Mapping[str, str] = {
     "features": "Computing the feature values",
 }
 _CANCELLING = "Cancelling… The stage that runs now goes to its end first."
+_CANCELLING_FEATURES = "Cancelling… The movie is in the project. Only its feature values stop."
 _WAITING_FOR_PREVIEW = "Waiting for the cancelled preview to stop…"
 #: How long the movie field waits for typing to settle before it reads the movie, in ms.
 _SUMMARY_WAIT_MS = 300
@@ -2031,10 +2032,12 @@ class ExtractionSection:
             busy.cancel_button.setText("Cancelling…")
         line = ""
         if running.stage is not None:
+            now = running.stage.now
             if cancelling:
-                line = _CANCELLING
+                # The feature values come after the publish, and stop at once.
+                late = now is not None and now[0] == "features"
+                line = _CANCELLING_FEATURES if late else _CANCELLING
             elif not running.waiting:
-                now = running.stage.now
                 line = f"{STAGE_TEXTS['read']}…" if now is None else stage_text(*now)
         if self._stage_label.text() != line:
             self._stage_label.setText(line)

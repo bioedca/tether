@@ -326,6 +326,35 @@ def test_a_cancel_after_the_movie_is_in_stops_the_feature_values_only(
     assert len(_read(shell.project_path)["movies"]) == 2
 
 
+def test_a_cancel_of_the_feature_values_says_that_the_movie_is_in(
+    shell, qtbot, monkeypatch
+) -> None:
+    from tether.services import feature_values as service
+
+    page, real = shell.extraction, service.compute_feature_values
+    page._features_box.setChecked(True)
+    started, go = threading.Event(), threading.Event()
+
+    def held(*args, **kwargs):
+        started.set()
+        assert go.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service, "compute_feature_values", held)
+    assert page.add_to_project() is True
+    try:
+        qtbot.waitUntil(started.is_set, timeout=20_000)
+        assert page.cancel_extraction() is True
+        assert page.stage_label.text() == (
+            "Cancelling… The movie is in the project. Only its feature values stop."
+        )
+    finally:
+        go.set()
+    _wait(qtbot, shell)
+    assert "Feature values not computed: cancelled." in page.result_label.text()
+    assert len(_read(shell.project_path)["movies"]) == 2
+
+
 def test_a_cancel_before_the_worker_starts_frees_the_path(shell, qtbot) -> None:
     """A task taken out of the queue never runs, so its own clean-up does not either."""
     from tether.gui import shell as shell_mod

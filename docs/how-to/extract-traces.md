@@ -310,8 +310,8 @@ it. The panel lists it with this line:
 
 ### Cancel an extraction
 
-1. Click **Cancel** beside the busy mark, in the status bar or in the **Jobs** panel. Tether does
-   not ask you to confirm.
+1. Click **Cancel** beside the busy mark or in the **Jobs** panel. When the movie goes into the
+   open project, the status bar has a **Cancel** too. Tether does not ask you to confirm.
 2. Wait until the stage that runs goes to its end. The page says so until then. Tether stops the
    checksum of a large movie file without that wait.
 3. Read the line in the **Extraction result** panel:
