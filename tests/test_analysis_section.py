@@ -817,17 +817,19 @@ def test_a_file_of_an_unknown_version_is_refused_with_a_message(
 ) -> None:
     import json
 
+    from tether.services.compositions import COMPOSITION_VERSION
+
     path, keys = modelled
     _open(section, path)
     section.add_series(_saved(path, "early", keys[:2]))
     out = tmp_path / "c.json"
     section.save_composition(out)
     data = json.loads(out.read_text(encoding="utf-8"))
-    data["version"] = 7
+    data["version"] = COMPOSITION_VERSION + 1
     out.write_text(json.dumps(data), encoding="utf-8")
     assert section.open_composition(out) is None
     assert "The composition was not opened" in section.notice_text
-    assert "version 7 is not supported" in section.notice_text
+    assert f"version {COMPOSITION_VERSION + 1} is not supported" in section.notice_text
     assert section.series_labels == ["early"]
 
 
