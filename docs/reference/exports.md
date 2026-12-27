@@ -718,8 +718,9 @@ print(result.paths)              # {'pdf': ..., 'svg': ..., 'png': ...}
 ```
 
 > **Render the figure again before you export it again.** `export_figure` mutates the figure that
-> you pass: it draws the footer onto the `Figure` object. So two exports of the same figure with
-> `stamp=True` leave two overlapping footers with two different timestamps.
+> you pass: it draws the stamp onto the `Figure` object. So two exports of the same figure with
+> `stamp=True` leave two overlapping stamps with two different timestamps. A figure that shows a
+> [footer](#the-footer-of-a-figure) has its stamp in the files only, so you can export it again.
 
 | Property | Value |
 |---|---|
@@ -729,7 +730,7 @@ print(result.paths)              # {'pdf': ..., 'svg': ..., 'png': ...}
 | Figure size | `DEFAULT_FIGSIZE = (6.4, 4.8)` **inches**. |
 | Raster resolution | `DEFAULT_EXPORT_DPI = 200`: a 1280 × 960 px PNG at the default figure size. In the PDF and the SVG, only the cells of a heatmap and the colors of a color bar use it, because each is one image (note 3). Text, axes and lines stay vector shapes. |
 | Background | The opaque white of Matplotlib. Tether never passes `transparent=`. |
-| Determinism | A **freshly re-rendered** figure, exported again at the same pinned `created_utc`, is byte-identical in all three formats (note 2). The *same* `Figure` object is **not**, because `stamp=True` draws another footer onto it. |
+| Determinism | A **freshly re-rendered** figure, exported again at the same pinned `created_utc`, is byte-identical in all three formats (note 2). The *same* `Figure` object is **not**, because `stamp=True` draws another stamp onto it. |
 | Return value | `PlotExportResult(stem, paths, provenance_path, formats, data_paths)`. `data_paths` is empty unless `data_csv=True`. |
 
 **Notes**
@@ -759,10 +760,12 @@ Tether stamps a plot export in **three** ways:
     - `series`, for a figure drawn from several series (below),
     - `display`, for a figure that records how it was drawn (below),
     - `parity_evidence`, for a figure drawn from a stored fit
-      ([below](#what-each-fit-can-be-used-for)).
-2. **A visible footer on the figure**, when `stamp=True` (the default). It is two 6-point texts at
+      ([below](#what-each-fit-can-be-used-for)),
+    - `footer`, for a figure with a [footer](#the-footer-of-a-figure).
+2. **A visible stamp on the figure**, when `stamp=True` (the default). It is two 6-point texts at
    55 % opacity at the bottom of the figure. `Tether <version> · <kind>` is on the left, and the ISO
-   timestamp is on the right. The panels and their axis labels stay above it.
+   timestamp is on the right. The panels and their axis labels stay above it. On a figure that shows
+   a footer, the stamp is the last line of the footer.
 3. **Embedded document metadata**, for each backend:
     - PDF: `Title`, `Author`, `Subject`, `Creator` and `CreationDate`.
     - SVG: the Dublin Core `Title`, `Description` and `Date`.
@@ -795,6 +798,69 @@ The fourteen renderers follow, with the plot that each produces. The plot ids ar
 | `render_state_number_elbow` | `StateNumberElbow` | k-vs-RMSE elbow state-count hint | Number of clusters *k* (a count) |
 | `render_population_anticorrelation` | `PopulationAnticorrelation` | Anticorrelation events, one row per molecule | `Frame (analysis window)`, always frames |
 | `render_successive_frame_cloud` | `SuccessiveFrameCloud` | Successive-frame FRET cloud: *E* at frame *i* against *E* at frame *i* + 1 | *E* at frame *i* (dimensionless). The y-axis is *E* at frame *i* + 1. |
+
+### The footer of a figure
+
+A figure of the **Analyze** section has a footer: a paragraph under the plot that says what the
+figure shows. One function writes it, `tether.analysis.footer.figure_footer`. So the same plot of
+the same molecules always has the same footer. An example is:
+
+```text
+The plot shows apparent E. Technical replicates only: 3 movies, 212 molecules. No error bars or
+intervals are drawn. State model: Consensus VB-HMM (2 states). Tether 1.0.0.
+```
+
+The footer gives these facts, in this order:
+
+| Fact | What the footer says |
+|---|---|
+| FRET efficiency | `apparent E`, `corrected E` with the version of the corrections, or `The plot shows no FRET efficiency.` |
+| Replicate level | One of the two levels below, with the counts. A figure of two to six series says it for each series, after its name. A figure with more series gives the totals of each level. |
+| Error bars | What the error bars or the band show, or `No error bars or intervals are drawn.` |
+| Unit of the rates | For dwell times: `Times are in seconds and rates in s⁻¹.` or `Times are in frames and rates are per frame.` |
+| State model | The family of the fit and its number of states, for a plot that reads a fit. A fit with no parity evidence [says so](#what-each-fit-can-be-used-for). |
+| Analysis set | The name and the version of each analysis set that the figure draws. |
+| Tether version | The version that made the figure. |
+
+The two replicate levels start with different words:
+
+- `Technical replicates only`: the movies are the only replicates. A movie is a technical replicate
+  by default, so this is the level of each series that is not an analysis set.
+- `Nested in biological replicates`: each molecule is in a movie that has a biological replicate.
+  You give a movie its biological replicate in an analysis set, or in the `replicates` argument of
+  `compose_plot`.
+
+Two movies of the project with the same file checksum count as one movie. Two analysis sets can group
+the same movies in different ways. A figure with more than six series then gives one total for each of
+the sets.
+
+A figure with [error bars over replicates](../how-to/analyze.md#5-add-error-bars-over-replicates)
+gives the limits of its intervals too:
+
+- The intervals are `pointwise`: each value has its own, and together they say nothing about all
+  values at once.
+- Their coverage is unreliable for a share near 0 or 1. So the interval of a rare state is often too
+  narrow.
+- An error bar with no visible length does not mean that the value is certain. An example is a plot
+  of the number of states in which each molecule has two states.
+- An empty bin means `"not observed", not "demonstrated absent"`. No resample can fill an empty bin,
+  so its interval has no width.
+
+When only some movies of a series have a biological replicate, the level is
+`Technical replicates only`. The footer then counts the movies that have none. When the plot
+itself counts fewer molecules than Tether read, the footer gives both numbers.
+
+The setting `footer` of `compose_plot` puts another text in the footer, or hides it with an empty
+text. Footer text that is too wide for the figure goes on the next line, also in the middle of a long
+word. When the footer needs more than half of the height of the figure, the files are higher than the
+figure. The default text is always kept: `parameters.footer` holds `default` and `shown`, and `shown`
+is `null` for a hidden footer. Each [data table](#the-numbers-behind-a-figure) has the default text
+in a `# footer:` line.
+
+A figure that you render in a script has no footer until you give it one. Call
+`set_figure_footer(figure, text)` before you export it. `draw_intervals` gives such a figure the
+sentences about its intervals. In the default footer of a figure of `compose_plot`, it replaces what
+the footer says about error bars.
 
 ### What each renderer draws
 
@@ -1106,7 +1172,9 @@ bin_left,bin_right,value
 `selection` is the `selection` key of your `parameters`, as JSON (`null` when you gave none). A
 figure of several series adds one `# series N:` line for each series. The line is a JSON object with
 the series `label` and the `selection` that you gave in `parameters["series"]`. A figure drawn from
-a stored fit adds the `# parity_evidence:` line ([above](#what-each-fit-can-be-used-for)).
+a stored fit adds the `# parity_evidence:` line ([above](#what-each-fit-can-be-used-for)). A figure
+with a footer adds a `# footer:` line with the default text
+([above](#the-footer-of-a-figure)).
 
 `units` names the unit of each column. A time axis is in seconds when the result has a frame time
 other than `1.0`, and in frames otherwise, as on the figure. The table of a dwell-time fit also names
@@ -1236,8 +1304,7 @@ frame time of the result, as the `units` line says.
 | | | `replicate` | — | The name of the biological replicate, or the `movie_id` of the movie. |
 | | | `value` | the unit of the statistic | The value from this replicate alone. |
 
-One later addition is not in these files yet: the figure footer. It adds its part when it lands. The
-next section says which export also stores a result snapshot.
+The next section says which export also stores a result snapshot.
 
 ### A figure with its result snapshot
 
@@ -1354,7 +1421,7 @@ A real provenance file, verbatim:
 
 A subset `.tether` and a plot export also carry a stamp *inside* the file. For a subset it is the
 `tether_subset_*` root attributes and the `app_version` of `create_project`. For a plot it is the
-footer on the figure and the embedded document metadata (both above). Only the provenance file
+stamp on the figure and the embedded document metadata (both above). Only the provenance file
 carries the full parameter set. The [Background](#why-the-provenance-file-is-beside-the-export)
 gives the reason for a separate file.
 

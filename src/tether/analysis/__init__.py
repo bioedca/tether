@@ -414,6 +414,7 @@ if TYPE_CHECKING:  # static checkers see the real types; runtime resolves them l
         render_transition_prob,
         render_transition_sync_histogram2d,
         series_style,
+        set_figure_footer,
     )
 
 __all__ = [
@@ -608,6 +609,7 @@ _LAZY_PLOT_EXPORT_NAMES = frozenset(
         "render_transition_prob",
         "render_transition_sync_histogram2d",
         "series_style",
+        "set_figure_footer",
     }
 )
 

@@ -1082,7 +1082,8 @@ def _public_functions() -> list[str]:
 def test_every_public_function_documents_its_sections_in_order():
     """#1172: Rule 3 of the docstring standard, for each function a script calls."""
     names = _public_functions()
-    assert len(names) == 17  # export_figure, molecule_identity, series_style and 14 render_*
+    # export_figure, molecule_identity, series_style, set_figure_footer and 14 render_*
+    assert len(names) == 18
     for name in names:
         doc = inspect.getdoc(getattr(pe, name))
         at = {s: doc.find(f"\n{s}\n{'-' * len(s)}\n") for s in _SECTIONS}

@@ -18,6 +18,7 @@ Headless ``pytest-qt`` tests of the Analyze page and of the window around it. Th
 from __future__ import annotations
 
 import importlib.util
+import math
 
 import numpy as np
 import pytest
@@ -96,6 +97,13 @@ def _drag(qtbot, section, axes, start, stop) -> None:
     qtbot.mousePress(canvas, left, pos=points[0])
     qtbot.mouseMove(canvas, points[1])
     qtbot.mouseRelease(canvas, left, pos=points[1])
+
+
+def _least_height(section) -> int:
+    """The least height of the figure: 200 pixels for the plot, and its footer under them."""
+    from tether.services.plots import footer_height
+
+    return 200 + math.ceil(footer_height(section.figure) / section.canvas.device_pixel_ratio)
 
 
 def _names(section) -> list[str]:
@@ -484,7 +492,8 @@ def test_a_small_window_shows_the_figure_and_the_list(qtbot, page, plot_id) -> N
     page.widget.resize(660, 420)
     qtbot.wait(1)  # the layouts take the size
     drill.show_button.click()
-    qtbot.waitUntil(lambda: page.canvas.height() == 200)  # the least height
+    # The least height of the plot, and the lines of the footer under it (#946).
+    qtbot.waitUntil(lambda: page.canvas.height() == _least_height(page))
     assert not table.visibleRegion().isEmpty()  # the page scrolled to the list
     assert not drill.others_button.visibleRegion().isEmpty()
     assert drill.only_button.y() > table.geometry().bottom()  # below the list, not cut off
@@ -496,6 +505,25 @@ def test_a_small_window_shows_the_figure_and_the_list(qtbot, page, plot_id) -> N
     qtbot.waitUntil(lambda: drill.only_button.x() > table.geometry().right())
     qtbot.waitUntil(lambda: _scroll(page).verticalScrollBar().maximum() == 0)
     assert page.canvas.height() > 400
+
+
+def test_the_footer_takes_no_height_from_the_plot_in_a_small_window(qtbot, page) -> None:
+    """A narrow page wraps the footer into many lines (#946). The page scrolls instead."""
+    page.set_plot(DWELL)
+    page.widget.resize(660, 420)
+    heights = {}
+    for footer in ("", None, "A footer of my own. " * 60):
+        page.set_setting("footer", footer)
+        page.canvas.draw()
+        qtbot.waitUntil(lambda: page.canvas.height() == _least_height(page))
+        page.canvas.draw()
+        heights[footer] = page.figure.axes[0].bbox.height / page.canvas.device_pixel_ratio
+    hidden = heights.pop("")
+    assert hidden > 60 and page.canvas.height() > 400
+    assert all(height > 0.95 * hidden for height in heights.values()), (hidden, heights)
+    page.show_footer(False)
+    page.canvas.draw()
+    qtbot.waitUntil(lambda: page.canvas.height() == 200)
 
 
 def _scroll(section):
@@ -511,7 +539,7 @@ def scrolled(qtbot, page):
     page.widget.resize(660, 420)
     page.set_plot(TDP)
     page.drill.show_button.click()
-    qtbot.waitUntil(lambda: page.canvas.height() == 200)
+    qtbot.waitUntil(lambda: page.canvas.height() == _least_height(page))
     assert _scroll(page).verticalScrollBar().value() > 0
     return page
 
@@ -601,10 +629,16 @@ def test_a_plot_chosen_in_a_small_window_keeps_its_size(qtbot, page, plot_id, wi
     canvas, axes, paper = page.canvas, page.figure.axes[0], page.figure.bbox
     canvas.setFixedSize(width, 200)
     qtbot.waitUntil(lambda: paper.width == pytest.approx(width * canvas.device_pixel_ratio, abs=2))
+    # The page gives the lines of the footer their own height, under the 200 pixels (#946).
+    canvas.draw()
+    height = _least_height(page)
+    canvas.setFixedSize(width, height)
+    qtbot.waitUntil(lambda: paper.height == pytest.approx(height * canvas.device_pixel_ratio))
+    plot_height = 200 * canvas.device_pixel_ratio
     sizes = []
     for _ in range(3):
         canvas.draw()
-        sizes.append((axes.bbox.width / paper.width, axes.bbox.height / paper.height))
+        sizes.append((axes.bbox.width / paper.width, axes.bbox.height / plot_height))
     assert sizes[1:] == [pytest.approx(sizes[0], abs=0.02)] * 2  # no draw makes it smaller
     assert min(sizes[-1][0] / 0.4, sizes[-1][1] / 0.35) >= 1  # and it is there to be read
 

@@ -1931,7 +1931,7 @@ The JSON text has sorted keys and no spaces. Its keys:
 | `series` | The `label` of each series, and the `molecule_ids` of the molecules that were read for it. |
 | `tables`, `figures` | Each data table by its name, and each figure file by its format (note 2). |
 | `provenance` | The [provenance file](exports.md#provenance-file) of the export (note 2). |
-| `footer` | The footer text of the figure. |
+| `footer` | The full default [footer](exports.md#the-footer-of-a-figure) of the figure. The figure can show another text or none: `footer` in `settings` says so. |
 | `created_utc` | The time that the figure and its files carry (ISO-8601 UTC). |
 
 The keys of one entry of `fits`:

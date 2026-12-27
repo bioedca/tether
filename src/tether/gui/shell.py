@@ -1192,6 +1192,9 @@ class TetherShell:
         self._recommend_movie: str | None = None
         self._recommend_gates: list[Any] = []
         self._presort_token = 0
+        # The last line of a read of the project that was open already, while that read is the
+        # latest. A later line is the result of the action that read it again (#2227).
+        self._read_again_line: Any = None
         # Why the ranker and Find similar lack feature values, in plain words, while they do;
         # the Ranker dock then offers Compute now (#1967).
         self._feature_gap: str | None = None
@@ -3865,6 +3868,7 @@ class TetherShell:
         self._feature_gap = None
         self._presort_read = None
         self._presort_fit = None
+        self._read_again_line = None
         self._pending_label_rows = frozenset()
         self._recommended = ()
         self._recommend_movie = None
@@ -4041,6 +4045,7 @@ class TetherShell:
         result = outcome.value
         self._reset_presort()
         self._start_presort(path)
+        self._read_again_line = self._messages.latest  # the lines below are the result
         noun = "molecule" if result.n_computed == 1 else "molecules"
         done = f"Computed the feature values of {result.n_computed} {noun}"
         similar, dock = self._similar, self._similar_dock
@@ -4104,12 +4109,18 @@ class TetherShell:
         self._sync_ranker_controls()  # the ranker is busy now
 
     def _on_presort_finished(self, outcome: TaskOutcome) -> None:
-        """Sort the list once by the scores, unless the list changed since the fit started."""
+        """Sort the list once by the scores, unless the list changed since the fit started.
+
+        After an action that read the open project again, such as an added movie, the status
+        bar keeps the result of that action: it is given again below the ranker's lines, which
+        stay in the Messages panel and in the Ranker dock (#2227).
+        """
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
         if outcome.context != self._presort_token:
             return  # a fit for a list that is gone
+        opened, result = self._read_again_line, self._messages.latest
         if outcome.state is not TaskState.DONE:
             self._apply_presort(None, f"the fit failed: {outcome.error}", Level.WARNING)
         else:
@@ -4119,6 +4130,9 @@ class TetherShell:
         if self._retrain_movie is not None:
             # The offer made during the fit says "busy", and can name an old condition (#1892).
             self._offer_retrain(self._retrain_movie)
+        if opened is not None and result is not opened and self._messages.latest is not result:
+            # INFO: a warning among the results is held already, and is not held twice.
+            self._status(result.text, Level.INFO)
 
     def _apply_presort(self, fit: Any, reason: str | None, level: Any = None) -> None:
         """Sort the list once by the project's fit and by each condition's loaded model.
@@ -4480,16 +4494,14 @@ class TetherShell:
     def _model_write_blocked(self) -> str | None:
         """Why the project cannot take a model write now: another writer owns the file.
 
-        The gate of `_idealization_blocks_write`: an idealization replaces the project file
-        from a staged copy, so a ``/labels`` weight or a ``/models`` reference written meanwhile
-        would be lost.
+        The gate of `_idealization_blocks_write`: a background task can replace the project
+        file from a staged copy, so a ``/labels`` weight or a ``/models`` reference written
+        meanwhile would be lost.
         """
         import_page = getattr(self, "_import_page", None)
         if import_page is not None and import_page.writing:
             return _RELINK_RUNNING
-        if self._idealize_future is not None:
-            return "Idealize in progress; wait for it to finish"
-        return None
+        return self._running_task_reason()
 
     def _show_condition_model(self, row: int, *, selected: bool = False) -> None:
         """Show the model of the condition of list row ``row`` and the state of its actions.
@@ -7659,10 +7671,11 @@ class TetherShell:
         it is frozen while idealization owns HDF5 as well (#346, ADR-0112). It needs no
         writable session: it writes its own files under each one's writer lock.
         """
-        enabled = self._curation_read_only_reason is None and self._idealize_future is None
+        running = self._running_task_reason()
+        enabled = self._curation_read_only_reason is None and running is None
         self._unreject_button.setEnabled(enabled)
-        if self._idealize_future is not None:
-            off = "Not available: Idealize in progress; wait for it to finish."
+        if running is not None:
+            off = f"Not available: {running}."
         else:
             off = f"Not available: the project is read-only: {self._curation_read_only_reason}"
         self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
@@ -7676,8 +7689,8 @@ class TetherShell:
             why = "" if enabled else self._correction_write_unavailable()
             set_menu_reason(entry, f"Not available: {why}." if why else "")
         self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
-        self._act_import_deeplasi.setEnabled(self._idealize_future is None)
-        self._act_import_analysis.setEnabled(self._idealize_future is None)
+        self._act_import_deeplasi.setEnabled(running is None)
+        self._act_import_analysis.setEnabled(running is None)
         self._manual_factor_gate.recheck()
         if self._finish_review_gate is not None:
             self._finish_review_gate.recheck()
@@ -7689,6 +7702,22 @@ class TetherShell:
         self._sync_ranker_controls()
         self._sync_extraction_project()
 
+    def _running_task_reason(self) -> str | None:
+        """Why an action waits for the task that runs on the shell's service, else ``None``.
+
+        The service runs the project fit, and also the correction pass, an export, the feature
+        values and an extraction into the open project. The text names idealization unless the
+        task is known to be another one (#2227).
+        """
+        from tether.gui.idealize_project import ProjectFit
+
+        if self._idealize_future is None:
+            return None
+        task = self._tasks.active
+        if task is None or isinstance(task.context, ProjectFit):
+            return "Idealize in progress; wait for it to finish"
+        return "a background task is running; wait for it to finish"
+
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.
 
@@ -7699,9 +7728,10 @@ class TetherShell:
         if import_page is not None and import_page.writing:
             self._status(f"{feature} unavailable: {_RELINK_RUNNING}")
             return True
-        if self._idealize_future is None:
+        running = self._running_task_reason()
+        if running is None:
             return False
-        self._status(f"{feature} unavailable: Idealize in progress; wait for it to finish")
+        self._status(f"{feature} unavailable: {running}")
         return True
 
     def load_project(
@@ -7757,8 +7787,9 @@ class TetherShell:
         from tether.services.movies import ProjectMovies, read_project_movies
         from tether.services.notices import conflict_copy_warning
 
-        if self._idealize_future is not None:
-            self._status("Open project unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"Open project unavailable: {running}")
             return None
         if self._session_project is not None and self._curation_project is None:
             self._status("Open project unavailable: waiting to release the prior session lock")
@@ -7960,6 +7991,7 @@ class TetherShell:
         # The project being replaced keeps the molecule it shows now (#628).
         self._remember_position()
         self._pending_seeds = {}  # read again with the model sessions
+        read_again = self._project_path == Path(proj_path)
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
@@ -8018,6 +8050,8 @@ class TetherShell:
         self._status(self._with_no_path_note(f"Opened {name}{mode_suffix} — {detail}"))
         if not analysis_only:
             self._report_damaged_frame_times(damaged_frame_times)
+        if read_again:
+            self._read_again_line = self._messages.latest
         return project
 
     def _report_damaged_frame_times(self, damaged: Mapping[str, str]) -> None:
@@ -8140,8 +8174,9 @@ class TetherShell:
         from tether.project.lock import LockedError, RecoveryAction
 
         label = "Recover" if action is RecoveryAction.RECOVER else "Take over"
-        if self._idealize_future is not None:
-            self._status(f"{label} unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"{label} unavailable: {running}")
             return None
         recovery = self._lock_recovery
         path = self._project_path
@@ -8791,8 +8826,8 @@ class TetherShell:
     def close_project(self) -> bool:
         """Close the open project and release its session lock; show the start page.
 
-        Refused (returns ``False`` with a status message) while idealization owns the
-        store, as [`load_project`][] is. The lock release takes the same nonce-safe
+        Refused (returns ``False`` with a status message) while a background task runs, as
+        [`load_project`][] is. The lock release takes the same nonce-safe
         route as a lock-loss fallback: a transient failure keeps the handle and the
         release timer retries it. It also closes the summary of the last correction
         pass, so [`correction_summary`][] is ``None`` afterwards (#1393).
@@ -8800,8 +8835,9 @@ class TetherShell:
         if self._project_path is None:
             self._status("Close project: no project is open")
             return False
-        if self._idealize_future is not None:
-            self._status("Close project unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"Close project unavailable: {running}")
             return False
         name = self._project_path.name
         self._remember_position()

@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from os import PathLike
 
+    from tether.project.analysis_sets import AnalysisSetVersion, VersionSeries
     from tether.project.core import Project
     from tether.project.correction_states import Actor
     from tether.project.curation_finishes import CurationFinish, MovieCuration, UndecidedRule
@@ -110,7 +111,7 @@ def movie_curation(path: str | PathLike[str]) -> dict[str, MovieCuration]:
 
 def layer_rules(
     path: str | PathLike[str], selections: Sequence[object]
-) -> list[tuple[list[str] | None, UndecidedRule]] | None:
+) -> list[tuple[list[str] | AnalysisSetVersion | VersionSeries | None, UndecidedRule]] | None:
     """Return what each selection draws under the finishes in force, and its rule (a read).
 
     ``selections`` are the ``molecule_keys`` arguments of the population functions
@@ -118,18 +119,21 @@ def layer_rules(
     molecule. For each one this returns the keys to draw, without the undecided molecules a
     finish leaves out (``None`` when nothing is left out of every molecule), and the
     [`UndecidedRule`][tether.project.curation_finishes.UndecidedRule] of its molecules.
+    A frozen version of an analysis set, or one series of it, comes back as it is: it holds no
+    molecule that a finish leaves out, and the plot reads its replicates from it (#946).
     Returns ``None`` when no finish in force leaves out or keeps an undecided molecule, so
     the caller draws exactly as before.
     """
     from tether.analysis.selection import resolve_selection  # noqa: PLC0415
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.analysis_sets import AnalysisSetVersion, VersionSeries  # noqa: PLC0415
     from tether.project.curation_finishes import undecided_rule_of  # noqa: PLC0415
 
     whole = undecided_rule_of(path)
     if not (whole.left_out or whole.kept):
         return None
     every: list[str] | None = None
-    out: list[tuple[list[str] | None, UndecidedRule]] = []
+    out: list[tuple[list[str] | AnalysisSetVersion | VersionSeries | None, UndecidedRule]] = []
     for selection in selections:
         keys = resolve_selection(selection, path)  # type: ignore[arg-type]
         named = keys is not None
@@ -145,6 +149,8 @@ def layer_rules(
         rule = whole.within(keys)
         if rule.left_out:
             out.append(([k for k in keys if k not in rule.left_out], rule))
+        elif isinstance(selection, AnalysisSetVersion | VersionSeries):
+            out.append((selection, rule))
         else:
             out.append((keys if named else None, rule))
     return out
