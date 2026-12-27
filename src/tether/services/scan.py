@@ -176,8 +176,8 @@ class ScanRow:
     """One row of the table of a scan: the condition, and the columns of the script.
 
     ``values`` has each of [`TABLE_COLUMNS`][]; one that a fit does not have is ``None``. The
-    difference from the best score is only between fits of one scan, condition and family, and
-    a family whose capability record has no score (K-means) has none.
+    difference from the best score is only between fits of one scan, condition and family that
+    read the same data, and a family whose capability record has no score (K-means) has none.
     """
 
     scan_id: str
@@ -672,7 +672,9 @@ def scan_table(path: str | Path, scan_ids: set[str] | None = None) -> tuple[Scan
     """Return the table of the scans ``scan_ids``, or of every scan of the project (a read).
 
     One row for each fit, in the order the scan made them. A fit with no candidate has a row
-    too, with no score.
+    too, with no score. A fit that was run again after the traces changed is compared only with
+    the fits of the same traces. Beside fits of other traces, a fit that is alone with its traces
+    is not marked as the best.
     """
     from tether.analysis.capabilities import model_family
     from tether.project.jobs import read_jobs
@@ -680,7 +682,9 @@ def scan_table(path: str | Path, scan_ids: set[str] | None = None) -> tuple[Scan
 
     candidates = {c.facts.job_id: c for c in read_scan_candidates(path)}
     rows: list[ScanRow] = []
-    contexts: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    # The scored fits of each scan, condition and family, by the molecules and the checksums of
+    # the data that they read. A retry can read traces that changed since the other fits (#2406).
+    contexts: dict[tuple[str, str, str], dict[frozenset[tuple[str, str, str]], list[Any]]] = {}
     for job in read_jobs(path):
         if job.command != ScanFitRequest.COMMAND:
             continue
@@ -709,14 +713,17 @@ def scan_table(path: str | Path, scan_ids: set[str] | None = None) -> tuple[Scan
                 "seconds": facts.seconds,
                 "model_id": candidate.name,
             }
+            if candidate.score is not None:
+                by_data = contexts.setdefault((fit.scan_id, fit.condition, fit.family), {})
+                by_data.setdefault(frozenset(candidate.molecules), []).append(values)
         rows.append(ScanRow(fit.scan_id, fit.condition_label, values))
-        contexts.setdefault((fit.scan_id, fit.condition, fit.family), []).append(values)
-    for (_, _, name), group in contexts.items():
+    for (_, _, name), by_data in contexts.items():
         family = model_family(name)
         if family is not None and family.score == "none":
             continue  # its score says nothing of its state counts (#939)
-        scored = [v for v in group if v["score"] is not None]
-        if scored:
+        for scored in by_data.values():
+            if len(scored) == 1 and len(by_data) > 1:
+                continue  # beside fits of other data, "best" would read as better than those
             best = max(scored, key=lambda v: v["score"])
             best["best"] = True
             for v in scored:

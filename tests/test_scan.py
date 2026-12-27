@@ -665,6 +665,32 @@ def test_the_table_has_the_columns_of_the_script(frozen, sidecar) -> None:
     assert len(service.scan_table(path)) == 16
 
 
+@pytest.mark.parametrize(
+    ("retried", "expected"),
+    [
+        ({2}, {1: (-18.0, False), 2: (None, False), 3: (0.0, True)}),
+        ({2, 3}, {1: (None, False), 2: (0.0, True), 3: (-2.0, False)}),
+        ({1, 2, 3}, {1: (-20.0, False), 2: (0.0, True), 3: (-2.0, False)}),
+    ],
+)
+def test_a_retried_fit_is_not_compared_with_fits_of_older_traces(
+    frozen, sidecar, retried, expected
+) -> None:
+    path, version = frozen
+    sidecar.broken = retried
+    service.run(_request(path))
+    with h5py.File(path, "r+") as f:
+        f["traces"]["donor_corrected"][0] *= 0.5  # one molecule of the four is enough
+    assert version.changes() == ()  # so the retry of an apparent set is not refused
+    sidecar.broken = set()
+    rows = service.retry(service.ScanRetryRequest(project=str(path))).rows
+    read = {c.facts.nstates: c.molecules for c in store.read_scan_candidates(path)}
+    assert {k for k in read if read[k] != read[max(retried)]} == {1, 2, 3} - retried
+    found = {r.values["nstates"]: r.values for r in rows}
+    assert {k: (v["delta_from_best"], v["best"]) for k, v in found.items()} == expected
+    assert {k: v["score"] for k, v in found.items()} == _ELBO
+
+
 def test_the_script_and_the_table_name_the_same_columns() -> None:
     script = Path(__file__).parent / "fixtures" / "scan" / "tmaven_state_scan.py"
     nodes = list(ast.walk(ast.parse(script.read_text(encoding="utf-8"))))
