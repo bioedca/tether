@@ -50,7 +50,8 @@ min_collected = 12792
 # 83 since #1546 added the built-site test of the published-site guard (test_docs_site_brand.py).
 # 93 since #1949 added ten movie-viewer detail-level tests behind needs_gl (seven panel, three shell).
 # 94 since #1937 added the accessibility ratchet of the movie viewer behind the same gate.
-max_skipped = 94
+# 96 since #2246 added two shell tests of the movie dock's keyboard focus behind the same gate.
+max_skipped = 96
 
 [jobs."test (windows-latest)"]
 # 13241: the tests in this leg's report of CI run 49023342238, of main at d3ddd8d (#1902).

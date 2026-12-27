@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import shutil
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,18 +39,22 @@ from tether.idealize.driver import SidecarError  # noqa: E402
 from tether.idealize.supervisor import ProbeResult  # noqa: E402
 from tether.imaging.extract import read_molecules, read_traces  # noqa: E402
 from tether.io.filename import parse_filename  # noqa: E402
-from tether.project import Project, jobs, lock  # noqa: E402
+from tether.project import Project, approvals, jobs, lock  # noqa: E402
+from tether.project import _guarded_publish as publish  # noqa: E402, PLC2701
 from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project import idealize as core  # noqa: E402
 from tether.project import readiness as rd  # noqa: E402
 from tether.project import scan as store  # noqa: E402
+from tether.project import scan_active as active  # noqa: E402
 from tether.project.conditions import register_condition  # noqa: E402
+from tether.project.correction_states import _transition_lock  # noqa: E402, PLC2701
 from tether.project.export import export_subset_tether  # noqa: E402
 from tether.project.labels import reject  # noqa: E402
 from tether.services import recipe  # noqa: E402
 from tether.services import scan as service  # noqa: E402
 from tether.services.base import CommandFailed, RequestRefused  # noqa: E402
 from tether.services.idealize import IdealizeRequest, SidecarUnavailable  # noqa: E402
+from tether.services.plots import idealization_models  # noqa: E402
 
 _TMAVEN_TYPES = {
     "vbconhmm": "vb Consensus HMM",
@@ -553,6 +558,68 @@ def test_a_name_that_a_model_takes_during_the_fit_is_refused(frozen, sidecar) ->
     assert store.read_scan_candidates(path) == []
 
 
+def test_an_approval_that_another_thread_records_while_a_fit_is_stored_stays(
+    frozen, sidecar, monkeypatch
+) -> None:
+    path, _ = frozen
+    evidence = path.with_name("map.json")
+    evidence.write_text("{}", encoding="utf-8")
+    copy, others = publish.copy2, []
+    with _locked(Project.open(path)) as project:
+
+        def copy_then_approve(source, stage):
+            copy(source, stage)
+            if not str(stage).endswith(".scan.tmp"):
+                return
+            other = threading.Thread(
+                target=approvals.record_approval,
+                args=(project,),
+                kwargs={
+                    "step": "map.accept",
+                    "subject": f"map-{len(others)}",
+                    "by": "person",
+                    "actor": "B",
+                    "report": evidence,
+                },
+                daemon=True,
+            )
+            others.append(other)
+            other.start()
+            other.join(timeout=0.3)  # never without a limit: it waits until the fit is stored
+
+        monkeypatch.setattr(publish, "copy2", copy_then_approve)
+        result = service.run_held(_request(path, nstates=(1, 2)), project)
+        for other in others:
+            other.join(timeout=10)
+            assert not other.is_alive()
+    assert result.failed == () and len(store.read_scan_candidates(path)) == len(others) == 2
+    assert {a.subject for a in approvals.read_approvals(path)} == {"map-0", "map-1"}
+
+
+def test_a_thread_that_has_the_transition_lock_can_record_an_approval(frozen) -> None:
+    path, _ = frozen
+    evidence = path.with_name("map.json")
+    evidence.write_text("{}", encoding="utf-8")
+    with _locked(Project.open(path)) as project:
+
+        def approve() -> None:
+            with _transition_lock(path):
+                approvals.record_approval(
+                    project,
+                    step="map.accept",
+                    subject="map-1",
+                    by="person",
+                    actor="B",
+                    report=evidence,
+                )
+
+        writer = threading.Thread(target=approve, daemon=True)  # a test that hangs still ends
+        writer.start()
+        writer.join(timeout=10)
+        assert not writer.is_alive()
+    assert [a.subject for a in approvals.read_approvals(path)] == ["map-1"]
+
+
 def test_the_settings_of_a_scan_reach_the_fit_and_are_stored(frozen, sidecar) -> None:
     path, _ = frozen
     changed = ("nrestarts=9", "vbgmm.prior.a=0.2", "clip = false", "clip_min=0")
@@ -579,9 +646,12 @@ def test_the_table_has_the_columns_of_the_script(frozen, sidecar) -> None:
     assert len(by) == 15 and all(tuple(v) == service.TABLE_COLUMNS for v in by.values())
     for family in service.FAMILIES:
         rows = [by[family, k] for k in (1, 2, 3)]
-        assert [r["best"] for r in rows] == [False, True, False]
-        scale = 4 if family in ("kmeans_vbhmm", "vbfret") else 1  # the sum over 4 molecules
-        assert [r["delta_from_best"] for r in rows] == [-20.0 * scale, 0.0, -2.0 * scale]
+        scored = family != "kmeans_vbhmm"  # its state counts have no score to compare (#939)
+        assert [r["best"] for r in rows] == [False, scored, False]
+        scale = 4 if family == "vbfret" else 1  # the sum over 4 molecules
+        delta = [-20.0 * scale, 0.0, -2.0 * scale] if scored else [None] * 3
+        assert [r["delta_from_best"] for r in rows] == delta
+        assert all(r["score"] is not None for r in rows)
         assert {r["score_type"] for r in rows} == {rules._SCORE_TYPES[_TMAVEN_TYPES[family]]}
         assert {(r["n_molecules"], r["n_frames"]) for r in rows} == {(4, 32)}
     assert by["vbconhmm", 2]["sd_source"] == "model"
@@ -593,6 +663,32 @@ def test_the_table_has_the_columns_of_the_script(frozen, sidecar) -> None:
     other = service.run(_request(path, nstates=(3,)))
     assert [r.values["best"] for r in other.rows] == [True]
     assert len(service.scan_table(path)) == 16
+
+
+@pytest.mark.parametrize(
+    ("retried", "expected"),
+    [
+        ({2}, {1: (-18.0, False), 2: (None, False), 3: (0.0, True)}),
+        ({2, 3}, {1: (None, False), 2: (0.0, True), 3: (-2.0, False)}),
+        ({1, 2, 3}, {1: (-20.0, False), 2: (0.0, True), 3: (-2.0, False)}),
+    ],
+)
+def test_a_retried_fit_is_not_compared_with_fits_of_older_traces(
+    frozen, sidecar, retried, expected
+) -> None:
+    path, version = frozen
+    sidecar.broken = retried
+    service.run(_request(path))
+    with h5py.File(path, "r+") as f:
+        f["traces"]["donor_corrected"][0] *= 0.5  # one molecule of the four is enough
+    assert version.changes() == ()  # so the retry of an apparent set is not refused
+    sidecar.broken = set()
+    rows = service.retry(service.ScanRetryRequest(project=str(path))).rows
+    read = {c.facts.nstates: c.molecules for c in store.read_scan_candidates(path)}
+    assert {k for k in read if read[k] != read[max(retried)]} == {1, 2, 3} - retried
+    found = {r.values["nstates"]: r.values for r in rows}
+    assert {k: (v["delta_from_best"], v["best"]) for k, v in found.items()} == expected
+    assert {k: v["score"] for k, v in found.items()} == _ELBO
 
 
 def test_the_script_and_the_table_name_the_same_columns() -> None:
@@ -780,16 +876,23 @@ def test_a_marked_candidate_is_listed_once(tmp_path, sidecar) -> None:
 def test_a_subset_export_leaves_the_candidates_behind(frozen, sidecar, tmp_path) -> None:
     path, version = frozen
     service.run(_request(path, nstates=(2,)))
+    with _locked(Project.open(path)) as project:
+        report = tmp_path / "fits.json"
+        report.write_text("{}", encoding="utf-8")
+        active.select_active_fit(project, "all_vbconhmm_K2", by="person", actor="A", report=report)
+    left_out = {"scan_candidates", "active_fits"}
     with h5py.File(path, "r") as f:
         members = set(f["settings"])
-    assert "scan_candidates" in members
+    assert left_out < members
     for name, options in (("plain", {}), ("shared", {"curator_alias": "curator"})):
         out = tmp_path / f"{name}.tether"
         keys = [version.molecules[0].molecule_key]
         export_subset_tether(path, out, molecule_keys=keys, **options)
         with h5py.File(out, "r") as f:
-            assert set(f["settings"]) == members - {"scan_candidates"}
+            assert set(f["settings"]) == members - left_out
         assert store.read_scan_candidates(out) == []
+        assert active.read_active_fits(out) == {}
+        assert idealization_models(out) == [MODEL]
 
 
 def test_a_recipe_step_that_scans_fails_with_a_fit_that_was_not_stored(frozen, sidecar) -> None:

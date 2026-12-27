@@ -408,7 +408,7 @@ def test_a_located_sidecar_is_checked_without_starting_it(tmp_path) -> None:
     other = tmp_path / "notes.txt"
     other.write_text("x", encoding="utf-8")
     assert check_sidecar(other)[1].startswith("notes.txt is not a Python interpreter.")
-    assert check_sidecar("python")[1] == "python is not a full path. Choose the file with Locate…."
+    assert check_sidecar("python")[1] == "python is not a full path. Choose the file with Locate…"
     own = check_sidecar(sys.executable)
     assert own[0] is None and own[1].startswith("That is the Python Tether itself runs in.")
     if os.name != "nt":
@@ -862,7 +862,7 @@ def test_the_located_sidecar_is_used_at_the_next_start(
     monkeypatch.setattr(service, "_probe", probe)
     dialog = shell.show_idealize_dialog()
     assert dialog.ok_button.isEnabled()
-    assert dialog.located == f"Using {interpreter}, chosen with Locate…."
+    assert dialog.located == f"Using {interpreter}, chosen with Locate…"
     assert not dialog.locate_button.isHidden()
     dialog.ok_button.click()
     _wait_for_the_fit(shell, qtbot)

@@ -69,6 +69,7 @@ from tether.io.tdat import TdatCorrections
 from tether.ml.weighting import DEFAULT_SEED_WEIGHT
 from tether.project._guarded_publish import (
     guarded_project_write,
+    is_abandoned_reservation,
     publish_staged_project,
     require_publish_guard,
 )
@@ -307,7 +308,8 @@ def reconstruct_project(
     Raises
     ------
     FileExistsError
-        If ``output_path`` exists and ``overwrite`` is ``False``.
+        If ``output_path`` exists and ``overwrite`` is ``False``, unless it is the empty
+        file that a killed publish left (#1874).
     tether.project.lock.PublishGuardRequiredError
         If ``overwrite`` would replace an existing project without a
         ``publish_guard``, so the atomic publish cannot bypass the single-writer
@@ -317,12 +319,15 @@ def reconstruct_project(
         ``movie.n_frames != export.n_frames``.
     """
     output_path = Path(output_path)
-    if output_path.exists() and not overwrite:
+    # A killed publish's empty file is no project: the publish below replaces it (#1874).
+    abandoned = not overwrite and is_abandoned_reservation(output_path)
+    if output_path.exists() and not (overwrite or abandoned):
         raise FileExistsError(f"{output_path} exists (pass overwrite=True to replace)")
     # The atomic publish below is destructive, and the store is built at a fresh
     # tmp_path, so Project.create never sees output_path. Replacing an existing project
     # therefore needs the caller to hold its writer lock (#346, ADR-0112, §5.4).
-    require_publish_guard(output_path, publish_guard)
+    if not abandoned:
+        require_publish_guard(output_path, publish_guard)
 
     tmp_path = output_path.with_name(f"{output_path.name}.{uuid4().hex}.tmp")
     try:

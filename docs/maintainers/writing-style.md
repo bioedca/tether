@@ -145,7 +145,7 @@ write a refusal: a message that says Tether did not do what the user asked.
 A good example:
 
 ```text
-No traces like mol-12 in its movie.
+No search ran for mol-12.
 Why: the project has no feature values yet.
 What to do: press Compute now to compute them.
 ```

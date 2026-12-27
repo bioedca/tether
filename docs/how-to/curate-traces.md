@@ -358,6 +358,10 @@ you choose it. To load it, select **Load model…** and choose the file. Choose 
 file from a person that you trust. The application trusts the chosen version of the file
 until you quit it. It also trusts each model that it saves.
 
+A model file can also appear after you open the project. **Seed from another condition…** and
+**Retrain model** do not use such a file. The dock then says why, and both buttons are off.
+Load the file, or remove it and select another molecule of the condition.
+
 When a model file changes after you chose it, choose it again. A loaded model sorts the
 movies of its condition. **Load model…** can also choose another file. That model sorts the
 next movies, and the movie that is open keeps its order. A writable project then records the
@@ -381,10 +385,10 @@ least one accept and one reject of the condition. The dock says how many labels 
 Sometimes the model is saved but the project cannot record it. The dock then says so. The
 new model still sorts the next movies.
 
-Only the condition-owner curator saves the model. The application takes the model file's lock
-when it loads the model. When another session holds the lock, **Retrain model** is off. The
-dock and its tooltip name the session that holds it. The model still sorts the list. A
-project that is open read-only cannot retrain either.
+Only the session that holds the model's lock can save the model. The application takes the
+lock when it loads the model. When another session holds the lock, **Retrain model** is off.
+The dock and its tooltip name that session and say when it last renewed the lock. The model
+still sorts the list. A project that is open read-only cannot retrain either.
 
 When you [correct a condition](#name-the-conditions), the dock follows it. After you close the
 **Conditions** window, the dock shows the corrected condition and its model. **Retrain model**
@@ -756,6 +760,8 @@ stays one key. A reject with no choice records the reason `unspecified`. The rej
 molecule that is rejected already keeps the reason it has.
 
 The **Reject reason** row under the plots shows the reason of the selected molecule's reject.
+Point at the reason to read the whole note. For a threshold reject, the note names the model
+that gave the score.
 To choose another reason:
 
 1. Select the rejected molecule. After a reject, the selection moves on, so go back one row.
@@ -1331,6 +1337,9 @@ gives. It does not show the section that was open when you closed the project.
 If the project or its next step cannot be read, the start page shows. The status bar then says
 why. To start on the start page, clear **File → Reopen last project at start**. A project that
 you name at start, or open from your file manager, opens in place of the last project.
+
+Tether keeps the size of the window and the positions of its panels for the next start. Each
+section keeps its own panel widths.
 
 **View → Reset layout** puts the window and its panels back in their first positions and sizes.
 A maximized window gets its first size again. It also forgets the saved positions.

@@ -18,22 +18,26 @@ The window runs it on its background-task service (#343), with progress and **Ca
 * [`check_sidecar`][] and [`located_sidecar`][] — whether a file chosen with **Locate…** can
   be the sidecar's Python, and the one stored for this computer (#1971).
 * [`fit_project`][] — the fit itself, on the worker thread.
+* [`condition_plan`][] — what a fit by condition would do, the plan of
+  [`tether.services.condition_fits`][] that the dialog shows before it (#2223).
 * [`FitProgress`][] — the stage, the fit count and the elapsed time the dialog shows while
   the fit runs (#1971).
 * [`outcome_message`][] — the status line after the fit, and [`fit_summary`][] the summary
   the dialog ends with: the molecules fitted, the model, its states, the molecules skipped and
-  why (#1971).
+  why (#1971). [`conditions_message`][] and [`conditions_summary`][] are those of a run that
+  makes several models (#2223).
 
-The molecules of a fit are the **accepted** molecules (``curation_label`` > 0), or those of
-one condition when the project holds several. While the **Exclude rejected** box of the
-Molecules panel is off (#643, PRD §7.5), the rejected molecules join them; it is on by
-default, and the dialog states which. An undecided molecule joins them only when
-**Finish curation** kept the undecided molecules of its movie (#1927, ADR-0171); the dialog
-states the rule of the molecules it fits ([`scope_note`][]), for example "Fitted: accepted
-only; 25 undecided left out.". The model is stored under the name of its
+The molecules of a fit are the **accepted** molecules (``curation_label`` > 0). A project with
+several conditions has three choices: one shared model for all of them, a fit of one condition,
+or a fit of each condition separately, each as a model with a name of its own (#2223). While the
+**Exclude rejected** box of the Molecules panel is off (#643, PRD §7.5), the rejected molecules
+join them; it is on by default, and the dialog states which. An undecided molecule joins them
+only when **Finish curation** kept the undecided molecules of its movie (#1927, ADR-0171); the
+dialog states the rule of the molecules it fits ([`scope_note`][]), for example "Fitted: accepted
+only; 25 undecided left out.". The shared model is stored under the name of its
 method (``vbconhmm`` or ``ebhmm``) and replaces a model of that name. "Refit stale only" calls
-[`reidealize`][tether.project.idealize.reidealize] for the model of the chosen method when a
-molecule of it is stale, with the settings the model stored. Like the other ``tether.gui``
+[`reidealize`][tether.project.idealize.reidealize] for each model of the chosen method that has
+a stale molecule, with the settings the model stored. Like the other ``tether.gui``
 dialogs, the dialog holds a ``QDialog`` and imports Qt in ``__init__``, so everything else
 here needs no Qt.
 """
@@ -49,30 +53,55 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from tether.gui.messages import Place, RefusalMessage, show_refusal
+from tether.services.base import RequestRefused, ServiceError
+from tether.services.condition_fits import (
+    CANCELLED,
+    FAILED,
+    KEEP_BOTH,
+    NOT_STARTED,
+    REPLACE,
+    SAVED,
+    SKIPPED,
+    ConditionFit,
+    ConditionFitsRequest,
+    ConditionFitsResult,
+    ConditionPlan,
+    FitPlan,
+    FitStep,
+)
 from tether.services.idealize import METHODS as IDEALIZE_METHODS
-from tether.services.idealize import FitFacts, fit_scopes, read_fit_facts
+from tether.services.idealize import (
+    FitFacts,
+    SidecarUnavailable,
+    fit_scopes,
+    read_fit_facts,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from pyqtgraph.Qt import QtWidgets
 
     from tether.gui.tasks import CancelToken, ProgressReport
     from tether.project.core import Project
     from tether.project.curation_finishes import UndecidedRule
-    from tether.project.idealize import StoredIdealization
-    from tether.services.idealize import IdealizeResult
+    from tether.project.idealize import FitCondition, StoredIdealization
+    from tether.services.idealize import IdealizeRequest, IdealizeResult, ModelFacts
 
 __all__ = [
     "METHOD_LABELS",
     "SIDECAR_MISSING",
     "SIDECAR_REFUSAL",
     "SIDECAR_REMEDY",
+    "FitOrigin",
     "FitProgress",
     "IdealizeProjectDialog",
     "ProjectFit",
     "accepted_counts",
     "check_sidecar",
+    "condition_plan",
+    "conditions_message",
+    "conditions_summary",
     "fit_project",
     "fit_refusal",
     "fit_summary",
@@ -81,6 +110,8 @@ __all__ = [
     "located_sidecar",
     "outcome_message",
     "read_fit_facts",
+    "read_origins",
+    "refit_models",
     "rejected_note",
     "scope_note",
     "skipped_molecules",
@@ -113,18 +144,30 @@ INSTALL_GUIDE = "docs/install.md"
 #: The largest fixed state count the dialog offers: a bound of the entry field only.
 _MAX_FIXED_NSTATES = 20
 
+#: The three choices of **Molecules** (#2223).
+_SHARED, _ONE, _EACH = "shared", "one", "each"
+
+#: Why a run of the service stopped after a cancel (``ConditionFitsResult.stopped``).
+_RUN_CANCELLED = "the run was cancelled"
+
 
 @dataclass(frozen=True)
 class ProjectFit:
     """The choices of one whole-project fit.
 
     ``nstates=None`` selects the state count by maximum ELBO over the default grid.
-    ``condition=None`` fits the accepted molecules of every condition. With
+    ``condition=None`` fits the accepted molecules of every condition as one model, and
+    ``conditions`` fits each of those conditions separately (#2223). ``model_names`` then gives
+    one name for each condition fitted (none = the label of the condition and the method). For
+    ``condition``, no name stores the model under ``method``, as a shared fit does; the dialog
+    always gives one. ``on_existing`` says what to do when a model has the name already, as in
+    [`ConditionFitsRequest`][tether.services.condition_fits.ConditionFitsRequest]. With
     ``include_rejected`` the rejected molecules (of the condition) are fitted too: the
-    **Exclude rejected** box is off (#643). With ``stale_only`` the fit refits the stored
-    model of ``method`` with the settings it stored, so ``nstates``, ``condition`` and
-    ``include_rejected`` are not used. ``sidecar_python`` is the interpreter chosen with
-    **Locate…** (#1971); ``None`` is the usual search.
+    **Exclude rejected** box is off (#643). With ``stale_only`` the fit refits each stored
+    model of ``method`` that has a stale molecule, or only ``model_names``, with the settings
+    it stored, so ``nstates``, the conditions and ``include_rejected`` are not used.
+    ``sidecar_python`` is the interpreter chosen with **Locate…** (#1971); ``None`` is the usual
+    search.
     """
 
     method: str = IDEALIZE_METHODS[0]
@@ -133,6 +176,9 @@ class ProjectFit:
     stale_only: bool = False
     include_rejected: bool = False
     sidecar_python: str | None = None
+    conditions: tuple[str, ...] = ()
+    model_names: tuple[str, ...] = ()
+    on_existing: str = ""
 
     def __post_init__(self) -> None:
         """Refuse a method the command does not offer, and a state count below 1."""
@@ -171,7 +217,7 @@ def check_sidecar(
         return None, "No file was chosen."
     candidate = Path(text)
     if not candidate.is_absolute():
-        return None, f"{candidate} is not a full path. Choose the file with Locate…."
+        return None, f"{candidate} is not a full path. Choose the file with Locate…"
     if candidate.is_dir():
         inner = env_interpreter(candidate, platform)
         if not inner.is_file():
@@ -258,43 +304,107 @@ def scope_note(rule: UndecidedRule | None, include_rejected: bool) -> str:
     return f"Fitted: {text}."
 
 
+@dataclass(frozen=True)
+class FitOrigin:
+    """Which fit made a stored model: its method, and the one condition it was made for (#2223)."""
+
+    method: str
+    condition: FitCondition | None = None
+
+
+def read_origins(project: Project) -> dict[str, FitOrigin]:
+    """Return the [`FitOrigin`][] of each stored model of *project* (a read)."""
+    stored = (project.read_idealization(name) for name in project.list_idealizations())
+    return {one.model_name: FitOrigin(one.model_type, one.condition) for one in stored}
+
+
+def refit_models(method: str, models: Iterable[str], origins: Mapping[str, FitOrigin]) -> list[str]:
+    """Return which of *models* are fits with *method*, whatever their names (#2223).
+
+    *origins* are those of [`read_origins`][]. A model that has none there is judged by its
+    name, the name that a shared fit takes.
+    """
+    return [
+        name for name in models if (origins[name].method if name in origins else name) == method
+    ]
+
+
+def _stale_models(
+    method: str, models: Mapping[str, ModelFacts], origins: Mapping[str, FitOrigin]
+) -> list[str]:
+    """Return the models of *method* that a refit can fit again: stale and not imported."""
+    names = refit_models(method, models, origins)
+    return [name for name in names if models[name].n_stale and not models[name].imported]
+
+
+def _nothing_to_fit(include_rejected: bool, where: str = "") -> str:
+    if include_rejected:
+        return f"No molecule is accepted or rejected{where}. Curate molecules first."
+    return f"No molecule is accepted{where}. Accept molecules first."
+
+
 def fit_refusal(
     fit: ProjectFit,
     facts: FitFacts,
     rejected: Mapping[str | None, int] | None = None,
     kept: Mapping[str | None, int] | None = None,
+    origins: Mapping[str, FitOrigin] | None = None,
 ) -> str | None:
     """Why *fit* cannot start on a project with *facts*, or ``None`` when it can.
 
     *rejected* counts the rejected molecules like ``facts.accepted``. A fit that includes them
     (the **Exclude rejected** box off, #643) can start on rejected molecules alone. *kept*
     counts the undecided molecules a finished curation keeps (#1927), which a fit takes too.
+    *origins* say which models a refit reaches ([`refit_models`][]).
     """
     if facts.sidecar_problem is not None:
         # The detail names an environment variable and a keyword argument: the dialog writes
         # it to the log and does not show it (#1971, #1924).
         return SIDECAR_MISSING
     if fit.stale_only:
-        model = facts.models.get(fit.method)
-        if model is None:
+        names = refit_models(fit.method, facts.models, origins or {})
+        if not names:
             return f"The project has no {fit.method} model to refit. Fit the project first."
-        if model.imported:
+        if _stale_models(fit.method, facts.models, origins or {}):
+            return None
+        own = [name for name in names if not facts.models[name].imported]
+        if not own:
             return (
-                f"The {fit.method} model was imported from standalone tMAVEN, so it cannot be "
+                f"The {names[0]} model was imported from standalone tMAVEN, so it cannot be "
                 "refitted here. Hand its molecules to tMAVEN again."
             )
-        if model.n_stale == 0:
-            return f"No molecule of the {fit.method} model is stale. Nothing to refit."
-        return None
+        which = f"{own[0]} model" if len(own) == 1 else f"{fit.method} models"
+        return f"No molecule of the {which} is stale. Nothing to refit."
     where = "" if fit.condition is None else f" in condition {fit.condition}"
     taken = facts.accepted.get(fit.condition, 0) + (kept or {}).get(fit.condition, 0)
     if fit.include_rejected:
-        if taken + (rejected or {}).get(fit.condition, 0) == 0:
-            return f"No molecule is accepted or rejected{where}. Curate molecules first."
-        return None
-    if taken == 0:
-        return f"No molecule is accepted{where}. Accept molecules first."
-    return None
+        taken += (rejected or {}).get(fit.condition, 0)
+    return None if taken else _nothing_to_fit(fit.include_rejected, where)
+
+
+def _condition_request(project: Project, fit: ProjectFit) -> ConditionFitsRequest:
+    """Return the request of *fit* by condition; with no condition in it, of every condition."""
+    return ConditionFitsRequest(
+        project=str(project.path),
+        conditions=fit.conditions or (() if fit.condition is None else (fit.condition,)),
+        model_names=fit.model_names,
+        on_existing=fit.on_existing,
+        method=fit.method,
+        nstates=fit.nstates,
+        include_rejected=fit.include_rejected,
+        sidecar_python=fit.sidecar_python,
+    )
+
+
+def condition_plan(project: Project, fit: ProjectFit) -> FitPlan:
+    """Return what *fit* by condition would do in *project* now (a read, #2223).
+
+    The plan of the service ([`read_plan`][tether.services.condition_fits.read_plan]) with the
+    molecules of the application. With no condition in *fit*, it is the plan of every condition.
+    """
+    from tether.services.condition_fits import read_plan
+
+    return read_plan(_condition_request(project, fit), project, accepted_only=True)
 
 
 def fit_project(
@@ -304,13 +414,18 @@ def fit_project(
     cancel: CancelToken | None = None,
     progress: ProgressReport | None = None,
     _runner: Any = None,
-) -> IdealizeResult:
+) -> IdealizeResult | ConditionFitsResult:
     """Run *fit* on *project*, whose handle holds the project's session lock.
 
     It runs on the worker thread of the window. A cancel stops it before the next sidecar
     fit, or at the latest just before the model is written: the project is then unchanged
     and [`TaskCancelled`][tether.gui.tasks.TaskCancelled] is raised. A cancel that comes
     after the write began is too late, and the fit ends as done.
+
+    A fit of each condition, and a refit of several models, save each model as soon as its fit
+    is done (#2223). They return a
+    [`ConditionFitsResult`][tether.services.condition_fits.ConditionFitsResult], also after a
+    cancel or a failed fit: it says which models are saved.
     """
     from tether.services import idealize as service
 
@@ -330,27 +445,32 @@ def fit_project(
         if writing is not None:
             writing()
 
+    def run(request: service.IdealizeRequest, **steps: Any) -> IdealizeResult:
+        return service.run_held(
+            request,
+            project,
+            accepted_only=True,
+            _runner=_runner,
+            **{"write_guard": before_write, "on_fit": on_fit, **steps},
+        )
+
+    checkpoint()
+    result: IdealizeResult | ConditionFitsResult
     if fit.stale_only:
-        request = service.IdealizeRequest(
-            project=str(project.path),
-            stale_only=True,
-            model_name=fit.method,
-            sidecar_python=fit.sidecar_python,
-        )
+        names = fit.model_names or _names_to_refit(project, fit.method)
+        # With names given it runs again the failed refits of a run of several, whose table
+        # takes the result, also of only one.
+        if fit.model_names or len(names) > 1:
+            result = _refit_each(project, fit, names, run, checkpoint, progress)
+        else:
+            result = run(_refit_request(project, fit, names[0]))
+    elif fit.conditions or fit.model_names:
+        result = _fit_conditions(project, fit, cancel, progress, _runner)
     else:
-        request = service.IdealizeRequest(
-            project=str(project.path),
-            method=fit.method,
-            nstates=fit.nstates,
-            conditions=() if fit.condition is None else (fit.condition,),
-            # The Exclude rejected box is off (#643): the rejected molecules join the fit.
-            include_rejected=fit.include_rejected,
-            overwrite=True,
-            sidecar_python=fit.sidecar_python,
-        )
         # Read here only to say what to do when there is nothing to fit. The command chooses
         # the molecules again when the fit starts (#2221).
-        scope = fit_scopes(project, request.conditions)[fit.condition]
+        conditions = () if fit.condition is None else (fit.condition,)
+        scope = fit_scopes(project, conditions)[fit.condition]
         if not scope.taken(accepted_only=True, include_rejected=fit.include_rejected):
             where = "" if fit.condition is None else f" in condition {fit.condition}"
             if fit.include_rejected:
@@ -358,18 +478,169 @@ def fit_project(
                     f"no molecule is accepted or rejected{where}; curate molecules first"
                 )
             raise ValueError(f"no molecule is accepted{where}; accept molecules first")
-    checkpoint()
-    result = service.run_held(
-        request,
-        project,
-        accepted_only=True,
-        write_guard=before_write,
-        on_fit=on_fit,
-        _runner=_runner,
-    )
+        result = run(
+            service.IdealizeRequest(
+                project=str(project.path),
+                method=fit.method,
+                nstates=fit.nstates,
+                conditions=conditions,
+                # The Exclude rejected box is off (#643): the rejected molecules join the fit.
+                include_rejected=fit.include_rejected,
+                overwrite=True,
+                sidecar_python=fit.sidecar_python,
+            )
+        )
     if progress is not None:
         progress.report(1, 1)
     return result
+
+
+def _fit_conditions(
+    project: Project,
+    fit: ProjectFit,
+    cancel: CancelToken | None,
+    progress: ProgressReport | None,
+    runner: Any,
+) -> IdealizeResult | ConditionFitsResult:
+    """Fit one condition, or each of several, with the service that checks each name (#2222).
+
+    A fit of one condition ends as a shared fit does: with its model, or with the error.
+    """
+    from tether.gui.tasks import TaskCancelled
+    from tether.services.base import CommandFailed
+    from tether.services.condition_fits import run_held
+    from tether.services.idealize import IdealizeResult
+
+    def on_step(step: FitStep) -> None:
+        if fit.conditions:
+            _report_step(progress, step)
+        elif step.saving:
+            writing = getattr(progress, "writing", None)
+            if writing is not None:
+                writing()
+        elif progress is not None:
+            progress.report(step.fit - 1, step.fits)
+
+    result = run_held(
+        _condition_request(project, fit),
+        project,
+        accepted_only=True,
+        cancel=cancel,
+        on_step=on_step,
+        _runner=runner,
+    )
+    if fit.conditions:
+        return result
+    (one,) = result.conditions
+    if one.state == FAILED:
+        raise CommandFailed(one.reason)
+    if one.state != SAVED:
+        raise TaskCancelled
+    return IdealizeResult(project=project.path, fitted=project.read_idealization(one.model_name))
+
+
+def _report_step(progress: ProgressReport | None, step: FitStep) -> None:
+    """Report *step* of a run that makes several models: its stage, and the part done."""
+    if progress is None:
+        return
+    done = (step.condition - 1) * step.fits + step.fit - (0 if step.saving else 1)
+    progress.report(done, step.conditions * step.fits)
+    at_step = getattr(progress, "at_step", None)
+    if at_step is not None:
+        at_step(step)
+
+
+def _refit_request(project: Project, fit: ProjectFit, name: str) -> IdealizeRequest:
+    from tether.services.idealize import IdealizeRequest
+
+    return IdealizeRequest(
+        project=str(project.path),
+        stale_only=True,
+        model_name=name,
+        sidecar_python=fit.sidecar_python,
+    )
+
+
+def _names_to_refit(project: Project, method: str) -> list[str]:
+    """Return the stale models of *method*, or, with none, the one model to say so about."""
+    models, origins = read_fit_facts(project).models, read_origins(project)
+    names = _stale_models(method, models, origins)
+    return names or [*refit_models(method, models, origins), method][:1]
+
+
+def _lock_held(project: Project) -> str | None:
+    """Return the token of the project's lock now; ``None`` with no lock that can be read."""
+    try:
+        owner = project.lock_owner()
+    except (OSError, RuntimeError):  # a lock file that is not whole
+        return None
+    return None if owner is None else owner.nonce
+
+
+def _refit_each(
+    project: Project,
+    fit: ProjectFit,
+    names: Sequence[str],
+    run: Callable[..., IdealizeResult],
+    checkpoint: Callable[[], None],
+    progress: ProgressReport | None,
+) -> ConditionFitsResult:
+    """Refit each model of *names*, as the service fits each condition: one model, one state.
+
+    A failed refit leaves the others to run. A cancel, a lost lock or a sidecar that cannot
+    start ends the run, and the models saved before it stay.
+    """
+    from tether.gui.tasks import TaskCancelled
+
+    origins = read_origins(project)
+    held = _lock_held(project)
+    done: list[ConditionFit] = []
+    stopped = ""
+    for number, name in enumerate(names, 1):
+        condition = origins[name].condition if name in origins else None
+        row = ConditionFit(
+            "" if condition is None else condition.condition_id,
+            "All conditions" if condition is None else condition.label,
+            name,
+            NOT_STARTED,
+        )
+        if stopped:
+            done.append(row)
+            continue
+        step = FitStep(number, len(names), name, 1, 1)
+
+        def on_fit(started: int, total: int, step: FitStep = step) -> None:
+            checkpoint()
+            at = min(started + 1, total)
+            _report_step(progress, dataclasses.replace(step, fit=at, fits=total))
+
+        def before_write(step: FitStep = step) -> None:
+            checkpoint()
+            _report_step(progress, dataclasses.replace(step, saving=True))
+
+        try:
+            refits = run(
+                _refit_request(project, fit, name), write_guard=before_write, on_fit=on_fit
+            ).refits
+        except TaskCancelled:
+            stopped = _RUN_CANCELLED
+            row = dataclasses.replace(row, state=CANCELLED)
+        except (ServiceError, OSError, ValueError) as exc:
+            if isinstance(exc, SidecarUnavailable) and not done:
+                raise
+            row = dataclasses.replace(row, state=FAILED, reason=str(exc))
+            if isinstance(exc, SidecarUnavailable) or _lock_held(project) != held:
+                stopped = str(exc)  # no later refit could start, or be stored
+        else:
+            model = next((r.refit for r in refits if r.refit is not None), None)
+            if model is None:
+                row = dataclasses.replace(row, state=SKIPPED, reason="no molecule of it is stale")
+            else:
+                row = dataclasses.replace(
+                    row, state=SAVED, n_molecules=model.n_molecules, nstates=model.nstates
+                )
+        done.append(row)
+    return ConditionFitsResult(project.path, fit.method, tuple(done), stopped=stopped)
 
 
 def stored_model(result: IdealizeResult) -> StoredIdealization | None:
@@ -384,19 +655,21 @@ def outcome_message(fit: ProjectFit, result: IdealizeResult) -> str:
     label = METHOD_LABELS.get(fit.method, fit.method)
     stored = stored_model(result)
     if fit.stale_only:
-        refit = next((r for r in result.refits if r.model_name == fit.method), None)
+        refit = next(iter(result.refits), None)
         if stored is None or refit is None:
-            return f"Idealize project: no molecule of the {fit.method} model is stale"
+            name = fit.method if refit is None else refit.model_name
+            return f"Idealize project: no molecule of the {name} model is stale"
         skipped = refit.n_rows - stored.n_molecules
         return (
-            f"Refitted the {fit.method} model ({label}): {stored.nstates} states, "
+            f"Refitted the {refit.model_name} model ({label}): {stored.nstates} states, "
             f"{stored.n_molecules} molecules fitted{_stale_part(refit.n_stale, skipped)}"
             + (f", {skipped} skipped" if skipped else "")
         )
     if stored is None:
         return "Idealize project: no model was written"
+    what = "the project" if fit.condition is None else "one condition"
     return (
-        f"Idealized the project with {label}: {stored.nstates} states, "
+        f"Idealized {what} with {label}: {stored.nstates} states, "
         f"{stored.n_molecules} molecules fitted (model {stored.model_name})"
     )
 
@@ -424,6 +697,8 @@ class FitProgress:
         self._started = clock()
         # (stage, fit number, fits planned); the stage is "starting", "fitting" or "writing".
         self._state: tuple[str, int, int] = ("starting", 0, 0)
+        # Where a run that makes several models is (#2223).
+        self._step: FitStep | None = None
 
     def forward_to(self, report: ProgressReport | None) -> FitProgress:
         """Forward each report to *report* from now on; return this object."""
@@ -448,6 +723,10 @@ class FitProgress:
         """Record that every fit is done and the model is being saved."""
         self._state = ("writing", self._state[1], self._state[2])
 
+    def at_step(self, step: FitStep) -> None:
+        """Record where a run that makes several models is (#2223)."""
+        self._step = step
+
     @property
     def elapsed(self) -> float:
         """The seconds since the fit started."""
@@ -456,6 +735,8 @@ class FitProgress:
     @property
     def stage(self) -> str:
         """The stage in words, with the count of fits when there is one."""
+        if self._step is not None:
+            return self._stage_of(self._step)
         stage, number, planned = self._state
         if stage == "starting":
             return "Starting the sidecar…"
@@ -466,6 +747,18 @@ class FitProgress:
         if self._fit.nstates is not None:
             return f"Fitting {self._fit.nstates} states"
         return f"Fitting state count {number} of {planned}"
+
+    def _stage_of(self, step: FitStep) -> str:
+        """Return for example ``Condition 2 of 3: fitting K = 3 of 4``."""
+        what = "Model" if self._fit.stale_only else "Condition"
+        at = f"{what} {step.condition} of {step.conditions}"
+        if step.saving:
+            return f"{at}: saving the model…"
+        if self._fit.stale_only:
+            return f"{at}: refitting {step.label}, fit {step.fit} of {step.fits}"
+        if self._fit.nstates is not None:
+            return f"{at}: fitting K = {self._fit.nstates}"
+        return f"{at}: fitting K = {step.fit} of {step.fits}"
 
 
 def format_elapsed(seconds: float) -> str:
@@ -500,7 +793,7 @@ def skipped_molecules(
     ([`refit_membership`][tether.project.idealize.refit_membership]).
     """
     if fit.stale_only:
-        refit = next((r for r in result.refits if r.model_name == fit.method), None)
+        refit = next(iter(result.refits), None)
         if refit is None or refit.refit is None:
             return {}
         moved = refit.n_rows - refit.refit.n_molecules
@@ -547,9 +840,10 @@ def fit_summary(fit: ProjectFit, result: IdealizeResult, skipped: Mapping[str, i
     label = METHOD_LABELS.get(fit.method, fit.method)
     stored = stored_model(result)
     if fit.stale_only:
-        refit = next((r for r in result.refits if r.model_name == fit.method), None)
+        refit = next(iter(result.refits), None)
         if stored is None or refit is None:
-            return f"No molecule of the {fit.method} model was stale, so nothing was refitted."
+            name = fit.method if refit is None else refit.model_name
+            return f"No molecule of the {name} model was stale, so nothing was refitted."
         return (
             f"Refitted {stored.n_molecules} molecules with {label}"
             f"{_stale_part(refit.n_stale, sum(skipped.values()))}. "
@@ -565,6 +859,87 @@ def fit_summary(fit: ProjectFit, result: IdealizeResult, skipped: Mapping[str, i
     )
 
 
+def _plain_reason(reason: str) -> str:
+    """Return *reason* for the dialog: a sidecar that is not there names no variable (#1971)."""
+    if any(text in reason for text in ("sidecar_python", "TETHER_", "sidecar is not available")):
+        return f"the sidecar did not start. {SIDECAR_REMEDY}"
+    return reason
+
+
+def _saved_and_not(fit: ProjectFit, result: ConditionFitsResult, *, reasons: bool) -> str:
+    """Say which conditions, or which refitted models, are saved and which are not."""
+
+    def name(one: ConditionFit) -> str:
+        return one.model_name if fit.stale_only else one.label
+
+    def why(one: ConditionFit) -> str:
+        return f"{one.state}: {one.reason}" if reasons and one.state == FAILED else one.state
+
+    saved = ", ".join(name(one) for one in result.in_state(SAVED))
+    unsaved = ", ".join(f"{name(one)} ({why(one)})" for one in result.unsaved)
+    parts = [f"saved {saved}" if saved else "", f"not saved {unsaved}" if unsaved else ""]
+    return "; ".join(filter(None, parts))
+
+
+def _how_it_ended(result: ConditionFitsResult) -> str:
+    if result.stopped == _RUN_CANCELLED:
+        return "cancelled"
+    if result.stopped:
+        return "stopped before its end"
+    return "ended with a failure"
+
+
+def _all_saved(fit: ProjectFit, result: ConditionFitsResult) -> str:
+    n = len(result.in_state(SAVED))
+    models = "1 model" if n == 1 else f"{n} models"
+    label = METHOD_LABELS.get(fit.method, fit.method)
+    if fit.stale_only:
+        return f"Refitted {models} with {label}"
+    return f"Fitted each condition separately with {label}: {models} saved"
+
+
+def conditions_message(fit: ProjectFit, result: ConditionFitsResult) -> str:
+    """Return the status line after a run that makes several models (#2223).
+
+    It names what is saved and what is not, with the reason of each failure. It says that the
+    project is unchanged only when nothing was saved.
+    """
+    if not result.unsaved:
+        return _all_saved(fit, result)
+    text = f"Idealize project {_how_it_ended(result)}: "
+    if not result.in_state(SAVED):
+        text += "the project is unchanged; "
+    return text + _saved_and_not(fit, result, reasons=True)
+
+
+def conditions_summary(fit: ProjectFit, result: ConditionFitsResult) -> str:
+    """Return the text above the result table of the dialog (#2223)."""
+    if not result.unsaved:
+        lines = [f"{_all_saved(fit, result)}."]
+    else:
+        said = _saved_and_not(fit, result, reasons=False)
+        ended = _how_it_ended(result)
+        lines = [f"The run {'was ' * (ended == 'cancelled')}{ended}: {said}."]
+        if not result.in_state(SAVED):
+            lines.append("The project is unchanged.")
+        if result.stopped and result.stopped != _RUN_CANCELLED:
+            lines.append(f"It stopped because {_plain_reason(result.stopped).rstrip('.')}.")
+    lines += _plan_notes(result.n_no_condition, result.warnings)
+    return "\n".join(lines)
+
+
+def _plan_notes(n_no_condition: int, warnings: Iterable[str]) -> list[str]:
+    """Return what the dialog says of a fit of each condition, before it and after it."""
+    lines = []
+    if n_no_condition:
+        lines.append(
+            "1 molecule has no condition, so no condition fit takes it."
+            if n_no_condition == 1
+            else f"{n_no_condition} molecules have no condition, so no condition fit takes them."
+        )
+    return lines + [f"{text[:1].upper()}{text[1:]}." for text in warnings]
+
+
 def kept_note(models: Sequence[str]) -> str:
     """Return what a cancelled or failed fit kept: no new model, and the models stored."""
     if not models:
@@ -572,11 +947,357 @@ def kept_note(models: Sequence[str]) -> str:
     return f"No model was written. The project keeps its models: {', '.join(models)}."
 
 
+class _ConditionChoices:
+    """The part of the dialog for a fit by condition (#2223).
+
+    It holds the list of **One condition**, the table of **Fit each condition separately**, the
+    names of the models, and the choice for a name that a stored model has. What it shows comes
+    from *read_plan*, the plan of the service: for each condition its label, its molecules and
+    the name of its model. *on_change* is called with ``True`` when the plan must be read again.
+    """
+
+    #: How long the typing of a name must rest before the plan is read again, in milliseconds.
+    _REST_MS = 250
+    #: The rows that the table shows without a scroll bar.
+    _ROWS = 6
+
+    def __init__(
+        self,
+        read_plan: Callable[[ProjectFit], FitPlan],
+        on_change: Callable[[bool], object],
+        parent: QtWidgets.QWidget,
+    ) -> None:
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        self.mode = _SHARED
+        self._read_plan = read_plan
+        self._on_change = on_change
+        self._base: tuple[ConditionPlan, ...] = ()
+        self._plan: FitPlan | None = None
+        self._problem = ""
+        self._notes: list[str] = []
+        self._off: set[str] = set()  # the conditions whose check box the user cleared
+        self._typed: dict[str, str] = {}  # the names the user typed, by condition
+
+        self.one = QtWidgets.QComboBox()
+        self.one.setObjectName("idealize-project-condition")
+        self.one_name = QtWidgets.QLineEdit()
+        self.one_name.setObjectName("idealize-project-model-name")
+        self.table = _table(
+            ("Condition", "Eligible", "Rejected", "Undecided", "Output model"),
+            "idealize-project-conditions",
+            "The conditions to fit",
+        )
+        for column, tip in enumerate(
+            (
+                "Only a checked condition is fitted.",
+                "The molecules that the fit takes now.",
+                "The molecules that are rejected.",
+                "The undecided molecules. The fit takes one only if a finished curation keeps it.",
+                "The name that the model of the condition gets.",
+            )
+        ):
+            self.table.horizontalHeaderItem(column).setToolTip(tip)
+        self._edits: dict[str, QtWidgets.QLineEdit] = {}
+
+        self.existing = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.existing)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.keep_both = QtWidgets.QRadioButton("Keep both")
+        self.keep_both.setToolTip("The new model gets the next free number in its name.")
+        self.replace = QtWidgets.QRadioButton("Replace existing condition fits")
+        self.replace.setToolTip("The new model takes the place of the earlier fit.")
+        self._answers = QtWidgets.QButtonGroup(self.existing)
+        for button in (self.keep_both, self.replace):
+            self._answers.addButton(button)
+            row.addWidget(button)
+        row.addStretch(1)
+        self.keep_both.setChecked(True)
+
+        self._timer = QtCore.QTimer(parent)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(self._REST_MS)
+        # Methods, not closures: a closure over self would keep a closed dialog alive.
+        self._timer.timeout.connect(self._reread)
+        self.one.currentIndexChanged.connect(self._reread)
+        self.one_name.textEdited.connect(self._one_name_typed)
+        self.table.itemChanged.connect(self._checked)
+        self._answers.buttonToggled.connect(self._answered)
+
+    # --- what the user chose ---------------------------------------------------------------
+
+    def _chosen(self) -> list[ConditionPlan]:
+        if self.mode == _ONE:
+            return [c for c in self._base if c.condition_id == self.one.currentData()]
+        return [c for c in self._base if not c.skipped and c.condition_id not in self._off]
+
+    def _name(self, c: ConditionPlan) -> str:
+        return self._typed.get(c.condition_id, c.model_name).strip()
+
+    @property
+    def conflicts(self) -> tuple[ConditionPlan, ...]:
+        """The conditions to fit whose model has the name of a stored model."""
+        plan = self._plan
+        return () if plan is None else tuple(c for c in plan.fits if c.existing is not None)
+
+    @property
+    def on_existing(self) -> str:
+        """What the user chose for the names in use, or ``""``."""
+        if self.keep_both.isChecked():
+            return KEEP_BOTH
+        return REPLACE if self.replace.isChecked() else ""
+
+    def choice(self, fit: ProjectFit) -> ProjectFit:
+        """Return *fit* with the conditions chosen, the names and the choice for a name in use."""
+        if self.mode == _SHARED:
+            return fit
+        chosen = self._chosen()
+        ids = tuple(c.condition_id for c in chosen)
+        one = self.mode == _ONE and ids
+        return dataclasses.replace(
+            fit,
+            condition=ids[0] if one else None,
+            conditions=() if one else ids,
+            model_names=tuple(self._name(c) for c in chosen),
+            on_existing=self.on_existing if self.conflicts else "",
+        )
+
+    def preset(self, fit: ProjectFit) -> None:
+        """Show the conditions, the names and the choice for a name in use of *fit*."""
+        ids = fit.conditions or (() if fit.condition is None else (fit.condition,))
+        self._typed.update(zip(ids, fit.model_names, strict=False))
+        if fit.conditions:
+            self._off = {c.condition_id for c in self._base} - set(ids)
+        elif fit.condition is not None:
+            self.one.setCurrentIndex(self.one.findData(fit.condition))
+        if fit.on_existing == REPLACE:
+            self.replace.setChecked(True)
+
+    def refusal(self, include_rejected: bool) -> str:
+        """Why the conditions chosen cannot be fitted, or ``""``."""
+        if self.mode == _SHARED:
+            return ""
+        chosen = self._chosen()
+        if self._problem:
+            return self._problem
+        if self.mode == _ONE:
+            if any(c.skipped for c in chosen):
+                return _nothing_to_fit(include_rejected, f" in condition {chosen[0].label}")
+        elif all(c.skipped for c in self._base):
+            return _nothing_to_fit(include_rejected, " in a condition")
+        if not chosen:
+            return "Select at least one condition."
+        label_of: dict[str, str] = {}
+        for c in chosen:
+            name = self._name(c)
+            if not name:
+                return f"Give a name for the model of {c.label}."
+            if name in label_of:
+                return (
+                    f"{label_of[name]} and {c.label} have the same model name, {name}. "
+                    "Give each one a name of its own."
+                )
+            label_of[name] = c.label
+        if self.conflicts and not self.on_existing:
+            return "Choose Keep both, or give the new model another name."
+        return ""
+
+    def in_use(self) -> str:
+        """Return what the dialog says of the names that stored models have, or ``""``."""
+        found = self.conflicts
+        if not found:
+            return ""
+        names = [c.existing[0] for c in found if c.existing is not None]
+        lines = [f"The project already has the model{'s' * (len(names) > 1)} {', '.join(names)}."]
+        lines += [
+            f"{name} cannot be replaced: {c.replace_refusal}."
+            for name, c in zip(names, found, strict=True)
+            if c.replace_refusal
+        ]
+        if self.on_existing == KEEP_BOTH:
+            new = ", ".join(c.model_name for c in found)
+            lines.append(f"The new fit{'s are' if len(names) > 1 else ' is'} stored as {new}.")
+        return "\n".join(lines)
+
+    def notes(self) -> str:
+        """Return the line on the molecules with no condition, and the warnings of the plan."""
+        warnings = () if self._plan is None else self._plan.warnings
+        return "\n".join([*(self._notes if self.mode == _EACH else ()), *_plan_notes(0, warnings)])
+
+    # --- the plan --------------------------------------------------------------------------
+
+    def read(self, fit: ProjectFit) -> None:
+        """Read the plan of *fit* again, and show it."""
+        self.stop()
+        self._problem = ""
+        if self.mode == _SHARED:
+            self._plan = None  # so no name in use is asked about: a shared fit has no such choice
+            return
+        try:
+            every = self._read_plan(fit)
+            self._base = every.conditions
+            self._notes = _plan_notes(every.n_no_condition, ())
+            self._show()
+            choice = self.choice(fit)
+            named = choice.model_names and all(choice.model_names)
+            # Keep both gives the number that a new model would get; the stored model is there too.
+            self._plan = (
+                self._read_plan(dataclasses.replace(choice, on_existing=KEEP_BOTH))
+                if named
+                else None
+            )
+        except RequestRefused as exc:
+            self._plan = None
+            self._problem = f"The {exc}."
+        except Exception as exc:  # noqa: BLE001 - a read that fails refuses the fit, and says so
+            self._plan = None
+            self._problem = f"The conditions cannot be read now: {exc}."
+        self._show_answers()
+
+    def stop(self, *_args: object) -> None:
+        """Forget a read that waits for the typing to rest."""
+        self._timer.stop()
+
+    def _reread(self, *_args: object) -> None:
+        self._on_change(True)
+
+    def _answered(self, *_args: object) -> None:
+        self._on_change(False)
+
+    def _one_name_typed(self, text: str) -> None:
+        self._typed[self.one.currentData()] = text
+        self._after_typing()
+
+    def _table_name_typed(self, _text: str) -> None:
+        for c in self._base:
+            edit = self._edits[c.condition_id]
+            if edit.isEnabled() and edit.text() != self._typed.get(c.condition_id, c.model_name):
+                self._typed[c.condition_id] = edit.text()
+        self._after_typing()
+
+    def _after_typing(self) -> None:
+        self._problem = ""  # it was about the name before; the next read judges this one
+        self._timer.start()
+        self._on_change(False)
+
+    def _checked(self, item: Any) -> None:
+        from pyqtgraph.Qt import QtCore
+
+        condition_id = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        if condition_id is None:
+            return
+        if item.checkState() == QtCore.Qt.CheckState.Checked:
+            self._off.discard(condition_id)
+        else:
+            self._off.add(condition_id)
+        self._on_change(True)
+
+    def _show_answers(self) -> None:
+        """Offer **Replace** only for fits of the same conditions; an answer it had is dropped."""
+        can = not any(c.replace_refusal for c in self.conflicts)
+        self.replace.setEnabled(can)
+        dropped = not can and self.replace.isChecked()
+        if dropped or (not self.conflicts and not self.on_existing):
+            self._answers.blockSignals(True)
+            self._answers.setExclusive(False)
+            self.replace.setChecked(False)
+            self.keep_both.setChecked(not dropped)
+            self._answers.setExclusive(True)
+            self._answers.blockSignals(False)
+
+    def _show(self) -> None:
+        """Show each condition of the plan, and keep what the user chose and typed."""
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        chosen = self.one.currentData()
+        self.one.blockSignals(True)
+        self.one.clear()
+        for c in self._base:
+            self.one.addItem(f"{c.label} ({len(c.molecule_ids)} eligible)", c.condition_id)
+        self.one.setCurrentIndex(max(self.one.findData(chosen), 0))
+        self.one.blockSignals(False)
+        for c in self._chosen() if self.mode == _ONE else ():
+            _set_text(self.one_name, self._typed.get(c.condition_id, c.model_name))
+
+        self.table.blockSignals(True)
+        if list(self._edits) != [c.condition_id for c in self._base]:
+            self.table.setRowCount(0)
+            self.table.setRowCount(len(self._base))
+            self._edits = {}
+            before: QtWidgets.QWidget = self.table
+            for row, c in enumerate(self._base):
+                for column in range(4):
+                    self.table.setItem(row, column, QtWidgets.QTableWidgetItem())
+                self.table.item(row, 0).setData(QtCore.Qt.ItemDataRole.UserRole, c.condition_id)
+                edit = QtWidgets.QLineEdit()
+                edit.textEdited.connect(self._table_name_typed)
+                self.table.setCellWidget(row, 4, edit)
+                QtWidgets.QWidget.setTabOrder(before, edit)
+                self._edits[c.condition_id] = before = edit
+            _fit_rows_in(self.table, self._ROWS)
+        flags = QtCore.Qt.ItemFlag
+        state = QtCore.Qt.CheckState
+        for row, c in enumerate(self._base):
+            can, on = not c.skipped, not c.skipped and c.condition_id not in self._off
+            numbers = (len(c.molecule_ids), c.n_rejected, c.n_undecided + c.n_left_out)
+            for column, text in enumerate((c.label, *map(str, numbers))):
+                item = self.table.item(row, column)
+                item.setText(text)
+                item.setToolTip(c.label if column == 0 else "")
+                item.setFlags(
+                    (flags.ItemIsSelectable | flags.ItemIsEnabled if can else flags.NoItemFlags)
+                    | (flags.ItemIsUserCheckable if column == 0 else flags.NoItemFlags)
+                )
+            self.table.item(row, 0).setCheckState(state.Checked if on else state.Unchecked)
+            edit = self._edits[c.condition_id]
+            edit.setEnabled(on)
+            # A condition that cannot be fitted says why in the place of its model.
+            edit.setPlaceholderText("" if can else "Off: no molecule to fit")
+            edit.setAccessibleName(f"Output model of {c.label}")
+            edit.setAccessibleDescription(edit.placeholderText())
+            _set_text(edit, self._typed.get(c.condition_id, c.model_name) if can else "")
+        self.table.blockSignals(False)
+
+
+def _table(columns: Sequence[str], name: str, accessible: str) -> QtWidgets.QTableWidget:
+    """Return an empty table with *columns*, in which the last one takes the free width."""
+    from pyqtgraph.Qt import QtWidgets
+
+    table = QtWidgets.QTableWidget(0, len(columns))
+    table.setObjectName(name)
+    table.setAccessibleName(accessible)
+    table.setHorizontalHeaderLabels(list(columns))
+    table.verticalHeader().hide()
+    table.setMinimumWidth(80 * table.fontMetrics().averageCharWidth())
+    table.setTabKeyNavigation(False)  # Tab leaves the table (#2141)
+    table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+    header = table.horizontalHeader()
+    header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(len(columns) - 1, QtWidgets.QHeaderView.ResizeMode.Stretch)
+    return table
+
+
+def _fit_rows_in(table: QtWidgets.QTableWidget, most: int) -> None:
+    """Make *table* high enough for its rows, for at most *most* of them."""
+    table.resizeRowsToContents()
+    rows = sum(table.rowHeight(row) for row in range(min(table.rowCount(), most)))
+    head = table.horizontalHeader().sizeHint().height()
+    table.setMinimumHeight(rows + head + 2 * table.frameWidth())
+
+
+def _set_text(edit: QtWidgets.QLineEdit, text: str) -> None:
+    """Set *text*, and leave the cursor of a field that has it already."""
+    if edit.text() != text:
+        edit.setText(text)
+
+
 class IdealizeProjectDialog:
     """The "Idealize project…" dialog: the choices, the running fit and its summary.
 
     It shows the method, the state count (automatic or fixed), the molecules (the accepted
-    ones, by condition when the project holds several) and "Refit stale only". When the
+    ones) and "Refit stale only". With several conditions and *read_plan*
+    ([`condition_plan`][]), the molecules have three choices: one shared model, one condition,
+    or a table to fit each condition separately (#2223). When the
     choice cannot start ([`fit_refusal`][]), the reason shows and **Run** is disabled.
     When the sidecar cannot be found it says so in plain words, with **Locate…**, which
     stores the interpreter chosen ([`check_sidecar`][]), and a link to the install guide
@@ -590,7 +1311,9 @@ class IdealizeProjectDialog:
     with what a cancelled or failed fit kept, and **Show in Analyze**, which calls
     *on_show_analyze* with the name of the model the fit wrote (``None`` when it wrote
     none), so Analyze opens on that model. Without *on_run*,
-    **Run** accepts the dialog. Closing the dialog while the fit runs leaves the fit running.
+    **Run** accepts the dialog. A run that makes several models ends with a table of them:
+    **Show in Analyze** then opens the one selected, and **Retry failed** runs only the failed
+    ones again. Closing the dialog while the fit runs leaves the fit running.
     """
 
     def __init__(
@@ -600,6 +1323,8 @@ class IdealizeProjectDialog:
         exclude_rejected: bool = True,
         rejected: Mapping[str | None, int] | None = None,
         undecided: Mapping[str | None, UndecidedRule] | None = None,
+        origins: Mapping[str, FitOrigin] | None = None,
+        read_plan: Callable[[ProjectFit], FitPlan] | None = None,
         sidecar_python: str | os.PathLike[str] | None = None,
         on_run: Callable[[ProjectFit], object] | None = None,
         on_show_analyze: Callable[[str | None], object] | None = None,
@@ -610,6 +1335,7 @@ class IdealizeProjectDialog:
         from tether.gui.about import docs_page_url
 
         self._facts = facts
+        self._origins = dict(origins or {})
         self._exclude_rejected = exclude_rejected
         self._rejected_counts = dict(rejected or {})
         self._undecided = dict(undecided or {})
@@ -623,6 +1349,8 @@ class IdealizeProjectDialog:
         self._on_run = on_run
         self._on_show_analyze = on_show_analyze
         self._written_model: str | None = None
+        # The last run that made several models, with its fit (#2223).
+        self._several: tuple[ProjectFit, ConditionFitsResult] | None = None
         self._progress: FitProgress | None = None
         self._cancel: Callable[[], object] | None = None
         self._state = "choose"
@@ -651,12 +1379,23 @@ class IdealizeProjectDialog:
             row.addWidget(widget)
         form.addRow("State count", row)
 
+        self._form = form
         self._molecules = QtWidgets.QComboBox()
-        self._molecules.addItem(f"Accepted molecules ({facts.accepted.get(None, 0)})", None)
-        for condition in facts.conditions:
-            count = facts.accepted.get(condition, 0)
-            self._molecules.addItem(f"Accepted in condition {condition} ({count})", condition)
+        self._molecules.setObjectName("idealize-project-molecules")
+        self._molecules.addItem(self._shared_text(), _SHARED)
+        self._conditions: _ConditionChoices | None = None
         form.addRow("Molecules", self._molecules)
+        if facts.conditions and read_plan is not None:
+            self._molecules.addItem("One condition", _ONE)
+            self._molecules.addItem("Fit each condition separately", _EACH)
+            self._conditions = _ConditionChoices(read_plan, self._conditions_changed, dialog)
+            form.addRow("Condition", self._conditions.one)
+            form.addRow("Model name", self._conditions.one_name)
+            form.addRow(self._conditions.table)
+        self._condition_notes = QtWidgets.QLabel()
+        self._condition_notes.setWordWrap(True)
+        self._condition_notes.setObjectName("idealize-project-condition-notes")
+        form.addRow("", self._condition_notes)
         self._rejected_note = QtWidgets.QLabel(rejected_note(exclude_rejected))
         self._rejected_note.setWordWrap(True)
         self._rejected_note.setObjectName("idealize-project-rejected")
@@ -669,8 +1408,8 @@ class IdealizeProjectDialog:
 
         self._stale_only = QtWidgets.QCheckBox("Refit stale only")
         self._stale_only.setToolTip(
-            "Refit the stored model of this method with the settings it stored, when a "
-            "molecule of it is stale."
+            "Refit each stored model of this method that has a stale molecule, with the "
+            "settings it stored."
         )
         form.addRow("", self._stale_only)
 
@@ -711,7 +1450,7 @@ class IdealizeProjectDialog:
         if self._sidecar is not None:
             # Shown, with Locate… and Use the default, so a stored choice can be replaced
             # even when the sidecar it names does not start.
-            self._located.setText(f"Using {self._sidecar}, chosen with Locate….")
+            self._located.setText(f"Using {self._sidecar}, chosen with Locate…")
 
         # --- the running fit, and its end (#1971) -----------------------------------------
         self._stage = QtWidgets.QLabel()
@@ -721,6 +1460,18 @@ class IdealizeProjectDialog:
         self._summary = QtWidgets.QLabel()
         self._summary.setWordWrap(True)
         self._summary.setObjectName("idealize-project-summary")
+        self._results = _table(
+            ("Condition", "State", "Molecules fitted", "K", "Model"),
+            "idealize-project-results",
+            "The result of each condition",
+        )
+        self._results.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+        self._results.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+        # A reason can be long: its row follows the width of the column.
+        self._results.verticalHeader().setSectionResizeMode(
+            QtWidgets.QHeaderView.ResizeMode.ResizeToContents
+        )
+        self._results.itemSelectionChanged.connect(self._sync_results)
         self._timer = QtCore.QTimer(dialog)
         self._timer.setInterval(500)
         self._timer.timeout.connect(self.show_progress)
@@ -734,20 +1485,33 @@ class IdealizeProjectDialog:
         self._fit_cancel.setToolTip("Stop the fit before its model is written.")
         self._analyze = buttons.addButton("Show in Analyze", Role.ActionRole)
         self._analyze.setObjectName("idealize-project-show-in-analyze")
+        self._retry = buttons.addButton("Retry failed", Role.ActionRole)
+        self._retry.setObjectName("idealize-project-retry-failed")
+        self._retry.setToolTip("Fit only the failed ones again.")
+        self._retry.clicked.connect(self._retry_failed)
         self._ok.clicked.connect(self._run)
         self._close.clicked.connect(dialog.reject)
         self._fit_cancel.clicked.connect(self._cancel_fit)
         self._analyze.clicked.connect(self._show_in_analyze)
 
         layout = QtWidgets.QVBoxLayout(dialog)
-        layout.addWidget(self._choose_page)
+        layout.addWidget(self._choose_page, 1)
         layout.addWidget(self._replaces)
+        if self._conditions is not None:
+            layout.addWidget(self._conditions.existing)
         layout.addWidget(self._reason)
         layout.addWidget(self._sidecar_row)
         layout.addWidget(self._located)
         layout.addWidget(self._stage)
         layout.addWidget(self._elapsed)
         layout.addWidget(self._summary)
+        layout.addWidget(self._results, 1)
+        # Takes the free height where neither of the two is shown, as during a fit.
+        layout.addItem(
+            QtWidgets.QSpacerItem(
+                0, 0, QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Expanding
+            )
+        )
         layout.addWidget(buttons)
         # Enter starts the fit (#2141). A button is the dialog's default only once it is in the
         # dialog: made the default before, Qt gave Enter to the first button, **Locate…**.
@@ -756,12 +1520,13 @@ class IdealizeProjectDialog:
         for signal in (
             self._method.currentIndexChanged,
             self._molecules.currentIndexChanged,
-            self._auto.toggled,
             self._stale_only.toggled,
-            self._nstates.valueChanged,
         ):
+            signal.connect(self._choice_changed)
+        for signal in (self._auto.toggled, self._nstates.valueChanged):
             signal.connect(self._sync)
-        self._show_state()
+        if self._conditions is not None:
+            dialog.finished.connect(self._conditions.stop)
         self._sync()
 
     @property
@@ -798,6 +1563,21 @@ class IdealizeProjectDialog:
     def analyze_button(self) -> QtWidgets.QPushButton:
         """**Show in Analyze**, shown once a fit has stored its model (#1971)."""
         return self._analyze
+
+    @property
+    def retry_button(self) -> QtWidgets.QPushButton:
+        """**Retry failed**, shown after a run in which a condition failed (#2223)."""
+        return self._retry
+
+    @property
+    def conditions_table(self) -> QtWidgets.QTableWidget | None:
+        """The table of **Fit each condition separately**, or ``None`` without it (#2223)."""
+        return None if self._conditions is None else self._conditions.table
+
+    @property
+    def results_table(self) -> QtWidgets.QTableWidget:
+        """The table that a run of several models ends with (#2223)."""
+        return self._results
 
     @property
     def state(self) -> str:
@@ -841,7 +1621,7 @@ class IdealizeProjectDialog:
 
     def texts(self) -> list[str]:
         """Every text the dialog shows or offers as a tip now, for the plain-words check."""
-        from pyqtgraph.Qt import QtWidgets
+        from pyqtgraph.Qt import QtCore, QtWidgets
 
         widgets: list[Any] = [self._dialog, *self._dialog.findChildren(QtWidgets.QWidget)]
         out: list[str] = [self._dialog.windowTitle()]
@@ -856,13 +1636,16 @@ class IdealizeProjectDialog:
                         out.append(text)
             if isinstance(widget, QtWidgets.QComboBox):
                 out.extend(widget.itemText(i) for i in range(widget.count()))
+            if isinstance(widget, QtWidgets.QTableWidget):
+                items = widget.findItems("*", QtCore.Qt.MatchFlag.MatchWildcard)
+                out.extend(text for i in items for text in (i.text(), i.toolTip()) if text)
         return out
 
     def set_exclude_rejected(self, exclude: bool) -> None:
         """Follow the **Exclude rejected** box of the window while the dialog is open (#643)."""
         self._exclude_rejected = bool(exclude)
         self._rejected_note.setText(rejected_note(self._exclude_rejected))
-        self._sync()
+        self._conditions_changed(True)
 
     def set_curation(
         self,
@@ -873,14 +1656,15 @@ class IdealizeProjectDialog:
         """Follow the curation behind the dialog: a finish, a reopen or a label edit (#1927).
 
         The dialog is modeless, so curation goes on behind it. Its accepted, rejected and
-        kept counts, and so its scope line and whether **Run** may start, follow the
-        project as the fit reads it when it starts.
+        kept counts, its table of conditions, its scope line and whether **Run** may start
+        follow the project as the fit reads it when it starts.
         """
         self._facts = dataclasses.replace(self._facts, accepted=dict(accepted))
         self._rejected_counts = dict(rejected)
         self._undecided = dict(undecided)
         self._kept_counts = {c: len(rule.kept) for c, rule in self._undecided.items()}
-        self._sync()
+        self._molecules.setItemText(0, self._shared_text())
+        self._conditions_changed(True)
 
     @property
     def rejected(self) -> str:
@@ -905,22 +1689,47 @@ class IdealizeProjectDialog:
         else:
             self._fixed.setChecked(True)
             self._nstates.setValue(fit.nstates)
-        index = self._molecules.findData(fit.condition)
-        self._molecules.setCurrentIndex(max(index, 0))
         self._stale_only.setChecked(fit.stale_only)
-        self._sync()
+        mode = _EACH if fit.conditions else _SHARED if fit.condition is None else _ONE
+        self._molecules.setCurrentIndex(max(self._molecules.findData(mode), 0))
+        if self._conditions is not None and mode != _SHARED:
+            self._conditions.preset(fit)
+        self._conditions_changed(True)
 
     def choice(self) -> ProjectFit:
         """Return the fit the dialog shows now."""
+        fit = self._shared_choice()
+        return fit if self._conditions is None else self._conditions.choice(fit)
+
+    def _shared_choice(self) -> ProjectFit:
+        """Return the fit shown, without the conditions."""
         stale_only = self._stale_only.isChecked()
         return ProjectFit(
             method=self._method.currentData(),
             nstates=None if stale_only or self._auto.isChecked() else self._nstates.value(),
-            condition=None if stale_only else self._molecules.currentData(),
             stale_only=stale_only,
             include_rejected=not stale_only and not self._exclude_rejected,
             sidecar_python=None if self._sidecar is None else str(self._sidecar),
         )
+
+    def _shared_text(self) -> str:
+        """Return the first choice of **Molecules**, with its count of accepted molecules."""
+        count = self._facts.accepted.get(None, 0)
+        if self._facts.conditions:
+            return f"All conditions, one shared model ({count} accepted)"
+        return f"Accepted molecules ({count})"
+
+    def _choice_changed(self, *_args: object) -> None:
+        self._conditions_changed(True)
+
+    def _conditions_changed(self, read: bool) -> None:
+        """Follow a change of the choices; with *read*, read the plan of the conditions again."""
+        choices = self._conditions
+        if read and choices is not None and self._state == "choose":
+            stale_only = self._stale_only.isChecked()
+            choices.mode = _SHARED if stale_only else self._molecules.currentData()
+            choices.read(self._shared_choice())
+        self._sync()
 
     def locate(self, path: str | os.PathLike[str] | None) -> str | None:
         """Take *path* as the sidecar's Python and store it; return why not, or ``None``.
@@ -975,6 +1784,8 @@ class IdealizeProjectDialog:
         self._progress = progress
         self._cancel = cancel
         self._state = "running"
+        if self._conditions is not None:
+            self._conditions.stop()
         if self._dialog.windowModality() != QtCore.Qt.WindowModality.NonModal:
             # The window stays usable while the fit runs; Qt applies a new modality on show.
             shown = self._dialog.isVisible()
@@ -998,6 +1809,18 @@ class IdealizeProjectDialog:
         self._written_model = None if stored is None else stored.model_name
         self._end(fit_summary(fit, result, skipped), analyze=stored is not None)
 
+    def show_conditions(self, fit: ProjectFit, result: ConditionFitsResult) -> None:
+        """End with the table of a run that made several models (#2223).
+
+        After **Retry failed** the table keeps the rows of the run before, so it still says how
+        each condition ended. One that a cancel did not let run again stays failed.
+        """
+        if self._several is not None:
+            fit, result = self._several[0], _with_retry(*self._several, result)
+        self._several = (fit, result)
+        self._fill_results(fit, result)
+        self._end(conditions_summary(fit, result), analyze=True)
+
     def show_cancelled(self, models: Sequence[str]) -> None:
         """End with what a cancelled fit kept."""
         self._end(f"The fit was cancelled. {kept_note(models)}", analyze=bool(models))
@@ -1006,19 +1829,93 @@ class IdealizeProjectDialog:
         """End with why the fit failed, and what it kept."""
         self._end(f"The fit failed: {message} {kept_note(models)}", analyze=bool(models))
 
+    def _fill_results(self, fit: ProjectFit, result: ConditionFitsResult) -> None:
+        from pyqtgraph.Qt import QtWidgets
+
+        table = self._results
+        table.setRowCount(0)
+        table.setRowCount(len(result.conditions))
+        for row, one in enumerate(result.conditions):
+            saved = one.state == SAVED
+            reason = _plain_reason(one.reason) if one.state in (FAILED, SKIPPED) else ""
+            state = f"{one.state}: {reason}" if reason else one.state
+            for column, text in enumerate(
+                (
+                    one.label,
+                    state,
+                    str(one.n_molecules) if saved else "",
+                    str(one.nstates) if saved else "",
+                    one.model_name if saved or fit.stale_only else "",
+                )
+            ):
+                item = QtWidgets.QTableWidgetItem(text)
+                item.setToolTip(text)
+                table.setItem(row, column, item)
+        saved_rows = [r for r, one in enumerate(result.conditions) if one.state == SAVED]
+        table.selectRow(saved_rows[0] if saved_rows else 0)
+        # The State column, which can hold a reason, takes the free width, and its text wraps.
+        mode = QtWidgets.QHeaderView.ResizeMode
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(4, mode.ResizeToContents)
+        header.setSectionResizeMode(1, mode.Stretch)
+        _fit_rows_in(table, 6)
+
+    def _selected_model(self) -> str | None:
+        """Return the saved model of the selected row of the result table, or ``None``."""
+        row = self._results.currentRow()
+        if self._several is None or not self._results.selectedItems():
+            return None
+        one = self._several[1].conditions[row]
+        return one.model_name if one.state == SAVED else None
+
+    def _sync_results(self) -> None:
+        if self._state != "done" or self._several is None:
+            return
+        self._written_model = self._selected_model()
+        self._analyze.setEnabled(
+            self._written_model is not None and self._on_show_analyze is not None
+        )
+
+    def _retry_failed(self) -> None:
+        """Run only the failed conditions, or refits, of the last run again (#2223)."""
+        if self._several is None or self._on_run is None:
+            return
+        fit, result = self._several
+        failed = result.in_state(FAILED)
+        self._on_run(
+            dataclasses.replace(
+                fit,
+                conditions=() if fit.stale_only else tuple(c.condition_id for c in failed),
+                model_names=tuple(c.model_name for c in failed),
+                include_rejected=not fit.stale_only and not self._exclude_rejected,
+            )
+        )
+
     def _end(self, text: str, *, analyze: bool) -> None:
         self._timer.stop()
         self._state = "done"
         self._summary.setText(text)
         self._analyze.setEnabled(analyze and self._on_show_analyze is not None)
+        self._sync_results()
         self._show_state()
 
     def _show_state(self) -> None:
         choose = self._state == "choose"
         running = self._state == "running"
         done = self._state == "done"
-        for widget in (self._choose_page, self._replaces, self._reason, self._ok):
+        for widget in (self._choose_page, self._reason, self._ok):
             widget.setVisible(choose)
+        self._replaces.setVisible(choose and bool(self._replaces.text()))
+        self._condition_notes.setVisible(bool(self._condition_notes.text()))
+        if self._conditions is not None:
+            mode = self._conditions.mode
+            for part, shown in (
+                (self._conditions.one, mode == _ONE),
+                (self._conditions.one_name, mode == _ONE),
+                (self._conditions.table, mode == _EACH),
+            ):
+                self._form.setRowVisible(part, shown)
+            self._conditions.existing.setVisible(choose and bool(self._conditions.conflicts))
         missing = choose and self._sidecar_problem is not None
         chosen = choose and self._sidecar is not None
         # Locate… stays while a chosen Python is in use: it may not start (#1971 review).
@@ -1031,7 +1928,22 @@ class IdealizeProjectDialog:
             widget.setVisible(running)
         self._summary.setVisible(done)
         self._analyze.setVisible(done)
+        several = done and self._several is not None
+        self._results.setVisible(several)
+        self._retry.setVisible(several and bool(self._several[1].in_state(FAILED)))
         self._close.setText("Cancel" if choose else "Close")
+        self._grow()
+
+    def _grow(self) -> None:
+        """Make the dialog high enough for what it shows now, and never lower than it is."""
+        if not self._dialog.isVisible():
+            return
+        for widget in (self._choose_page, self._dialog):
+            widget.layout().activate()
+        layout, size = self._dialog.layout(), self._dialog.size()
+        need = layout.totalHeightForWidth(size.width())
+        if need > size.height():
+            self._dialog.resize(size.width(), need)
 
     def show_progress(self) -> None:
         """Show the stage and the elapsed time now; a timer calls it twice a second."""
@@ -1053,6 +1965,13 @@ class IdealizeProjectDialog:
     def _run(self) -> None:
         if not self._ok.isEnabled():
             return
+        if self._conditions is not None:
+            # The project, or a name typed just now, can differ from the last read.
+            asked = {c.existing for c in self._conditions.conflicts}
+            self._conditions_changed(True)
+            new = {c.existing for c in self._conditions.conflicts} - asked
+            if new or not self._ok.isEnabled():
+                return  # a name in use that the dialog did not ask about, or a new refusal
         fit = self.choice()
         if self._on_run is None:
             self._dialog.accept()
@@ -1075,17 +1994,29 @@ class IdealizeProjectDialog:
         for widget in (self._auto, self._fixed, self._molecules):
             widget.setEnabled(not stale_only)
         self._nstates.setEnabled(not stale_only and self._fixed.isChecked())
-        fit = self.choice()
-        model = self._facts.models.get(fit.method)
-        if model is not None and not stale_only:
-            self._replaces.setText(f"The fit replaces the stored {fit.method} model.")
+        fit = self._shared_choice()
+        choices = self._conditions
+        if choices is not None and choices.mode != _SHARED:
+            self._replaces.setText(choices.in_use())
+            self._condition_notes.setText(choices.notes())
         else:
-            self._replaces.setText("")
+            self._replaces.setText(self._shared_note(fit))
+            self._condition_notes.setText("")
         facts = dataclasses.replace(self._facts, sidecar_problem=self._sidecar_problem)
-        rule = self._undecided.get(fit.condition)
-        self._scope_note.setText("" if stale_only else scope_note(rule, fit.include_rejected))
-        self._scope_note.setVisible(not stale_only)
-        refusal = fit_refusal(fit, facts, self._rejected_counts, self._kept_counts)
+        each = choices is not None and choices.mode == _EACH
+        condition = self.choice().condition
+        rule = self._undecided.get(condition)
+        self._scope_note.setText(
+            "" if stale_only or each else scope_note(rule, fit.include_rejected)
+        )
+        # The table counts the molecules of each condition in place of this line.
+        self._scope_note.setVisible(not stale_only and not each)
+        if choices is None or choices.mode == _SHARED:
+            refusal = fit_refusal(
+                fit, facts, self._rejected_counts, self._kept_counts, self._origins
+            )
+        else:
+            refusal = choices.refusal(fit.include_rejected) or None
         problem = facts.sidecar_problem
         if problem is not None:
             show_refusal(
@@ -1095,8 +2026,37 @@ class IdealizeProjectDialog:
             )
         else:
             self._reason.setText(refusal or "")
-        self._ok.setEnabled(refusal is None)
+        self._ok.setEnabled(refusal is None and problem is None)
         self._show_state()
+
+    def _shared_note(self, fit: ProjectFit) -> str:
+        """Return which stored models a shared fit replaces, or a refit fits again."""
+        models = self._facts.models
+        if not fit.stale_only:
+            if fit.method in models:
+                return f"The fit replaces the stored {fit.method} model."
+            return ""
+        names = _stale_models(fit.method, models, self._origins)
+        if not names:
+            return ""
+        parts = ", ".join(f"{n} ({models[n].n_stale} of {models[n].n_rows} stale)" for n in names)
+        return f"The refit replaces: {parts}."
+
+
+def _with_retry(
+    fit: ProjectFit, before: ConditionFitsResult, retry: ConditionFitsResult
+) -> ConditionFitsResult:
+    """Return *before* with the outcome of its failed rows that *retry* ran again (#2223)."""
+
+    def key(one: ConditionFit) -> str:
+        return one.model_name if fit.stale_only else one.condition_id
+
+    ran = {key(one): one for one in retry.conditions if one.state not in (CANCELLED, NOT_STARTED)}
+    return dataclasses.replace(
+        before,
+        conditions=tuple(ran.get(key(one), one) for one in before.conditions),
+        stopped=retry.stopped,
+    )
 
 
 def _sidecar_problem(interpreter: Path) -> str | None:

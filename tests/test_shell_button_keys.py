@@ -11,7 +11,8 @@ activated from the keyboard. These tests press the keys with real key events (no
 dispatched, and that the molecule list, the movie switcher and the trace dock
 still curate on the same keys. A focused check box, such as **File order**, keeps only
 Space: the other curation keys still curate. The lists **Condition** and **Source** of the
-Factor review dock keep the keys they use themselves (#2364).
+Factor review dock keep the keys they use themselves (#2364). Enter that chooses an entry of
+an open list runs no curation command (#2273).
 
 All ``@pytest.mark.gui`` and headless, on a real :class:`TetherShell`.
 """
@@ -314,3 +315,52 @@ def test_enter_in_go_to_molecule_with_no_match_only_searches(shell, qtbot, tmp_p
     assert shell.controller.history == []
     assert shell.status_message == "Go to molecule: no molecule has the name or id 'nothing'"
     assert QtWidgets.QApplication.focusWidget() is shell.molecule_view.go_to_field
+
+
+# --- Enter in an open list (#2273) ----------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["Key_Return", "Key_Enter"])
+@pytest.mark.parametrize("name", ["Movie", "Show molecules", "Factor review page"])
+def test_enter_in_an_open_list_only_chooses_the_entry(shell, qtbot, tmp_path, name, key) -> None:
+    """The keys go to the main window's handle, as Wayland sends them while a list is open.
+
+    Qt sends the ``ShortcutOverride`` of Enter to the open list, which closes on it. The
+    ``KeyPress`` then reaches the list's box in the main window. ``qtbot.keyClick`` on the open
+    list sends both to the list, so it does not show the fault.
+    """
+    from pyqtgraph.Qt import QtTest, QtWidgets
+
+    from test_shell_basics import _activate
+
+    project, _keys = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    _activate(shell, qtbot)
+    shell.show_factor_review()
+    (box,) = (
+        b for b in shell.window.findChildren(QtWidgets.QComboBox) if b.accessibleName() == name
+    )
+    if name == "Movie":
+        # No viewer is built here, and the movie without a file cannot be chosen.
+        box.addItems(["movie 2", "movie 3"])
+        box.setCurrentIndex(1)
+    row = box.currentIndex()
+    handle = shell.window.windowHandle()
+    box.setFocus()
+
+    box.showPopup()
+    assert box.view().isVisible()
+    QtTest.QTest.keyClick(handle, _key("Key_Down"))
+    QtTest.QTest.keyClick(handle, _key(key))
+
+    assert not box.view().isVisible()
+    assert box.currentIndex() == row + 1
+    assert shell.controller.history == []
+    assert "Jump to movie spot" not in shell.status_message
+    # Ask the window, not the application: offscreen on macOS, the application has no focus
+    # widget after the list closes.
+    assert shell.window.focusWidget() is box
+
+    if name == "Movie":  # a new press on the closed list jumps, as before
+        QtTest.QTest.keyClick(handle, _key(key))
+        assert [c.action.value for c in shell.controller.history] == ["jump"]

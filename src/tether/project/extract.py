@@ -184,6 +184,7 @@ from tether.io.pair import PAIR_ROLES, MoviePairError, check_pair, pair_sha256
 from tether.io.tdat import read_detection_settings
 from tether.project._guarded_publish import (
     guarded_project_write,
+    is_abandoned_reservation,
     publish_staged_project,
     require_publish_guard,
 )
@@ -2029,7 +2030,8 @@ def extract_movie(
         unreadable/compressed movie, a missing or undecodable ``.tmap``, map file or
         ``.tdat`` (or a ``.tdat`` with an unsupported detection mode), both a
         ``.tmap`` and a map file, a
-        pre-existing output without ``overwrite`` or without a ``publish_guard``,
+        pre-existing output without ``overwrite`` (unless it is the empty file that a
+        killed publish left, #1874), or with it but without a ``publish_guard``,
         an un-splittable frame (a channel layout whose rectangles are outside the
         frame, or a frame too small to cut in two), a channel layout given together
         with a ``.tmap``, too few
@@ -2048,10 +2050,13 @@ def extract_movie(
     _check_condition_and_frame_time(condition, frame_time)
     if condition is not None:
         condition = condition.strip()
-    if output_path.exists() and not overwrite:
+    # A killed publish's empty file is no project: the publish below replaces it (#1874).
+    abandoned = not overwrite and is_abandoned_reservation(output_path)
+    if output_path.exists() and not (overwrite or abandoned):
         raise ExtractionError(f"output exists: {output_path} (use overwrite=True / --overwrite)")
     try:
-        require_publish_guard(output_path, publish_guard)
+        if not abandoned:
+            require_publish_guard(output_path, publish_guard)
     except PublishGuardRequiredError as exc:
         raise ExtractionError(str(exc)) from exc
 
@@ -2366,6 +2371,8 @@ def add_movie_to_project(
     map_frame_steps: ChannelRecipe | None = None,
     donor_recipe: ChannelRecipe | None = None,
     acceptor_recipe: ChannelRecipe | None = None,
+    condition: str | None = None,
+    frame_time: float | None = None,
 ) -> ExtractionSummary:
     """Extract ``movie_path`` and append it to the existing project ``project_path``.
 
@@ -2418,6 +2425,13 @@ def add_movie_to_project(
     donor_recipe, acceptor_recipe:
         The movie's channel recipes, run on each channel after the cut; as for
         [`extract_movie`][] (#1436, ADR-0164).
+    condition:
+        The name of the movie's condition; as for [`extract_movie`][] (#1951). Its
+        ``/conditions`` row is part of the same publish. ``None`` keeps the condition of
+        the file name.
+    frame_time:
+        Seconds per frame for a movie whose file records none; as for
+        [`extract_movie`][] (#1951). A frame time that the file records is kept.
 
     Returns
     -------
@@ -2442,6 +2456,9 @@ def add_movie_to_project(
 
     _check_inputs(movie_path, tmap, tdat, map_path, acceptor_path)
     _check_recipes(donor_recipe, acceptor_recipe)
+    _check_condition_and_frame_time(condition, frame_time)
+    if condition is not None:
+        condition = condition.strip()
     if not project_path.is_file():
         raise ExtractionError(
             f"project not found: {project_path} (extract_movie creates a new project)"
@@ -2491,7 +2508,14 @@ def add_movie_to_project(
             # The copy is the state that will be published: check it, not the name.
             _refuse_duplicate_movie(stage, extracted.sha256, movie_path)
             movie_id, calibration_id, molecule_ids = _persist(
-                stage, extracted, movie_path, tmap=tmap, tdat=tdat, map_path=map_path
+                stage,
+                extracted,
+                movie_path,
+                tmap=tmap,
+                tdat=tdat,
+                map_path=map_path,
+                condition=condition,
+                frame_time=frame_time,
             )
             _mark_project_stages_unfinished(stage)
     except ExtractionError:
@@ -2500,7 +2524,15 @@ def add_movie_to_project(
         raise ExtractionError(f"failed to append to {project_path.name}: {exc}") from exc
 
     return _summary(
-        project_path, extracted, movie_id, calibration_id, molecule_ids, map_path=map_path
+        project_path,
+        extracted,
+        movie_id,
+        calibration_id,
+        molecule_ids,
+        map_path=map_path,
+        condition_id=_named_condition(parse_filename(movie_path.name), condition).condition_id,
+        condition=condition,
+        frame_time=frame_time,
     )
 
 

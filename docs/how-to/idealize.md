@@ -55,9 +55,10 @@ transition-density and dwell-time analyses read that fit.
 3. Choose the **Method**: **consensus VB-HMM (vbconhmm)** or **ebFRET (ebhmm)**.
 4. Choose the **State count**: **Automatic** tries one to four states and keeps the count with
    the largest ELBO. **Fixed** uses the count you type.
-5. Choose the **Molecules**: **Accepted molecules** by default. When the project holds several
-   conditions, you can choose the accepted molecules of one condition. A line below says what
-   the fit takes, for example `Fitted: accepted only; 25 undecided left out.`. Undecided
+5. Choose the **Molecules**: **Accepted molecules** by default. A project with several
+   conditions has three choices
+   ([Fit each condition separately](#fit-each-condition-separately)). A line below says what the
+   fit takes, for example `Fitted: accepted only; 25 undecided left out.`. Undecided
    molecules join the fit only when you
    [finished the curation](curate-traces.md#6-finish-the-curation-of-a-movie) of their movie
    with **Keep them**.
@@ -91,12 +92,65 @@ bar gives the method, the state count and the molecule count:
 Idealized the project with consensus VB-HMM: 2 states, 2 molecules fitted (model vbconhmm)
 ```
 
-The model is stored under the name of its method, `vbconhmm` or `ebhmm`. A fit replaces a
-model of the same name, and the dialog says so before you start. A stepped line is drawn over
+A fit of the whole project is stored under the name of its method, `vbconhmm` or `ebhmm`. It
+replaces a model of the same name, and the dialog says so before you start. A stepped line is drawn over
 the blue efficiency trace of the selected molecule, if the fit included it. Select another
 fitted molecule to see its line. The line is black in
 the light theme and white in the dark theme
 ([Application window themes and trace colors](../reference/gui-theme.md#trace-colors)).
+
+### Fit each condition separately
+
+When the project holds two conditions or more, **Molecules** has three choices:
+
+- **All conditions, one shared model**: one fit of all the accepted molecules. All the conditions
+  share the states and the kinetics of that model.
+- **One condition**: a fit of the accepted molecules of the **Condition** you choose. **Model
+  name** holds the name of the new model, which you can change.
+- **Fit each condition separately**: one fit for each condition, one after another. Each condition
+  gets its own states and kinetics, and a model of its own.
+
+The third choice shows a table with one row for each condition. Clear the check box of a condition
+to leave it out. The row gives the molecules that are eligible, rejected and undecided. The
+eligible molecules are those that the fit takes now. The table follows the curation while the
+dialog is open.
+
+A condition with no eligible molecule is off, and its row says so. A line below the table counts
+the molecules that have no condition. No condition fit takes them.
+
+The **Method** and the **State count** apply to each condition. With **Automatic**, each condition
+gets the state count that its own molecules support best.
+
+**The names.** A model gets the label of its condition and the method as its name, for example
+`WT_vbconhmm`. So it does not replace the fit of the whole project. You can change each name in the
+**Output model** column. **Run** stays off while a name is empty, not allowed, or the same in two
+rows.
+
+**When a model has the name already,** the dialog says so and gives two choices:
+
+- **Keep both**: the new model gets the next free number, for example `WT_vbconhmm_2`. This is the
+  first choice.
+- **Replace existing condition fits**: the new model takes the place of the earlier one. You can
+  choose it only when each earlier model is a fit of the same condition with the same method.
+
+While the fits run, the dialog shows the condition and the state count, for example `Condition 2 of
+3: fitting K = 3 of 4`.
+
+**When you cancel,** the condition that runs is not saved. The models saved before it stay in the
+project. The dialog and the status bar say which conditions are saved and which are not:
+
+```text
+Idealize project cancelled: saved WT; not saved M1 (cancelled), C (not started)
+```
+
+**The result.** A run of **Fit each condition separately** ends with a table. It gives the state of
+each condition, the molecules fitted, the number of states (K) and the model. A failed condition
+shows its reason, and the other conditions still run. **Retry failed** runs only the failed
+conditions again. Select a row and click **Show in Analyze** to open the model of that row.
+
+From the command line, the same fits are
+[`tether idealize --each-condition`](../cli.md#fit-each-condition-separately). They fit every
+molecule that is not rejected, so their models can differ from those of the dialog.
 
 ### If the dialog cannot find the sidecar
 
@@ -219,8 +273,9 @@ Then the affected molecules are now *stale*. The transition and dwell-time analy
 out. Fit the same molecules again.
 
 In the application, open **Idealize project…** and choose the method of the model. Select
-**Refit stale only** and click **Run**. The dialog says when no molecule of that model is
-stale. From the command line:
+**Refit stale only** and click **Run**. It refits each model of that method that has a stale
+molecule, also the models of single conditions. The dialog names these models before you start. It
+also says when no molecule is stale. From the command line:
 
 ```console
 tether idealize movie.tether --stale-only

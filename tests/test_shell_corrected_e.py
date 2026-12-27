@@ -90,13 +90,17 @@ def test_with_no_project_both_checkboxes_are_off(shell) -> None:
 
 
 def test_before_the_approval_both_checkboxes_name_the_state(shell, tmp_path) -> None:
+    from tether.gui.corrected_review import state_words
+
     project = _store(tmp_path, methods=_stamped())
     assert shell.load_project(project.path) is not None
 
     for box in (shell.trace_dock.efficiency_checkbox, shell.analysis_section.efficiency_box):
         assert not box.isEnabled()
+        why = box.accessibleDescription()
+        assert f"the correction state is “{state_words('GAMMA_REVIEW')}”; apparent E" in why
+        assert "GAMMA_REVIEW" not in why  # no name of a state (#2374)
         reason = box.toolTip().replace("\n", " ")  # a long reason takes several lines (#2320)
-        assert "GAMMA_REVIEW" in reason
         assert reason == box.statusTip() == box.accessibleDescription()
         assert reason.startswith("Not available: ")
     assert shell.trace_dock.fret_plot.getAxis("left").labelText == "apparent E"

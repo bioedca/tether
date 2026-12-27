@@ -428,3 +428,32 @@ def test_the_command_line_writes_checks_and_notes_what_changed(two, tmp_path, ca
     assert main(["package", "create", str(owner.path), "-o", str(tmp_path / "p2"), "--result", "9"])
     assert "the projects have no result '9'" in capsys.readouterr().err
     assert not (tmp_path / "p2").exists()
+
+
+def test_the_check_shows_each_note_of_the_plan(two, tmp_path, monkeypatch, capsys) -> None:
+    """#2431: a note is a line of the text and an item of the report, and no exit code."""
+    owner, _, version = two
+    _export(owner, version, tmp_path / "out")
+    args = ["package", "check", str(owner.path), "--analysis-set", "WT/v1", "--result", "1"]
+    assert main([*args, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["notes"] == []
+    assert main(args) == 0
+    assert "note: " not in capsys.readouterr().out
+
+    _edit(owner.path, "molecules", analysis_window=[(2, 6)])
+    given = {"analysis_sets": ["WT/v1"], "results": ["1"]}
+    (note,) = P.plan_package([owner.path], **given).notes
+    assert "the window of 1 molecule(s) changed" in note
+    check = check_package([owner.path], **given)
+    assert check.notes == (note,) and check.ready
+    assert main([*args, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["notes"] == [note]
+    assert main(args) == 0
+    assert f"  note: {note}" in capsys.readouterr().out.splitlines()
+
+    # A note can hold a name that a project stores, which may not act on the terminal.
+    monkeypatch.setattr(P, "_changes_of", lambda *_: ["µ\x1b[2J changed", "stale"])
+    (owner.path.parent / "one.tif").write_bytes(b"another movie")
+    assert main(args) == 3  # for the movie: a note changes no exit code
+    lines = capsys.readouterr().out.splitlines()
+    assert [n for n in lines if "note: " in n] == ["  note: µ\\x1b[2J changed", "  note: stale"]
