@@ -370,15 +370,25 @@ def mac_keyboard(qapp, guard):
 
 
 def _tab_stops(qtbot, window) -> set:
-    """Press Tab until the focus comes to a control again; return the controls it came to."""
+    """Press Tab until the focus comes round; return the controls that Tab came to.
+
+    The control that has the focus at the start counts only when Tab comes back to it. The focus
+    may stay for one press, on a label with a link; a table that keeps Tab ends the round.
+    """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     stops: set = set()
-    focus = QtWidgets.QApplication.focusWidget() or window
-    while focus not in stops:
-        stops.add(focus)
+    focus, stays = QtWidgets.QApplication.focusWidget() or window, 0
+    while stays < 3:
         qtbot.keyClick(focus, QtCore.Qt.Key.Key_Tab)
-        focus = QtWidgets.QApplication.focusWidget()
+        before, focus = focus, QtWidgets.QApplication.focusWidget()
+        if focus is before:
+            stays += 1
+            continue
+        if focus in stops:
+            break
+        stops.add(focus)
+        stays = 0
     return stops
 
 
