@@ -211,8 +211,9 @@ def select_active_fit(
         before_copy = _file_state(project.path)
 
         def unchanged() -> None:
-            # Another thread can hold this same lock and write in place, as record_approval
-            # does. Its write is not in the staged copy, so the copy must not replace it.
+            # Another thread can hold this same writer lock and write in place without the
+            # transition lock, as save_deposit_metadata does. Its write is not in the staged
+            # copy, so the copy must not replace it.
             guard()
             if _file_state(project.path) != before_copy:
                 raise LockError(f"{project.path.name} was changed during the selection; try again")

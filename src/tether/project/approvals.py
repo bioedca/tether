@@ -236,10 +236,16 @@ def record_approval(
     Accepts a step in [`APPROVAL_STEPS`][], a nonempty subject and actor, ``person`` or
     ``policy`` as ``by``, and readable evidence from [`report_files`][]. Invalid values
     raise ``ValueError``.
+
+    The call waits while another thread of this process writes to the project under its
+    transition lock, as the store of a scan fit or the selection of the active fit does.
+    Such a write replaces the project with a changed copy, and an approval that landed after
+    the copy was made would be lost (#2407). A thread that has that lock already can call this.
     """
     import h5py  # noqa: PLC0415
 
     from tether.project import lock  # noqa: PLC0415
+    from tether.project.correction_states import _transition_lock  # noqa: PLC0415
 
     _check_approval(step, subject, by, actor)
     nonce = project._assert_held_lock()
@@ -254,7 +260,9 @@ def record_approval(
         recipe_sha256=recipe_sha256,
         recipe_version=recipe_version,
     )
-    with lock.holding(project.path, held):
+    # The transition lock first: the publish of a staged write takes ``holding`` under it too,
+    # and ``holding`` must be held only briefly.
+    with _transition_lock(project.path), lock.holding(project.path, held):
         project._assert_writable()
         with h5py.File(project.path, "r+") as f:
             project._assert_held_lock(expected_nonce=nonce)
