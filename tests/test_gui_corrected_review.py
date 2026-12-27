@@ -103,6 +103,134 @@ def test_each_correction_state_reads_in_plain_words_with_the_next_action() -> No
     assert "could not be read" in state_line(None)
 
 
+def _in_words(text: str) -> str:
+    """Check that a text of the window has no name of a state and no issue number (#2374)."""
+    import re
+
+    from tether.project.correction_states import CorrectionState
+
+    assert not [s.value for s in CorrectionState if s.value in text], text
+    assert re.search(r"#\d", text) is None, text
+    return text
+
+
+def test_a_refusal_of_the_services_reads_in_words() -> None:
+    """Every name of a state becomes its words in quotation marks (#2374)."""
+    from tether.gui.corrected_review import refusal_words
+    from tether.project.correction_states import CorrectionState
+    from tether.services.corrections import corrected_view_refusal, correction_pass_refusal
+
+    assert refusal_words(None) is None
+    for state in (s.value for s in CorrectionState):
+        for refusal in (correction_pass_refusal(state), corrected_view_refusal(state)):
+            if refusal is not None:
+                text = _in_words(refusal_words(refusal))
+                assert f"the correction state is “{_words(state)}”" in text
+    approved, gamma = _words("CALIBRATION_APPROVED"), _words("GAMMA_REVIEW")
+    alpha, blocked = _words("BLEEDTHROUGH_REQUIRED"), _words("CALIBRATION_BLOCKED")
+    for refusal, words in (
+        ("frozen in CALIBRATION_APPROVED; apply", f"frozen in the state “{approved}”; apply"),
+        ("would move it to GAMMA_REVIEW with", f"would move it to the state “{gamma}” with"),
+        ("the state is GAMMA_REVIEW.", f"the state is “{gamma}”."),
+        (
+            "in BLEEDTHROUGH_REQUIRED, CALIBRATION_BLOCKED, GAMMA_REVIEW",
+            f"in the states “{alpha}”, “{blocked}” or “{gamma}”",
+        ),
+        ("the step apply (#929), not by this", "the step apply, not by this"),
+    ):
+        assert refusal_words(refusal) == words
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "cannot read /data/GAMMA_REVIEW/run (#3).tether",
+        "cannot read C:\\data\\GAMMA_REVIEW\\a.tether",
+        "GAMMA_REVIEW.tether is locked",
+        "the condition 'GAMMA_REVIEW' did not fail",
+        "MY_GAMMA_REVIEW_2 is not a row",
+    ],
+)
+def test_a_name_of_the_user_stays_as_it_is_in_a_refusal(text) -> None:
+    from tether.gui.corrected_review import refusal_words
+
+    assert refusal_words(text) == text
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_refused_correction_pass_says_why_in_words(shell, tmp_path, approved) -> None:
+    """The message after the pass is refused (#2374)."""
+    from test_shell_corrections import _store  # noqa: PLC2701
+
+    path = _approved(tmp_path, stale=False) if approved else _store(tmp_path, factors=False).path
+    assert shell.load_project(path) is not None
+    assert not shell.run_correction_pass()
+    text = _in_words(shell.messages.latest.text)
+    if approved:
+        assert text.endswith(
+            "the correction state is “the factors are approved but not applied”, and the "
+            "approved factors are applied by the step apply correction version, not by this pass"
+        )
+    else:
+        assert "would move it to the state “the γ evidence waits for your review” with" in text
+
+
+def test_a_refused_manual_factor_says_why_in_words(shell, tmp_path) -> None:
+    """The two refusals of a manual α and γ that name a state (#2374).
+
+    The project moves on after the window read its failure, so the entry is still on.
+    """
+    from test_shell_correction_failure import SOURCE, _condition, _store  # noqa: PLC2701
+    from tether.project import correction_states as cs
+
+    path = _store(tmp_path, gamma=(1.2,) * 4, passed=True).path
+    assert shell.load_project(path) is not None
+    held, person = shell.curation_project, cs.Actor.person("curator")
+    values = {"condition_id": _condition(path), "alpha": None, "gamma": 1.3, "source": SOURCE}
+
+    cs.send_event(held, "approve", person, gamma=1.1, factor_version="f1")
+    assert _state(path) == "CALIBRATION_APPROVED"
+    assert not shell.apply_manual_factors(**values)
+    assert _in_words(shell.messages.latest.text).endswith(
+        "the correction state is “the factors are approved but not applied”, and a manual α and γ "
+        "recover only from a failure, in the states “the leakage factor α waits for your "
+        "confirmation”, “blocked, because no usable bleach step or no valid factor is known” or "
+        "“the γ evidence waits for your review”"
+    )
+
+
+def test_a_manual_factor_with_no_alpha_says_why_in_words(shell, tmp_path, monkeypatch) -> None:
+    from test_shell_correction_failure import SOURCE, _condition, _store  # noqa: PLC2701
+    from tether.services import corrections
+
+    path = _store(tmp_path, passed=True).path
+    assert shell.load_project(path) is not None
+    monkeypatch.setattr(corrections, "correction_state_name", lambda _p: "BLEEDTHROUGH_REQUIRED")
+    assert not shell.apply_manual_factors(
+        condition_id=_condition(path), alpha=None, gamma=1.3, source=SOURCE
+    )
+    assert _in_words(shell.messages.latest.text).endswith(
+        "the correction state is “the leakage factor α waits for your confirmation”, so give the "
+        "leakage factor α with its source"
+    )
+
+
+def test_an_apply_that_fails_says_why_in_words(shell, qtbot, tmp_path, monkeypatch) -> None:
+    """The state changed after the check of the window, so the service refuses (#2374)."""
+    from test_shell_corrections import _store  # noqa: PLC2701
+
+    assert shell.load_project(_store(tmp_path).path) is not None
+    monkeypatch.setattr(shell, "_apply_version_unavailable", lambda: None)
+    assert shell.apply_correction_version(), shell.messages.latest.text
+    _wait(shell, qtbot)
+    text = _in_words(shell.messages.latest.text)
+    assert text.startswith("Apply correction version failed: ")
+    assert text.endswith(
+        "the correction state is “the γ evidence waits for your review”, and a version is applied "
+        "in the state “the factors are approved but not applied”"
+    )
+
+
 def test_each_button_has_a_line_that_says_what_it_does(shell, qtbot, tmp_path) -> None:
     """A line beside each button says what it does in one sentence; it is the button's
     tooltip and accessible description while the button is on (#1969). The window's gates
@@ -424,7 +552,9 @@ def test_evidence_changed_and_calculate_again_lead_back_from_a_stale_version(
     assert page.stale_label.text().startswith("A version the review depends on is stale")
 
     assert not shell.calculate_again()
-    assert "Calculate again unavailable" in shell.messages.latest.text
+    refused = _in_words(shell.messages.latest.text)
+    assert "Calculate again unavailable" in refused
+    assert f"calculated again in the state “{_words('CALIBRATION_STALE')}”" in refused
     assert _state(path) == "CORRECTED_REVIEW"
 
     changed.click()
@@ -434,6 +564,10 @@ def test_evidence_changed_and_calculate_again_lead_back_from_a_stale_version(
     assert not changed.isEnabled()
     assert _words("CALIBRATION_STALE") in changed.toolTip()
     assert again.isEnabled(), again.toolTip()
+    assert not shell.calibration_changed()
+    refused = _in_words(shell.messages.latest.text)
+    assert f"the correction state is “{_words('CALIBRATION_STALE')}”, and calibration" in refused
+    assert f"is sent in the state “{_words('CORRECTED_REVIEW')}”" in refused
     assert page.stale_label.isHidden()
     assert _words("CALIBRATION_STALE") in page.status_label.text()
 
