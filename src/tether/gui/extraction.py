@@ -2400,9 +2400,9 @@ def _form_widgets() -> Any:
         _size: QtCore.QSize | None = None
 
         def setGeometry(self, rect: QtCore.QRect) -> None:  # noqa: N802 - the Qt name
+            margins = self.contentsMargins()
             if rect.size() != self._size:
                 self._size = rect.size()
-                margins = self.contentsMargins()
                 for row in range(self.rowCount()):
                     item = self.itemAt(row, self.ItemRole.LabelRole)
                     if item is not None and isinstance(item.widget(), Label):
@@ -2410,6 +2410,13 @@ def _form_widgets() -> Any:
                         item.widget().updateGeometry()
                 self.invalidate()
             super().setGeometry(rect)
+            # With every field under its label, Qt still moves the fields in by the space beside
+            # a label.
+            gap = self.horizontalSpacing()
+            for row in range(self.rowCount()):
+                field = self.itemAt(row, self.ItemRole.FieldRole)
+                if field and field.geometry().left() == rect.left() + margins.left() + gap:
+                    field.setGeometry(field.geometry().adjusted(-gap, 0, 0, 0))
 
     return SimpleNamespace(Form=Form, Label=Label, Field=Field)
 

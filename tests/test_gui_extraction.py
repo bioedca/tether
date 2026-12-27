@@ -1697,6 +1697,22 @@ def _cut_fields(section) -> list[str]:
     return cut
 
 
+def _indented_fields(section) -> list[str]:
+    """Each field that starts right of the label over it, in a group with no field beside one."""
+    groups: dict[object, list[tuple[str, int, bool]]] = {}
+    for name in section.shown_options():
+        field, label = section.fields[name], section.option_labels[name]
+        under = field.y() > label.geometry().bottom()
+        groups.setdefault(field.parentWidget(), []).append((name, field.x() - label.x(), under))
+    return [
+        f"{name}: {indent} px"
+        for rows in groups.values()
+        if all(under for _name, _indent, under in rows)
+        for name, indent, _under in rows
+        if indent
+    ]
+
+
 @pytest.mark.gui
 @needs_qt
 @pytest.mark.parametrize("level", ["simple", "expert"])
@@ -1709,6 +1725,7 @@ def test_every_option_field_shows_its_text_at_every_width(page, level) -> None:
     while beside_since is None or width < beside_since + 200:
         _resize_page(page, width)
         assert _cut_fields(page) == [], f"in a page {width} px wide"
+        assert _indented_fields(page) == [], f"in a page {width} px wide"
         assert _cut_texts(page) == [], f"in a page {width} px wide"
         beside = field.y() < label.geometry().bottom()
         if width == _NARROW:
