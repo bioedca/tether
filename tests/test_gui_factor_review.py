@@ -1205,6 +1205,7 @@ def test_the_text_of_a_seeded_model_reads_nothing_while_a_task_runs(
         unavailable=None,
         summary=lambda: "",
         close=lambda: None,
+        release_pending=False,
     )
     counted: list[frozenset[int]] = []
     waiting = {3}
