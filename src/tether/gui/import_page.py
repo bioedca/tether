@@ -59,7 +59,7 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from tether.gui.geometry_steps import StepsEditor
+from tether.gui.geometry_steps import _FOCUS_GAP, _FOCUS_LINE, StepsEditor, _FocusRing
 from tether.gui.messages import Place, RefusalMessage, show_refusal
 from tether.services import movie_import as mi
 from tether.services.base import RequestRefused, ServiceError
@@ -85,9 +85,6 @@ __all__ = [
 
 #: The interval of the main-thread poll of a running read or link, in ms.
 _POLL_MS = 50
-
-#: The line that marks the control with the keyboard focus, and its gap to the control, in px.
-_FOCUS_LINE, _FOCUS_GAP = 2, 2
 
 _RECIPE_FILTER = "Tether recipe (*.json);;All files (*)"
 _MAP_FILTER = "Channel maps (*.npz *.tmap);;All files (*)"
@@ -2122,41 +2119,6 @@ def _DropWidget(on_drop: Callable[[list[str]], object]) -> Any:  # noqa: N802 - 
                 self._on_drop(paths)
 
     return DropWidget(on_drop)
-
-
-def _FocusRing(control: Any) -> Any:  # noqa: N802 - a widget class
-    """Return a frame around ``control`` that shows only while the focus is in it (#2322).
-
-    That includes the field that edits a cell of a table. The frame has the text color of the
-    theme. The gap keeps it apart from a highlighted row and from a dark image, and it covers no
-    part of ``control``.
-    """
-    from pyqtgraph.Qt import QtWidgets
-
-    class FocusRing(QtWidgets.QFrame):
-        def __init__(self, control: Any) -> None:
-            super().__init__()
-            self._marked = False
-            self.setFrameStyle(self.Shape.Box | self.Shadow.Plain)
-            self.setLineWidth(_FOCUS_LINE)
-            layout = QtWidgets.QVBoxLayout(self)
-            layout.setContentsMargins(*(_FOCUS_GAP,) * 4)
-            layout.addWidget(control)
-            # The control itself gets no event when the focus leaves the field in a cell of it.
-            QtWidgets.QApplication.instance().focusChanged.connect(self._focus_moved)
-
-        def _focus_moved(self) -> None:
-            focus = QtWidgets.QApplication.focusWidget()
-            marked = focus is not None and self.isAncestorOf(focus)
-            if marked != self._marked:
-                self._marked = marked
-                self.update()
-
-        def paintEvent(self, event: Any) -> None:  # noqa: N802
-            if self._marked:
-                super().paintEvent(event)
-
-    return FocusRing(control)
 
 
 def _FocusScrollArea() -> Any:  # noqa: N802 - a widget class

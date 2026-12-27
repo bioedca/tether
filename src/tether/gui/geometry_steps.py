@@ -11,6 +11,9 @@ The steps are kept in their text form, such as ``"rotate 90, flip h"``, which is
 and the command line take. The list shows them in words. Each button changes the text, so the
 user can also type it, and **Undo** takes either change back. The control applies nothing: its
 owner shows the result of each change and says what is wrong with a step.
+
+`_FocusRing` marks the list while it has the keyboard focus, also when it is empty (#2396). The
+import page puts its other lists, its tables and its image views in the same frame (#2322).
 """
 
 from __future__ import annotations
@@ -35,6 +38,9 @@ STEP_CHOICES: tuple[tuple[str, str, Any], ...] = (
     ("Move", "translate", "rows down, columns right"),
     ("Crop", "crop", "y1, x1, y2, x2"),
 )
+
+#: The line that marks the control with the keyboard focus, and its gap to the control, in px.
+_FOCUS_LINE, _FOCUS_GAP = 2, 2
 
 _FLIPS = {(0, 0): "Flip nothing", (1, 1): "Flip left-right and top-bottom"}
 _ROWS_SHOWN = 4
@@ -93,7 +99,7 @@ class StepsEditor:
         self._list = QtWidgets.QListWidget()
         self._list.setAccessibleName("Geometry steps, in the order they run")
         self._list.setFixedHeight(self._list.fontMetrics().lineSpacing() * (_ROWS_SHOWN + 1))
-        column.addWidget(self._list)
+        column.addWidget(_FocusRing(self._list))
 
         self._add_box = QtWidgets.QWidget()
         controls = QtWidgets.QGridLayout(self._add_box)
@@ -342,3 +348,38 @@ def _value_field() -> Any:
                 event.accept()
 
     return ValueField()
+
+
+def _FocusRing(control: Any) -> Any:  # noqa: N802 - a widget class
+    """Return a frame around ``control`` that shows only while the focus is in it (#2322).
+
+    That includes the field that edits a cell of a table. The frame has the text color of the
+    theme. The gap keeps it apart from a highlighted row and from a dark image, and it covers no
+    part of ``control``.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    class FocusRing(QtWidgets.QFrame):
+        def __init__(self, control: Any) -> None:
+            super().__init__()
+            self._marked = False
+            self.setFrameStyle(self.Shape.Box | self.Shadow.Plain)
+            self.setLineWidth(_FOCUS_LINE)
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(*(_FOCUS_GAP,) * 4)
+            layout.addWidget(control)
+            # The control itself gets no event when the focus leaves the field in a cell of it.
+            QtWidgets.QApplication.instance().focusChanged.connect(self._focus_moved)
+
+        def _focus_moved(self) -> None:
+            focus = QtWidgets.QApplication.focusWidget()
+            marked = focus is not None and self.isAncestorOf(focus)
+            if marked != self._marked:
+                self._marked = marked
+                self.update()
+
+        def paintEvent(self, event: Any) -> None:  # noqa: N802
+            if self._marked:
+                super().paintEvent(event)
+
+    return FocusRing(control)
