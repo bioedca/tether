@@ -272,8 +272,13 @@ def _labelled(parts: list[ScanPart], paths: Mapping[str, Path]) -> tuple[ScanPar
             for w, label, n in zip(words, labels, used, strict=True)
         ]
         if not any(longer):
-            return tuple(replace(p, label=a) for p, a in zip(parts, labels, strict=True))
+            break
         used = [n + more for n, more in zip(used, longer, strict=True)]
+    # Only a group can still have the label of a condition: its name can be any text.
+    return tuple(
+        replace(p, label=a if p.group or labels.count(a) == 1 else free_name(a, labels))
+        for p, a in zip(parts, labels, strict=True)
+    )
 
 
 def candidate_name(label: str, family: str, nstates: int, taken: Collection[str]) -> str:

@@ -581,6 +581,22 @@ def test_a_group_keeps_its_name_when_a_condition_has_the_same_label(tmp_path) ->
     assert [p.label for p in rest] == ["WT Ca", "WT Mg"]
 
 
+def test_a_group_can_have_the_longest_label_of_a_condition(tmp_path) -> None:
+    project, keys = _store(tmp_path / "a", "one")
+    other, theirs = _store(tmp_path / "b", "one")
+    (condition,) = _with_conditions(other, _WT_MG)
+    grouped, _ = _with_conditions(project, ConditionKey("Mutant"), _WT_MG)
+    name = f"WT Mg one {OWNER}:{condition}"
+    with _locked(project):
+        ref = sets.link_project(project, other.path)
+        members = {OWNER: tuple(keys), ref: tuple(theirs)}
+        groups = {name: ((OWNER, grouped),)}
+        version = _frozen(project, _definition(keys, members=members, groups=groups))
+    group, mine, linked = store.scan_parts(version, each_condition=True)
+    assert (group.group, group.label) == (name, name)
+    assert (mine.label, linked.label) == (f"{name}_2", f"WT Mg one {linked.key}")
+
+
 # --- names and stored values ---------------------------------------------------------------------
 
 
