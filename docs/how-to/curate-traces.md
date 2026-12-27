@@ -1338,6 +1338,9 @@ If the project or its next step cannot be read, the start page shows. The status
 why. To start on the start page, clear **File → Reopen last project at start**. A project that
 you name at start, or open from your file manager, opens in place of the last project.
 
+Tether keeps the size of the window and the positions of its panels for the next start. Each
+section keeps its own panel widths.
+
 **View → Reset layout** puts the window and its panels back in their first positions and sizes.
 A maximized window gets its first size again. It also forgets the saved positions.
 

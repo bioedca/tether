@@ -1427,6 +1427,11 @@ class TetherShell:
         self._readiness_refresh_timer.setSingleShot(True)
         self._readiness_refresh_timer.setInterval(_READINESS_REFRESH_DEBOUNCE_MS)
         self._readiness_refresh_timer.timeout.connect(self._run_queued_readiness_refresh)
+        # Fits the docks of the section once the running step is done (#1954). A timer of its
+        # own: one of `QTimer.singleShot` keeps a window closed before it alive.
+        self._fit_timer = QtCore.QTimer()
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.timeout.connect(self._fit_shown_section)
         self._states_refresh_due = False
         # Reads of the project that wait until no background task runs (`_read_when_free`).
         self._held_reads: list[Callable[[], object]] = []
@@ -1746,11 +1751,15 @@ class TetherShell:
         # Every dock the restored layout places, so a launch that never builds one keeps
         # it in the layout it stores (#1933).
         self._stored_docks: set[str] = set()
-        # While the default layout shows, the width of each side dock area of each section
-        # whose docks were widened to what their controls need; None once a stored layout
-        # is restored (#1933). Qt keeps one width for each dock area, which the sections
-        # share, so a section that shows again gets its own widths back.
-        self._fitted_sections: dict[str, dict[Any, int]] | None = {}
+        # The width of each side dock area of each section that has shown with its docks: what
+        # their controls need (#1933), or what the user made of it. Qt keeps one width for each
+        # dock area, which the sections share, so a section that shows again gets its own back,
+        # on the next launch too (#2289).
+        self._section_widths: dict[str, dict[Any, int]] = {}
+        # The sections that have their widths now, and those whose widths a stored layout
+        # gave: a dock built later leaves these as the user had them.
+        self._fitted_sections: set[str] = set()
+        self._stored_sections: set[str] = set()
         self._section: str = _DEFAULT_SECTION
         # The menu entries that a curation key runs too, each with its command (#1932): their
         # texts show the current key.
@@ -2456,10 +2465,7 @@ class TetherShell:
         elif section_id == CURATE_SECTION:
             # A movie linked again in Prepare's Import dock is shown from its new place (#1515).
             self.refresh_movies()
-        if self._fitted_sections is not None and section_id not in self._fitted_sections:
-            self._fit_section_docks(section_id)
-        elif self._fitted_sections is not None:
-            self._set_side_widths(section_id, self._fitted_sections[section_id])
+        self._fit_section_docks(section_id)
         self._sync_section_help()
         self._show_hint(section_id)
 
@@ -2476,8 +2482,8 @@ class TetherShell:
 
         A held dock keeps its answer in ``_dock_restore``, as a dock of another section does,
         so the stored layout still says whether the user had it open. Releasing the docks
-        puts them back as the stored or default layout has them. In the default layout they
-        are fitted on the first release, and later ones give back the widths they had.
+        puts them back as the stored or default layout has them, and they get their widths
+        once the project has built the docks beside them.
         """
         if hold == self._project_docks_held:
             return
@@ -2495,11 +2501,7 @@ class TetherShell:
             dock_widget.toggleViewAction().setVisible(True)
             if self._dock_restore.pop(dock_widget, True):
                 dock_widget.show()
-        fitted = self._fitted_sections or {}
-        if CURATE_SECTION in fitted:
-            self._set_side_widths(CURATE_SECTION, fitted[CURATE_SECTION])
-        else:
-            self._fit_section_docks(CURATE_SECTION)
+        self._fit_again(CURATE_SECTION)
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -2517,6 +2519,8 @@ class TetherShell:
         self._give_dock_help(dock_widget)
         default_area = getattr(QtCore.Qt.DockWidgetArea, area.qt_name)
         self._dock_default_area[dock_widget] = default_area
+        if section_id == self._section:
+            self._keep_side_widths()
         # A dock built after the stored layout was restored takes its stored place (#628);
         # a dock the layout does not know goes to its default area. Restore first:
         # addDockWidget drops the stored placeholder of a dock with the same name.
@@ -2537,14 +2541,21 @@ class TetherShell:
             self._dock_restore[dock_widget] = shown
             dock_widget.hide()
             dock_widget.toggleViewAction().setVisible(False)
-        if self._fitted_sections is not None and not restored:
-            # A dock new to the default layout widens its area as a first start does. An open
-            # project builds several and then fills them, so they are fitted once, after it
-            # (#1954). A window that is not shown has no sizes to fit; `show` fits it.
-            self._fitted_sections.pop(section_id, None)
-            if self._window.isVisible():
-                QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
+        if not restored and section_id not in self._stored_sections:
+            # A dock new to the default layout widens its area as a first start does.
+            self._section_widths.pop(section_id, None)
+        self._fit_again(section_id)
         return dock_widget
+
+    def _fit_again(self, section_id: str) -> None:
+        """Have the docks of ``section_id`` get their widths once the running step is done.
+
+        An open project builds several docks and then fills them, so they are fitted once,
+        after it (#1954). A window that is not shown has no sizes to fit; `show` fits it.
+        """
+        self._fitted_sections.discard(section_id)
+        if self._window.isVisible():
+            self._fit_timer.start(0)
 
     def _detach_section_dock(self, dock_widget: Any) -> None:
         """Remove a lazily-built dock from the window and from its section.
@@ -7026,9 +7037,20 @@ class TetherShell:
         hidden = self._section_hidden_docks()
         # A dock not built in this session keeps its stored place in Qt's state.
         docks = self._window_dock_names() | self._stored_docks
+        self._keep_side_widths()
+        sides = {area: side.value for side, area in self._side_areas().items()}
+        widths = {
+            section: {sides[area]: width for area, width in areas.items()}
+            for section, areas in self._section_widths.items()
+        }
         self._remember(
             lambda: preferences.record_layout(
-                geometry, state, self._preferences_file, section_hidden=hidden, docks=docks
+                geometry,
+                state,
+                self._preferences_file,
+                section_hidden=hidden,
+                docks=docks,
+                side_widths=widths,
             )
         )
 
@@ -7077,7 +7099,14 @@ class TetherShell:
                 Level.WARNING,
             )
             return
-        self._fitted_sections = None
+        areas = self._side_areas()
+        # A layout stored before #2289 names no widths: Curate keeps those that Qt restored.
+        widths = {CURATE_SECTION: {}} if stored.side_widths is None else stored.side_widths
+        self._section_widths = {
+            section: {areas[side]: sides[side] for side in areas if side in sides}
+            for section, sides in widths.items()
+        }
+        self._stored_sections = set(self._section_widths)
         self._stored_section_hidden = set(stored.section_hidden)
         self._stored_docks = set(stored.docks)
         self._enforce_sections(shown_by_section=self._stored_section_hidden)
@@ -7166,7 +7195,9 @@ class TetherShell:
             self._window.windowState() & ~(state.WindowMaximized | state.WindowFullScreen)
         )
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
-        self._fitted_sections = {}
+        self._section_widths = {}
+        self._fitted_sections = set()
+        self._stored_sections = set()
         self._enforce_sections(shown_by_section=every_dock)
         # The size last: the docks hidden above, all of them with no project open (#1931),
         # must not hold the window larger than a first start shows it.
@@ -7176,22 +7207,28 @@ class TetherShell:
         self._fit_section_docks(self._section)
 
     def _fit_section_docks(self, section_id: str) -> None:
-        """Give the docks of ``section_id`` the room their controls need (#1933).
+        """Give the docks of ``section_id`` the widths they had, or the room they need (#1933).
 
-        It runs while the default layout shows, once for each section, when the section
-        first shows in a shown window: before that, Qt has no sizes for the docks. Each side
-        dock area takes its widest dock's need, as far as the window has the room: the window
-        keeps its size, which `_first_size` chose for these docks (#2144). The docks
-        stacked in one area share its height as their controls ask. A dock the user floated
-        keeps its size. In Curate the page holds the traces, so it also keeps at least half
-        of the window (#1954). A section whose docks wait for a project is fitted once they
-        show (#1931).
+        It runs each time the section shows in a shown window: before that, Qt has no sizes
+        for the docks. A section that has shown before, in this session or in the one of the
+        stored layout, gets its widths back (#2289). For any other, each side dock area takes
+        its widest dock's need, as far as the window has the room: the window keeps its size,
+        which `_first_size` chose for these docks (#2144). The docks stacked in one area share
+        its height as their controls ask. A dock the user floated keeps its size. In Curate the
+        page holds the traces, so it also keeps at least half of the window (#1954). A section
+        whose docks wait for a project is fitted once they show (#1931).
         """
         from pyqtgraph.Qt import QtCore
 
-        if self._fitted_sections is None or not self._window.isVisible():
+        if not self._window.isVisible() or self._holds(section_id):
             return
-        if self._holds(section_id):
+        self._fitted_sections.add(section_id)
+        if section_id != CURATE_SECTION and self._section_widths.get(CURATE_SECTION) == {}:
+            # A layout stored before #2289, with Curate not shown yet: the sides still have the
+            # widths that Qt restored, and this section is about to change them.
+            self._section_widths[CURATE_SECTION] = self._side_widths(section_id)
+        if section_id in self._section_widths:
+            self._set_side_widths(section_id, self._section_widths[section_id])
             return
         stacks = self._side_stacks(section_id)
         widths = {
@@ -7208,7 +7245,7 @@ class TetherShell:
                 self._window.resizeDocks(
                     stack, self._stack_heights(stack, widths[area]), QtCore.Qt.Orientation.Vertical
                 )
-        self._fitted_sections[section_id] = widths
+        self._section_widths[section_id] = widths
 
     @staticmethod
     def _dock_content(dock: Any) -> Any:
@@ -7286,6 +7323,16 @@ class TetherShell:
             narrowed[area] = max(narrowed[area] - over, min(least, narrowed[area]))
         return narrowed
 
+    @staticmethod
+    def _side_areas() -> dict[DockArea, Any]:
+        """Qt's dock area of each side of the window."""
+        from pyqtgraph.Qt import QtCore
+
+        return {
+            side: getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
+            for side in (DockArea.LEFT, DockArea.RIGHT)
+        }
+
     def _side_stacks(self, section_id: str) -> dict[Any, list[Any]]:
         """The shown docks of each side area of ``section_id``, one for each tab group.
 
@@ -7293,8 +7340,6 @@ class TetherShell:
         the sizes they had hidden. So is each dock, from its content out: one whose text was
         just written still asks for the size of its old text (#1954).
         """
-        from pyqtgraph.Qt import QtCore
-
         for dock in self._section_docks[section_id]:
             content = self._dock_content(dock)
             if content.layout() is not None:
@@ -7302,10 +7347,7 @@ class TetherShell:
             dock.widget().updateGeometry()
             dock.layout().activate()
         self._window.layout().activate()
-        sides = {
-            getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
-            for side in (DockArea.LEFT, DockArea.RIGHT)
-        }
+        sides = set(self._side_areas().values())
         stacks: dict[Any, list[Any]] = {}
         for dock in self._section_docks[section_id]:
             area = self._window.dockWidgetArea(dock)
@@ -7326,15 +7368,19 @@ class TetherShell:
     def _keep_side_widths(self) -> None:
         """Keep the widths the current section shows with, the user's own included (#1933).
 
-        Read as the section is left and as a project closes, before its docks go (#1931).
+        Read as the section is left, as a dock joins it, as a project closes, before its docks
+        go (#1931), and as the layout is stored. A side whose docks are all closed keeps the
+        width it had.
         """
         if (
-            self._fitted_sections is not None
-            and self._section in self._fitted_sections
+            self._section in self._fitted_sections
             and self._window.isVisible()
             and not self._holds(self._section)
         ):
-            self._fitted_sections[self._section] = self._side_widths(self._section)
+            self._section_widths[self._section] = {
+                **self._section_widths.get(self._section, {}),
+                **self._side_widths(self._section),
+            }
 
     def _set_side_widths(self, section_id: str, widths: dict[Any, int]) -> None:
         """Give each side dock area of ``section_id`` its width in ``widths``."""
@@ -8481,6 +8527,7 @@ class TetherShell:
                 dock.close()
             setattr(self, dock_attr, None)
             setattr(self, widget_attr, None)
+        self._fit_again(CURATE_SECTION)
         self._forget_similar()
 
     def _open_project_dialog(self) -> None:  # pragma: no cover - interactive file dialog
@@ -12959,13 +13006,11 @@ class TetherShell:
         # Qt has sizes for the docks once the window shows, and the window has its first
         # size once the events of the show are handled; a resize before then is lost
         # (#1933).
-        from pyqtgraph.Qt import QtCore
-
-        QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
+        self._fit_timer.start(0)
 
     def _fit_shown_section(self) -> None:
         """Fit the current section's docks, unless it was fitted already (#1933)."""
-        if self._fitted_sections is not None and self._section not in self._fitted_sections:
+        if self._section not in self._fitted_sections:
             self._fit_section_docks(self._section)
 
     def close(self) -> None:
@@ -13001,6 +13046,7 @@ class TetherShell:
         self._lock_release_timer.stop()
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
+        self._fit_timer.stop()
         self._held_reads.clear()
         future = self._idealize_future
         writable_project = self._curation_project
