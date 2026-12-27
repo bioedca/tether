@@ -6,8 +6,10 @@ The first tests use the Qt-free steps of ``tether.services.movie_import``: the s
 steps and the refusals of a channel map on the frame view. Then the ``pytest-qt`` tests drive the
 control alone, the Import page with it (one movie and several, a saved map file and a ``.tmap``,
 the default of a map and the movie's own steps, the steps of a channel, the refusals), and the
-mapping page, which gives a map its default steps. One test runs the recipe that the page saves
-and compares its project with the one of ``tether extract`` with the same steps.
+mapping page, which gives a map its default steps. The list of the steps has the mark of the
+keyboard focus on both pages, also when it is empty (#2396). One test
+runs the recipe that the page saves and compares its project with the one of ``tether extract``
+with the same steps.
 """
 
 from __future__ import annotations
@@ -576,3 +578,85 @@ def test_no_part_of_the_steps_is_covered_or_squeezed_in_a_small_window(qapp, qtb
         assert controls.y() >= mapping.steps.step_list.geometry().bottom()
     finally:
         actions.close()
+
+
+# --- the mark of the keyboard focus on both pages (#2396) ---------------------------------
+
+
+@pytest.fixture
+def themed(qapp):
+    """Give the application the named theme; go back to the one of the system after the test."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui import theme
+
+    def show(name: str):
+        # A theme change also styles each closed window that still waits for its deletion.
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        theme.install(qapp)
+        return theme.set_mode(name)
+
+    yield show
+    show("system")
+
+
+@pytest.fixture(params=["import page", "mapping page"])
+def shown_steps(request, themed, qtbot):
+    """Return a function that shows the page in a theme, and returns its window and its steps."""
+    from tether.gui.calibration import ChannelMapActions
+
+    actions = ChannelMapActions(status=lambda _line: None, open_project=lambda path: path)
+
+    def show(name: str) -> tuple:
+        colors = themed(name)
+        if request.param == "import page":
+            built = request.getfixturevalue("page")
+            window, steps = built.widget, built.steps
+        else:
+            built = actions.open_mapping()
+            built.steps_button.click()
+            window, steps = built.dialog, built.steps
+        window.show()
+        window.activateWindow()
+        qtbot.waitUntil(window.isActiveWindow, timeout=5_000)
+        return colors, steps
+
+    yield show
+    actions.close()
+
+
+@needs_qt
+@pytest.mark.parametrize("name", ["light", "dark"])
+def test_the_list_of_steps_has_a_mark_while_it_has_the_focus(shown_steps, name) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.theme import contrast_ratio
+
+    colors, steps = shown_steps(name)
+    window, surface = colors.color("window"), colors.color("surface")
+    control = steps.step_list
+
+    def around():
+        """The list as drawn, with the 4 px on each side of it."""
+        QtWidgets.QApplication.processEvents()
+        area = control.geometry().adjusted(-4, -4, 4, 4)
+        return control.parentWidget().grab(area).toImage()
+
+    for text in ("", "rotate 90, flip h"):
+        steps.field.setText(text)
+        steps.field.setFocus()
+        without = around()
+        control.setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+        marked = around()
+        assert control.hasFocus() and control.selectedIndexes() == []
+        right, bottom = marked.width() - 1, marked.height() - 1
+        for x, y in ((0, bottom // 2), (right, bottom // 2), (right // 2, 0), (right // 2, bottom)):
+            mark = marked.pixelColor(x, y).name()
+            assert min(contrast_ratio(mark, c) for c in (window, surface)) >= 3, text
+            assert without.pixelColor(x, y).name() == window, text
+        # A highlighted step fills its row, inside the list. The mark is outside it, past a gap.
+        assert marked.pixelColor(3, bottom // 2).name() == window, text
+        inside = marked.pixelColor(right // 2, bottom - 12).name()  # below the two steps
+        assert inside == without.pixelColor(right // 2, bottom - 12).name() == surface, text
+        steps.field.setFocus()
+        assert around() == without, text
