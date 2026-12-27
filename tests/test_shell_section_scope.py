@@ -13,6 +13,7 @@ bindings that act in the current section, asserted against the live `Keymap`.
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 
 import pytest
@@ -332,6 +333,53 @@ def test_no_two_entries_of_the_process_menu_share_a_mnemonic(shell) -> None:
     letters = [t[t.index("&") + 1].lower() for t in texts if "&" in t]
     assert len(letters) >= 6 and len(set(letters)) == len(letters), texts
     assert "&Run correction pass…" in texts
+
+
+def _shared_letters(shell) -> tuple[set[str], list[str]]:
+    """The menus on the bar now, and each underlined letter that two entries of one menu have.
+
+    It walks the bar, its menus and their submenus. The letters are read from the texts, since
+    macOS draws none and ``QKeySequence.mnemonic`` is empty there.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    submenus = {m.menuAction(): m for m in shell.window.findChildren(QtWidgets.QMenu)}
+    walked, shared = set(), []
+
+    def walk(name: str, actions) -> None:
+        walked.add(name)
+        having: dict[str, list[str]] = {}
+        for action in actions:
+            if not action.isVisible() or action.isSeparator():
+                continue
+            text = action.text().split("\t")[0]
+            letter = re.search("&(.)", text.replace("&&", ""))
+            if letter:
+                having.setdefault(letter[1].lower(), []).append(text)
+            if action in submenus:
+                submenus[action].aboutToShow.emit()  # some menus are filled as they open
+                walk(f"{name} > {_plain(text)}", submenus[action].actions())
+        shared.extend(f"{name}: {texts}" for texts in having.values() if len(texts) > 1)
+
+    walk("bar", shell.window.menuBar().actions())
+    return walked, shared
+
+
+def test_no_two_entries_of_a_menu_share_an_underlined_letter(shell) -> None:
+    """Such a letter only moves the highlight, and runs neither entry (#2372)."""
+    walked, shared = set(), []
+    for spec in shell.sections.visible_sections():
+        shell.set_section(spec.id)
+        menus, found = _shared_letters(shell)
+        walked |= menus
+        shared += [f"{spec.id}, {entry}" for entry in found]
+    assert shared == []
+    # The walk reached the menus of the window and of a section, and a submenu of each.
+    assert walked >= {
+        "bar > File > Open recent",
+        "bar > Curation > Move analysis window",
+        "bar > Process",
+    }
 
 
 def test_the_category_entries_name_the_categories_of_the_selected_molecule(

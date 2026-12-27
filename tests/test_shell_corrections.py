@@ -266,7 +266,9 @@ def test_the_action_is_enabled_from_the_correction_state(
     assert state not in action.toolTip()  # no name of a state (#2142)
     assert shell.run_correction_pass() is False
     assert not shell.is_idealizing
-    assert f"the correction state is {state}" in shell.messages.latest.text
+    refused = shell.messages.latest.text
+    assert f"the correction state is “{state_words(state)}”" in refused
+    assert state not in refused  # no name of a state (#2374)
     assert not _has_correction_settings(project.path)
 
 

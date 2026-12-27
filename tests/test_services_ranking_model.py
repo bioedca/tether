@@ -153,10 +153,16 @@ def test_model_scores_and_the_combined_fit(tmp_path) -> None:
     X = np.asarray([read.features_by_row[r] for r in sorted(scores)])
     np.testing.assert_array_equal([scores[r] for r in sorted(scores)], model.score(X))
 
-    fit = ranking.combined_fit(read, None, scores)
+    fit = ranking.combined_fit(read, None, scores, dict.fromkeys(scores, "model A"))
     assert sorted(fit.rank_by_row.values()) == list(range(len(scores)))
     best = sorted(scores, key=fit.rank_by_row.__getitem__)
     assert [scores[r] for r in best] == sorted(scores.values(), reverse=True)
+    assert fit.model_by_row == dict.fromkeys(scores, "model A")
+    # A row keeps the name of its model until another model scores it (#1920).
+    again = ranking.combined_fit(read, fit, {0: 0.5}, {0: "model B"})
+    assert again.model_by_row == {**fit.model_by_row, 0: "model B"}
+    base = ranking.fit_presort(read)
+    assert ranking.combined_fit(read, base, {0: 0.5}, {0: "model B"}).model_by_row == {0: "model B"}
 
     other = ranking.PresortRead(
         feature_names=read.feature_names,
@@ -248,6 +254,32 @@ def test_a_lock_that_cannot_be_taken_or_kept_says_why(tmp_path, monkeypatch) -> 
         session.close()
     corrupt = lock.LockedError(None, corrupt=True)
     assert ranking._owner_text(corrupt) == "another session holds the model's lock"
+
+
+@pytest.mark.parametrize(("minutes", "stale"), [(5, False), (45, True)])
+def test_the_holder_of_the_model_lock_is_named_with_a_local_time(tmp_path, minutes, stale) -> None:
+    """Who holds the lock and when it was last renewed, in this computer's time (#2374)."""
+    import datetime as dt
+
+    from tether.project import lock
+
+    # As another time zone writes it, so a time that is not converted shows.
+    zone = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    renewed = dt.datetime.now(zone) - dt.timedelta(minutes=minutes)
+    path = tmp_path / "m.tethermodel"
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    held = lock.acquire(path, identity=kim, now=renewed)
+    try:
+        with pytest.raises(lock.LockedError) as refused:
+            lock.acquire(path)
+    finally:
+        assert lock.release(path, held)
+    clock = renewed.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    age = ", more than 30 minutes ago" if stale else ""
+    assert ranking._owner_text(refused.value) == (
+        f"kim@lab-2 holds the model's lock (last renewed {clock}{age}), "
+        "and only that session can save the model"
+    )
 
 
 def test_a_file_changed_since_the_open_is_not_retrained(tmp_path) -> None:

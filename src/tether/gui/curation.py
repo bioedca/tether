@@ -660,12 +660,15 @@ class Keymap:
         whose action is in ``unavailable`` gets ``" (unavailable)"`` appended, so a
         host that has not implemented a command does not advertise it (#345).
         ``category_names`` names the category each number key assigns
-        ([`action_description`][], #633).
+        ([`action_description`][], #633). The reserved keys, ``C`` and ``V``, have no
+        row, because they do nothing (#2398).
         """
         from tether.gui.keymap_editor import chord_label
 
         rows: list[tuple[int, int, int, str, str]] = []
         for (key, mods), cmd in self.bindings.items():
+            if cmd.action is CurationAction.RESERVED:
+                continue
             label = chord_label(key, mods)
             priority = _ACTION_ORDER.get(cmd.action, len(_ACTION_ORDER))
             description = action_description(cmd, category_names)

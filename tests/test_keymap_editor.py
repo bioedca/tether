@@ -331,6 +331,46 @@ def test_c_and_v_cannot_be_bound(launch, qtbot, letter, shift) -> None:
 
 @pytest.mark.gui
 @_needs_qt
+def test_the_shortcut_sheet_leaves_out_c_and_v(launch) -> None:
+    """The two reserved keys do nothing, so the sheet has no row for them (#2398)."""
+    shell = launch()
+    shell.set_section("curate")
+    shell.cheatsheet.refresh()
+    rows = shell.cheatsheet.rows
+    assert not {_label(_KEY_C), _label(_KEY_V)} & {label for label, _ in rows}
+    assert not [text for _, text in rows if "reserved" in text.lower()]
+    # Every other key keeps its row, in the same order. An action with two keys has two rows.
+    assert len(rows) == len(shell.keymap.bindings) - 2
+    assert list(dict.fromkeys(text for _, text in rows)) == [
+        "Accept trace",
+        "Reject trace",
+        "Jump to movie spot",
+        "Idealize project…",
+        "Previous trace",
+        "Next trace",
+        "Next undecided trace",
+        "Find similar traces",
+        *(f"Assign category {number}" for number in range(1, 10)),
+        "Clear category (uncategorized)",
+        "Analysis-window start −1",
+        "Analysis-window start +1",
+        "Analysis-window end −1",
+        "Analysis-window end +1",
+        "Analysis-window start −10",
+        "Analysis-window start +10",
+        "Analysis-window end −10",
+        "Analysis-window end +10",
+        "Reset analysis window",
+        "Detect photobleach",
+        "Toggle grid",
+        "Reset trace view",
+        "Show or hide the idealized path",
+        "Go to recommended trace",
+    ]
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_a_key_a_menu_command_owns_is_refused(launch, qtbot) -> None:
     key, mod = _qt()
     shell = launch()

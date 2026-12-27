@@ -69,7 +69,7 @@ and its command-line route is a later issue.
 from __future__ import annotations
 
 import math
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -220,7 +220,11 @@ class PresortFit:
     n_train, n_good:
         How many labeled molecules the model fitted on, and how many of them are accepts.
     reason:
-        Why no model was fitted, else ``None``; the two maps are then empty.
+        Why no model was fitted, else ``None``; the maps are then empty.
+    model_by_row:
+        The words that name the condition's model behind the score of each ``/molecules`` row
+        that such a model scored (#1920). A scored row that is not here has its score from the
+        fit of the project itself, on ``n_train`` labels.
     """
 
     rank_by_row: dict[int, int] = field(default_factory=dict)
@@ -228,6 +232,7 @@ class PresortFit:
     n_train: int = 0
     n_good: int = 0
     reason: str | None = None
+    model_by_row: dict[int, str] = field(default_factory=dict)
 
 
 #: Why there is no ranking, in the words of the docks: no Python name and no path (#1924).
@@ -449,13 +454,25 @@ def default_model_path(project_path: str | Path, condition_id: str) -> Path:
 
 
 def _owner_text(exc: BaseException) -> str:
+    """Return why this session cannot save the model, naming the session that can (#2374).
+
+    ``exc`` is the ``LockedError``. Every refresh of a lock stamps it again, so its time is when
+    the holder last renewed it. It is given in the time of this computer.
+    """
+    from tether.project.lock import DEFAULT_STALENESS_TIMEOUT_S  # noqa: PLC0415
+
     owner = getattr(exc, "owner", None)
     if owner is None:
         return "another session holds the model's lock"
-    stale = "; stale" if getattr(exc, "stale", False) else ""
+    when = owner.acquired_at()
+    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
+        when = when.astimezone()
+    renewed = when.strftime("%Y-%m-%d %H:%M %Z")
+    if getattr(exc, "stale", False):
+        renewed += f", more than {DEFAULT_STALENESS_TIMEOUT_S / 60:.0f} minutes ago"
     return (
-        f"{owner.user}@{owner.host} holds the model's lock (since {owner.timestamp}{stale}): "
-        "only the condition-owner curator saves the model"
+        f"{owner.user}@{owner.host} holds the model's lock (last renewed {renewed}), "
+        "and only that session can save the model"
     )
 
 
@@ -1051,19 +1068,26 @@ def model_scores(model: PortableRankerModel, read: PresortRead) -> dict[int, flo
 
 
 def combined_fit(
-    read: PresortRead, base: PresortFit | None, scores: Mapping[int, float]
+    read: PresortRead,
+    base: PresortFit | None,
+    scores: Mapping[int, float],
+    models: Mapping[int, str],
 ) -> PresortFit:
     """Return the pre-sort of ``base`` with ``scores`` in place of the rows they name.
 
-    ``scores`` are the rows that a condition's model scores ([`model_scores`][]). The rank of
+    ``scores`` are the rows that a condition's model scores ([`model_scores`][]), and ``models``
+    names that model for each of them
+    ([`condition_model_identity`][tether.services.ranking_reject.condition_model_identity]);
+    every other row keeps the model that ``base`` names for it. The rank of
     every scored row is its place in one ranking of all of them, best first, with ties broken
     on the ``molecule_id`` ([`rank_by_score`][tether.ml.ranking.rank_by_score]); a pre-sort
     compares ranks inside a movie only.
     """
     from tether.ml.ranking import rank_by_score  # noqa: PLC0415
 
-    merged = dict(base.score_by_row) if base is not None and base.reason is None else {}
-    merged.update(scores)
+    kept = base if base is not None and base.reason is None else PresortFit()
+    merged = {**kept.score_by_row, **scores}
+    named = {**kept.model_by_row, **{row: models[row] for row in scores}}
     id_of_row = {row: mid for mid, row in read.row_of_id.items()}
     rows = [row for row in sorted(merged) if row in id_of_row]
     ranked = rank_by_score([id_of_row[r] for r in rows], [merged[r] for r in rows]).molecule_ids
@@ -1073,6 +1097,7 @@ def combined_fit(
         score_by_row={r: merged[r] for r in rows},
         n_train=0 if base is None else base.n_train,
         n_good=0 if base is None else base.n_good,
+        model_by_row={r: named[r] for r in rows if r in named},
     )
 
 
