@@ -1589,7 +1589,9 @@ def _resize_page(section, width: int) -> None:
     from pyqtgraph.Qt import QtWidgets
 
     section.widget.resize(width, 900)
-    for _ in range(3):  # the page, its splitter and the groups each lay out in turn
+    # The page, its splitter, the groups and their forms lay out in turn, each on an event that
+    # the one before it posts. A round with nothing to do takes no time.
+    for _ in range(10):
         QtWidgets.QApplication.processEvents()
 
 
