@@ -12737,6 +12737,7 @@ class TetherShell:
             IdealizeProjectDialog,
             located_sidecar,
             read_fit_facts,
+            read_origins,
         )
         from tether.services.curation_finish import undecided_rules
         from tether.services.ranking_reject import rejected_counts
@@ -12755,6 +12756,7 @@ class TetherShell:
             rejected = rejected_counts(project, facts.conditions)
             # The rule of each choice's undecided molecules, which the dialog states (#1927).
             undecided = undecided_rules(project, facts.conditions)
+            origins = read_origins(project)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
             self._status(f"Idealize project unavailable: {exc}")
             return None
@@ -12765,6 +12767,8 @@ class TetherShell:
             exclude_rejected=self._exclude_rejected,
             rejected=rejected,
             undecided=undecided,
+            origins=origins,
+            read_plan=lambda fit: self._plan_conditions(project, fit),
             sidecar_python=located_sidecar(),
             on_run=lambda fit: self._idealize_from_dialog(project, fit),
             on_show_analyze=self._show_idealized_in_analyze,
@@ -12784,6 +12788,19 @@ class TetherShell:
         dialog.dialog.setModal(False)
         dialog.dialog.show()
         return dialog
+
+    def _plan_conditions(self, project: Any, fit: Any) -> Any:
+        """Read what *fit* by condition would do, for the open dialog (#2223).
+
+        HDF5 refuses a write while the same process reads the file, so nothing is read while a
+        task has the project; the dialog then follows it once the task has ended.
+        """
+        from tether.gui.idealize_project import condition_plan
+
+        if self._project_in_use():
+            self._read_when_free(self._refresh_idealize_rule)
+            raise RuntimeError("a background task is running; wait for it to finish")
+        return condition_plan(project, fit)
 
     def idealize_for_plot(self) -> Any | None:
         """Do what Analyze's **Idealize now…** does (#1978); return the dialog.
@@ -12864,6 +12881,8 @@ class TetherShell:
                 fit = dataclasses.replace(fit, sidecar_python=str(located))
         label = METHOD_LABELS.get(fit.method, fit.method)
         what = f"Refitting the stale {fit.method} model" if fit.stale_only else "Idealizing project"
+        if fit.conditions:
+            what = "Idealizing each condition"
         self._status(f"{what} ({label})…")
         tracker = FitProgress(fit)
         idealizer = self._idealizer
@@ -12891,12 +12910,14 @@ class TetherShell:
         """Apply a finished project fit on the main thread: report it and draw the step line."""
         from tether.gui.idealize_project import (
             SIDECAR_REMEDY,
+            conditions_message,
             outcome_message,
             skipped_molecules,
             stored_model,
         )
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
+        from tether.services.condition_fits import FAILED, SAVED, ConditionFitsResult
         from tether.services.idealize import SidecarUnavailable
 
         # The service has already stopped the timer, restored the cursor and stopped the
@@ -12930,29 +12951,58 @@ class TetherShell:
                 dialog.show_failed(plain, self._idealization_names())
             return
         result = outcome.value
+        # A run that makes several models can end with some of them saved (#2223).
+        several = isinstance(result, ConditionFitsResult)
+        if several:
+            names = [one.model_name for one in result.in_state(SAVED)]
+            if result.unsaved:
+                self._refresh_project_lock()
+        else:
+            stored = stored_model(result)
+            names = [] if stored is None else [stored.model_name]
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # the rows now have a fit
-        stored = stored_model(result)
-        if self._idealize_for_plot and stored is not None:
+        if self._idealize_for_plot and names:
             # The plot asked for this fit, so it reads the model the fit wrote (#1978).
             with suppress(KeyError):
-                self._analysis_section.read_new_fit(stored.model_name)
+                self._analysis_section.read_new_fit(names[0])
         self._queue_analysis_refresh()  # a model-derived plot may read the new fit
-        self._status(outcome_message(fit, result))
-        if dialog is not None:
-            try:
-                keys = [trace.molecule_key for trace in self._traces]
-                skipped = skipped_molecules(self._curation_project, fit, result, keys)
-            except Exception:  # noqa: BLE001 - the summary must not hide the result
-                skipped = {}
-            dialog.show_finished(fit, result, skipped)
-        if stored is not None:
-            self._show_state_counts(stored)
+        if several:
+            self._status(
+                conditions_message(fit, result), Level.ERROR if result.in_state(FAILED) else None
+            )
+            if dialog is not None:
+                dialog.show_conditions(fit, result)
+            for name in names:
+                self._show_state_counts_of(name)
+        else:
+            self._status(outcome_message(fit, result))
+            if dialog is not None:
+                try:
+                    keys = [trace.molecule_key for trace in self._traces]
+                    skipped = skipped_molecules(self._curation_project, fit, result, keys)
+                except Exception:  # noqa: BLE001 - the summary must not hide the result
+                    skipped = {}
+                dialog.show_finished(fit, result, skipped)
+            if stored is not None:
+                self._show_state_counts(stored)
         # The shown molecule's path, read from the project as a selection reads it (#2132).
         self._show_stored_path(self._molecule_list.currentRow())
         said = self._with_no_path_note(self.status_message)
         if said != self.status_message:
             self._status(said)
+
+    def _show_state_counts_of(self, model_name: str) -> None:
+        """Fill the **States** column from a model that a run of several saved (#2223)."""
+        project = self._curation_project
+        if project is None:
+            return
+        try:
+            stored = project.read_idealization(model_name)
+        except Exception as exc:  # noqa: BLE001 - a failed read must not hide the result
+            self._status(f"Idealize project: the state counts cannot be shown: {exc}")
+            return
+        self._show_state_counts(stored)
 
     def _show_state_counts(self, stored: Any) -> None:
         """Fill the list's **States** column from the model a fit wrote (#1972).
