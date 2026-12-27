@@ -429,6 +429,46 @@ def test_a_new_project_empties_the_layer_list(section, modelled, tmp_path) -> No
     assert section.empty_text == "Open a project to draw a plot."
 
 
+@pytest.mark.parametrize("then", ["another", "the-same", "closed"])
+def test_the_line_under_the_composition_buttons_goes_with_its_project(
+    section, modelled, tmp_path, then
+) -> None:
+    path, _keys = modelled
+    other = tmp_path / "other.tether"
+    shutil.copy(path, other)
+    section.set_project(path)
+    out = tmp_path / "frames.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert section.open_composition(out) is not None, section.notice_text
+    opened = section.notice_text
+    assert opened.startswith("Opened frames.json")
+    # A change in the open project keeps the line.
+    section.set_plot("population_transition_density")
+    section.refresh()
+    section.read_new_fit(MODEL)
+    section.refresh()
+    assert section.notice_text == opened
+
+    section.set_project({"another": other, "the-same": path, "closed": None}[then])
+    assert section.notice_text == ""
+
+
+def test_a_limit_still_typed_when_the_project_closes_leaves_no_line(
+    qtbot, section, dynamic_path
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    section.set_project(dynamic_path)
+    with qtbot.waitExposed(section.widget):
+        section.widget.show()
+    low, _high = section.setting_fields["x_range"]
+    low.setFocus()
+    low.lineEdit().setText("2.0")  # not entered: the box reads it when it loses the focus
+    section.set_project(None)
+    assert QtWidgets.QApplication.focusWidget() is not low
+    assert section.notice_text == ""
+
+
 @pytest.mark.parametrize(
     ("before", "models"),
     [
