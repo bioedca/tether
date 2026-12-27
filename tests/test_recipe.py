@@ -1886,7 +1886,7 @@ def _entry(project: Path) -> tuple[bytes, bytes | None]:
     return project.read_bytes(), _lock_bytes(project)
 
 
-@pytest.mark.parametrize("command", ["extract"])
+@pytest.mark.parametrize("command", _CREATING_STEPS)
 def test_a_step_creates_the_project_that_a_killed_publish_left_empty(
     tmp_path, capsys, command
 ) -> None:
