@@ -590,6 +590,17 @@ def _project_of(request: Request) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _is_project_file(project: str) -> bool:
+    """Whether a file is at ``project`` that is more than what a killed publish left there.
+
+    The empty file of a killed publish is no project: a command that creates one replaces it
+    (#1874), so a step treats it as absent and stores no job in it (#2487). This only reads.
+    """
+    from tether.project._guarded_publish import is_abandoned_reservation  # noqa: PLC0415, PLC2701
+
+    return Path(project).is_file() and not is_abandoned_reservation(project)
+
+
 def _step_jobs(
     recipe: Recipe, step: RecipeStep, project: str
 ) -> Iterator[tuple[dict[str, Any], Any]]:
@@ -1071,7 +1082,7 @@ def _run_step(
     entry = registry.command(request.COMMAND)
     part = recipe_part(recipe, step.number, state.run_id, state.attempt_id)
     project = _project_of(request)
-    if project and Path(project).is_file():
+    if project and _is_project_file(project):
         try:
             _queue(project, request, part)
         except _STORE_ERRORS as exc:
@@ -1106,7 +1117,7 @@ def _run_step(
     # A deferred stage is not complete: its job is stored *failed*, so --resume runs the
     # step again and the command's own checkpoint resumes just that stage.
     stored = "failed" if deferred else state
-    if project and Path(project).is_file():
+    if project and _is_project_file(project):
         try:
             _record(project, request, part, stored, message, stop)
         except _STORE_ERRORS as exc:
