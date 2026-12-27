@@ -12,6 +12,8 @@ under test, one or more tests each:
 3. "File order" gives the extraction order back and keeps the scores; clearing it gives the
    ranker's order again.
 4. With no model, the list is in file order and the status says that no model is loaded.
+   After a write that read the open project again, the result of the write stays the last
+   status line, and the Messages panel has both (#2227).
 5. The fit runs on a worker that holds no file: the list is usable, and a curation write
    is stored, before the scores arrive; then the list sorts once.
 6. The Ranker dock shows the values ``compute_features`` returned for the selected molecule,
@@ -205,6 +207,69 @@ def test_with_no_model_the_list_is_in_file_order(qtbot, shell, tmp_path, kwargs,
     messages = [m.text for m in shell.messages.history]
     assert any(m.startswith("Ranker: No model loaded") and words in m for m in messages)
     assert shell.ranker_panel.model_text.startswith("No model loaded")
+
+
+def _no_model_when_released(monkeypatch) -> threading.Event:
+    """Hold each fit of the ranker until the event is set; it then ends with no model."""
+    from tether.services import ranking
+
+    release = threading.Event()
+
+    def held(_read):
+        assert release.wait(20)
+        return ranking.PresortFit(reason="the labels are all of one class")
+
+    monkeypatch.setattr(ranking, "fit_presort", held)
+    return release
+
+
+_NO_MODEL = "No model loaded: the labels are all of one class. The list is in file order."
+
+
+def test_after_a_plain_open_the_status_bar_says_why_there_is_no_model(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    release = _no_model_when_released(monkeypatch)
+    project, _ = ranked_store(tmp_path)
+    for _again in range(2):  # the second time, the project is open already
+        release.clear()
+        assert shell.load_project(project.path) is not None
+        assert shell.status_message.startswith("Opened ranked.tether")
+        release.set()
+        qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+        assert shell.status_message == f"Ranker: {_NO_MODEL}"
+
+
+@pytest.mark.parametrize("write", ["add a movie", "compute the feature values"])
+def test_the_status_bar_keeps_the_result_of_a_write_that_reads_the_project_again(
+    qtbot, shell, tmp_path, monkeypatch, write
+) -> None:
+    """#2227: the ranker's line covered the result a few seconds after the write."""
+    from types import SimpleNamespace
+
+    release = _no_model_when_released(monkeypatch)
+    project, _ = ranked_store(tmp_path)
+    release.set()
+    _open(qtbot, shell, project.path)
+    release.clear()
+    if write == "add a movie":  # the write itself is a stand-in; the window reads again
+        result = "Added c.tif to ranked.tether: 3 molecules"
+        written = SimpleNamespace(reconciliation=None)
+        assert shell.publish_extraction("Extraction", lambda _guard: written, lambda _end: result)
+    else:
+        result = "Computed the feature values of 20 molecules"
+        assert shell.compute_feature_values()
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20000)
+    assert shell.ranker_busy
+    assert shell.status_message == result
+    before = len(shell.messages.history)
+
+    release.set()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert shell.status_message == result
+    assert shell.ranker_panel.model_text == _NO_MODEL
+    later = [message.text for message in shell.messages.history[before:]]
+    assert later == [f"Ranker: {_NO_MODEL}", result]
 
 
 # --- 5. the worker ------------------------------------------------------------------------
