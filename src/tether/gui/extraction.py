@@ -189,6 +189,8 @@ _TETHER_FILTER = "Tether project (*.tether)"
 _POLL_MS = 50
 #: How long the movie field waits for typing to settle before it reads the movie, in ms.
 _SUMMARY_WAIT_MS = 300
+#: The height that the movie viewer always has, in px. A taller page gives it more.
+_VIEWER_PX = 480
 #: The summary line before a movie is chosen.
 _NO_MOVIE = "No movie chosen yet."
 #: The words under **Frame time** for each origin of its value (#1951).
@@ -2046,7 +2048,7 @@ class ExtractionSection:
             if self._panel is None:
                 self._panel = self._panel_factory()
                 self._level_viewer()
-                self._viewer_host.addWidget(self._panel.qt_window)
+                self._viewer_host.addWidget(_viewer_area(self._panel.qt_window))
                 # A click on the movie names the nearest detected spot (#1948).
                 connect = getattr(self._panel, "connect_spot_click", None)
                 if connect is not None:
@@ -2738,15 +2740,34 @@ def _form_widgets() -> Any:
         def event(self, event: QtCore.QEvent) -> bool:
             done = super().event(event)
             kinds = QtCore.QEvent.Type
-            if event.type() in (kinds.Resize, kinds.LayoutRequest, kinds.Show):
-                self.setMinimumHeight(self.layout().totalMinimumHeightForWidth(self.width()))
-            elif event.type() == kinds.Hide and self.isHidden():
-                # Another view of the page takes its place, and keeps its own height. With the
-                # whole page out of view the height stays, and so does the place it is scrolled to.
-                self.setMinimumHeight(0)
+            if event.type() in (kinds.Resize, kinds.LayoutRequest, kinds.Show, kinds.Hide):
+                # Hidden itself, another view of the page is in its place and keeps its own
+                # height. With the whole page out of view the height stays, and so does the
+                # place that the page is scrolled to.
+                height = 0 if self.isHidden() else self.layout().totalHeightForWidth(self.width())
+                self.setMinimumHeight(height)
             return done
 
     return SimpleNamespace(Form=Form, Label=Label, Field=Field, Column=Column)
+
+
+def _viewer_area(viewer: Any) -> Any:
+    """``viewer`` in a widget that asks for `_VIEWER_PX` of height, and stretches from there.
+
+    napari asks for the height that it has, so a column that follows its texts could grow with
+    the viewer and never become lower again (#2318).
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    area = QtWidgets.QWidget()
+    layout = QtWidgets.QVBoxLayout(area)
+    layout.setContentsMargins(0, 0, 0, 0)
+    policy = viewer.sizePolicy()
+    policy.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Ignored)
+    viewer.setSizePolicy(policy)
+    layout.addWidget(viewer)
+    area.setMinimumHeight(_VIEWER_PX)
+    return area
 
 
 def _with_button(field: Any, text: str, slot: Callable[[], None]) -> Any:

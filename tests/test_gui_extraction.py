@@ -1641,6 +1641,23 @@ def test_no_text_of_the_left_column_is_cut_after_a_change_of_width_or_movie(
     assert _cut_texts(page) == []
 
 
+class _TallPanel(_FakePanel):
+    """A fake viewer that asks for the height it has, as napari's window can."""
+
+    def __init__(self) -> None:
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        class Window(QtWidgets.QWidget):
+            def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+                return QtCore.QSize(345, max(533, self.height()))
+
+            def resizeEvent(self, _event) -> None:  # noqa: N802 - the Qt name
+                self.updateGeometry()
+
+        super().__init__()
+        self.qt_window = Window()
+
+
 @pytest.mark.gui
 @needs_qt
 @pytest.mark.parametrize("below", [False, True])
@@ -1650,6 +1667,7 @@ def test_every_text_of_the_preview_result_is_whole_at_every_width(
     """The splitter told the page no height for wrapped texts, so the group was cut (#2318)."""
     from pyqtgraph.Qt import QtWidgets
 
+    page._panel_factory = _TallPanel
     if below:  # the over-gate text and the extraction result show below the group
         _over_gate(monkeypatch)
     _show_narrow(page)
@@ -1667,7 +1685,8 @@ def test_every_text_of_the_preview_result_is_whole_at_every_width(
     line = max(text.fontMetrics().horizontalAdvance(text.text()) for text in texts)
     wide = _NARROW + 3 * line
     column = page.stage_table.parentWidget()
-    for width in (_NARROW, wide, _NARROW, _NARROW + 300, _NARROW + 60, _NARROW):
+    heights = {}
+    for width in (_NARROW, wide, _NARROW, _NARROW + 300, wide, _NARROW + 300, _NARROW):
         _resize_page(page, width)
         assert _cut_texts(page, column) == [], f"in a page {width} px wide"
         lines = [text.height() / text.fontMetrics().lineSpacing() for text in texts]
@@ -1676,6 +1695,8 @@ def test_every_text_of_the_preview_result_is_whole_at_every_width(
         if width == _NARROW:
             assert max(lines) > 2
         assert group.height() <= group.heightForWidth(group.width())
+        # The page is as high as before at the same width: the viewer does not make it grow.
+        assert heights.setdefault(width, column.height()) == column.height()
 
 
 @pytest.mark.gui
@@ -1687,13 +1708,15 @@ def test_the_height_of_the_stages_view_is_its_own(page, qtbot, tmp_path) -> None
     page.show_view(1)
     _resize_page(page, _NARROW)
     before = page.apertures.widget.height()
-    page.show_view(0)
-    assert page.preview() is True
+    assert page.preview() is True  # its texts come while the other view is on show
     _wait(qtbot, page)
     _resize_page(page, _NARROW)
     column = page.stage_table.parentWidget()
+    assert column.minimumHeight() == 0 and page.apertures.widget.height() == before
+    page.show_view(0)
+    _resize_page(page, _NARROW)
     whole = column.height()
-    assert whole > before
+    assert _cut_texts(page, column) == [] and whole > before
     page.show_view(1)
     _resize_page(page, _NARROW)
     assert page.apertures.widget.height() == before
