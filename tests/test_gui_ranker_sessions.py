@@ -24,6 +24,11 @@ A threshold reject (#643) follows the models of the sessions too (#1920):
    after a load or a retrain, and the earlier one in the open movie, which keeps its scores.
 7. **Threshold-reject…** turns on when a load or a first retrain gives the first scores.
 
+The first text of the dock follows the scores too (#2440):
+
+8. After a load or a retrain it names each model that gave a score of the list, and the movie
+   that kept its order. With no score it claims no sort. It goes to the dock only.
+
 All tests run headless over real ``.tether`` stores and the real Conditions window.
 """
 
@@ -599,3 +604,114 @@ def test_threshold_reject_stays_off_when_a_load_gives_no_score(qtbot, shell, tmp
     assert _threshold_controls(shell) == {False}
     assert "no scores for this list" in shell.threshold_reject_button.toolTip()
     assert shell.show_threshold_reject() is None and shell.threshold_reject(1.0) == 0
+
+
+# --- 8. the first text of the dock (#2440) -------------------------------------------------
+
+
+def _new_model(qtbot, shell, how: str, path: Path) -> None:
+    """Load the model file at ``path``, or retrain; the status bar ends on the result."""
+    since = len(shell.messages.history)
+    if how == "load":
+        assert shell.load_model_file(path), shell.status_message
+        assert f"the model of condition {_loaded(shell)} is {path}" in shell.status_message
+    else:
+        _retrain(qtbot, shell)
+        assert shell.status_message == f"Ranker: {shell.ranker_panel.offer_text}"
+    text = shell.ranker_panel.model_text
+    assert not any(text in message.text for message in shell.messages.history[since:])
+
+
+def _loaded(shell) -> str:
+    (cid,) = [cid for cid, s in shell.model_sessions.items() if s.model is not None]
+    return cid
+
+
+@pytest.mark.parametrize("how", ["load", "retrain"])
+def test_the_first_scores_replace_no_model_loaded(qtbot, shell, tmp_path, how) -> None:
+    project, keys = ranked_store(tmp_path, one_class=True)  # too few labels to fit at open
+    movies = _column(project.path, "movie_id")
+    first, second = dict.fromkeys(movies)
+    path = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    assert shell.ranker_panel.model_text.startswith("No model loaded")
+    _select(shell, 0)
+    if how == "retrain":
+        shell._curation_project.reject(keys[9])
+
+    _new_model(qtbot, shell, how, path)
+
+    text = shell.ranker_panel.model_text
+    assert text == (
+        f"Pre-sorted by the model of condition {_loaded(shell)}. Movie {first} was open, so it "
+        "keeps its earlier order. In each movie with scores, the traces are in the ranker's "
+        "order, best first, for this pass."
+    )
+
+    # The text stays true in the next movie. The same model, loaded there, sorts the first one.
+    _select(shell, movies.index(second))
+    assert shell.ranker_panel.model_text == text
+    assert shell.load_model_file(_loaded_path(shell)), shell.status_message
+    assert "keeps its earlier order" not in shell.ranker_panel.model_text
+
+
+def _loaded_path(shell) -> Path:
+    return Path(shell.model_sessions[_loaded(shell)].path)
+
+
+@pytest.mark.parametrize("how", ["load", "retrain"])
+def test_a_new_model_beside_the_fit_at_opening_names_both(qtbot, shell, tmp_path, how) -> None:
+    project, _ = ranked_store(tmp_path)
+    movies = _column(project.path, "movie_id")
+    first, second = dict.fromkeys(movies)
+    path = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    fitted = "Model fitted on the 12 labeled molecules of this project (6 accepted) when it opened"
+    assert shell.ranker_panel.model_text.startswith(f"{fitted}. Each movie's traces")
+    _select(shell, 0)
+
+    _new_model(qtbot, shell, how, path)
+
+    both = (
+        f"Pre-sorted by the model of condition {_loaded(shell)}. {fitted} scores the other "
+        "molecules."
+    )
+    kept = "Movie {} was open, so it keeps its earlier order."
+    text = shell.ranker_panel.model_text
+    assert text.startswith(f"{both} {kept.format(first)} Each movie's traces"), text
+
+    # A retrain in the next movie sorts the first one by the new model, and that one stays.
+    _select(shell, movies.index(second))
+    _retrain(qtbot, shell)
+    text = shell.ranker_panel.model_text
+    assert kept.format(second) in text and kept.format(first) not in text, text
+
+    # Opened again, the project names both sources in the same words.
+    _open(qtbot, shell, project.path)
+    assert shell.ranker_panel.model_text.startswith(f"{both} Each movie's traces")
+
+
+def test_a_load_that_gives_no_score_claims_no_sort(qtbot, shell, tmp_path) -> None:
+    project, keys = ranked_store(tmp_path, movies=1, one_class=True)
+    (movie,) = set(_column(project.path, "movie_id"))
+    path = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+
+    _new_model(qtbot, shell, "load", path)
+
+    # The only movie is the open one, which gets no score from the load.
+    cid = _loaded(shell)
+    none = f"The model of condition {cid} that is loaded now gave no score."
+    kept = f"Movie {movie} was open, so it keeps its earlier order."
+    text = shell.ranker_panel.model_text
+    assert text == f"{none} {kept} The list is in file order."
+
+    # Opened again, the model sorts the movie. The scores then stay through a retrain.
+    _open(qtbot, shell, project.path)
+    assert shell.ranker_panel.model_text.startswith(f"Pre-sorted by the model of condition {cid}.")
+    _select(shell, 0)
+    shell._curation_project.reject(keys[9])
+    _new_model(qtbot, shell, "retrain", path)
+    text = shell.ranker_panel.model_text
+    assert text.startswith(f"Pre-sorted by an earlier model. {none} {kept}")

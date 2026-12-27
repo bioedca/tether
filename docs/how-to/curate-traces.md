@@ -378,6 +378,9 @@ At the end of a movie, retrain the model on your labels:
 3. When the retrain ends, the application saves the model to its file. The next movies are
    sorted by the new model. The movie that is open keeps its order.
 
+The first text of the **Ranker** dock says which models gave the scores of the list. After a
+load or a retrain, it also names each movie that was open and kept its order.
+
 **Cancel** stops the retrain, and the model on disk does not change. With no model file yet,
 the first retrain makes `<condition>.tethermodel` beside the project. A first model needs at
 least one accept and one reject of the condition. The dock says how many labels it has.

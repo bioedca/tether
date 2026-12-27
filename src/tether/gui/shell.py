@@ -4114,8 +4114,7 @@ class TetherShell:
         read = self._presort_read
         scores: dict[int, float] = {}
         models: dict[int, str] = {}  # the model behind each score, for a threshold reject
-        used: list[str] = []
-        for cid, session in self._model_sessions.items():
+        for session in self._model_sessions.values():
             if session.model is None:
                 continue
             try:
@@ -4125,7 +4124,6 @@ class TetherShell:
                 continue
             scores.update(own)
             models.update(dict.fromkeys(own, condition_model_identity(session.model)))
-            used.append(cid)
         if fit is None and not scores:
             text: Any = f"No model loaded: {reason}. The list is in file order."
             if self._feature_gap is not None:
@@ -4139,22 +4137,64 @@ class TetherShell:
             gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
         self._badge_recommended(self._open_movie)
-        parts = []
-        if used:
-            parts.append("Pre-sorted by the model of condition " + ", ".join(used) + ".")
-        if fit is not None:
+        self._set_ranker_model(self._ranking_text())
+        self._show_condition_model(self._molecule_list.currentRow())
+
+    def _ranking_text(self) -> str:
+        """The first text of the Ranker dock: where the scores of the list come from now.
+
+        It follows the scores, so it is true at opening and after a load or a retrain, which
+        leaves the open movie as it was (#2440): a movie with rows that its condition's model
+        can score and did not score is named as kept.
+        """
+        from tether.services.ranking_reject import condition_model_identity
+
+        read, fit = self._presort_read, self._presort_fit
+        movies = {row: t.movie_id for row, t in zip(self._store_rows, self._traces, strict=True)}
+        used: list[str] = []
+        idle: list[str] = []
+        earlier = False
+        kept: dict[str, None] = {}
+        for cid, session in self._model_sessions.items():
+            model = session.model
+            if model is None or tuple(model.feature_names) != tuple(read.feature_names):
+                continue  # it cannot score this project
+            name = condition_model_identity(model)
+            own = [r for r in sorted(read.features_by_row) if read.condition_of_row.get(r) == cid]
+            named = {fit.model_by_row.get(r) for r in own}
+            if name in named:
+                used.append(cid)
+            else:
+                idle.append(cid)
+                earlier = earlier or bool(named - {None})
+            left = (r for r in own if fit.model_by_row.get(r) != name)
+            kept.update((movies[r], None) for r in left if r in movies)
+        sources = [f"the model of condition {', '.join(used)}"] if used else []
+        if earlier:
+            sources.append("an earlier model")
+        parts = [f"Pre-sorted by {' and '.join(sources)}."] if sources else []
+        if fit.n_train:
             parts.append(
                 f"Model fitted on the {fit.n_train} labeled molecules of this project "
                 f"({fit.n_good} accepted) when it opened"
-                + (" scores the other conditions." if used else ".")
+                + (" scores the other molecules." if sources else ".")
             )
-        parts.append(
-            "The list is in file order."
-            if self._file_order_box.isChecked()
-            else "Each movie's traces are in the ranker's order, best first, for this pass."
-        )
-        self._set_ranker_model(" ".join(parts))
-        self._show_condition_model(self._molecule_list.currentRow())
+        parts += [f"The model of condition {cid} that is loaded now gave no score." for cid in idle]
+        parts += [
+            f"Movie {self._movie_name(movie)} was open, so it keeps its earlier order."
+            for movie in kept
+        ]
+        if self._file_order_box.isChecked() or not fit.score_by_row:
+            parts.append("The list is in file order.")
+        else:
+            scored = {movie for row, movie in movies.items() if row in fit.score_by_row}
+            where = (
+                "Each movie's traces are"
+                if scored == set(movies.values())
+                else "In each movie with scores, the traces are"
+            )
+            parts.append(f"{where} in the ranker's order, best first, for this pass.")
+        return " ".join(parts)
 
     def _file_order_unavailable(self) -> str | None:
         """Why "File order" is off: the list has no scores, so it is in file order already."""
@@ -4880,6 +4920,8 @@ class TetherShell:
         """Score condition ``cid`` by its model and sort every movie but the open one again.
 
         Each score keeps the name of the model that gave it, for a threshold reject (#1920).
+        The first text of the dock follows the scores; the status bar is for the caller's
+        result (#2440).
         """
         from tether.gui.messages import Level
         from tether.services.ranking import PresortFit, combined_fit, model_scores
@@ -4922,6 +4964,8 @@ class TetherShell:
         for gate in self._threshold_gates:
             gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_model(self._ranking_text())
 
     def _load_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Ranker dock: pick another model file for the selected molecule's condition."""
