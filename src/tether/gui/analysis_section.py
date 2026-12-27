@@ -3718,14 +3718,26 @@ class PlotDrill:
         self._layer, self._found = section.drawn_series[index].label, None
         try:
             self._found = region_molecules(section.project, section.outcome, index, self._region)
-        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
-            self._sync_widgets(f"The molecules cannot be listed: {exc}")
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, log the cause
+            self._sync_widgets()
+            self._refuse(
+                "Tether cannot list the molecules",
+                "it could not read them from the project",
+                "make sure that the project file is still in its folder, then press "
+                f"{SHOW_MOLECULES_TEXT} again",
+                exc,
+            )
             return
         if self._found is not None:
             self._sync_widgets()
         elif self._relisting:
             self._layer = None
-            self._sync_widgets("The molecules cannot be listed: the project changed again.")
+            self._sync_widgets()
+            self._refuse(
+                "Tether cannot list the molecules",
+                "the project changed again while Tether drew the plot",
+                f"wait until the other work on the project ends, then press {SHOW_MOLECULES_TEXT}",
+            )
         else:  # the project changed since the plot was drawn
             self._relisting = True
             try:
@@ -3748,7 +3760,14 @@ class PlotDrill:
         )
         dock = self._open_molecule(molecule.molecule_id)
         if dock is None:
-            self.summary.setText(f"{name} is not in the molecule list of Curate and correct.")
+            self._refuse(
+                f"Tether cannot open the trace of {name}",
+                "this molecule is not in the molecule list of Curate and correct",
+                # To open the project again resets the page: its layers and its settings go.
+                "press Save composition… to keep the layers and the settings. Open this project "
+                "again with File → Open project…, and press Open composition…. Then select this "
+                f"part again and press {SHOW_MOLECULES_TEXT}",
+            )
             return False
         if self._marks is None:
             self._marks = _TraceMarks(dock, self._back_to_plot)
@@ -3767,10 +3786,37 @@ class PlotDrill:
         source = section.drawn_series[self._index()]
         try:
             added = region_layer(section.project, source, found, name, without=without)
-        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
-            self.summary.setText(f"The layer cannot be made: {exc}.")
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, log the cause
+            button = (self.others_button if without else self.only_button).text()
+            if without and not found.others:
+                why = "the list has all the molecules that the plot draws of this layer"
+                todo = f"select a smaller part, press {SHOW_MOLECULES_TEXT}, then press {button}"
+            elif isinstance(exc, ValueError):  # the one other refusal of region_layer
+                why = (
+                    "the project holds a second copy of a molecule of this layer, and the layer "
+                    "would draw that copy too"
+                )
+                todo = (
+                    "select a part that has both copies or none of them, press "
+                    f"{SHOW_MOLECULES_TEXT}, then press {button}"
+                )
+            else:
+                why = "it could not read the molecules from the project"
+                todo = (
+                    "make sure that the project file is still in its folder, then press "
+                    f"{button} again"
+                )
+            self._refuse("Tether cannot make the layer", why, todo, exc)
             return None
         return section.add_series(added)
+
+    def _refuse(self, what: str, why: str, todo: str, error: Exception | None = None) -> None:
+        """Say on the line above the list what was refused; the text of ``error`` is logged."""
+        from tether.gui.messages import Place, RefusalMessage, show_refusal  # noqa: PLC0415
+
+        details = () if error is None else (f"{type(error).__name__}: {error_text(error)}",)
+        show_refusal(RefusalMessage(what, why, todo, details), Place.INLINE, self.summary)
+        self.summary.setVisible(True)
 
     def close(self) -> None:
         """Take the marks out of the trace dock."""
