@@ -2480,9 +2480,21 @@ def test_closing_the_page_cancels_the_extraction_and_leaves_no_file(
 def test_a_run_after_a_cancelled_preview_says_that_it_waits(
     page, qtbot, tmp_path, monkeypatch, run
 ) -> None:
+    import threading
+
+    import tether.services as services
+
     entered, release, _events = _waiting_stage(monkeypatch, "detect")
     page.set_movie(_write_movie(tmp_path / "movie.tif"))
     assert page.preview() is True
+    # The second run waits too, until the page has shown its text: it can end within one poll.
+    shown = threading.Event()
+
+    def held(real):
+        return lambda *args, **kwargs: shown.wait(30) and real(*args, **kwargs)
+
+    monkeypatch.setattr(sp, "run_preview", held(sp.run_preview))
+    monkeypatch.setattr(services, "run", held(services.run))
     text = {
         "preview": "Previewing the extraction of movie.tif…",
         "extraction": "Extracting movie.tif…",
@@ -2497,10 +2509,15 @@ def test_a_run_after_a_cancelled_preview_says_that_it_waits(
         assert page.preview_busy.label.text() == "Waiting for the cancelled preview to stop…"
         assert page.messages == ["Waiting for the cancelled preview to stop…"]
         assert page.stage_label.isHidden()
+        release.set()
+        # Only once the worker is free for it.
+        qtbot.waitUntil(lambda: page.preview_busy.label.text() == text, timeout=30_000)
+        assert page.messages[1:] == [text]
+        assert page.stage_label.isHidden() is (run == "preview")
     finally:
         release.set()
+        shown.set()
     _wait(qtbot, page)
-    assert page.messages[1] == text  # only once the worker is free for it
     assert page.last_preview.completed if run == "preview" else page.last_result is not None
 
 
