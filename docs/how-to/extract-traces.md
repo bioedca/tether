@@ -455,8 +455,8 @@ When the donor bleaches first, both traces fall together.`
    other trace falls later.
 3. Look at the first step. One trace falls to background and stays there. The other trace
    rises at the same frame, and falls to background later. Then the trace that fell first is
-   the acceptor. If that trace is the one marked donor, the halves are swapped. Extract again
-   with the other half as the donor.
+   the acceptor. If that trace is the one marked donor, the halves are swapped.
+   [Correct them](#correct-a-movie-whose-halves-are-swapped).
 4. Some molecules cannot tell the halves apart. Look at another one when:
     - Both traces fall together. The donor bleached first.
     - A trace falls but does not stay at background. That can be a change of FRET state.
@@ -464,6 +464,38 @@ When the donor bleaches first, both traces fall together.`
 
 This is the trace check of [step 5](#5-check-that-it-worked). A conclusive result does not add
 the next check.
+
+### Correct a movie whose halves are swapped
+
+Do this when a project already holds a movie whose donor half and acceptor half are swapped. You
+keep your labels, and you set no extraction option again.
+
+1. Open the project in Curate, and select a molecule of the movie.
+2. Choose **Curation → The halves are swapped…**. The question names the movie and what becomes
+   stale.
+3. Click **Extract again**. You cannot change the project until the extraction ends.
+4. The **Reconcile trace generations** window opens. Confirm the labels that Tether carried
+   ([how](curate-traces.md#after-a-movie-is-extracted-again)).
+5. Correct and idealize the movie again. Its corrections and its idealizations are stale.
+
+Tether uses the settings that the project records for the movie, and exchanges only the two
+halves. A native map is fitted again. An imported map is read from the project, so you do not need
+its file. The movie file must be there, and its content must be the same. The extraction that you
+had stays in the project as an earlier
+[trace generation](../glossary.md#trace-generation).
+
+The donor spots are now in the other half of the frame. So Tether compares each new donor position
+with the acceptor position that the molecule had. It takes the two as one molecule when they are
+closer than the **Colocalization distance** (`coloc_distance`), 3 px by default. A molecule with no
+such partner is new and has no label.
+
+The status bar gives the reason when Tether refuses the action:
+
+- The project is read-only, or a background task runs.
+- The movie file is missing. Choose **Curation → Locate movie…** if it moved.
+- The movie is a movie pair. Extract the pair again with the two files exchanged.
+- The project holds no extraction settings for the movie, as for some imported projects.
+- The new native map is over the registration gate, and the earlier one was not.
 
 ### Make a channel map in the application
 

@@ -91,6 +91,11 @@ error shows beside **Preview** and **Extract…**; it is never a raw traceback.
 before and after a run (#1947). The stage table shows every stage with no scroll bar of its
 own, and each reads "not run yet" until a preview runs.
 
+[`correct_swapped_halves`][] is the action for a movie of the open project whose donor half and
+acceptor half were exchanged (#1953). The window's Curation menu starts it on the movie of the
+selected molecule. It asks first ([`swapped_halves_question`][]) and then extracts the movie
+again with the settings of the project and the halves exchanged.
+
 The page calls the core only through [`tether.services`][] (ADR-0100): the ``extract`` command
 for the run, the ``import`` command for a frame time typed on the Import dock, and the read-only
 helpers of [`tether.services.preview`][] for the form, the preview, the stage rows, the spot
@@ -131,6 +136,7 @@ if TYPE_CHECKING:
     from tether.services import ExtractRequest, ExtractResult
     from tether.services.extract import OverGateRefused, PublishResult
     from tether.services.movie_import import MovieDescription
+    from tether.services.movies import ProjectMovie
     from tether.services.preview import PreviewMovie
     from tether.services.profile import ExtractionProfile
 
@@ -152,12 +158,15 @@ __all__ = [
     "REGISTRATION_SOURCES",
     "RESULT_TEXTS",
     "RULE_TEXTS",
+    "SWAPPED_HALVES",
+    "SWAPPED_HALVES_QUESTION",
     "TAG_TEXTS",
     "VIEW_NAMES",
     "ExtractionSection",
     "OptionText",
     "half_lines",
     "half_means",
+    "correct_swapped_halves",
     "movie_filter",
     "movie_summary",
     "option_label",
@@ -168,6 +177,7 @@ __all__ = [
     "preview_result_lines",
     "publish_text",
     "registration_text",
+    "swapped_halves_question",
     "tag_lines",
     "unused_options",
     "unused_text",
@@ -2611,6 +2621,97 @@ def _publish_work(
 ) -> PublishResult:
     """Run one write into the open project under ``guard`` (worker thread, #352)."""
     return publish(request, publish_guard=guard, compute_features=compute_features)
+
+
+#: The title of the question on a movie whose two halves were exchanged, and what a refusal of
+#: its menu entry calls it (#1953).
+SWAPPED_HALVES = "The halves are swapped"
+#: What that question says under its first line: what is made, what is kept, what is stale.
+SWAPPED_HALVES_QUESTION = (
+    "The half that is the acceptor now becomes the donor, and the donor half becomes the "
+    "acceptor. All other settings are the ones that the project records for this movie.\n\n"
+    "These become stale: each idealization that has a molecule of this movie, and the "
+    "corrections of this movie. Do them again after this step.\n\n"
+    "The labels, categories and analysis windows go with their molecules, marked as carried, "
+    "and wait for you to confirm them. The extraction that you have now stays in the project."
+)
+#: What a refusal and the running task call the action.
+_SWAPPED_HALVES_FEATURE = "Extraction with the halves exchanged"
+
+
+def swapped_halves_question(parent: Any, movie_name: str) -> tuple[Any, Any]:
+    """Return the question box of [`correct_swapped_halves`][], and its button that goes on.
+
+    The box names the movie and what becomes stale. **Cancel** is the default (#1953).
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    box = QtWidgets.QMessageBox(parent)
+    box.setWindowTitle(SWAPPED_HALVES)
+    box.setIcon(QtWidgets.QMessageBox.Icon.Question)
+    box.setTextFormat(QtCore.Qt.TextFormat.PlainText)  # a file name can hold any character
+    box.setText(f"Extract {movie_name} again with its two halves exchanged?")
+    box.setInformativeText(SWAPPED_HALVES_QUESTION)
+    again = box.addButton("Extract again", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    return box, again
+
+
+def _ask_swapped_halves(parent: Any, movie_name: str) -> bool:  # pragma: no cover - modal
+    """Show the question and return whether the user goes on."""
+    box, again = swapped_halves_question(parent, movie_name)
+    box.exec()
+    return box.clickedButton() is again
+
+
+def correct_swapped_halves(
+    project: Path,
+    movie: ProjectMovie,
+    *,
+    publish: Callable[..., bool],
+    status: Callable[[str], None],
+    parent: Any = None,
+    ask: Callable[[Any, str], bool] | None = None,
+) -> bool:
+    """Extract ``movie`` of the open ``project`` again with its halves exchanged (#1953).
+
+    ``publish`` is the window's write into the open project
+    ([`publish_extraction`][tether.gui.shell.TetherShell.publish_extraction]): it refuses a
+    read-only project and a project on which a task runs, shows the new generation and opens its
+    reconciliation. A movie whose file is missing, a movie pair and a movie with no recorded
+    settings are refused here, before the question, with the reason in ``status``. ``ask`` stands
+    in for the question. Returns whether the extraction started.
+    """
+    from tether.services.reextract import exchange_halves, exchange_refusal
+
+    refusal = exchange_refusal(project, movie)
+    if refusal:
+        hint = ". Locate movie… finds a file that moved" if refusal == "file missing" else ""
+        status(f"{_SWAPPED_HALVES_FEATURE} unavailable: {movie.name}: {refusal}{hint}")
+        return False
+    if not (ask or _ask_swapped_halves)(parent, movie.name):
+        return False
+    return publish(
+        f"{_SWAPPED_HALVES_FEATURE} of {movie.name}",
+        lambda guard: exchange_halves(project, movie.movie_id, movie.path, publish_guard=guard),
+        partial(_swapped_halves_line, project, movie, status),
+    )
+
+
+def _swapped_halves_line(
+    project: Path, movie: ProjectMovie, status: Callable[[str], None], outcome: TaskOutcome
+) -> str:
+    """Return the result line of [`correct_swapped_halves`][]; show it when nothing was made."""
+    from tether.gui.tasks import TaskState
+
+    if outcome.state is TaskState.DONE:
+        return f"Halves exchanged. {publish_text(movie.name, outcome.value)}"
+    error = preview_service.window_error(outcome.error)
+    line = f"{_SWAPPED_HALVES_FEATURE} failed: {error} ({project.name} is as it was)"
+    status(line)
+    return line
 
 
 def _describe_movie(movie: str) -> MovieDescription:

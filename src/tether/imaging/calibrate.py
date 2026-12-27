@@ -64,7 +64,7 @@ import io
 import warnings
 import zipfile
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -127,6 +127,10 @@ _MAP_VERSION_WITHOUT_PAIR_FLAG = 3
 #: channel recipes records them there, with whether it was fitted on a movie pair (#1436,
 #: ADR-0164).
 _PAIR_FLAG_RECORD = "channel_recipes"
+
+#: The provenance key of a map whose donor and acceptor were exchanged after it was made
+#: ([`RegistrationMap.exchanged`][], #1953).
+HALVES_EXCHANGED = "halves_exchanged"
 
 #: The arrays every map file holds, whatever its version (each geometry prefix
 #: adds its own arrays only when that geometry is present).
@@ -287,6 +291,42 @@ class RegistrationMap:
         drops a molecule.
         """
         return (LOW_CONFIDENCE_TAG,) if self.low_confidence else ()
+
+    def exchanged(self) -> RegistrationMap:
+        """Return this map with the donor and the acceptor exchanged (#1953).
+
+        The two transforms and the two channel geometries change places, so nothing is fitted
+        again and the residual, its gate and the control-point count stay as they were
+        measured. The provenance says ``halves_exchanged`` until the map is exchanged back.
+        Its bead quality record is left out, because it names positions in the former donor
+        channel; the channel layout of its map file's record is exchanged too.
+        """
+        provenance = {k: v for k, v in self.provenance.items() if k != "map_quality"}
+        if not provenance.pop(HALVES_EXCHANGED, False):
+            provenance[HALVES_EXCHANGED] = True
+        recipes = provenance.get(_PAIR_FLAG_RECORD)
+        if isinstance(recipes, dict) and {"donor", "acceptor"} <= recipes.keys():
+            provenance[_PAIR_FLAG_RECORD] = {
+                **recipes,
+                "donor": recipes["acceptor"],
+                "acceptor": recipes["donor"],
+            }
+        record = provenance.get("map_file")
+        if isinstance(record, dict) and record.get("channel_layout") is not None:
+            from tether.imaging.layout import ChannelLayout  # noqa: PLC0415
+
+            layout = ChannelLayout.from_dict(record["channel_layout"]).exchanged()
+            provenance["map_file"] = {**record, "channel_layout": layout.to_dict()}
+        return replace(
+            self,
+            reference_channel=self.moving_channel,
+            moving_channel=self.reference_channel,
+            ref_to_moving=self.moving_to_ref,
+            moving_to_ref=self.ref_to_moving,
+            reference_geometry=self.moving_geometry,
+            moving_geometry=self.reference_geometry,
+            provenance=provenance,
+        )
 
     def apply_reference_to_moving(self, points: np.ndarray) -> np.ndarray:
         """Warp 0-based reference (donor) ``[x, y]`` into moving (acceptor) coords."""

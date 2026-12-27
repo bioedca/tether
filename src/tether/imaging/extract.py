@@ -75,7 +75,7 @@ from tether.imaging.aperture import (
     integrate_traces,
 )
 from tether.imaging.calibrate import RegistrationMap
-from tether.imaging.coloc import ColocalizedMolecules
+from tether.imaging.coloc import DEFAULT_COLOC_DISTANCE_PX, ColocalizedMolecules
 from tether.imaging.layout import (
     LAYOUTS_GROUP,
     ChannelLayout,
@@ -832,17 +832,46 @@ def _remove_molecule_block(f: Any, rows: slice) -> None:
             _remove_rows(dataset, rows)
 
 
-def _frame_xy(donor_xy: np.ndarray, movie_row: Any) -> np.ndarray:
-    """Return donor positions in the raw camera frame, by the movie row's donor geometry."""
+def _frame_xy(xy: np.ndarray, movie_row: Any, channel: str = "donor") -> np.ndarray:
+    """Return a channel's positions in the raw camera frame, by the movie row's geometry."""
     from tether.imaging.split import channel_xy_to_frame  # noqa: PLC0415
 
     return channel_xy_to_frame(
-        donor_xy,
+        xy,
         frame_shape=(int(movie_row["height"]), int(movie_row["width"])),
-        crop=np.asarray(movie_row["donor_crop"]),
-        rotation_deg=int(movie_row["donor_rotation_deg"]),
-        flip=np.asarray(movie_row["donor_flip"]),
+        crop=np.asarray(movie_row[f"{channel}_crop"]),
+        rotation_deg=int(movie_row[f"{channel}_rotation_deg"]),
+        flip=np.asarray(movie_row[f"{channel}_flip"]),
     )
+
+
+def _halves_exchanged(previous_movie: Any, new_movie: Any) -> bool:
+    """Whether the new donor half is the previous acceptor half, and the other way round.
+
+    Each channel's part of the raw camera frame is read from the two ``/movies`` rows
+    (#1953). The halves are exchanged when each new part shares more pixels with the other
+    previous part than with its own. The two channels of a movie pair are both the whole
+    frame, so a pair is never exchanged.
+    """
+
+    def part(row: Any, channel: str) -> tuple[np.ndarray, np.ndarray]:
+        crop = np.asarray(row[f"{channel}_crop"], dtype=np.int64)
+        if not crop.any():  # the stored form of the whole frame, before any rotation
+            size = np.array([float(row["width"]), float(row["height"])])
+            return np.zeros(2), size - 1.0
+        y1, x1, y2, x2 = crop
+        corners = _frame_xy(np.array([[0.0, 0.0], [x2 - x1, y2 - y1]]), row, channel)
+        return corners.min(axis=0), corners.max(axis=0)
+
+    def shared(new_channel: str, previous_channel: str) -> float:
+        low, high = part(new_movie, new_channel)
+        other_low, other_high = part(previous_movie, previous_channel)
+        sides = np.minimum(high, other_high) - np.maximum(low, other_low) + 1.0
+        return float(np.prod(np.clip(sides, 0.0, None)))
+
+    return shared("donor", "acceptor") > shared("donor", "donor") and shared(
+        "acceptor", "donor"
+    ) > shared("acceptor", "acceptor")
 
 
 def _carry_from_previous(
@@ -853,6 +882,7 @@ def _carry_from_previous(
     *,
     previous_movie: Any,
     new_movie: Any,
+    exchanged: bool = False,
     earlier_conditions: set[str] | None = None,
 ) -> tuple[list[str], np.ndarray]:
     """Give each molecule of ``rows`` that did not move its previous key and curation.
@@ -866,6 +896,8 @@ def _carry_from_previous(
     its own donor sub-image, so it is first mapped back through that generation's donor
     crop, rotation and flip (``previous_movie`` and ``new_movie`` are the two
     ``/movies`` rows), and a changed geometry does not pair two different molecules.
+    With ``exchanged`` (see ``_halves_exchanged``) the new donor half is the previous acceptor
+    half, so a new donor position is compared with the previous ``acceptor_xy`` (#1953).
     When every previous molecule of the movie has one ``condition_id`` (a validated
     condition, a re-keyed one included), the new molecules take it too: the condition is
     a property of the movie, not an input of the extraction. A previous generation with no
@@ -885,8 +917,9 @@ def _carry_from_previous(
         if earlier_conditions is not None and len(earlier_conditions) == 1:
             rows["condition_id"] = next(iter(earlier_conditions))
         return carried, matched
+    channel = "acceptor" if exchanged else "donor"
     pairs = match_previous(
-        _frame_xy(previous["donor_xy"], previous_movie),
+        _frame_xy(previous[f"{channel}_xy"], previous_movie, channel),
         _frame_xy(rows["donor_xy"], new_movie),
         match_px=match_px,
     )
@@ -996,6 +1029,12 @@ def write_generation(
     (ADR-0165), and its key is recorded as carried. An unmatched molecule gets a
     camera-position key. If an earlier generation already held that key, the new key also
     names its generation.
+
+    When the donor half and the acceptor half of the frame are exchanged between the two
+    generations (#1953), the same molecule has its new donor position in the half where its
+    acceptor was. A new donor position is then compared with the previous acceptor position,
+    and ``match_px`` defaults to the ``coloc_distance`` of ``settings``.
+
     Corrections, bleach frames and the ML class start again from their not-computed
     sentinels (ADR-0016). A feature cache with a row for a previous molecule is dropped.
 
@@ -1037,8 +1076,7 @@ def write_generation(
     )
     from tether.io.schema import TABLE, assert_is_compatible_project  # noqa: PLC0415
 
-    match_px = GENERATION_MATCH_PX if match_px is None else float(match_px)
-    if not np.isfinite(match_px) or match_px < 0:
+    if match_px is not None and (not np.isfinite(match_px) or match_px < 0):
         raise ValueError(f"match_px must be a finite distance >= 0, got {match_px!r}")
     project_path = Path(project_path)
     _refuse_unstaged_migration(project_path, assert_is_compatible_project(project_path))
@@ -1066,6 +1104,17 @@ def write_generation(
         previous_molecules = f["molecules"][TABLE][old_rows]
         movie_row = _build_movie_row(movie)
         movie_row["frame_time"] = stored_movie["frame_time"]
+        exchanged = _halves_exchanged(stored_movie, movie_row[0])
+        if match_px is None:
+            # After an exchange, the previous position is where the map put the acceptor, and
+            # the new one is the spot found there. The colocalization distance is what makes
+            # the two one molecule in an extraction, so it does here too (#1953).
+            match_px = (
+                float((settings or {}).get("coloc_distance", DEFAULT_COLOC_DISTANCE_PX))
+                if exchanged
+                else GENERATION_MATCH_PX
+            )
+        match_px = float(match_px)
         rows, mol_ids = _build_molecule_rows(movie, molecules, parsed, tags, traces.n_frames)
         carried, matched = _carry_from_previous(
             previous_molecules,
@@ -1074,6 +1123,7 @@ def write_generation(
             match_px,
             previous_movie=stored_movie,
             new_movie=movie_row[0],
+            exchanged=exchanged,
             earlier_conditions=(
                 None if previous_molecules.shape[0] else _archived_conditions(f, movie.movie_id)
             ),

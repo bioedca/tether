@@ -1,0 +1,163 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""**The halves are swapped…** in a real window (#1953), headless.
+
+The entry of the Curation menu extracts the selected molecule's movie again with its donor half
+and its acceptor half exchanged. Each test runs on a real extraction of a small synthetic movie:
+
+* after the question, the window shows the new generation and its reconciliation;
+* the question names the movie and what becomes stale, and **Cancel** changes nothing;
+* a missing movie file refuses it, with the reason;
+* a failure leaves the project as it was, and says so.
+
+``tests/test_generation_exchange.py`` tests what the new generation holds.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+
+import pytest
+
+pytest.importorskip("numpy")
+pytest.importorskip("scipy")
+pytest.importorskip("skimage")
+pytest.importorskip("h5py")
+pytest.importorskip("tifffile")
+
+from test_project_append import _project_with_a, _read  # noqa: E402, PLC2701
+from tether.io.generations import read_generation  # noqa: E402
+from tether.project import labels  # noqa: E402
+
+_HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
+pytestmark = [
+    pytest.mark.gui,
+    pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed"),
+]
+
+_MOVIE = "Bla_UCKOPSB_T-box_35pM_tRNA_600nM_010.tif"
+
+
+@pytest.fixture
+def asked(monkeypatch) -> list[str]:
+    """The movie name of each question; the answer is always to go on."""
+    from tether.gui import extraction
+    from tether.gui import shell as shell_mod
+
+    names: list[str] = []
+
+    def ask(_parent, movie_name: str) -> bool:
+        names.append(movie_name)
+        return True
+
+    monkeypatch.setattr(extraction, "_ask_swapped_halves", ask)
+    monkeypatch.setattr(shell_mod, "_movie_panel_unavailable", lambda: "no viewer in this test")
+    return names
+
+
+def _movie_id(project) -> str:
+    return _read(project)["movies"]["movie_id"][0].decode()
+
+
+def _said(shell) -> str:
+    return shell.messages.latest.text
+
+
+def _movie(shell):
+    return shell._project_movies[0]
+
+
+def _start(shell, **kwargs) -> bool:
+    from tether.gui.extraction import correct_swapped_halves
+
+    seams = {"publish": shell.publish_extraction, "status": shell._status}
+    return correct_swapped_halves(shell.project_path, _movie(shell), **seams, **kwargs)
+
+
+def _wait(qtbot, shell) -> None:
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=30_000)
+
+
+def test_the_window_shows_the_new_generation_and_its_reconciliation(
+    section_shell, qtbot, tmp_path, asked
+) -> None:
+    project = _project_with_a(tmp_path)
+    movie_id = _movie_id(project)
+    before = read_generation(project, movie_id)
+    key = before.molecules["molecule_key"][0].decode()
+    labels.accept(project, key, labeler="curator")
+    shell = section_shell("curate", project=project)
+    n = shell.molecule_list.count()
+
+    assert _start(shell) is True
+    _wait(qtbot, shell)
+
+    assert asked == [_MOVIE]
+    assert _said(shell).startswith(
+        f"Halves exchanged. Extracted {_MOVIE} again in experiment.tether: {n} molecule(s) "
+        "carried with their labels, 0 new, 0 lost"
+    )
+    assert shell.molecule_list.count() == n
+    assert shell.generation_page is not None
+    new = read_generation(project, movie_id)
+    assert new.generation.generation == 2
+    assert new.movie["donor_crop"].tolist() == before.movie["acceptor_crop"].tolist()
+    label = {row["molecule_key"].decode(): int(row["curation_label"]) for row in new.molecules}
+    assert label[key] == labels.CurationLabel.ACCEPT
+    # The settings of the new generation are the ones that the next exchange starts from.
+    assert _start(shell) is True
+    _wait(qtbot, shell)
+    again = read_generation(project, movie_id).movie
+    assert again["donor_crop"].tolist() == before.movie["donor_crop"].tolist()
+
+
+def test_the_question_names_the_movie_and_what_becomes_stale(qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.extraction import swapped_halves_question
+
+    box, again = swapped_halves_question(None, "<b>day 3</b>.tif")
+    qtbot.addWidget(box)
+    assert box.windowTitle() == "The halves are swapped"
+    assert box.text() == "Extract <b>day 3</b>.tif again with its two halves exchanged?"
+    assert "become stale: each idealization" in box.informativeText()
+    assert "corrections of this movie" in box.informativeText()
+    cancel = box.button(QtWidgets.QMessageBox.StandardButton.Cancel)
+    assert box.defaultButton() is cancel and box.escapeButton() is cancel
+    assert again.text() == "Extract again"
+
+
+def test_cancel_changes_nothing(section_shell, tmp_path, asked) -> None:
+    shell = section_shell("curate", project=_project_with_a(tmp_path))
+    before = shell.project_path.read_bytes()
+    assert _start(shell, ask=lambda *_args: False) is False
+    assert not shell.is_idealizing
+    assert shell.project_path.read_bytes() == before
+
+
+def test_a_missing_movie_file_is_refused_before_the_question(
+    section_shell, tmp_path, asked
+) -> None:
+    shell = section_shell("curate", project=_project_with_a(tmp_path))
+    (tmp_path / _MOVIE).unlink()  # gone after the project was opened
+    assert _start(shell) is False
+    assert _said(shell) == (
+        f"Extraction with the halves exchanged unavailable: {_MOVIE}: file missing. "
+        "Locate movie… finds a file that moved"
+    )
+    assert not asked
+
+
+def test_a_failure_leaves_the_project_as_it_was_and_says_why(
+    section_shell, qtbot, tmp_path, asked
+) -> None:
+    shell = section_shell("curate", project=_project_with_a(tmp_path))
+    before = shell.project_path.read_bytes()
+    with (tmp_path / _MOVIE).open("ab") as f:
+        f.write(b"other content")
+    assert _start(shell) is True
+    _wait(qtbot, shell)
+    said = _said(shell)
+    assert said.startswith(f"Extraction with the halves exchanged failed: {_MOVIE} is not the file")
+    assert said.endswith("(experiment.tether is as it was)")
+    assert shell.project_path.read_bytes() == before
