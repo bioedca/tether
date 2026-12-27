@@ -287,28 +287,27 @@ def test_each_entry_shows_the_keyboard_focus_in_each_theme(qtbot, tmp_path) -> N
     def pictures():
         return [button.grab().toImage() for button in buttons]
 
-    try:
-        for name in theme.THEME_NAMES:
-            theme.set_mode(name)
-            page.widget.setFocus()
-            qtbot.waitUntil(lambda: not any(button.hasFocus() for button in buttons))
-            sizes, without = [button.size() for button in buttons], pictures()
-            plain.resize(entry.size())
-            assert without[3] == plain.grab().toImage(), name  # no focus: a flat button of Qt
-            buttons[0].setFocus(QtCore.Qt.FocusReason.TabFocusReason)
-            qtbot.waitUntil(buttons[0].hasFocus)
-            for before, button, picture in zip(buttons, buttons[1:], without[1:], strict=False):
-                qtbot.keyClick(before, QtCore.Qt.Key.Key_Tab)
-                assert button.hasFocus()
-                assert button.grab().toImage() != picture, (name, button.text())
-            assert [button.size() for button in buttons] == sizes
-        # A click gives the focus too, but Qt marks only a focus that the keyboard moved.
-        qtbot.mouseClick(entry, QtCore.Qt.MouseButton.LeftButton)
-        assert calls == [recent] and entry.hasFocus()
-        assert entry.grab().toImage() == without[3]
-    finally:
-        theme.set_mode("system")
-        page.close()
+    for name in theme.THEME_NAMES:
+        # theme.set_mode would restyle each widget that earlier tests left: seconds a call.
+        for button in (*buttons, plain):
+            button.setPalette(theme._palette(theme.theme(name)))
+        page.widget.setFocus()
+        qtbot.waitUntil(lambda: not any(button.hasFocus() for button in buttons))
+        sizes, without = [button.size() for button in buttons], pictures()
+        plain.resize(entry.size())
+        assert without[3] == plain.grab().toImage(), name  # no focus: a flat button of Qt
+        buttons[0].setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+        qtbot.waitUntil(buttons[0].hasFocus)
+        for before, button, picture in zip(buttons, buttons[1:], without[1:], strict=False):
+            qtbot.keyClick(before, QtCore.Qt.Key.Key_Tab)
+            assert button.hasFocus()
+            assert button.grab().toImage() != picture, (name, button.text())
+        assert [button.size() for button in buttons] == sizes
+    # A click gives the focus too, but Qt marks only a focus that the keyboard moved.
+    qtbot.mouseClick(entry, QtCore.Qt.MouseButton.LeftButton)
+    assert calls == [recent] and entry.hasFocus()
+    assert entry.grab().toImage() == without[3]
+    page.close()
 
 
 @pytest.mark.parametrize("key", ["Key_Space", "Key_Return", "Key_Enter"])

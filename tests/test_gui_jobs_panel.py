@@ -453,20 +453,19 @@ def test_the_indicator_shows_the_keyboard_focus_in_each_theme(jobs_window, qtbot
     plain.hide()
     window.show()
     window.activateWindow()
-    try:
-        for name in theme.THEME_NAMES:
-            theme.set_mode(name)
-            field.setFocus()
-            qtbot.waitUntil(field.hasFocus)
-            size, without = indicator.size(), indicator.grab().toImage()
-            plain.resize(size)
-            assert without == plain.grab().toImage(), name  # no focus: a flat button of Qt
-            qtbot.keyClick(field, QtCore.Qt.Key.Key_Tab)
-            assert indicator.hasFocus()
-            assert indicator.grab().toImage() != without, name
-            assert indicator.size() == size
-    finally:
-        theme.set_mode("system")
+    for name in theme.THEME_NAMES:
+        # theme.set_mode would restyle each widget that earlier tests left: seconds a call.
+        for button in (indicator, plain):
+            button.setPalette(theme._palette(theme.theme(name)))
+        field.setFocus()
+        qtbot.waitUntil(field.hasFocus)
+        size, without = indicator.size(), indicator.grab().toImage()
+        plain.resize(size)
+        assert without == plain.grab().toImage(), name  # no focus: a flat button of Qt
+        qtbot.keyClick(field, QtCore.Qt.Key.Key_Tab)
+        assert indicator.hasFocus()
+        assert indicator.grab().toImage() != without, name
+        assert indicator.size() == size
 
 
 # --- the Prepare page's preview and extraction are jobs -------------------------------------
