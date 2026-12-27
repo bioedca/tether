@@ -75,7 +75,7 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
 * While an extraction runs, a line under the bar names its stage and counts the stages done
   ([`stage_text`][], #354), and its job in the **Jobs** panel shows the same count. **Cancel**
   asks the work to stop between two stages: it then writes nothing, removes its temporary
-  file, and the result panel says so. A cancel that comes after the movie is in the project
+  file, and the result panel says so. A cancel that comes after the project is written
   stops the feature values only. Closing the window cancels it the same way.
 
 The options form has one row for each field of
@@ -2478,6 +2478,11 @@ class ExtractionSection:
         from tether.gui.tasks import TaskState
         from tether.services.extract import OverGateRefused
 
+        # A cancel that came after the project was written still stops its feature values.
+        running = self._running
+        cancelled = (
+            running is not None and running.task is not None and running.task.cancel_requested
+        )
         self._end_running()
         inputs, request = outcome.context
         if isinstance(outcome.error, OverGateRefused):
@@ -2502,7 +2507,7 @@ class ExtractionSection:
             f"{_project_note(summary)}"
         )
         self._show_extraction(result, inputs, text)
-        self._after_extract(result)
+        self._after_extract(result, cancelled=cancelled)
 
     def _show_extraction(
         self, result: ExtractResult | PublishResult, inputs: _Inputs, text: str
@@ -2545,12 +2550,13 @@ class ExtractionSection:
         )
         layout.addWidget(box)
 
-    def _after_extract(self, result: ExtractResult) -> None:
+    def _after_extract(self, result: ExtractResult, *, cancelled: bool = False) -> None:
         """Compute the new project's feature values when the option is on (#1967).
 
         The ``compute-feature-values`` command runs on the page's worker; **Open in Curate**
         waits for it, so the project opens with its values. A failure leaves the
-        project as the extraction wrote it and says so on the result line.
+        project as the extraction wrote it and says so on the result line. So does a
+        ``cancelled`` extraction, whose cancel came after the project was written (#354).
         """
         from tether.services.feature_values import ComputeFeatureValuesRequest
         from tether.services.feature_values import run as compute
@@ -2558,6 +2564,9 @@ class ExtractionSection:
         if not self._features_box.isChecked() or result.summary is None:
             return
         text = self._result_label.text().rstrip(".")
+        if cancelled:
+            self._show_features(text, _features_missing("cancelled"))
+            return
         request = ComputeFeatureValuesRequest(project=str(result.summary.output_path))
         self._open_button.setHidden(True)
         self._result_label.setText(f"{text}. Computing the feature values…")
@@ -2570,11 +2579,12 @@ class ExtractionSection:
         if outcome.state is TaskState.DONE:
             note = f"Computed the feature values of {outcome.value.n_computed} molecule(s)"
         else:
-            note = (
-                f"Feature values not computed: {outcome.error}. Compute now in Curate and "
-                "correct computes them"
-            )
-        line = f"{outcome.context}. {note}"
+            note = _features_missing(str(outcome.error))
+        self._show_features(outcome.context, note)
+
+    def _show_features(self, text: str, note: str) -> None:
+        """Show ``note`` on the feature values after the result ``text``, and offer to open it."""
+        line = f"{text}. {note}"
         self._result_label.setText(line)
         self._open_button.setHidden(self._opener() is None or self._result is None)
         self._status(line)
@@ -2789,11 +2799,13 @@ def publish_text(movie: str, result: PublishResult) -> str:
     if result.n_feature_values is not None:
         return f"{text}. Computed the feature values of {result.n_feature_values} molecule(s)"
     if result.feature_error:
-        return (
-            f"{text}. Feature values not computed: {result.feature_error}. Compute now in "
-            "Curate and correct computes them"
-        )
+        return f"{text}. {_features_missing(result.feature_error)}"
     return text
+
+
+def _features_missing(why: str) -> str:
+    """Return the sentence on feature values that an extraction did not compute."""
+    return f"Feature values not computed: {why}. Compute now in Curate and correct computes them"
 
 
 def _extract_work(

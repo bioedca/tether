@@ -2596,6 +2596,33 @@ def test_a_cancelled_extraction_writes_no_project_and_leaves_no_file(
 
 @pytest.mark.gui
 @needs_qt
+def test_a_cancel_after_the_new_project_is_written_stops_its_feature_values(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    published, release = _held_core(monkeypatch, "publish_staged_project")
+    page.features_box.setChecked(True)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    try:
+        qtbot.waitUntil(published.is_set, timeout=60_000)
+        assert page.cancel_extraction() is True
+    finally:
+        release.set()
+    _wait(qtbot, page)
+    assert output.is_file() and not _has_feature_table(output)
+    assert page.last_result.summary.n_molecules == 3
+    line = page.result_label.text()
+    assert line.startswith("Extracted 3 molecule(s) into new.tether. ")
+    assert line.endswith(
+        ". Feature values not computed: cancelled. Compute now in Curate and correct computes them"
+    )
+    assert page.messages[-1] == line
+    assert not page._open_button.isHidden()
+
+
+@pytest.mark.gui
+@needs_qt
 def test_a_failed_extraction_leaves_no_file(page, qtbot, tmp_path, monkeypatch) -> None:
     import tether.project.extract as core
 

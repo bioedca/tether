@@ -319,8 +319,8 @@ it. The panel lists it with this line:
     - `Extraction cancelled: movie.tether is as it was`: the open project did not change. The line
       gives the name of your project.
 
-If the movie is already in the open project when you click **Cancel**, it stays there. Tether
-then stops only the calculation of the feature values.
+If the project already holds the movie when you click **Cancel**, the movie stays there. Tether
+then stops only the calculation of the feature values, and the panel says so.
 
 If you close the window of Tether during an extraction, Tether cancels the extraction. The open
 project stays as it was, and there is no new project. To add the movie, extract it again. The
