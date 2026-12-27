@@ -2204,7 +2204,7 @@ def test_two_threads_of_one_process_can_check_the_lock_at_the_same_time(
 ) -> None:
     # The second check waits for the first one; it is not refused in the name of this process.
     project, read = tmp_path / "p.tether", lock._blocking_identity_record
-    inside, waits, refusals = threading.Event(), threading.Event(), []
+    inside, waits, reads, refusals = threading.Event(), threading.Event(), [], []
 
     def until_the_other_waits(path):
         if not inside.is_set():
@@ -2214,7 +2214,9 @@ def test_two_threads_of_one_process_can_check_the_lock_at_the_same_time(
 
     def now() -> float:
         if inside.is_set():  # only the second check reads the clock from here on
-            waits.set()
+            reads.append(1)
+            if len(reads) == 2:  # for its limit, and then because the first check is not over
+                waits.set()
         return time.monotonic()
 
     def check() -> None:
@@ -2276,6 +2278,45 @@ def test_a_check_under_the_guard_does_not_wait_for_a_claim_that_waits_for_the_gu
         assert other.is_alive()
     other.join(timeout=10)
     assert not other.is_alive() and len(claimed) == 1
+
+
+@pytest.mark.parametrize("holder", ["_blocking_identity_record", "_claim"])
+def test_a_claim_waits_for_no_check_and_no_claim_of_another_thread(
+    tmp_path, monkeypatch, holder
+) -> None:
+    # Else it replaces the lock on which the other thread relies, when that thread goes on.
+    project, real = tmp_path / "p.tether", getattr(lock, holder)
+    lock.acquire(project)
+    inside, ends, claimed = threading.Event(), threading.Event(), []
+
+    def slow(*args, **kwargs):
+        inside.set()
+        ends.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(lock, holder, slow)
+    monkeypatch.setattr(lock, "_GATE_RETRY_INTERVAL_S", 5.0)
+    access = lock.acquire if holder == "_claim" else lock.assert_writable
+    other = threading.Thread(target=lambda: claimed.append(access(project)), daemon=True)
+    other.start()
+    assert inside.wait(10)
+    before = lock.read_lock(project)
+    state = lock._PROCESS_RESERVATIONS[lock._reservation_key(project)]
+    gate = state.gate
+
+    def acquire(blocking=True, timeout=-1):
+        if blocking:  # a claim that waits gets the gate: the other thread goes on now
+            ends.set()
+        return gate.acquire(blocking, timeout)
+
+    monkeypatch.setattr(state, "gate", SimpleNamespace(acquire=acquire, release=gate.release))
+    for claim in (lock.acquire, lock.steal_lock):
+        with pytest.raises(lock.LockedError):
+            claim(project)
+    ends.set()
+    other.join(timeout=10)
+    assert not other.is_alive()
+    assert lock.read_lock(project) == (claimed[0] if holder == "_claim" else before)
 
 
 @pytest.mark.parametrize("during_the_wait", [False, True])

@@ -64,8 +64,8 @@ _FIELDS = (
 )
 
 # HDF5 refuses to open a file to write while the same process has it open to read. The open is
-# tried again for this long after the first refusal. The longest run of reads of a scan took
-# 2.4 s for 10,000 molecules of 1,500 frames.
+# tried again until a refusal comes this long after the first one. The longest run of reads of
+# a scan took 2.4 s for 10,000 molecules of 1,500 frames.
 _READER_REFUSAL = "already open for read-only"
 _READER_TIMEOUT_S = 5.0
 _READER_POLL_S = 0.02
@@ -251,9 +251,9 @@ def record_approval(
     the copy was made would be lost (#2407). A thread that has that lock already can call this.
 
     HDF5 does not open a file to write while this process has it open to read. When another
-    thread reads the project, the call tries again for at most 5 s after the first refusal and
-    then raises ``OSError``. Nothing is stored in that case. Other threads can write between two
-    tries, unless the caller itself has the transition lock: they then wait for this call.
+    thread reads the project, the call tries again. A refusal 5 s or more after the first one
+    raises ``OSError``, and nothing is stored. Other threads can write between two tries, unless
+    the caller itself has the transition lock: they then wait for this call.
     """
     import h5py  # noqa: PLC0415
 

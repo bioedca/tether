@@ -949,10 +949,12 @@ def _process_local_access(
 ) -> Iterator[None]:
     """Serialize ordinary access or recognize an explicitly transferred owner.
 
-    ``checking`` marks an access that only reads the lock and waits for nothing. Another
-    thread waits for such an access to end. It does not wait for a claim, because a claim can
-    wait for the lifecycle guard that this other thread holds, as [`holding`][] does. It does
-    not wait for a reservation, because that can last for a whole run. Both refuse it.
+    ``checking`` marks an access that only reads the lock and waits for nothing. Only a check
+    waits, and only for the check of another thread. A check does not wait for a claim, because
+    a claim can wait for the lifecycle guard that the checking thread holds, as in
+    [`holding`][], and not for a reservation, because that can last for a whole run. A claim
+    waits for nothing: when the other thread goes on, it relies on the lock that this claim
+    would replace.
     """
     key = _reservation_key(project_path)
     state = _checkout_reservation_state(key)
@@ -976,9 +978,12 @@ def _process_local_access(
             raise _reservation_locked_error(project_path)
         if not token_active:
             deadline = time.monotonic() + _GATE_ACQUIRE_TIMEOUT_S
-            while not (gate_acquired := state.gate.acquire(timeout=_GATE_RETRY_INTERVAL_S)):
-                if state.claiming or state.tokens or time.monotonic() >= deadline:
+            gate_acquired = state.gate.acquire(blocking=False)
+            while not gate_acquired:
+                refused = not checking or state.claiming or state.tokens
+                if refused or time.monotonic() >= deadline:
                     raise _reservation_locked_error(project_path)
+                gate_acquired = state.gate.acquire(timeout=_GATE_RETRY_INTERVAL_S)
             state.claiming = not checking
         yield
     finally:
