@@ -267,7 +267,7 @@ wheel over an image, a hint near it tells you this.
    **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
    nothing of that preview is shown. In the background, the stage that runs goes to its end,
    and no later stage runs. A preview or an extraction that you start next waits only for
-   that stage.
+   that stage. Until it starts, the page says `Waiting for the cancelled preview to stop…`.
 5. Look at the movie viewer. **Detected spots** shows the spots of each half (donor green,
    acceptor red). **Control-point residuals** shows the control points in the acceptor half.
    Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
@@ -284,6 +284,10 @@ wheel over an image, a hint near it tells you this.
    movie's folder only when it is one of these folders. Tether refuses a name that already
    exists. If the registration is over its gate, a dialog asks what to do before anything is
    written. See [When the registration is over the gate](#when-the-registration-is-over-the-gate).
+
+   While the extraction runs, a line under the buttons gives its stage, for example
+   `Reading the traces… 7 of 9 stages done`. The **Jobs** panel shows the same count. You can go
+   to another section. To stop the extraction, see [Cancel an extraction](#cancel-an-extraction).
 7. Read the **Extraction result** panel. It gives:
     - The molecule count, the condition and the frame time.
     - The registration in plain words: where the channel map came from, its residual and its
@@ -303,6 +307,23 @@ it. The panel lists it with this line:
 - `low-confidence-registration`: The registration was over the gate, so an acceptor may be
   read beside its spot. Check a few of these molecules in Curate. Nothing later in Tether
   removes a tagged molecule.
+
+### Cancel an extraction
+
+1. Click **Cancel** beside the busy mark, in the status bar or in the **Jobs** panel. Tether does
+   not ask you to confirm.
+2. Wait until the stage that runs goes to its end. The page says so until then. Tether stops the
+   checksum of a large movie file without that wait.
+3. Read the line in the **Extraction result** panel:
+    - `Extraction cancelled: nothing was written`: there is no new project and no temporary file.
+    - `Extraction cancelled: movie.tether is as it was`: the open project did not change. The line
+      gives the name of your project.
+
+If the movie is already in the open project when you click **Cancel**, it stays there. Tether
+then stops only the calculation of the feature values.
+
+If you close the window of Tether during an extraction, Tether cancels it the same way. The
+project stays locked until the extraction has stopped.
 
 ### When the registration is over the gate
 
@@ -606,7 +627,8 @@ from the command line or with a Python script.
 3. In the **Project** group, keep **Add to the open project**.
 4. Type the **Condition** of the movie. Type its **Frame time (s)** if the file does not
    record one.
-5. Click **Extract…**. You cannot change the project until the extraction ends.
+5. Click **Extract…**. You cannot change the project until the extraction ends. You can look at
+   its molecules, or [cancel the extraction](#cancel-an-extraction).
 
 The **Extraction result** panel then gives the number of molecules added and their condition.
 The molecule list and the plots of **Analyze** show the larger project. The list of edits that
@@ -617,8 +639,8 @@ If the project already holds the movie, Tether extracts it again into a new
 frame time. A molecule that did not move keeps its labels. The window **Reconcile trace
 generations** then opens and lists the carried, new and lost molecules.
 
-An extraction that fails leaves the project as it was. That includes an extraction during
-which another writer takes the project's lock.
+An extraction that fails or that you cancel leaves the project as it was. That includes an
+extraction during which another writer takes the project's lock.
 
 You cannot choose **Add to the open project** in these cases, and its tooltip gives the reason:
 

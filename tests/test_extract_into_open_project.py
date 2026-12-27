@@ -9,6 +9,9 @@ real window, and reads the store after it:
 * the window owns the file that is at the project's path after the publish, and no other
   window of the process can claim that path during the publish or after it;
 * a session lock lost during the run refuses the publish and leaves the project as it was;
+* a cancel, from the page, the status bar or the Jobs panel, and a closed window leave the
+  project as it was, with no temporary file, and the lock is held until the work has ended
+  (#354);
 * a lock lost after the movie is in the project keeps the result, and the window shows the
   grown project;
 * a background task or a read-only project refuses the publish, with the reason that the
@@ -224,28 +227,124 @@ def test_a_lock_lost_after_the_movie_is_in_still_shows_the_grown_project(
         assert page.add_choice.isEnabled() and page.add_choice.isChecked()
 
 
-def test_a_window_closed_during_the_run_leaves_a_whole_project_and_no_lock(
+def test_a_window_closed_during_the_run_cancels_it_and_keeps_the_lock_until_it_ends(
     shell, qtbot, monkeypatch
 ) -> None:
     from tether.gui import shell as shell_mod
+    from tether.gui.tasks import TaskCancelled
 
     path = shell.project_path
-    n_before = len(_read(path)["molecules"])
+    before = path.read_bytes()
     extracted, go = _hold_after(monkeypatch, "_run_pipeline")
     assert shell.extraction.add_to_project() is True
     future = shell._idealize_future
     try:
         qtbot.waitUntil(extracted.is_set, timeout=20_000)
         shell.close()
-        assert lock.read_lock(path) is not None  # held until the write has ended
+        assert not future.done()
+        assert lock.read_lock(path) is not None  # held until the work has ended (#354)
+        assert shell_mod._GUI_PROJECT_OWNERS
     finally:
         go.set()
-    added = future.result(timeout=20).summary.n_molecules
+    with pytest.raises(TaskCancelled):
+        future.result(timeout=20)
     qtbot.waitUntil(lambda: not shell_mod._GUI_PROJECT_OWNERS, timeout=10_000)
     qtbot.waitUntil(lambda: lock.read_lock(path) is None, timeout=10_000)
-    after = _read(path)
-    assert (len(after["movies"]), len(after["molecules"])) == (2, n_before + added)
+    assert path.read_bytes() == before
+    assert not shell_mod._GUI_PUBLISHING_PATHS
     _no_stage_left(path)
+
+
+@pytest.mark.parametrize("where", ["page", "status bar", "Jobs panel"])
+def test_a_cancelled_add_leaves_the_project_as_it_was(shell, qtbot, monkeypatch, where) -> None:
+    from tether.gui.tasks import TaskState
+
+    path, page = shell.project_path, shell.extraction
+    before = path.read_bytes()
+    nonce = lock.read_lock(path).nonce
+    persisted, go = _hold_after(monkeypatch, "_persist")  # the staged copy is written
+    page._extract_button.click()
+    try:
+        qtbot.waitUntil(persisted.is_set, timeout=20_000)
+        assert list(path.parent.glob(".*.append.tmp"))  # what the cancel has to remove
+        (job,) = shell.jobs.running
+        qtbot.waitUntil(lambda: page.stage_label.text() != "Reading the movie…", timeout=5_000)
+        assert page.stage_label.text() == "Writing the project… 8 of 9 stages done"
+        assert job.progress_text() == "8 of 9"
+        if where == "page":
+            page.preview_busy.cancel_button.click()
+        elif where == "status bar":
+            shell._busy_indicator.cancel_button.click()
+        else:
+            shell.jobs_indicator.click()
+            shell.jobs_panel.cancel_button(0).click()
+        # The page says so wherever the user pressed, and stays busy until the work has ended.
+        qtbot.waitUntil(lambda: "Cancelling" in page.stage_label.text(), timeout=5_000)
+        assert not page.preview_busy.cancel_button.isEnabled()
+        assert page.busy and shell.is_idealizing
+    finally:
+        go.set()
+    _wait(qtbot, shell)
+
+    line = "Extraction cancelled: experiment.tether is as it was"
+    assert page.result_label.text() == line and page.last_result is None
+    assert job.state is TaskState.CANCELLED and job.result_line == line
+    assert shell.messages.latest.text == line
+    assert path.read_bytes() == before
+    _no_stage_left(path)
+    assert page.stage_label.isHidden() and not page.preview_busy.is_running()
+    # The session writes on, and the same movie goes in now.
+    assert shell.curation_project._assert_held_lock() == nonce
+    assert page.add_choice.isEnabled() and page._extract_button.isEnabled()
+    page._extract_button.click()
+    _wait(qtbot, shell)
+    assert page.result_label.text().startswith("Added ")
+    assert len(_read(path)["movies"]) == 2
+
+
+def test_a_cancel_after_the_movie_is_in_stops_the_feature_values_only(
+    shell, qtbot, monkeypatch
+) -> None:
+    page = shell.extraction
+    page._features_box.setChecked(True)
+    n_before = shell.molecule_list.count()
+    published, go = _hold_after(monkeypatch, "add_movie_to_project")
+    assert page.add_to_project() is True
+    try:
+        qtbot.waitUntil(published.is_set, timeout=20_000)
+        assert page.cancel_extraction() is True
+    finally:
+        go.set()
+    _wait(qtbot, shell)
+    text = page.result_label.text()
+    assert text.startswith("Added ")
+    assert text.endswith(
+        "Feature values not computed: cancelled. Compute now in Curate and correct computes them"
+    )
+    assert shell.molecule_list.count() == n_before + page.last_result.summary.n_molecules
+    assert len(_read(shell.project_path)["movies"]) == 2
+
+
+def test_a_cancel_before_the_worker_starts_frees_the_path(shell, qtbot) -> None:
+    """A task taken out of the queue never runs, so its own clean-up does not either."""
+    from tether.gui import shell as shell_mod
+
+    go = threading.Event()
+    held = shell._tasks._runner._executor.submit(go.wait, 20)
+    before = shell.project_path.read_bytes()
+    try:
+        assert shell.extraction.add_to_project() is True
+        assert shell_mod._GUI_PUBLISHING_PATHS
+        assert shell.extraction.cancel_extraction() is True
+        assert not shell_mod._GUI_PUBLISHING_PATHS
+        _wait(qtbot, shell)
+    finally:
+        go.set()
+    assert held.result(timeout=10)
+    assert shell.extraction.result_label.text() == (
+        "Extraction cancelled: experiment.tether is as it was"
+    )
+    assert shell.project_path.read_bytes() == before
 
 
 def test_nothing_is_added_while_a_fit_runs(shell, qtbot) -> None:
@@ -273,7 +372,7 @@ def test_nothing_is_added_while_a_fit_runs(shell, qtbot) -> None:
         assert "a background task is running" in shell.messages.latest.text
         assert not page.busy
         # The window refuses on its own too, whatever the page knows.
-        assert shell.publish_extraction("Extraction", lambda _guard: None, str) is False
+        assert shell.publish_extraction("Extraction", lambda _guard: None, str) is None
         assert "in progress" in shell.messages.latest.text
     finally:
         go.set()
