@@ -16,6 +16,7 @@ and its acceptor half exchanged. Each test runs on a real extraction of a small 
 from __future__ import annotations
 
 import importlib.util
+import sys
 
 import pytest
 
@@ -118,7 +119,8 @@ def test_the_question_names_the_movie_and_what_becomes_stale(qtbot) -> None:
 
     box, again = swapped_halves_question(None, "<b>day 3</b>.tif")
     qtbot.addWidget(box)
-    assert box.windowTitle() == "The halves are swapped"
+    if sys.platform != "darwin":  # Qt gives a message box no title on macOS
+        assert box.windowTitle() == "The halves are swapped"
     assert box.text() == "Extract <b>day 3</b>.tif again with its two halves exchanged?"
     assert "become stale: each idealization" in box.informativeText()
     assert "corrections of this movie" in box.informativeText()
