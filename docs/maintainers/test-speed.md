@@ -38,7 +38,7 @@ A second counts in one part only. A part that runs inside a different part is ta
 
 ## The processes and the shifts
 
-The macOS runner has 3 processors and 7 GiB of memory. The other two have 4 processors and 16 GiB. In these runs, Linux and macOS ran six pytest processes one after the other, and Windows ran three shifts of three workers. Since [#2074](https://github.com/bioedca/tether/issues/2074), macOS runs three workers at the same time for the whole leg, so its columns below show the earlier way.
+The macOS runner has 3 processors and 7 GiB of memory. The other two have 4 processors and 16 GiB. In these runs, Linux and macOS ran six pytest processes one after the other, and Windows ran three shifts of three workers. Since [#2074](https://github.com/bioedca/tether/issues/2074) and [#2075](https://github.com/bioedca/tether/issues/2075), macOS and Linux run three workers for the whole leg. Their columns below show the earlier way.
 
 | Process | Linux: time | Linux: GUI and shell tests | Linux: peak memory | macOS: time | macOS: GUI and shell tests | macOS: peak memory |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

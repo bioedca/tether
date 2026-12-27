@@ -237,6 +237,10 @@ def install_wheel_guard(app: Any) -> Any:
     focus either: its focus policy loses the wheel, so a click or Tab still focuses it. Scroll
     bars are not guarded.
 
+    **A combo box gets the same focus policy on macOS.** There Qt gives it ``TabFocus`` alone,
+    and with the default keyboard setting of a Mac, Tab passes over such a control (#2449).
+    With ``StrongFocus``, Tab stops at it, as on Linux and Windows.
+
     **Over an image inside a scrolling page**, the wheel scrolls the page and Ctrl+wheel
     zooms the image; [`WHEEL_ZOOM_HINT`][] says so once, near the image, the first time the
     wheel is turned there without Ctrl. An image is a ``pyqtgraph`` view that shows an
@@ -259,6 +263,7 @@ def install_wheel_guard(app: Any) -> Any:
     wheel_type = QtCore.QEvent.Type.Wheel
     polish_type = QtCore.QEvent.Type.Polish
     ctrl = QtCore.Qt.KeyboardModifier.ControlModifier
+    focus = QtCore.Qt.FocusPolicy
     guarded = (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox, QtWidgets.QAbstractSlider)
 
     def is_guarded(widget: Any) -> bool:
@@ -313,11 +318,12 @@ def install_wheel_guard(app: Any) -> Any:
         def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt API
             kind = event.type()
             if kind == polish_type:
-                if (
-                    is_guarded(watched)
-                    and watched.focusPolicy() == QtCore.Qt.FocusPolicy.WheelFocus
-                ):
-                    watched.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+                if is_guarded(watched):
+                    policy = watched.focusPolicy()
+                    if policy == focus.WheelFocus or (
+                        policy == focus.TabFocus and isinstance(watched, QtWidgets.QComboBox)
+                    ):
+                        watched.setFocusPolicy(focus.StrongFocus)
                 return False
             if kind != wheel_type or self._resending or not isinstance(watched, QtWidgets.QWidget):
                 return False

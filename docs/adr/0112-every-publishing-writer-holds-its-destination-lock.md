@@ -401,8 +401,10 @@ their early check too, and so does the check of `tether export subset`. They ask
 `is_abandoned_reservation`, which uses the definition above. It only reads: it takes and recovers no
 lock. The publish judges the entry again, and it alone removes the file and the lock. Every other
 existing output is refused as before, and the `--overwrite` paths are unchanged.
-[#2366](https://github.com/bioedca/tether/issues/2366) tracks three commands that still refuse such
-an output by a check of their own.
+Three commands that check the output themselves ask the same function
+([#2366](https://github.com/bioedca/tether/issues/2366)): `tether deeplasi-import`, `tether import`
+and `tether batch --into`. The dry run of `tether batch` asks it too, so its plan says that the
+project will be created. `tests/test_killed_publish_commands.py` covers them.
 Enforced by `tests/test_project_guarded_publish.py`, for each writer: after a killed publish the
 project is written, the file and the lock are unchanged when the publish starts, and each other entry
 is refused before the build. `tests/test_cli_export_lock.py` covers the command.
