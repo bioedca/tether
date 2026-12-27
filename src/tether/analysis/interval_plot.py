@@ -118,7 +118,8 @@ def draw_intervals(
     ]
     setattr(figure, _SERIES_ATTR, stamped)
     named = [(str(label), given) for (label, _), given in zip(series, intervals, strict=True)]
-    said = " ".join(replicate_interval_sentences(named).split())  # one line, as a footer is
+    # One line, as a footer is. With no interval at all, it says that.
+    said = " ".join(replicate_interval_sentences(named).split()) or NO_INTERVAL
     footer = getattr(figure, _FOOTER_ATTR, None)
     if footer is None:
         set_figure_footer(figure, said)

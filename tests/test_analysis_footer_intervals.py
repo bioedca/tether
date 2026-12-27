@@ -236,6 +236,21 @@ def test_intervals_that_a_script_adds_to_a_plot_are_in_its_footer(rare, tmp_path
     assert (NESTED in _drawn_text(result.paths["svg"])) is (own is None)
 
 
+def test_a_series_with_no_intervals_leaves_the_footer_readable(rare) -> None:
+    """A call with nothing to draw says so, and a later call replaces that sentence alone."""
+    path, preparations = rare
+    outcome = compose_plot(path, HISTOGRAM, [PlotSeries("all")])
+    ((_, histogram),) = outcome.results
+    script = render_histogram1d([("all", histogram)])
+    found = population_intervals(path, histogram, assignment=preparations)
+    for figure, start in ((outcome.figure, outcome.footer), (script, ft.NO_INTERVAL)):
+        draw_intervals(figure, [()])
+        assert drawn_footer(figure) == start
+        draw_intervals(figure, [found])
+        said = " ".join(ft.replicate_interval_sentences([("all", found)]).split())
+        assert drawn_footer(figure) == start.replace(ft.NO_INTERVAL, said)
+
+
 @pytest.mark.parametrize("plot_id", sorted(INTERVAL_PLOTS))
 def test_each_plot_with_intervals_says_their_unit_and_their_limits(rare, plot_id) -> None:
     path, preparations = rare
