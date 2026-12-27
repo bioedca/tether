@@ -195,10 +195,11 @@ def test_a_fixed_theme_follows_the_scheme_of_the_system(themed, monkeypatch) -> 
         return themed.palette("QCheckBox").color(QtGui.QPalette.ColorRole.Window).name()
 
     theme.set_mode("dark")
-    before = window_of_a_box()
-    monkeypatch.setattr(theme, "system_theme_name", lambda: "dark")
-    theme._on_system_scheme_changed()
-    assert window_of_a_box() != before
+    seen = []
+    for scheme in ("light", "dark", "light"):
+        monkeypatch.setattr(theme, "system_theme_name", lambda scheme=scheme: scheme)
+        theme._on_system_scheme_changed()
+        seen.append(window_of_a_box())
     monkeypatch.undo()
     theme._on_system_scheme_changed()
-    assert window_of_a_box() == before
+    assert seen[0] == seen[2] != seen[1]

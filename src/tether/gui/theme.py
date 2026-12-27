@@ -538,7 +538,7 @@ def _option_palettes(active: Theme, dark_system: bool) -> dict[str, QtGui.QPalet
             if kind == "QRadioButton":
                 source = edge.lighter(150) if dark else window
             elif dark_system:
-                source = edge.darker(171)
+                source = edge.darker(172)
             else:
                 source = edge.lighter(127) if dark else window
             palette.setColor(g, QtGui.QPalette.ColorRole.Window, source)
