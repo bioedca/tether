@@ -2621,7 +2621,9 @@ def reextract_movie(
         **Required.** The check yielded by
         [`publish_lock`][tether.project.lock.publish_lock] held on ``project_path``.
     match_px:
-        The "did not move" distance in pixels; ``None`` is ``GENERATION_MATCH_PX``.
+        The "did not move" distance in pixels; ``None`` is ``GENERATION_MATCH_PX``, or
+        [`EXCHANGED_MATCH_PX`][tether.imaging.extract.EXCHANGED_MATCH_PX] when the two halves
+        were exchanged.
     acceptor_movie:
         The acceptor movie when the project holds ``movie_path`` as the donor of a movie
         pair (#909); the pair is found by its checksum, as one movie is.

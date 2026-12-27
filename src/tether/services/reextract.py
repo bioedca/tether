@@ -68,7 +68,9 @@ class ReextractRequest(ExtractionFields, Request):
         Path to a saved Tether ``.npz`` map file to apply instead of a native fit, or ``None``.
     match_px
         The "did not move" distance in pixels, or ``None`` for
-        [`GENERATION_MATCH_PX`][tether.io.generations.GENERATION_MATCH_PX].
+        [`GENERATION_MATCH_PX`][tether.io.generations.GENERATION_MATCH_PX], or
+        [`EXCHANGED_MATCH_PX`][tether.imaging.extract.EXCHANGED_MATCH_PX] when the profile
+        exchanges the two halves.
     frame_steps
         The movie's own frame steps (#1435), or ``None`` to use again the steps the movie
         was last extracted with (a map's default gives way to the new map's own).

@@ -75,7 +75,7 @@ from tether.imaging.aperture import (
     integrate_traces,
 )
 from tether.imaging.calibrate import RegistrationMap
-from tether.imaging.coloc import DEFAULT_COLOC_DISTANCE_PX, ColocalizedMolecules
+from tether.imaging.coloc import ColocalizedMolecules
 from tether.imaging.layout import (
     LAYOUTS_GROUP,
     ChannelLayout,
@@ -93,6 +93,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ACCEPTOR_DETECTED_NOT_RECORDED",
+    "EXCHANGED_MATCH_PX",
     "MOLECULE_KEY_QUANTUM_PX",
     "MovieMetadata",
     "MoleculeTraces",
@@ -115,6 +116,12 @@ __all__ = [
 #: distinct molecules of one movie, yet absorbs float-repr jitter so the same
 #: molecule re-extracted (or carried into a split/subset file) hashes identically.
 MOLECULE_KEY_QUANTUM_PX = 0.1
+
+#: The ``match_px`` of [`write_generation`][] when the donor half and the acceptor half were
+#: exchanged (#1953; ADR-0136, registered in PRD §11.2). The previous position is where the map
+#: put the acceptor, not a detected spot, so ``GENERATION_MATCH_PX`` is too small. In simulated
+#: movies, 2 px found almost every molecule, and 3 px gave more labels to a wrong neighbor.
+EXCHANGED_MATCH_PX = 2.0
 
 #: The float storage dtype for cached traces + patches (the raw/corrected/background
 #: arrays are deliberately redundant, PRD §5.1; ``float32`` halves the store and is
@@ -1033,7 +1040,7 @@ def write_generation(
     When the donor half and the acceptor half of the frame are exchanged between the two
     generations (#1953), the same molecule has its new donor position in the half where its
     acceptor was. A new donor position is then compared with the previous acceptor position,
-    and ``match_px`` defaults to the ``coloc_distance`` of ``settings``.
+    and ``match_px`` defaults to `EXCHANGED_MATCH_PX`.
 
     Corrections, bleach frames and the ML class start again from their not-computed
     sentinels (ADR-0016). A feature cache with a row for a previous molecule is dropped.
@@ -1111,14 +1118,7 @@ def write_generation(
         )
         exchanged = not pair and _halves_exchanged(stored_movie, movie_row[0])
         if match_px is None:
-            # After an exchange, the previous position is where the map put the acceptor, and
-            # the new one is the spot found there. The colocalization distance is what makes
-            # the two one molecule in an extraction, so it does here too (#1953).
-            match_px = (
-                float((settings or {}).get("coloc_distance", DEFAULT_COLOC_DISTANCE_PX))
-                if exchanged
-                else GENERATION_MATCH_PX
-            )
+            match_px = EXCHANGED_MATCH_PX if exchanged else GENERATION_MATCH_PX
         match_px = float(match_px)
         rows, mol_ids = _build_molecule_rows(movie, molecules, parsed, tags, traces.n_frames)
         carried, matched = _carry_from_previous(

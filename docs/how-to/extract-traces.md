@@ -486,8 +486,7 @@ had stays in the project as an earlier
 
 The donor spots are now in the other half of the frame. So Tether compares each new donor position
 with the acceptor position that the molecule had. It takes the two as one molecule when they are
-closer than the **Colocalization distance** (`coloc_distance`), 3 px by default. A molecule with no
-such partner is new and has no label.
+2 px apart or less. A molecule with no such partner is new and has no label.
 
 The status bar gives the reason when Tether refuses the action:
 

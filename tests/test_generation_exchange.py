@@ -28,7 +28,11 @@ import numpy as np  # noqa: E402
 import tifffile  # noqa: E402
 
 from tether.imaging.calibrate import read_calibration  # noqa: E402
-from tether.imaging.extract import read_molecules, read_movie_settings  # noqa: E402
+from tether.imaging.extract import (  # noqa: E402
+    EXCHANGED_MATCH_PX,
+    read_molecules,
+    read_movie_settings,
+)
 from tether.imaging.layout import ChannelLayout, read_layout_record  # noqa: E402
 from tether.imaging.map_asset import load_map_asset, save_project_map  # noqa: E402
 from tether.imaging.recipe import ChannelRecipe  # noqa: E402
@@ -171,18 +175,17 @@ def test_the_labels_follow_the_molecules_to_the_other_half(tmp_path: Path) -> No
     assert len(result.carried) == len(result.waiting) == len(keys)
     marked = {(m.node, m.instance) for m in read_stale_marks(project)}
     assert {("fit", "fit-a"), ("correction_version", "cv-1")} <= marked
-    assert summary.generation.match_px == 3.0
+    assert summary.generation.match_px == EXCHANGED_MATCH_PX == 2.0
 
 
 def test_the_distance_of_an_unmoved_spot_is_too_small_after_an_exchange(tmp_path: Path) -> None:
-    """Why the colocalization distance is used: the map's position is not the spot's."""
+    """Why an exchange has its own distance: the map's position is not the spot's."""
     movie, project = _movie(tmp_path), tmp_path / "experiment.tether"
-    extract_movie(movie, project, options=_options(coloc_distance=2.5))
+    extract_movie(movie, project, options=_options())
     n = len(_keys(project))
     assert _exchange(project, movie, match_px=GENERATION_MATCH_PX).n_carried < n
-    # Back again; the default is the distance that this movie was extracted with.
     back = _exchange(project, movie)
-    assert back.generation.match_px == 2.5
+    assert back.generation.match_px == EXCHANGED_MATCH_PX
     assert back.extraction.n_molecules == n
 
 
