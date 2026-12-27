@@ -128,9 +128,10 @@ final and may not be declared so.
 
 - `pre-commit run --all-files`
 - The test matrix, which needs an environment variable and so is the one command that **cannot** be
-  written once for both shells. Run the line for your lane:
-  - WSL bash: `QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep"`
-  - native PowerShell: `$env:QT_QPA_PLATFORM='offscreen'; pytest -m "not large and not sidecar and not deep"`
+  written once for both shells. Its workers need `pytest-xdist`: `CONTRIBUTING.md` §Run the tests
+  has the pinned version and the command that installs it. Run the line for your lane:
+  - WSL bash: `QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep" -n 3 --dist load --max-worker-restart 0`
+  - native PowerShell: `$env:QT_QPA_PLATFORM='offscreen'; pytest -m "not large and not sidecar and not deep" -n 3 --dist load --max-worker-restart 0`
 - Docs changes: `<py> scripts/docs_prebuild.py --build`
 - Schema changes: `<py> scripts/dump_schema.py --check`
 
