@@ -1,10 +1,15 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Qt adapter of the window's background tasks (#343): poll, cursor, indicator, abandon."""
+"""The Qt adapter of the window's background tasks (#343): poll, cursor, indicator, abandon.
+
+While a task runs, the garbage collector stays on the main thread (#2489).
+"""
 
 from __future__ import annotations
 
+import gc
 import threading
+import weakref
 
 import pytest
 
@@ -147,3 +152,159 @@ def test_a_cancellable_task_is_cancelled_through_the_service(service, qtbot) -> 
     assert task.cancel() is True
     qtbot.waitUntil(lambda: bool(got), timeout=5000)
     assert got[0].state is TaskState.CANCELLED and got[0].context == "c"
+
+
+# --- the garbage collector stays on the main thread (#2489) -----------------------------
+
+
+class _Collections:
+    """The thread of each collection of the garbage collector."""
+
+    def __init__(self) -> None:
+        self.threads: set[threading.Thread] = set()
+
+    def __call__(self, phase: str, _info: dict[str, int]) -> None:
+        if phase == "start":
+            self.threads.add(threading.current_thread())
+
+
+@pytest.fixture
+def collections(qtbot):
+    """What collects from here on, with no earlier work left that holds the collector."""
+    qtbot.waitUntil(gc.isenabled, timeout=5000)
+    seen = _Collections()
+    gc.callbacks.append(seen)
+    yield seen
+    gc.callbacks.remove(seen)
+    qtbot.waitUntil(gc.isenabled, timeout=5000)
+
+
+def _make_garbage(stop: threading.Event) -> None:
+    """Make far more objects than one automatic collection needs, until ``stop`` is set."""
+    while not stop.wait(0.001):
+        for _ in range(1000):
+            cycle: list[object] = []
+            cycle.append(cycle)
+
+
+def test_no_collection_runs_on_a_worker_thread_while_two_services_work(
+    service, collections, qtbot
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.task_service import TaskService
+
+    freed_on: list[threading.Thread] = []
+    waste = QtCore.QObject()
+    waste.me = waste  # a cycle, so only the garbage collector frees it
+    weakref.finalize(waste, lambda: freed_on.append(threading.current_thread()))
+    del waste
+    other = TaskService(poll_ms=5)
+    first, second = threading.Event(), threading.Event()
+    got = []
+    try:
+        service.start(_make_garbage, first, on_finished=got.append)
+        other.start(_make_garbage, second, on_finished=got.append)
+        qtbot.waitUntil(lambda: bool(freed_on), timeout=5000)
+        first.set()  # the other one works on alone
+        qtbot.waitUntil(lambda: len(got) == 1, timeout=5000)
+        qtbot.wait(300)
+        second.set()
+        qtbot.waitUntil(lambda: len(got) == 2, timeout=5000)
+    finally:
+        first.set()
+        second.set()
+        other.abandon()
+        other.shutdown()
+    qtbot.waitUntil(gc.isenabled, timeout=5000)
+    assert freed_on == [threading.main_thread()]
+    assert collections.threads == {threading.main_thread()}
+
+
+def test_what_a_running_task_leaves_is_freed_before_the_task_ends(
+    service, collections, qtbot
+) -> None:
+    class Node:
+        pass
+
+    def work() -> bool:
+        freed = threading.Event()
+        node = Node()
+        node.me = node
+        weakref.finalize(node, freed.set)
+        del node
+        kept = [[] for _ in range(2 * gc.get_threshold()[0])]  # enough to make one due
+        return freed.wait(timeout=5) and bool(kept)
+
+    got = []
+    service.start(work, on_finished=got.append)
+    qtbot.waitUntil(lambda: bool(got), timeout=10000)
+    assert got[0].value is True
+    assert collections.threads == {threading.main_thread()}
+
+
+@pytest.mark.parametrize("end", ["done", "failed", "cancelled", "abandoned", "refused"])
+def test_the_collector_gets_its_settings_back_after_a_task(
+    service, collections, qtbot, end: str
+) -> None:
+    limits = gc.get_threshold()
+    gate = threading.Event()
+    got = []
+
+    def work(*, cancel):
+        gate.wait(timeout=5)
+        cancel.raise_if_cancelled()
+        if end == "failed":
+            raise RuntimeError("the work failed")
+
+    if end == "refused":
+        service.shutdown()
+        with pytest.raises(RuntimeError):
+            service.start(work, cancellable=True, on_finished=got.append)
+    else:
+        service.start(work, cancellable=True, on_finished=got.append)
+        if end == "cancelled":
+            assert service.cancel() is True
+        elif end == "abandoned":
+            service.abandon()
+        qtbot.wait(300)
+        assert not gc.isenabled()  # the work runs, also when nobody waits for it
+    gate.set()
+    qtbot.waitUntil(gc.isenabled, timeout=5000)
+    assert gc.get_threshold() == limits
+    assert [str(outcome.state) for outcome in got] == (
+        [end] if end in {"done", "failed", "cancelled"} else []
+    )
+
+
+def test_a_collector_that_was_off_stays_off(service, collections, qtbot) -> None:
+    stop = threading.Event()
+    got = []
+    gc.disable()
+    try:
+        service.start(_make_garbage, stop, on_finished=got.append)
+        qtbot.wait(300)
+        stop.set()
+        qtbot.waitUntil(lambda: bool(got), timeout=5000)
+        qtbot.wait(300)
+        assert not gc.isenabled()
+        assert collections.threads == set()
+    finally:
+        stop.set()
+        gc.enable()
+
+
+def test_the_collector_is_on_again_after_the_window_closed(collections, qtbot, tmp_path) -> None:
+    from tether.gui.shell import TetherShell
+
+    shell = TetherShell(preferences_file=tmp_path / "preferences.json")
+    gate = threading.Event()
+    try:
+        task = shell._tasks.start(gate.wait, 5, on_finished=lambda _outcome: None)
+    finally:
+        shell.close()
+        shell.window.deleteLater()
+    del shell
+    assert task is not None and not task.done and not gc.isenabled()
+    gate.set()
+    qtbot.waitUntil(gc.isenabled, timeout=5000)
