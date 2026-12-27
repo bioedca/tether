@@ -38,7 +38,7 @@ from tether.idealize import scan as rules  # noqa: E402
 from tether.idealize.driver import SidecarError  # noqa: E402
 from tether.idealize.supervisor import ProbeResult  # noqa: E402
 from tether.imaging.extract import read_molecules, read_traces  # noqa: E402
-from tether.io.filename import parse_filename  # noqa: E402
+from tether.io.filename import ConditionKey, parse_filename  # noqa: E402
 from tether.project import Project, approvals, jobs, lock  # noqa: E402
 from tether.project import _guarded_publish as publish  # noqa: E402, PLC2701
 from tether.project import analysis_sets as sets  # noqa: E402
@@ -521,6 +521,80 @@ def test_one_condition_in_two_projects_is_two_fits_with_two_names(tmp_path, side
     condition = candidates[0].part.condition_id
     with pytest.raises(RequestRefused, match="names more than one condition"):
         service.run(_request(project.path, scope="condition", conditions=(condition,)))
+
+
+def _with_conditions(project: Project, *conditions: ConditionKey) -> list[str]:
+    """Give each of the first molecules of ``project`` one of ``conditions``, the rest the last."""
+    with _locked(project):
+        for key in conditions:
+            register_condition(project.path, key)
+    ids = [key.condition_id() for key in conditions]
+    _edit(project.path, "molecules", condition_id=[*ids, *ids[-1:] * (4 - len(ids))])
+    return ids
+
+
+_WT, _WT_MG = ConditionKey("WT"), ConditionKey("WT", ligand="Mg")
+
+
+@pytest.mark.parametrize(
+    ("conditions", "labels"),
+    [
+        (
+            (_WT_MG, ConditionKey("WT", ligand="Ca"), ConditionKey("WT Mg", dye="Cy3")),
+            ["WT Mg", "WT Ca", "WT Mg Cy3"],
+        ),
+        # These labels were different before #2445, and stay as they were.
+        ((_WT, _WT_MG, ConditionKey("WT Mg")), ["WT", "WT Mg one", "WT Mg"]),
+    ],
+)
+def test_a_longer_label_is_never_the_construct_of_another_condition(
+    tmp_path, conditions, labels
+) -> None:
+    project, _ = _store(tmp_path, "one")
+    _with_conditions(project, *conditions)
+    parts = store.scan_parts(_freeze(project.path), each_condition=True)
+    assert [p.label for p in parts] == labels
+
+
+def test_one_condition_in_two_projects_of_one_file_name_has_two_labels(tmp_path) -> None:
+    project, keys = _store(tmp_path / "a", "one")
+    other, theirs = _store(tmp_path / "b", "one")
+    for each in (project, other):
+        _with_conditions(each, _WT_MG)
+    with _locked(project):
+        ref = sets.link_project(project, other.path)
+        members = {OWNER: tuple(keys), ref: tuple(theirs)}
+        version = _frozen(project, _definition(keys, members=members))
+    parts = store.scan_parts(version, each_condition=True)
+    assert [p.label for p in parts] == [f"WT Mg one {p.key}" for p in parts]
+    assert len({p.label for p in parts}) == 2
+
+
+def test_a_group_keeps_its_name_when_a_condition_has_the_same_label(tmp_path) -> None:
+    project, _ = _store(tmp_path, "one")
+    others = (_WT_MG, ConditionKey("WT", ligand="Ca"), ConditionKey("WT Mg"))
+    grouped, *_ = _with_conditions(project, ConditionKey("Mutant"), *others)
+    version = _freeze(project.path, groups={"WT Mg one": ((OWNER, grouped),)})
+    group, with_mg, *rest = store.scan_parts(version, each_condition=True)
+    assert (group.group, group.label) == ("WT Mg one", "WT Mg one")
+    assert with_mg.label == f"WT Mg one {with_mg.key}"
+    assert [p.label for p in rest] == ["WT Ca", "WT Mg"]
+
+
+def test_a_group_can_have_the_longest_label_of_a_condition(tmp_path) -> None:
+    project, keys = _store(tmp_path / "a", "one")
+    other, theirs = _store(tmp_path / "b", "one")
+    (condition,) = _with_conditions(other, _WT_MG)
+    grouped, _ = _with_conditions(project, ConditionKey("Mutant"), _WT_MG)
+    name = f"WT Mg one {OWNER}:{condition}"
+    with _locked(project):
+        ref = sets.link_project(project, other.path)
+        members = {OWNER: tuple(keys), ref: tuple(theirs)}
+        groups = {name: ((OWNER, grouped),)}
+        version = _frozen(project, _definition(keys, members=members, groups=groups))
+    group, mine, linked = store.scan_parts(version, each_condition=True)
+    assert (group.group, group.label) == (name, name)
+    assert (mine.label, linked.label) == (f"{name}_2", f"WT Mg one {linked.key}")
 
 
 # --- names and stored values ---------------------------------------------------------------------
