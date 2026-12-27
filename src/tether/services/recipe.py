@@ -607,7 +607,7 @@ def _step_jobs(
     """Yield the part and the job of each recorded attempt of the step, newest first."""
     from tether.project.jobs import read_jobs  # noqa: PLC0415
 
-    if not Path(project).is_file():
+    if not _is_project_file(project):
         return
     for job in reversed(read_jobs(project)):
         part = _parse_part(job.parts[0]) if len(job.parts) == 1 else None

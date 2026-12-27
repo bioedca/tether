@@ -1918,6 +1918,22 @@ def test_a_step_that_fails_beside_a_killed_publish_gives_the_error_of_its_comman
     assert _entry(project) == left
 
 
+def test_resume_runs_a_step_that_a_killed_publish_stopped(tmp_path, capsys) -> None:
+    """The line that a failed run prints works while the empty file is still there."""
+    (tmp_path / "m.tif").write_bytes(b"not a movie")
+    path = _write(tmp_path, _recipe(_CREATING_STEPS["extract"]))
+    project = _killed_publish(tmp_path)
+    left = _entry(project)
+    assert main(["run", str(path)]) == 1
+    _make_movie(tmp_path, name="m.tif")
+
+    assert main(["run", str(path), "--dry-run", "--resume"]) == 0
+    assert _entry(project) == left
+    assert main(["run", str(path), "--resume"]) == 0, capsys.readouterr().out
+    (job,) = read_jobs(project)
+    assert job.state is JobState.DONE
+
+
 @pytest.mark.parametrize("case", _NOT_ABANDONED)
 def test_a_step_still_fails_at_any_other_entry_and_leaves_it(tmp_path, capsys, case) -> None:
     _make_movie(tmp_path, name="m.tif")
