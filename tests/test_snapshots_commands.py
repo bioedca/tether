@@ -126,6 +126,7 @@ def test_the_results_stage_of_the_status(exported, tmp_path, capsys) -> None:
     assert stage() == ("ready", "1 result")
     _freeze_fewer(path, keys)
     assert stage() == ("stale", "1 result")
+    assert rd.read_project_readiness(path).next_step.stage != "results"
     (one,) = sets.read_analysis_sets(path).values()
     with _locked(Project.open(path)) as project:
         new = sets.read_analysis_set_versions(path, one.set_id)[-1]

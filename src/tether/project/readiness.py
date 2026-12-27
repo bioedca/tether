@@ -137,9 +137,6 @@ _RESCAN_ACTION = (
 )
 
 _RESULT_ACTION = "export a figure of the latest frozen version of an analysis set as a result"
-#: A project can be complete without these: nobody must export a result from each project. They
-#: are the next step only when a record of them is stale.
-_OPTIONAL_STAGES = frozenset({"results"})
 
 #: What to do next in each correction state of G03; ``""`` where nothing is left to do.
 _CORRECTION_ACTIONS = {
@@ -747,9 +744,10 @@ def _next_step(stages: tuple[StageReadiness, ...], jobs: list[JobRecord]) -> Nex
             section_of.get(job.stage or ""),
             f"wait for the running {job.command} job {job.job_id[:8]}",
         )
-    open_stages = [
-        s for s in stages if s.state is not StageState.NOT_AVAILABLE and not s.state.done
-    ]
+    # Never the results: a project can be complete with none, and no command or page makes a
+    # result yet (#935). A stale one is in the list of stale records.
+    left_out = {s.key for s in stages if s.state is StageState.NOT_AVAILABLE} | {"results"}
+    open_stages = [s for s in stages if s.key not in left_out and not s.state.done]
     stale = [s for s in open_stages if s.state is StageState.STALE]
     order = [s.key for s in stages]
     by_key = dict(zip(order, stages, strict=True))
@@ -760,7 +758,7 @@ def _next_step(stages: tuple[StageReadiness, ...], jobs: list[JobRecord]) -> Nex
         # are done, only a stale stage up to them comes before them.
         last = order.index("corrections")
         stale = [s for s in stale if order.index(s.key) <= last]
-    for stage in stale or [s for s in open_stages if s.key not in _OPTIONAL_STAGES]:
+    for stage in stale or open_stages:
         return NextStep(stage.key, stage.section, stage.action)
     return NextStep(None, None, "nothing: every stage that a project needs is ready")
 

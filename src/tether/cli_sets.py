@@ -3,7 +3,7 @@
 """``tether set``: make, change, freeze and show an analysis set (#944).
 
 The forms are the service commands of [`tether.services.analysis_sets`][], and share the parts of
-[`tether.cli_forms`][]. Each one exits ``0`` when it is done, also when nothing changed, ``1``
+``tether.cli_forms``. Each one exits ``0`` when it is done, also when nothing changed, ``1``
 when the command failed and ``2`` when the request was refused.
 """
 

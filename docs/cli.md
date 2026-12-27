@@ -3070,8 +3070,8 @@ the candidates, also those in a linked project.
 
 The results stage counts the [results](#tether-results) of the project. It is `stale` when every
 result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
-the number of stale ones. A project can be complete with no result, so a results stage that is
-`not started` is never the next step.
+the number of stale ones. A project can be complete with no result, so the results stage is never
+the next step.
 
 The corrections stage also names the correction state of the project
 ([the correction states](reference/tether-format.md#correction-states),
@@ -3105,12 +3105,12 @@ terminal. The error of a job that holds several lines shows on one line.
    successfully after its latest attempt,
 2. a running job to wait for,
 3. the first stale stage,
-4. the first stage that is not ready, but not the results stage.
+4. the first stage that is not ready.
 
 Once curation is ready, the corrections come before a stale stage after them, such as a
 stale fit. A fit made before the corrections apply goes stale again when they do.
 
-A stage that is not available is never the next step. The step for a stale fit is
+A stage that is not available is never the next step, and nor is the results stage. The step for a stale fit is
 `tether idealize PROJECT --stale-only`. A fit imported from standalone tMAVEN is the exception,
 because that command never refits it. For such a fit, the step is to give its molecules to tMAVEN
 again and import the new fit. For a model scan with only stale candidates, the step is to freeze
@@ -3566,7 +3566,11 @@ same condition. To analyze it as one, put the condition of each project in one g
 
 ```console
 $ tether set group day1.tether "WT 35 pM" WT --condition WT
+day1.tether: 'WT 35 pM': the group 'WT' has 1 condition(s)
+  revision 4, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
 $ tether set group day1.tether "WT 35 pM" WT --condition WT --from day2.tether
+day1.tether: 'WT 35 pM': the group 'WT' has 2 condition(s)
+  revision 5, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
 ```
 
 A condition is in one group at most. To move it, take it out of its group first.
@@ -3656,7 +3660,7 @@ The command opens the project read-only and takes no lock. For one set, it print
 
 ```console
 $ tether set show day1.tether "WT 35 pM"
-WT 35 pM (set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b): revision 5, 394 members, version 1
+WT 35 pM (set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b): revision 6, 394 members, version 1
   apparent E, filter not_rejected, scope pooled, kinetic
   214 members of this project
   180 members of /data/day2.tether

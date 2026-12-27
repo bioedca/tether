@@ -4,7 +4,7 @@
 
 Two registered service commands of [`tether.services.scan`][] share the ``scan`` subcommand,
 ``run`` and ``retry``, with three of [`tether.services.scan_compare`][]: ``list``, ``report`` and
-``select`` (#944). They share the parts of [`tether.cli_forms`][].
+``select`` (#944). They share the parts of ``tether.cli_forms``.
 
 ``run`` and ``retry`` exit ``0`` when every fit is stored, ``1`` when a fit was not stored or the
 command failed, ``2`` when the request was refused before any write, and ``3`` when the sidecar

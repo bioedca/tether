@@ -3,7 +3,7 @@
 """``tether results``: list, show and export the result snapshots of a project (#944).
 
 The forms are the service commands of [`tether.services.snapshots_read`][], and share the parts
-of [`tether.cli_forms`][]. Each one exits ``0`` when it is done, ``1`` when the command failed and
+of ``tether.cli_forms``. Each one exits ``0`` when it is done, ``1`` when the command failed and
 ``2`` when the request was refused.
 """
 
