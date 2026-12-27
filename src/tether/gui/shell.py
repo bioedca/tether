@@ -4153,7 +4153,7 @@ class TetherShell:
         movies = {row: t.movie_id for row, t in zip(self._store_rows, self._traces, strict=True)}
         used: list[str] = []
         idle: list[str] = []
-        earlier = False
+        others = set(fit.model_by_row.values())  # each model that is not in use now
         kept: dict[str, None] = {}
         for cid, session in self._model_sessions.items():
             model = session.model
@@ -4161,23 +4161,21 @@ class TetherShell:
                 continue  # it cannot score this project
             name = condition_model_identity(model)
             own = [r for r in sorted(read.features_by_row) if read.condition_of_row.get(r) == cid]
-            named = {fit.model_by_row.get(r) for r in own}
-            if name in named:
-                used.append(cid)
-            else:
-                idle.append(cid)
-                earlier = earlier or bool(named - {None})
+            (used if any(fit.model_by_row.get(r) == name for r in own) else idle).append(cid)
+            others.discard(name)
             left = (r for r in own if fit.model_by_row.get(r) != name)
             kept.update((movies[r], None) for r in left if r in movies)
         sources = [f"the model of condition {', '.join(used)}"] if used else []
-        if earlier:
+        if others:
             sources.append("an earlier model")
         parts = [f"Pre-sorted by {' and '.join(sources)}."] if sources else []
         if fit.n_train:
+            scores = "" if not sources else " scores the other molecules"
+            if fit.score_by_row.keys() <= fit.model_by_row.keys():
+                scores = " gives no score now"
             parts.append(
                 f"Model fitted on the {fit.n_train} labeled molecules of this project "
-                f"({fit.n_good} accepted) when it opened"
-                + (" scores the other molecules." if sources else ".")
+                f"({fit.n_good} accepted) when it opened{scores}."
             )
         parts += [f"The model of condition {cid} that is loaded now gave no score." for cid in idle]
         parts += [
@@ -4268,6 +4266,8 @@ class TetherShell:
             if checked
             else "Ranker: each movie's traces are in the ranker's order again"
         )
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_model(self._ranking_text())
 
     def _show_ranker_row(self, row: int) -> None:
         """Show list row ``row``'s score and feature values in the Ranker dock (no file read).

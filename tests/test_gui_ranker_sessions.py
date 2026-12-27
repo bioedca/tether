@@ -672,23 +672,39 @@ def test_a_new_model_beside_the_fit_at_opening_names_both(qtbot, shell, tmp_path
 
     _new_model(qtbot, shell, how, path)
 
-    both = (
-        f"Pre-sorted by the model of condition {_loaded(shell)}. {fitted} scores the other "
-        "molecules."
-    )
+    model = f"Pre-sorted by the model of condition {_loaded(shell)}"
     kept = "Movie {} was open, so it keeps its earlier order."
+    order = "Each movie's traces are in the ranker's order, best first, for this pass."
     text = shell.ranker_panel.model_text
-    assert text.startswith(f"{both} {kept.format(first)} Each movie's traces"), text
+    assert text == f"{model}. {fitted} scores the other molecules. {kept.format(first)} {order}"
 
-    # A retrain in the next movie sorts the first one by the new model, and that one stays.
+    # A retrain in the next movie sorts the first one by the new model. The next movie keeps the
+    # scores of the model before it, so no score of the fit is left.
     _select(shell, movies.index(second))
     _retrain(qtbot, shell)
+    none = f"{fitted} gives no score now."
     text = shell.ranker_panel.model_text
-    assert kept.format(second) in text and kept.format(first) not in text, text
+    assert text == f"{model} and an earlier model. {none} {kept.format(second)} {order}"
 
-    # Opened again, the project names both sources in the same words.
+    # Opened again, the project names both sources, and the model scores each molecule.
     _open(qtbot, shell, project.path)
-    assert shell.ranker_panel.model_text.startswith(f"{both} Each movie's traces")
+    assert shell.ranker_panel.model_text == f"{model}. {none} {order}"
+
+
+def test_the_first_text_follows_the_file_order_box(qtbot, shell, tmp_path) -> None:
+    project, _ = ranked_store(tmp_path)
+    path = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    shell.file_order_box.setChecked(True)
+    assert shell.ranker_panel.model_text.endswith("The list is in file order.")
+    assert shell.load_model_file(path), shell.status_message
+    assert shell.ranker_panel.model_text.endswith("The list is in file order.")
+
+    shell.file_order_box.setChecked(False)
+    text = shell.ranker_panel.model_text
+    assert "file order" not in text and text.endswith("best first, for this pass."), text
+    assert "in the ranker's order again" in shell.status_message
 
 
 def test_a_load_that_gives_no_score_claims_no_sort(qtbot, shell, tmp_path) -> None:
