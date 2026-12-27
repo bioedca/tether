@@ -3470,7 +3470,8 @@ such as `WT_vbconhmm_K3_2`.
 another condition is its construct. Where two labels would be equal, a condition gets more words
 until they differ. First come its other fields, such as the ligand, and then the name of its project
 file. The last word is the reference of the project with the condition ID, such as
-`owner:cond-4569449763e3`.
+`owner:cond-4569449763e3`. When a group has that whole label as its name, the label of
+the condition also gets the next free number, such as `_2`.
 
 **The parity mark.** Some families have no check that compares their fits with an independent
 result. The line of each fit of such a family ends in `no parity evidence`. In a scan, these
