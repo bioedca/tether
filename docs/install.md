@@ -191,6 +191,10 @@ progress.
 
 ## 4. Open a terminal where `tether` works
 
+**This step is optional.** Only a reader who wants the `tether` command line needs it. The desktop
+application starts without it. If you use only the application, go to
+[step 5](#5-check-that-tether-runs) and start it as the list there says.
+
 The installer creates a `bin` folder inside the install folder. It holds two launchers:
 `tether` (the command-line tool) and `tether-gui` (the desktop application). The installer
 deliberately **does not edit your PATH, shell settings or registry**. So a new terminal cannot
@@ -228,6 +232,9 @@ section tells you how. That step is optional on all three systems.
 
 ### Optional: put the launcher folder on your PATH
 
+Only a reader who wants to type `tether` with no path needs this step. The desktop application
+does not need it.
+
 Run the line for your system. Then **close the terminal and open a new one**.
 
 **Linux** (bash):
@@ -260,6 +267,9 @@ else. With that release, write `launchers` in place of `bin` in the line for you
 example, write `$HOME/tether/launchers` on Linux.
 
 ## 5. Check that Tether runs
+
+If you skipped step 4, go to the list of ways to start the desktop application, below in this
+step. The version check needs a terminal.
 
 If you used neither the **Tether Command Prompt** nor the PATH step, run the full-path command
 from step 4 instead. Otherwise, in the **Tether Command Prompt** or in a **new**
