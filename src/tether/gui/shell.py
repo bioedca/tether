@@ -765,18 +765,26 @@ def _keep_focus_in_sight(area: Any) -> None:
 
     Qt scrolls only as Tab goes from one control of the area to the next, and then to the
     current row of a table, not to the table. A click scrolls nothing: the control it is on
-    must not move away from the pointer.
+    must not move away from the pointer. Nor does a return from another window, when Qt gives
+    the focus back to the control that had it: the area stays where the user scrolled it (#2452).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     app = QtWidgets.QApplication
 
     class Follower(QtCore.QObject):
+        _last: Any = None  # the control of the area with the focus, kept while its window is left
+
         @QtCore.Slot(QtWidgets.QWidget, QtWidgets.QWidget)
         def follow(self, _old: Any, control: Any) -> None:
             area = self.parent()
+            if app.activeWindow() is not area.window():
+                return
+            if control is not None and not area.widget().isAncestorOf(control):
+                control = None
+            back, self._last = control is self._last, control
             clicked = app.mouseButtons() != QtCore.Qt.MouseButton.NoButton
-            if clicked or control is None or not area.widget().isAncestorOf(control):
+            if clicked or back or control is None:
                 return
             top = control.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
             # The top last, for a control that is higher than the area.
