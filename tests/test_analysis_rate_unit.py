@@ -25,7 +25,6 @@ import pytest
 from tether.services import run
 from tether.services.base import RequestRefused
 from tether.services.compositions import (
-    COMPOSITION_VERSION,
     OpenCompositionRequest,
     SaveCompositionRequest,
 )
@@ -280,7 +279,7 @@ def test_the_command_line_keeps_per_second_with_a_verified_interval(
     out = tmp_path / "dwell.json"
     assert main(_argv(out, path, "--rate-unit", "s")) == 0
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == COMPOSITION_VERSION
+    assert data["version"] == 5
     assert data["parameters"]["settings"] == {"rate_unit": "s"}
     assert main(["open-composition", str(out)]) == 0
     assert "  rates: in s^-1" in capsys.readouterr().out

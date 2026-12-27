@@ -34,6 +34,8 @@ parameters and each series' ``color``; a save writes it only for a composition t
 of them, and a file of an older version reads as the defaults.
 Version 5 (#941) adds the setting ``rate_unit``: a rate in s⁻¹ (``"s"``) or per frame
 (``"frame"``). A save writes it only for a composition that states the unit.
+Version 6 (#946) adds the setting ``footer``, the text under the plot; a save writes it only
+for a composition whose footer the user edited or hid.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
 ([`OpenCompositionResult.efficiency_refusal`][]), and why one that states a rate in s⁻¹ cannot
 ([`OpenCompositionResult.rate_refusal`][]), and the application refuses to open it.
@@ -87,12 +89,15 @@ __all__ = [
 COMPOSITION_FORMAT = "tether-plot-composition"
 #: The newest format version of a composition file this Tether writes. Version 2 (#1482)
 #: adds each series' ``include_stale``, version 3 (#1765) the parameter ``efficiency``,
-#: version 4 (#1975) the parameter ``settings`` and each series' ``color``, and version 5
-#: (#941) the setting ``rate_unit``; [`PlotComposition.from_dict`][] reads 1 to 5. A save
-#: writes the lowest version that holds the composition (#1649).
-COMPOSITION_VERSION = 5
+#: version 4 (#1975) the parameter ``settings`` and each series' ``color``, version 5 (#941)
+#: the setting ``rate_unit``, and version 6 (#946) the setting ``footer``;
+#: [`PlotComposition.from_dict`][] reads 1 to 6. A save writes the lowest version that holds
+#: the composition (#1649).
+COMPOSITION_VERSION = 6
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2, 3, 4, 5)
+_READ_VERSIONS = (1, 2, 3, 4, 5, 6)
+#: The first format version that has each setting newer than version 4.
+_SETTING_VERSIONS = {"rate_unit": 5, "footer": 6}
 #: The keys of one series entry, by format version.
 _SERIES_KEYS = {
     1: frozenset({"label", "selection"}),
@@ -100,6 +105,7 @@ _SERIES_KEYS = {
     3: frozenset({"label", "selection", "include_stale"}),
     4: frozenset({"label", "selection", "include_stale", "color"}),
     5: frozenset({"label", "selection", "include_stale", "color"}),
+    6: frozenset({"label", "selection", "include_stale", "color"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
@@ -110,6 +116,7 @@ _PARAMETER_KEYS = {
     3: frozenset({"model_name", "states", "efficiency"}),
     4: frozenset({"model_name", "states", "efficiency", "settings"}),
     5: frozenset({"model_name", "states", "efficiency", "settings"}),
+    6: frozenset({"model_name", "states", "efficiency", "settings"}),
 }
 _PRESET_BYS = ("condition", "movie", "source_file")
 #: The prefix of a preset series that includes its stale fits (``stale:all``, #1482).
@@ -179,15 +186,18 @@ class PlotComposition:
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 5
-        when it states the unit of a rate (#941); otherwise version 4,
-        with the parameter ``settings`` and the ``color`` of each series, when the plot has a
-        setting or a series a color (#1975); otherwise version 3, with the parameter
-        ``efficiency``, for a plot drawn in corrected E (#1765); otherwise version 2 when a
-        series includes its stale fits, and version 1, with no ``include_stale`` in any
-        series entry, when none does.
+        The form is of the lowest format version that holds the record (#1649): version 6 when
+        the footer is not the default one (#946); otherwise version 5 when it states the unit of
+        a rate (#941); otherwise version 4, with the parameter ``settings`` and the ``color`` of
+        each series, when the plot has a setting or a series a color (#1975); otherwise version 3,
+        with the parameter ``efficiency``, for a plot drawn in corrected E (#1765); otherwise
+        version 2 when a series includes its stale fits, and version 1, with no
+        ``include_stale`` in any series entry, when none does.
         """
-        if "rate_unit" in dict(self.settings):
+        settings = dict(self.settings)
+        if "footer" in settings:
+            version = 6
+        elif "rate_unit" in settings:
             version = 5
         elif self.settings or any(s.color is not None for s in self.series):
             version = 4
@@ -252,8 +262,9 @@ class PlotComposition:
             settings = parameters["settings"] if version >= 4 else {}
             if not isinstance(settings, Mapping):
                 raise ValueError("the parameter 'settings' must be an object")
-            if version < 5 and "rate_unit" in settings:
-                raise ValueError(f"a version {version} composition has no setting 'rate_unit'")
+            for name, first in _SETTING_VERSIONS.items():
+                if version < first and name in settings:
+                    raise ValueError(f"a version {version} composition has no setting {name!r}")
             states = parameters.get("states") or {}
             if not isinstance(states, Mapping) or not all(type(v) is int for v in states.values()):
                 raise ValueError("the parameter 'states' must map each option to an integer")
