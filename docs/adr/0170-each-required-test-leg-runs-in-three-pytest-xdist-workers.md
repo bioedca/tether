@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# 0170 — The required test legs run in three pytest-xdist workers, Linux once #2037 is fixed
+# 0170 — The required test legs run in three pytest-xdist workers
 
 - **Status:** accepted
 - **Date:** 2026-12-13
@@ -243,3 +243,40 @@ outcomes with a run of `main`.
 - Each worker builds the font list of matplotlib once while it collects the tests, because the
   three import matplotlib at the same moment. They build it side by side, so the leg waits about
   as long as for one list.
+
+## Amendment, 2026-12-27 — the Linux leg runs in three workers (#2075)
+
+The Linux leg takes the options of the macOS leg, `-n 3 --dist load --max-worker-restart 0`, in
+place of the six processes of ADR-0176. Its command stays under `coverage run` and now ends with
+`$TEST_WORKER_OPTIONS`. It has no shifts: the three workers run the whole leg. The Windows leg
+keeps its nine workers in three shifts. No test, marker, floor, budget, `faulthandler_timeout` or
+time limit changes.
+
+**Why it is safe now.**
+
+- **#2037**, the segmentation fault that kept this leg out of workers. A closed movie panel left
+  its OpenGL context current on the GUI thread. When the garbage collector freed that context on
+  a different thread, Qt kept a pointer to it and crashed at the next window that it destroyed.
+  PR #2193 releases the context when the panel closes. Ten Linux runs of the whole tier in three
+  workers under coverage then passed with no crash, in 17.5 to 28.6 minutes (run 51801012931).
+- **#2231**, the crash dump of a worker that was interrupted while it started. PR #2326 fixed it.
+- **The memory.** The runner has 16 GiB. The whole tier in three workers under coverage, on a
+  Linux machine with four cores and 16 GiB, held 1.9, 2.5 and 2.2 GiB in the workers and 0.3 GiB
+  in the controller at their peaks. So one shift fits.
+
+This change merges only after ten runs of the leg in workers pass at the head of its pull
+request. The description of that pull request records the time and the peak memory of each run,
+and the comparison of the test ids and outcomes with a run of `main`.
+
+**Each worker checks what its tests left open.** A process of a split run fails when its tests
+leave a project owner, a lock guard or a splash screen open (ADR-0176). The Linux leg was the
+last one that made this check. So each worker now reads the same three registries at its end and
+sends what it found to the controller, and the controller fails the run. The run names the
+worker and the registry, and not the test. The Windows and macOS legs make the check too.
+
+**Consequences.**
+
+- `tests/test_marker_contract.py` requires the workers on every leg, the shifts on Windows alone,
+  and refuses the variable of ADR-0176 on every leg.
+- The order of the tests in a Linux worker now differs between runs, as on the other two legs.
+- A run in workers on the computer of a developer makes the check of the registries too.

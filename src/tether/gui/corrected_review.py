@@ -11,6 +11,8 @@ holds its controls:
 
 * [`state_line`][] — the correction state in plain words and what to do next in it, which
   the Factor review dock shows too (#1969);
+* [`refusal_words`][] — a refusal of a command, with each name of a correction state in
+  those plain words (#2374);
 * [`review_text`][] — the words of the page for a
   [`ReviewStatus`][tether.services.review.ReviewStatus]: that state line, and the review
   snapshot in force or the last one stored;
@@ -37,7 +39,8 @@ other ``tether.gui`` pages.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import re
+from typing import TYPE_CHECKING, overload
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -59,6 +62,7 @@ __all__ = [
     "STATE_WORDS",
     "TITLE",
     "CorrectedReviewPage",
+    "refusal_words",
     "review_stale_warning",
     "review_text",
     "stale_warning",
@@ -123,6 +127,15 @@ STATE_WORDS: dict[str, tuple[str, str]] = {
         "review and apply it.",
     ),
 }
+_STATE_NAME = "|".join(STATE_WORDS)
+#: One name of a state, or a list of them, in a sentence, with the preposition before it. A name
+#: inside quotation marks or a path is a value of the user, so it is not one of these.
+_STATES_IN_TEXT = re.compile(
+    rf"(?:\b(?P<before>in|to|from) )?(?<![\w/\\.'\"“-])"
+    rf"(?P<names>(?:{_STATE_NAME})(?:, (?:{_STATE_NAME}))*)(?![\w/\\'\"”-]|\.\w)"
+)
+#: The number of an issue in brackets, such as " (#929)", at the end of a word of a sentence.
+_ISSUE_NUMBER = re.compile(r" \(#\d+\)(?=[,;:.]?(?:\s|$))")
 #: The way back from a stale approved version: the events of G03 and their buttons (#1840).
 _WAY_BACK = (
     f"The way back: apply it, then click {CHANGED_TEXT} and {AGAIN_TEXT} on this page, then "
@@ -137,6 +150,33 @@ def state_words(state: str) -> str:
     corrections has a table of the names and these words.
     """
     return STATE_WORDS.get(state, (state, ""))[0]
+
+
+def _quoted_states(match: re.Match[str]) -> str:
+    """Return the states of one match of ``_STATES_IN_TEXT`` in words, in quotation marks."""
+    states = [f"“{state_words(name)}”" for name in match["names"].split(", ")]
+    text = states[0] if len(states) == 1 else f"{', '.join(states[:-1])} or {states[-1]}"
+    if match["before"] is None:
+        return text
+    return f"{match['before']} the {'state' if len(states) == 1 else 'states'} {text}"
+
+
+@overload
+def refusal_words(refusal: str) -> str: ...
+@overload
+def refusal_words(refusal: None) -> None: ...
+@overload
+def refusal_words(refusal: str | None) -> str | None: ...
+def refusal_words(refusal: str | None) -> str | None:
+    """Return the text of a refusal as the window shows it (#2374); ``None`` stays ``None``.
+
+    The services name a correction state as the commands print it. Here each name becomes its
+    [`state_words`][] in quotation marks, so "in GAMMA_REVIEW" reads "in the state “the γ
+    evidence waits for your review”". An issue number in brackets goes.
+    """
+    if refusal is None:
+        return None
+    return _STATES_IN_TEXT.sub(_quoted_states, _ISSUE_NUMBER.sub("", refusal))
 
 
 def state_line(state: str | None) -> str:

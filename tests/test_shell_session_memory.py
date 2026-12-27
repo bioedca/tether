@@ -1389,6 +1389,167 @@ def test_a_layout_stored_before_the_traces_got_half_is_restored_as_it_was(
     assert _layout_by_section(second, qapp)[CURATE_SECTION] == wanted
 
 
+@pytest.fixture
+def restart(launch, qapp, monkeypatch):
+    """Close a shell and start the next one, whose window gets the size that the first had: Qt
+    shrinks a restored window to the screen, and that of the tests is 800 px wide."""
+    from pyqtgraph.Qt import QtWidgets
+
+    def _restart(first, project: Path, section: str = "curate"):
+        size = first.window.size()
+        first.close()
+        monkeypatch.setattr(
+            QtWidgets.QMainWindow,
+            "restoreGeometry",
+            lambda window, _geometry: (window.resize(size), True)[1],
+        )
+        second = launch()
+        second.set_section(section)
+        second.show()
+        _settle(qapp)
+        assert second.load_project(project) is not None
+        _settle(qapp)
+        return second
+
+    return _restart
+
+
+def _set_width(qapp, shell, dock, width: int) -> int:
+    """Give ``dock`` a width, as a drag of its border does; return the width it took."""
+    from pyqtgraph.Qt import QtCore
+
+    shell.window.resizeDocks([dock], [width], QtCore.Qt.Orientation.Horizontal)
+    _settle(qapp)
+    return dock.width()
+
+
+@pytest.mark.parametrize("first_session", ["reset-in-prepare", "no-project"])
+def test_the_traces_get_half_of_the_window_when_curate_first_shows_after_a_restart(
+    launch, restart, tmp_path, qapp, desktop_screen, first_session
+) -> None:
+    """The layout that the first session stores says nothing of Curate, whose docks never showed
+    after the reset, or at all: they are fitted now, as on a first start (#2289)."""
+    project = _store(tmp_path)
+    first = launch()
+    first.show()
+    _settle(qapp)
+    if first_session == "reset-in-prepare":
+        assert first.load_project(project) is not None
+        first.set_section("prepare")
+        _settle(qapp)
+        first.reset_layout_action.trigger()
+        _settle(qapp)
+
+    second = restart(first, project)
+    second.set_section("curate")
+    _settle(qapp)
+    traces = second.trace_dock.widget
+    widths = {dock.objectName(): dock.width() for dock in _shown_docks(second)}
+    assert {"curate-browser", "curate-overlap", "curate-ranker"} <= set(widths)
+    assert traces.isVisible()
+    assert 2 * traces.width() >= second.window.width(), (second.window.width(), widths)
+    # The list has the room for a whole row too, as on a first start.
+    table = second.molecule_list
+    assert table.viewport().width() >= table.horizontalHeader().length(), widths
+
+
+@pytest.mark.parametrize(
+    ("import_dock", "closed_from"),
+    [("not-shown", "curate"), ("shown", "curate"), ("dragged", "curate"), ("dragged", "prepare")],
+)
+def test_each_section_gets_its_own_dock_widths_back_after_a_restart(
+    launch, restart, tmp_path, qapp, desktop_screen, import_dock, closed_from
+) -> None:
+    """Qt stores one width for the left side, that of the section that showed at the close, and
+    the other section got it: an Import dock as narrow as the Browser (#2289)."""
+    project = _store(tmp_path)
+    first = launch()
+    first.show()
+    _settle(qapp)
+    assert first.load_project(project) is not None
+    _settle(qapp)
+    browser = _set_width(qapp, first, first.browser_dock, first.browser_dock.width() // 2)
+    wanted = None
+    if import_dock != "not-shown":
+        first.set_section("prepare")
+        _settle(qapp)
+        (dock,) = first.section_docks("prepare")
+        wanted = dock.width()
+        if import_dock == "dragged":
+            wanted = _set_width(qapp, first, dock, wanted + 60)
+        first.set_section(closed_from)
+        _settle(qapp)
+
+    second = restart(first, project)
+    assert second.browser_dock.width() == browser
+    second.set_section("prepare")
+    _settle(qapp)
+    (dock,) = second.section_docks("prepare")
+    assert dock.width() >= _needed_width(second, dock) > browser
+    assert wanted is None or dock.width() == wanted
+    second.set_section("curate")
+    _settle(qapp)
+    assert second.browser_dock.width() == browser
+
+
+@pytest.mark.parametrize("opens_in", ["curate", "prepare"])
+def test_a_layout_stored_without_section_widths_keeps_those_of_curate(
+    launch, restart, prefs, tmp_path, qapp, desktop_screen, opens_in
+) -> None:
+    """A version before #2289 stored the layout: Curate shows as it was, and the Import dock
+    gets the width it needs, also when a start opens in Prepare."""
+    import json
+
+    from tether.gui.shell import TetherShell
+
+    project = _store(tmp_path)
+    first = launch()
+    first.show()
+    _settle(qapp)
+    assert first.load_project(project) is not None
+    _settle(qapp)
+    browser = _set_width(qapp, first, first.browser_dock, first.browser_dock.width() // 2)
+    save = TetherShell._save_layout
+
+    def save_as_before(shell) -> None:
+        save(shell)
+        data = json.loads(prefs.read_text(encoding="utf-8"))
+        del data["layout"]["side_widths"]
+        prefs.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(TetherShell, "_save_layout", save_as_before)
+        second = restart(first, project, opens_in)
+    if opens_in == "curate":
+        assert second.browser_dock.width() == browser
+        second.set_section("prepare")
+        _settle(qapp)
+    (dock,) = second.section_docks("prepare")
+    assert dock.width() >= _needed_width(second, dock) > browser
+    # Closed from Prepare: the next start still has the width of Curate, seen before or not.
+    third = restart(second, project)
+    assert third.browser_dock.width() == browser
+
+
+def test_a_dock_built_later_keeps_the_widths_of_a_restored_layout(
+    launch, restart, tmp_path, qapp, desktop_screen
+) -> None:
+    """A dock that joins the section, as Similar traces does, does not undo a width that the
+    user set after the restart (#2289)."""
+    project = _store(tmp_path)
+    first = launch()
+    first.show()
+    _settle(qapp)
+    assert first.load_project(project) is not None
+    _settle(qapp)
+    second = restart(first, project)
+    browser = _set_width(qapp, second, second.browser_dock, second.browser_dock.width() // 2)
+    right = second._overlap_dock_widget.width()
+    _attach_wide_movie_dock(second)
+    _settle(qapp)
+    assert (second.browser_dock.width(), second._overlap_dock_widget.width()) == (browser, right)
+
+
 # --- curator name -----------------------------------------------------------------------------
 
 

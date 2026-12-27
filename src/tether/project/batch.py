@@ -2110,8 +2110,9 @@ def run_batch_into(
     experiment into one file for each movie). Each movie's extract stage appends it to
     ``project`` with [`add_movie_to_project`][tether.project.extract.add_movie_to_project]
     under the project's writer lock (ADR-0117); the first movie creates the project when
-    it does not exist yet. Movies stay isolated: a failed append leaves the project as it
-    was and the queue goes on.
+    it does not exist yet, or when a killed publish left only its empty file there (#2366).
+    Movies stay isolated: a failed append leaves the project as it was and the queue goes
+    on.
 
     The extract checkpoint is the movie's content. A movie whose ``sha256`` is already in
     ``/movies`` is ``skipped``, so a re-run appends no movie twice, and two copies of one
@@ -2391,6 +2392,8 @@ def _do_append(
     project is never created again, and a skip, or the append under the writer lock,
     refuses a project that no longer holds it ([`refuse_replaced_project`][], #1777).
     """
+    from tether.project.batch_inputs import _is_free  # noqa: PLC0415
+
     refused = _refused_reader(job)  # before the project is read, as in _do_extract
     if refused is not None:
         rec.record(STAGE_EXTRACT, STATUS_FAILED, error=refused)
@@ -2413,7 +2416,7 @@ def _do_append(
                 return None
         return _skip_present(rec, project, existing)
     refuse = policy == POLICY_FAIL
-    creating = anchor is None and not os.path.lexists(project)
+    creating = anchor is None and _is_free(project)
     try:
         if creating:
             # A new path is published only while it is still absent, so no lock is
@@ -2456,7 +2459,7 @@ def _do_append(
             if existing is not None:
                 return _skip_present(rec, project, existing)
     except Exception as exc:  # ExtractionError, a lost lock, any lower-level failure
-        if creating and os.path.lexists(project):
+        if creating and not _is_free(project):
             # An unguarded creation may have lost a race to another writer whose project
             # now sits at the path; the run must not stamp that one.
             rec.canonical_write_safe = False
