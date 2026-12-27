@@ -373,7 +373,7 @@ _CHANNELS, _DETECTION, _REGISTRATION, _COLOC, _APERTURES = OPTION_GROUPS
 
 #: The label, unit, tooltip and group of each option, by its code name (#1946). A test fails
 #: when a field of the extraction profile has no entry. The units are those of
-#: ``ExtractionFields``; the extraction guide lists each label beside its code name.
+#: ``ExtractionFields``; the documentation lists each label beside its code name.
 OPTION_TEXTS: dict[str, OptionText] = {
     "donor_side": OptionText(
         "Donor half",
