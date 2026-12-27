@@ -164,6 +164,7 @@ def test_an_open_window_takes_the_edges_of_a_new_theme(themed, qtbot) -> None:
     window.grab(), menu.grab()
     for name in ("dark", "tokyo-night", "light"):
         theme.set_mode(name)
+        themed.processEvents()  # Qt can give a window its new palette with a posted event
         assert window.grab().toImage() == _options(qtbot)[0].grab().toImage(), name
         assert menu.grab().toImage() == _menu(qtbot).grab().toImage(), name
 
