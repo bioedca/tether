@@ -98,6 +98,35 @@ def test_export_writes_the_bytes_of_the_first_export(exported, tmp_path, capsys)
     assert _bytes(path) == before
 
 
+def test_a_write_that_fails_leaves_no_folder(exported, tmp_path, monkeypatch, capsys) -> None:
+    path, _, _ = exported
+    text = snap.ResultSnapshot.table
+
+    def table(self, name):
+        (tmp_path / "out").mkdir(exist_ok=True)  # another program makes it now
+        return text(self, name)
+
+    argv = ["results", "export", str(path), "1", "-o", str(tmp_path / "out")]
+    with monkeypatch.context() as m:
+        m.setattr(snap.ResultSnapshot, "table", table)
+        assert main(argv) == 1
+    assert (tmp_path / "out").is_dir()
+    (tmp_path / "out").rmdir()
+
+    opened = Path.open
+
+    def refuse_the_record(self, *args, **kwargs):
+        if self.name == "result-1.json":
+            raise OSError("no space left")
+        return opened(self, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "open", refuse_the_record)
+        assert main(argv) == 1
+    assert "no space left" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
 def test_a_copy_without_the_tables_says_so_and_writes_nothing(exported, tmp_path, capsys) -> None:
     path, keys, _ = exported
     copy = tmp_path / "copy.tether"

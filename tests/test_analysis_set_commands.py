@@ -9,6 +9,7 @@ caller gets, and a CSV file assigns the movies to biological replicates.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -151,7 +152,7 @@ def test_a_choice_that_is_not_there_is_refused_and_leaves_no_link(one, tmp_path,
     )
     assert "no analysis set 'no'" in _refused(capsys, "set", "add", str(path), "no", "--all")
     remove = ("set", "remove", str(path), "WT", "--molecule", "no")
-    assert "has no member of the project one.tether" in _refused(capsys, *remove)
+    assert "has nothing of the project one.tether" in _refused(capsys, *remove)
     assert main([*add, "--molecule", keys[0]]) == 0
     assert "the set has no molecule no" in _refused(capsys, *remove)
     assert sets.read_project_links(path) == {}
@@ -186,6 +187,10 @@ def test_a_group_takes_conditions_of_two_projects_and_gives_them_back(two, capsy
     assert set(_set(path).definition.groups["both"]) == {(OWNER, condition), (ref, condition)}
 
     assert "is in 2 groups" in _refused(capsys, *base, "more", *choice)
+    away = str(path.with_name("away.tether"))
+    path.with_name("away.tether").write_bytes(path.read_bytes())
+    err = _refused(capsys, *base, "both", *choice, "--from", away, "--remove")
+    assert "has nothing of the project away.tether" in err
     capsys.readouterr()
     assert main([*base, "both", *choice, "--remove"]) == 0
     assert "the group 'both' has 1 condition(s)" in capsys.readouterr().out
@@ -356,6 +361,31 @@ def test_a_project_that_is_open_elsewhere_is_not_changed(one, capsys) -> None:
         assert lock.read_lock(path) is not None
     finally:
         held.release_lock()
+
+
+def test_two_threads_of_one_window_lose_no_change(one, monkeypatch) -> None:
+    path, keys = one
+    held = Project.open(path)
+
+    def add(key: str) -> None:
+        request = service.SetAddRequest(project=str(path), analysis_set="WT", molecules=(key,))
+        service.run_held(request, held)
+
+    others = []
+    link = sets.link_project
+
+    def link_while_another_adds(*args):
+        if not others:
+            others.append(threading.Thread(target=add, args=(keys[1],)))
+            others[0].start()
+            others[0].join(0.5)  # it waits for the first change to be stored
+        return link(*args)
+
+    monkeypatch.setattr(sets, "link_project", link_while_another_adds)
+    with held.write_lock():
+        add(keys[0])
+        others[0].join(10)
+    assert set(_set(path).definition.members[OWNER]) == set(keys[:2])
 
 
 def test_a_recipe_changes_a_set_only_with_a_policy(one, tmp_path) -> None:

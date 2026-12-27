@@ -16,6 +16,7 @@ No command here writes a project. The commands import the core only when they ru
 from __future__ import annotations
 
 import dataclasses
+import shutil
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, ClassVar
 
@@ -156,9 +157,13 @@ def run_export(request: ResultsExportRequest) -> ResultsExportResult:
         raise CommandFailed(f"a table of the result {result.version} has a file name with a folder")
     try:
         folder.mkdir(parents=True)
+    except OSError as exc:
+        raise CommandFailed(f"cannot make the folder {folder}: {exc}") from exc
+    try:
         for path, content in [*files, (record, result.document.encode())]:
             with path.open("xb") as fh:  # two files with one name are refused
                 fh.write(content)
     except OSError as exc:
+        shutil.rmtree(folder, ignore_errors=True)  # no incomplete result stays
         raise CommandFailed(f"cannot write the result to {folder}: {exc}") from exc
     return ResultsExportResult(shown.project, result, tables, record)

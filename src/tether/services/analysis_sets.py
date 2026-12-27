@@ -36,6 +36,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
         ProjectLink,
     )
     from tether.project.core import Project
+    from tether.project.correction_states import Actor
 
 __all__ = [
     "FILTERS",
@@ -272,8 +273,8 @@ def _one_of(texts: Sequence[str], names: Mapping[str, str], what: str, where: st
     return out
 
 
-def _reference(owner: Path, path: Path, references: Iterable[str]) -> str | None:
-    """Return the one of ``references`` whose project is, or was, at ``path`` (a read)."""
+def _reference(owner: Path, path: Path, before: AnalysisSetDefinition) -> str:
+    """Return the reference of the set for the project that is, or was, at ``path``, or refuse."""
     from tether.project.analysis_sets import (
         OWNER,
         _reference_at,
@@ -281,13 +282,14 @@ def _reference(owner: Path, path: Path, references: Iterable[str]) -> str | None
         read_project_links,
     )
 
-    if _same_file(owner, path):
-        return OWNER if OWNER in references else None
-    if path.is_file() and (ref := _reference_at(owner, path)) in references:
-        return ref
     links = read_project_links(owner)
-    there = (ref for ref in references if ref != OWNER and _same_file(links[ref].path, path))
-    return next(there, None)
+    paths = {ref: owner if ref == OWNER else links[ref].path for ref in before.references}
+    found = [ref for ref, stored in paths.items() if _same_file(stored, path)]
+    if len(found) > 1 and path.is_file():  # another project is now where one that moved was
+        found = [ref for ref in found if ref == _reference_at(owner, path)] or found
+    if not found:
+        raise RequestRefused(f"the set {before.name!r} has nothing of the project {path.name}")
+    return found[0]
 
 
 def _available(path: Path) -> Path:
@@ -358,9 +360,7 @@ def _add(request: SetAddRequest, project: Project, before: AnalysisSetDefinition
 
 def _remove(request: SetRemoveRequest, project: Project, before: AnalysisSetDefinition) -> _Change:
     path = Path(request.source or project.path)
-    ref = _reference(project.path, path, before.references)
-    if ref is None:
-        raise RequestRefused(f"the set {before.name!r} has no member of the project {path.name}")
+    ref = _reference(project.path, path, before)
     old = set(before.members.get(ref, ()))
     keys, notes = _chosen(path, request, old)
     after = dataclasses.replace(before, members={**before.members, ref: tuple(old - keys)})
@@ -387,7 +387,7 @@ def _group(request: SetGroupRequest, project: Project, before: AnalysisSetDefini
     ids = _one_of(request.conditions, labels, "condition", path.name)
     pairs = set(before.groups.get(request.group, ()))
     if request.remove:
-        ref = _reference(project.path, path, before.references)
+        ref = _reference(project.path, path, before)
         pairs -= {(ref, i) for i in ids}
     else:
         ref = link_project(project, path)
@@ -488,34 +488,45 @@ def run_held(request: _SetRequest, project: Project) -> SetChangeResult | SetFre
     tether.services.base.CommandFailed
         A project cannot be read, or the lock or the write failed.
     """
-    from tether.project import analysis_sets as core
+    from tether.project.correction_states import _transition_lock
     from tether.project.lock import LockError
     from tether.services.curation_finish import _actor
 
     actor = _actor(request.by, request.policy, "a change of an analysis set")
-    path = project.path
     try:
-        if isinstance(request, SetCreateRequest):
-            definition = core.AnalysisSetDefinition(
-                name=request.name,
-                mode=request.mode,  # type: ignore[arg-type]
-                molecule_filter=request.molecule_filter.replace("-", "_"),  # type: ignore[arg-type]
-                scope=request.scope.replace("-", "_"),  # type: ignore[arg-type]
-                kinetic=request.kinetic,
-            )
-            saved = core.save_analysis_set(project, definition, actor)
-            return SetChangeResult(path, saved, "made the set, with no member")
-        before = find_set(path, request.analysis_set)  # type: ignore[attr-defined]
-        if isinstance(request, SetFreezeRequest):
-            earlier = len(core.read_analysis_set_versions(path, before.set_id))
-            version = core.freeze_analysis_set(project, before.set_id, actor)
-            return SetFreezeResult(path, version, created=version.version > earlier)
-        definition, text, notes = _CHANGES[type(request)](request, project, before.definition)
-        after = core.save_analysis_set(project, definition, actor, set_id=before.set_id)
+        # From the read of the set to its new revision: another thread can hold the same writer
+        # lock, and neither may store a set without the change of the other.
+        with _transition_lock(project.path):
+            return _change(request, project, actor)
     except (LockError, OSError) as exc:
         raise CommandFailed(f"the analysis set was not stored: {exc}") from exc
     except (ValueError, KeyError) as exc:
         raise RequestRefused(str(exc.args[0]) if exc.args else str(exc)) from exc
+
+
+def _change(
+    request: _SetRequest, project: Project, actor: Actor
+) -> SetChangeResult | SetFreezeResult:
+    from tether.project import analysis_sets as core
+
+    path = project.path
+    if isinstance(request, SetCreateRequest):
+        definition = core.AnalysisSetDefinition(
+            name=request.name,
+            mode=request.mode,  # type: ignore[arg-type]
+            molecule_filter=request.molecule_filter.replace("-", "_"),  # type: ignore[arg-type]
+            scope=request.scope.replace("-", "_"),  # type: ignore[arg-type]
+            kinetic=request.kinetic,
+        )
+        saved = core.save_analysis_set(project, definition, actor)
+        return SetChangeResult(path, saved, "made the set, with no member")
+    before = find_set(path, request.analysis_set)  # type: ignore[attr-defined]
+    if isinstance(request, SetFreezeRequest):
+        earlier = len(core.read_analysis_set_versions(path, before.set_id))
+        version = core.freeze_analysis_set(project, before.set_id, actor)
+        return SetFreezeResult(path, version, created=version.version > earlier)
+    definition, text, notes = _CHANGES[type(request)](request, project, before.definition)
+    after = core.save_analysis_set(project, definition, actor, set_id=before.set_id)
     return SetChangeResult(path, after, text, notes, changed=after.revision != before.revision)
 
 
