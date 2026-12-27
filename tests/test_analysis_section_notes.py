@@ -100,16 +100,19 @@ def test_the_line_is_whole_on_a_canvas_of_each_width(qtbot, project, width) -> N
 
 
 @pytest.mark.parametrize("size", [(6.4, 4.8), (2.96, 3.0), (2.96, 1.8)])
-def test_the_count_of_a_state_number_plot_lies_on_no_bar(size) -> None:
-    both = [np.array([0, 1, 1, 0])] * 9
-    figure = render_state_number(state_number_counts([*both, np.zeros(4, dtype=int)]))
+@pytest.mark.parametrize(
+    ("more", "words"), [([], "N = 10"), ([np.arange(4)], "N = 11 (1 out of range)")]
+)
+def test_the_count_of_a_state_number_plot_lies_on_no_bar(size, more, words) -> None:
+    paths = [np.array([0, 1, 1, 0])] * 9 + [np.zeros(4, dtype=int), *more]
+    figure = render_state_number(state_number_counts(paths, states_high=2))
     axes = figure.axes[0]
     assert [bar.get_height() for bar in axes.patches][-1] == 9  # the last bar is the highest
     axes.set_ylim(0, 9)  # the user can set this range
     figure.set_size_inches(size)
     figure.draw_without_rendering()
-    note = _note(figure, "N = 10")
-    assert note.get_text() == "N = 10"
+    note = _note(figure, "N = ")
+    assert note.get_text() == words
     assert not any(note.get_window_extent().overlaps(b.get_window_extent()) for b in axes.patches)
     _assert_inside(figure, note)
 
@@ -137,3 +140,60 @@ def test_long_lines_wrap_and_the_height_they_add_is_known() -> None:
 
     assert note.get_text().split("\n") == said  # the words stay
     assert figure.axes[0].title.get_fontsize() == 9  # as the caller set it
+
+
+@pytest.fixture(scope="module")
+def replicates(tmp_path_factory):
+    """A store of six movies, three biological replicates, and two layers of three movies each."""
+    from _analysis_store import build_replicate_store
+    from tether.analysis.replicates import ReplicateAssignment
+    from tether.analysis.saved_selection import SavedSelection
+    from tether.imaging.extract import read_molecules
+    from tether.services.plots import PlotSeries
+
+    built, movies = build_replicate_store(tmp_path_factory.mktemp("notes"))
+    path = built.path
+    days = ReplicateAssignment({m: f"day {i // 2}" for i, m in enumerate(movies)})
+    keys = [k.decode() for k in read_molecules(path)["molecule_key"]]
+    halves = {"first": keys[:18], "last": keys[18:]}
+    layers = [PlotSeries(name, SavedSelection(name, path, k)) for name, k in halves.items()]
+    return path, days, [PlotSeries("All molecules")], layers
+
+
+def _draw_as_the_page_does(figure, width: int) -> None:
+    """Draw at ``width`` pixels, with the height that the page gives the preview."""
+    figure.set_dpi(100)
+    for _ in range(2):  # the page reads the height of the footer after a draw
+        figure.set_size_inches(width / 100, (200 + footer_height(figure)) / 100)
+    figure.draw_without_rendering()
+
+
+@pytest.mark.parametrize("width", [296, 640])
+def test_the_intervals_of_replicates_lie_under_the_count_and_inside(replicates, width) -> None:
+    from tether.services.plots import compose_plot
+
+    path, days, all_molecules, _layers = replicates
+    options = {"model_name": "vbconhmm", "intervals": True, "replicates": days}
+    figure = compose_plot(path, "population_state_number", all_molecules, **options).figure
+    note = _note(figure, "N = 36")
+    count, interval = note.get_text().split("\n")
+    assert count == "N = 36" and "3 biological replicates (nested)" in interval
+    _draw_as_the_page_does(figure, width)
+    _assert_inside(figure, note)
+
+
+def test_the_lines_of_two_layers_leave_the_plot_its_height(replicates) -> None:
+    from tether.services.plots import compose_plot
+
+    path, _days, _all, layers = replicates
+    options = {"model_name": "vbconhmm", "intervals": True}
+    figure = compose_plot(path, "population_model_gaussian_overlay", layers, **options).figure
+    note = _note(figure, "first: ")
+    assert note.get_text().count("\n") == 5  # for each layer, the interval and two states
+    heights = []
+    for width in (640, 296):
+        _draw_as_the_page_does(figure, width)
+        _assert_inside(figure, note)
+        heights.append(figure.axes[0].bbox.height)
+    assert note.added_lines() >= 2  # the narrow figure wraps them
+    assert heights[1] == pytest.approx(heights[0], abs=6)
