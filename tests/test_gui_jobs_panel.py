@@ -503,7 +503,7 @@ def test_a_preview_and_an_extraction_of_the_page_are_jobs(
         gate.wait(timeout=5)
         raise RuntimeError("no spots")
 
-    def fake_run(request):
+    def fake_run(request, **_observers):
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(preview_service, "run_preview", fake_preview)
@@ -524,7 +524,7 @@ def test_a_preview_and_an_extraction_of_the_page_are_jobs(
     extraction = log.jobs[-1]
     assert extraction.name == "Extraction of movie.tif"
     assert extraction.result_line == "Extraction failed: disk full"
-    assert extraction.cancel_action is None  # the extract command takes no cancel
+    assert extraction.cancellable  # with a Cancel, as the preview (#354)
     extraction.go_to()  # Go to result opens the project the extraction writes
     assert opened == [tmp_path / "new.tether"]
 

@@ -19,6 +19,18 @@ True
 
 from __future__ import annotations
 
+from tether.services.analysis_sets import (
+    SetAddRequest,
+    SetChangeResult,
+    SetCreateRequest,
+    SetFreezeRequest,
+    SetFreezeResult,
+    SetGroupRequest,
+    SetRemoveRequest,
+    SetReplicatesRequest,
+    SetShowRequest,
+    SetShowResult,
+)
 from tether.services.approve import ApproveRequest, ApproveResult
 from tether.services.base import (
     CommandFailed,
@@ -112,6 +124,21 @@ from tether.services.registry import (
 )
 from tether.services.review import FinishReviewRequest, FinishReviewResult
 from tether.services.scan import ScanRequest, ScanResult, ScanRetryRequest
+from tether.services.scan_compare import (
+    FitListResult,
+    FitReportResult,
+    ListFitsRequest,
+    ReportFitsRequest,
+    SelectFitRequest,
+    SelectFitResult,
+)
+from tether.services.snapshots_read import (
+    ResultsExportRequest,
+    ResultsExportResult,
+    ResultsListRequest,
+    ResultsListResult,
+    ResultsShowRequest,
+)
 
 __all__ = [
     "COMMANDS",
@@ -151,18 +178,21 @@ __all__ = [
     "DepositUploadResult",
     "ExtractRequest",
     "ExtractResult",
+    "ExtractionFields",
+    "ExtractionProfile",
     "FinishReviewRequest",
     "FinishReviewResult",
+    "FitListResult",
+    "FitReportResult",
     "HandOffRequest",
     "HandOffResult",
     "IdealizeRequest",
     "IdealizeResult",
     "ImportRequest",
     "ImportResult",
-    "ExtractionFields",
-    "ExtractionProfile",
     "LabelRejectRequest",
     "LabelRejectResult",
+    "ListFitsRequest",
     "MapCheckRequest",
     "MapCheckResult",
     "MapCreateRequest",
@@ -179,9 +209,15 @@ __all__ = [
     "PackageVerifyResult",
     "ReextractRequest",
     "ReextractResult",
+    "ReportFitsRequest",
     "Request",
     "RequestError",
     "RequestRefused",
+    "ResultsExportRequest",
+    "ResultsExportResult",
+    "ResultsListRequest",
+    "ResultsListResult",
+    "ResultsShowRequest",
     "ReturnLegRequest",
     "ReturnLegResult",
     "SaveCompositionRequest",
@@ -189,8 +225,20 @@ __all__ = [
     "ScanRequest",
     "ScanResult",
     "ScanRetryRequest",
+    "SelectFitRequest",
+    "SelectFitResult",
     "ServiceCommand",
     "ServiceError",
+    "SetAddRequest",
+    "SetChangeResult",
+    "SetCreateRequest",
+    "SetFreezeRequest",
+    "SetFreezeResult",
+    "SetGroupRequest",
+    "SetRemoveRequest",
+    "SetReplicatesRequest",
+    "SetShowRequest",
+    "SetShowResult",
     "SidecarUnavailable",
     "command",
     "profile_from_text",

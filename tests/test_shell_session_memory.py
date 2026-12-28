@@ -368,10 +368,18 @@ def test_reset_layout_returns_the_window_to_its_first_place(launch, qapp, usable
 @pytest.fixture
 def two_screens(monkeypatch, qapp):
     """Two screens side by side: ``large`` at scale 1 and ``small`` at 1.5, which a screen reports
-    as 2. ``go_to`` has the desktop put a window on one of them, as Wayland tells it to Qt."""
+    as 2. ``go_to`` has the desktop put a window on one of them, as Wayland tells it to Qt.
+
+    The first window waits ten minutes for its screen, so that a slow computer does not end the
+    wait before a test moves the window (#2556). ``real_wait`` gives it the wait of Tether."""
     from types import SimpleNamespace
 
     from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui import shell as shell_module
+
+    real_wait = shell_module._FIRST_SCREEN_MS
+    monkeypatch.setattr(shell_module, "_FIRST_SCREEN_MS", 600_000)
 
     def _screen(area: tuple[int, int, int, int], scale: float) -> SimpleNamespace:
         return SimpleNamespace(
@@ -391,6 +399,7 @@ def two_screens(monkeypatch, qapp):
         _settle(qapp)
 
     screens.go_to = _go_to
+    screens.real_wait = lambda: monkeypatch.setattr(shell_module, "_FIRST_SCREEN_MS", real_wait)
     return screens
 
 
@@ -433,6 +442,7 @@ def test_the_first_window_gets_the_size_of_the_screen_it_shows_on(
 def test_a_window_moved_to_another_screen_later_keeps_its_size(
     launch, qapp, qtbot, two_screens
 ) -> None:
+    two_screens.real_wait()
     shell = launch()
     shell.show()
     _settle(qapp)
@@ -448,6 +458,7 @@ def test_a_window_that_the_desktop_gave_another_size_keeps_it(launch, qapp, two_
     shell.show()
     _settle(qapp)
     shell.window.resize(1360, 740)
+    assert shell._first_screen_timer.isActive()  # else any window would keep its size
     two_screens.go_to(shell.window, two_screens.small)
     assert (shell.window.width(), shell.window.height()) == (1360, 740)
 
