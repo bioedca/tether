@@ -20,10 +20,20 @@ The caller decides what the result means, for example that a result for a molecu
 longer selected is not drawn. A task that
 [`TaskService.abandon`][tether.gui.task_service.TaskService.abandon] forgets keeps running. Its
 future settles later, and a caller that holds a lock for the task waits on that future.
+
+**The garbage collector stays on the main thread** (#2489). Python runs it on the thread that
+makes the object that makes it due. On a worker thread it can destroy a Qt object: that takes
+Qt's lock for signals and then waits for Python's interpreter lock. A main thread that connects
+a signal at that moment holds the second and waits for the first, so both wait for good. While
+work runs, [`collect_on_main_thread`][] therefore turns the automatic collections off and makes
+them from a timer of the main thread.
 """
 
 from __future__ import annotations
 
+import gc
+import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 from tether.gui.tasks import BackgroundTask, TaskOutcome, TaskRunner
@@ -34,7 +44,82 @@ if TYPE_CHECKING:
 
     from tether.gui.tasks import Job, JobLog
 
-__all__ = ["TaskService"]
+__all__ = ["TaskService", "collect_on_main_thread"]
+
+#: How often the main thread looks whether a collection is due while work runs.
+_COLLECT_MS = 100
+#: The least time from the start of the work, or from the last pass over all objects, to the next
+#: such pass. With 5,000 molecules open, one stops the window for about half a second. Python's own
+#: rule waits until the objects have grown by a quarter, but it does not give that number.
+_FULL_PASS_S = 60.0
+
+
+class _MainThreadCollector:
+    """Run Python's garbage collector from a main-thread timer while other threads work."""
+
+    def __init__(self) -> None:
+        self._working: list[threading.Event] = []  # one for each piece of work, set at its end
+        self._timer: Any = None
+        self._was_on = False
+        self._full_from = 0.0
+
+    def hold(self) -> Callable[[], None]:
+        if self._timer is None:
+            from pyqtgraph.Qt import QtCore
+
+            self._was_on = gc.isenabled()
+            gc.disable()
+            self._full_from = time.monotonic() + _FULL_PASS_S
+            self._timer = QtCore.QTimer()
+            self._timer.setInterval(_COLLECT_MS)
+            self._timer.timeout.connect(self.check)
+            self._timer.start()
+        ended = threading.Event()
+        self._working.append(ended)
+        return ended.set
+
+    def check(self) -> None:
+        """Collect what is due, and restore the setting when no work runs any more."""
+        if self._was_on:
+            self._collect()
+        # A worker still runs a few lines after it said that its work ended, so the setting
+        # waits for the look after the one that finds the last work ended.
+        seen, self._working = self._working, [w for w in self._working if not w.is_set()]
+        if seen or self._timer is None:
+            return
+        self._timer.stop()
+        self._timer = None
+        if self._was_on:
+            gc.enable()
+
+    def _collect(self) -> None:
+        limits, counts = gc.get_threshold(), gc.get_count()
+        if not limits[0] or counts[0] <= limits[0]:  # a limit of 0 turns the collector off
+            return
+        if counts[2] > limits[2] and time.monotonic() >= self._full_from:
+            gc.collect()
+            self._full_from = time.monotonic() + _FULL_PASS_S
+        else:
+            gc.collect(1 if counts[1] > limits[1] else 0)
+
+
+_collector = _MainThreadCollector()
+
+
+def collect_on_main_thread() -> Callable[[], None]:
+    """Keep the garbage collector on the main thread until the returned function is called.
+
+    Call it on the main thread, before the work starts on another thread, and call what it
+    returns when the work ends. That function can be called on any thread, and more than once.
+    Several pieces of work can run at the same time: the collector gets the setting it had
+    before the first of them, on the main thread, after the last one ends.
+
+    Returns
+    -------
+    callable
+        Says that the work has ended. It holds nothing of the work or of its result.
+    """
+    return _collector.hold()
 
 
 class TaskService:
@@ -155,17 +240,25 @@ class TaskService:
         shown = label is not None and self._indicator is not None
         if shown:
             self._indicator.start(label)
-        task = self._runner.submit(
-            fn,
-            *args,
-            context=context,
-            cancellable=cancellable,
-            reports_progress=reports_progress,
-        )
+        ended = collect_on_main_thread()
+        try:
+            task = self._runner.submit(
+                fn,
+                *args,
+                context=context,
+                cancellable=cancellable,
+                reports_progress=reports_progress,
+            )
+        except BaseException:
+            ended()
+            raise
         if task is None:  # pragma: no cover - the busy check above refuses first
+            ended()
             if shown:
                 self._indicator.stop()
             return None
+        # Also for a task that is abandoned: its work runs on.
+        task.future.add_done_callback(lambda _future: ended())
         self._on_finished = on_finished
         self._shown = shown
         cancel_action = (cancel or self.cancel) if cancellable else None

@@ -32,9 +32,11 @@ runs the check at once; unticking it stores *declined*.
 and, when allowed, starts a daemon thread; it returns at once. The thread runs
 [`tether.gui.update_check.check_for_update`][] and leaves the result in a queue that the GUI
 thread reads while a thread runs. The threads touch no Qt object, so the window can close, and
-free the notice, at any moment of their work (#2368). Whatever goes wrong there, the user sees
-nothing: no dialog, no status message, no bar. A slow or dead network therefore cannot delay
-the window, and a thread still waiting when the application quits does not keep it alive.
+free the notice, at any moment of their work (#2368). While they run, the garbage collector
+stays on the GUI thread (#2489, [`tether.gui.task_service.collect_on_main_thread`][]). Whatever
+goes wrong there, the user sees nothing: no dialog, no status message, no bar. A slow or dead
+network therefore cannot delay the window, and a thread still waiting when the application quits
+does not keep it alive.
 
 **One notice per run.** A newer release produces exactly one bar; dismissing it hides it for
 the rest of the session. It is not remembered: the store holds only the consent answer
@@ -99,6 +101,7 @@ from pathlib import Path
 from typing import Any
 
 from tether.gui import app_settings, messages
+from tether.gui.task_service import collect_on_main_thread
 from tether.gui.update_check import RELEASES_PAGE, Version, check_for_update
 
 __all__ = [
@@ -757,9 +760,26 @@ def _make_notice_class() -> type:
                     result = None
                 inbox.put(("result", result))
 
-            self._thread = threading.Thread(target=run, name="tether-update-check", daemon=True)
-            self._thread.start()
+            self._thread = self._start_thread(run, "tether-update-check")
+
+        def _start_thread(self, run: Callable[[], None], name: str) -> threading.Thread:
+            """Run ``run`` on a thread, with the garbage collector kept on this one (#2489)."""
+            ended = collect_on_main_thread()
+
+            def work() -> None:
+                try:
+                    run()
+                finally:
+                    ended()
+
+            thread = threading.Thread(target=work, name=name, daemon=True)
+            try:
+                thread.start()
+            except BaseException:
+                ended()
+                raise
             self._reader.start()
+            return thread
 
         def _read_inbox(self) -> None:
             """Act on what the threads have left; stop reading once none can leave more."""
@@ -796,9 +816,7 @@ def _make_notice_class() -> type:
             return self._job_thread is not None and self._job_thread.is_alive()
 
         def _run_job(self, run: Callable[[], None], name: str) -> None:
-            self._job_thread = threading.Thread(target=run, name=name, daemon=True)
-            self._job_thread.start()
-            self._reader.start()
+            self._job_thread = self._start_thread(run, name)
 
         def _discard_download(self) -> None:
             folder, self._download_folder = self._download_folder, None
