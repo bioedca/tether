@@ -948,10 +948,13 @@ def test_a_load_first_releases_the_lock_that_the_old_session_left(
             assert new.unavailable is None
         else:
             assert new.unavailable.startswith("Tether itself still has the model's lock")
+            new.unavailable = "the project's lock was lost"  # a later reason stays
+            lock.lock_path(path).write_bytes(record)
+            old.close()
+            assert not new.follow_release()
+            assert not new.owner and new.unavailable == "the project's lock was lost"
     finally:
         new.close()
-        if state == "unreadable":
-            lock.lock_path(path).write_bytes(record)
         old.close()
     assert lock.read_lock(path) is None
 

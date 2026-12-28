@@ -521,6 +521,13 @@ def _loss_text(exc: BaseException) -> str:
     return "its lock file cannot be read" if exc.corrupt else "its lock file is gone"
 
 
+#: Why a session cannot save while an earlier one of this window still has the lock (#2529).
+_OWN_LOCK_LEFT = (
+    "Tether itself still has the model's lock, because its release failed. Tether tries the "
+    "release again, and Retrain model turns on after it"
+)
+
+
 class ModelSession:
     """One condition's model in the open project, and this session's rights on its file.
 
@@ -580,6 +587,8 @@ class ModelSession:
         self._writer: ModelWriter | None = None
         #: The model file and the lock record of a release that failed, for a retry (#1897).
         self._unreleased: tuple[Path, LockInfo] | None = None
+        #: The sessions whose failed release keeps the model's lock from this one (#2529).
+        self._waits_for: list[ModelSession] = []
 
     @classmethod
     def open(
@@ -824,6 +833,20 @@ class ModelSession:
             return _same_file(left, path)
         return current is not None and current.nonce == held.nonce
 
+    def follow_release(self) -> bool:
+        """Take the model's lock once the release that this session waits for is done (#2529).
+
+        When another session took the lock first, ``unavailable`` names it. Returns whether
+        ``unavailable`` changed. Does nothing for a session that waits for no release.
+        """
+        if any(s._left_lock_on(self.path) for s in self._waits_for):
+            return False
+        waited, self._waits_for = bool(self._waits_for), []
+        if not waited or self.unavailable != _OWN_LOCK_LEFT:  # the project can be read-only now
+            return False
+        self._take_lock()
+        return True
+
     def _retry_release(self) -> None:
         from tether.project import lock  # noqa: PLC0415
 
@@ -947,8 +970,9 @@ def load_chosen_model(
     the same file, the new session takes that lock over.
 
     ``waiting`` are closed sessions whose release of a lock failed. A lock that one of them, or
-    ``old``, left on the chosen file is released first. When that fails again, the new session
-    cannot save, and its ``unavailable`` says that Tether itself still has the lock (#2529).
+    ``old``, left on the chosen file is released first. When that fails again, ``unavailable``
+    of the new session says that Tether itself still has the lock, and
+    [`ModelSession.follow_release`][] takes it later (#2529).
     """
     chosen = Path(path)
     left = [s for s in (old, *waiting) if s is not None and s._left_lock_on(chosen)]
@@ -977,11 +1001,7 @@ def load_chosen_model(
     if same and old is not None:
         old._hand_over_lock(new)
     elif writable and not new.owner and any(s._left_lock_on(new.path) for s in left):
-        new.unavailable = (
-            "Tether itself still has the model's lock, because its release failed, and tries the "
-            "release again. To turn on Retrain model, load the file again (Load model…) when its "
-            "folder can be written"
-        )
+        new.unavailable, new._waits_for = _OWN_LOCK_LEFT, left
     return new, None
 
 

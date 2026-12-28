@@ -406,6 +406,10 @@ lock when it loads the model. When another session holds the lock, **Retrain mod
 The dock and its tooltip name that session and say when it last renewed the lock. The model
 still sorts the list.
 
+The application can also fail to release its own lock, for example when a network folder is
+away. If you load the same model file again then, the dock says that Tether itself still has the
+lock. The application tries the release again by itself, and **Retrain model** turns on after it.
+
 A project that is open read-only cannot retrain either. When another session takes the lock of
 the project during a retrain, the application does not save the model.
 
