@@ -273,10 +273,18 @@ def _widget_classes() -> dict[str, type]:
             self._progress.setValue(round(100 * min(1.0, max(0.0, fraction))))
             self._progress.setVisible(True)
 
-        def _on_cancel(self) -> None:
-            callback, self._cancel_callback = self._cancel_callback, None
+        def show_cancelling(self) -> None:
+            """Show that the running task was asked to stop; **Cancel** can no longer be pressed.
+
+            It calls nothing: the cancel was asked for already, here or in another place.
+            """
+            self._cancel_callback = None
             self._cancel.setEnabled(False)
             self._cancel.setText("Cancelling…")
+
+        def _on_cancel(self) -> None:
+            callback = self._cancel_callback
+            self.show_cancelling()
             if callback is not None:
                 callback()
 
