@@ -7,7 +7,7 @@ check what the dialog and the status line say about the molecules it left out. T
 checks the three choices of a project with several conditions (#2223): what the dialog shows
 before a fit of each condition, and what it says after one. The tests at the end check that the
 dialog shows its texts whole, also in a larger font (#2439) and after the user changes its size
-(#2524).
+(#2524), and that each theme shows the check boxes in the list of conditions (#2520).
 
 The interpreters here are fake files, and no process starts. ``sys.executable`` is replaced,
 so that a test states which environment Tether runs in.
@@ -26,8 +26,15 @@ import pytest
 
 pytest.importorskip("h5py")
 
+from test_gui_theme_controls import (  # noqa: E402, F401 - a fixture and what it measures
+    DISABLED_FLOOR,
+    ENABLED_FLOOR,
+    _edge_contrast,
+    themed,
+)
 from test_services_condition_fits import A, B, C, D, store  # noqa: E402, F401 - a fixture
 from test_shell_idealize_project import _wait_for_the_fit, shell  # noqa: E402, F401 - a fixture
+from tether.gui import theme  # noqa: E402
 from tether.gui.env_path import env_interpreter  # noqa: E402
 from tether.gui.idealize_project import check_sidecar  # noqa: E402
 
@@ -1144,3 +1151,96 @@ def test_a_dialog_moved_to_a_lower_screen_can_be_made_to_fit_it(window, store, q
     handle.screenChanged.emit(handle.screen())  # as when the dialog is moved to that screen
     _drag(dialog, height=0)
     assert dialog.dialog.frameGeometry().height() == 400
+
+
+# --- the check boxes in the list of conditions (#2520) ------------------------------------
+
+#: What Fusion drew for the frame of a box in the table in each light theme before #2520.
+LIGHT_FRAMES = {
+    "light": 1.77,
+    "catppuccin-latte": 1.77,
+    "everforest-light": 1.75,
+    "rose-pine-dawn": 1.74,
+}
+OFF, ON, CANNOT = 0, 1, 3  # the rows of A, of B and of D, which has no molecule to fit
+
+
+def _list_of_conditions(qtbot, store):  # noqa: F811
+    """Show the dialog with a box that is off, one that is on and one that is disabled."""
+    dialog, _ran = _dialog(qtbot, store)
+    _check(dialog, OFF, False)
+    with qtbot.waitExposed(dialog.dialog):
+        dialog.dialog.show()
+    return dialog, dialog.conditions_table
+
+
+def _drawn(table):
+    """The picture of the cells of *table*, and the place of the box in each row."""
+    from pyqtgraph.Qt import QtWidgets
+
+    QtWidgets.QApplication.processEvents()  # Qt can give a table its new palette with an event
+    places = []
+    for row in range(table.rowCount()):
+        index = table.model().index(row, CONDITION)
+        option = QtWidgets.QStyleOptionViewItem()
+        table.initViewItemOption(option)
+        option.rect = table.visualRect(index)
+        table.itemDelegateForIndex(index).initStyleOption(option, index)
+        part = QtWidgets.QStyle.SubElement.SE_ItemViewItemCheckIndicator
+        places.append(table.style().subElementRect(part, option, table))
+    return table.viewport().grab().toImage(), places
+
+
+def _beside(image, box) -> str:
+    """The color of the cell to the left of its *box*."""
+    return image.pixelColor(box.left() - 2, box.center().y()).name()
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("name", theme.THEME_NAMES)
+def test_the_box_of_each_condition_is_easy_to_see(themed, qtbot, store, name) -> None:  # noqa: F811
+    """Also after a change of theme with the dialog open, and in a selected cell."""
+    dialog, table = _list_of_conditions(qtbot, store)
+    theme.set_mode(name)
+    image, boxes = _drawn(table)
+    dark = theme.current().base == "dark"
+    for row in (OFF, ON, CANNOT):
+        ratio = _edge_contrast(image, boxes[row], _beside(image, boxes[row]))
+        floor = (DISABLED_FLOOR if row == CANNOT else ENABLED_FLOOR) if dark else LIGHT_FRAMES[name]
+        assert ratio >= floor, row
+    fresh, places = _drawn(_list_of_conditions(qtbot, store)[1])
+    assert [image.copy(box) for box in boxes] == [fresh.copy(box) for box in places]
+
+    table.setCurrentCell(OFF, CONDITION)
+    image, boxes = _drawn(table)
+    # The frame is close to the color of the selection in a dark theme: the inside shows the box.
+    inside = image.pixelColor(boxes[OFF].center()).name()
+    assert theme.contrast_ratio(inside, _beside(image, boxes[OFF])) >= ENABLED_FLOOR
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_only_the_boxes_in_the_list_change(themed, qtbot, store) -> None:  # noqa: F811
+    """The grid, the header, the selection, the texts and the rows are as Qt draws them."""
+    theme.set_mode("dark")
+    _shown, table = _list_of_conditions(qtbot, store)
+    table.setCurrentCell(ON, CONDITION)
+    _, boxes = _drawn(table)
+    after, heights = table.grab().toImage(), [table.rowHeight(row) for row in range(4)]
+    delegate = table.itemDelegateForColumn(CONDITION)
+    table.setItemDelegateForColumn(CONDITION, None)
+    assert _drawn(table)[1] == boxes
+    before = table.grab().toImage()
+    table.setItemDelegateForColumn(CONDITION, delegate)
+    assert [table.rowHeight(row) for row in range(4)] == heights
+    assert before != after and before.size() == after.size()
+    places = [box.translated(table.viewport().pos()) for box in boxes]
+    changed = [
+        (x, y)
+        for x in range(before.width())
+        for y in range(before.height())
+        if before.pixel(x, y) != after.pixel(x, y)
+        and not any(place.contains(x, y) for place in places)
+    ]
+    assert changed == []
