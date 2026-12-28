@@ -205,15 +205,18 @@ def test_layout_round_trips_and_clears(prefs: Path) -> None:
     assert layout.section_hidden == ("a", "b")
     assert layout.docks == ("c", "d")
     assert layout.side_widths is None
+    assert layout.dock_heights == {}
     clear_layout(prefs)
     assert stored_layout(prefs) is None
 
 
-def test_the_side_widths_of_a_layout_round_trip_and_a_bad_one_is_left_out(prefs: Path) -> None:
+def test_the_dock_sizes_of_a_layout_round_trip_and_a_bad_one_is_left_out(prefs: Path) -> None:
+    heights = {"curate": {"curate-movie": 213, "curate-overlap": 212}}
     widths = {"curate": {"left": 300, "right": 640}, "prepare": {"left": 504}}
-    record_layout(b"g", b"s", prefs, side_widths=widths)
+    record_layout(b"g", b"s", prefs, side_widths=widths, dock_heights=heights)
     layout = stored_layout(prefs)
     assert layout is not None and layout.side_widths == widths
+    assert layout.dock_heights == heights
 
     data = json.loads(prefs.read_text(encoding="utf-8"))
     data["layout"]["side_widths"] = {
@@ -221,9 +224,11 @@ def test_the_side_widths_of_a_layout_round_trip_and_a_bad_one_is_left_out(prefs:
         "prepare": [504],
         "analyze": {"left": 10**11},  # Qt cannot take it
     }
+    data["layout"]["dock_heights"] = [213]
     prefs.write_text(json.dumps(data), encoding="utf-8")
     layout = stored_layout(prefs)
     assert layout is not None and layout.side_widths == {"curate": {"right": 640}, "analyze": {}}
+    assert layout.dock_heights == {}
 
 
 def test_the_curator_name_defaults_to_the_login_and_can_be_set_and_unset(prefs: Path) -> None:

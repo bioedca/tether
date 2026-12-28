@@ -539,9 +539,14 @@ def test_selecting_a_molecule_shows_its_own_movie_centred_on_its_donor_spot(
     donor2, _ = _molecules(path, "mov-2")
     assert shell.roundtrip is not None
     assert shell.molecule_list.count() == 6
-    # The first selection of the open already centres on molecule 0's donor spot.
+    # Nobody has chosen a molecule yet: the 64x64 movie shows whole (#2145), also after the
+    # ranker sorts the list.
     assert panel.active_index == 0
-    assert _centre(panel) == tuple(_rowcol(donor1)[0])
+    assert _centre(panel) == (31.5, 31.5)
+    shell._apply_list_order([5, 4, 3, 2, 1, 0])
+    assert shell.molecule_list.currentRow() == 5
+    assert _centre(panel) == (31.5, 31.5)
+    shell._apply_list_order([0, 1, 2, 3, 4, 5])
 
     shell.molecule_list.setCurrentRow(4)  # mov-2's second molecule
 
@@ -558,6 +563,9 @@ def test_selecting_a_molecule_shows_its_own_movie_centred_on_its_donor_spot(
     assert panel.active_index == 0
     assert _centre(panel) == tuple(_rowcol(donor1)[2])
     assert shell.movie_switcher.currentIndex() == 0
+
+    shell.molecule_list.setCurrentRow(0)  # chosen now
+    assert _centre(panel) == tuple(_rowcol(donor1)[0])
 
 
 @needs_napari

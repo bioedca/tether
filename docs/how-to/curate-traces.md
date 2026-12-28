@@ -589,7 +589,8 @@ why.
 
 ### Go from a trace to its spot
 
-The **Movie** panel follows the list. When you select a molecule, the panel shows the
+When you open a project, the **Movie** panel shows the whole movie of the selected molecule.
+Then the panel follows the list. When you select another molecule, the panel shows the
 molecule's own movie and puts its donor spot in the center. If the molecule is in another
 movie, the panel changes to that movie, and the **Movie** box names it.
 
@@ -1365,7 +1366,7 @@ why. To start on the start page, clear **File → Reopen last project at start**
 you name at start, or open from your file manager, opens in place of the last project.
 
 Tether keeps the size of the window and the positions of its panels for the next start. Each
-section keeps its own panel widths.
+section keeps its own panel widths and heights.
 
 **View → Reset layout** puts the window and its panels back in their first positions and sizes.
 A maximized window gets its first size again. It also forgets the saved positions.
