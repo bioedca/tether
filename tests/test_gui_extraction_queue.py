@@ -260,6 +260,16 @@ def test_an_over_gate_movie_follows_the_choice_of_the_queue(
     assert _states(page) == [FLAGGED]  # and no dialog asked
     assert "low-confidence-registration" in _cells(page, 3)[0]
     assert page.messages[-1].endswith("1 of 1 movie(s) in experiment.tether, 1 flagged")
+    molecules = _cells(page, 2)
+
+    # The flag is that of the project, so a queue that skips the movie shows it too.
+    other = make_page().queue
+    other.add([warped])
+    other.idealize_box.setChecked(False)
+    other.start_button.click()
+    qtbot.waitUntil(lambda: not other.running, timeout=30_000)
+    assert (other.rows[0].state, str(other.rows[0].molecules)) == (FLAGGED, molecules[0])
+    assert other.rows[0].detail.endswith("Already in the project")
 
 
 # --- cancel and resume ------------------------------------------------------------

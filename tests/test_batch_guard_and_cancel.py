@@ -14,7 +14,13 @@ pytest.importorskip("skimage")
 h5py = pytest.importorskip("h5py")
 pytest.importorskip("tifffile")
 
-from test_batch_into import _folder, _idealize_recorder, _into_jobs, _movies  # noqa: E402, PLC2701
+from test_batch_into import (  # noqa: E402, PLC2701
+    _folder,
+    _idealize_recorder,
+    _into_jobs,
+    _movies,
+    _n_molecules,
+)
 from test_project_append import _no_stage_left  # noqa: E402, PLC2701
 from tether.gui.tasks import CancelToken  # noqa: E402
 from tether.project import lock  # noqa: E402
@@ -65,8 +71,9 @@ def test_a_run_under_the_lock_of_its_caller_takes_no_lock_and_makes_no_project(
 
             summary = run(_request(folder, project), guard=guard).summary
     assert summary.n_ok == 3 and len(_movies(project)) == 3
-    assert summary.results[0].n_molecules is None  # it was in the project already
-    assert all(result.n_molecules for result in summary.results[1:])
+    assert summary.results[0].stages["extract"].status == "skipped"
+    assert sum(result.n_molecules for result in summary.results) == _n_molecules(project)
+    assert all(result.n_molecules for result in summary.results)
     assert set(checks) <= {"absent", nonce} and nonce in checks
 
 

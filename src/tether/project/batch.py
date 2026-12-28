@@ -265,20 +265,16 @@ class MovieResult:
     extraction provenance (#646, ADR-0070): the check's record from
     ``/settings/extraction`` plus the ``donor_side``, ``registration_source`` and
     channel layout (#908, ``None`` when none was given) it was extracted with, or
-    ``None`` when the movie has no readable record. ``n_molecules`` is the count of a movie
-    that this run put into one project ([`run_batch_into`][], #645), else ``None``.
+    ``None`` when the movie has no readable record. For a movie in one project
+    ([`run_batch_into`][], #645), a skipped one too, ``n_molecules`` is its count there, and
+    ``low_confidence`` says that its registration is over the gate.
     """
 
     job: MovieJob
     stages: dict[str, StageResult]
     donor_side: dict[str, Any] | None = None
     n_molecules: int | None = None
-
-    @property
-    def low_confidence(self) -> bool:
-        """Whether this run kept the movie although its registration is over the gate."""
-        extract = self.stages.get(STAGE_EXTRACT)
-        return extract is not None and extract.ok and _FLAG_MARK in extract.detail
+    low_confidence: bool = False
 
     @property
     def donor_side_swapped(self) -> bool:
@@ -1385,8 +1381,16 @@ class _Recorder:
     canonical_write_safe: bool = True
     #: The movie's content hash when this run appended it or found it in the project.
     movie_sha256: str | None = None
-    #: The molecules of the movie when this run appended it (``--into``).
+    #: The molecules of the movie in the project, and whether its registration is over the gate
+    #: (``--into``, #645).
     n_molecules: int | None = None
+    low_confidence: bool = False
+
+    def result(self, donor_side: dict[str, Any] | None) -> MovieResult:
+        """The outcome of the movie so far, in a run into one project."""
+        return MovieResult(
+            self.job, dict(self.stages), donor_side, self.n_molecules, self.low_confidence
+        )
 
     def record(
         self,
@@ -2295,9 +2299,7 @@ def run_batch_into(
                     progress.movie_finished(
                         index,
                         total,
-                        copy.deepcopy(
-                            MovieResult(job, dict(rec.stages), donor_side, rec.n_molecules)
-                        ),
+                        copy.deepcopy(rec.result(donor_side)),
                     )
 
         # Each append marked the project stages unfinished, so the run that resumes a
@@ -2327,8 +2329,7 @@ def run_batch_into(
                 for rec in recorders
             )
         results = [
-            MovieResult(rec.job, dict(rec.stages), donor_side, rec.n_molecules)
-            for rec, donor_side in zip(recorders, donor_sides, strict=True)
+            rec.result(donor_side) for rec, donor_side in zip(recorders, donor_sides, strict=True)
         ]
     finally:
         if own_log:
@@ -2570,7 +2571,8 @@ def _do_append(
     detail = f"{n_mol} molecule(s) " + (
         f"into a new {project.name}" if creating else f"appended to {project.name}"
     )
-    if getattr(summary, "low_confidence_registration", False):
+    rec.low_confidence = bool(getattr(summary, "low_confidence_registration", False))
+    if rec.low_confidence:
         detail += f"; low-confidence registration {_FLAG_MARK}"
     rec.movie_sha256 = getattr(summary, "movie_sha256", None)
     rec.n_molecules = getattr(summary, "n_molecules", None)
@@ -2595,12 +2597,27 @@ def _read_movie_match(
 def _skip_present(rec: _Recorder, project: Path, match: tuple[str, str]) -> str:
     """Record that this movie was already in the project and return its ID."""
     movie_id, rec.movie_sha256 = match
+    # They are shown only: a project that does not hold them this way stays skipped.
+    with contextlib.suppress(Exception):
+        rec.n_molecules, rec.low_confidence = _movie_facts(project, movie_id)
     rec.record(
         STAGE_EXTRACT,
         STATUS_SKIPPED,
         detail=f"already in {project.name} as movie {movie_id!r}",
     )
     return movie_id
+
+
+def _movie_facts(project: Path, movie_id: str) -> tuple[int, bool]:
+    """Return a stored movie's number of molecules, and whether its map is over the gate (#645)."""
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(project, "r") as f:
+        molecules = f["molecules/table"]["movie_id"]
+        movies = f["movies/table"][:]
+        [calibration] = movies["calibration_id"][movies["movie_id"] == movie_id.encode()]
+        low = f["calibration"][_as_text(calibration)].attrs["low_confidence"]
+    return int((molecules == movie_id.encode()).sum()), bool(low)
 
 
 def _record_coverage(project: Path, covered: dict[str, str], guard: Callable[[], None]) -> None:

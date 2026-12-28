@@ -112,7 +112,7 @@ def row_after(row: QueueRow, result: MovieResult) -> QueueRow:
     A stage of the project (correction, idealization) that failed or was deferred shows on the
     row of each movie of the run, because ``tether batch`` gives it to each of them too.
     """
-    molecules = row.molecules if result.n_molecules is None else result.n_molecules
+    molecules = result.n_molecules if result.n_molecules is not None else row.molecules
     flags = [text for text in (row.flag,) if text]
     if result.low_confidence and _OVER_GATE not in row.flag:
         flags.append(_OVER_GATE)
@@ -124,7 +124,7 @@ def row_after(row: QueueRow, result: MovieResult) -> QueueRow:
         why = f"{_IN_THE_PROJECT.get(stage, '')}{error}"
         return dataclasses.replace(row, state=FAILED, detail=why)
     notes = [row.flag] if row.flag else []
-    if result.stages["extract"].status == "skipped" and molecules is None:
+    if result.stages["extract"].status == "skipped":
         notes.append("Already in the project")
     notes += [
         f"{name.capitalize()} deferred: {result.stages[name].detail}" for name in result.deferred
@@ -665,9 +665,9 @@ class ExtractionQueue:
 
             # A file that cannot be read is no queue: the movies are on the disk all the same.
             with contextlib.suppress(ServiceError, OSError, ValueError):
-                request = read_recipe(path).steps[0].request
+                request = read_recipe(path.resolve()).steps[0].request
         if isinstance(request, BatchRequest) and request.into is not None:
-            # The file holds paths from its own folder, which are read back with "..".
+            # The file holds paths from its own real folder, which are read back with "..".
             request = dataclasses.replace(
                 request,
                 movies=tuple(map(os.path.abspath, request.movies)),
