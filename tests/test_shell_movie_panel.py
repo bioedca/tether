@@ -1519,6 +1519,8 @@ def _frame_field(shell):
 def test_with_a_movie_open_tab_goes_through_the_movie_dock_and_leaves_it(
     section_shell, qtbot
 ) -> None:
+    from pyqtgraph.Qt import QtCore
+
     from test_gui_factor_review import _tab_round
 
     shell = _active_shell(section_shell, qtbot)
@@ -1529,6 +1531,14 @@ def test_with_a_movie_open_tab_goes_through_the_movie_dock_and_leaves_it(
     for stops in (forward, back):
         assert {panel.contrast_slider, panel.fit_button, _frame_field(shell)} <= set(stops)
     assert set(forward) == set(back)
+
+    # A click on Fit to view leaves the focus in the list; one on the canvas takes it (#2512).
+    shell.molecule_list.setFocus()
+    qtbot.mouseClick(panel.fit_button, QtCore.Qt.MouseButton.LeftButton)
+    assert shell.molecule_list.hasFocus()
+    canvas = panel.viewer.window._qt_viewer.canvas.native
+    qtbot.mouseClick(canvas, QtCore.Qt.MouseButton.LeftButton)
+    assert canvas.hasFocus()
 
 
 @needs_napari
