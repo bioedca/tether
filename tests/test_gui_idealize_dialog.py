@@ -6,7 +6,8 @@ The tests of **Locate…** check which Python it takes, and what it says. Those 
 check what the dialog and the status line say about the molecules it left out. The next group
 checks the three choices of a project with several conditions (#2223): what the dialog shows
 before a fit of each condition, and what it says after one. The tests at the end check that the
-dialog shows its texts whole, also in a larger font (#2439).
+dialog shows its texts whole, also in a larger font (#2439) and after the user changes its size
+(#2524).
 
 The interpreters here are fake files, and no process starts. ``sys.executable`` is replaced,
 so that a test states which environment Tether runs in.
@@ -19,6 +20,7 @@ import importlib.util
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -989,11 +991,8 @@ def test_what_use_the_default_says_is_not_cut(qtbot, font, monkeypatch, no_prefe
 LONG_REASON = "no finite value in molecule 5; " * 80
 
 
-@pytest.mark.gui
-@_needs_qt
-@pytest.mark.parametrize("reason", ["", LONG_REASON], ids=["saved", "failed"])
-def test_the_summary_after_a_fit_is_not_cut(font, window, store, qtbot, reason) -> None:  # noqa: F811
-    shell, dialog = window  # noqa: F811
+def _run_one_condition(dialog, shell, store, qtbot, reason: str) -> None:  # noqa: F811
+    """Fit one condition and wait for the end; the fit fails when there is a *reason*."""
 
     def fail(_condition) -> None:
         if reason:
@@ -1001,9 +1000,18 @@ def test_the_summary_after_a_fit_is_not_cut(font, window, store, qtbot, reason) 
 
     store.sidecar.before = fail
     _molecules(dialog).setCurrentIndex(ONE)
-    _make_narrow(dialog)
     dialog.ok_button.click()
     _wait_for_the_fit(shell, qtbot)
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("reason", ["", LONG_REASON], ids=["saved", "failed"])
+def test_the_summary_after_a_fit_is_not_cut(font, window, store, qtbot, reason) -> None:  # noqa: F811
+    shell, dialog = window  # noqa: F811
+
+    _make_narrow(dialog)
+    _run_one_condition(dialog, shell, store, qtbot, reason)
     _assert_whole(dialog, "The fit failed: no finite" if reason else "Fitted 2 molecules")
 
 
@@ -1035,3 +1043,82 @@ def test_a_dialog_made_larger_does_not_get_lower(qtbot, store) -> None:  # noqa:
             _give_a_reason(dialog, mode, on)
             _assert_whole(dialog)
             assert dialog.dialog.height() == high
+
+
+# --- no size that the user gives the dialog cuts a text (#2524) ---------------------------
+
+
+def _drag(dialog, *, width: int | None = None, height: int | None = None) -> int:
+    """Ask for a size, as a dragged edge does; return the height that the dialog then has."""
+    from pyqtgraph.Qt import QtWidgets
+
+    size = dialog.dialog.size()
+    dialog.dialog.resize(
+        size.width() if width is None else width, size.height() if height is None else height
+    )
+    for _ in range(3):  # the layout, and a size that follows from it, come in the event loop
+        QtWidgets.QApplication.processEvents()
+    return dialog.dialog.height()
+
+
+def _assert_no_size_cuts_a_text(dialog, *shown: str, long: bool) -> None:
+    """Make the dialog narrow, low, wide and low again: no text is cut.
+
+    With a *long* text, which takes fewer lines in the wide dialog, that one can be made lower.
+    The screen here has room for the texts in every font: the test after these two has a low one.
+    """
+    from pyqtgraph.Qt import QtCore
+
+    room = QtCore.QRect(0, 0, 3000, 3000)
+    dialog.dialog.screen = lambda: SimpleNamespace(availableGeometry=lambda: room)
+    _drag(dialog, width=0)
+    _assert_whole(dialog, *shown)
+    narrow = _drag(dialog, height=0)
+    _assert_whole(dialog, *shown)
+    _drag(dialog, width=1200)
+    wide = _drag(dialog, height=0)
+    assert wide < narrow if long else wide <= narrow
+    _assert_whole(dialog, *shown)
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("problem", [None, "none found"], ids=["sidecar", "no-sidecar"])
+@pytest.mark.parametrize("mode", [SHARED, ONE, EACH], ids=["shared", "one", "each"])
+def test_no_size_made_by_hand_cuts_a_text(qtbot, font, store, mode, problem) -> None:  # noqa: F811
+    _fit(store, nstates=2, condition=A, model_names=("WT_vbconhmm",))  # a name in use
+    dialog, _ran = _dialog(qtbot, store, mode=mode, problem=problem)
+    with qtbot.waitExposed(dialog.dialog):
+        dialog.dialog.show()
+    missing = () if problem is None else ("Tether cannot find the sidecar",)
+    for on in (True, False):
+        _give_a_reason(dialog, mode, on)
+        assert bool(dialog.reason) is (on or problem is not None)
+        _assert_no_size_cuts_a_text(
+            dialog, "Rejected molecules", *missing, long=problem is not None
+        )
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("reason", ["", LONG_REASON[:310]], ids=["saved", "failed"])
+def test_no_size_made_by_hand_cuts_the_summary(font, window, store, qtbot, reason) -> None:  # noqa: F811
+    shell, dialog = window  # noqa: F811
+    _run_one_condition(dialog, shell, store, qtbot, reason)
+    start = "The fit failed: no finite" if reason else "Fitted 2 molecules"
+    _assert_no_size_cuts_a_text(dialog, start, long=bool(reason))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_long_summary_leaves_the_buttons_on_the_screen(font, window, store, qtbot) -> None:  # noqa: F811
+    """The texts need more height than the screen has, and the dialog can be made to fit it."""
+    shell, dialog = window  # noqa: F811
+    _run_one_condition(dialog, shell, store, qtbot, LONG_REASON)
+    _drag(dialog, width=0)
+    _drag(dialog, height=0)
+    window, summary, close = dialog.dialog, dialog._summary, dialog._close
+    free = window.screen().availableGeometry().height()
+    assert summary.heightForWidth(summary.width()) > free
+    assert window.frameGeometry().height() <= free
+    assert close.mapTo(window, close.rect().bottomLeft()).y() < window.height()
