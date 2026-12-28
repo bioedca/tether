@@ -5324,12 +5324,17 @@ class TetherShell:
         idealization running, a flagged seed with no override, nothing to seed, or a model
         whose lock another session holds
         ([`seed_model_lock`][tether.services.ranking_seed.seed_model_lock]). A refused seed
-        writes no label. Returns whether the fit started.
+        writes no label. When the feature values are the cause, the dock offers **Compute now**
+        (#2403). Returns whether the fit started.
         """
         from tether.gui.messages import Level
         from tether.services import CommandFailed, RequestRefused
         from tether.services.ranking import fit_retrain, read_retrain
-        from tether.services.ranking_seed import seed_model_lock, write_seed_held
+        from tether.services.ranking_seed import (
+            SeedValuesRefused,
+            seed_model_lock,
+            write_seed_held,
+        )
 
         verb = "Seed"
         advisory = dialog.advisory
@@ -5357,7 +5362,11 @@ class TetherShell:
                     **({} if self._curator_name is None else {"by": self._curator_name}),
                 )
         except RequestRefused as exc:
-            self._status(f"{verb} refused: {exc}", Level.WARNING)
+            details = ()
+            if isinstance(exc, SeedValuesRefused):
+                self._show_feature_gap(project.path, True)
+                details = (exc.detail,)
+            self._messages.post(f"{verb} refused: {exc}", Level.WARNING, details=details)
             self._show_condition_model(self._molecule_list.currentRow())
             return False
         except CommandFailed as exc:
@@ -5374,7 +5383,10 @@ class TetherShell:
         )
         read = read_retrain(session, project, video_id=None)
         if read.reason is not None:
-            self._seed_unfitted(f"{done}, and the model was not fitted: {read.reason}")
+            if read.needs_values:
+                self._show_feature_gap(project.path, True)
+            text = f"{done}, and the model was not fitted: {read.reason}"
+            self._seed_unfitted(text, read.detail)
             return False
         started = self._rank_tasks.start(
             fit_retrain,
@@ -5395,18 +5407,20 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
         return True
 
-    def _seed_unfitted(self, text: str) -> None:
+    def _seed_unfitted(self, text: str, detail: str | None = None) -> None:
         """Say that the seed labels are written and the model is not fitted yet (#644).
 
         The labels stay as provisional priors, and the project keeps the seed's record: the
         next **Retrain model** that finishes fits on them and records the seed (#1992).
+        ``detail`` is the technical cause, for the log.
         """
         from tether.gui.messages import Level
 
         text += ". Retrain model fits on them when it can, and records the seed."
         if self._ranker_panel is not None:
             self._ranker_panel.set_offer(text)
-        self._status(f"Ranker: {text}", Level.WARNING)
+        details = () if detail is None else (detail,)
+        self._messages.post(f"Ranker: {text}", Level.WARNING, details=details)
         self._show_condition_model(self._molecule_list.currentRow())
 
     def _movie_name(self, movie_id: str) -> str:
