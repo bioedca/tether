@@ -69,11 +69,13 @@ class ReadCohort:
     valid correction, which a histogram of corrected E leaves out. They are not in
     ``molecule_ids``. ``rows`` has one [`ReadRow`][] for each returned array, in the same
     order, so a caller can tell which molecule an array is of (#662). ``fingerprint`` tells
-    two reads apart by what they returned.
+    two reads apart by what they returned. ``movie_ids`` is the ``movie_id`` of each molecule
+    read, by ``molecule_id``: ``""`` for one with no linked movie (#946).
     """
 
     molecule_ids: set[str] = field(default_factory=set)
     uncorrected_ids: set[str] = field(default_factory=set)
+    movie_ids: dict[str, str] = field(default_factory=dict)
     rows: list[ReadRow] = field(default_factory=list)
     _hash: Any = field(default_factory=hashlib.sha256, repr=False, compare=False)
 
@@ -123,6 +125,7 @@ def _note_read(molecules: np.ndarray, row: int, first_frame: int, *arrays: np.nd
     if cohort is not None:
         molecule_id = _to_str(molecules["molecule_id"][row])
         cohort.molecule_ids.add(molecule_id)
+        cohort.movie_ids[molecule_id] = _to_str(molecules["movie_id"][row])
         key = _to_str(molecules["molecule_key"][row])
         cohort.rows.append(ReadRow(int(row), molecule_id, key, first_frame))
         cohort.note(molecule_id, first_frame, *arrays)

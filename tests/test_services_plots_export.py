@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import pickle
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -46,7 +47,7 @@ def store(tmp_path_factory):
     return project.path, keys
 
 
-def _outcome(store, plot_id: str) -> PlotOutcome:
+def _outcome(store, plot_id: str, **changes: object) -> PlotOutcome:
     path, keys = store
     outcome = compose_plot(
         path,
@@ -54,6 +55,7 @@ def _outcome(store, plot_id: str) -> PlotOutcome:
         [PlotSeries("early", keys[:3], include_stale=True), PlotSeries("late", keys[3:])],
         model_name=MODEL,
         frame_times={"mov-1": 0.05},
+        **changes,
     )
     assert outcome.drawn, outcome.missing
     return outcome
@@ -66,18 +68,21 @@ def _bytes(stem) -> dict[str, bytes]:
 def test_the_four_files_carry_the_footer_and_a_record_for_each_series(store, tmp_path) -> None:
     from tether import __version__
 
-    result = export_plot(
-        store[0], _outcome(store, "population_dwell_times"), tmp_path / "dwell", created_utc=WHEN
-    )
+    outcome = _outcome(store, "population_dwell_times")
+    result = export_plot(store[0], outcome, tmp_path / "dwell", created_utc=WHEN)
     assert sorted(tmp_path.glob("dwell*")) == sorted(figure_files(tmp_path / "dwell"))
     assert (*result.paths.values(), result.provenance_path) == figure_files(tmp_path / "dwell")
     svg = result.paths["svg"].read_text(encoding="utf-8")
     kind = "plot:population_dwell_times"
-    assert f"Tether {__version__} · {kind}" in svg and WHEN in svg
+    # The footer names the version (#946), so its last line has the kind and the time only.
+    assert outcome.footer.endswith(f"Tether {__version__}.")
+    drawn = " ".join(" ".join(re.findall("<!-- (.*?) -->", svg, flags=re.DOTALL)).split())
+    assert f"{outcome.footer} {kind} · {WHEN}" in drawn
 
     record = json.loads(result.provenance_path.read_text(encoding="utf-8"))
     assert (record["tether_export"], record["source_project"]) == (kind, store[0].name)
     parameters = record["parameters"]
+    assert parameters["footer"] == {"default": outcome.footer, "shown": outcome.footer}
     assert parameters["model_name"] == MODEL
     assert parameters["outputs"] == {f: f"dwell.{f}" for f in ("pdf", "svg", "png")}
     early, late = parameters["series"]
@@ -118,21 +123,32 @@ def test_a_copy_of_the_figure_exports_to_the_same_bytes(store, tmp_path, plot_id
 @pytest.mark.parametrize(
     "plot_id", ["per_condition_apparent_e_histograms", "population_transition_sync_histogram2d"]
 )
-def test_the_stamp_covers_no_axis_label(store, tmp_path, plot_id) -> None:
-    """Without room for it, the stamp of a plot with a long id runs into the axis label."""
+@pytest.mark.parametrize("footer", [None, ""])
+def test_the_stamp_covers_no_axis_label(store, tmp_path, monkeypatch, plot_id, footer) -> None:
+    """Without room for it, the stamp of a plot with a long id runs into the axis label.
+
+    The stamp is a line of the footer, or of its own when the footer is hidden (#946). It is
+    looked at as each file is written, because the footer has it only then.
+    """
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-    outcome = _outcome(store, plot_id)
+    outcome = _outcome(store, plot_id, settings={"footer": footer})
+    figure, write, seen = outcome.figure, outcome.figure.savefig, []
+
+    def look_and_write(*args, **kwargs) -> None:
+        canvas = FigureCanvasAgg(figure)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        stamps = [t for t in figure.texts if "plot:" in t.get_text() or WHEN in t.get_text()]
+        for box in (stamp.get_window_extent(renderer) for stamp in stamps):
+            for ax in figure.axes:
+                assert not ax.xaxis.label.get_window_extent(renderer).overlaps(box)
+        seen.append(len(stamps))
+        write(*args, **kwargs)
+
+    monkeypatch.setattr(figure, "savefig", look_and_write)
     export_plot(store[0], outcome, tmp_path / "plot", created_utc=WHEN)
-    canvas = FigureCanvasAgg(outcome.figure)
-    canvas.draw()
-    renderer = canvas.get_renderer()
-    stamps = [t for t in outcome.figure.texts if "plot:" in t.get_text() or WHEN in t.get_text()]
-    assert stamps
-    for stamp in stamps:
-        box = stamp.get_window_extent(renderer)
-        for ax in outcome.figure.axes:
-            assert not ax.xaxis.label.get_window_extent(renderer).overlaps(box)
+    assert seen == [1 if footer is None else 2] * 3
 
 
 def test_an_equal_figure_exports_to_the_same_bytes(store, tmp_path) -> None:

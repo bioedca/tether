@@ -13,6 +13,10 @@ input, and each test reads widget state; no test reads a pixel. An OpenGL canvas
 the napari viewer. It is never shown, so it never asks for an OpenGL context, which the macOS
 offscreen platform cannot give (``needs_gl``); a wheel event reaches a hidden widget all the
 same, so these tests run on every operating system.
+
+The filter also lets Tab stop at the drop-down lists (#2449), the tool buttons and the rows of
+tabs (#2512) on a Mac. Those tests make the lists and the Tab setting as they are on a Mac, so
+they too run on every operating system.
 """
 
 from __future__ import annotations
@@ -333,3 +337,282 @@ def test_a_trace_plot_in_a_scrolling_page_is_not_changed(qtbot, guard) -> None:
     _wheel(plot.viewport())
     assert plot.getViewBox().viewRange() != before
     assert scroll.verticalScrollBar().value() == 0
+
+
+# --- Tab to the drop-down lists on a Mac (#2449) --------------------------------------------
+
+
+@pytest.fixture
+def mac_keyboard(qapp, guard):
+    """The Tab setting of a Mac, and drop-down lists with the focus policy Qt gives them there."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    policy = QtCore.Qt.FocusPolicy
+
+    class MacLists(QtCore.QObject):
+        def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+            if (
+                event.type() == QtCore.QEvent.Type.Polish
+                and isinstance(watched, QtWidgets.QComboBox)
+                and watched.focusPolicy() == policy.WheelFocus
+            ):
+                watched.setFocusPolicy(policy.TabFocus)
+            return False
+
+    hints = qapp.styleHints()
+    before = hints.tabFocusBehavior()
+    lists = MacLists()
+    qapp.installEventFilter(lists)  # installed after the guard, so it sees each event first
+    # Text fields and lists, not all controls: "Keyboard navigation" is off.
+    hints.setTabFocusBehavior(QtCore.Qt.TabFocusBehavior(3))
+    yield
+    hints.setTabFocusBehavior(before)
+    qapp.removeEventFilter(lists)
+
+
+def _tab_stops(qtbot, window, *, back: bool = False) -> set:
+    """Press Tab until the focus comes round; return the controls that Tab came to.
+
+    With ``back`` it presses Shift+Tab.
+
+    The control that has the focus at the start counts only when Tab comes back to it. The focus
+    may stay for one press, on a label with a link; a table that keeps Tab ends the round.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    press = (QtCore.Qt.Key.Key_Tab,)
+    if back:
+        press = (QtCore.Qt.Key.Key_Backtab, QtCore.Qt.KeyboardModifier.ShiftModifier)
+    stops: set = set()
+    focus, stays = QtWidgets.QApplication.focusWidget() or window, 0
+    while stays < 3:
+        qtbot.keyClick(focus, *press)
+        before, focus = focus, QtWidgets.QApplication.focusWidget()
+        if focus is before:
+            stays += 1
+            continue
+        if focus in stops:
+            break
+        stops.add(focus)
+        stays = 0
+    return stops
+
+
+@pytest.mark.parametrize(
+    ("section", "dock", "names"),
+    [
+        ("prepare", None, {"Channel layout", "Registration source", "Condition name"}),
+        ("curate", None, {"Movie", "Show molecules"}),
+        ("curate", "curate-factor-review", {"Factor review page"}),
+        ("analyze", None, {"Plot"}),
+    ],
+    ids=["prepare", "curate", "factor-review", "analyze"],
+)
+def test_tab_stops_at_the_drop_down_lists_on_a_mac(
+    mac_keyboard, section_shell, qtbot, section, dock, names
+) -> None:
+    """Tab stops at each list of the section that takes the keyboard focus on Linux."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
+
+    # Prepare and Analyze show their lists with no project too, and are built faster without one.
+    shell = section_shell(project=section == "curate", movie=False)
+    shell.set_section(section)
+    _activate(shell, qtbot)
+    behind = "curate-factor-review"  # it shares its place with the Browser, which is in front
+    if dock is not None:
+        shell.window.findChild(QtWidgets.QDockWidget, dock).raise_()
+        behind = "curate-browser"
+    covered = shell.window.findChild(QtWidgets.QDockWidget, behind)
+
+    stops = _tab_stops(qtbot, shell.window)
+
+    lists = {
+        box
+        for box in shell.window.findChildren(QtWidgets.QComboBox)
+        if box.isVisible()
+        and box.isEnabled()
+        and not covered.isAncestorOf(box)
+        and box.focusPolicy() != QtCore.Qt.FocusPolicy.NoFocus
+        # It comes after the table "Extraction stages", which keeps Tab on each system.
+        and box.accessibleName() != "Overlay"
+    }
+    assert names <= {box.accessibleName() for box in lists}
+    assert [box.accessibleName() for box in lists - stops] == []
+
+
+def test_the_wheel_changes_no_unfocused_list_on_a_mac(mac_keyboard, import_page) -> None:
+    """The focus policy that lets Tab in gives the wheel nothing (#1943)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    layout = _named(import_page.widget, QtWidgets.QComboBox, "Channel layout")
+    index = layout.currentIndex()
+    assert index + 1 < layout.count()  # one notch down has a next entry to go to
+
+    assert _wheel(layout)
+    assert not layout.hasFocus()
+    assert layout.currentIndex() == index
+    assert _bar(_page_scroll(import_page.widget)).value() > 0
+
+
+# --- Tab to the tool buttons on a Mac (#2512) -----------------------------------------------
+
+
+def _dock_buttons(name: str) -> set[str]:
+    return {f"Help for the {name} dock", f"Float the {name} dock", f"Close the {name} dock"}
+
+
+@pytest.mark.parametrize(
+    ("section", "title", "names"),
+    [
+        ("prepare", "Prepare", _dock_buttons("Import")),
+        ("curate", "Curate and correct", {"Go to Prepare"} | _dock_buttons("Browser")),
+        ("analyze", "Analyze", set()),
+    ],
+    ids=["prepare", "curate", "analyze"],
+)
+def test_tab_stops_at_the_tool_buttons_on_a_mac(
+    mac_keyboard, section_shell, qtbot, monkeypatch, section, title, names
+) -> None:
+    """Tab and Shift+Tab stop at each tool button and row of tabs; a click takes no focus."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_shell_basics import _activate
+    from tether.gui import about
+
+    shell = section_shell(project=section == "curate", movie=False)
+    shell.set_section(section)
+    _activate(shell, qtbot)
+    policy = QtCore.Qt.FocusPolicy
+
+    start = QtWidgets.QApplication.focusWidget() or shell.window
+    forward = _tab_stops(qtbot, shell.window)
+    start.setFocus()
+    backward = _tab_stops(qtbot, shell.window, back=True)
+
+    buttons = {
+        button.accessibleName() or button.text(): button
+        for button in shell.window.findChildren(QtWidgets.QToolButton)
+        if button.isVisible()
+        and button.isEnabled()
+        and not button.visibleRegion().isEmpty()
+        and button.focusPolicy() != policy.NoFocus
+    }
+    bar = {"Prepare", "Curate and correct", "Analyze", f"Help for the {title} section"}
+    assert bar | names <= set(buttons)
+    tabs = [
+        row
+        for row in shell.window.findChildren(QtWidgets.QTabBar)
+        if row.isVisible() and row.count()
+    ]
+    assert len(tabs) == (section == "curate")  # the Browser and Factor review share one place
+    wanted = {*buttons.values(), *tabs}
+    if section == "prepare":  # the table "Extraction stages" keeps Tab, so each way stops there
+        assert wanted <= forward | backward
+    else:
+        assert wanted <= forward
+        assert wanted <= backward
+
+    assert {control.focusPolicy() for control in wanted} == {policy.TabFocus}
+    field = next(w for w in forward if not isinstance(w, QtWidgets.QToolButton | QtWidgets.QTabBar))
+    field.setFocus()
+    assert field.hasFocus()
+    opened = []
+    monkeypatch.setattr(about, "open_external", lambda url: opened.append(url) or True)
+    for name in (title, f"Help for the {title} section"):
+        qtbot.mouseClick(buttons[name], QtCore.Qt.MouseButton.LeftButton)
+        assert field.hasFocus()
+    assert len(opened) == 1
+
+
+@pytest.fixture
+def tab_dialog(mac_keyboard, qtbot):
+    """A dialog: a text field, a **?**, a button that takes no focus, and a second text field."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui.help_links import dialog_topic, help_button
+
+    dialog = QtWidgets.QDialog()
+    dialog.first, dialog.last = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
+    dialog.opened = []
+    dialog.help = help_button(dialog_topic("Idealize project"), dialog.opened.append)
+    dialog.silent = QtWidgets.QToolButton()
+    dialog.silent.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+    layout = QtWidgets.QVBoxLayout(dialog)
+    for widget in (dialog.first, dialog.help, dialog.silent, dialog.last):
+        layout.addWidget(widget)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.activateWindow()
+    dialog.first.setFocus()
+    qtbot.waitUntil(dialog.first.hasFocus)
+    return dialog
+
+
+def test_tab_stops_at_the_help_button_of_a_dialog_on_a_mac(tab_dialog, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    policy = QtCore.Qt.FocusPolicy
+    d = tab_dialog
+    # What runs when a field loses the focus may open a window of its own, so the button must
+    # have its own policy again by then.
+    seen: list[object] = []
+    d.first.editingFinished.connect(lambda: seen.append(d.help.focusPolicy()))
+    qtbot.keyClicks(d.first, "edited")
+
+    assert _tab_stops(qtbot, d) == {d.first, d.help, d.last}
+    assert _tab_stops(qtbot, d, back=True) == {d.first, d.help, d.last}
+    assert set(seen) == {policy.TabFocus}
+    assert (d.help.focusPolicy(), d.silent.focusPolicy()) == (policy.TabFocus, policy.NoFocus)
+
+    d.last.setFocus()
+    qtbot.mouseClick(d.help, QtCore.Qt.MouseButton.LeftButton)
+    assert len(d.opened) == 1
+    assert d.last.hasFocus()
+
+
+def test_a_button_deleted_while_tab_is_handled_does_no_harm(tab_dialog, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+    from shiboken6 import delete, isValid
+
+    d = tab_dialog
+
+    class Deletes(QtCore.QObject):
+        def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+            if event.type() == QtCore.QEvent.Type.KeyPress and isValid(d.help):
+                delete(d.help)
+            return False
+
+    deletes = Deletes()
+    d.first.installEventFilter(deletes)  # it sees the press after the application's filter
+    qtbot.keyClick(d.first, QtCore.Qt.Key.Key_Tab)
+
+    assert not isValid(d.help)
+    assert d.last.hasFocus()
+
+
+def test_a_press_of_tab_with_nowhere_to_go_reaches_the_window_once(mac_keyboard, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class Page(QtWidgets.QWidget):
+        presses = 0
+
+        def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+            self.presses += 1
+            event.ignore()
+
+        def focusNextPrevChild(self, _next) -> bool:  # noqa: N802 - Qt API
+            return False
+
+    page = Page()
+    layout = QtWidgets.QVBoxLayout(page)
+    label = QtWidgets.QLabel("No control")
+    button = QtWidgets.QToolButton()
+    layout.addWidget(label)
+    layout.addWidget(button)
+    qtbot.addWidget(page)
+
+    qtbot.keyClick(label, QtCore.Qt.Key.Key_Tab)
+    assert page.presses == 1
+    assert button.focusPolicy() == QtCore.Qt.FocusPolicy.TabFocus

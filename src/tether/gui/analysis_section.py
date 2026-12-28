@@ -73,6 +73,11 @@ the molecules behind it, most first. A molecule of that list opens in Curate and
 the frames of the part marked on its trace and a **Back to the plot** button above it, and the
 listed molecules, or all others, can be added as a layer ([`PlotDrill`][]). The selection is
 drawn over the preview and is not part of the figure.
+**Footer** (#946). Each plot has a footer that says what it shows
+([`tether.analysis.footer`][]). Under the settings, *Footer* edits the text, hides it or puts
+the default back. The edited text is the plot's setting ``footer``, so *Reset plot settings*
+and a composition (version 6) treat it as they treat the others. An export's provenance file
+and its data tables keep the default text too.
 
 **Stale fits** (#375, ADR-0124). A plot that reads an idealization model leaves out each
 series' molecules whose fit is stale — whose inputs changed since the fit — by default. Each
@@ -175,6 +180,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import pickle
 import re
 import weakref
@@ -211,6 +217,7 @@ from tether.services.plots import (
     bin_span,
     check_settings,
     compose_plot,
+    footer_height,
     idealization_models,
     is_replaced_active_fit,
     new_active_fit,
@@ -481,6 +488,15 @@ _SETTING_TIPS = {
     "are per frame and the times are in frames.",
 }
 
+#: What the *Footer* menu does: its tooltip (#946).
+_FOOTER_TIP = (
+    "The text under the plot. The default text follows the plot. A text of your own stays as "
+    "you wrote it."
+)
+
+#: The width, in pixels, that the dialog of *Edit footer…* opens with (#946).
+_FOOTER_DIALOG_WIDTH = 560
+
 #: What the notice says when a layer control is used with no layer selected (#1975).
 _NO_LAYER_STYLE = "Select a series in the layer list to change its name or its color."
 
@@ -490,7 +506,8 @@ _STATE_LABELS = {"state": "State", "init_state": "From state", "final_state": "T
 #: The plot whose state is chosen by its E level (#1976): the dwell-time survival curve.
 _DWELL_PLOT = "population_dwell_times"
 
-#: The least height, in pixels, of the figure on the page: below it, the page scrolls (#662).
+#: The least height, in pixels, of the figure on the page above its footer (#946): below it,
+#: the page scrolls (#662).
 _LEAST_FIGURE_HEIGHT = 200
 
 #: The least width, in pixels, of the molecule's name in the list behind a part of a plot (#662).
@@ -963,7 +980,7 @@ def _preview_canvas() -> type:
     Only the draw on the screen passes through ``draw``. ``Figure.savefig`` renders by itself,
     so a file never takes the theme's colours (ADR-0174). A draw that is due while the preview
     is not on the screen stays due, and Matplotlib's ``paintEvent`` does it when Qt shows the
-    canvas (#2259).
+    canvas (#2259). ``drawn`` is called after each draw, when the footer has its lines (#946).
 
     The writing inside the axes takes no part in the layout of the preview. In a narrow window
     it is wider than the axes, and the layout then made the axes narrower to give it room, and
@@ -973,16 +990,18 @@ def _preview_canvas() -> type:
     from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
-        def __init__(self, figure: Figure) -> None:
+        def __init__(self, figure: Figure, drawn: Callable[[], object]) -> None:
             for axes in figure.axes:
                 for writing in (*axes.texts, axes.get_legend()):
                     if writing is not None:
                         writing.set_in_layout(False)
             super().__init__(figure)
+            self._drawn = drawn
 
         def draw(self) -> None:
             with theme.figure_colors(self.figure):
                 super().draw()
+            self._drawn()
 
         def _draw_idle(self) -> None:
             # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted
@@ -1132,6 +1151,8 @@ class AnalysisSection:
         self._levels: list[tuple[int, float | None]] = []
         # The display settings that were changed, by plot (#1975).
         self._settings: dict[str, dict[str, Any]] = {}
+        # The user's own footer of each plot that hides it, until it shows again (#946).
+        self._hidden_footers: dict[str, str] = {}
         # The Expert detail level shows the plots' codes (#1974) and every setting (#1975).
         self._expert = False
 
@@ -1480,9 +1501,32 @@ class AnalysisSection:
         self._reset_button.setObjectName("analysis-reset-settings")
         self._reset_button.setToolTip("Give each setting of this plot its default again.")
         self._reset_button.clicked.connect(lambda _c=False: self.reset_settings())
+        self._settings_form.addRow("Footer", self._build_footer_menu())
         self._settings_form.addRow(self._reset_button)
         self._settings_area.setWidget(inner)
         return self._settings_area
+
+    def _build_footer_menu(self) -> QtWidgets.QToolButton:
+        """Build the menu that edits the figure's footer, hides it or restores it (#946)."""
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+        self._footer_button = QtWidgets.QToolButton()
+        self._footer_button.setObjectName("analysis-footer")
+        self._footer_button.setAccessibleName("Footer")
+        self._footer_button.setToolTip(_FOOTER_TIP)
+        self._footer_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        # With the default settings of a Mac, Tab passes over a tool button of Qt's own policy.
+        self._footer_button.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+        menu = QtWidgets.QMenu(self._footer_button)
+        menu.addAction("Edit footer…").triggered.connect(lambda _c=False: self.edit_footer())
+        self._show_footer = menu.addAction("Show footer")
+        self._show_footer.setCheckable(True)
+        self._show_footer.triggered.connect(lambda checked: self.show_footer(checked))
+        menu.addAction("Default footer").triggered.connect(
+            lambda _c=False: self.set_setting("footer", None)
+        )
+        self._footer_button.setMenu(menu)
+        return self._footer_button
 
     def _make_idealize_button(self, name: str) -> QtWidgets.QPushButton:
         """Build an **Idealize now…** button (#1978)."""
@@ -1795,6 +1839,11 @@ class AnalysisSection:
         return [n for n, f in self._setting_rows.items() if self._settings_form.isRowVisible(f)]
 
     @property
+    def footer_button(self) -> QtWidgets.QToolButton:
+        """The footer's menu: *Edit footer…*, *Show footer* and *Default footer* (#946)."""
+        return self._footer_button
+
+    @property
     def label_edit(self) -> QtWidgets.QLineEdit:
         """The name of the selected layer, as the legend shows it."""
         return self._label_edit
@@ -1820,12 +1869,61 @@ class AnalysisSection:
             if chosen[name] == setting_defaults(self.plot_id)[name]:
                 del chosen[name]
         self._settings[self.plot_id] = chosen
+        if name == "footer" and value != "":
+            self._hidden_footers.pop(self.plot_id, None)
         return self.refresh()
 
     def reset_settings(self) -> PlotOutcome:
         """Give each display setting of the current plot its default, and draw it again."""
         self._settings.pop(self.plot_id, None)
+        self._hidden_footers.pop(self.plot_id, None)
         return self.refresh()
+
+    def edit_footer(self) -> PlotOutcome | None:
+        """Ask for the text of the footer, and draw it (#946); ``None`` when it was cancelled.
+
+        The dialog starts from the text on the figure, or from the one that was hidden. An
+        empty text hides the footer, and the default text makes it follow the plot again.
+        """
+        default = self._outcome.footer
+        shown = self.settings.get("footer") or self._hidden_footers.get(self.plot_id) or default
+        text = self._ask_footer(shown)
+        if text is None:
+            return None
+        text = text.strip()
+        try:
+            return self.set_setting("footer", None if text == default else text)
+        except ValueError as exc:
+            self._notice.setText(f"The footer was not changed: {exc}.")
+            return None
+
+    def _ask_footer(self, text: str) -> str | None:
+        """Show ``text`` in a dialog, in whole lines, and return the edited text, if any."""
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        dialog = QtWidgets.QInputDialog(self._widget)
+        dialog.setWindowTitle("Edit footer")
+        dialog.setLabelText("The text under the plot:")
+        dialog.setOption(QtWidgets.QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+        dialog.setTextValue(text)
+        # Qt wraps no line here, and a footer is one long line.
+        field = dialog.findChild(QtWidgets.QPlainTextEdit)
+        field.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.WidgetWidth)
+        dialog.resize(_FOOTER_DIALOG_WIDTH, dialog.sizeHint().height())
+        try:
+            accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
+            return dialog.textValue() if accepted else None
+        finally:
+            dialog.deleteLater()
+
+    def show_footer(self, shown: bool) -> PlotOutcome:
+        """Show or hide the footer of the plot (#946). Your own text comes back with it."""
+        if shown:
+            return self.set_setting("footer", self._hidden_footers.get(self.plot_id))
+        own = self.settings.get("footer")
+        if own:
+            self._hidden_footers[self.plot_id] = own
+        return self.set_setting("footer", "")
 
     def _on_setting_edited(self, name: str) -> None:
         """Set what a control was changed to; say in the notice why a value is refused."""
@@ -1873,6 +1971,11 @@ class AnalysisSection:
         if not ready:
             return
         chosen = self.settings
+        footer = chosen.get("footer")
+        self._footer_button.setText(
+            "Default" if footer is None else "Your text" if footer else "Hidden"
+        )
+        self._show_footer.setChecked(footer != "")
         values = {**setting_defaults(self.plot_id), **self._outcome.settings, **chosen}
         span = bin_span(self.plot_id)
         if span is not None:
@@ -2111,6 +2214,7 @@ class AnalysisSection:
         self._settings.clear()
         self._export_folder = None
         self._folder_button.setVisible(False)
+        self._hidden_footers.clear()
         self._default_layer = False
         if self._project is not None and self._has_molecules():
             self._series.append(PlotSeries(ALL_MOLECULES, None))
@@ -2335,6 +2439,7 @@ class AnalysisSection:
             for widget, was in zip(blocked, previous, strict=True):
                 widget.blockSignals(was)
         self._settings[spec.id] = dict(composition.settings)
+        self._hidden_footers.pop(spec.id, None)
         self._series = list(result.found)
         self._default_layer = False
         self._layers.clear()
@@ -2526,7 +2631,7 @@ class AnalysisSection:
         if outcome.figure is not None:
             # Before the canvas, which gives the figure the size and the scale of the window.
             self._figure_copy = pickle.dumps(outcome.figure)
-            self._canvas = _preview_canvas()(outcome.figure)
+            self._canvas = _preview_canvas()(outcome.figure, self._fit_footer)
             self._canvas.setObjectName("analysis-canvas")
             for event in ("motion_notify_event", "axes_leave_event", "figure_leave_event"):
                 self._canvas.mpl_connect(event, self._on_hover)
@@ -2534,6 +2639,7 @@ class AnalysisSection:
             self._preview.setCurrentWidget(self._canvas_host)
             self._canvas.draw_idle()
         else:
+            self._preview.setMinimumHeight(_LEAST_FIGURE_HEIGHT)
             self._empty.setText(outcome.missing or "")
             self._preview.setCurrentWidget(self._empty_page)
         if previous is not None:
@@ -2562,6 +2668,18 @@ class AnalysisSection:
                 self._status(_drawn_message(outcome))
             elif self._project is not None:
                 self._status(_not_drawn_message(outcome))
+
+    def _fit_footer(self) -> None:
+        """Give the preview the height of the footer besides the least height of the plot (#946).
+
+        A narrow page wraps the footer into more lines, which would leave the plot no room.
+        """
+        if self._canvas is None:
+            return
+        height = footer_height(self._canvas.figure) / self._canvas.device_pixel_ratio
+        least = _LEAST_FIGURE_HEIGHT + math.ceil(height)
+        if least != self._preview.minimumHeight():
+            self._preview.setMinimumHeight(least)
 
     def _on_hover(self, event: Any) -> None:
         """Write the value under the pointer in the value line; off the axes, how to read one."""
