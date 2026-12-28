@@ -1696,6 +1696,10 @@ class TetherShell:
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
+        # An opened composition brings its own choice of rejected molecules (#1894).
+        self._analysis_section.connect_include_rejected(
+            lambda include: self.set_exclude_rejected(not include)
+        )
         # The mouse edits of the analysis window (#1956): stored as the window keys store.
         self._trace_dock.connect_window_edge(self._set_window_edge)
         # The calibration band's view option (#1958): as stored, and each click stored.

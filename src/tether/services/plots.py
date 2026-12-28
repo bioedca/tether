@@ -1874,19 +1874,26 @@ def rate_refusal(
     series: Sequence[PlotSeries],
     *,
     model_name: str | None = None,
+    include_rejected: bool = False,
 ) -> str | None:
     """Return why ``plot_id`` over ``series`` cannot be drawn with rates in s⁻¹, or ``None``.
 
     The rule and the words of [`compose_plot`][], for a command that draws nothing (#941):
     a series with no verified frame time, and a mix of frame times (#376). It reads the
-    verified frame times from ``project``. A plot that draws no rate gives ``None``.
+    verified frame times from ``project``. ``include_rejected`` counts the movies of the
+    rejected molecules too, as the plot does. A plot that draws no rate gives ``None``.
     """
     spec = plot_spec(plot_id)
     if spec.id not in RATE_PLOTS:
         return None
     try:
         resolved, refusal = _resolve_frame_times(
-            spec, project, series, model_name, _verified_frame_times(project)
+            spec,
+            project,
+            series,
+            model_name,
+            _verified_frame_times(project),
+            include_rejected=include_rejected,
         )
     except (ServiceError, OSError, ValueError, KeyError) as exc:
         reason = exc.args[0] if exc.args else type(exc).__name__
