@@ -734,14 +734,11 @@ def _in_project(composition: PlotComposition, project: Path) -> PlotComposition:
 
 def _set_version(project: Path, name: str, number: int | None) -> AnalysisSetVersion:
     """Return a frozen version of the analysis set ``name`` of ``project``, or refuse."""
-    from tether.project.analysis_sets import read_analysis_set_versions, read_analysis_sets
+    from tether.project.analysis_sets import read_analysis_set_versions
+    from tether.services.analysis_sets import find_set
 
-    sets = read_analysis_sets(project)
-    found = [name] if name in sets else [i for i, s in sets.items() if s.definition.name == name]
-    if len(found) != 1:
-        why = "several analysis sets have the name" if found else "no analysis set"
-        raise RequestRefused(f"{why} {name!r} in {project.name}")
-    versions = {v.version: v for v in read_analysis_set_versions(project, found[0])}
+    found = find_set(project, name)
+    versions = {v.version: v for v in read_analysis_set_versions(project, found.set_id)}
     if not versions:
         raise RequestRefused(f"the analysis set {name!r} has no frozen version; freeze it first")
     if number is None:

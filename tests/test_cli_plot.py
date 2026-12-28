@@ -36,7 +36,7 @@ from tether.cli import main
 from tether.project import Project
 from tether.project import analysis_sets as sets
 from tether.project import snapshots as snap
-from tether.project.correction_states import AnalysisMode
+from tether.project.correction_states import Actor, AnalysisMode
 from tether.services import CommandFailed, PlotRequest, RequestRefused, SaveCompositionRequest, run
 from tether.services import exports as service
 from tether.services.compositions import PlotComposition, read_composition, series_text
@@ -116,7 +116,6 @@ def _plot(composition: str, output: Path, **fields):
 
 def _finish(project: Path, undecided: str) -> None:
     from tether.project import curation_finishes as cf
-    from tether.project.correction_states import Actor
 
     with h5py.File(project, "r+") as f:  # one accepted, the others undecided
         table = f["molecules/table"][:]
@@ -320,8 +319,6 @@ def test_a_series_that_the_project_cannot_give_is_an_error(one, tmp_path, capsys
 @pytest.fixture
 def with_set(one) -> Path:
     """``one`` with the set ``WT``: version 1 has all its molecules, version 2 the first four."""
-    from tether.project.correction_states import Actor
-
     me = Actor.person("A. Curator")
     owner = Project.open(one)
     keys = tuple(f"one-{i}" for i in range(6))
@@ -392,6 +389,16 @@ def test_a_set_a_version_or_a_series_that_does_not_exist_is_refused(with_set, tm
         _plot(_saved(with_set, series=(picked,)), out, analysis_set="WT")
     assert _files(out.parent) == {}
     assert snap.read_result_snapshots(with_set) == []
+
+
+def test_a_set_that_is_not_frozen_is_refused(one, tmp_path) -> None:
+    made = sets.AnalysisSetDefinition("WT", AnalysisMode.APPARENT, {sets.OWNER: ("one-0",)})
+    owner = Project.open(one)
+    with owner.write_lock():
+        sets.save_analysis_set(owner, made, Actor.person("A. Curator"))
+    with pytest.raises(RequestRefused, match="'WT' has no frozen version; freeze it first"):
+        _plot(_saved(one), tmp_path / "out" / "fig.svg", analysis_set="WT")
+    assert _files(tmp_path / "out") == {}
 
 
 def test_a_figure_of_a_set_needs_the_lock_of_the_project(with_set, tmp_path) -> None:
@@ -490,6 +497,7 @@ def test_the_files_of_an_earlier_figure_stay_and_are_named(one, tmp_path, capsys
     (out / "fig.v2.csv").write_text("# provenance: fig.v2.provenance.json\nx\n", encoding="utf-8")
     (out / "fig.v2.provenance.json").write_text("{}", encoding="utf-8")
     (out / "fig.notes.csv").write_text("day,note\n", encoding="utf-8")
+    (out / "fig.moved.csv").write_text("# provenance: a/fig.provenance.json\n", encoding="utf-8")
 
     # Figure B, another plot, under the same name.
     argv = ["plot", _saved(one, STATES_PLOT), "-o", str(out / "fig.svg")]
