@@ -781,19 +781,21 @@ def _edge_colors(card, page) -> dict[str, tuple[str, str, str]]:
 
 def _card_problems(card, page, active) -> list[str]:
     """Each edge of ``card`` that the theme ``active`` hides, or where the page shows through."""
+    from test_gui_theme import LINE_FLOOR
     from tether.gui.theme import contrast_ratio
 
-    floor = 1.4 if active.base == "dark" else 1.7
     problems = []
     for edge, (outside, on, inside) in _edge_colors(card, page).items():
-        if contrast_ratio(on, outside) < floor:
+        if contrast_ratio(on, outside) < LINE_FLOOR:
             problems.append(f"{active.name}: {edge} edge {on} on {outside}")
         if inside != active.color("window"):
             problems.append(f"{active.name}: {inside} inside the {edge} edge")
     return problems
 
 
-def test_the_edge_of_a_hint_shows_in_every_theme(hinted, qapp, qtbot, tmp_path) -> None:
+def test_the_edge_of_a_hint_shows_in_every_theme(
+    hinted, qapp, qtbot, tmp_path, monkeypatch
+) -> None:
     """#2360: the card has the color of the page, so its edge alone sets it apart.
 
     The theme changes while the card is open, so the edge and the background follow it too.
@@ -802,19 +804,32 @@ def test_the_edge_of_a_hint_shows_in_every_theme(hinted, qapp, qtbot, tmp_path) 
     from tether.gui import theme
 
     project = _store(tmp_path)
-    before = theme.mode()
     theme.install(qapp)
-    try:
-        shell = hinted()
-        _shown(shell, qtbot)
-        assert shell.load_project(project.path) is not None  # The plots are under the card.
-        card, page = shell.hint_card, shell.section_stack
-        problems = []
-        for name in theme.THEME_NAMES:
-            problems += _card_problems(card, page, theme.set_mode(name))
-        assert problems == []
-    finally:
-        theme.set_mode(before)
+    before, palette = theme.mode(), qapp.palette()
+    shell = hinted()
+    _shown(shell, qtbot)
+    assert shell.load_project(project.path) is not None  # The plots are under the card.
+    card, page = shell.hint_card, shell.section_stack
+    sheet = card.styleSheet()
+    problems = []
+    with monkeypatch.context() as patch:
+        # With the application in place, theme.set_mode sets its style sheet again. That restyles
+        # each widget that earlier tests left: seconds a call (#2474). Without it, set_mode still
+        # tells the plots, and the lines below do the rest for the page and the card alone.
+        patch.setitem(theme._state, "app", None)
+        try:
+            for name in theme.THEME_NAMES:
+                active = theme.set_mode(name)
+                colors = theme._palette(active)
+                qapp.setPalette(colors)  # A palette(...) in a style sheet reads this one.
+                page.setPalette(colors)
+                card.setStyleSheet("")  # Qt ignores a sheet that is equal to the one in force.
+                card.setStyleSheet(sheet)
+                problems += _card_problems(card, page, active)
+        finally:
+            theme.set_mode(before)
+            qapp.setPalette(palette)
+    assert problems == []
 
 
 def test_show_hints_again_brings_every_hint_back(hinted, qtbot) -> None:
