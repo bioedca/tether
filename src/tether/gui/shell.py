@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 import os
 import re
 import struct
@@ -296,6 +297,9 @@ _LEAST_BROWSER = 240
 #: size (#2144). Qt knows them only once the window shows. Windows takes the most: 8 px on the
 #: left, on the right and at the bottom, and 31 px at the top.
 _FRAME_ROOM = (16, 40)
+#: How long, in ms after the first window shows, Tether waits to learn which screen it is on
+#: (#2290). Sway says it within 0.2 s; a user needs longer to move the window to another one.
+_FIRST_SCREEN_MS = 1000
 #: The height kept above the start page for the update question of a first start, whose bar
 #: is put there after the window has its size ([`tether.gui.update_notice`][]).
 _QUESTION_ROOM = 80
@@ -1442,6 +1446,13 @@ class TetherShell:
         self._fit_timer = QtCore.QTimer()
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self._fit_shown_section)
+        # The screen and the size chosen for a window with no stored layout, until it is known
+        # on which screen the window shows (#2290); `None` when there is nothing to correct.
+        self._first_choice: tuple[Any, QtCore.QSize] | None = None
+        self._first_screen_timer = QtCore.QTimer()
+        self._first_screen_timer.setSingleShot(True)
+        self._first_screen_timer.setInterval(_FIRST_SCREEN_MS)
+        self._first_screen_timer.timeout.connect(self._keep_first_size)
         self._states_refresh_due = False
         # Reads of the project that wait until no background task runs (`_read_when_free`).
         self._held_reads: list[Callable[[], object]] = []
@@ -1883,12 +1894,20 @@ class TetherShell:
         outer = self
 
         drag_events = (QtCore.QEvent.Type.DragEnter, QtCore.QEvent.Type.DragMove)
+        # A window may get only the second one: see `_shown_screen`.
+        screen_events = (
+            QtCore.QEvent.Type.ScreenChangeInternal,
+            QtCore.QEvent.Type.DevicePixelRatioChange,
+        )
 
         class _WindowCloseFilter(QtCore.QObject):
             def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802
                 event_type = event.type()
                 if event_type == QtCore.QEvent.Type.Close:
                     outer._close(close_window=False)
+                elif event_type in screen_events:
+                    # Once Qt is done with the change.
+                    QtCore.QTimer.singleShot(0, outer._follow_first_screen)
                 elif event_type in drag_events and _local_paths(event.mimeData()):
                     # Accept any local file so the drop arrives and a wrong type gets
                     # its one refusal message (rather than a silent no-entry cursor).
@@ -7137,6 +7156,7 @@ class TetherShell:
         self._stored_sections = set(self._section_widths)
         self._stored_section_hidden = set(stored.section_hidden)
         self._stored_docks = set(stored.docks)
+        self._first_choice = None
         self._enforce_sections(shown_by_section=self._stored_section_hidden)
 
     def _layout_problem(self, stored: preferences.StoredLayout) -> str | None:
@@ -7425,11 +7445,40 @@ class TetherShell:
                 QtCore.Qt.Orientation.Horizontal,
             )
 
+    @staticmethod
+    def _on_wayland() -> bool:
+        """Whether the desktop, and not Tether, chooses the screen and the place of a window."""
+        from pyqtgraph.Qt import QtGui
+
+        return QtGui.QGuiApplication.platformName().startswith("wayland")
+
+    def _shown_screen(self) -> Any:
+        """Return the screen that shows the window, or ``None``.
+
+        On Wayland, Qt names the first screen that the window touched. A window wider than its
+        screen touches the one beside it too, and Qt can name that one (#2290). The desktop
+        gives the window the scale of the screen it is on, and a screen reports its own scale
+        as the next whole number, so the scale finds the screen where the two differ. A window
+        with the very scale that the named screen reports is on it, as where the user set the
+        scale of that screen for Qt.
+        """
+        from pyqtgraph.Qt import QtGui
+
+        named = self._window.screen()
+        if named is None or not self._on_wayland():
+            return named
+        given = self._window.devicePixelRatioF()
+        scale = math.ceil(given)
+        if named.devicePixelRatio() in (given, scale):
+            return named
+        fitting = [s for s in QtGui.QGuiApplication.screens() if s.devicePixelRatio() == scale]
+        return fitting[0] if len(fitting) == 1 else named
+
     def _available_size(self) -> QtCore.QSize:
         """Return the size of the window's screen, less the taskbar and the like."""
         from pyqtgraph.Qt import QtCore
 
-        screen = self._window.screen()
+        screen = self._shown_screen()
         return QtCore.QSize(0, 0) if screen is None else screen.availableGeometry().size()
 
     def _read_first_need(self) -> QtCore.QSize:
@@ -7477,7 +7526,8 @@ class TetherShell:
 
         size = self._first_size()
         self._window.resize(size)
-        screen = self._window.screen()
+        screen = self._shown_screen()
+        self._first_choice = None if self._window.isVisible() else (screen, size)
         if screen is None:
             return
         spare = self._available_size() - size - QtCore.QSize(*_FRAME_ROOM)
@@ -7486,6 +7536,34 @@ class TetherShell:
             screen.availableGeometry().topLeft()
             + QtCore.QPoint(max(0, spare.width() // 2), max(0, spare.height() // 2))
         )
+
+    def _follow_first_screen(self) -> None:
+        """Size the first window again, once, if it shows on another screen (#2290).
+
+        On Wayland the desktop chooses the screen, and Qt learns it only after the window
+        shows. A window that no longer has the size it was given, for example because the
+        desktop tiled it, keeps the size it has. The desktop chooses the place too, for the
+        size at the time: a window too high for the screen has its title bar above the edge,
+        and keeps it there when it gets lower. So there the window shows anew.
+        """
+        if self._first_choice is None or not self._first_screen_timer.isActive():
+            return
+        screen, size = self._first_choice
+        if self._shown_screen() == screen or self._window.size() != size:
+            return
+        self._keep_first_size()
+        self._give_first_geometry()
+        if self._on_wayland():
+            self._window.hide()
+            self._window.show()
+        # The docks were fitted to the first size.
+        self._section_widths.pop(self._section, None)
+        self._fit_again(self._section)
+
+    def _keep_first_size(self) -> None:
+        """Keep the size of the window from now on, whichever screen it goes to (#2290)."""
+        self._first_screen_timer.stop()
+        self._first_choice = None
 
     def _first_size(self) -> QtCore.QSize:
         """Return the size of the window on its screen when no layout is stored (#1930).
@@ -13118,6 +13196,8 @@ class TetherShell:
         # size once the events of the show are handled; a resize before then is lost
         # (#1933).
         self._fit_timer.start(0)
+        if self._first_choice is not None:
+            self._first_screen_timer.start()
 
     def _fit_shown_section(self) -> None:
         """Fit the current section's docks, unless it was fitted already (#1933)."""
@@ -13158,6 +13238,7 @@ class TetherShell:
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
         self._fit_timer.stop()
+        self._keep_first_size()
         self._held_reads.clear()
         future = self._idealize_future
         writable_project = self._curation_project
