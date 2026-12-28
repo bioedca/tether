@@ -7,8 +7,8 @@ on the page as well (#362). They check that:
 
 * *Save composition…* of a histogram drawn in corrected E opens again in corrected E, with
   apparent E chosen in between, and the trace dock follows the page;
-* a composition saved in corrected E is refused, with the correction state named, while the
-  state does not allow corrected E, and the page is left as it was;
+* a composition saved in corrected E is refused, with the correction state in the words of
+  the window (#2388), while the state does not allow corrected E, and the page is left as it was;
 * a file saved before the choice was kept (version 1) opens in apparent E;
 * a plot that pools apparent E only leaves the choice as it is when opened.
 """
@@ -126,6 +126,7 @@ def test_a_composition_saved_in_corrected_e_opens_in_corrected_e(
 
 
 def test_corrected_e_is_refused_while_the_state_does_not_allow_it(shell, tmp_path) -> None:
+    from tether.gui.corrected_review import STATE_WORDS
     from tether.services.plots import ALL_MOLECULES, PlotSeries
 
     project = _store(tmp_path)
@@ -140,7 +141,10 @@ def test_corrected_e_is_refused_while_the_state_does_not_allow_it(shell, tmp_pat
     assert page.open_composition(out) is None
     assert page.notice_text.startswith("corrected.json was not opened: "), page.notice_text
     assert "cannot be drawn in corrected E" in page.notice_text
-    assert "GAMMA_REVIEW" in page.notice_text
+    assert (
+        "the correction state is “the γ evidence waits for your review”; apparent E stays available"
+    ) in page.notice_text
+    assert not [name for name in STATE_WORDS if name in page.notice_text]
     # Nothing of the file was taken: the plot, the layer list and the choice stay.
     assert page.plot_id == "population_raw_fret_cloud"
     assert page.series_labels == ["kept"]

@@ -2407,6 +2407,7 @@ class AnalysisSection:
         notice names that change, because the box decides the project fit too.
         Returns the result, or ``None`` when the file was refused.
         """
+        from tether.gui.corrected_review import refusal_words  # noqa: PLC0415
         from tether.services import run  # noqa: PLC0415
 
         try:
@@ -2437,8 +2438,9 @@ class AnalysisSection:
             return None
         # Drawing a corrected composition in apparent E would show another figure than the
         # one saved, so it is refused: by the state the command read, or the section's own.
-        # The same holds for one that states a rate in s⁻¹ (#941).
-        refusal = result.efficiency_refusal or result.rate_refusal
+        # The same holds for one that states a rate in s⁻¹ (#941). The command names the
+        # correction state; the window gives it in words (#2388).
+        refusal = refusal_words(result.efficiency_refusal) or result.rate_refusal
         if refusal is not None:
             self._notice.setText(f"{Path(path).name} was not opened: {refusal}")
             return None
