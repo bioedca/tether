@@ -5,8 +5,8 @@
 The tests check:
 
 * the files and the provenance of the command have the bytes that **Export figure…** of the
-  Analyze section writes for the same composition, also with stale fits and with a finished
-  curation;
+  Analyze section writes for the same composition, also with stale fits, with a finished
+  curation and with **Exclude rejected** off;
 * the command imports no GUI module and needs no display;
 * stale fits are left out unless a series includes them, and a mix of frame times is refused;
 * one composition is drawn for another project: each series is its filter, run there. A series
@@ -171,6 +171,37 @@ def test_the_command_writes_the_files_that_the_application_writes(
     assert set(_files(command)) == {"fig.pdf", "fig.svg", "fig.png", "fig.provenance.json"}
     assert result.outcome.export_parameters() == section.outcome.export_parameters()
     assert bool(result.rules) == bool(finish)
+
+
+@needs_qt
+@pytest.mark.gui
+@pytest.mark.parametrize(("plot", "finish"), [(E_PLOT, None), (E_PLOT, "LEAVE_OUT"), (DWELL, None)])
+def test_the_command_draws_the_rejected_molecules_as_the_application_does(
+    section, one, tmp_path, plot, finish
+) -> None:
+    if finish:
+        _finish(one, finish)
+    Project(one).reject("one-3")
+    kept = _plot(_saved(one, plot), tmp_path / "kept" / "fig.pdf")
+    composition = _saved(one, plot, include_rejected=True)
+    section.set_project(one)
+    assert section.open_composition(composition) is not None
+    app, command = tmp_path / "app", tmp_path / "command"
+    app.mkdir()
+    assert section.export_figure(app / "fig", created_utc=WHEN) is not None, section.notice_text
+
+    result = _plot(composition, command / "fig", formats=("pdf", "svg", "png"))
+    assert _files(command) == _files(app)
+    assert result.rules == section._rule_words
+
+    def drawn(plotted) -> set[str]:
+        (entry,) = plotted.outcome.molecules
+        return set(entry.molecule_ids)
+
+    assert len(drawn(result) - drawn(kept)) == 1 and drawn(kept) < drawn(result)
+    parameters = json.loads(_files(command)["fig.provenance.json"])["parameters"]
+    assert parameters["include_rejected"] is True
+    assert "include_rejected" not in kept.outcome.export_parameters()
 
 
 def test_the_command_runs_with_no_display_and_imports_no_gui_module(one, tmp_path) -> None:
@@ -474,6 +505,46 @@ def test_the_files_of_an_earlier_figure_stay_and_are_named(one, tmp_path, capsys
     # An export that writes all of these files leaves none behind.
     result = _plot(argv[1], out / "fig", formats=("pdf", "svg"), data_csv=True, overwrite=True)
     assert result.left_behind == ()
+
+
+@needs_qt
+@pytest.mark.gui
+def test_the_window_names_the_files_of_an_earlier_figure_that_stay(
+    section, one, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    out = tmp_path / "out"
+    out.mkdir()
+    assert main(["plot", _saved(one), "-o", str(out / "fig.pdf"), "--data-csv"]) == 0
+    table = (out / "fig.csv").read_bytes()
+
+    # Figure B, another plot, under the same name. The window writes every format.
+    section.set_project(one)
+    assert section.open_composition(_saved(one, STATES_PLOT)) is not None
+    asked, answers = [], [getattr(QtWidgets.QMessageBox.StandardButton, a) for a in ("No", "Yes")]
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(out / "fig"), "")
+    )
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox, "question", lambda *a: asked.append(a[2]) or answers[len(asked) - 1]
+    )
+    before = _files(out)
+    section.export_button.click()
+    warning = LEFT.format("fig.csv")
+    assert asked == [f"Replace fig.pdf, fig.provenance.json in {out}?\n\n{warning}"]
+    assert _files(out) == before
+    section.export_button.click()
+    assert section.notice_text == (
+        "Exported the figure to fig.pdf, fig.svg, fig.png, with fig.provenance.json. " + warning
+    )
+    now = _files(out)
+    assert now["fig.csv"] == table
+    assert json.loads(now["fig.provenance.json"])["tether_export"] == f"plot:{STATES_PLOT}"
+
+    # With no file of an earlier figure, nothing is said.
+    assert section.export_figure(out / "new") is not None
+    assert "Not replaced" not in section.notice_text
 
 
 def test_a_figure_of_a_set_names_the_files_that_stay(with_set, tmp_path) -> None:

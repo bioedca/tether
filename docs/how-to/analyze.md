@@ -394,6 +394,9 @@ The better fix is to [fit the stale molecules again](idealize.md#after-you-chang
    the folder of the project, or of your last figure.
 3. If files with that name exist, Tether names them all and asks before it replaces them. On
    macOS, the save dialog also asks if the name that you give has an ending.
+4. Give each figure its own name. Tether deletes nothing, so the CSV files of an earlier figure
+   with the same name stay. The new provenance file does not describe them. Tether names these
+   files in the question and after the export.
 
 A name such as `movie-dwell-time-survival` gives four files:
 

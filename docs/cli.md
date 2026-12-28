@@ -2573,6 +2573,8 @@ The command follows the rules of the Analyze section:
   different frame times.
 - After [`tether finish-curation`](#tether-finish-curation), a series follows its choice for the
   undecided molecules.
+- The rejected molecules are drawn only when the composition was saved with *Exclude rejected*
+  off.
 
 There is one difference. When a project cannot give a series, the application leaves the series
 out and says so. The command writes no figure.

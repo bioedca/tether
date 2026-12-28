@@ -800,7 +800,9 @@ def _export_composition(
         if keys is not None:
             series[k] = replace(series[k], selection=keys)
         if rule.left_out or rule.kept:
-            words[series[k].label] = rule.text(undecided_join=True)
+            words[series[k].label] = rule.text(
+                undecided_join=True, include_rejected=composition.include_rejected
+            )
     spec = plot_spec(composition.plot)
     outcome = compose_plot(
         project,
@@ -810,6 +812,7 @@ def _export_composition(
         states=dict(composition.states),
         frame_times=_verified_frame_times(project) if spec.time_keyword else None,
         efficiency=composition.efficiency,
+        include_rejected=composition.include_rejected,
         settings=dict(composition.settings),
     )
     if outcome.figure is None:
