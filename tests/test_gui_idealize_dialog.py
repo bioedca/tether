@@ -1061,16 +1061,21 @@ def _drag(dialog, *, width: int | None = None, height: int | None = None) -> int
     return dialog.dialog.height()
 
 
+def _give_room(dialog, height: int) -> None:
+    """Let the screen of the dialog have *height* pixels free."""
+    from pyqtgraph.Qt import QtCore
+
+    room = QtCore.QRect(0, 0, 3000, height)
+    dialog.dialog.screen = lambda: SimpleNamespace(availableGeometry=lambda: room)
+
+
 def _assert_no_size_cuts_a_text(dialog, *shown: str, long: bool) -> None:
     """Make the dialog narrow, low, wide and low again: no text is cut.
 
     With a *long* text, which takes fewer lines in the wide dialog, that one can be made lower.
     The screen here has room for the texts in every font: the test after these two has a low one.
     """
-    from pyqtgraph.Qt import QtCore
-
-    room = QtCore.QRect(0, 0, 3000, 3000)
-    dialog.dialog.screen = lambda: SimpleNamespace(availableGeometry=lambda: room)
+    _give_room(dialog, 3000)
     _drag(dialog, width=0)
     _assert_whole(dialog, *shown)
     narrow = _drag(dialog, height=0)
@@ -1122,3 +1127,20 @@ def test_a_long_summary_leaves_the_buttons_on_the_screen(font, window, store, qt
     assert summary.heightForWidth(summary.width()) > free
     assert window.frameGeometry().height() <= free
     assert close.mapTo(window, close.rect().bottomLeft()).y() < window.height()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_dialog_moved_to_a_lower_screen_can_be_made_to_fit_it(window, store, qtbot) -> None:  # noqa: F811
+    """It was as low as its long summary let it be on the first screen."""
+    shell, dialog = window  # noqa: F811
+    _give_room(dialog, 600)
+    _run_one_condition(dialog, shell, store, qtbot, LONG_REASON)
+    _drag(dialog, width=0)
+    _drag(dialog, height=0)
+    assert dialog.dialog.frameGeometry().height() == 600
+    _give_room(dialog, 400)
+    handle = dialog.dialog.windowHandle()
+    handle.screenChanged.emit(handle.screen())  # as when the dialog is moved to that screen
+    _drag(dialog, height=0)
+    assert dialog.dialog.frameGeometry().height() == 400

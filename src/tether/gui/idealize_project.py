@@ -1548,7 +1548,11 @@ class IdealizeProjectDialog:
         # Qt opens a dialog no wider than two thirds of the screen, and then does not count the
         # lines that its texts wrap to at that width (#2439).
         _call_on(dialog, ("Show",), weakref.WeakMethod(self._grow))
-        _call_on(dialog, ("Resize", "LayoutRequest"), weakref.WeakMethod(self._hold))
+        _call_on(
+            dialog,
+            ("Resize", "LayoutRequest", "ScreenChangeInternal"),
+            weakref.WeakMethod(self._hold),
+        )
         self._sync()
 
     @property
