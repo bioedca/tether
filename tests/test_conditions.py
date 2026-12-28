@@ -274,6 +274,50 @@ def test_locked_project_write_reports_error_not_escape(qtbot, tmp_path: Path, mo
         holder.release_lock()
 
 
+def test_a_refused_new_name_gives_the_correction_state_in_words(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    """The refusal of a new name while the approved factors wait has no name of a state (#2471)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.conditions import ConditionKeyEditor
+    from tether.gui.corrected_review import state_words
+    from tether.project import correction_states as cs
+
+    project = _faithful(tmp_path, [("k0", _FILE_A10)])
+    approver = cs.Actor.person("tester")
+    project.acquire_lock()
+    try:
+        project.sync_conditions()
+        for event, values in (
+            (cs.CorrectionEvent.FINISH_INITIAL_CURATION, {}),
+            (cs.CorrectionEvent.CONFIRM_BLEEDTHROUGH, {"alpha": 0.07, "source": "donly.tether"}),
+            (cs.CorrectionEvent.APPROVE, {"gamma": 0.9, "factor_version": "fv1"}),
+        ):
+            cs.send_event(project, event, approver, **values)
+        approved = cs.CorrectionState.CALIBRATION_APPROVED
+        assert cs.read_correction_state(project.path).state is approved
+        dlg = _dialog(qtbot, project)
+        messages: list[str] = []
+        monkeypatch.setattr(
+            ConditionKeyEditor, "exec", lambda _self: ConditionKey(construct_variant="corrected")
+        )
+        monkeypatch.setattr(
+            QtWidgets.QMessageBox, "warning", lambda _parent, _title, text: messages.append(text)
+        )
+        before = project.path.read_bytes()
+
+        dlg.table.selectRow(0)
+        dlg.name_this_button.click()
+
+        assert project.path.read_bytes() == before  # refused, and nothing is written
+        assert len(messages) == 1
+        assert f"are frozen in the state “{state_words(approved.value)}”, and" in messages[0]
+        assert not [state.value for state in cs.CorrectionState if state.value in messages[0]]
+    finally:
+        project.release_lock()
+
+
 def test_retained_dialog_guard_blocks_steal_release_before_each_write(
     qtbot, tmp_path: Path
 ) -> None:
