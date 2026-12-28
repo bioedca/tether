@@ -800,6 +800,8 @@ def test_the_edge_of_a_hint_shows_in_every_theme(
 
     The theme changes while the card is open, so the edge and the background follow it too.
     """
+    from pyqtgraph.Qt import QtWidgets
+
     from test_shell_basics import _store
     from tether.gui import theme
 
@@ -815,14 +817,15 @@ def test_the_edge_of_a_hint_shows_in_every_theme(
     with monkeypatch.context() as patch:
         # With the application in place, theme.set_mode sets its style sheet again. That restyles
         # each widget that earlier tests left: seconds a call (#2474). Without it, set_mode still
-        # tells the plots, and the lines below do the rest for the page and the card alone.
+        # tells the plots, and the lines below do the rest for the page of this window alone.
         patch.setitem(theme._state, "app", None)
         try:
             for name in theme.THEME_NAMES:
                 active = theme.set_mode(name)
                 colors = theme._palette(active)
                 qapp.setPalette(colors)  # A palette(...) in a style sheet reads this one.
-                page.setPalette(colors)
+                for widget in (page, *page.findChildren(QtWidgets.QWidget)):
+                    widget.setPalette(colors)  # A control can lie at the edge of the card.
                 card.setStyleSheet("")  # Qt ignores a sheet that is equal to the one in force.
                 card.setStyleSheet(sheet)
                 problems += _card_problems(card, page, active)
