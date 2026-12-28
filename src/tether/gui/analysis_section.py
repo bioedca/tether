@@ -1082,6 +1082,38 @@ def _figure_scroll() -> type:
     return FigureScroll
 
 
+def _notice_scroll() -> Any:
+    """Return the scroll area of the notice: it asks for the height of its text (#2388).
+
+    A window with less room than that scrolls the text, by the wheel or, after Tab, the arrow
+    keys. So a long notice is not cut, and it does not make the smallest window larger.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class NoticeScroll(QtWidgets.QScrollArea):
+        def heightForWidth(self, width: int) -> int:  # noqa: N802 (Qt override)
+            return max(self.widget().heightForWidth(width), self.minimumSizeHint().height())
+
+        def minimumSizeHint(self) -> Any:  # noqa: N802 (Qt override)
+            return QtCore.QSize(0, self.fontMetrics().height())
+
+        def event(self, event: Any) -> bool:
+            kinds = QtCore.QEvent.Type
+            if event.type() == kinds.LayoutRequest:  # a new text
+                self.verticalScrollBar().setValue(0)
+                self.updateGeometry()
+            elif event.type() == kinds.Show:  # Qt sends no request for a text of a hidden page
+                QtWidgets.QApplication.postEvent(self, QtCore.QEvent(kinds.LayoutRequest))
+            return super().event(event)
+
+        def follow(self, _low: int, high: int) -> None:
+            """Be a stop of Tab only while there is text to scroll."""
+            policy = QtCore.Qt.FocusPolicy
+            self.setFocusPolicy(policy.StrongFocus if high else policy.NoFocus)
+
+    return NoticeScroll
+
+
 class AnalysisSection:
     """The Analyze section's page: plot choice, layer list and one Matplotlib preview.
 
@@ -1302,7 +1334,18 @@ class AnalysisSection:
         self._notice = QtWidgets.QLabel()
         self._notice.setObjectName("analysis-composition-notice")
         self._notice.setWordWrap(True)
-        form.addWidget(self._notice)
+        self._notice_area = _notice_scroll()()
+        self._notice_area.setObjectName("analysis-notice-scroll")
+        self._notice_area.setAccessibleName("Message")
+        self._notice_area.setWidgetResizable(True)
+        self._notice_area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        policy = QtWidgets.QSizePolicy(*[QtWidgets.QSizePolicy.Policy.Preferred] * 2)
+        policy.setHeightForWidth(True)
+        self._notice_area.setSizePolicy(policy)
+        self._notice_area.follow(0, 0)
+        self._notice_area.verticalScrollBar().rangeChanged.connect(self._notice_area.follow)
+        self._notice_area.setWidget(self._notice)
+        form.addWidget(self._notice_area)
         row.addWidget(controls)
 
         figure_side = QtWidgets.QWidget()

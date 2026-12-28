@@ -9,6 +9,8 @@ on the page as well (#362). They check that:
   apparent E chosen in between, and the trace dock follows the page;
 * a composition saved in corrected E is refused, with the correction state in the words of
   the window (#2388), while the state does not allow corrected E, and the page is left as it was;
+* the whole notice can be read at the smallest window size, by scrolling, and a long notice does
+  not make the smallest window larger (#2388);
 * a file saved before the choice was kept (version 1) opens in apparent E;
 * a plot that pools apparent E only leaves the choice as it is when opened.
 """
@@ -150,6 +152,59 @@ def test_corrected_e_is_refused_while_the_state_does_not_allow_it(shell, tmp_pat
     assert page.series_labels == ["kept"]
     assert page.efficiency_preference == "apparent"
     assert ALL_MOLECULES not in page.series_labels
+
+
+@pytest.mark.parametrize(
+    "plot", [HISTOGRAM, "population_raw_fret_cloud", "population_state_number"]
+)
+def test_the_whole_notice_can_be_read_in_the_smallest_window(shell, qtbot, tmp_path, plot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    def settle() -> None:
+        for _ in range(5):
+            QtWidgets.QApplication.processEvents()
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None  # GAMMA_REVIEW, not approved
+    page, window = shell.analysis_section, shell.window
+    label = page.widget.findChild(QtWidgets.QLabel, "analysis-composition-notice")
+    area = page.widget.findChild(QtWidgets.QScrollArea, "analysis-notice-scroll")
+    page.set_plot(plot)
+    shell.set_section("analyze")
+    window.show()
+    settle()
+    smallest = window.minimumSizeHint().height()
+    assert area.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus  # no text, no stop of Tab
+
+    out = tmp_path / "corrected.json"
+    _write_composition(out, project.path, efficiency="corrected")
+    refusal = f"{out.name} was not opened: "
+    exported = "Exported the figure to " + ", ".join(f"a-long-name-{i}.pdf" for i in range(12))
+    bar = area.verticalScrollBar()
+    for start in (refusal, exported):
+        shell.set_section("prepare")  # a text can also come while another section is shown
+        if start is refusal:
+            assert page.open_composition(out) is None
+        else:
+            label.setText(exported)
+        assert page.notice_text.startswith(start)
+        shell.set_section("analyze")
+        settle()
+        assert window.minimumSizeHint().height() == smallest
+        window.resize(window.width(), smallest)
+        settle()
+        # The label has the height of its text, and the area shows it from the first line on.
+        assert label.height() >= label.heightForWidth(label.width()) > area.viewport().height()
+        assert bar.value() == 0
+        assert bar.maximum() == label.height() - area.viewport().height()
+        assert area.focusPolicy() == QtCore.Qt.FocusPolicy.StrongFocus
+        qtbot.keyClick(area, QtCore.Qt.Key.Key_End)
+        qtbot.keyClick(area, QtCore.Qt.Key.Key_PageDown)
+        assert bar.value() == bar.maximum()
+        # With more room, nothing is left to scroll.
+        window.resize(window.width(), smallest + 200)
+        settle()
+        assert bar.maximum() == 0 and area.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
 
 
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:
