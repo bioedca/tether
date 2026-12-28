@@ -9,7 +9,9 @@ Headless ``pytest-qt`` tests of the page on a real store with two stored models.
 * a new fit under the same name changes that line, and it gives the fit before;
 * a composition records the fit it was drawn with, and the notice names it when the project
   has another one at the time the file is opened;
-* a file with the same fit, or of an older format version, opens with no such notice.
+* a file with the same fit, or of an older format version, opens with no such notice;
+* the line and a saved composition follow a fit that the window itself made, with a stand-in
+  for the fitting program.
 """
 
 from __future__ import annotations
@@ -20,6 +22,9 @@ from datetime import datetime
 
 import numpy as np
 import pytest
+
+import test_shell_idealize_project as fits
+from test_analysis_section import _fit_only
 
 pytest.importorskip("h5py")
 
@@ -221,3 +226,77 @@ def test_a_fit_with_states_of_each_trace_gives_no_number(section, store) -> None
     assert section.model_text.startswith(
         f"Model {MODEL}: each trace has its own states, fit of {_local(SECOND)}."
     )
+
+
+def test_a_model_that_cannot_be_read_gets_no_line(section, store, monkeypatch) -> None:
+    from tether.gui import analysis_section
+
+    def fail(*_args):
+        raise OSError("the disk is gone")
+
+    monkeypatch.setattr(analysis_section, "model_fit", fail)
+    section.refresh()
+    assert section.model_text is None
+
+
+# --- a fit made in the window ------------------------------------------------------------
+
+#: The window and the stand-in fitting program of the "Idealize project…" tests.
+fit_window = fits.shell
+fit_sidecar = fits.sidecar
+
+
+@pytest.mark.parametrize(
+    ("asked_by", "method"), [("plot", MODEL), ("menu", MODEL), ("plot", OTHER)]
+)
+def test_the_line_and_a_save_follow_a_fit_made_in_the_window(
+    fit_window, fit_sidecar, qtbot, tmp_path, monkeypatch, asked_by, method
+) -> None:
+    from tether.services.plots import model_fit
+
+    shell = fit_window
+    project, _keys = fits._stale_store(tmp_path, stale=[False, False, False])
+    _fit_only(project.path, 0)  # two molecules have no fit, so the plot offers one
+    assert shell.load_project(project.path) is not None, shell.status_message
+    shell.set_section("analyze")
+    page = shell.analysis_section
+    page.set_plot("population_state_number")
+    first = model_fit(project.path, MODEL)
+    assert page.model_text == f"Model {MODEL}: {first.text()}." and first.n_states == 2
+    before = tmp_path / "before.json"
+    assert page.save_composition(before) is not None, page.notice_text
+
+    early = tmp_path / "early.json"
+    read_new_fit = page.read_new_fit
+
+    def read_and_save(model_name: str) -> None:
+        read_new_fit(model_name)
+        assert page.save_composition(early) is not None, page.notice_text  # before the draw
+
+    monkeypatch.setattr(page, "read_new_fit", read_and_save)
+    if asked_by == "plot":
+        page.idealize_button.click()
+    else:
+        shell.idealize_project_action.trigger()
+    shell.idealize_dialog.set_choice(fits._fit(method=method, nstates=3))
+    shell.idealize_dialog.ok_button.click()
+    fits._wait_for_the_fit(shell, qtbot)
+    second = model_fit(project.path, method)
+    line = f"Model {method}: {second.text()}."
+    if method == MODEL:
+        line += f" It was fitted again. Before: {first.text()}."
+    qtbot.waitUntil(lambda: page.model_text == line, timeout=fits.APPLY_LIMIT_MS)
+    assert second.n_states == 3 and page.outcome.drawn
+
+    after = tmp_path / "after.json"
+    assert page.save_composition(after) is not None, page.notice_text
+    new = {"n_states": 3, "created_utc": second.created_utc}
+    assert _parameters(after)["model_name"] == method and _parameters(after)["fit"] == new
+    if method == OTHER:
+        assert _parameters(early)["model_name"] == OTHER and _parameters(early)["fit"] == new
+        return
+    assert early.exists() == (asked_by == "plot")
+    page.open_composition(before)
+    assert page.notice_text.splitlines()[1:] == [
+        f"The file was saved with another fit of model {MODEL}: {first.text()}."
+    ]

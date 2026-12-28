@@ -1841,6 +1841,26 @@ def test_a_file_of_an_older_version_opens_with_no_word_of_its_fit(
     assert opened.refit is None and opened.missing == ()
 
 
+def test_a_file_with_an_unknown_fit_opens_with_no_word_of_it(modelled, tmp_path) -> None:
+    project, _keys = modelled
+    out = tmp_path / "unknown.json"
+    _save(out, project, ["all"], model=MODEL)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    data["parameters"]["fit"] = None  # as a later format version writes it
+    out.write_text(json.dumps(data), encoding="utf-8")
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert opened.composition.model_name == MODEL and opened.composition.fit is None
+    assert opened.refit is None
+
+
+def test_a_fit_with_no_stored_time_is_told_by_its_states(modelled) -> None:
+    from tether.services.plots import model_fit
+
+    project, _keys = modelled
+    _refit(project, "")
+    assert model_fit(project, MODEL).text() == "2 states"
+
+
 def test_a_bad_fit_is_refused(modelled, tmp_path) -> None:
     project, _keys = modelled
     out = tmp_path / "fit.json"
