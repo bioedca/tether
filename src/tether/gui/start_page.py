@@ -221,7 +221,9 @@ class StartPage:
         """Add one entry: its button and, under it, the line that says what it does."""
         from pyqtgraph.Qt import QtCore, QtWidgets
 
-        button = QtWidgets.QPushButton(label)
+        from tether.gui import theme
+
+        button = theme.focus_button_class()(label)  # the default button shows its focus too
         button.setAccessibleDescription(description)
         button.clicked.connect(lambda _checked=False: action())
         text = QtWidgets.QLabel(description)
@@ -245,6 +247,8 @@ class StartPage:
         """
         from pyqtgraph.Qt import QtCore, QtWidgets
 
+        from tether.gui import theme
+
         for button in self._recent_buttons:
             self._recent_box.removeWidget(button)
             button.deleteLater()
@@ -252,7 +256,7 @@ class StartPage:
         for path in paths:
             exists = path.is_file()
             label = path.name if exists else f"{path} (missing)"
-            button = QtWidgets.QPushButton(label.replace("&", "&&"))
+            button = theme.focus_button_class()(label.replace("&", "&&"))
             button.setFlat(True)
             button.setToolTip(str(path))
             button.setAccessibleName(f"Open recent project {path.name}")
