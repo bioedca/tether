@@ -13,8 +13,10 @@ import ast
 import hashlib
 import shutil
 import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -38,7 +40,7 @@ from tether.idealize import scan as rules  # noqa: E402
 from tether.idealize.driver import SidecarError  # noqa: E402
 from tether.idealize.supervisor import ProbeResult  # noqa: E402
 from tether.imaging.extract import read_molecules, read_traces  # noqa: E402
-from tether.io.filename import parse_filename  # noqa: E402
+from tether.io.filename import ConditionKey, parse_filename  # noqa: E402
 from tether.project import Project, approvals, jobs, lock  # noqa: E402
 from tether.project import _guarded_publish as publish  # noqa: E402, PLC2701
 from tether.project import analysis_sets as sets  # noqa: E402
@@ -523,6 +525,80 @@ def test_one_condition_in_two_projects_is_two_fits_with_two_names(tmp_path, side
         service.run(_request(project.path, scope="condition", conditions=(condition,)))
 
 
+def _with_conditions(project: Project, *conditions: ConditionKey) -> list[str]:
+    """Give each of the first molecules of ``project`` one of ``conditions``, the rest the last."""
+    with _locked(project):
+        for key in conditions:
+            register_condition(project.path, key)
+    ids = [key.condition_id() for key in conditions]
+    _edit(project.path, "molecules", condition_id=[*ids, *ids[-1:] * (4 - len(ids))])
+    return ids
+
+
+_WT, _WT_MG = ConditionKey("WT"), ConditionKey("WT", ligand="Mg")
+
+
+@pytest.mark.parametrize(
+    ("conditions", "labels"),
+    [
+        (
+            (_WT_MG, ConditionKey("WT", ligand="Ca"), ConditionKey("WT Mg", dye="Cy3")),
+            ["WT Mg", "WT Ca", "WT Mg Cy3"],
+        ),
+        # These labels were different before #2445, and stay as they were.
+        ((_WT, _WT_MG, ConditionKey("WT Mg")), ["WT", "WT Mg one", "WT Mg"]),
+    ],
+)
+def test_a_longer_label_is_never_the_construct_of_another_condition(
+    tmp_path, conditions, labels
+) -> None:
+    project, _ = _store(tmp_path, "one")
+    _with_conditions(project, *conditions)
+    parts = store.scan_parts(_freeze(project.path), each_condition=True)
+    assert [p.label for p in parts] == labels
+
+
+def test_one_condition_in_two_projects_of_one_file_name_has_two_labels(tmp_path) -> None:
+    project, keys = _store(tmp_path / "a", "one")
+    other, theirs = _store(tmp_path / "b", "one")
+    for each in (project, other):
+        _with_conditions(each, _WT_MG)
+    with _locked(project):
+        ref = sets.link_project(project, other.path)
+        members = {OWNER: tuple(keys), ref: tuple(theirs)}
+        version = _frozen(project, _definition(keys, members=members))
+    parts = store.scan_parts(version, each_condition=True)
+    assert [p.label for p in parts] == [f"WT Mg one {p.key}" for p in parts]
+    assert len({p.label for p in parts}) == 2
+
+
+def test_a_group_keeps_its_name_when_a_condition_has_the_same_label(tmp_path) -> None:
+    project, _ = _store(tmp_path, "one")
+    others = (_WT_MG, ConditionKey("WT", ligand="Ca"), ConditionKey("WT Mg"))
+    grouped, *_ = _with_conditions(project, ConditionKey("Mutant"), *others)
+    version = _freeze(project.path, groups={"WT Mg one": ((OWNER, grouped),)})
+    group, with_mg, *rest = store.scan_parts(version, each_condition=True)
+    assert (group.group, group.label) == ("WT Mg one", "WT Mg one")
+    assert with_mg.label == f"WT Mg one {with_mg.key}"
+    assert [p.label for p in rest] == ["WT Ca", "WT Mg"]
+
+
+def test_a_group_can_have_the_longest_label_of_a_condition(tmp_path) -> None:
+    project, keys = _store(tmp_path / "a", "one")
+    other, theirs = _store(tmp_path / "b", "one")
+    (condition,) = _with_conditions(other, _WT_MG)
+    grouped, _ = _with_conditions(project, ConditionKey("Mutant"), _WT_MG)
+    name = f"WT Mg one {OWNER}:{condition}"
+    with _locked(project):
+        ref = sets.link_project(project, other.path)
+        members = {OWNER: tuple(keys), ref: tuple(theirs)}
+        groups = {name: ((OWNER, grouped),)}
+        version = _frozen(project, _definition(keys, members=members, groups=groups))
+    group, mine, linked = store.scan_parts(version, each_condition=True)
+    assert (group.group, group.label) == (name, name)
+    assert (mine.label, linked.label) == (f"{name}_2", f"WT Mg one {linked.key}")
+
+
 # --- names and stored values ---------------------------------------------------------------------
 
 
@@ -594,6 +670,65 @@ def test_an_approval_that_another_thread_records_while_a_fit_is_stored_stays(
             assert not other.is_alive()
     assert result.failed == () and len(store.read_scan_candidates(path)) == len(others) == 2
     assert {a.subject for a in approvals.read_approvals(path)} == {"map-0", "map-1"}
+
+
+@pytest.mark.parametrize("closes", [True, False])
+def test_an_approval_waits_a_limited_time_for_a_thread_that_reads(
+    frozen, monkeypatch, closes
+) -> None:
+    # HDF5 opens no file to write while the same process has it open to read.
+    path, _ = frozen
+    evidence = path.with_name("map.json")
+    evidence.write_text("{}", encoding="utf-8")
+    reader, tries = h5py.File(path, "r"), []
+
+    def write() -> None:
+        with _transition_lock(path), lock.holding(path, project._held_lock):
+            pass
+
+    def wait(_seconds) -> None:
+        other = threading.Thread(target=write, daemon=True)
+        other.start()
+        other.join(timeout=5)
+        tries.append("a lock is held" if other.is_alive() else "both locks are free")
+        if closes:
+            reader.close()
+        else:
+            now[0] += 60.0
+
+    now = [0.0]
+    monkeypatch.setattr(approvals, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=wait))
+    given = {"step": "map.accept", "subject": "map-0", "by": "person", "actor": "B"}
+    with _locked(Project.open(path)) as project, reader:
+        if closes:
+            approvals.record_approval(project, **given, report=evidence)
+        else:
+            with pytest.raises(OSError, match="already open for read-only"):
+                approvals.record_approval(project, **given, report=evidence)
+    assert tries == ["both locks are free"]
+    assert [a.subject for a in approvals.read_approvals(path)] == (["map-0"] if closes else [])
+
+
+def test_a_long_wait_for_the_transition_lock_leaves_the_time_for_a_reader(
+    frozen, monkeypatch
+) -> None:
+    path, _ = frozen
+    evidence = path.with_name("map.json")
+    evidence.write_text("{}", encoding="utf-8")
+    now, reader = [0.0], h5py.File(path, "r")
+
+    @contextmanager
+    def after_a_long_store(_path):
+        now[0] += 60.0
+        yield
+
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda _seconds: reader.close())
+    monkeypatch.setattr(approvals, "time", clock)
+    monkeypatch.setattr("tether.project.correction_states._transition_lock", after_a_long_store)
+    given = {"step": "map.accept", "subject": "map-0", "by": "person", "actor": "B"}
+    with _locked(Project.open(path)) as project, reader:
+        approvals.record_approval(project, **given, report=evidence)
+    assert [a.subject for a in approvals.read_approvals(path)] == ["map-0"]
 
 
 def test_a_thread_that_has_the_transition_lock_can_record_an_approval(frozen) -> None:

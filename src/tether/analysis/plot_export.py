@@ -57,7 +57,8 @@ import inspect
 import json
 import math
 import os
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -70,6 +71,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine
+from matplotlib.text import Text
 
 from tether.analysis.anticorrelation import PopulationAnticorrelation
 from tether.analysis.capabilities import parity_statement
@@ -120,6 +122,7 @@ __all__ = [
     "render_transition_prob",
     "render_transition_sync_histogram2d",
     "series_style",
+    "set_figure_footer",
 ]
 
 #: Raster resolution in dots-per-inch: of the PNG, and of the heatmap cells in the PDF and
@@ -219,6 +222,21 @@ _SERIES_MARKERS: tuple[str, ...] = ("o", "s", "^", "D")
 #: `molecule_identity` gives the count and the digest alone. It is a constant of the file
 #: format, which ``tether-provenance-schema.json`` states too, and not a §11.2 tunable.
 MOLECULE_LIST_LIMIT = 1000
+
+#: The size of the footer text of a figure, in points (#946): the smallest that journals
+#: commonly take. A cosmetic output choice, not a §11.2 tunable.
+_FOOTER_FONTSIZE = 7
+#: The margin on each side of the footer text, as a share of the width of the figure.
+_FOOTER_MARGIN = 0.01
+
+#: Figure attribute `set_figure_footer` sets: the ``default`` footer text and the text
+#: ``shown`` on the figure (`None` for a hidden footer). `export_figure` writes both to
+#: ``parameters.footer``.
+_FOOTER_ATTR = "_tether_footer"
+
+#: Figure attribute that holds the drawn text of the footer. It is an artist of its own, so
+#: the shared x label of a figure (`Figure.supxlabel`) stays as it is.
+_FOOTER_TEXT_ATTR = "_tether_footer_text"
 
 #: Figure attribute a ``render_*`` helper sets when it was given a sequence of series:
 #: one record per series, which `export_figure` writes to ``parameters.series``.
@@ -469,8 +487,189 @@ def _embedded_metadata(
     return {}
 
 
+class _FooterText(Text):
+    """A wrapped text that stays inside the figure at each width (#946).
+
+    Matplotlib wraps a text at the very edge of the figure, never breaks a word that is wider
+    than the figure, and reads dollar signs as math when it measures a line. It has no public
+    setting for these. A Matplotlib that no longer calls these methods wraps in its own way.
+    """
+
+    def _get_wrap_line_width(self) -> float:
+        width: float = super()._get_wrap_line_width()
+        return width * (1 - 2 * _FOOTER_MARGIN) / (1 - _FOOTER_MARGIN)
+
+    def _get_rendered_text_width(self, text: str) -> float:
+        # Each draw measures the same words again, so keep the widths, as Matplotlib does.
+        widths: dict[tuple[object, ...], float] = self.__dict__.setdefault("_widths", {})
+        key = (text, type(self._renderer), self.get_figure(root=True).dpi)
+        if key not in widths:
+            font = self.get_fontproperties()
+            size = self._renderer.get_text_width_height_descent(text, font, False)
+            widths[key] = float(size[0])
+        return widths[key]
+
+    def _get_wrapped_text(self) -> str:
+        room = self._get_wrap_line_width()
+        text = self._text
+        lines = [
+            " ".join(self._broken(word, room) for word in line.split(" "))
+            for line in text.split("\n")
+        ]
+        self._text = "\n".join(lines)
+        try:
+            return str(super()._get_wrapped_text())
+        finally:
+            self._text = text
+
+    def _broken(self, word: str, room: float) -> str:
+        """Return ``word`` with line breaks where it is wider than ``room`` pixels."""
+        pieces = []
+        while len(word) > 1 and self._get_rendered_text_width(word) > room:
+            fits, over = 1, len(word)
+            while over - fits > 1:
+                half = (fits + over) // 2
+                if self._get_rendered_text_width(word[:half]) > room:
+                    over = half
+                else:
+                    fits = half
+            pieces.append(word[:fits])
+            word = word[fits:]
+        return "\n".join([*pieces, word])
+
+
+class _FooterLayout(ConstrainedLayoutEngine):
+    """The constrained layout, with room under the panels for the footer of the figure (#946)."""
+
+    def execute(self, fig: Figure) -> Any:
+        """Put the footer at the bottom, and lay the panels and the shared label out above it."""
+        room = _footer_height(fig) / fig.bbox.height
+        if not room:
+            return super().execute(fig)
+        left, low, width, height = given = self.get()["rect"]
+        bottom = min(max(low, room), 0.95)  # a footer with no room for a panel is no error here
+        text = getattr(fig, _FOOTER_TEXT_ATTR)
+        text.set_position((_FOOTER_MARGIN, self.get()["h_pad"] / fig.get_figheight()))
+        self.set(rect=(left, bottom, width, max(low + height - bottom, 0.01)))
+        try:
+            return super().execute(fig)
+        finally:
+            self.set(rect=given)
+            # The layout keeps room for this label above the footer and draws it at the bottom.
+            label = getattr(fig, "_supxlabel", None)
+            if label is not None and getattr(label, "_autopos", False):
+                x, y = label.get_position()
+                label.set_position((x, y + bottom))
+
+
+def set_figure_footer(figure: Figure, default: str, shown: str | None = None) -> None:
+    """Draw the footer of ``figure`` under its panels, and record its text (#946).
+
+    The text wraps at the width of the figure and the layout keeps room for it, so it stays
+    clear of the panels at each size of the figure. A word that is wider than the figure is
+    broken. A shared x label of the figure stays, above the footer. A second call replaces the
+    footer of the first. [`export_figure`][] writes both texts to the provenance file, and the
+    default text to each data table.
+
+    Parameters
+    ----------
+    figure : matplotlib.figure.Figure
+        The figure to change.
+    default : str
+        The full default text ([`tether.analysis.footer.figure_footer`][]).
+    shown : str or None, optional
+        The text to draw in place of the default. ``""`` hides the footer. The default
+        ``None`` draws the default text.
+
+    Returns
+    -------
+    None
+        The figure is changed in place.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from tether.analysis.histogram import apparent_e_histogram
+    >>> from tether.analysis.plot_export import render_histogram1d, set_figure_footer
+    >>> fig = render_histogram1d(apparent_e_histogram(np.array([0.2, 0.3, 0.7, 0.8])))
+    >>> set_figure_footer(fig, "The plot shows apparent E.")
+    >>> fig.texts[-1].get_text()
+    'The plot shows apparent E.'
+    """
+    text = default if shown is None else shown
+    setattr(figure, _FOOTER_ATTR, {"default": default, "shown": text or None})
+    _draw_footer(figure, text)
+
+
+def _draw_footer(figure: Figure, text: str) -> None:
+    """Draw ``text`` under the panels in place of the footer that is there; ``""`` draws none."""
+    old = getattr(figure, _FOOTER_TEXT_ATTR, None)
+    if old is not None and old in figure.texts:
+        old.remove()
+    setattr(figure, _FOOTER_TEXT_ATTR, None)
+    if not text:
+        return
+    drawn = figure.text(
+        _FOOTER_MARGIN,
+        0.01,
+        text,
+        ha="left",
+        va="bottom",
+        fontsize=_FOOTER_FONTSIZE,
+        wrap=True,
+        parse_math=False,
+    )
+    drawn.__class__ = _FooterText
+    setattr(figure, _FOOTER_TEXT_ATTR, drawn)
+    engine = figure.get_layout_engine()
+    if isinstance(engine, ConstrainedLayoutEngine) and not isinstance(engine, _FooterLayout):
+        compress = getattr(engine, "_compress", False)
+        figure.set_layout_engine(_FooterLayout(compress=compress, **engine.get()))
+
+
+def _footer_height(figure: Figure) -> float:
+    """Return the height of the drawn footer with the space around it, in pixels, or ``0.0``."""
+    text = getattr(figure, _FOOTER_TEXT_ATTR, None)
+    if text is None or text not in figure.texts:
+        return 0.0
+    engine = figure.get_layout_engine()
+    pad = 0.0 if engine is None else engine.get().get("h_pad", 0.0)
+    extent = text.get_window_extent(figure._get_renderer())  # type: ignore[attr-defined]
+    return float(extent.height + 2 * pad * figure.dpi)
+
+
+@contextmanager
+def _room_for_the_footer(figure: Figure) -> Iterator[None]:
+    """Make ``figure`` higher while its files are written, when its footer needs it (#946).
+
+    The panels keep at least half of the height that the figure has. So a long footer is
+    written in full, and a figure with a footer of the usual length keeps its size.
+    """
+    width, height = figure.get_size_inches()
+    needed = height / 2 + _footer_height(figure) / figure.dpi
+    if needed <= height:
+        yield
+        return
+    figure.set_size_inches(width, needed, forward=False)
+    try:
+        yield
+    finally:
+        figure.set_size_inches(width, height, forward=False)
+
+
 def _add_footer(figure: Figure, *, version: str, created_iso: str, kind: str) -> None:
-    """Draw the visible provenance stamp in the figure's bottom margin."""
+    """Draw the visible provenance stamp in the figure's bottom margin.
+
+    A figure that shows a footer (`set_figure_footer`) gets the stamp as its last line, so
+    the two never overlap. The version is left out of the stamp when the footer names it.
+    """
+    footer = (getattr(figure, _FOOTER_ATTR, None) or {}).get("shown")
+    if footer:
+        stamp = f"{kind} · {created_iso}"
+        if f"Tether {version}" not in footer:
+            stamp = f"Tether {version} · {stamp}"
+        _draw_footer(figure, f"{footer}\n{stamp}")
+        return
     figure.text(
         0.01,
         0.005,
@@ -641,6 +840,9 @@ def export_figure(
         A figure drawn from a bare result that carries its own analysis provenance (the
         successive-frame cloud) adds it under ``"analysis"``; a ``parameters["analysis"]``
         given here may repeat it but not contradict it.
+        A figure with a footer ([`set_figure_footer`][]) adds ``"footer"``: the ``default``
+        text and the text ``shown``, which is ``None`` for a hidden footer. Each data table
+        shows the default text.
         A figure drawn from a stored fit adds ``"parity_evidence"``: for each model type,
         the check that its family cites or the mark ``"no parity evidence"``
         ([`tether.analysis.capabilities`][]). Each data table shows it too.
@@ -654,13 +856,15 @@ def export_figure(
         The resolution in dots per inch for PNG and rasterized content within PDF or SVG.
         The default is [`DEFAULT_EXPORT_DPI`][] (200 dots per inch).
     stamp : bool, optional
-        Whether to draw the visible provenance footer on the figure. The default is
-        ``True``.
+        Whether to draw the visible provenance stamp on the figure: the Tether version, the
+        export kind and the time. The default is ``True``. On a figure with a footer
+        ([`set_figure_footer`][]) the stamp is the last line of the footer in the files, and
+        the figure itself does not change.
     created_utc : str or None, optional
         A fixed ISO-8601 UTC timestamp for the stamp. With it, the export of a freshly
         rendered, equal figure gives the same files again. Export each figure once: with
-        ``stamp=True`` every call draws one more footer on the figure, so a second
-        export of the same figure differs. The default ``None`` uses the current time.
+        ``stamp=True`` a figure that shows no footer gets one more stamp from each call, so
+        a second export of the same figure differs. The default ``None`` uses the current time.
     data_csv : bool, optional
         Whether to also write the numbers behind the figure (#661): the main table to
         ``<stem>.csv`` and each further table (a model curve, fit parameters, a density
@@ -744,6 +948,11 @@ def export_figure(
             )
         parameters = {**parameters, "analysis": copy.deepcopy(analysis)}
     parameters = _with_parity_evidence(parameters, plotted)
+    footer = getattr(figure, _FOOTER_ATTR, None)
+    if footer is not None:
+        if parameters.get("footer", footer) != footer:
+            raise ValueError("parameters['footer'] contradicts the footer of the figure")
+        parameters = {**parameters, "footer": dict(footer)}
 
     stem = Path(out_stem)
     version = _app_version()
@@ -751,29 +960,32 @@ def export_figure(
     kind = tether_export
     doc_title = title if title is not None else tether_export
 
-    if stamp:
-        _add_footer(figure, version=version, created_iso=created_iso, kind=kind)
-
     paths: dict[str, Path] = {}
-    with rc_context({"svg.hashsalt": _SVG_HASHSALT}):
-        for fmt in DEFAULT_PLOT_FORMATS:
-            if fmt not in formats:
-                continue
-            out_path = stem.with_name(stem.name + f".{fmt}")
-            figure.savefig(
-                out_path,
-                format=fmt,
-                dpi=dpi,
-                metadata=_embedded_metadata(
-                    fmt,
-                    title=doc_title,
-                    kind=kind,
-                    version=version,
-                    created_iso=created_iso,
-                    created=created,
-                ),
-            )
-            paths[fmt] = out_path
+    try:
+        if stamp:
+            _add_footer(figure, version=version, created_iso=created_iso, kind=kind)
+        with rc_context({"svg.hashsalt": _SVG_HASHSALT}), _room_for_the_footer(figure):
+            for fmt in DEFAULT_PLOT_FORMATS:
+                if fmt not in formats:
+                    continue
+                out_path = stem.with_name(stem.name + f".{fmt}")
+                figure.savefig(
+                    out_path,
+                    format=fmt,
+                    dpi=dpi,
+                    metadata=_embedded_metadata(
+                        fmt,
+                        title=doc_title,
+                        kind=kind,
+                        version=version,
+                        created_iso=created_iso,
+                        created=created,
+                    ),
+                )
+                paths[fmt] = out_path
+    finally:
+        if footer is not None and stamp:
+            _draw_footer(figure, footer["shown"] or "")  # the stamp is of these files alone
 
     data_paths: dict[str, Path] = {}
     if data_csv:
@@ -786,6 +998,7 @@ def export_figure(
             source=source,
             parameters=parameters,
             series=series,
+            footer=None if footer is None else footer["default"],
         )
 
     provenance = write_provenance_sidecar(
@@ -822,6 +1035,7 @@ def _write_figure_data(
     source: str,
     parameters: dict[str, object],
     series: list[dict[str, object]] | None,
+    footer: str | None,
 ) -> dict[str, Path]:
     """Write the data tables of a figure, each headed so that a file found alone traces back.
 
@@ -843,6 +1057,8 @@ def _write_figure_data(
         header.append((f"series {k + 1}", entry))
     if "parity_evidence" in parameters:
         header.append(("parity_evidence", parameters["parity_evidence"]))
+    if footer is not None:
+        header.append(("footer", footer))
     return write_data_tables(stem, data_tables(plotted), header=header)
 
 

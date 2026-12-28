@@ -282,6 +282,94 @@ def test_the_holder_of_the_model_lock_is_named_with_a_local_time(tmp_path, minut
     )
 
 
+def test_a_lost_model_lock_names_who_took_it_with_a_local_time(tmp_path) -> None:
+    """The holder and the time of its last renewal, in this computer's time (#2472)."""
+    import datetime as dt
+
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    # As another time zone writes it, so a time that is not converted shows.
+    renewed = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    try:
+        assert session.owner
+        held, _ = lock.steal_lock(path, identity=kim, now=renewed)
+        session.refresh()
+        assert not session.owner
+        assert lock.read_lock(path) == held  # the lock of the other session stays
+    finally:
+        session.close()
+    clock = renewed.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    assert session.unavailable == (
+        f"the model's lock was lost: kim@lab-2 holds the model's lock (last renewed {clock}), "
+        "and only that session can save the model"
+    )
+    assert f"Retrain unavailable: {session.unavailable}." in session.summary()
+    assert renewed.isoformat() not in session.summary()
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [(None, "its lock file is gone"), ("not a lock", "its lock file cannot be read")],
+)
+def test_a_lost_model_lock_with_no_known_holder_names_nobody(tmp_path, content, reason) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    try:
+        assert session.owner
+        if content is None:
+            lock.lock_path(path).unlink()
+        else:
+            lock.lock_path(path).write_text(content, encoding="utf-8")
+        session.refresh()
+        assert not session.owner
+        assert session.unavailable == f"the model's lock was lost: {reason}"
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize(
+    ("stored", "instant"),
+    [
+        ("2026-12-26T15:11:20.602824+00:00", "2026-12-26T15:11:20+00:00"),
+        ("2026-12-26T20:41:20+05:30", "2026-12-26T15:11:20+00:00"),
+        ("2026-12-26T15:11:20", "2026-12-26T15:11:20+00:00"),  # with no zone it is UTC
+        ("last Tuesday", None),
+    ],
+)
+def test_last_trained_is_a_local_time(tmp_path, stored, instant) -> None:
+    """The dock gives this computer's time, and the file keeps its own text (#2472)."""
+    import dataclasses
+    import datetime as dt
+
+    from tether.ml.persistence import load_model, save_model
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    save_model(dataclasses.replace(load_model(path), updated_utc=stored), path)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    try:
+        assert session.model is not None
+        text = session.summary()
+    finally:
+        session.close()
+    shown = stored
+    if instant is not None:
+        shown = dt.datetime.fromisoformat(instant).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+        assert stored not in text
+    assert f"\nLast trained {shown}, on " in text
+    assert load_model(path).updated_utc == stored
+
+
 def test_a_file_changed_since_the_open_is_not_retrained(tmp_path) -> None:
     from tether.ml.persistence import save_model
     from tether.project.condition_model import train_condition_model

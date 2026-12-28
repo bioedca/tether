@@ -1572,6 +1572,271 @@ def test_the_stage_table_shows_every_stage_without_a_scroll_bar(page, qtbot) -> 
     assert table.verticalScrollBar().maximum() == 0
 
 
+#: The width of a page whose left column is at its narrowest, in px.
+_NARROW = 700
+
+
+def _show_narrow(section) -> None:
+    """Show the page alone, at its narrowest and in the theme of the application."""
+    from tether.gui import theme
+
+    theme.install()
+    section.widget.show()
+    _resize_page(section, _NARROW)
+
+
+def _resize_page(section, width: int) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    section.widget.resize(width, 900)
+    # The page, its splitter, the groups and their forms lay out in turn, each on an event that
+    # the one before it posts. A round with nothing to do takes no time.
+    for _ in range(30):
+        QtWidgets.QApplication.processEvents()
+
+
+def _column(section):
+    """The left column of the page: Movie, New project and Options."""
+    from pyqtgraph.Qt import QtWidgets
+
+    column = section.summary_label
+    while not isinstance(column.parentWidget(), QtWidgets.QSplitter):
+        column = column.parentWidget()
+    return column
+
+
+def _cut_texts(section, within=None) -> list[str]:
+    """Each text of ``within``, or of the left column, that is lower than its lines need."""
+    from pyqtgraph.Qt import QtWidgets
+
+    return [
+        f"{label.text()!r}: {label.height()} of {label.heightForWidth(label.width())} px"
+        for label in (within or _column(section)).findChildren(QtWidgets.QLabel)
+        if label.isVisibleTo(section.widget)
+        and label.wordWrap()
+        and label.height() < label.heightForWidth(label.width())
+    ]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_no_text_of_the_left_column_is_cut_after_a_change_of_width_or_movie(
+    page, qtbot, tmp_path
+) -> None:
+    """The line under **Movie** kept the height of one line in a column made narrow (#2479)."""
+    first, second = (f"{name} movie of the left column in a narrow window.tif" for name in "ab")
+    _show_narrow(page)
+    page.set_movie(_write_movie(tmp_path / first))
+    text, line = _wait_summary(qtbot, page), page.summary_label
+    # Wide enough for the line on the movie in any font.
+    wide = _NARROW + 4 * line.fontMetrics().horizontalAdvance(text)
+    for width in (_NARROW, wide, _NARROW, wide, _NARROW + 60, _NARROW):
+        _resize_page(page, width)
+        assert _cut_texts(page) == [], f"in a page {width} px wide"
+        lines = line.heightForWidth(line.width()) / line.fontMetrics().lineSpacing()
+        assert (lines < 1.5) == (width == wide)  # one line in the wide page, more in the others
+    page.set_movie(_write_movie(tmp_path / second))
+    assert _wait_summary(qtbot, page).startswith(second)
+    _resize_page(page, _NARROW)
+    assert _cut_texts(page) == []
+
+
+class _TallPanel(_FakePanel):
+    """A fake viewer that asks for the height it has, as napari's window can."""
+
+    def __init__(self) -> None:
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        class Window(QtWidgets.QWidget):
+            def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+                return QtCore.QSize(345, max(533, self.height()))
+
+            def resizeEvent(self, _event) -> None:  # noqa: N802 - the Qt name
+                self.updateGeometry()
+
+        super().__init__()
+        self.qt_window = Window()
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("below", [False, True])
+def test_every_text_of_the_preview_result_is_whole_at_every_width(
+    page, qtbot, tmp_path, monkeypatch, below
+) -> None:
+    """The splitter told the page no height for wrapped texts, so the group was cut (#2318)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    page._panel_factory = _TallPanel
+    if below:  # the over-gate text and the extraction result show below the group
+        _over_gate(monkeypatch)
+    _show_narrow(page)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    if below:
+        assert page.extract(tmp_path / "new.tether") is True
+        _wait(qtbot, page)
+    assert page.preview() is True
+    _wait(qtbot, page)
+    assert page.over_gate_box.isVisible() == page.extract_box.isVisible() == below
+    group = page.result_box
+    texts = [label for label in group.findChildren(QtWidgets.QLabel) if label.wordWrap()]
+    assert len(texts) == 8  # five counts, two halves and the note on the halves
+    form = group.layout()
+    beside = {text: form.labelForField(text) for text in texts[:-1]}
+    # Wide enough for the longest text to take one line in any font.
+    line = max(text.fontMetrics().horizontalAdvance(text.text()) for text in texts)
+    wide = _NARROW + 3 * line
+    column = page.stage_table.parentWidget()
+    heights = {}
+    for width in (_NARROW, wide, _NARROW, _NARROW + 300, wide, _NARROW + 300, _NARROW):
+        _resize_page(page, width)
+        assert _cut_texts(page, column) == [], f"in a page {width} px wide"
+        lines = [text.height() / text.fontMetrics().lineSpacing() for text in texts]
+        under = [text for text, label in beside.items() if text.y() > label.geometry().bottom()]
+        if width == wide:
+            assert max(lines) < 2  # no text is given a second line that it does not need
+            assert under == []
+        if width == _NARROW:
+            assert max(lines) > 2 and under  # a long label has its text under it
+        # No text is a strip of a word or two beside its label, which made the group very high.
+        for text in texts:
+            assert text.width() >= 30 * text.fontMetrics().averageCharWidth()
+        assert group.height() <= group.heightForWidth(group.width())
+        # The page is as high as before at the same width: the viewer does not make it grow.
+        assert heights.setdefault(width, column.height()) == column.height()
+    # A second preview, with the group on show already, gives a group of the same size.
+    first = (group.size(), group.minimumWidth())
+    assert page.preview() is True
+    _wait(qtbot, page)
+    _resize_page(page, _NARROW)
+    assert (group.size(), group.minimumWidth()) == first and _cut_texts(page, column) == []
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_height_of_the_stages_view_is_its_own(page, qtbot, tmp_path) -> None:
+    """The apertures view is no higher for the texts of Stages, which are whole again after it."""
+    _show_narrow(page)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    page.show_view(1)
+    _resize_page(page, _NARROW)
+    before = page.apertures.widget.height()
+    assert page.preview() is True  # its texts come while the other view is on show
+    _wait(qtbot, page)
+    _resize_page(page, _NARROW)
+    column = page.stage_table.parentWidget()
+    assert column.minimumHeight() == 0 and page.apertures.widget.height() == before
+    page.show_view(0)
+    _resize_page(page, _NARROW)
+    whole = column.height()
+    assert _cut_texts(page, column) == [] and whole > before
+    page.show_view(1)
+    _resize_page(page, _NARROW)
+    assert page.apertures.widget.height() == before
+    page.show_view(0)
+    _resize_page(page, _NARROW)
+    assert _cut_texts(page, column) == [] and column.height() == whole
+    # Out of view as a whole, the page keeps its height, and so the place it is scrolled to.
+    page.widget.hide()
+    _resize_page(page, _NARROW)
+    assert column.minimumHeight() == whole
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_left_column_comes_to_rest_after_a_change_of_width(page) -> None:
+    """The forms lay out again at a new size, once: a layout that asks for the next never ends."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class Requests(QtCore.QObject):
+        seen = 0
+
+        def eventFilter(self, _watched, event) -> bool:  # noqa: N802 - the Qt name
+            self.seen += event.type() == QtCore.QEvent.Type.LayoutRequest
+            return False
+
+    requests, app = Requests(), QtWidgets.QApplication.instance()
+    _show_narrow(page)
+    _resize_page(page, _NARROW + 500)
+    app.installEventFilter(requests)
+    try:
+        for _ in range(50):
+            requests.seen = 0
+            app.processEvents()
+            if not requests.seen:
+                break
+    finally:
+        app.removeEventFilter(requests)
+    assert not requests.seen
+
+
+def _cut_fields(section) -> list[str]:
+    """Each text field of Options on show with no room for its first text or a short number."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    cut = []
+    for name, field in section.fields.items():
+        if not isinstance(field, QtWidgets.QLineEdit) or not field.isVisibleTo(section.widget):
+            continue
+        option = QtWidgets.QStyleOptionFrame()
+        field.initStyleOption(option)
+        contents = QtWidgets.QStyle.SubElement.SE_LineEditContents
+        margins = field.textMargins()
+        # Qt keeps 2 px free at each end of the text.
+        room = field.style().subElementRect(contents, option, field).width()
+        room -= margins.left() + margins.right() + 4
+        texts = (sp.default_texts()[name], field.placeholderText(), "0.98")
+        needed = max(map(field.fontMetrics().horizontalAdvance, texts))
+        if room < needed:
+            cut.append(f"{name}: room for {room} of {needed} px")
+        view = field.parentWidget()
+        while not isinstance(view.parentWidget(), QtWidgets.QScrollArea):
+            view = view.parentWidget()
+        end = field.mapTo(view, QtCore.QPoint(field.width(), 0)).x()
+        if end > view.width():
+            cut.append(f"{name}: ends {end - view.width()} px past the side of the column")
+    return cut
+
+
+def _indented_fields(section) -> list[str]:
+    """Each field that starts right of the label over it, in a group with no field beside one."""
+    groups: dict[object, list[tuple[str, int, bool]]] = {}
+    for name in section.shown_options():
+        field, label = section.fields[name], section.option_labels[name]
+        under = field.y() > label.geometry().bottom()
+        groups.setdefault(field.parentWidget(), []).append((name, field.x() - label.x(), under))
+    return [
+        f"{name}: {indent} px"
+        for rows in groups.values()
+        if all(under for _name, _indent, under in rows)
+        for name, indent, _under in rows
+        if indent
+    ]
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("level", ["simple", "expert"])
+def test_every_option_field_shows_its_text_at_every_width(page, level) -> None:
+    """The threshold field had room for "…" alone just before it moved under its label (#2479)."""
+    _show_narrow(page)
+    page.set_detail_level(level)
+    field, label = page.fields["detection_threshold"], page.option_labels["detection_threshold"]
+    width, beside_since = _NARROW, None
+    while beside_since is None or width < beside_since + 200:
+        _resize_page(page, width)
+        assert _cut_fields(page) == [], f"in a page {width} px wide"
+        assert _indented_fields(page) == [], f"in a page {width} px wide"
+        assert _cut_texts(page) == [], f"in a page {width} px wide"
+        beside = field.y() < label.geometry().bottom()
+        if width == _NARROW:
+            assert not beside  # so the steps go through the width where the field moves
+        if beside and beside_since is None:
+            beside_since = width
+        width += 10
+        assert width < 6000, "the threshold field never moved beside its label"
+
+
 def _input_writers(section) -> dict[str, list[str]]:
     """Which input widgets of the page change each setting, found by changing each one.
 

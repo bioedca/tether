@@ -111,6 +111,8 @@ def _widget_classes() -> dict[str, type]:
     """Define the Qt widget classes on first use (Qt is imported here, not at import)."""
     from pyqtgraph.Qt import QtCore, QtWidgets
 
+    from tether.gui import theme
+
     class JobsPanel(QtWidgets.QDialog):
         """The window's **Jobs** panel: every job of the session, newest first.
 
@@ -312,11 +314,12 @@ def _widget_classes() -> dict[str, type]:
             self._tick.stop()
             super().hideEvent(event)
 
-    class JobsIndicator(QtWidgets.QPushButton):
+    class JobsIndicator(theme.focus_button_class()):
         """The **Jobs** button at the right of the status bar; it opens the `JobsPanel`.
 
         A push button keeps Space and Enter from the curation keys (#832) and is in the tab
-        order, so the keyboard reaches it.
+        order, so the keyboard reaches it. It is flat, so it draws its own focus line
+        ([`focus_button_class`][tether.gui.theme.focus_button_class], #2510).
 
         Parameters
         ----------

@@ -154,7 +154,8 @@ def test_the_button_is_off_with_its_reason_while_no_figure_is_drawn(qtbot, store
         assert button.isEnabled() and button.toolTip() == EXPORT_FIGURE_TIP
         page.remove_series(0)
         assert not button.isEnabled()
-        assert page.empty_text in button.toolTip()
+        # A long reason takes several lines in the tooltip (#2320).
+        assert page.empty_text in button.toolTip().replace("\n", " ")
         assert page.empty_text in button.accessibleDescription()
         assert page.export_figure(store.with_name("none")) is None
         assert page.notice_text == f"No figure was exported: {page.empty_text}"

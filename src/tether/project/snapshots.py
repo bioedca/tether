@@ -165,6 +165,7 @@ class ResultSnapshot:
     figures: Mapping[str, SnapshotFile]
     #: The provenance file of the export.
     provenance: SnapshotFile
+    #: The full default footer. The figure can show another text, ``settings["footer"]`` (#946).
     footer: str
     #: The time that the figure and its files carry.
     created_utc: str

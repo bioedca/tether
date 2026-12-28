@@ -25,7 +25,6 @@ import pytest
 from tether.services import run
 from tether.services.base import RequestRefused
 from tether.services.compositions import (
-    COMPOSITION_VERSION,
     OpenCompositionRequest,
     SaveCompositionRequest,
 )
@@ -280,7 +279,7 @@ def test_the_command_line_keeps_per_second_with_a_verified_interval(
     out = tmp_path / "dwell.json"
     assert main(_argv(out, path, "--rate-unit", "s")) == 0
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == COMPOSITION_VERSION
+    assert data["version"] == 5
     assert data["parameters"]["settings"] == {"rate_unit": "s"}
     assert main(["open-composition", str(out)]) == 0
     assert "  rates: in s^-1" in capsys.readouterr().out
@@ -451,7 +450,9 @@ def test_the_shell_enables_the_control_after_the_interval_is_confirmed(qtbot, tw
         page.set_plot(DWELL)
         page.set_model(MODEL)
         assert not box.isEnabled()
-        assert box.toolTip() == box.accessibleDescription() == page.outcome.rate_refusal
+        # A long reason takes several lines in the tooltip (#2320).
+        said = box.toolTip().replace("\n", " ")
+        assert said == box.accessibleDescription() == page.outcome.rate_refusal
         shell.set_section("prepare")
         _give(two_movies, 0.1, 0.1)
         shell.set_section("analyze")

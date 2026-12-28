@@ -108,9 +108,12 @@ def test_an_export_writes_the_files_and_a_snapshot_with_its_fields(owner, tmp_pa
     assert saved.created_utc == WHEN
     assert saved.saved_by == ME
     assert saved.app_version
-    assert saved.app_version in saved.footer
-    assert WHEN in saved.footer
-    assert saved.footer.split(" · ")[1] == f"plot:{TDP}"
+    # The default footer of the figure (#946), which names the set and its version.
+    assert saved.footer.startswith("The plot shows apparent E. ")
+    assert f"{version.definition.name}, version 1" in saved.footer
+    assert saved.footer.endswith(f"Tether {saved.app_version}.")
+    parameters = json.loads((tmp_path / "out" / "fig.provenance.json").read_bytes())["parameters"]
+    assert parameters["footer"] == {"default": saved.footer, "shown": saved.footer}
     assert saved.stale is None
 
     files = _files(tmp_path / "out")
@@ -127,6 +130,20 @@ def test_an_export_writes_the_files_and_a_snapshot_with_its_fields(owner, tmp_pa
     assert (stamp["analysis_set"], stamp["version"]) == (version.set_id, 1)
     with h5py.File(project.path, "r") as f:
         assert int(f.attrs["schema_version"]) == SCHEMA_VERSION
+
+
+@pytest.mark.parametrize("shown", ["", "Wild type at 25 °C."])
+def test_a_snapshot_keeps_the_default_footer_that_the_figure_does_not_show(
+    owner, tmp_path, shown
+) -> None:
+    project, keys = owner
+    version = _frozen(project, _definition(keys))
+    composition = _composition(project, version, settings={"footer": shown})
+    saved = _export(project, composition, tmp_path / "out").snapshot
+    assert saved.footer.startswith("The plot shows apparent E. ")
+    assert saved.recipe["settings"]["footer"] == saved.settings["footer"] == shown
+    read = snap.read_result_snapshot(project.path, 1)
+    assert (read.footer, read.settings["footer"]) == (saved.footer, shown)
 
 
 def test_the_lineage_gives_the_trace_ids_the_windows_and_the_fit(owner, tmp_path) -> None:

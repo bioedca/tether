@@ -676,8 +676,11 @@ def _screen_size(monkeypatch):
 
 
 def _shown(qtbot, project, *, expert: bool):
+    """The dialog on the screen, in the style that the application installs (#2491)."""
+    from tether.gui import theme
     from tether.gui.conditions import ConditionValidationDialog
 
+    theme.install()
     dlg = ConditionValidationDialog(project, expert=expert)
     qtbot.addWidget(dlg.dialog)
     with qtbot.waitExposed(dlg.dialog):
