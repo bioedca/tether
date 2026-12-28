@@ -61,7 +61,8 @@ transition-density and dwell-time analyses read that fit.
    fit takes, for example `Fitted: accepted only; 25 undecided left out.`. Undecided
    molecules join the fit only when you
    [finished the curation](curate-traces.md#6-finish-the-curation-of-a-movie) of their movie
-   with **Keep them**.
+   with **Keep them**. Clear **Leave rejected molecules out of analysis** to fit the rejected
+   molecules too. The **Analyze** section has the same box, and the two always agree.
 6. Click **Run**. The status bar reads `Idealizing project` and the method.
 
 The fit runs in the background, and the dialog stays open. It shows the stage of the fit, the
@@ -78,7 +79,7 @@ its number of states. It also gives the molecules skipped and why. For example:
 
 ```text
 Fitted 2 molecules with consensus VB-HMM. Model vbconhmm: 2 states (chosen by the largest ELBO).
-Skipped: 1 rejected (Exclude rejected is on), 3 not accepted yet.
+Skipped: 1 rejected and left out of analysis, 3 not accepted yet.
 ```
 
 Undecided molecules that a finished curation leaves out are counted as

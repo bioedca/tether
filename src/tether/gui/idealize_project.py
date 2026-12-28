@@ -30,7 +30,7 @@ The window runs it on its background-task service (#343), with progress and **Ca
 The molecules of a fit are the **accepted** molecules (``curation_label`` > 0). A project with
 several conditions has three choices: one shared model for all of them, a fit of one condition,
 or a fit of each condition separately, each as a model with a name of its own (#2223). While the
-**Exclude rejected** box of the Molecules panel is off (#643, PRD §7.5), the rejected molecules
+box **Leave rejected molecules out of analysis** is off (#643, PRD §7.5), the rejected molecules
 join them; it is on by default, and the dialog states which. An undecided molecule joins them
 only when **Finish curation** kept the undecided molecules of its movie (#1927, ADR-0171); the
 dialog states the rule of the molecules it fits ([`scope_note`][]), for example "Fitted: accepted
@@ -163,10 +163,10 @@ class ProjectFit:
     ``condition``, no name stores the model under ``method``, as a shared fit does; the dialog
     always gives one. ``on_existing`` says what to do when a model has the name already, as in
     [`ConditionFitsRequest`][tether.services.condition_fits.ConditionFitsRequest]. With
-    ``include_rejected`` the rejected molecules (of the condition) are fitted too: the
-    **Exclude rejected** box is off (#643). With ``stale_only`` the fit refits each stored
-    model of ``method`` that has a stale molecule, or only ``model_names``, with the settings
-    it stored, so ``nstates``, the conditions and ``include_rejected`` are not used.
+    ``include_rejected`` the rejected molecules (of the condition) are fitted too: the box
+    **Leave rejected molecules out of analysis** is off (#643). With ``stale_only`` the fit refits
+    each stored model of ``method`` that has a stale molecule, or only ``model_names``, with the
+    settings it stored, so ``nstates``, the conditions and ``include_rejected`` are not used.
     ``sidecar_python`` is the interpreter chosen with **Locate…** (#1971); ``None`` is the usual
     search.
     """
@@ -192,10 +192,10 @@ class ProjectFit:
 
 
 def rejected_note(exclude_rejected: bool) -> str:
-    """Return the dialog's line on the rejected molecules, from **Exclude rejected** (#643)."""
+    """Return the dialog's line on what the fit does with the rejected molecules (#643)."""
     if exclude_rejected:
-        return "Rejected molecules are left out (Exclude rejected is on)."
-    return "Rejected molecules are fitted too (Exclude rejected is off)."
+        return "Rejected molecules are left out."
+    return "Rejected molecules are fitted too."
 
 
 def check_sidecar(
@@ -354,9 +354,9 @@ def fit_refusal(
     """Why *fit* cannot start on a project with *facts*, or ``None`` when it can.
 
     *rejected* counts the rejected molecules like ``facts.accepted``. A fit that includes them
-    (the **Exclude rejected** box off, #643) can start on rejected molecules alone. *kept*
-    counts the undecided molecules a finished curation keeps (#1927), which a fit takes too.
-    *origins* say which models a refit reaches ([`refit_models`][]).
+    (**Leave rejected molecules out of analysis** off, #643) can start on rejected molecules
+    alone. *kept* counts the undecided molecules a finished curation keeps (#1927), which a fit
+    takes too. *origins* say which models a refit reaches ([`refit_models`][]).
     """
     if facts.sidecar_problem is not None:
         # The detail names an environment variable and a keyword argument: the dialog writes
@@ -485,7 +485,7 @@ def fit_project(
                 method=fit.method,
                 nstates=fit.nstates,
                 conditions=conditions,
-                # The Exclude rejected box is off (#643): the rejected molecules join the fit.
+                # With the box of the dialog off (#643), the rejected molecules join the fit.
                 include_rejected=fit.include_rejected,
                 overwrite=True,
                 sidecar_python=fit.sidecar_python,
@@ -774,7 +774,7 @@ def format_elapsed(seconds: float) -> str:
 
 #: Why a molecule of the selection was not fitted, by the key of [`skipped_molecules`][].
 _SKIP_REASONS: dict[str, str] = {
-    "rejected": "rejected (Exclude rejected is on)",
+    "rejected": "rejected and left out of analysis",
     "undecided": "not accepted yet",
     "left_out": "undecided and left out by a finished curation",
     "accepted": "accepted after the fit started",
@@ -1339,6 +1339,7 @@ class IdealizeProjectDialog:
         facts: FitFacts,
         *,
         exclude_rejected: bool = True,
+        on_exclude_rejected: Callable[[bool], object] | None = None,
         rejected: Mapping[str | None, int] | None = None,
         undecided: Mapping[str | None, UndecidedRule] | None = None,
         origins: Mapping[str, FitOrigin] | None = None,
@@ -1351,10 +1352,12 @@ class IdealizeProjectDialog:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         from tether.gui.about import docs_page_url
+        from tether.gui.analysis_section import REJECTED_BOX_TEXT, REJECTED_BOX_TIP
 
         self._facts = facts
         self._origins = dict(origins or {})
         self._exclude_rejected = exclude_rejected
+        self._on_exclude_rejected = on_exclude_rejected
         self._rejected_counts = dict(rejected or {})
         self._undecided = dict(undecided or {})
         self._kept_counts = {c: len(rule.kept) for c, rule in self._undecided.items()}
@@ -1414,6 +1417,12 @@ class IdealizeProjectDialog:
         self._condition_notes.setWordWrap(True)
         self._condition_notes.setObjectName("idealize-project-condition-notes")
         form.addRow("", self._condition_notes)
+        self._rejected_box = QtWidgets.QCheckBox(REJECTED_BOX_TEXT)
+        self._rejected_box.setObjectName("idealize-project-leave-rejected-out")
+        self._rejected_box.setToolTip(REJECTED_BOX_TIP)
+        self._rejected_box.setChecked(exclude_rejected)
+        self._rejected_box.toggled.connect(self._rejected_toggled)
+        form.addRow("", self._rejected_box)
         self._rejected_note = QtWidgets.QLabel(rejected_note(exclude_rejected))
         self._rejected_note.setWordWrap(True)
         self._rejected_note.setObjectName("idealize-project-rejected")
@@ -1668,10 +1677,25 @@ class IdealizeProjectDialog:
         return out
 
     def set_exclude_rejected(self, exclude: bool) -> None:
-        """Follow the **Exclude rejected** box of the window while the dialog is open (#643)."""
-        self._exclude_rejected = bool(exclude)
-        self._rejected_note.setText(rejected_note(self._exclude_rejected))
+        """Leave the rejected molecules out of the fit, or not, and show it in the box (#643).
+
+        The window calls it while the dialog is open, so the box follows the one of Analyze
+        (#1962). *on_exclude_rejected* is told only of a click on the box here.
+        """
+        exclude = bool(exclude)
+        if exclude == self._exclude_rejected:
+            return
+        self._exclude_rejected = exclude
+        blocker = self._rejected_box.blockSignals(True)
+        self._rejected_box.setChecked(exclude)
+        self._rejected_box.blockSignals(blocker)
+        self._rejected_note.setText(rejected_note(exclude))
         self._conditions_changed(True)
+
+    def _rejected_toggled(self, checked: bool) -> None:
+        self.set_exclude_rejected(checked)
+        if self._on_exclude_rejected is not None:
+            self._on_exclude_rejected(checked)
 
     def set_curation(
         self,
@@ -1691,6 +1715,11 @@ class IdealizeProjectDialog:
         self._kept_counts = {c: len(rule.kept) for c, rule in self._undecided.items()}
         self._molecules.setItemText(0, self._shared_text())
         self._conditions_changed(True)
+
+    @property
+    def rejected_box(self) -> QtWidgets.QCheckBox:
+        """**Leave rejected molecules out of analysis**, the choice of the window (#643, #1962)."""
+        return self._rejected_box
 
     @property
     def rejected(self) -> str:
