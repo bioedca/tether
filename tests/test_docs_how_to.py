@@ -13,10 +13,12 @@ instructions rather than reference. These tests pin what makes those pages usabl
 * every call a Python fence makes to an imported ``tether`` function or class method passes
   only arguments that the source signature accepts, and every argument it requires, counting
   the keys of a ``dict(...)`` it spreads with ``**``;
-* on the curation and corrections guides (#604), every message quoted in code formatting and
-  every label in bold is text that the program holds, every curation key they name is the
-  key the default keymap binds, and the corrections guide gives the application's steps
-  before the scripted ones.
+* on the curation and corrections guides (#604), and on the extraction guide and the
+  tutorial (#603), every message quoted in code formatting and every label in bold is text
+  that the program holds, and every curation key they name is the key the default keymap
+  binds;
+* the corrections guide and the extraction guide give the application's steps before the
+  scripted ones, and the extraction guide leaves the options to the parameter reference.
 
 Imports are already checked by ``tests/test_docs_examples.py``, and so are the calls of every
 other docs page (#749); this module pins the nine pages, their commands and the calls they make.
@@ -132,7 +134,6 @@ _SHOWN_COMMANDS = {
     "info",
     "run",
     "approve",
-    "apertures",
     "label",
     "finish-review",
     "correct",
@@ -220,10 +221,11 @@ def test_every_tether_call_matches_its_signature(name, label, call, func, bound,
     assert check_call(call, func, bound=bound, spreads=spreads) == [], (name, label)
 
 
-# --- the quoted text of the curation and corrections guides (#604) ---------------------------
+# --- the quoted text of the application's guides (#604, #603) ---------------------------------
 
-#: The two guides #604 rewrote. Each quoted message, label and key on them is checked below.
-GUARDED = ("curate-traces.md", "apply-corrections.md")
+#: The guides that #604 and #603 rewrote, the tutorial with them. Each quoted message, label
+#: and key on them is checked below.
+GUARDED = ("curate-traces.md", "apply-corrections.md", "extract-traces.md", "../tutorial.md")
 
 _CODE_SPAN_RE = re.compile(r"(?<!`)`([^`]+)`(?!`)")
 _BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
@@ -245,6 +247,7 @@ CURATION_KEYS = {
     "G": ("Key_G", "grid"),
     "R": ("Key_R", "reset_window"),
     "P": ("Key_P", "photobleach"),
+    "I": ("Key_I", "idealize"),
     "0": ("Key_0", "clear_category"),
     "1": ("Key_1", "assign_category"),
     "2": ("Key_2", "assign_category"),
@@ -274,6 +277,27 @@ BOLD_NOT_FROM_THE_PROGRAM = {
     "Uncurated": "the name of a curation state in prose (glossary: curation label)",
     "OK": "Qt's standard dialog button (QDialogButtonBox.Ok), not a Tether string",
     "Yes": "Qt's standard dialog button (QMessageBox.Yes), not a Tether string",
+    "Who this page is for.": "the lead-in of the tutorial",
+    "`mol-0`": "a molecule of the sample movie, as a lead-in",
+    "`mol-1`": "a molecule of the sample movie, as a lead-in",
+    "`mol-2`": "a molecule of the sample movie, as a lead-in",
+    "both jump up together": "emphasis in what a trace shows",
+    "swap": "emphasis in what a trace shows",
+    "FRET-efficiency histogram": "a plot title of tether.services.plots, not of tether.gui",
+    "Check which half of the frame is the donor before you extract.": "a warning",
+    "Choose `donor-anchored` in Colocalization rule for low-FRET molecules or a dark "
+    "acceptor.": "a warning",
+    "The registration.": "the lead-in of a check",
+    "The donor half.": "the lead-in of a check",
+    "The tags.": "the lead-in of a check",
+    "A dot": "a mark on the bead image",
+    "A ring round a dot": "a mark on the bead image",
+    "A yellow line": "a mark on the bead image",
+    "A pink cross": "a mark on the bead image",
+    "Pairs removed": "the second half of the line that starts with Pairs used",
+    "To change the map:": "the lead-in of a list",
+    "To give the map default frame steps": "the lead-in of a paragraph",
+    "To accept the map": "the lead-in of a paragraph",
 }
 
 #: Code spans that are not the program's text, with the reason.
@@ -284,6 +308,10 @@ CODE_NOT_FROM_THE_PROGRAM = {
     "gamma = None": "a line the page's own script prints",
     "project.accept(key, labeler=…)": "a call, checked as Python by the signature tests",
     "project.reject(key, labeler=…)": "a call, checked as Python by the signature tests",
+    "beads.png": "a file name after the reader's bead file: <name>.png",
+    "add_movie.py": "a file name the reader gives the page's script",
+    "scripts/make_tutorial_movie.py": "the script in the repository that made the sample movie",
+    "Tutorial": "the condition name the reader types",
     "Reject reason refused": 'built as f"{verb} refused" with verb = "Reject reason"',
 }
 
@@ -450,6 +478,42 @@ def test_the_corrections_guide_gives_the_application_first() -> None:
     for action in ("**Load a donor-only sample…**", "**Enter α and γ…**", "**Keep apparent E**"):
         assert action in text, action
     assert "### What an apparent-E result can and cannot be used for" in text
+
+
+def test_the_extraction_guide_gives_the_application_first() -> None:
+    """The application's steps come first; the command line is a later link to its page (#603)."""
+    text = _text("extract-traces.md")
+    headings = [line for line in text.splitlines() if line.startswith("## ")]
+    assert headings[2] == "## Extract in the application"
+    command_line = headings.index("## Extract from the command line")
+    assert command_line > headings.index("## Add another movie to a project")
+    # No command and no link to the command line stands in for a step of the application.
+    steps = text[text.index("### 1. ") : text.index("### 5. ")]
+    assert not _FENCE_RE.search(steps)
+    section = text.split("## Extract from the command line\n")[1].split("\n## ")[0]
+    assert "(../cli.md" in section
+
+
+def test_the_extraction_guide_leaves_the_options_to_the_reference() -> None:
+    """The options stand in one place, ``reference/parameters.md``; the guide links it (#603).
+
+    ``tests/test_docs_parameter_defaults.py`` pins that each option of the page is there. Here
+    no bullet of the guide may pair a label with its code name, which was the second list.
+    """
+    text = _text("extract-traces.md")
+    assert "(../reference/parameters.md#detection-and-extraction)" in text
+    source = (SRC / "tether" / "gui" / "extraction.py").read_text(encoding="utf-8")
+    table = next(
+        node.value
+        for node in ast.parse(source).body
+        if isinstance(node, ast.AnnAssign) and ast.unparse(node.target) == "OPTION_TEXTS"
+    )
+    assert isinstance(table, ast.Dict)
+    codes = {ast.literal_eval(key) for key in table.keys if key is not None}
+    assert len(codes) > 20
+    bullets = [line for line in text.splitlines() if re.match(r"\s*(?:[-*]|\d+\.) ", line)]
+    listed = {c for line in bullets for c in _CODE_SPAN_RE.findall(line)} & codes
+    assert not listed, listed
 
 
 def test_the_readme_round_trip_link_still_lands() -> None:

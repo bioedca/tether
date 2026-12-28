@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 import os
 import re
 import struct
@@ -140,7 +141,7 @@ from tether.services.curation import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from datetime import datetime
     from os import PathLike
     from typing import Protocol
@@ -296,6 +297,9 @@ _LEAST_BROWSER = 240
 #: size (#2144). Qt knows them only once the window shows. Windows takes the most: 8 px on the
 #: left, on the right and at the bottom, and 31 px at the top.
 _FRAME_ROOM = (16, 40)
+#: How long, in ms after the first window shows, Tether waits to learn which screen it is on
+#: (#2290). Sway says it within 0.2 s; a user needs longer to move the window to another one.
+_FIRST_SCREEN_MS = 1000
 #: The height kept above the start page for the update question of a first start, whose bar
 #: is put there after the window has its size ([`tether.gui.update_notice`][]).
 _QUESTION_ROOM = 80
@@ -1442,6 +1446,13 @@ class TetherShell:
         self._fit_timer = QtCore.QTimer()
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self._fit_shown_section)
+        # The screen and the size chosen for a window with no stored layout, until it is known
+        # on which screen the window shows (#2290); `None` when there is nothing to correct.
+        self._first_choice: tuple[Any, QtCore.QSize] | None = None
+        self._first_screen_timer = QtCore.QTimer()
+        self._first_screen_timer.setSingleShot(True)
+        self._first_screen_timer.setInterval(_FIRST_SCREEN_MS)
+        self._first_screen_timer.timeout.connect(self._keep_first_size)
         self._states_refresh_due = False
         # Reads of the project that wait until no background task runs (`_read_when_free`).
         self._held_reads: list[Callable[[], object]] = []
@@ -1812,7 +1823,7 @@ class TetherShell:
         # Build the window-wide Messages dock before saving the default layout (#627).
         from tether.gui.messages import Level, MessageCenter, MessagesPanel
 
-        self._messages = MessageCenter(self._window)
+        self._messages = MessageCenter(self._window, main_controls=self._main_controls)
         self._messages_panel = MessagesPanel(self._messages)
         self._messages_dock = QtWidgets.QDockWidget("Messages", self._window)
         self._messages_dock.setObjectName("messages")
@@ -1883,12 +1894,20 @@ class TetherShell:
         outer = self
 
         drag_events = (QtCore.QEvent.Type.DragEnter, QtCore.QEvent.Type.DragMove)
+        # A window may get only the second one: see `_shown_screen`.
+        screen_events = (
+            QtCore.QEvent.Type.ScreenChangeInternal,
+            QtCore.QEvent.Type.DevicePixelRatioChange,
+        )
 
         class _WindowCloseFilter(QtCore.QObject):
             def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802
                 event_type = event.type()
                 if event_type == QtCore.QEvent.Type.Close:
                     outer._close(close_window=False)
+                elif event_type in screen_events:
+                    # Once Qt is done with the change.
+                    QtCore.QTimer.singleShot(0, outer._follow_first_screen)
                 elif event_type in drag_events and _local_paths(event.mimeData()):
                     # Accept any local file so the drop arrives and a wrong type gets
                     # its one refusal message (rather than a silent no-entry cursor).
@@ -3711,6 +3730,22 @@ class TetherShell:
         """The [`MessageCenter`][tether.gui.messages.MessageCenter] of the window (#627)."""
         return self._messages
 
+    def _main_controls(self) -> Iterator[Any]:
+        """The controls to try for the focus when the one that had it is gone (#2504).
+
+        The molecule list is first in Curate and correct. The controls of the section's page
+        that Tab reaches follow.
+        """
+        from pyqtgraph.Qt import QtCore, QtWidgets
+
+        if self._section == CURATE_SECTION:
+            yield self._molecule_list
+        # Not along ``nextInFocusChain``: PySide makes the control that it returns a child of
+        # the one before, so the wrapper of the window can die with some other control.
+        for control in self._section_pages[self._section].findChildren(QtWidgets.QWidget):
+            if control.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus:
+                yield control
+
     @property
     def messages_panel(self) -> Any:
         """The [`MessagesPanel`][tether.gui.messages.MessagesPanel] in the Messages dock."""
@@ -4142,8 +4177,7 @@ class TetherShell:
         read = self._presort_read
         scores: dict[int, float] = {}
         models: dict[int, str] = {}  # the model behind each score, for a threshold reject
-        used: list[str] = []
-        for cid, session in self._model_sessions.items():
+        for session in self._model_sessions.values():
             if session.model is None:
                 continue
             try:
@@ -4153,7 +4187,6 @@ class TetherShell:
                 continue
             scores.update(own)
             models.update(dict.fromkeys(own, condition_model_identity(session.model)))
-            used.append(cid)
         if fit is None and not scores:
             text: Any = f"No model loaded: {reason}. The list is in file order."
             if self._feature_gap is not None:
@@ -4167,22 +4200,62 @@ class TetherShell:
             gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
         self._badge_recommended(self._open_movie)
-        parts = []
-        if used:
-            parts.append("Pre-sorted by the model of condition " + ", ".join(used) + ".")
-        if fit is not None:
+        self._set_ranker_model(self._ranking_text())
+        self._show_condition_model(self._molecule_list.currentRow())
+
+    def _ranking_text(self) -> str:
+        """The first text of the Ranker dock: where the scores of the list come from now.
+
+        It follows the scores, so it is true at opening and after a load or a retrain, which
+        leaves the open movie as it was (#2440): a movie with rows that its condition's model
+        can score and did not score is named as kept.
+        """
+        from tether.services.ranking_reject import condition_model_identity
+
+        read, fit = self._presort_read, self._presort_fit
+        movies = {row: t.movie_id for row, t in zip(self._store_rows, self._traces, strict=True)}
+        used: list[str] = []
+        idle: list[str] = []
+        others = set(fit.model_by_row.values())  # each model that is not in use now
+        kept: dict[str, None] = {}
+        for cid, session in self._model_sessions.items():
+            model = session.model
+            if model is None or tuple(model.feature_names) != tuple(read.feature_names):
+                continue  # it cannot score this project
+            name = condition_model_identity(model)
+            own = [r for r in sorted(read.features_by_row) if read.condition_of_row.get(r) == cid]
+            (used if any(fit.model_by_row.get(r) == name for r in own) else idle).append(cid)
+            others.discard(name)
+            left = (r for r in own if fit.model_by_row.get(r) != name)
+            kept.update((movies[r], None) for r in left if r in movies)
+        sources = [f"the model of condition {', '.join(used)}"] if used else []
+        if others:
+            sources.append("an earlier model")
+        parts = [f"Pre-sorted by {' and '.join(sources)}."] if sources else []
+        if fit.n_train:
+            scores = "" if not sources else " scores the other molecules"
+            if fit.score_by_row.keys() <= fit.model_by_row.keys():
+                scores = " gives no score now"
             parts.append(
                 f"Model fitted on the {fit.n_train} labeled molecules of this project "
-                f"({fit.n_good} accepted) when it opened"
-                + (" scores the other conditions." if used else ".")
+                f"({fit.n_good} accepted) when it opened{scores}."
             )
-        parts.append(
-            "The list is in file order."
-            if self._file_order_box.isChecked()
-            else "Each movie's traces are in the ranker's order, best first, for this pass."
-        )
-        self._set_ranker_model(" ".join(parts))
-        self._show_condition_model(self._molecule_list.currentRow())
+        parts += [f"The model of condition {cid} that is loaded now gave no score." for cid in idle]
+        parts += [
+            f"Movie {self._movie_name(movie)} was open, so it keeps its earlier order."
+            for movie in kept
+        ]
+        if self._file_order_box.isChecked() or not fit.score_by_row:
+            parts.append("The list is in file order.")
+        else:
+            scored = {movie for row, movie in movies.items() if row in fit.score_by_row}
+            where = (
+                "Each movie's traces are"
+                if scored == set(movies.values())
+                else "In each movie with scores, the traces are"
+            )
+            parts.append(f"{where} in the ranker's order, best first, for this pass.")
+        return " ".join(parts)
 
     def _file_order_unavailable(self) -> str | None:
         """Why "File order" is off: the list has no scores, so it is in file order already."""
@@ -4256,6 +4329,8 @@ class TetherShell:
             if checked
             else "Ranker: each movie's traces are in the ranker's order again"
         )
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_model(self._ranking_text())
 
     def _show_ranker_row(self, row: int) -> None:
         """Show list row ``row``'s score and feature values in the Ranker dock (no file read).
@@ -4913,6 +4988,8 @@ class TetherShell:
         """Score condition ``cid`` by its model and sort every movie but the open one again.
 
         Each score keeps the name of the model that gave it, for a threshold reject (#1920).
+        The first text of the dock follows the scores; the status bar is for the caller's
+        result (#2440).
         """
         from tether.gui.messages import Level
         from tether.services.ranking import PresortFit, combined_fit, model_scores
@@ -4955,6 +5032,8 @@ class TetherShell:
         for gate in self._threshold_gates:
             gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_model(self._ranking_text())
 
     def _load_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Ranker dock: pick another model file for the selected molecule's condition."""
@@ -7144,6 +7223,7 @@ class TetherShell:
         self._stored_sections = set(self._section_widths)
         self._stored_section_hidden = set(stored.section_hidden)
         self._stored_docks = set(stored.docks)
+        self._first_choice = None
         self._enforce_sections(shown_by_section=self._stored_section_hidden)
 
     def _layout_problem(self, stored: preferences.StoredLayout) -> str | None:
@@ -7432,11 +7512,40 @@ class TetherShell:
                 QtCore.Qt.Orientation.Horizontal,
             )
 
+    @staticmethod
+    def _on_wayland() -> bool:
+        """Whether the desktop, and not Tether, chooses the screen and the place of a window."""
+        from pyqtgraph.Qt import QtGui
+
+        return QtGui.QGuiApplication.platformName().startswith("wayland")
+
+    def _shown_screen(self) -> Any:
+        """Return the screen that shows the window, or ``None``.
+
+        On Wayland, Qt names the first screen that the window touched. A window wider than its
+        screen touches the one beside it too, and Qt can name that one (#2290). The desktop
+        gives the window the scale of the screen it is on, and a screen reports its own scale
+        as the next whole number, so the scale finds the screen where the two differ. A window
+        with the very scale that the named screen reports is on it, as where the user set the
+        scale of that screen for Qt.
+        """
+        from pyqtgraph.Qt import QtGui
+
+        named = self._window.screen()
+        if named is None or not self._on_wayland():
+            return named
+        given = self._window.devicePixelRatioF()
+        scale = math.ceil(given)
+        if named.devicePixelRatio() in (given, scale):
+            return named
+        fitting = [s for s in QtGui.QGuiApplication.screens() if s.devicePixelRatio() == scale]
+        return fitting[0] if len(fitting) == 1 else named
+
     def _available_size(self) -> QtCore.QSize:
         """Return the size of the window's screen, less the taskbar and the like."""
         from pyqtgraph.Qt import QtCore
 
-        screen = self._window.screen()
+        screen = self._shown_screen()
         return QtCore.QSize(0, 0) if screen is None else screen.availableGeometry().size()
 
     def _read_first_need(self) -> QtCore.QSize:
@@ -7484,7 +7593,8 @@ class TetherShell:
 
         size = self._first_size()
         self._window.resize(size)
-        screen = self._window.screen()
+        screen = self._shown_screen()
+        self._first_choice = None if self._window.isVisible() else (screen, size)
         if screen is None:
             return
         spare = self._available_size() - size - QtCore.QSize(*_FRAME_ROOM)
@@ -7493,6 +7603,34 @@ class TetherShell:
             screen.availableGeometry().topLeft()
             + QtCore.QPoint(max(0, spare.width() // 2), max(0, spare.height() // 2))
         )
+
+    def _follow_first_screen(self) -> None:
+        """Size the first window again, once, if it shows on another screen (#2290).
+
+        On Wayland the desktop chooses the screen, and Qt learns it only after the window
+        shows. A window that no longer has the size it was given, for example because the
+        desktop tiled it, keeps the size it has. The desktop chooses the place too, for the
+        size at the time: a window too high for the screen has its title bar above the edge,
+        and keeps it there when it gets lower. So there the window shows anew.
+        """
+        if self._first_choice is None or not self._first_screen_timer.isActive():
+            return
+        screen, size = self._first_choice
+        if self._shown_screen() == screen or self._window.size() != size:
+            return
+        self._keep_first_size()
+        self._give_first_geometry()
+        if self._on_wayland():
+            self._window.hide()
+            self._window.show()
+        # The docks were fitted to the first size.
+        self._section_widths.pop(self._section, None)
+        self._fit_again(self._section)
+
+    def _keep_first_size(self) -> None:
+        """Keep the size of the window from now on, whichever screen it goes to (#2290)."""
+        self._first_screen_timer.stop()
+        self._first_choice = None
 
     def _first_size(self) -> QtCore.QSize:
         """Return the size of the window on its screen when no layout is stored (#1930).
@@ -13125,6 +13263,8 @@ class TetherShell:
         # size once the events of the show are handled; a resize before then is lost
         # (#1933).
         self._fit_timer.start(0)
+        if self._first_choice is not None:
+            self._first_screen_timer.start()
 
     def _fit_shown_section(self) -> None:
         """Fit the current section's docks, unless it was fitted already (#1933)."""
@@ -13165,6 +13305,7 @@ class TetherShell:
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
         self._fit_timer.stop()
+        self._keep_first_size()
         self._held_reads.clear()
         future = self._idealize_future
         writable_project = self._curation_project

@@ -179,8 +179,9 @@ from the older fit, and the plot says so:
 `Idealized path: WT_vbconhmm (older fit; WT_vbconhmm_2 left this molecule out)`. Only a newer fit of
 the whole project, or of the condition of the molecule, gives this note.
 
-A fit of the whole project gives the note only when it has molecules of more than one condition.
-One of these must be the condition of the molecule.
+A newer fit of the whole project always gives the note when all molecules have the same condition.
+The same is true when no molecule has a condition. In any other project, the fit must have molecules
+of more than one condition. One of these must be the condition of the molecule.
 
 Press the S key, or choose **Curation → Show idealized path**, to
 hide or show the path and its lines. This changes the view only. The path stays in the project.
@@ -385,6 +386,9 @@ At the end of a movie, retrain the model on your labels:
    **Cancel** in the status bar.
 3. When the retrain ends, the application saves the model to its file. The next movies are
    sorted by the new model. The movie that is open keeps its order.
+
+The first text of the **Ranker** dock says which models gave the scores of the list. After a
+load or a retrain, it also names each movie that was open and kept its order.
 
 **Cancel** stops the retrain, and the model on disk does not change. With no model file yet,
 the first retrain makes `<condition>.tethermodel` beside the project. A first model needs at

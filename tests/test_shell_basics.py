@@ -1262,7 +1262,8 @@ def test_the_latest_model_of_a_molecule_gives_its_path_and_its_label(shell, tmp_
     _stored_fit(tmp_path, [0.1, 0.9], fitted=[1], model_name="ebhmm", project=Project.open(path))
     assert shell.load_project(path) is not None
     dock = shell.trace_dock
-    first = (pytest.approx(0.3), "Idealized path: vbconhmm")
+    older = "Idealized path: vbconhmm (older fit; ebhmm left this molecule out)"  # #2478
+    first = (pytest.approx(0.3), older)
     second = (pytest.approx(0.9), "Idealized path: ebhmm")
     # Two neighbours with paths of two models: the label and the line always agree, going
     # there and back, and again after a reopen.
@@ -1288,9 +1289,17 @@ def _of_conditions(tmp_path, conditions):
     return project
 
 
-@pytest.mark.parametrize("left_out", ["rejected", "undecided in a finished curation"])
+@pytest.mark.parametrize(
+    ("left_out", "third"),
+    [
+        ("rejected", "Mutant"),
+        ("undecided in a finished curation", "Mutant"),
+        ("rejected", "WT"),  # one condition in the whole project (#2478)
+    ],
+    ids=["rejected", "undecided in a finished curation", "rejected, one condition"],
+)
 def test_a_path_from_before_the_last_project_fit_names_that_fit(
-    shell, qtbot, tmp_path, sidecar, left_out
+    shell, qtbot, tmp_path, sidecar, left_out, third
 ) -> None:
     """#2224: the fit runs as **Idealize project** does, and leaves the molecule out."""
     from _analysis_store import to_str
@@ -1299,7 +1308,7 @@ def test_a_path_from_before_the_last_project_fit_names_that_fit(
     from tether.project import curation_finishes
     from tether.project.correction_states import Actor  # noqa: E402
 
-    project = _of_conditions(tmp_path, ["WT", "WT", "Mutant"])
+    project = _of_conditions(tmp_path, ["WT", "WT", third])
     _stored_fit(tmp_path, [0.3, 0.6, 0.9], project=project)
     molecules = read_molecules(project.path)
     keys = [to_str(key) for key in molecules["molecule_key"]]
@@ -1385,6 +1394,31 @@ def test_a_newer_model_with_no_recorded_condition_counts_only_as_a_whole_project
     _stored_fit(tmp_path, levels, model_name="first", project=project, day=1)
     _stored_fit(tmp_path, levels, fitted=fitted, model_name="second", project=project)
     assert _notes(shell, project.path)[0] == f"Idealized path: first{older}"
+
+
+@pytest.mark.parametrize(
+    ("conditions", "older"),
+    [
+        (["WT", "WT", "WT"], True),
+        (["", "", ""], True),
+        (["WT", "WT", ""], False),
+        (["WT", "WT", "Mutant"], False),
+    ],
+    ids=["one condition", "no condition", "one condition and none", "two conditions"],
+)
+def test_a_fit_with_no_recorded_condition_counts_in_a_project_of_one_condition(
+    shell, tmp_path, conditions, older
+) -> None:
+    """#2478: each fit of a project with one condition could have taken each molecule."""
+    project = _of_conditions(tmp_path, conditions)
+    levels = [0.3, 0.6, 0.9]
+    _stored_fit(tmp_path, levels, model_name="first", project=project, day=1)
+    _stored_fit(tmp_path, levels, fitted=[1], model_name="second", project=project)
+    note = " (older fit; second left this molecule out)" if older else ""
+    assert _notes(shell, project.path)[:2] == [
+        f"Idealized path: first{note}",
+        "Idealized path: second",
+    ]
 
 
 def test_a_trace_shorter_than_the_stored_paths_shows_its_own_frames(shell, tmp_path) -> None:

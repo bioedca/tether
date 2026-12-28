@@ -2197,3 +2197,156 @@ def test_a_claim_refuses_a_file_replaced_on_every_attempt(
 
     assert lock.read_lock(project) == holder
     assert {rp: rp.read_bytes() for rp in lock.user_lock_dir().glob("*.identity.json")} == records
+
+
+def test_two_threads_of_one_process_can_check_the_lock_at_the_same_time(
+    tmp_path, monkeypatch
+) -> None:
+    # The second check waits for the first one; it is not refused in the name of this process.
+    project, read = tmp_path / "p.tether", lock._blocking_identity_record
+    inside, waits, reads, refusals = threading.Event(), threading.Event(), [], []
+
+    def until_the_other_waits(path):
+        if not inside.is_set():
+            inside.set()
+            waits.wait(10)
+        return read(path)
+
+    def now() -> float:
+        if inside.is_set():  # only the second check reads the clock from here on
+            reads.append(1)
+            if len(reads) == 2:  # for its limit, and then because the first check is not over
+                waits.set()
+        return time.monotonic()
+
+    def check() -> None:
+        try:
+            lock.assert_writable(project)
+        except lock.LockError as exc:
+            refusals.append(exc)
+
+    monkeypatch.setattr(lock, "_blocking_identity_record", until_the_other_waits)
+    monkeypatch.setattr(lock, "time", SimpleNamespace(monotonic=now, sleep=time.sleep))
+    other = threading.Thread(target=check, daemon=True)
+    other.start()
+    assert inside.wait(10)
+    check()
+    waits.set()
+    other.join(timeout=10)
+    assert not other.is_alive() and refusals == []
+
+
+def test_a_check_does_not_wait_for_a_check_that_never_ends(tmp_path, monkeypatch) -> None:
+    project, inside, ends = tmp_path / "p.tether", threading.Event(), threading.Event()
+
+    def stuck(_path) -> None:
+        inside.set()
+        ends.wait(10)
+
+    monkeypatch.setattr(lock, "_GATE_ACQUIRE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(lock, "_blocking_identity_record", stuck)
+    other = threading.Thread(target=lock.assert_writable, args=(project,), daemon=True)
+    other.start()
+    assert inside.wait(10)
+    with pytest.raises(lock.LockedError):
+        lock.assert_writable(project)
+    ends.set()
+    other.join(timeout=10)
+    assert not other.is_alive()
+
+
+def test_a_check_under_the_guard_does_not_wait_for_a_claim_that_waits_for_the_guard(
+    tmp_path, monkeypatch
+) -> None:
+    # Else the two threads wait for each other, and other processes wait for the guard.
+    project, claim = tmp_path / "p.tether", lock._claim
+    held, claiming, claimed = lock.acquire(project), threading.Event(), []
+
+    def tell(*args, **kwargs):
+        claiming.set()
+        return claim(*args, **kwargs)
+
+    monkeypatch.setattr(lock, "_claim", tell)
+    monkeypatch.setattr(lock, "_GATE_ACQUIRE_TIMEOUT_S", 60.0)
+    monkeypatch.setattr(lock, "_GUARD_ACQUIRE_TIMEOUT_S", 8.0)
+    other = threading.Thread(target=lambda: claimed.append(lock.acquire(project)), daemon=True)
+    with lock.holding(project, held):
+        other.start()
+        assert claiming.wait(10)
+        with pytest.raises(lock.LockedError):
+            lock.assert_writable(project)
+        assert other.is_alive()
+    other.join(timeout=10)
+    assert not other.is_alive() and len(claimed) == 1
+
+
+@pytest.mark.parametrize("holder", ["_blocking_identity_record", "_claim"])
+def test_a_claim_waits_for_no_check_and_no_claim_of_another_thread(
+    tmp_path, monkeypatch, holder
+) -> None:
+    # Else it replaces the lock on which the other thread relies, when that thread goes on.
+    project, real = tmp_path / "p.tether", getattr(lock, holder)
+    lock.acquire(project)
+    inside, ends, claimed = threading.Event(), threading.Event(), []
+
+    def slow(*args, **kwargs):
+        inside.set()
+        ends.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(lock, holder, slow)
+    monkeypatch.setattr(lock, "_GATE_RETRY_INTERVAL_S", 5.0)
+    access = lock.acquire if holder == "_claim" else lock.assert_writable
+    other = threading.Thread(target=lambda: claimed.append(access(project)), daemon=True)
+    other.start()
+    assert inside.wait(10)
+    before = lock.read_lock(project)
+    state = lock._PROCESS_RESERVATIONS[lock._reservation_key(project)]
+    gate = state.gate
+
+    def acquire(blocking=True, timeout=-1):
+        if blocking:  # a claim that waits gets the gate: the other thread goes on now
+            ends.set()
+        return gate.acquire(blocking, timeout)
+
+    monkeypatch.setattr(state, "gate", SimpleNamespace(acquire=acquire, release=gate.release))
+    for claim in (lock.acquire, lock.steal_lock):
+        with pytest.raises(lock.LockedError):
+            claim(project)
+    ends.set()
+    other.join(timeout=10)
+    assert not other.is_alive()
+    assert lock.read_lock(project) == (claimed[0] if holder == "_claim" else before)
+
+
+@pytest.mark.parametrize("during_the_wait", [False, True])
+def test_a_reservation_of_another_thread_is_refused_with_no_wait(
+    tmp_path, monkeypatch, during_the_wait
+) -> None:
+    project, refusals = tmp_path / "p.tether", []
+    starts, taken = threading.Event(), threading.Event()
+
+    def now() -> float:  # the check reads the clock after it saw no reservation
+        starts.set()
+        taken.wait(10)
+        return time.monotonic()
+
+    def check() -> None:
+        try:
+            lock.assert_writable(project)
+        except lock.LockedError as exc:
+            refusals.append(exc)
+
+    monkeypatch.setattr(lock, "_GATE_ACQUIRE_TIMEOUT_S", 60.0)
+    other = threading.Thread(target=check, daemon=True)
+    if during_the_wait:
+        monkeypatch.setattr(lock, "time", SimpleNamespace(monotonic=now, sleep=time.sleep))
+        other.start()
+        assert starts.wait(10)
+    reservation = lock.acquire_process_reservation(project)
+    taken.set()
+    if not during_the_wait:
+        other.start()
+    other.join(timeout=10)
+    lock.release_process_reservation(project, reservation)
+    assert not other.is_alive() and len(refusals) == 1

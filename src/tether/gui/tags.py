@@ -197,7 +197,8 @@ class TagPanel:
             "Type a tag and press Enter to add it. A tag cannot contain a comma. "
             "Tags do not change accept, reject, the category or the ranker."
         )
-        self._model = QtCore.QStringListModel([])
+        # A child of the row: with no parent, the garbage collector would destroy it (#2489).
+        self._model = QtCore.QStringListModel([], self._widget)
         self._completer = QtWidgets.QCompleter(self._model, self._field)
         self._completer.setCaseSensitivity(QtCore.Qt.CaseSensitivity.CaseInsensitive)
         self._field.setCompleter(self._completer)

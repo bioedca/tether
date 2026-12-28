@@ -97,6 +97,34 @@ def test_a_pipeline_tag_is_shown_with_its_button_off(panel) -> None:
 
 @pytest.mark.gui
 @_needs_qt
+def test_a_closed_conditions_window_leaves_no_qt_object_to_the_garbage_collector(
+    qtbot, tmp_path
+) -> None:
+    """Python destroys only what it owns, and what is left in a cycle on any thread (#2489)."""
+    import shiboken6
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from _gui_harness import build_project
+    from tether.gui.conditions import ConditionValidationDialog
+
+    window = QtWidgets.QMainWindow()
+    qtbot.addWidget(window)
+    project = build_project(tmp_path)
+    before = {id(o) for o in shiboken6.getAllValidWrappers()}
+    dialog = ConditionValidationDialog(project, parent=window)
+    dialog.tags.set_completions(["revisit"])
+    dialog.dialog.show()
+    dialog.dialog.reject()  # closed: it stays a child of the window
+    left = [
+        type(o).__name__
+        for o in shiboken6.getAllValidWrappers()
+        if id(o) not in before and isinstance(o, QtCore.QObject) and shiboken6.ownedByPython(o)
+    ]
+    assert left == []
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_an_ampersand_in_a_tag_is_shown_and_the_click_removes_the_whole_tag(panel, qtbot) -> None:
     """Qt reads a lone ``&`` of a button's text as a shortcut mark and hides it (#1870)."""
     from pyqtgraph.Qt import QtCore, QtGui

@@ -142,6 +142,11 @@ LOCK_SUFFIX = ".lock"
 _GUARD_SUFFIX = ".guard"
 _GUARD_ACQUIRE_TIMEOUT_S = 5.0
 _GUARD_RETRY_INTERVAL_S = 0.01
+# How long a thread waits for the lock check of another thread of this process. A check only
+# reads a few small files, so this limit is for a file system that does not answer. It is the
+# limit of the lifecycle guard, because a thread can check the lock while it holds that guard.
+_GATE_ACQUIRE_TIMEOUT_S = 5.0
+_GATE_RETRY_INTERVAL_S = 0.01
 _ATOMIC_REPLACE_TIMEOUT_S = 5.0
 _ATOMIC_REPLACE_RETRY_INTERVAL_S = 0.01
 _WINDOWS_SHARING_WINERRORS = {5, 32, 33}
@@ -161,10 +166,11 @@ _LOG = logging.getLogger("tether.project.lock")
 class _ProcessReservationState:
     """One ref-counted per-destination gate in this Python process."""
 
-    __slots__ = ("gate", "tokens", "users")
+    __slots__ = ("claiming", "gate", "tokens", "users")
 
     def __init__(self) -> None:
         self.gate = threading.Lock()
+        self.claiming = False  # the gate is held by a claim of the lock, not by a check
         self.tokens: set[str] = set()
         self.users = 0
 
@@ -939,8 +945,17 @@ def _process_local_access(
     *,
     reservation: ProcessReservation | None = None,
     allow_context: bool = False,
+    checking: bool = False,
 ) -> Iterator[None]:
-    """Serialize ordinary access or recognize an explicitly transferred owner."""
+    """Serialize ordinary access or recognize an explicitly transferred owner.
+
+    ``checking`` marks an access that only reads the lock and waits for nothing. Only a check
+    waits, and only for the check of another thread. A check does not wait for a claim, because
+    a claim can wait for the lifecycle guard that the checking thread holds, as in
+    [`holding`][], and not for a reservation, because that can last for a whole run. A claim
+    waits for nothing: when the other thread goes on, it relies on the lock that this claim
+    would replace.
+    """
     key = _reservation_key(project_path)
     state = _checkout_reservation_state(key)
     gate_acquired = False
@@ -962,12 +977,18 @@ def _process_local_access(
         if reserved and not token_active:
             raise _reservation_locked_error(project_path)
         if not token_active:
+            deadline = time.monotonic() + _GATE_ACQUIRE_TIMEOUT_S
             gate_acquired = state.gate.acquire(blocking=False)
-            if not gate_acquired:
-                raise _reservation_locked_error(project_path)
+            while not gate_acquired:
+                refused = not checking or state.claiming or state.tokens
+                if refused or time.monotonic() >= deadline:
+                    raise _reservation_locked_error(project_path)
+                gate_acquired = state.gate.acquire(timeout=_GATE_RETRY_INTERVAL_S)
+            state.claiming = not checking
         yield
     finally:
         if gate_acquired:
+            state.claiming = False
             state.gate.release()
         _return_reservation_state(key, state)
 
@@ -1294,7 +1315,8 @@ def assert_writable(
 ) -> None:
     """Refuse a canonical write if another writer context owns the destination.
 
-    First refuses a reservation held by another local execution context. Otherwise
+    First refuses a reservation held by another local execution context, and a claim that
+    another thread makes at this moment. It waits for the check of another thread. Otherwise
     passes when the sidecar is unlocked or ours (a full ``(host, user, pid)`` identity
     match). A foreign lock — live *or* stale — raises [`LockedError`][] (carrying
     ``stale`` so the GUI can offer a steal); a corrupt lock raises too (unknown owner).
@@ -1305,6 +1327,7 @@ def assert_writable(
         project_path,
         reservation=process_reservation,
         allow_context=True,
+        checking=True,
     ):
         identity = identity if identity is not None else local_identity()
         lp = lock_path(project_path)
