@@ -710,6 +710,17 @@ def test_dock_crosscorr_non_finite_and_flat_traces_show_empty_state(qtbot) -> No
         assert "constant" in (dock.crosscorr_message or "")
 
 
+def _no_crosscorr_traces() -> dict[str, TraceView]:
+    """A trace for each reason for no cross-correlation, by words of the reason."""
+    rising, gappy = np.arange(100.0), np.arange(100.0)
+    gappy[40] = np.nan
+    return {
+        "too short": TraceView(donor=np.ones(10), acceptor=np.ones(10)),
+        "non-finite": TraceView(donor=gappy, acceptor=rising),
+        "constant": TraceView(donor=np.ones(100), acceptor=rising),
+    }
+
+
 @pytest.mark.gui
 @_needs_qt
 def test_dock_crosscorr_empty_state_is_whole_in_a_narrow_dock(qtbot) -> None:
@@ -717,13 +728,6 @@ def test_dock_crosscorr_empty_state_is_whole_in_a_narrow_dock(qtbot) -> None:
     and is one line again when there is room."""
     from tether.gui.trace_dock import TraceDock
 
-    rising, gappy = np.arange(100.0), np.arange(100.0)
-    gappy[40] = np.nan
-    reasons = {
-        "too short": TraceView(donor=np.ones(10), acceptor=np.ones(10)),
-        "non-finite": TraceView(donor=gappy, acceptor=rising),
-        "constant": TraceView(donor=np.ones(100), acceptor=rising),
-    }
     with TraceDock() as dock:
         qtbot.addWidget(dock.widget)
         narrowest = dock.widget.minimumSizeHint().width()
@@ -741,7 +745,7 @@ def test_dock_crosscorr_empty_state_is_whole_in_a_narrow_dock(qtbot) -> None:
             assert text.center().x() == pytest.approx(plot.center().x(), abs=1)
             return text.height()
 
-        for reason, trace in reasons.items():
+        for reason, trace in _no_crosscorr_traces().items():
             dock.set_trace(trace)  # at the width that the last reason left: wide
             assert reason in (dock.crosscorr_message or "")
             one_line = height(1600)
@@ -753,6 +757,50 @@ def test_dock_crosscorr_empty_state_is_whole_in_a_narrow_dock(qtbot) -> None:
             assert item.toPlainText() == dock.crosscorr_message
             assert height(1600) == one_line
         assert dock.widget.minimumSizeHint().width() == narrowest
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("reason", ["too short", "non-finite", "constant"])
+def test_dock_crosscorr_reference_lines_do_not_cross_the_empty_state(qtbot, reason: str) -> None:
+    """#2541: the lines at correlation 0 and lag 0 cross in the middle of the plot, where the
+    reason for no curve stands. They show with a curve and are hidden with a reason."""
+    from tether.gui.trace_dock import TraceDock
+
+    with_curve, without = _anticorrelated(300), _no_crosscorr_traces()[reason]
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        lines = (dock._crosscorr_zero, dock._crosscorr_lag0)
+
+        def check(curve: bool) -> None:
+            assert (dock.crosscorr is not None) is curve
+            assert dock._crosscorr_text.isVisible() is not curve
+            assert [line.isVisible() for line in lines] == [curve, curve]
+            if not curve:
+                assert reason in (dock.crosscorr_message or "")
+
+        dock.set_trace(with_curve)
+        check(curve=True)
+        dock.set_trace(without)
+        check(curve=False)
+        # Hidden and shown again under View options, with the same trace and with another.
+        dock.set_part_shown("crosscorr", False)
+        dock.set_part_shown("crosscorr", True)
+        check(curve=False)
+        dock.set_part_shown("crosscorr", False)
+        dock.set_trace(with_curve)
+        dock.set_part_shown("crosscorr", True)
+        check(curve=True)
+        # A change of the theme keeps them hidden, and they come back in its colour.
+        for name in theme.THEME_NAMES:
+            active = theme.theme(name)
+            dock.set_trace(without)
+            dock.apply_theme(active)
+            check(curve=False)
+            dock.set_trace(with_curve)
+            check(curve=True)
+            for line in lines:
+                assert _rgb(line.pen) == theme.rgba(active.color("plot-axis"))[:3]
 
 
 @pytest.mark.gui
