@@ -5163,6 +5163,7 @@ class TetherShell:
             writable=writable,
             read_only_reason=self._curation_read_only_reason,
             trusted=self._trusted_models,
+            waiting=self._unreleased_models,
         )
         if new is None:  # the model in use stays, with its lock (#1897)
             self._status(f"Load model refused: {problem}", Level.WARNING)

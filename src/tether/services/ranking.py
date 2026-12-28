@@ -811,6 +811,19 @@ class ModelSession:
         """Whether a lock of this session can still be on the disk because its release failed."""
         return self._unreleased is not None
 
+    def _left_lock_on(self, path: Path) -> bool:
+        """Whether the lock on ``path`` can be the one that this session failed to release."""
+        from tether.project import lock  # noqa: PLC0415
+
+        if self._unreleased is None:
+            return False
+        left, held = self._unreleased
+        try:
+            current = lock.read_lock(path)
+        except (OSError, lock.LockError):  # it does not show whose lock it is
+            return _same_file(left, path)
+        return current is not None and current.nonce == held.nonce
+
     def _retry_release(self) -> None:
         from tether.project import lock  # noqa: PLC0415
 
@@ -923,6 +936,7 @@ def load_chosen_model(
     writable: bool,
     read_only_reason: str | None = None,
     trusted: set[str] | None = None,
+    waiting: Iterable[ModelSession] = (),
 ) -> tuple[ModelSession | None, str | None]:
     """Open the model file that the user chose, in place of the session ``old`` (#1897).
 
@@ -931,8 +945,15 @@ def load_chosen_model(
     new session is there, ``old`` keeps its model and its lock, so a refused file changes
     nothing, whatever happened to the file of ``old`` meanwhile. When ``old`` holds the lock of
     the same file, the new session takes that lock over.
+
+    ``waiting`` are closed sessions whose release of a lock failed. A lock that one of them, or
+    ``old``, left on the chosen file is released first. When that fails again, the new session
+    cannot save, and its ``unavailable`` says that Tether itself still has the lock (#2529).
     """
     chosen = Path(path)
+    left = [s for s in (old, *waiting) if s is not None and s._left_lock_on(chosen)]
+    for session in left:
+        session._retry_release()
     same = old is not None and old.owner and _same_file(old.path, chosen)
     new = ModelSession.open(
         condition_id,
@@ -955,6 +976,12 @@ def load_chosen_model(
         return None, problem
     if same and old is not None:
         old._hand_over_lock(new)
+    elif writable and not new.owner and any(s._left_lock_on(new.path) for s in left):
+        new.unavailable = (
+            "Tether itself still has the model's lock, because its release failed, and tries the "
+            "release again. To turn on Retrain model, load the file again (Load model…) when its "
+            "folder can be written"
+        )
     return new, None
 
 
