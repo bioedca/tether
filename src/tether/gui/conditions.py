@@ -795,10 +795,17 @@ class ConditionValidationDialog:
             return None
 
     def _report_error(self, exc: Exception) -> None:
-        """Surface a failed write to the curator as a modal warning (never a silent crash)."""
+        """Surface a failed write to the curator as a modal warning (never a silent crash).
+
+        The store names a correction state as the commands print it; the message gives it in
+        words (#2471).
+        """
         from pyqtgraph.Qt import QtWidgets
 
-        QtWidgets.QMessageBox.warning(self._dialog, "Conditions", f"Operation failed: {exc}")
+        from tether.gui.corrected_review import refusal_words
+
+        why = refusal_words(str(exc))
+        QtWidgets.QMessageBox.warning(self._dialog, "Conditions", f"Operation failed: {why}")
 
     def _default_confirm_merge(self, preview: RekeyPreview) -> bool:
         """Default merge gate: a modal ``Yes/No`` warning naming the collateral count."""

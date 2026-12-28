@@ -47,15 +47,14 @@ The command line has these subcommands:
 | [`tether deposit`](#tether-deposit) | Sends a package to Zenodo as a draft, and publishes it. A publication cannot be undone. |
 | [`tether lock recover`](#tether-lock-recover) | Removes a writer lock that a stopped Tether of yours left on this computer. |
 
-**Start a new movie here.** The desktop application does not extract a movie yet. It opens a
-`.tether` project and imports a Deep-LASI acquisition. In it, you curate traces by hand, select
-states by looking at the traces and read plots.
+**You do not need this page to extract a movie.** The desktop application extracts a movie in its
+**Prepare** section. [Extract traces](how-to/extract-traces.md) gives the steps. The application is
+the better place for a first movie, because it shows each stage before it writes a project.
 
-Only `tether extract` and `tether batch` make a `.tether` project from a raw movie. So, for a new
-acquisition, run one of them first. Then open
-its output in the application. The next section tells you how to start the application. The
-extraction section of the application is planned work: see
-[its milestone on GitHub](https://github.com/bioedca/tether/milestone/17).
+Use `tether extract` and `tether batch` for a script, for many movies or for an unattended run.
+Both make the same `.tether` project as the application, and the application opens it. In the
+application, you then curate traces by hand, select states by looking at the traces and read
+plots.
 
 ## How to read this page
 

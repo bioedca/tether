@@ -18,6 +18,7 @@ library a future change might use to make the request.
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import json
 import os
@@ -26,7 +27,9 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -551,6 +554,62 @@ def test_the_window_can_close_as_the_check_gives_its_result(tmp_path) -> None:
     )
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.strip() == "closed True"
+
+
+@pytest.mark.parametrize("ends", ["returns", "raises"])
+def test_no_collection_runs_on_the_threads_of_the_notice(qtbot, window, store, ends: str) -> None:
+    """The check and the install job leave the garbage collector to the main thread (#2489)."""
+    from tether.gui import app_settings
+
+    app_settings.record_update_consent(True, settings_file=store[0])
+    ran: list[str] = []
+    collected_on: set[threading.Thread] = set()
+
+    def note(phase: str, _info: dict[str, int]) -> None:
+        collected_on.add(threading.current_thread())
+
+    class Node:
+        pass
+
+    def work(step: str, result=None):
+        freed = threading.Event()
+        cycle = Node()
+        cycle.me = cycle
+        weakref.finalize(cycle, freed.set)
+        del cycle
+        kept = [[] for _ in range(20 * gc.get_threshold()[0])]  # enough to make many due
+        assert freed.wait(5) and kept
+        ran.append(step)
+        if ends == "raises" and step != "check":
+            raise RuntimeError(step)
+        return result
+
+    download = store[0].parent / "download" / "installer.sh"
+    download.parent.mkdir()
+
+    qtbot.waitUntil(gc.isenabled, timeout=5000)
+    gc.callbacks.append(note)
+    try:
+        notice = _notice(
+            window,
+            store,
+            check=lambda: work("check", _version("v99.0.0")),
+            can_install=lambda _version: True,
+            download=lambda *_a, **_k: work(
+                "download",
+                SimpleNamespace(outcome=SimpleNamespace(value="downloaded"), path=download),
+            ),
+            verify=lambda *_a, **_k: work("verify"),
+        )
+        notice.start()
+        qtbot.waitUntil(lambda: notice.notice_shown, timeout=10000)
+        notice.install()
+        qtbot.waitUntil(lambda: not notice.waiting, timeout=10000)
+        qtbot.waitUntil(gc.isenabled, timeout=5000)
+    finally:
+        gc.callbacks.remove(note)
+    assert ran == (["check", "download"] if ends == "raises" else ["check", "download", "verify"])
+    assert collected_on == {threading.main_thread()}
 
 
 # --- the Help menu toggle ----------------------------------------------------------

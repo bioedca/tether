@@ -2205,6 +2205,7 @@ class AnalysisSection:
         current plot is drawn over it with no further action (#1973). The draw puts no
         summary in the status bar: opening a project keeps its own message there. The model
         selected is the one a new page selects for the project, whatever was open before.
+        The line under the composition buttons is emptied: it told of the project before.
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
@@ -2229,6 +2230,9 @@ class AnalysisSection:
         self._rebuild_add_menu()
         self._drill.reset()
         self.refresh(announce=False)
+        # Last: a limit still being typed is read when the draw hides its box, and a refusal
+        # of it is about the project before (#2319).
+        self._notice.clear()
 
     def _has_molecules(self) -> bool:
         """Whether the open project has at least one molecule (an unreadable one has none)."""

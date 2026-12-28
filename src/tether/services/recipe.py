@@ -106,6 +106,8 @@ _SECRET_WORDS = ("password", "passwd", "secret", "token", "api_key", "apikey", "
 #: sends, and has no policy field (#1840), or records a person's choice on a correction
 #: page (#656).
 _PERSON_ONLY = frozenset({"calibration-changed", "calculate-again"}) | _CORRECT_PERSON_ONLY
+#: The commands that create the project of their step when there is none.
+_CREATES_PROJECT = frozenset({"extract", "import", "batch"})
 
 #: The commands whose actor a recipe step gives as a ``policy`` text, never as a person, and
 #: what each one does, for the refusal.
@@ -596,13 +598,37 @@ def _project_of(request: Request) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _is_project_file(project: str) -> bool:
+    """Whether a file is at ``project`` that is more than what a killed publish left there.
+
+    The empty file of a killed publish is no project: a command that creates one replaces it
+    (#1874), so a recipe treats it as absent and looks for no job in it (#2487). This only
+    reads.
+    """
+    from tether.project._guarded_publish import is_abandoned_reservation  # noqa: PLC0415, PLC2701
+
+    return Path(project).is_file() and not is_abandoned_reservation(project)
+
+
+def _is_job_file(request: Request, project: str) -> bool:
+    """Whether the job of ``request`` is stored in the file at ``project``.
+
+    Only a command that creates the project may run beside what a killed publish left. Any
+    other command needs a project, so its step fails before the command starts, as it does at
+    every file that is no project.
+    """
+    if request.COMMAND in _CREATES_PROJECT:
+        return _is_project_file(project)
+    return Path(project).is_file()
+
+
 def _step_jobs(
     recipe: Recipe, step: RecipeStep, project: str
 ) -> Iterator[tuple[dict[str, Any], Any]]:
     """Yield the part and the job of each recorded attempt of the step, newest first."""
     from tether.project.jobs import read_jobs  # noqa: PLC0415
 
-    if not Path(project).is_file():
+    if not _is_project_file(project):
         return
     for job in reversed(read_jobs(project)):
         part = _parse_part(job.parts[0]) if len(job.parts) == 1 else None
@@ -1077,7 +1103,7 @@ def _run_step(
     entry = registry.command(request.COMMAND)
     part = recipe_part(recipe, step.number, state.run_id, state.attempt_id)
     project = _project_of(request)
-    if project and Path(project).is_file():
+    if project and _is_job_file(request, project):
         try:
             _queue(project, request, part)
         except _STORE_ERRORS as exc:
@@ -1112,7 +1138,7 @@ def _run_step(
     # A deferred stage is not complete: its job is stored *failed*, so --resume runs the
     # step again and the command's own checkpoint resumes just that stage.
     stored = "failed" if deferred else state
-    if project and Path(project).is_file():
+    if project and _is_job_file(request, project):
         try:
             _record(project, request, part, stored, message, stop)
         except _STORE_ERRORS as exc:
