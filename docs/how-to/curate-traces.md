@@ -390,6 +390,9 @@ At the end of a movie, retrain the model on your labels:
 another condition, the tooltip of the button names the condition that it retrains. When you
 finish another movie during a retrain, the dock makes the new offer after the result.
 
+The first text of the **Ranker** dock says which models gave the scores of the list. After a
+load or a retrain, it also names each movie that was open and kept its order.
+
 **Cancel** stops the retrain, and the model on disk does not change. With no model file yet,
 the first retrain makes `<condition>.tethermodel` beside the project. A first model needs at
 least one accept and one reject of the condition. The dock says how many labels it has.

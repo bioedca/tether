@@ -48,6 +48,7 @@ import dataclasses
 import os
 import sys
 import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1285,6 +1286,23 @@ def _fit_rows_in(table: QtWidgets.QTableWidget, most: int) -> None:
     table.setMinimumHeight(rows + head + 2 * table.frameWidth())
 
 
+def _call_on_show(dialog: QtWidgets.QDialog, method: weakref.WeakMethod[Any]) -> None:
+    """Call *method* each time *dialog* is shown, before it is on screen.
+
+    Qt opens a dialog no wider than two thirds of the screen, and then does not count the lines
+    that its texts wrap to at that width (#2439).
+    """
+    from pyqtgraph.Qt import QtCore
+
+    class _OnShow(QtCore.QObject):
+        def eventFilter(self, _watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
+            if event.type() == QtCore.QEvent.Type.Show and (call := method()) is not None:
+                call()
+            return False
+
+    dialog.installEventFilter(_OnShow(dialog))
+
+
 def _set_text(edit: QtWidgets.QLineEdit, text: str) -> None:
     """Set *text*, and leave the cursor of a field that has it already."""
     if edit.text() != text:
@@ -1527,6 +1545,7 @@ class IdealizeProjectDialog:
             signal.connect(self._sync)
         if self._conditions is not None:
             dialog.finished.connect(self._conditions.stop)
+        _call_on_show(dialog, weakref.WeakMethod(self._grow))
         self._sync()
 
     @property
@@ -1768,6 +1787,7 @@ class IdealizeProjectDialog:
             set_sidecar_python(None)
         except OSError as exc:
             self._located.setText(f"The chosen Python could not be forgotten: {exc}")
+            self._show_state()  # the dialog grows to show it whole
             return
         self._sidecar = None
         self._sidecar_problem = self._default_problem

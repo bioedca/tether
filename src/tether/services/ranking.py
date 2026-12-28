@@ -76,6 +76,7 @@ import logging
 import math
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -473,6 +474,22 @@ def default_model_path(project_path: str | Path, condition_id: str) -> Path:
     return Path(project_path).absolute().parent / f"{name}{MODEL_SUFFIX}"
 
 
+def _local_minute(when: datetime) -> str:
+    """Return ``when`` to the minute in the time of this computer, with its zone's name."""
+    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
+        when = when.astimezone()
+    return when.strftime("%Y-%m-%d %H:%M %Z")
+
+
+def _stored_minute(stamp: str) -> str:
+    """Return [`_local_minute`][] of a stored UTC ``stamp``, or ``stamp`` if it is no time."""
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    return _local_minute(when if when.tzinfo is not None else when.replace(tzinfo=UTC))
+
+
 def _owner_text(exc: BaseException) -> str:
     """Return why this session cannot save the model, naming the session that can (#2374).
 
@@ -484,16 +501,24 @@ def _owner_text(exc: BaseException) -> str:
     owner = getattr(exc, "owner", None)
     if owner is None:
         return "another session holds the model's lock"
-    when = owner.acquired_at()
-    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
-        when = when.astimezone()
-    renewed = when.strftime("%Y-%m-%d %H:%M %Z")
+    renewed = _local_minute(owner.acquired_at())
     if getattr(exc, "stale", False):
         renewed += f", more than {DEFAULT_STALENESS_TIMEOUT_S / 60:.0f} minutes ago"
     return (
         f"{owner.user}@{owner.host} holds the model's lock (last renewed {renewed}), "
         "and only that session can save the model"
     )
+
+
+def _loss_text(exc: BaseException) -> str:
+    """Return why this session lost the model's lock, naming who holds it now (#2472)."""
+    from tether.project.lock import LockedError  # noqa: PLC0415
+
+    if not isinstance(exc, LockedError):
+        return str(exc)
+    if exc.owner is not None:
+        return _owner_text(exc)
+    return "its lock file cannot be read" if exc.corrupt else "its lock file is gone"
 
 
 class ModelSession:
@@ -721,7 +746,7 @@ class ModelSession:
             )
             lines.append(f"Model loaded from {self.path}.")
             lines.append(
-                f"Last trained {model.updated_utc}, on {trained} "
+                f"Last trained {_stored_minute(model.updated_utc)}, on {trained} "
                 f"({model.n_train} training rows, {model.n_retrains} retrains)."
             )
         if self.unavailable is not None:
@@ -779,7 +804,7 @@ class ModelSession:
             self._writer.refresh()
         except (LockError, OSError) as exc:
             self.close()
-            self.unavailable = f"the model's lock was lost: {exc}"
+            self.unavailable = f"the model's lock was lost: {_loss_text(exc)}"
 
     @property
     def release_pending(self) -> bool:
