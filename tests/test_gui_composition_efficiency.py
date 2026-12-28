@@ -198,13 +198,66 @@ def test_the_whole_notice_can_be_read_in_the_smallest_window(shell, qtbot, tmp_p
         assert bar.value() == 0
         assert bar.maximum() == label.height() - area.viewport().height()
         assert area.focusPolicy() == QtCore.Qt.FocusPolicy.StrongFocus
-        qtbot.keyClick(area, QtCore.Qt.Key.Key_End)
-        qtbot.keyClick(area, QtCore.Qt.Key.Key_PageDown)
-        assert bar.value() == bar.maximum()
+        # Each key by itself, from the other end of the text.
+        keys = QtCore.Qt.Key
+        for key in (keys.Key_End, keys.Key_PageDown, keys.Key_Down):
+            bar.setValue(0)
+            qtbot.keyClick(area, key)
+            assert bar.value() > 0, key
+            assert key != keys.Key_End or bar.value() == bar.maximum()
+        for key in (keys.Key_Home, keys.Key_PageUp, keys.Key_Up):
+            bar.setValue(bar.maximum())
+            qtbot.keyClick(area, key)
+            assert bar.value() < bar.maximum(), key
+            assert key != keys.Key_Home or bar.value() == 0
         # With more room, nothing is left to scroll.
         window.resize(window.width(), smallest + 200)
         settle()
         assert bar.maximum() == 0 and area.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_a_line_shows_the_focus_of_a_notice_that_scrolls(shell, qtbot, tmp_path, mode) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui import theme
+
+    page, before = shell.analysis_section, theme.mode()
+    label = page.widget.findChild(QtWidgets.QLabel, "analysis-composition-notice")
+    area = page.widget.findChild(QtWidgets.QScrollArea, "analysis-notice-scroll")
+
+    def edge() -> set[str]:
+        """The colors along the four edges of the part that shows the text."""
+        QtWidgets.QApplication.processEvents()
+        image = area.grab().toImage()
+        ratio, shown = image.devicePixelRatio(), area.viewport().geometry()
+        right, bottom = shown.width() - 1, shown.height() - 1
+        points = [(x, y) for x in (0, right) for y in range(bottom + 1)]
+        points += [(x, y) for y in (0, bottom) for x in range(right + 1)]
+        return {image.pixelColor(int(x * ratio), int(y * ratio)).name() for x, y in points}
+
+    try:
+        active = theme.set_mode(mode)
+        shell.set_section("analyze")
+        shell.window.show()
+        shell.window.activateWindow()
+        label.setText(f"Exported the figure to {', '.join(['a-long-name.pdf'] * 12)}")
+        QtWidgets.QApplication.processEvents()
+        shell.window.resize(shell.window.width(), shell.window.minimumSizeHint().height())
+        assert area.verticalScrollBar().maximum() > 0
+        page.layers.setFocus()
+        ink = area.palette().windowText().color().name()
+        assert edge() != {ink}
+        sizes = area.size(), label.size()
+        area.setFocus()
+        qtbot.waitUntil(area.hasFocus)
+        assert edge() == {ink}
+        assert theme.contrast_ratio(ink, active.color("window")) >= 3  # WCAG 2.1, 1.4.11
+        assert (area.size(), label.size()) == sizes
+        page.layers.setFocus()
+        assert edge() != {ink}
+    finally:
+        theme.set_mode(before)
 
 
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:

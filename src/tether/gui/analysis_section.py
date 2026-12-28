@@ -1085,12 +1085,20 @@ def _figure_scroll() -> type:
 def _notice_scroll() -> Any:
     """Return the scroll area of the notice: it asks for the height of its text (#2388).
 
-    A window with less room than that scrolls the text, by the wheel or, after Tab, the arrow
-    keys. So a long notice is not cut, and it does not make the smallest window larger.
+    A window with less room than that scrolls the text, by the wheel or, after Tab, the keys. So
+    a long notice is not cut, and it does not make the smallest window larger. A line around the
+    text shows the keyboard focus, over its edge, so that nothing moves.
     """
     from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
 
     class NoticeScroll(QtWidgets.QScrollArea):
+        def __init__(self) -> None:
+            super().__init__()
+            self._line = QtWidgets.QFrame(self)  # plain: in the color of the text
+            self._line.setFrameShape(QtWidgets.QFrame.Shape.Box)
+            self._line.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._line.hide()
+
         def heightForWidth(self, width: int) -> int:  # noqa: N802 (Qt override)
             return max(self.widget().heightForWidth(width), self.minimumSizeHint().height())
 
@@ -1104,7 +1112,21 @@ def _notice_scroll() -> Any:
                 self.updateGeometry()
             elif event.type() == kinds.Show:  # Qt sends no request for a text of a hidden page
                 QtWidgets.QApplication.postEvent(self, QtCore.QEvent(kinds.LayoutRequest))
+            elif event.type() in (kinds.FocusIn, kinds.FocusOut):
+                self._line.setVisible(self.hasFocus())
             return super().event(event)
+
+        def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().resizeEvent(event)
+            self._line.setGeometry(self.viewport().geometry())  # beside the bar
+
+        def keyPressEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            bar, keys = self.verticalScrollBar(), QtCore.Qt.Key
+            ends = {keys.Key_Home: bar.minimum(), keys.Key_End: bar.maximum()}
+            if event.key() in ends:  # Qt gives the area the arrow and page keys only
+                bar.setValue(ends[event.key()])
+            else:
+                super().keyPressEvent(event)
 
         def follow(self, _low: int, high: int) -> None:
             """Be a stop of Tab only while there is text to scroll."""
