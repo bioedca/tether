@@ -1159,10 +1159,14 @@ log file `tether.log` keep the earlier ones.
 6. Look at the right end of the status bar for a running background task. It shows the name of
    the task, its progress and, when the task can stop, a **Cancel** button.
 
-**Why.** The status bar always shows the newest message. A warning or an error stays held until
-you press **Dismiss** beside it. When a later line, such as `Molecule mol-3 (4/40)`, replaces it,
-**Show warning** opens it in the **Messages** panel. A message too long for the status bar ends
-with `…`. Click it to read it whole in the panel, with each file that it names on a row of its own.
+**Why.** The status bar shows the newest message, with one exception. The ranker can end its work
+after a later action, such as an added movie or an accepted molecule. The bar then keeps the line of
+that action, and the line of the ranker goes only to the **Messages** panel and the log file.
+
+A warning or an error stays held until you press **Dismiss** beside it. When a different line is in
+the bar, such as `Molecule mol-3 (4/40)`, **Show warning** opens the warning in the **Messages**
+panel. A message too long for the status bar ends with `…`. Click it to read it whole in the panel,
+with each file that it names on a row of its own.
 
 The whole-project fit has a **Cancel**: it stops the fit before the model
 is written, so the project is unchanged. The [privacy page](privacy.md#the-desktop-application) says what the log
