@@ -146,7 +146,7 @@ A good example:
 
 ```text
 No search ran for mol-12.
-Why: the project has no feature values yet.
+Why: the project has no feature values.
 What to do: press Compute now to compute them.
 ```
 
