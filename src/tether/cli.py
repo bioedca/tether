@@ -115,6 +115,7 @@ from tether.cli_deposit import (
     run_package_verify,
 )
 from tether.cli_export import add_export_parser, run_export
+from tether.cli_forms import FORM_ROUTE, build_request
 from tether.cli_handoff import (
     add_hand_off_parser,
     add_return_leg_parser,
@@ -137,14 +138,39 @@ from tether.cli_maps import (
     run_map_show,
 )
 from tether.cli_plot import add_plot_parser, plot_request, run_plot
+from tether.cli_results import (
+    add_results_export_parser,
+    add_results_list_parser,
+    add_results_show_parser,
+    run_results_export,
+    run_results_list,
+    run_results_show,
+)
 from tether.cli_scan import (
-    SCAN_ROUTE,
+    add_scan_list_parser,
+    add_scan_report_parser,
     add_scan_retry_parser,
     add_scan_run_parser,
+    add_scan_select_parser,
+    run_scan_list,
+    run_scan_report,
     run_scan_retry,
     run_scan_run,
+    run_scan_select,
     scan_retry_request,
     scan_run_request,
+)
+from tether.cli_sets import (
+    add_set_add_parser,
+    add_set_create_parser,
+    add_set_freeze_parser,
+    add_set_group_parser,
+    add_set_remove_parser,
+    add_set_replicates_parser,
+    add_set_show_parser,
+    run_set_change,
+    run_set_freeze,
+    run_set_show,
 )
 from tether.extract_choices import (
     COLOCALIZATION_POLICIES,
@@ -201,7 +227,7 @@ if TYPE_CHECKING:
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
     from tether.services.import_movies import ImportedMovie
-    from tether.services.recipe import StepOutcome
+    from tether.services.recipe import ApprovalStop, StepOutcome
 
 
 #: The attribute of the parsed namespace that names the extraction flags given on the
@@ -2673,6 +2699,30 @@ def _resume_line(args: argparse.Namespace) -> str:
     return _command_line("tether", "run", path=args.recipe, options=("--resume",))
 
 
+def _print_select(args: argparse.Namespace, stop: ApprovalStop) -> None:
+    """Print the ``tether scan select`` command of a run that stopped at ``fit.select``.
+
+    The subject is ``<set id>/v<version>``, and ``/<condition key>`` for one condition. The person
+    writes one of the names that are listed for ``CANDIDATE``.
+    """
+    import json  # noqa: PLC0415
+
+    set_id, _, rest = stop.subject.partition("/v")
+    version, _, part = rest.partition("/")
+    options = [f"--set-version={version}", *([f"--condition={part}"] if part else [])]
+    select = ("tether", "scan", "select", stop.project, set_id, "CANDIDATE", *options)
+    names = []
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        with open(stop.report, "rb") as fh:
+            fits = json.load(fh)["fits"]
+        names = [fit["name"] for fit in fits if not fit["stale"]]
+    if names:
+        print(*_printable_lines([f"  candidates: {', '.join(names)}"]), file=sys.stderr)
+    print(f"  select:   {_command_line(*select, '--report', stop.report)}", file=sys.stderr)
+    print("            (write the name of one candidate for CANDIDATE)", file=sys.stderr)
+    print(f"  continue: {_resume_line(args)}", file=sys.stderr)
+
+
 def _print_stop(args: argparse.Namespace, stop: object) -> None:
     from tether.services.recipe import ApprovalStop  # noqa: PLC0415
 
@@ -2680,6 +2730,9 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     print(*_printable_lines([f"tether run: {stop}."]), file=sys.stderr)
     if stop.report:
         print(f"  evidence: {stop.report}", file=sys.stderr)
+    if stop.step == "fit.select" and stop.report:  # an approval names no fit (#944)
+        _print_select(args, stop)
+        return
     report = stop.report or "REPORT.json"
     # argparse reads a separate word that starts with "-" as an option (#2183).
     dashed = stop.subject.startswith("-")
@@ -2786,8 +2839,21 @@ _ROUTES: dict[str, _Route] = {
     ConditionFitsRequest.COMMAND: _Route(
         _add_each_condition_options, _each_condition_request, _run_each_condition
     ),
+    "set create": _Route(add_set_create_parser, build_request, run_set_change),
+    "set add": _Route(add_set_add_parser, build_request, run_set_change),
+    "set remove": _Route(add_set_remove_parser, build_request, run_set_change),
+    "set group": _Route(add_set_group_parser, build_request, run_set_change),
+    "set replicates": _Route(add_set_replicates_parser, build_request, run_set_change),
+    "set freeze": _Route(add_set_freeze_parser, build_request, run_set_freeze),
+    "set show": _Route(add_set_show_parser, build_request, run_set_show),
     "scan run": _Route(add_scan_run_parser, scan_run_request, run_scan_run),
     "scan retry": _Route(add_scan_retry_parser, scan_retry_request, run_scan_retry),
+    "scan list": _Route(add_scan_list_parser, build_request, run_scan_list),
+    "scan report": _Route(add_scan_report_parser, build_request, run_scan_report),
+    "scan select": _Route(add_scan_select_parser, build_request, run_scan_select),
+    "results list": _Route(add_results_list_parser, build_request, run_results_list),
+    "results show": _Route(add_results_show_parser, build_request, run_results_show),
+    "results export": _Route(add_results_export_parser, build_request, run_results_export),
     "compute-feature-values": _Route(
         _add_compute_feature_values_parser,
         _compute_feature_values_request,
@@ -3242,7 +3308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or getattr(args, CORRECT_ROUTE, None)
         or getattr(args, PACKAGE_ROUTE, None)
         or getattr(args, DEPOSIT_ROUTE, None)
-        or getattr(args, SCAN_ROUTE, None)
+        or getattr(args, FORM_ROUTE, None)
         or getattr(args, IDEALIZE_ROUTE, None)
         or command
     )

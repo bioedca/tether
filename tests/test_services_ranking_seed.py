@@ -493,6 +493,70 @@ def test_a_seed_is_refused_before_any_write(tmp_path) -> None:
     held.release_lock()
 
 
+@pytest.mark.parametrize("table", ["features", "molecules"])
+def test_a_seed_names_missing_values_only_for_the_feature_table(tmp_path, table) -> None:
+    """No feature values is a refusal with its own words; no molecules keeps its cause (#2403)."""
+    import h5py
+
+    from tether.project.labels import read_labels
+    from tether.services import CommandFailed
+    from tether.services.ranking_seed import (
+        SeedValuesRefused,
+        read_seed_source,
+        seed_advisory,
+        write_seed_held,
+    )
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, cond_b)
+    before = len(read_labels(path))
+    held = _held(project)
+    with h5py.File(path, "r+") as f:
+        del f[table]["table"]
+    error = SeedValuesRefused if table == "features" else CommandFailed
+    with pytest.raises(error) as refused:
+        write_seed_held(held, source, cond_b, advisory, override=False)
+    held.release_lock()
+    if table == "features":
+        said = "the project has no feature values; press Compute now to compute them"
+        assert str(refused.value) == said
+        assert "no /features/table" in refused.value.detail
+    else:
+        assert str(refused.value).startswith(f"cannot read {path.name}: ")
+    assert len(read_labels(path)) == before
+
+
+def test_a_condition_with_no_undecided_molecule_does_not_ask_for_values(tmp_path) -> None:
+    """New feature values give no molecule to seed: a row that matches none is not the cause."""
+    import h5py
+
+    from tether.services import RequestRefused
+    from tether.services.ranking_seed import (
+        SeedValuesRefused,
+        read_seed_source,
+        seed_advisory,
+        write_seed_held,
+    )
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, cond_b)
+    held = _held(project)
+    with h5py.File(path, "r+") as f:
+        rows = f["features/table"][:]
+        rows["molecule_id"][0] = b"gone"
+        f["features/table"][...] = rows
+    for key in _keys_of(path, cond_b):
+        held.accept(key)
+    with pytest.raises(RequestRefused, match="no undecided molecule") as refused:
+        write_seed_held(held, source, cond_b, advisory, override=False)
+    held.release_lock()
+    assert not isinstance(refused.value, SeedValuesRefused)
+
+
 def _narrow_ranker(model):
     import dataclasses
 
@@ -834,6 +898,48 @@ def test_the_seed_weight_adds_the_models_other_projects(tmp_path) -> None:
         dataclasses.replace(model, seed=_record(drifted=False, override=False)), weight
     )
     assert seed_summary(dataclasses.replace(model, seed=None), weight) == ""
+
+
+def test_the_seed_weight_counts_one_label_in_the_singular() -> None:
+    """One label is no "1 provisional labels" and no "1 human labels" (#2513)."""
+    from tether.services.ranking_seed import SeedWeight, seed_summary
+
+    model, _, _ = _toy_fit(_record())
+    for n, s in ((0, "s"), (1, ""), (2, "s")):
+        text = seed_summary(model, SeedWeight(n_seed=n, n_human=n, weight=0.15))
+        assert f"Seed weight now: {n} provisional label{s} at 0.15 each " in text
+        assert f"(w₀ / (1 + {n} human label{s})), " in text
+
+
+def test_the_seed_lines_give_a_local_time() -> None:
+    """The mark and both waiting lines give this computer's time (#2513).
+
+    The record keeps its own stamp, and a stamp that is no time shows as it is stored.
+    """
+    import dataclasses
+    import datetime as dt
+
+    from tether.services.ranking_seed import SeedWeight, pending_seed_text, seed_summary
+
+    base, _, _ = _toy_fit()
+    another = dataclasses.replace(base, seed=_record(source_condition="cond-c"))
+    instant = dt.datetime(2026, 12, 27, 13, 38, 10, tzinfo=dt.UTC)
+    local = instant.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    for stored, shown in (
+        ("2026-12-27T13:38:10.178425+00:00", local),
+        ("2026-12-27T19:08:10+05:30", local),
+        ("last Tuesday", "last Tuesday"),
+    ):
+        record = _record(timestamp=stored)
+        model = dataclasses.replace(base, seed=record)
+        seeded = seed_summary(model, SeedWeight(n_seed=59, n_human=1, weight=0.15))
+        assert f"Seeded from condition cond-a (a.tethermodel, by curator at {shown}; " in seeded
+        first = pending_seed_text(record, None)
+        assert f"(a.tethermodel, by curator at {shown}) is not in a model yet" in first
+        later = pending_seed_text(record, another)
+        assert f"(a.tethermodel, by curator at {shown}) is not in this model" in later
+        assert model.seed == record and record.timestamp == stored
+        assert pending_seed_text(record, model) == ""  # compared as stored, not as shown
 
 
 def test_the_list_counts_of_a_condition() -> None:

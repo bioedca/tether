@@ -21,6 +21,9 @@ an installer smoke test.
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -99,6 +102,51 @@ def test_starts_empty_with_no_project(qtbot) -> None:
     qtbot.addWidget(shell.window)
     _assert_no_project_is_open(shell)
     shell.close()
+
+
+_MAKES_THE_APPLICATION = """
+import os
+from PySide6 import QtCore, QtWidgets
+
+real = QtWidgets.QApplication
+
+
+class Recorder(real):
+    def __init__(self, *args):
+        share = QtCore.Qt.ApplicationAttribute.AA_ShareOpenGLContexts
+        print("shared before", QtCore.QCoreApplication.testAttribute(share), flush=True)
+        super().__init__(*args)
+        print("made", real.instance() is self, flush=True)
+        os._exit(0)  # the rest of the start is for the other tests
+
+
+QtWidgets.QApplication = Recorder
+"""
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize(
+    "start",
+    [
+        "from tether.gui.app import create_shell; create_shell([])",
+        "from tether.gui.shell import launch; launch()",
+    ],
+    ids=["tether-gui", "demo"],
+)
+def test_the_application_shares_its_opengl_contexts(start) -> None:
+    """#2426: with shared contexts, Qt keeps the context of the movie canvas when its dock
+    leaves the window; without them, macOS ended the process there. Qt reads the attribute
+    while it makes the application, and this session has one, so each start gets a process."""
+    out = subprocess.run(  # noqa: S603 - this interpreter, a fixed script
+        [sys.executable, "-c", _MAKES_THE_APPLICATION + start],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        timeout=120,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines() == ["shared before True", "made True"]
 
 
 @pytest.mark.gui

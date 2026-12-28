@@ -183,11 +183,16 @@ buttons and nothing starts.
 While the preview runs, a busy mark and **Cancel** show beside the buttons, and both buttons are
 disabled. **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
 nothing of that preview is shown. In the background, the stage that runs goes to its end, and no
-later stage runs. A preview or an extraction that you start next waits only for that stage.
+later stage runs. A preview or an extraction that you start next waits only for that stage. Until
+it starts, the page says `Waiting for the cancelled preview to stop…`.
 
 With **Add to the open project** chosen, the extraction starts at once and asks for no name. One
 line under the buttons says what the run makes until it ends. For example, it reads
 `A new project from movie.tif: side-by-side layout, donor left; a native fit`.
+
+While the extraction runs, a line under the buttons gives its stage, for example
+`Reading the traces… 7 of 9 stages done`. The **Jobs** panel shows the same count. You can go
+to another section. To stop the extraction, see [Cancel an extraction](#cancel-an-extraction).
 
 The dialog for the name proposes the movie's name, in one of these folders:
 
@@ -244,6 +249,24 @@ it. The panel lists it with this line:
 - `low-confidence-registration`: The registration was over the gate, so an acceptor may be
   read beside its spot. Check a few of these molecules in Curate. Nothing later in Tether
   removes a tagged molecule.
+
+### Cancel an extraction
+
+1. Click **Cancel** beside the busy mark or in the **Jobs** panel. When the movie goes into the
+   open project, the status bar has a **Cancel** too. Tether does not ask you to confirm.
+2. Wait until the stage that runs goes to its end. The page says so until then. Tether stops the
+   checksum of a large movie file without that wait.
+3. Read the line in the **Extraction result** panel:
+    - `Extraction cancelled: nothing was written`: there is no new project and no temporary file.
+    - `Extraction cancelled: movie.tether is as it was`: the open project did not change. The line
+      gives the name of your project.
+
+If the project already holds the movie when you click **Cancel**, the movie stays there. Tether
+then stops only the calculation of the feature values, and the panel says so.
+
+If you close the window of Tether during an extraction, Tether cancels the extraction. The open
+project stays as it was, and there is no new project. To add the movie, extract it again. The
+project stays locked until the extraction has stopped.
 
 ### When the registration is over the gate
 
@@ -529,7 +552,8 @@ from the command line or with a Python script.
 3. In the **Project** group, keep **Add to the open project**.
 4. Type the **Condition** of the movie. Type its **Frame time (s)** if the file does not
    record one.
-5. Click **Extract…**. You cannot change the project until the extraction ends.
+5. Click **Extract…**. You cannot change the project until the extraction ends. You can look at
+   its molecules, or [cancel the extraction](#cancel-an-extraction).
 
 The **Extraction result** panel then gives the number of molecules added and their condition.
 The molecule list and the plots of **Analyze** show the larger project. The list of edits that
@@ -540,8 +564,8 @@ If the project already holds the movie, Tether extracts it again into a new
 frame time. A molecule that did not move keeps its labels. The window **Reconcile trace
 generations** then opens and lists the carried, new and lost molecules.
 
-An extraction that fails leaves the project as it was. That includes an extraction during
-which another writer takes the project's lock.
+An extraction that fails or that you cancel leaves the project as it was. That includes an
+extraction during which another writer takes the project's lock.
 
 You cannot choose **Add to the open project** in these cases, and its tooltip gives the reason:
 

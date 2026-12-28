@@ -98,6 +98,13 @@ ADR-0117). [`reextract_movie`][] runs them again on a movie the project already 
 and writes a new trace generation of it the same way; the previous generation stays
 readable and its labels move to the molecules that did not move (#921, ADR-0136).
 
+**Cancel and progress** (#354): each of the three takes ``cancel``, a token with
+``raise_if_cancelled()`` such as the window's background-task token, and ``on_stage``, which
+is told each stage of [`EXTRACTION_STAGES`][] as it starts. The token is asked between the
+stages and between the blocks of the movie's checksum, for the last time just before the
+publish. A cancelled run raises what the token raises, unchanged; it removes its temporary
+file and leaves the destination as it was. A cancel asked after the publish changes nothing.
+
 Scope note (M1 S9 split): the extraction-vs-Deep-LASI acceptance oracle (recall /
 Pearson / RMS, PRD §8 NFR-VALID(a)) lands in the follow-up PR (S9 PR-C), with the
 gated full-movie fixture + full Deep-LASI export -- ADR-0014/ADR-0019. The rotation/
@@ -205,6 +212,64 @@ _DONOR_CHANNEL = 0
 _ACCEPTOR_CHANNEL = 1
 
 _HASH_CHUNK = 1 << 20  # 1 MiB streaming read for the movie content hash.
+
+#: The stages of one extraction, in the order they run and as ``on_stage`` names them (#354):
+#: the movie is read, the stages of the headless preview run
+#: ([`tether.project.preview.STAGES`][]), and the project is written.
+EXTRACTION_STAGES = (
+    "read",
+    "split",
+    "detect",
+    "prealign",
+    "pair",
+    "register",
+    "colocalize",
+    "extract",
+    "write",
+)
+#: The stages of a native fit, which a ``.tmap`` or a map file replaces.
+_FIT_STAGES = frozenset({"prealign", "pair", "register"})
+
+
+class _Watch:
+    """What the caller of one run watches it with: a cancel token and a callback (#354).
+
+    ``cancel`` has ``raise_if_cancelled()``. ``on_stage(name, done, total)`` is called as a
+    stage of [`EXTRACTION_STAGES`][] starts, with the number of stages done before it and
+    the number of stages of this run: with an imported map the native fit's are left out.
+    ``stopped`` is the exception that the token raised. The error handling of a run lets
+    that one through as it is, so a cancel never reads as a failed extraction.
+    """
+
+    def __init__(
+        self,
+        cancel: Any = None,
+        on_stage: Callable[[str, int, int], None] | None = None,
+        *,
+        imported: bool = False,
+    ) -> None:
+        self._cancel = cancel
+        self._on_stage = on_stage
+        self._stages = tuple(
+            name for name in EXTRACTION_STAGES if not (imported and name in _FIT_STAGES)
+        )
+        self.stopped: BaseException | None = None
+
+    def check(self) -> None:
+        """Raise what the token raises when a cancel was asked for."""
+        if self._cancel is None:
+            return
+        try:
+            self._cancel.raise_if_cancelled()
+        except BaseException as exc:
+            self.stopped = exc
+            raise
+
+    def start(self, stage: str) -> None:
+        """Stop here on a cancel, else report that ``stage`` starts."""
+        self.check()
+        if self._on_stage is not None:
+            self._on_stage(stage, self._stages.index(stage), len(self._stages))
 
 
 class ExtractionError(Exception):
@@ -486,7 +551,7 @@ def _layout_geometry(
         raise ExtractionError(f"channel layout cannot split this movie: {exc}") from exc
 
 
-def _hash_movie(path: Path) -> tuple[str, int, float]:
+def _hash_movie(path: Path, check: Callable[[], None] | None = None) -> tuple[str, int, float]:
     """Return ``(sha256_hex, file_size, mtime)`` — the movie's content identity.
 
     The full SHA-256 feeds [`tether.imaging.extract.molecule_key`][] (the
@@ -495,15 +560,23 @@ def _hash_movie(path: Path) -> tuple[str, int, float]:
     cellSens ``.vsi`` movie the checksum also covers the ``.ets`` files that hold
     its frames ([`tether.io.movie_identity.content_sha256`][], #1398, ADR-0153);
     the size and modification time are the movie file's own.
+
+    ``check``, when given, is called at each block that is read, and what it raises stops
+    the read: a cancel (#354).
     """
     from tether.io.movie_identity import content_sha256  # noqa: PLC0415
 
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
+            if check is not None:
+                check()
             digest.update(chunk)
     stat = path.stat()
-    return content_sha256(path, digest.hexdigest()), int(stat.st_size), float(stat.st_mtime)
+    sha256 = content_sha256(
+        path, digest.hexdigest(), on_block=None if check is None else lambda _n: check()
+    )
+    return sha256, int(stat.st_size), float(stat.st_mtime)
 
 
 @dataclass(frozen=True)
@@ -516,10 +589,12 @@ class _FileRead:
     mtime: float
 
 
-def _hash_inputs(movie_path: Path, acceptor_path: Path | None) -> tuple[_FileRead, ...]:
+def _hash_inputs(
+    movie_path: Path, acceptor_path: Path | None, check: Callable[[], None] | None = None
+) -> tuple[_FileRead, ...]:
     """Hash the movie, or both files of a movie pair (donor first, #909)."""
     paths = (movie_path,) if acceptor_path is None else (movie_path, acceptor_path)
-    return tuple(_FileRead(path, *_hash_movie(path)) for path in paths)
+    return tuple(_FileRead(path, *_hash_movie(path, check)) for path in paths)
 
 
 def _row_sha256(files: tuple[_FileRead, ...]) -> str:
@@ -1263,6 +1338,7 @@ def _run_pipeline(
     acceptor_recipe: ChannelRecipe | None = None,
     recorded_binding: Mapping[str, str] | None = None,
     refuse_over_gate: bool = False,
+    watch: _Watch | None = None,
 ) -> _Extracted:
     """Run stages 1-15 on one movie, or on a movie pair, and return the unpersisted result.
 
@@ -1289,7 +1365,11 @@ def _run_pipeline(
     made for a pair is refused for one movie. Either way the file is re-stated after
     extraction, so a mid-run change is refused and the persisted
     [`MovieMetadata`][] describes exactly the bytes extracted.
+
+    ``watch`` is told each stage as it starts and stops the run between two of them on a
+    cancel ([`_Watch`][], #354).
     """
+    watch = watch or _Watch(imported=imported_map is not None)
     # Convert any primitive/IO failure (a bad/compressed TIFF, a prealign image
     # too small, a degenerate fit) into a clean ExtractionError so the CLI never
     # leaks a raw traceback; an ExtractionError raised inside (e.g. too few
@@ -1298,7 +1378,13 @@ def _run_pipeline(
         # Hash up front (inside the try, so an IO error becomes a clean
         # ExtractionError) and re-stat after extraction to catch a mid-run change,
         # so the persisted MovieMetadata describes exactly the bytes extracted.
-        files = identity if identity is not None else _hash_inputs(movie_path, acceptor_path)
+        watch.start("read")
+        files = (
+            identity
+            if identity is not None
+            else _hash_inputs(movie_path, acceptor_path, watch.check)
+        )
+        watch.check()
         with ExitStack() as opened:
             reader = opened.enter_context(open_extraction_movie(movie_path))
             acceptor_reader = None
@@ -1348,6 +1434,7 @@ def _run_pipeline(
             )
 
             layout: ChannelLayout | None = None
+            watch.start("split")
             if imported_map is not None:
                 # Imported path: registration comes from the .tmap or the map file.
                 # Split + detect at its own stored channel geometry -- rotate, flip,
@@ -1412,6 +1499,7 @@ def _run_pipeline(
                 donor_stack, acceptor_stack = _split_stacks(
                     frames, acceptor_frames, donor_geom, acceptor_geom
                 )
+                watch.start("detect")
                 _, _, donor_spots, acceptor_spots = _detect_channels(
                     donor_stack, acceptor_stack, options
                 )
@@ -1447,10 +1535,12 @@ def _run_pipeline(
                 donor_stack, acceptor_stack = _split_stacks(
                     frames, acceptor_frames, donor_geom, acceptor_geom
                 )
+                watch.start("detect")
                 donor_det, acceptor_det, donor_spots, acceptor_spots = _detect_channels(
                     donor_stack, acceptor_stack, options
                 )
 
+                watch.start("prealign")
                 if options.prealign == "similarity":
                     prealign = estimate_similarity_prealign(
                         donor_det,
@@ -1464,6 +1554,7 @@ def _run_pipeline(
                         donor_det, acceptor_det, upsample_factor=options.prealign_upsample
                     )
 
+                watch.start("pair")
                 paired = pair_control_points(
                     donor_spots, acceptor_spots, tol=options.pair_tol, prealign=prealign
                 )
@@ -1476,6 +1567,7 @@ def _run_pipeline(
                         "(--pair-tol)."
                     )
 
+                watch.start("register")
                 # The over-gate verdict is reported once via ExtractionSummary; mute
                 # the library's duplicate warning so headless output isn't doubled.
                 with warnings.catch_warnings():
@@ -1492,6 +1584,8 @@ def _run_pipeline(
                         app_version=__version__,
                     )
 
+            # Before the gate, so that a cancelled run asks nothing about its registration.
+            watch.start("colocalize")
             _check_gate(reg_map, refuse_over_gate=refuse_over_gate)
             molecules = colocalize(
                 donor_spots,
@@ -1504,6 +1598,7 @@ def _run_pipeline(
                 policy=options.colocalization,
             )
 
+            watch.start("extract")
             traces = extract_molecules(
                 donor_stack,
                 acceptor_stack,
@@ -1521,6 +1616,8 @@ def _run_pipeline(
     except ExtractionError:
         raise
     except Exception as exc:  # primitive/IO failure -> clean operator message
+        if exc is watch.stopped:
+            raise
         raise ExtractionError(f"could not extract from {movie_path.name}: {exc}") from exc
 
     if imported_map is None and (donor_recipe is not None or acceptor_recipe is not None):
@@ -1885,6 +1982,8 @@ def extract_movie(
     acceptor_recipe: ChannelRecipe | None = None,
     condition: str | None = None,
     frame_time: float | None = None,
+    cancel: Any = None,
+    on_stage: Callable[[str, int, int], None] | None = None,
 ) -> ExtractionSummary:
     """Extract traces from a dual-channel ``movie_path`` into a new ``.tether``.
 
@@ -2014,6 +2113,13 @@ def extract_movie(
         records is kept with origin ``file``, and this one is not used. ``None`` (default)
         leaves an unrecorded frame time unknown, so the time axis is in frames and rates in
         s⁻¹ are not available. A value that is not a finite number above zero is refused.
+    cancel:
+        A token with ``raise_if_cancelled()``, such as the window's background-task token
+        (#354). It is asked between the stages and just before the publish. A cancelled run
+        raises what the token raises, and leaves no project and no temporary file.
+    on_stage:
+        Called as ``on_stage(name, done, total)`` when a stage of [`EXTRACTION_STAGES`][]
+        starts, with the stages done before it and the stages of this run (#354).
 
     Returns
     -------
@@ -2068,11 +2174,13 @@ def extract_movie(
         pair=acceptor_path is not None,
         map_frame_steps=map_frame_steps,
     )
+    watch = _Watch(cancel, on_stage, imported=imported_map is not None)
     extracted = _run_pipeline(
         movie_path,
         options,
         imported_map,
         acceptor_path=acceptor_path,
+        watch=watch,
         map_optics=map_optics,
         confirm_optics=confirm_optics,
         frame_steps=frame_steps,
@@ -2086,6 +2194,8 @@ def extract_movie(
     # on full success: a failed run never leaves a partial .tether, and an
     # existing project is clobbered only once the new one is complete (the
     # multi-call write_calibration + write_extraction is otherwise non-atomic).
+    # A cancel is asked for the last time just before the publish (#354).
+    watch.start("write")
     tmp_path = output_path.with_name(f"{output_path.name}.{uuid4().hex}.tmp")
     try:
         Project.create(tmp_path, overwrite=True)
@@ -2099,12 +2209,14 @@ def extract_movie(
             condition=condition,
             frame_time=frame_time,
         )
+        watch.check()
         publish_staged_project(tmp_path, output_path, publish_guard=publish_guard)
-    except ExtractionError:
-        tmp_path.unlink(missing_ok=True)
-        raise
-    except Exception as exc:
-        tmp_path.unlink(missing_ok=True)
+    except BaseException as exc:
+        tmp_path.unlink(missing_ok=True)  # whatever stopped the write, a cancel included
+        if isinstance(exc, ExtractionError) or exc is watch.stopped:
+            raise
+        if not isinstance(exc, Exception):  # Ctrl+C on the command line
+            raise
         raise ExtractionError(f"failed to write {output_path.name}: {exc}") from exc
 
     return _summary(
@@ -2373,6 +2485,8 @@ def add_movie_to_project(
     acceptor_recipe: ChannelRecipe | None = None,
     condition: str | None = None,
     frame_time: float | None = None,
+    cancel: Any = None,
+    on_stage: Callable[[str, int, int], None] | None = None,
 ) -> ExtractionSummary:
     """Extract ``movie_path`` and append it to the existing project ``project_path``.
 
@@ -2432,6 +2546,8 @@ def add_movie_to_project(
     frame_time:
         Seconds per frame for a movie whose file records none; as for
         [`extract_movie`][] (#1951). A frame time that the file records is kept.
+    cancel, on_stage:
+        As for [`extract_movie`][] (#354). A cancelled run leaves the project as it was.
 
     Returns
     -------
@@ -2481,9 +2597,13 @@ def add_movie_to_project(
         pair=acceptor_path is not None,
         map_frame_steps=map_frame_steps,
     )
+    watch = _Watch(cancel, on_stage, imported=imported_map is not None)
     try:
-        identity = _hash_inputs(movie_path, acceptor_path)
+        watch.start("read")
+        identity = _hash_inputs(movie_path, acceptor_path, watch.check)
     except Exception as exc:
+        if exc is watch.stopped:
+            raise
         raise ExtractionError(f"could not extract from {movie_path.name}: {exc}") from exc
     _refuse_duplicate_movie(project_path, _row_sha256(identity), movie_path)
 
@@ -2493,6 +2613,7 @@ def add_movie_to_project(
         imported_map,
         identity=identity,
         acceptor_path=acceptor_path,
+        watch=watch,
         map_optics=map_optics,
         confirm_optics=confirm_optics,
         frame_steps=frame_steps,
@@ -2502,6 +2623,7 @@ def add_movie_to_project(
     )
 
     try:
+        watch.start("write")
         with guarded_project_write(
             project_path, write_guard=publish_guard, label="append"
         ) as stage:
@@ -2518,9 +2640,12 @@ def add_movie_to_project(
                 frame_time=frame_time,
             )
             _mark_project_stages_unfinished(stage)
+            watch.check()  # the last one: the publish follows (#354)
     except ExtractionError:
         raise
     except Exception as exc:  # aperture mismatch, lost lock, IO failure
+        if exc is watch.stopped:
+            raise
         raise ExtractionError(f"failed to append to {project_path.name}: {exc}") from exc
 
     return _summary(
@@ -2579,6 +2704,8 @@ def reextract_movie(
     map_frame_steps: ChannelRecipe | None = None,
     donor_recipe: ChannelRecipe | None = None,
     acceptor_recipe: ChannelRecipe | None = None,
+    cancel: Any = None,
+    on_stage: Callable[[str, int, int], None] | None = None,
 ) -> GenerationSummary:
     """Extract a movie the project already holds again, as a new trace generation.
 
@@ -2645,6 +2772,8 @@ def reextract_movie(
         place of the native fit, whose geometry may already hold the recipe), or one that
         cuts that channel elsewhere, refuses it, naming both, rather than turn the channel
         wrongly. A movie with no record has none.
+    cancel, on_stage:
+        As for [`extract_movie`][] (#354). A cancelled run leaves the project as it was.
 
     Returns
     -------
@@ -2684,9 +2813,13 @@ def reextract_movie(
         pair=acceptor_path is not None,
         map_frame_steps=map_frame_steps,
     )
+    watch = _Watch(cancel, on_stage, imported=imported_map is not None)
     try:
-        identity = _hash_inputs(movie_path, acceptor_path)
+        watch.start("read")
+        identity = _hash_inputs(movie_path, acceptor_path, watch.check)
     except Exception as exc:
+        if exc is watch.stopped:
+            raise
         raise ExtractionError(f"could not extract from {movie_path.name}: {exc}") from exc
     movie_id = _held_movie_id(project_path, _row_sha256(identity), movie_path)
     frame_steps, steps_source = _reextract_frame_steps(
@@ -2702,6 +2835,7 @@ def reextract_movie(
         imported_map,
         identity=identity,
         acceptor_path=acceptor_path,
+        watch=watch,
         map_optics=map_optics,
         confirm_optics=confirm_optics,
         frame_steps=frame_steps,
@@ -2714,6 +2848,7 @@ def reextract_movie(
 
     calibration_id = f"cal-{uuid4()}"
     try:
+        watch.start("write")
         with guarded_project_write(
             project_path, write_guard=publish_guard, label="generation"
         ) as stage:
@@ -2759,9 +2894,12 @@ def reextract_movie(
             # corrected analysis waits for a new approval (#1284).
             mark_traces_replaced_in(stage, movie_id=movie_id, generation_id=record.generation_id)
             _write_roles_origin(stage, movie_id, roles_from_file=_roles_from_file(tmap, map_path))
+            watch.check()  # the last one: the publish follows (#354)
     except ExtractionError:
         raise
     except Exception as exc:  # aperture mismatch, lost lock, IO failure
+        if exc is watch.stopped:
+            raise
         raise ExtractionError(
             f"failed to write a new generation into {project_path.name}: {exc}"
         ) from exc

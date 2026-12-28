@@ -19,7 +19,8 @@ import dataclasses
 import math
 import secrets
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -278,17 +279,12 @@ def _changes(request: ScanRequest) -> dict[str, Any]:
 def _version(
     request: ScanRequest | SelectFitRequest, path: Path, *, check_data: bool = True
 ) -> AnalysisSetVersion:
-    from tether.project.analysis_sets import read_analysis_sets
     from tether.project.scan import scan_version
+    from tether.services.analysis_sets import find_set
 
-    sets = read_analysis_sets(path)
-    named = [i for i, s in sets.items() if s.definition.name == request.analysis_set]
-    found = [request.analysis_set] if request.analysis_set in sets else named
-    if len(found) != 1:
-        why = "several analysis sets have the name" if found else "no analysis set"
-        raise RequestRefused(f"{why} {request.analysis_set!r} in {path.name}")
+    set_id = find_set(path, request.analysis_set).set_id
     try:
-        return scan_version(path, found[0], request.version, check_data=check_data)
+        return scan_version(path, set_id, request.version, check_data=check_data)
     except (ValueError, KeyError, OSError) as exc:
         raise RequestRefused(str(exc)) from exc
 
@@ -491,6 +487,26 @@ def _open(path: str) -> Project:
     except (OSError, ValueError) as exc:
         raise RequestRefused(f"cannot open {path}: {exc}") from exc
     return project
+
+
+@contextmanager
+def _writer_lock(project: Project) -> Iterator[None]:
+    """Hold the writer lock of ``project`` for a short write.
+
+    Not ``acquire_lock``: it takes the lock over from another handle of this process, and the
+    release would then leave that handle with no lock.
+    """
+    from tether.project import lock
+
+    me = lock.local_identity()
+    try:
+        project._held_lock = lock.acquire(project.path, identity=me, allow_existing_owner=False)
+    except (lock.LockError, OSError) as exc:
+        raise CommandFailed(f"cannot take the lock of {project.path}: {exc}") from exc
+    try:
+        yield
+    finally:
+        project.release_lock()
 
 
 def _locked(project: Project, held: Callable[[], ScanResult]) -> ScanResult:

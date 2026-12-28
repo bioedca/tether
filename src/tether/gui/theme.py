@@ -437,11 +437,15 @@ def install(app: Any | None = None) -> Theme:
 def _on_system_scheme_changed(*_args: object) -> None:
     if mode() == "system":
         _refresh()
+    else:  # the frame of a check box depends on the scheme in each theme
+        _apply(current())
 
 
 def _apply(active: Theme) -> None:
     app = _state["app"]
     app.setPalette(_palette(active))
+    for kind, palette in _option_palettes(active, system_theme_name() == "dark").items():
+        app.setPalette(palette, kind)
     app.setStyleSheet(_style_sheet(active))
     _draw_links_again(app)
 
@@ -502,6 +506,44 @@ def _palette(active: Theme) -> QtGui.QPalette:
     for r in (role.WindowText, role.Text, role.ButtonText):
         palette.setColor(group.Disabled, r, QtGui.QColor(c("text-muted")))
     return palette
+
+
+def _option_palettes(active: Theme, dark_system: bool) -> dict[str, QtGui.QPalette]:
+    """The palette of each widget class that shows an option to choose (#2500).
+
+    Fusion has no color role for the ring of a radio button or the frame of a check box. It
+    makes both from ``Window``, darker: almost black on black in a dark theme. Inside the
+    window, these classes draw only that and the line around a menu with ``Window``. So in a
+    dark theme the role holds the color from which Fusion makes an edge in ``text-muted``, or
+    halfway from there to the window for a disabled option.
+
+    When the operating system has a dark scheme (``dark_system``), Fusion draws the frame of a
+    check box much lighter, in each theme, and in a light theme it is then lost on the window.
+    The palette takes that back. In ``qfusionstyle.cpp`` of Qt 6.11 a ring is
+    ``window.darker(150)`` and a frame ``window.darker(140).lighter(110)``, or ``lighter(240)``
+    with a dark scheme.
+    """
+    from pyqtgraph.Qt import QtGui
+
+    group = QtGui.QPalette.ColorGroup
+    window, muted = QtGui.QColor(active.color("window")), QtGui.QColor(active.color("text-muted"))
+    both = zip(muted.getRgb(), window.getRgb(), strict=True)
+    halfway = QtGui.QColor(*((a + b) // 2 for a, b in both))
+    dark = active.base == "dark"
+    frame = window.darker(140).lighter(110)
+    palettes = {}
+    for kind in ("QRadioButton", "QCheckBox", "QMenu"):
+        palette = palettes[kind] = _palette(active)
+        for g in (group.Active, group.Inactive, group.Disabled):
+            edge = (halfway if g == group.Disabled else muted) if dark else frame
+            if kind == "QRadioButton":
+                source = edge.lighter(150) if dark else window
+            elif dark_system:
+                source = edge.darker(172)
+            else:
+                source = edge.lighter(127) if dark else window
+            palette.setColor(g, QtGui.QPalette.ColorRole.Window, source)
+    return palettes
 
 
 def _style_sheet(active: Theme) -> str:

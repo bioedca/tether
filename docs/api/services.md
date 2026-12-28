@@ -13,6 +13,8 @@ It needs no write access to `bioedca/tether`.
       show_root_heading: false
       members: false
 
+::: tether.services.analysis_sets
+
 ::: tether.services.apertures
 
 ::: tether.services.approve
@@ -100,6 +102,8 @@ It needs no write access to `bioedca/tether`.
 ::: tether.services.scan_compare
 
 ::: tether.services.snapshots
+
+::: tether.services.snapshots_read
 
 ::: tether.services.sources
 
