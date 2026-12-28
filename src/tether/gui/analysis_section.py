@@ -2399,6 +2399,8 @@ class AnalysisSection:
             self._notice.setText("Add a selection to the layer list to save a composition.")
             return None
         spec = plot_spec(self.plot_id)
+        # The draw of a newly chosen model can still be queued: then the command reads its fit.
+        drawn = self._fit if spec.needs_model and self._fit_model == self.model_name else None
         request = SaveCompositionRequest(
             path=str(path),
             project=str(self._project),
@@ -2410,7 +2412,7 @@ class AnalysisSection:
             efficiency=self.efficiency,
             settings=tuple(f"{k}={json.dumps(v)}" for k, v in self.settings.items()),
             include_rejected=self._include_rejected,
-            fit=None if self._fit is None or not spec.needs_model else fit_text(self._fit),
+            fit=None if drawn is None else fit_text(drawn),
         )
         try:
             result: SaveCompositionResult = run(request)

@@ -192,6 +192,17 @@ def test_a_composition_records_the_fit_of_the_figure_on_the_page(section, store,
     assert _parameters(out)["fit"] == {"n_states": 3, "created_utc": FIRST}
 
 
+def test_a_save_before_the_queued_draw_records_the_fit_of_the_new_model(
+    section, store, tmp_path
+) -> None:
+    _fit(store, OTHER, 2, SECOND)
+    section.read_new_fit(OTHER)  # what Idealize now… calls; its draw is still queued
+    out = tmp_path / "early.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert _parameters(out)["model_name"] == OTHER
+    assert _parameters(out)["fit"] == {"n_states": 2, "created_utc": SECOND}
+
+
 def test_an_older_file_opens_with_no_word_of_its_fit(section, store, tmp_path) -> None:
     out = tmp_path / "old.json"
     assert section.save_composition(out) is not None, section.notice_text
