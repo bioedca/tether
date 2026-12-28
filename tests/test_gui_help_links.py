@@ -24,6 +24,7 @@ import importlib.util
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -807,31 +808,31 @@ def test_the_edge_of_a_hint_shows_in_every_theme(
 
     project = _store(tmp_path)
     theme.install(qapp)
-    before, palette = theme.mode(), qapp.palette()
     shell = hinted()
     _shown(shell, qtbot)
     assert shell.load_project(project.path) is not None  # The plots are under the card.
     card, page = shell.hint_card, shell.section_stack
-    sheet = card.styleSheet()
-    problems = []
+    widgets, sheet = [page, *page.findChildren(QtWidgets.QWidget)], card.styleSheet()
+
+    def restyle(_sheet: str) -> None:
+        for widget in widgets:  # Not the card alone: a control can lie at its edge.
+            widget.setPalette(qapp.palette(widget))
+        card.setStyleSheet("")  # Qt ignores a sheet that is equal to the one in force.
+        card.setStyleSheet(sheet)
+
+    # A new style sheet of the application restyles each widget that earlier tests left: seconds
+    # a call (#2474). So the theme gets the palettes of the application, and this page alone.
+    page_only = SimpleNamespace(
+        setPalette=qapp.setPalette, setStyleSheet=restyle, allWidgets=lambda: widgets
+    )
+    before, problems = theme.mode(), []
     with monkeypatch.context() as patch:
-        # With the application in place, theme.set_mode sets its style sheet again. That restyles
-        # each widget that earlier tests left: seconds a call (#2474). Without it, set_mode still
-        # tells the plots, and the lines below do the rest for the page of this window alone.
-        patch.setitem(theme._state, "app", None)
+        patch.setitem(theme._state, "app", page_only)
         try:
             for name in theme.THEME_NAMES:
-                active = theme.set_mode(name)
-                colors = theme._palette(active)
-                qapp.setPalette(colors)  # A palette(...) in a style sheet reads this one.
-                for widget in (page, *page.findChildren(QtWidgets.QWidget)):
-                    widget.setPalette(colors)  # A control can lie at the edge of the card.
-                card.setStyleSheet("")  # Qt ignores a sheet that is equal to the one in force.
-                card.setStyleSheet(sheet)
-                problems += _card_problems(card, page, active)
+                problems += _card_problems(card, page, theme.set_mode(name))
         finally:
             theme.set_mode(before)
-            qapp.setPalette(palette)
     assert problems == []
 
 
