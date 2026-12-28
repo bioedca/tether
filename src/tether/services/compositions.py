@@ -37,8 +37,9 @@ Version 5 (#941) adds the setting ``rate_unit``: a rate in s⁻¹ (``"s"``) or p
 Version 6 (#946) adds the setting ``footer``, the text under the plot; a save writes it only
 for a composition whose footer the user edited or hid.
 Version 7 (#1894) keeps whether rejected molecules are drawn, ``include_rejected`` (the
-opposite of **Exclude rejected**), among the parameters; a save writes it only for a
-composition that draws them, and a file of an older version reads as leaving them out.
+opposite of the box **Leave rejected molecules out of analysis**), among the parameters; a save
+writes it only for a composition that draws them, and a file of an older version reads as leaving
+them out.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
 ([`OpenCompositionResult.efficiency_refusal`][]), and why one that states a rate in s⁻¹ cannot
 ([`OpenCompositionResult.rate_refusal`][]), and the application refuses to open it.
