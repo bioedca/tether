@@ -1072,6 +1072,9 @@ class TraceDock:
         self._crosscorr_text = pg.TextItem("", anchor=(0.5, 0.5))
         self._crosscorr_plot.addItem(self._crosscorr_text, ignoreBounds=True)
         self._crosscorr_text.setPos(0.0, 0.0)
+        document = self._crosscorr_text.textItem.document()
+        document.setDefaultTextOption(QtGui.QTextOption(QtCore.Qt.AlignmentFlag.AlignHCenter))
+        self._crosscorr_plot.getViewBox().sigResized.connect(self._fit_crosscorr_text)
         self._crosscorr_text.setVisible(False)
 
         # Give the time-series column the bulk of the width, and the two time-series
@@ -2676,10 +2679,20 @@ class TraceDock:
             self._crosscorr_curve.setData([], [])
             self._crosscorr_text.setText(self._crosscorr_message or "")
             self._crosscorr_text.setVisible(self._crosscorr_message is not None)
+            self._fit_crosscorr_text()
         else:
             self._crosscorr_curve.setData(cc.lags.astype(np.float64) * step, cc.values)
             self._crosscorr_text.setVisible(False)
         self._show_every_lag()
+
+    def _fit_crosscorr_text(self) -> None:
+        """Give the empty-state text as many lines as it needs in the width of the plot."""
+        item = self._crosscorr_text.textItem
+        item.setTextWidth(-1)
+        room = self._crosscorr_plot.getViewBox().width()
+        if 0 < room < item.boundingRect().width():
+            item.setTextWidth(room)
+        self._crosscorr_text.updateTextPos()
 
     def _show_every_lag(self) -> None:
         """Range the lag axis on ``±max_lag`` frames, in the unit of the current time mode."""
