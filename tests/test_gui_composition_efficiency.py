@@ -216,13 +216,12 @@ def test_the_whole_notice_can_be_read_in_the_smallest_window(shell, qtbot, tmp_p
         assert bar.maximum() == 0 and area.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
 
 
-@pytest.mark.parametrize("mode", ["light", "dark"])
-def test_a_line_shows_the_focus_of_a_notice_that_scrolls(shell, qtbot, tmp_path, mode) -> None:
-    from pyqtgraph.Qt import QtWidgets
+def test_a_line_shows_the_focus_of_a_notice_that_scrolls(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtGui, QtWidgets
 
     from tether.gui import theme
 
-    page, before = shell.analysis_section, theme.mode()
+    page = shell.analysis_section
     label = page.widget.findChild(QtWidgets.QLabel, "analysis-composition-notice")
     area = page.widget.findChild(QtWidgets.QScrollArea, "analysis-notice-scroll")
 
@@ -236,28 +235,32 @@ def test_a_line_shows_the_focus_of_a_notice_that_scrolls(shell, qtbot, tmp_path,
         points += [(x, y) for y in (0, bottom) for x in range(right + 1)]
         return {image.pixelColor(int(x * ratio), int(y * ratio)).name() for x, y in points}
 
-    try:
-        active = theme.set_mode(mode)
-        shell.set_section("analyze")
-        shell.window.show()
-        shell.window.activateWindow()
-        label.setText(f"Exported the figure to {', '.join(['a-long-name.pdf'] * 12)}")
-        QtWidgets.QApplication.processEvents()
-        shell.window.resize(shell.window.width(), shell.window.minimumSizeHint().height())
-        assert area.verticalScrollBar().maximum() > 0
+    shell.set_section("analyze")
+    shell.window.show()
+    shell.window.activateWindow()
+    label.setText(f"Exported the figure to {', '.join(['a-long-name.pdf'] * 12)}")
+    QtWidgets.QApplication.processEvents()
+    shell.window.resize(shell.window.width(), shell.window.minimumSizeHint().height())
+    for name in ("light", "dark"):
+        # The colors of the theme on the notice only: to change the theme of the application
+        # colors each widget of the process again, which took 20 s on macOS.
+        colors, palette = theme.theme(name), area.palette()
+        palette.setColor(QtGui.QPalette.ColorRole.WindowText, QtGui.QColor(colors.color("text")))
+        palette.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor(colors.color("window")))
+        for widget in (area, *area.findChildren(QtWidgets.QWidget)):
+            widget.setPalette(palette)
         page.layers.setFocus()
-        ink = area.palette().windowText().color().name()
+        ink = colors.color("text").lower()
         assert edge() != {ink}
+        assert area.verticalScrollBar().maximum() > 0
         sizes = area.size(), label.size()
         area.setFocus()
         qtbot.waitUntil(area.hasFocus)
         assert edge() == {ink}
-        assert theme.contrast_ratio(ink, active.color("window")) >= 3  # WCAG 2.1, 1.4.11
+        assert theme.contrast_ratio(ink, colors.color("window")) >= 3  # WCAG 2.1, 1.4.11
         assert (area.size(), label.size()) == sizes
         page.layers.setFocus()
         assert edge() != {ink}
-    finally:
-        theme.set_mode(before)
 
 
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:
