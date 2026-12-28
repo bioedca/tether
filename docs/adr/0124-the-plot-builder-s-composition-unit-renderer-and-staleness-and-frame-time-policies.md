@@ -207,7 +207,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1` to `5`), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `1` to `7`), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -257,6 +257,16 @@ above does not fix. It is this:
   version 6 only for a composition whose footer is not the default one, and the lower version as
   above otherwise. The default text is never in the file: the reader makes it again from the
   project. A file of version 1 to 5 with a `footer` setting is refused.
+- **Version 7 (amended 2026-12-27, #1894)** keeps whether rejected molecules are drawn:
+  `parameters` gains `include_rejected`, `true` or `false`, the opposite of the **Exclude
+  rejected** box (#643). A save writes version 7 only for a composition that draws rejected
+  molecules, and the lower version as above otherwise. A file of version 1 to 6 has no such field.
+  It reads as `false`, the default of every population function, also when the box was off at the
+  save, because the file does not say so. A file of version 1 to 6 with the field, or a version-7
+  file without it, is refused. Opening a composition draws the population that the file states,
+  and the application sets **Exclude rejected** to match and says so. The box is one choice for
+  the plots and the project fit, so the next fit follows it too. `save-composition` has no
+  option for the choice on the command line, and `open-composition` prints it.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a

@@ -179,8 +179,9 @@ from the older fit, and the plot says so:
 `Idealized path: WT_vbconhmm (older fit; WT_vbconhmm_2 left this molecule out)`. Only a newer fit of
 the whole project, or of the condition of the molecule, gives this note.
 
-A fit of the whole project gives the note only when it has molecules of more than one condition.
-One of these must be the condition of the molecule.
+A newer fit of the whole project always gives the note when all molecules have the same condition.
+The same is true when no molecule has a condition. In any other project, the fit must have molecules
+of more than one condition. One of these must be the condition of the molecule.
 
 Press the S key, or choose **Curation → Show idealized path**, to
 hide or show the path and its lines. This changes the view only. The path stays in the project.
@@ -373,7 +374,7 @@ Load the file, or remove it and select another molecule of the condition.
 When a model file changes after you chose it, choose it again. A loaded model sorts the
 movies of its condition. **Load model…** can also choose another file. That model sorts the
 next movies, and the movie that is open keeps its order. A writable project then records the
-file.
+file. When the application refuses the file that you choose, the model in use stays as it is.
 
 At the end of a movie, retrain the model on your labels:
 
@@ -386,6 +387,13 @@ At the end of a movie, retrain the model on your labels:
 3. When the retrain ends, the application saves the model to its file. The next movies are
    sorted by the new model. The movie that is open keeps its order.
 
+**Retrain model** is for the condition of the movie in the offer. When you select a molecule of
+another condition, the tooltip of the button names the condition that it retrains. When you
+finish another movie during a retrain, the dock makes the new offer after the result.
+
+The first text of the **Ranker** dock says which models gave the scores of the list. After a
+load or a retrain, it also names each movie that was open and kept its order.
+
 **Cancel** stops the retrain, and the model on disk does not change. With no model file yet,
 the first retrain makes `<condition>.tethermodel` beside the project. A first model needs at
 least one accept and one reject of the condition. The dock says how many labels it has.
@@ -396,7 +404,10 @@ new model still sorts the next movies.
 Only the session that holds the model's lock can save the model. The application takes the
 lock when it loads the model. When another session holds the lock, **Retrain model** is off.
 The dock and its tooltip name that session and say when it last renewed the lock. The model
-still sorts the list. A project that is open read-only cannot retrain either.
+still sorts the list.
+
+A project that is open read-only cannot retrain either. When another session takes the lock of
+the project during a retrain, the application does not save the model.
 
 When you [correct a condition](#name-the-conditions), the dock follows it. After you close the
 **Conditions** window, the dock shows the corrected condition and its model. **Retrain model**

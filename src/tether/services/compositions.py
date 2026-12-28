@@ -36,6 +36,9 @@ Version 5 (#941) adds the setting ``rate_unit``: a rate in s⁻¹ (``"s"``) or p
 (``"frame"``). A save writes it only for a composition that states the unit.
 Version 6 (#946) adds the setting ``footer``, the text under the plot; a save writes it only
 for a composition whose footer the user edited or hid.
+Version 7 (#1894) keeps whether rejected molecules are drawn, ``include_rejected`` (the
+opposite of **Exclude rejected**), among the parameters; a save writes it only for a
+composition that draws them, and a file of an older version reads as leaving them out.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
 ([`OpenCompositionResult.efficiency_refusal`][]), and why one that states a rate in s⁻¹ cannot
 ([`OpenCompositionResult.rate_refusal`][]), and the application refuses to open it.
@@ -92,12 +95,12 @@ COMPOSITION_FORMAT = "tether-plot-composition"
 #: The newest format version of a composition file this Tether writes. Version 2 (#1482)
 #: adds each series' ``include_stale``, version 3 (#1765) the parameter ``efficiency``,
 #: version 4 (#1975) the parameter ``settings`` and each series' ``color``, version 5 (#941)
-#: the setting ``rate_unit``, and version 6 (#946) the setting ``footer``;
-#: [`PlotComposition.from_dict`][] reads 1 to 6. A save writes the lowest version that holds
-#: the composition (#1649).
-COMPOSITION_VERSION = 6
+#: the setting ``rate_unit``, version 6 (#946) the setting ``footer``, and version 7 (#1894)
+#: the parameter ``include_rejected``; [`PlotComposition.from_dict`][] reads 1 to 7. A save
+#: writes the lowest version that holds the composition (#1649).
+COMPOSITION_VERSION = 7
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2, 3, 4, 5, 6)
+_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
 #: The first format version that has each setting newer than version 4.
 _SETTING_VERSIONS = {"rate_unit": 5, "footer": 6}
 #: The keys of one series entry, by format version.
@@ -108,6 +111,7 @@ _SERIES_KEYS = {
     4: frozenset({"label", "selection", "include_stale", "color"}),
     5: frozenset({"label", "selection", "include_stale", "color"}),
     6: frozenset({"label", "selection", "include_stale", "color"}),
+    7: frozenset({"label", "selection", "include_stale", "color"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
@@ -119,6 +123,7 @@ _PARAMETER_KEYS = {
     4: frozenset({"model_name", "states", "efficiency", "settings"}),
     5: frozenset({"model_name", "states", "efficiency", "settings"}),
     6: frozenset({"model_name", "states", "efficiency", "settings"}),
+    7: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected"}),
 }
 _PRESET_BYS = ("condition", "movie", "source_file")
 #: The prefix of a preset series that includes its stale fits (``stale:all``, #1482).
@@ -142,7 +147,9 @@ class PlotComposition:
     in, ``"apparent"`` or ``"corrected"`` (#362, #1765); only a plot of
     [`EFFICIENCY_PLOTS`][tether.services.plots.EFFICIENCY_PLOTS] is drawn in corrected E.
     ``settings`` holds the display settings that are not the plot's defaults, as sorted
-    ``(name, value)`` pairs (#1975). Series labels are distinct, as the section keeps them.
+    ``(name, value)`` pairs (#1975). ``include_rejected`` says whether the plot draws the
+    molecules that curation rejected too (#1894); ``False``, the default of every population
+    function, leaves them out. Series labels are distinct, as the section keeps them.
     """
 
     plot: str
@@ -152,6 +159,7 @@ class PlotComposition:
     states: tuple[tuple[str, int], ...] = ()
     efficiency: str = "apparent"
     settings: tuple[tuple[str, Any], ...] = ()
+    include_rejected: bool = False
 
     def __post_init__(self) -> None:
         """Refuse an unknown plot, a repeated label or a setting the plot cannot draw.
@@ -188,16 +196,19 @@ class PlotComposition:
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 6 when
-        the footer is not the default one (#946); otherwise version 5 when it states the unit of
-        a rate (#941); otherwise version 4, with the parameter ``settings`` and the ``color`` of
-        each series, when the plot has a setting or a series a color (#1975); otherwise version 3,
-        with the parameter ``efficiency``, for a plot drawn in corrected E (#1765); otherwise
-        version 2 when a series includes its stale fits, and version 1, with no
-        ``include_stale`` in any series entry, when none does.
+        The form is of the lowest format version that holds the record (#1649): version 7, with
+        the parameter ``include_rejected``, when it draws rejected molecules (#1894); otherwise
+        version 6 when the footer is not the default one (#946); otherwise version 5 when it
+        states the unit of a rate (#941); otherwise version 4, with the parameter ``settings`` and
+        the ``color`` of each series, when the plot has a setting or a series a color (#1975);
+        otherwise version 3, with the parameter ``efficiency``, for a plot drawn in corrected E
+        (#1765); otherwise version 2 when a series includes its stale fits, and version 1, with
+        no ``include_stale`` in any series entry, when none does.
         """
         settings = dict(self.settings)
-        if "footer" in settings:
+        if self.include_rejected:
+            version = 7
+        elif "footer" in settings:
             version = 6
         elif "rate_unit" in settings:
             version = 5
@@ -216,6 +227,8 @@ class PlotComposition:
             parameters["settings"] = {
                 k: list(v) if isinstance(v, tuple) else v for k, v in self.settings
             }
+        if version >= 7:
+            parameters["include_rejected"] = self.include_rejected
         return {
             "format": COMPOSITION_FORMAT,
             "version": version,
@@ -267,6 +280,9 @@ class PlotComposition:
             for name, first in _SETTING_VERSIONS.items():
                 if version < first and name in settings:
                     raise ValueError(f"a version {version} composition has no setting {name!r}")
+            include_rejected = parameters["include_rejected"] if version >= 7 else False
+            if type(include_rejected) is not bool:
+                raise ValueError("the parameter 'include_rejected' must be true or false")
             states = parameters.get("states") or {}
             if not isinstance(states, Mapping) or not all(type(v) is int for v in states.values()):
                 raise ValueError("the parameter 'states' must map each option to an integer")
@@ -286,6 +302,7 @@ class PlotComposition:
                 states=tuple(states.items()),
                 efficiency=efficiency,
                 settings=tuple(settings.items()),
+                include_rejected=include_rejected,
             )
         except KeyError as exc:  # an unknown plot id
             raise ValueError(exc.args[0]) from None
@@ -362,6 +379,8 @@ class SaveCompositionRequest(Request):
     ``x_range=[0,1]`` (#1975); the application sends them, and the command line has an option
     for ``rate_unit`` only (#941). ``rate_unit="s"`` is refused while a rate in s⁻¹ is not
     available for the series ([`rate_refusal`][tether.services.plots.rate_refusal]).
+    ``include_rejected`` draws the rejected molecules too (#1894); the application sends it, and
+    the command line has no option for it.
     An existing ``path`` is replaced only with ``overwrite``, including one that appears
     while the command runs (#1470).
     """
@@ -379,6 +398,7 @@ class SaveCompositionRequest(Request):
     overwrite: bool = False
     efficiency: str = "apparent"
     settings: tuple[str, ...] = ()
+    include_rejected: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -758,6 +778,7 @@ def run_save(request: SaveCompositionRequest) -> SaveCompositionResult:
             states=_states(request.states),
             efficiency=request.efficiency,
             settings=_settings(request.settings),
+            include_rejected=request.include_rejected,
         )
     except RequestRefused:
         raise
@@ -902,6 +923,7 @@ def _rate_refusal(composition: PlotComposition, missing: Sequence[str] = ()) -> 
         composition.plot,
         series,
         model_name=composition.model_name,
+        include_rejected=composition.include_rejected,
     )
 
 

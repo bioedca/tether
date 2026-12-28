@@ -91,6 +91,12 @@ a series with stale members is drawn with a warning above the figure: its curves
 model's own fit, stale molecules included. A composition file keeps each series' choice
 (version 2, #1482); a version-1 file opens with every series leaving its stale fits out.
 
+**Rejected molecules** (#643). The plots leave them out while the shell's **Exclude rejected**
+box is on. A composition file keeps the choice (version 7, #1894): *Open composition…* draws
+the population the file was saved with, the box follows
+([`AnalysisSection.connect_include_rejected`][]), and the notice names the change. An older file
+opens with rejected molecules left out.
+
 **Frame time** (#376, ADR-0124). A plot with a time axis or a rate takes each series' ``dt``
 from the verified frame times of its movies, read with the shell's ``_movie_frame_times``
 (the #911 record), never from the ``1.0`` default. A series with no verified frame time is
@@ -496,6 +502,15 @@ _FOOTER_TIP = (
 
 #: The width, in pixels, that the dialog of *Edit footer…* opens with (#946).
 _FOOTER_DIALOG_WIDTH = 560
+
+#: What the notice says when an opened composition changed the **Exclude rejected** box, by
+#: whether the file draws the rejected molecules (#1894).
+_BOX_NOTICES = {
+    True: "Exclude rejected (in Curate and correct) is now off: this file draws rejected "
+    "molecules too.",
+    False: "Exclude rejected (in Curate and correct) is now on: this file leaves rejected "
+    "molecules out.",
+}
 
 #: What the notice says when a layer control is used with no layer selected (#1975).
 _NO_LAYER_STYLE = "Select a series in the layer list to change its name or its color."
@@ -1141,6 +1156,7 @@ class AnalysisSection:
         self._efficiency_gate: Any | None = None
         # The Curate section's Exclude rejected toggle turned off (#643): draw rejected too.
         self._include_rejected = False
+        self._include_rejected_callbacks: list[Callable[[bool], object]] = []
         # The default layer a project opened with (#1973) is the only layer and untouched.
         self._default_layer = False
         # What each layer holds and what the plot drew of it, after the last draw (#1973).
@@ -2135,13 +2151,24 @@ class AnalysisSection:
         """Draw the rejected molecules too, or leave them out, and draw again (#643).
 
         The shell's **Exclude rejected** box calls it with the opposite of its state. Off
-        (``False``) is the default of every population function (PRD §7.5).
+        (``False``) is the default of every population function (PRD §7.5). What the notice
+        said about the box after an open is no longer true then, so it goes away (#1894).
         """
         include = bool(include)
         if include == self._include_rejected:
             return
         self._include_rejected = include
+        for sentence in _BOX_NOTICES.values():
+            self._notice.setText(self._notice.text().replace(f"\n{sentence}", ""))
         self.refresh(announce=False)
+
+    def connect_include_rejected(self, callback: Callable[[bool], object]) -> None:
+        """Call ``callback(include)`` each time an opened composition changes the choice (#1894).
+
+        [`set_include_rejected`][] calls nothing, so the shell can keep its **Exclude rejected**
+        box on the same choice without a loop.
+        """
+        self._include_rejected_callbacks.append(callback)
 
     def set_corrected_refusal(self, refusal: str | None) -> None:
         """Say whether the correction state allows the corrected view (#362).
@@ -2205,6 +2232,7 @@ class AnalysisSection:
         current plot is drawn over it with no further action (#1973). The draw puts no
         summary in the status bar: opening a project keeps its own message there. The model
         selected is the one a new page selects for the project, whatever was open before.
+        The line under the composition buttons is emptied: it told of the project before.
         """
         self._project = None if project is None else Path(project)
         self._pinned_model = None
@@ -2229,6 +2257,9 @@ class AnalysisSection:
         self._rebuild_add_menu()
         self._drill.reset()
         self.refresh(announce=False)
+        # Last: a limit still being typed is read when the draw hides its box, and a refusal
+        # of it is about the project before (#2319).
+        self._notice.clear()
 
     def _has_molecules(self) -> bool:
         """Whether the open project has at least one molecule (an unreadable one has none)."""
@@ -2349,6 +2380,7 @@ class AnalysisSection:
             overwrite=True,
             efficiency=self.efficiency,
             settings=tuple(f"{k}={json.dumps(v)}" for k, v in self.settings.items()),
+            include_rejected=self._include_rejected,
         )
         try:
             result: SaveCompositionResult = run(request)
@@ -2370,6 +2402,9 @@ class AnalysisSection:
         ([`corrected_refusal`][], or the correction state the command read), as is one that
         states a rate in s⁻¹ while that is not available (#941). A plot that
         pools apparent E only leaves the choice as it is.
+        Rejected molecules are drawn or left out as the file says (#1894), and the callbacks of
+        [`connect_include_rejected`][] are told, so the **Exclude rejected** box follows. The
+        notice names that change, because the box decides the project fit too.
         Returns the result, or ``None`` when the file was refused.
         """
         from tether.services import run  # noqa: PLC0415
@@ -2449,10 +2484,17 @@ class AnalysisSection:
         if changed:
             self._efficiency = composition.efficiency
             self._sync_efficiency_box()
+        rejected = composition.include_rejected
+        toggled = rejected != self._include_rejected
+        self._include_rejected = rejected
         self.refresh()
         if changed:
             for callback in list(self._efficiency_callbacks):
                 callback(composition.efficiency)
+        if toggled:
+            lines.append(_BOX_NOTICES[rejected])
+            for notify in list(self._include_rejected_callbacks):
+                notify(rejected)
         self._notice.setText("\n".join(lines))
         return result
 
@@ -3188,6 +3230,7 @@ class AnalysisSection:
         self._closed = True
         theme.unsubscribe(self._on_theme_changed)
         self._efficiency_callbacks.clear()
+        self._include_rejected_callbacks.clear()
         self._drill.close()
         if self._canvas is not None:
             self._canvas_layout.removeWidget(self._canvas)

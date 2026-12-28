@@ -2541,6 +2541,8 @@ def _run_open_composition(args: argparse.Namespace) -> int:
     rate_unit = dict(composition.settings).get("rate_unit")
     if rate_unit is not None:
         print(f"  rates: {'per frame' if rate_unit == 'frame' else 'in s^-1'}")
+    if composition.include_rejected:
+        print("  rejected molecules: included")
     gone = dict(result.missing)
     for series in composition.series:
         n = (

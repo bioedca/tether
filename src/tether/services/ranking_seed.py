@@ -515,31 +515,18 @@ def waiting_seeds(path: str | Path) -> dict[str, SeedRecord]:
     return pending_seeds(path)
 
 
-def prior_keys(project_path: str | Path) -> dict[str, frozenset[str]]:
-    """``condition_id ->`` the molecules that carry a provisional prior now, from ``/labels``.
+def prior_keys(project_path: str | Path) -> frozenset[str]:
+    """Return the molecules that carry a provisional prior now, from ``/labels``. Read-only.
 
-    A molecule carries a prior when its latest provisional event (``deeplasi-provisional`` or
-    ``cross-condition-seed``) is an accept or a reject: a later provisional clear removes it
-    (the rule of [`tether.project.gbranking`][], ADR-0038). Read-only.
+    A molecule carries a prior when its latest provisional event is an accept or a reject, which
+    is the rule of the fit ([`tether.project.gbranking`][], ADR-0038). A ``/labels`` row holds the
+    condition that the molecule had when the row was written, so this set has no conditions: read
+    the condition of each molecule from ``/molecules``.
     """
-    from tether.project.labels import (  # noqa: PLC0415
-        PROVISIONAL_LABEL_SOURCES,
-        CurationLabel,
-        read_labels,
-    )
+    from tether.project.gbranking import _latest_provisional_labels  # noqa: PLC0415
+    from tether.project.labels import read_labels  # noqa: PLC0415
 
-    def text(value: object) -> str:
-        return value.decode() if isinstance(value, bytes) else str(value)
-
-    latest: dict[str, tuple[str, int]] = {}
-    for row in read_labels(project_path):
-        if text(row["source"]) in PROVISIONAL_LABEL_SOURCES:
-            latest[text(row["molecule_key"])] = (text(row["condition_id"]), int(row["label_value"]))
-    out: dict[str, set[str]] = {}
-    for key, (cond, value) in latest.items():
-        if value != int(CurationLabel.UNCURATED):
-            out.setdefault(cond, set()).add(key)
-    return {cond: frozenset(keys) for cond, keys in out.items()}
+    return frozenset(_latest_provisional_labels(read_labels(project_path)))
 
 
 @dataclass(frozen=True)

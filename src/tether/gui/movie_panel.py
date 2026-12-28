@@ -689,6 +689,10 @@ class NapariMoviePanel:
 
         window = self.qt_window
         window.menuBar().hide()
+        # napari's window takes the focus on a click on any part of it that does not. A click on
+        # Fit to view must leave the focus where it was, as on each tool button (#1937, #2512);
+        # a click on the canvas still gives the canvas the focus.
+        window.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         qt_viewer = self._qt_viewer
         qt_viewer.dockConsole.hide()
         # The layer list's row of buttons holds napari's console button; the console stays out

@@ -71,7 +71,8 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine
-from matplotlib.text import Text
+from matplotlib.text import Annotation, Text
+from matplotlib.transforms import ScaledTranslation
 
 from tether.analysis.anticorrelation import PopulationAnticorrelation
 from tether.analysis.capabilities import parity_statement
@@ -538,10 +539,53 @@ class _FooterText(Text):
         return "\n".join([*pieces, word])
 
 
-class _FooterLayout(ConstrainedLayoutEngine):
-    """The constrained layout, with room under the panels for the footer of the figure (#946)."""
+class _NoteText(_FooterText, Annotation):
+    """The lines under a title, wrapped at the width of the figure (#2321)."""
+
+    def _get_wrap_line_width(self) -> float:
+        width: float = self.get_figure(root=True).bbox.width
+        return width * (1 - 2 * _FOOTER_MARGIN)
+
+    def added_lines(self) -> int:
+        """Return how many lines the wrapping adds at the present width of the figure."""
+        self.get_window_extent(self.get_figure(root=True)._get_renderer())
+        return self._get_wrapped_text().count("\n") - self.get_text().count("\n")
+
+    def lift_title(self) -> None:
+        """Put the title above the lines. It changes nothing else that a caller set on it."""
+        figure = self.get_figure(root=True)
+        lines = self.get_text().count("\n") + 1 + self.added_lines()
+        pad = ScaledTranslation(0, (6.0 + _NOTE_LINE * lines) / 72, figure.dpi_scale_trans)
+        self.axes.title.set_transform(self.axes.transAxes + pad)
+
+    def move_inside(self) -> None:
+        """Center the lines over the axes, or as near to that as the edges of the figure let."""
+        figure = self.get_figure(root=True)
+        self.xyann = (0, _NOTE_GAP)
+        box = self.get_window_extent(figure._get_renderer())
+        margin = _FOOTER_MARGIN * figure.bbox.width
+        shift = max(margin - box.x0, 0.0) or min(figure.bbox.width - margin - box.x1, 0.0)
+        self.xyann = (shift * 72 / figure.dpi, _NOTE_GAP)
+
+
+def _notes_under_titles(figure: Figure) -> list[_NoteText]:
+    return [text for ax in figure.axes for text in ax.texts if isinstance(text, _NoteText)]
+
+
+class _FigureLayout(ConstrainedLayoutEngine):
+    """The constrained layout, with room for the footer (#946) and the lines under a title."""
 
     def execute(self, fig: Figure) -> Any:
+        """Lay the figure out, with the lines under each title inside it at the first draw."""
+        notes = _notes_under_titles(fig)
+        for note in notes:
+            note.lift_title()
+        result = self._above_the_footer(fig)
+        for note in notes:
+            note.move_inside()
+        return result
+
+    def _above_the_footer(self, fig: Figure) -> Any:
         """Put the footer at the bottom, and lay the panels and the shared label out above it."""
         room = _footer_height(fig) / fig.bbox.height
         if not room:
@@ -560,6 +604,14 @@ class _FooterLayout(ConstrainedLayoutEngine):
             if label is not None and getattr(label, "_autopos", False):
                 x, y = label.get_position()
                 label.set_position((x, y + bottom))
+
+
+def _use_own_layout(figure: Figure) -> None:
+    """Give a figure with the constrained layout the one that knows Tether's own texts."""
+    engine = figure.get_layout_engine()
+    if isinstance(engine, ConstrainedLayoutEngine) and not isinstance(engine, _FigureLayout):
+        compress = getattr(engine, "_compress", False)
+        figure.set_layout_engine(_FigureLayout(compress=compress, **engine.get()))
 
 
 def set_figure_footer(figure: Figure, default: str, shown: str | None = None) -> None:
@@ -621,10 +673,7 @@ def _draw_footer(figure: Figure, text: str) -> None:
     )
     drawn.__class__ = _FooterText
     setattr(figure, _FOOTER_TEXT_ATTR, drawn)
-    engine = figure.get_layout_engine()
-    if isinstance(engine, ConstrainedLayoutEngine) and not isinstance(engine, _FooterLayout):
-        compress = getattr(engine, "_compress", False)
-        figure.set_layout_engine(_FooterLayout(compress=compress, **engine.get()))
+    _use_own_layout(figure)
 
 
 def _footer_height(figure: Figure) -> float:
@@ -638,6 +687,12 @@ def _footer_height(figure: Figure) -> float:
     return float(extent.height + 2 * pad * figure.dpi)
 
 
+def _wrapped_height(figure: Figure) -> float:
+    """Return the height that wrapping adds to the lines under the titles, in pixels (#2321)."""
+    added = max((note.added_lines() for note in _notes_under_titles(figure)), default=0)
+    return added * _NOTE_LINE * figure.dpi / 72
+
+
 @contextmanager
 def _room_for_the_footer(figure: Figure) -> Iterator[None]:
     """Make ``figure`` higher while its files are written, when its footer needs it (#946).
@@ -646,7 +701,7 @@ def _room_for_the_footer(figure: Figure) -> Iterator[None]:
     written in full, and a figure with a footer of the usual length keeps its size.
     """
     width, height = figure.get_size_inches()
-    needed = height / 2 + _footer_height(figure) / figure.dpi
+    needed = height / 2 + (_footer_height(figure) + _wrapped_height(figure)) / figure.dpi
     if needed <= height:
         yield
         return
@@ -1596,27 +1651,38 @@ def _refuse_corrected_overlay(
 
 #: The font size of the lines under a title, and the height of one of them, in points.
 _NOTE_SIZE, _NOTE_LINE = 7.0, 10.5
-_NOTE_GID = "tether-note-under-title"
+#: The distance from the axes to the lowest of these lines, in points.
+_NOTE_GAP = 3
 
 
 def _note_under_title(ax: Any, lines: Iterable[str]) -> None:
-    """Add small ``lines`` between the title and the axes, where they cover no data."""
-    (note,) = [t for t in ax.texts if t.get_gid() == _NOTE_GID] or [
-        ax.annotate(
+    """Add small ``lines`` between the title and the axes, where they cover no data.
+
+    They wrap at the width of the figure and stay inside it (`_FigureLayout`).
+    """
+    lines = list(lines)
+    if not lines:
+        return
+    note = next((t for t in ax.texts if isinstance(t, _NoteText)), None)
+    if note is None:
+        note = ax.annotate(
             "",
             xy=(0.5, 1.0),
             xycoords="axes fraction",
-            xytext=(0, 3),
+            xytext=(0, _NOTE_GAP),
             textcoords="offset points",
             ha="center",
             va="bottom",
             fontsize=_NOTE_SIZE,
-            gid=_NOTE_GID,
+            wrap=True,
+            in_layout=False,  # the title keeps the room, and a long line must not narrow the axes
         )
-    ]
-    text = [*note.get_text().split("\n"), *lines] if note.get_text() else list(lines)
-    note.set_text("\n".join(text))
-    ax.set_title(ax.get_title(), pad=6.0 + _NOTE_LINE * len(text))
+        note.__class__ = _NoteText
+        _use_own_layout(ax.figure)
+    else:
+        lines = [*note.get_text().split("\n"), *lines]
+    note.set_text("\n".join(lines))
+    ax.set_title(ax.get_title(), pad=6.0 + _NOTE_LINE * len(lines))
 
 
 def _note_molecule_bands(ax: Any, hists: Iterable[Histogram1D | HistogramBootstrapCI]) -> None:
@@ -2622,14 +2688,8 @@ def _one_state_number(
     note = f"N = {counts.n_molecules}"
     if counts.n_out_of_range:
         note += f" ({counts.n_out_of_range} out of range)"
-    ax.annotate(
-        note,
-        xy=(0.97, 0.95),
-        xycoords="axes fraction",
-        ha="right",
-        va="top",
-        fontsize=9,
-    )
+    # Not in a corner of the axes, where the highest bar can be (#2321).
+    _note_under_title(ax, [note])
     return fig
 
 
