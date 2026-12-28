@@ -222,7 +222,6 @@ def export_result(
 
     stem = Path(out_stem)
     created = created_utc or datetime.now(UTC).isoformat()
-    n_texts = len(outcome.figure.texts)
     with tempfile.TemporaryDirectory(dir=stem.parent, prefix=".tether-export-") as folder:
         staged = export_figure(
             outcome.figure,
@@ -267,8 +266,8 @@ def export_result(
                     tables=files.data_paths,
                     figures=files.paths,
                     provenance=files.provenance_path,
-                    # The text the export drew on the figure: what a reader sees.
-                    footer=" · ".join(t.get_text() for t in outcome.figure.texts[n_texts:]),
+                    # The full default text, also when the figure hides it (PRD §7.9).
+                    footer=outcome.footer,
                     created_utc=created,
                     write_guard=write_guard,
                 )

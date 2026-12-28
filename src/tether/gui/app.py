@@ -241,6 +241,12 @@ def install_wheel_guard(app: Any) -> Any:
     and with the default keyboard setting of a Mac, Tab passes over such a control (#2449).
     With ``StrongFocus``, Tab stops at it, as on Linux and Windows.
 
+    **Tab also stops at the tool buttons and the rows of tabs on macOS** (#2512). Qt gives them
+    ``TabFocus`` alone on every system, so that a click leaves the focus where it was and the
+    curation keys still act (#1937). With the default keyboard setting of a Mac, Tab passes over
+    them too. The filter gives them ``StrongFocus`` only while a press of Tab or Shift+Tab looks
+    for its next control. Where Tab stops at all controls, the filter leaves the press alone.
+
     **Over an image inside a scrolling page**, the wheel scrolls the page and Ctrl+wheel
     zooms the image; [`WHEEL_ZOOM_HINT`][] says so once, near the image, the first time the
     wheel is turned there without Ctrl. An image is a ``pyqtgraph`` view that shows an
@@ -253,21 +259,35 @@ def install_wheel_guard(app: Any) -> Any:
 
     An event filter on the application sees every event of every object in the process
     (#1202), so the filter reads only the type of each event, and does more only for a wheel
-    event or a widget's first polish. It is installed once, before the widgets are built: the
-    filter is a child of *app*, and a second call returns it rather than adding a second one,
-    so each event still costs one filter however many shells a process builds.
+    event, a key press or a widget's first polish. It is installed once, before the widgets are
+    built: the filter is a child of *app*, and a second call returns it rather than adding a
+    second one, so each event still costs one filter however many shells a process builds.
     """
     from PySide6 import QtCore, QtGui, QtWidgets
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
+    from shiboken6 import isValid
 
     wheel_type = QtCore.QEvent.Type.Wheel
     polish_type = QtCore.QEvent.Type.Polish
+    key_type = QtCore.QEvent.Type.KeyPress
+    leaving_type = QtCore.QEvent.Type.FocusAboutToChange
     ctrl = QtCore.Qt.KeyboardModifier.ControlModifier
+    alt = QtCore.Qt.KeyboardModifier.AltModifier
+    tab_keys = (QtCore.Qt.Key.Key_Tab, QtCore.Qt.Key.Key_Backtab)
+    all_controls = QtCore.Qt.TabFocusBehavior.TabFocusAllControls
     focus = QtCore.Qt.FocusPolicy
     guarded = (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox, QtWidgets.QAbstractSlider)
 
     def is_guarded(widget: Any) -> bool:
         return isinstance(widget, guarded) and not isinstance(widget, QtWidgets.QScrollBar)
+
+    def moves_focus(event: Any) -> bool:
+        """Whether Qt looks for the next control on this key press, and passes over some."""
+        return (
+            event.key() in tab_keys
+            and not event.modifiers() & (ctrl | alt)
+            and app.styleHints().tabFocusBehavior() != all_controls
+        )
 
     def copy(event: Any, target: Any, modifiers: Any) -> Any:
         return QtGui.QWheelEvent(
@@ -314,6 +334,7 @@ def install_wheel_guard(app: Any) -> Any:
         def __init__(self, parent: Any) -> None:
             super().__init__(parent)
             self._resending = False
+            self._tab_stops: list[Any] = []  # the controls that have StrongFocus for a moment
 
         def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt API
             kind = event.type()
@@ -324,6 +345,13 @@ def install_wheel_guard(app: Any) -> Any:
                         policy == focus.TabFocus and isinstance(watched, QtWidgets.QComboBox)
                     ):
                         watched.setFocusPolicy(focus.StrongFocus)
+                return False
+            if kind == key_type:
+                if self._tab_stops or not isinstance(watched, QtWidgets.QWidget):
+                    return False
+                return moves_focus(event) and self._tab(watched, event)
+            if kind == leaving_type:
+                self._end_tab()  # Qt has chosen the next control
                 return False
             if kind != wheel_type or self._resending or not isinstance(watched, QtWidgets.QWidget):
                 return False
@@ -343,6 +371,29 @@ def install_wheel_guard(app: Any) -> Any:
             self._to_page(view, event, areas)
             self._hint(view)
             return True
+
+        def _tab(self, watched: Any, event: Any) -> bool:
+            """Handle a press of Tab with the tool buttons and the rows of tabs as stops."""
+            for kind in (QtWidgets.QToolButton, QtWidgets.QTabBar):
+                for control in watched.window().findChildren(kind):
+                    if control.focusPolicy() == focus.TabFocus:
+                        control.setFocusPolicy(focus.StrongFocus)
+                        self._tab_stops.append(control)
+            if not self._tab_stops:
+                return False
+            try:
+                QtWidgets.QApplication.sendEvent(watched, event)
+            finally:
+                self._end_tab()
+            event.accept()  # the parents of *watched* have had it, so Qt gives it to none again
+            return True
+
+        def _end_tab(self) -> None:
+            """Take the click focus back from the controls that got it for a press of Tab."""
+            controls, self._tab_stops = self._tab_stops, []
+            for control in controls:
+                if isValid(control) and control.focusPolicy() == focus.StrongFocus:
+                    control.setFocusPolicy(focus.TabFocus)
 
         def _to_page(self, widget: Any, event: Any, areas: list[Any] | None = None) -> None:
             """Give *event* to the nearest area around *widget* that scrolls with it."""

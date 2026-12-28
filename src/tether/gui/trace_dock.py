@@ -104,8 +104,8 @@ path visits ([`state_levels`][], [`TraceDock.state_marker_levels`][]); a molecul
 path draws none, and the markers hide whenever the path does. The overlay and its markers are
 hidden and shown by [`TraceDock.set_idealization_shown`][] (the shell's curation key, **S**
 by default); the path itself is kept, and the choice is a view that writes nothing. While a
-path is drawn, a note at the top left of the FRET panel names the stored model it is from
-([`idealized_path_text`][], #2132).
+path is drawn, a note at the top left of the FRET panel names the stored model it is from,
+and the newer one that left the molecule out ([`idealized_path_text`][], #2132, #2224).
 
 **View options** (#1960). The **View options** menu at the right end of the legend has a
 check box for each optional part of the panel: **Cross-correlation**, **Intensity histogram**
@@ -274,6 +274,9 @@ _INTENSITY_LABELS: dict[IntensityMode, tuple[str, str]] = {
 }
 _SHADE_ALPHA = 40  # opacity of the out-of-window shade (0-255)
 _NOTE_MARGIN = 2  # pixels around the text of the FRET panel's note
+#: Pixels kept free at the left of that note for the E axis, which gets wider with its values. A
+#: fixed number, so that the lines of the note do not change with the axis.
+_NOTE_LEFT = 80
 _PLOT_GAP = 6  # pixels between the plots, the gap that Qt's Fusion style gives
 #: The opacity of E drawn outside the analysis window (#1959): faint, so the post-bleach
 #: spikes do not catch the eye, but still there to read.
@@ -624,12 +627,15 @@ def _step_edges(centers: np.ndarray, step: float) -> np.ndarray:
     return edges
 
 
-def idealized_path_text(model_name: str) -> str:
+def idealized_path_text(model_name: str, left_out_by: str | None = None) -> str:
     """The FRET panel's note while a path is drawn: the stored model it is from (#2132).
 
     Two molecules can show paths of different models, so the panel names each one's.
+    ``left_out_by`` is a newer model that left the molecule out: the note then says that the
+    path is from an older fit (#2224).
     """
-    return f"Idealized path: {model_name}"
+    older = "" if left_out_by is None else f" (older fit; {left_out_by} left this molecule out)"
+    return f"Idealized path: {model_name}{older}"
 
 
 def state_levels(idealized: np.ndarray | None) -> np.ndarray:
@@ -819,6 +825,7 @@ class TraceDock:
         self._idealized: np.ndarray | None = None
         # The stored model that path is from, which the FRET panel names (#2132).
         self._idealized_model: str | None = None
+        self._idealized_left_out_by: str | None = None
         # The stored analysis window drawn for the current trace, as trace-relative
         # (start, stop) frames, or None (the whole trace). set_trace takes it from the
         # trace; set_analysis_window replaces it after a curation edit (#359).
@@ -1033,7 +1040,8 @@ class TraceDock:
 
         # The FRET panel's note (#362): at the panel's top left, in a strip of its own above
         # the plot (#2313), so no line passes behind it and it covers none. _set_fret_note
-        # makes the strip. No layout holds the note, so a long one does not widen the plot, and
+        # makes the strip. No layout holds the note, so a long one does not widen the plot. It
+        # takes more lines instead, again for each new width of the panel (#2224), and
         # _place_fret_note moves it when the plot moves: the E axis beside it gets wider or
         # narrower with its values.
         self._fret_note = pg.LabelItem("", justify="left")
@@ -1041,6 +1049,7 @@ class TraceDock:
         self._fret_note.setParentItem(self._fret_plot)
         self._fret_note_strip = 0.0  # the height of the strip in pixels
         self._fret_plot.getViewBox().geometryChanged.connect(self._place_fret_note)
+        self._graphics.ci.geometryChanged.connect(self._fit_fret_note)
         self._fret_note.setVisible(False)
         self._fret_note_text: str | None = None
 
@@ -1063,6 +1072,9 @@ class TraceDock:
         self._crosscorr_text = pg.TextItem("", anchor=(0.5, 0.5))
         self._crosscorr_plot.addItem(self._crosscorr_text, ignoreBounds=True)
         self._crosscorr_text.setPos(0.0, 0.0)
+        document = self._crosscorr_text.textItem.document()
+        document.setDefaultTextOption(QtGui.QTextOption(QtCore.Qt.AlignmentFlag.AlignHCenter))
+        self._crosscorr_plot.getViewBox().sigResized.connect(self._fit_crosscorr_text)
         self._crosscorr_text.setVisible(False)
 
         # Give the time-series column the bulk of the width, and the two time-series
@@ -1755,6 +1767,7 @@ class TraceDock:
         # hides it via _render_idealization); the shell then gives this one's own (#2132).
         self._idealized = None
         self._idealized_model = None
+        self._idealized_left_out_by = None
         # The reason row showed the previous molecule; the shell shows this one's.
         self._reject_reason.clear()
         self._tags.clear()
@@ -2112,6 +2125,7 @@ class TraceDock:
         self._tags.clear()
         self._idealized = None
         self._idealized_model = None
+        self._idealized_left_out_by = None
         self._window = None
         self._calibration = None
         self._cursor_frame = None
@@ -2147,7 +2161,13 @@ class TraceDock:
         self._render_efficiency()
         self._remove_bars()
 
-    def set_idealization(self, idealized: np.ndarray, model_name: str | None = None) -> None:
+    def set_idealization(
+        self,
+        idealized: np.ndarray,
+        model_name: str | None = None,
+        *,
+        left_out_by: str | None = None,
+    ) -> None:
         """Draw the idealized FRET **step overlay** over the FRET panel (§7.4).
 
         ``idealized`` is the per-frame idealized FRET level for the *current* trace
@@ -2160,7 +2180,8 @@ class TraceDock:
 
         ``model_name`` is the stored model the path is from. The panel names it while the
         path is drawn ([`fret_note`][]), since two molecules can show paths of different
-        models (#2132).
+        models (#2132). ``left_out_by`` is a newer model that left the molecule out, which the
+        panel names too (#2224).
         """
         if self._trace is None:
             raise RuntimeError("set_trace before its idealization overlay")
@@ -2176,12 +2197,14 @@ class TraceDock:
         arr.setflags(write=False)
         self._idealized = arr
         self._idealized_model = model_name
+        self._idealized_left_out_by = left_out_by
         self._render_idealization()
 
     def clear_idealization(self) -> None:
         """Hide the idealization step overlay (keeps the trace displayed)."""
         self._idealized = None
         self._idealized_model = None
+        self._idealized_left_out_by = None
         self._render_idealization()
 
     def set_idealization_shown(self, shown: bool) -> None:
@@ -2268,10 +2291,19 @@ class TraceDock:
         shown = html.escape(text or "", quote=False).replace("\n", "<br>")
         self._fret_note.setText(shown, color=self._theme.color("text"), size="9pt")
         self._fret_note.setVisible(text is not None)
+        self._fit_fret_note()
+
+    def _fit_fret_note(self) -> None:
+        """Give the note as many lines as it needs in the width of the panel, and its strip."""
+        item = self._fret_note.item
+        item.setTextWidth(-1)
+        room = self._graphics.ci.geometry().width() - _NOTE_LEFT
+        if 0 < room < item.boundingRect().width():
+            item.setTextWidth(room)
         # The strip is a wider gap above the FRET row, so all rows of plots give height to it
         # and the E histogram stays level with the trace.
-        height = self._fret_note.item.boundingRect().height()
-        self._fret_note_strip = 0.0 if text is None else height
+        height = item.boundingRect().height()
+        self._fret_note_strip = 0.0 if self._fret_note_text is None else height
         self._graphics.ci.layout.setRowSpacing(0, _PLOT_GAP + self._fret_note_strip)
         self._place_fret_note()
 
@@ -2647,10 +2679,20 @@ class TraceDock:
             self._crosscorr_curve.setData([], [])
             self._crosscorr_text.setText(self._crosscorr_message or "")
             self._crosscorr_text.setVisible(self._crosscorr_message is not None)
+            self._fit_crosscorr_text()
         else:
             self._crosscorr_curve.setData(cc.lags.astype(np.float64) * step, cc.values)
             self._crosscorr_text.setVisible(False)
         self._show_every_lag()
+
+    def _fit_crosscorr_text(self) -> None:
+        """Give the empty-state text as many lines as it needs in the width of the plot."""
+        item = self._crosscorr_text.textItem
+        item.setTextWidth(-1)
+        room = self._crosscorr_plot.getViewBox().width()
+        if 0 < room < item.boundingRect().width():
+            item.setTextWidth(room)
+        self._crosscorr_text.updateTextPos()
 
     def _show_every_lag(self) -> None:
         """Range the lag axis on ``±max_lag`` frames, in the unit of the current time mode."""
@@ -2705,7 +2747,8 @@ class TraceDock:
         self._idealization_curve.setVisible(True)
         if self._idealized_model is not None:
             # Under the warning that apparent E stands in for corrected E, never over it (#362).
-            lines = (self._fret_note_text, idealized_path_text(self._idealized_model))
+            named = idealized_path_text(self._idealized_model, self._idealized_left_out_by)
+            lines = (self._fret_note_text, named)
             self._set_fret_note("\n".join(line for line in lines if line))
         self._draw_state_markers(state_levels(y))
 

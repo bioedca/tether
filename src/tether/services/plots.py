@@ -88,6 +88,12 @@ event contributors or figure data.
 series of a drawn plot, for each plot of [`REGION_PLOTS`][], and [`region_layer`][] makes the
 series that draws those molecules alone, or the plot without them.
 
+**The footer** (#946). Each figure has a footer that says what it shows: the FRET efficiency,
+the replicate level with its counts, the error bars, the model, the analysis set and the
+Tether version. [`tether.analysis.footer.figure_footer`][] makes the text and
+[`PlotOutcome.footer`][] holds it. The setting ``footer`` puts another text on the figure, or
+hides it; the default text stays in the outcome, the provenance file and the data tables.
+
 Like a status read ([`tether.services.status`][]), drawing a plot writes nothing, so it is a
 plain function here and not a registered service command. It imports no Qt module, and it
 imports the core and Matplotlib only when it runs.
@@ -111,10 +117,13 @@ if TYPE_CHECKING:
 
     from matplotlib.figure import Figure
 
+    from tether.analysis._store import ReadCohort
+    from tether.analysis.footer import SeriesReplicates
     from tether.analysis.region import PlotRegion, RegionMolecules
     from tether.analysis.replicates import ReplicateAssignment, ReplicateInterval
     from tether.analysis.saved_selection import SavedSelection
     from tether.analysis.selection import MoleculeSelection
+    from tether.project.analysis_sets import AnalysisSetVersion
 
 __all__ = [
     "ALL_MOLECULES",
@@ -122,6 +131,7 @@ __all__ = [
     "COLOR_PLOTS",
     "EFFICIENCIES",
     "EFFICIENCY_PLOTS",
+    "FOOTER_LIMIT",
     "FULL_LENGTH",
     "HEATMAP_COVERAGE",
     "INTERVAL_PLOTS",
@@ -144,6 +154,7 @@ __all__ = [
     "bin_span",
     "check_settings",
     "compose_plot",
+    "footer_height",
     "idealization_models",
     "is_replaced_active_fit",
     "new_active_fit",
@@ -194,6 +205,10 @@ FULL_LENGTH = "full"
 #: The highest value of each setting that is a number: a file with a larger one is refused
 #: before it asks for an array that does not fit in memory.
 SETTING_LIMITS: Mapping[str, float] = {"bins": 1000, "time_bins": 100_000, "smooth": 20}
+
+#: The most characters that the setting ``footer`` can have. A file with a longer one is
+#: refused before it asks for a layout that leaves the plot no room.
+FOOTER_LIMIT = 2000
 
 # The state options a plot can take, with the value the section starts from.
 _STATE_DEFAULTS: Mapping[str, int] = {"state": 0, "init_state": 0, "final_state": 1}
@@ -391,8 +406,9 @@ class PlotOutcome:
     plot of [`RATE_PLOTS`][] cannot be drawn in s⁻¹ now, and is ``None`` when it can (#941).
     ``series`` holds the series that were drawn, when a figure was: those given, with a one-shot
     iterable of keys read into a list, so they can be read again (#662).
-    ``intervals`` holds the replicate intervals of each series, in the same order, when they
-    were asked for (ADR-0180).
+    ``footer`` is the full default footer of the figure, whatever the setting ``footer`` shows
+    in its place, and ``""`` when no figure was drawn (#946). ``intervals`` holds the replicate
+    intervals of each series, in the same order, when they were asked for (ADR-0180).
     """
 
     plot_id: str
@@ -406,8 +422,9 @@ class PlotOutcome:
     include_rejected: bool = False
     settings: Mapping[str, Any] = field(default_factory=dict)
     series: tuple[PlotSeries, ...] = ()
-    intervals: tuple[tuple[ReplicateInterval, ...], ...] = ()
     rate_refusal: str | None = None
+    footer: str = ""
+    intervals: tuple[tuple[ReplicateInterval, ...], ...] = ()
 
     @property
     def drawn(self) -> bool:
@@ -890,7 +907,7 @@ def _replicate_intervals(
     project: str | PathLike[str],
     entry: PlotSeries,
     result: Any,
-    replicates: ReplicateAssignment | None,
+    replicates: ReplicateAssignment,
     model_name: str | None,
     *,
     include_rejected: bool,
@@ -939,7 +956,9 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
     * ``smooth`` — the Gaussian width, in bins, of the transition-density plot as drawn
       ([`TDP_SMOOTH_BINS`][]); ``0`` draws the counts;
     * ``rate_unit`` — ``"s"``, a rate in s⁻¹ and its times in seconds, or ``"frame"``, both
-      in frames (#941). The default is in s⁻¹ where that is available, else per frame.
+      in frames (#941). The default is in s⁻¹ where that is available, else per frame;
+    * ``footer`` — the text under the plot (#946): ``None`` is the default footer and ``""``
+      hides it.
     """
     plot_spec(plot_id)
     defaults: dict[str, Any] = {}
@@ -954,6 +973,7 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
         defaults["smooth"] = TDP_SMOOTH_BINS
     if plot_id in RATE_PLOTS:
         defaults["rate_unit"] = "s"
+    defaults["footer"] = None
     return defaults
 
 
@@ -984,7 +1004,8 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
     """Return ``settings`` with each range as a tuple of floats, or raise `ValueError`.
 
     A setting the plot does not take, or a value that is not one it can be, is refused with
-    the reason. Only the settings given come back; [`setting_defaults`][] has the others.
+    the reason. Only the settings given come back; [`setting_defaults`][] has the others. A
+    setting that is ``None`` by default can be given as ``None``, and does not come back.
     """
     title = plot_spec(plot_id).title
     known = setting_defaults(plot_id)
@@ -992,6 +1013,8 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
     for name, value in settings.items():
         if name not in known:
             raise ValueError(f"{title} takes no setting {name!r}")
+        if value is None and known[name] is None:
+            continue
         if name in ("x_range", "y_range"):
             if (
                 not isinstance(value, list | tuple)
@@ -1007,6 +1030,12 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
         elif name == "rate_unit":
             if value not in RATE_UNITS:
                 raise ValueError(f"the setting 'rate_unit' is 's' or 'frame', not {value!r}")
+        elif name == "footer":
+            if not isinstance(value, str) or len(value) > FOOTER_LIMIT:
+                raise ValueError(
+                    f"the setting 'footer' is a text of at most {FOOTER_LIMIT} characters"
+                )
+            value = value.strip()
         elif name != "time_bins" or value != FULL_LENGTH:
             whole = name != "smooth"
             least, most = (1 if whole else 0), SETTING_LIMITS[name]
@@ -1610,6 +1639,122 @@ def _name_and_color(
     setattr(figure, export._SERIES_ATTR, records)
 
 
+def _assigned_replicates(
+    project: Any, entry: PlotSeries, given: ReplicateAssignment | None
+) -> ReplicateAssignment:
+    """Return the replicates of the movies of one series, for its intervals and its footer.
+
+    They are the ``given`` ones, else those that the analysis-set version of the series froze
+    (#934). Else each movie is a technical replicate, the default of PRD §7.7, and two movies
+    of one file are one (ADR-0180).
+    """
+    from tether.analysis.replicates import ReplicateAssignment  # noqa: PLC0415
+
+    if given is not None:
+        return given
+    version = _set_version(entry)
+    if version is None:
+        return ReplicateAssignment(technical=_copies(project))
+    return ReplicateAssignment.from_movies(version.movies_in(project).values())
+
+
+def _copies(project: Any) -> dict[str, str]:
+    """Return the first movie with the same file, for each movie that is a copy in the project."""
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+
+    first: dict[str, str] = {}
+    copies: dict[str, str] = {}
+    with h5py.File(project.path, "r") as f:
+        for row in f["movies"][TABLE][()]:
+            movie, sha256 = (_text(row[name]) for name in ("movie_id", "sha256"))
+            if sha256 and first.setdefault(sha256, movie) != movie:
+                copies[movie] = first[sha256]
+    return copies
+
+
+def _set_version(entry: PlotSeries) -> AnalysisSetVersion | None:
+    """Return the analysis-set version that a series draws, or ``None``."""
+    from tether.project.analysis_sets import AnalysisSetVersion, VersionSeries  # noqa: PLC0415
+
+    version = entry.selection
+    if isinstance(version, VersionSeries):
+        version = version.version
+    return version if isinstance(version, AnalysisSetVersion) else None
+
+
+def _series_replicates(
+    assigned: ReplicateAssignment, entry: PlotSeries, result: Any, cohort: ReadCohort
+) -> SeriesReplicates:
+    """Return the replicates of one series, from the molecules that were read for it (#946)."""
+    from tether.analysis.footer import SeriesReplicates  # noqa: PLC0415
+
+    movies = {molecule: cohort.movie_ids[molecule] for molecule in cohort.molecule_ids}
+    version = _set_version(entry)
+    named = None if version is None else f"{version.definition.name}, version {version.version}"
+    counted = result[0] if isinstance(result, tuple) else result  # the histogram of the overlay
+    drawn = getattr(counted, "n_molecules", None)
+    return SeriesReplicates(
+        entry.label, movies, assigned.biological, drawn, named, assigned.technical
+    )
+
+
+def _default_footer(
+    spec: PlotSpec,
+    project: str | PathLike[str],
+    replicates: Sequence[SeriesReplicates],
+    interval: str,
+    *,
+    efficiency: str,
+    model_name: str | None,
+    rate_unit: str | None,
+) -> str:
+    """Return the default footer of a figure (#946, [`tether.analysis.footer`][])."""
+    import numpy as np  # noqa: PLC0415
+
+    from tether.analysis import footer  # noqa: PLC0415
+    from tether.analysis._store import stored_model_type  # noqa: PLC0415
+    from tether.project.correction_versions import applied_correction_version  # noqa: PLC0415
+    from tether.project.idealize import read_model_states  # noqa: PLC0415
+
+    corrected = spec.efficiency_choice and efficiency == "corrected"
+    shown = "corrected" if corrected else "apparent" if spec.id in APPARENT_E_PLOTS else None
+    model_type = n_states = None
+    if spec.needs_model:
+        model_type = stored_model_type(project, model_name)
+        stored = read_model_states(project, model_name)
+        # The means of a fit with states of its own for each trace are NaN (ADR-0110). A fit
+        # that stores no means has its number of states.
+        shared = stored.means is None or np.isfinite(stored.means).any()
+        n_states = stored.nstates if shared else None
+    return footer.figure_footer(
+        footer.FigureFacts(
+            efficiency=shown,
+            series=replicates,
+            app_version=_plot_export()._app_version(),
+            correction_version=applied_correction_version(project) if corrected else None,
+            interval=interval,
+            rate_unit=rate_unit,
+            model_type=model_type,
+            n_states=n_states,
+        )
+    )
+
+
+def footer_height(figure: Figure) -> float:
+    """Return the height in pixels that the footer takes in a drawn figure (#946).
+
+    It is that of the lines and of the space that the layout keeps above and below them, or
+    ``0.0`` with no footer. The footer wraps at the width of the figure, so a narrower figure
+    has a higher one. The lines under a title wrap too, and what that adds to their height
+    counts here (#2321). So a caller that gives the figure this height more keeps the plot
+    readable at each width.
+    """
+    export = _plot_export()
+    return float(export._footer_height(figure) + export._wrapped_height(figure))
+
+
 def _seconds(dt: float | None) -> str:
     return "no verified frame time" if dt is None else f"{dt:g} s per frame"
 
@@ -1948,9 +2093,12 @@ def compose_plot(
         if name in ("bins", "time_bins", "density")
     }
     from tether.analysis._store import record_reads  # noqa: PLC0415
+    from tether.project.core import Project  # noqa: PLC0415
 
     results: list[tuple[str, Any]] = []
     molecules: list[SeriesMolecules] = []
+    assigned: list[ReplicateAssignment] = []
+    counted: list[SeriesReplicates] = []
     for entry in series:
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
         if dt is not None:
@@ -1971,10 +2119,12 @@ def compose_plot(
         left_out = tuple(sorted(cohort.uncorrected_ids)) if efficiency == "corrected" else None
         ids = tuple(sorted(cohort.molecule_ids))
         molecules.append(SeriesMolecules(entry.label, ids, left_out, cohort.fingerprint))
+        assigned.append(_assigned_replicates(Project.open(project), entry, replicates))
+        counted.append(_series_replicates(assigned[-1], entry, result, cohort))
     banded = spec.id == _MOLECULE_BAND
     found: list[tuple[ReplicateInterval, ...]] = []
     if spec.id in INTERVAL_PLOTS and (
-        intervals or (banded and replicates is not None and replicates.biological)
+        intervals or (banded and any(a.biological for a in assigned))
     ):
         try:
             found = [
@@ -1982,11 +2132,13 @@ def compose_plot(
                     project,
                     entry,
                     result,
-                    replicates,
+                    given_replicates,
                     model_name,
                     include_rejected=include_rejected,
                 )
-                for entry, (_, result) in zip(series, results, strict=True)
+                for entry, (_, result), given_replicates in zip(
+                    series, results, assigned, strict=True
+                )
             ]
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
@@ -2029,6 +2181,23 @@ def compose_plot(
         )
     if dt == 1.0:
         _label_seconds(figure)
+    from tether.analysis import footer as template  # noqa: PLC0415
+
+    if found:
+        labels = [entry.label for entry in series]
+        interval = template.replicate_interval_sentences(list(zip(labels, found, strict=True)))
+    else:
+        interval = template.interval_sentence(*(result for _, result in results))
+    footer = _default_footer(
+        spec,
+        project,
+        counted,
+        interval,
+        efficiency=efficiency,
+        model_name=model_name,
+        rate_unit=drawn_with.get("rate_unit"),
+    )
+    _plot_export().set_figure_footer(figure, footer, drawn_with["footer"])
     _plot_export()._set_display(
         figure,
         settings={k: list(v) if isinstance(v, tuple) else v for k, v in drawn_with.items()},
@@ -2044,8 +2213,9 @@ def compose_plot(
         include_rejected=include_rejected,
         settings=drawn_with,
         series=tuple(series),
-        intervals=tuple(found),
         rate_refusal=per_frame_only,
+        footer=footer,
+        intervals=tuple(found),
     )
 
 

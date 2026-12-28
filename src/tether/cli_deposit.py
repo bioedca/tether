@@ -497,6 +497,23 @@ def deposit_draft_request(args: argparse.Namespace) -> DepositDraftRequest:
     )
 
 
+def escaped_draft_error(request: DepositDraftRequest, text: str) -> str:
+    """Return the error ``text`` of ``request`` escaped, but the command that can end it as quoted.
+
+    ``tether run`` shows the error of a ``deposit draft`` step by the same rule (#2454).
+    """
+    # The two errors with a command start with the id of the draft, which Zenodo can have made.
+    held = re.match(
+        rf"(?:Zenodo holds )?the draft ([0-9]+) on the {site_name(request.sandbox)} site", text
+    )
+    if held is None:
+        return _escaped(text)
+    given = {"--metadata": request.metadata, "--deposit-id": held[1]}
+    where = (request.project, request.package)
+    command = command_line("draft", *where, options=given, sandbox=request.sandbox)
+    return _escaped_before(command, text)
+
+
 def _draft_error(args: argparse.Namespace, error: Exception) -> str:
     """Return ``error`` escaped, but the draft command that can end it as it is quoted (#2411).
 
@@ -507,15 +524,7 @@ def _draft_error(args: argparse.Namespace, error: Exception) -> str:
     if isinstance(error, RequestRefused) and text.startswith(f"{head}\n"):
         problems = text.removeprefix(f"{head}\n").split("\n")
         return "\n".join(_escaped(line) for line in (head, *problems))
-    # The two errors with a command start with the id of the draft, which Zenodo can have made.
-    held = re.match(
-        rf"(?:Zenodo holds )?the draft ([0-9]+) on the {site_name(args.sandbox)} site", text
-    )
-    if held is None:
-        return _escaped(text)
-    given = {"--metadata": args.metadata, "--deposit-id": held[1]}
-    where = (args.project, args.package)
-    return _escaped_before(command_line("draft", *where, options=given, sandbox=args.sandbox), text)
+    return escaped_draft_error(deposit_draft_request(args), text)
 
 
 def run_deposit_draft(args: argparse.Namespace) -> int:

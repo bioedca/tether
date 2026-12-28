@@ -1126,15 +1126,25 @@ def sidecar(monkeypatch):
     monkeypatch.setattr(service, "sidecar_problem", lambda *_args: None)
 
 
-def _stored_fit(tmp_path, levels, *, fitted=None, model_name="vbconhmm", project=None):
+def _stored_fit(
+    tmp_path,
+    levels,
+    *,
+    fitted=None,
+    model_name="vbconhmm",
+    project=None,
+    day=None,
+    condition=None,
+):
     """A project with a stored model: molecule ``i`` has the flat path ``levels[i]``.
 
     ``fitted`` are the rows the model holds, every row by default. With ``project``, the
-    model is written to that project, after the ones it holds.
+    model is written to that project, after the ones it holds; ``day`` sets the day of the fit.
+    ``condition`` is the one condition the model records (#2222), none by default.
     """
     from _analysis_store import fresh_input_hashes, to_str
     from tether.imaging.extract import read_molecules
-    from tether.project.idealize import write_idealization_model
+    from tether.project.idealize import FitCondition, write_idealization_model
 
     path = (project or _store(tmp_path, n=len(levels))).path
     rows = list(range(len(levels))) if fitted is None else list(fitted)
@@ -1161,8 +1171,9 @@ def _stored_fit(tmp_path, levels, *, fitted=None, model_name="vbconhmm", project
         selected_by="fixed",
         elbo_by_nstates=None,
         app_version="test",
-        created_utc=f"2026-01-0{2 if project else 1}T00:00:00+00:00",
+        created_utc=f"2026-01-0{day or (2 if project else 1)}T00:00:00+00:00",
         overwrite=False,
+        condition=None if condition is None else FitCondition(condition, condition),
     )
     return path
 
@@ -1251,7 +1262,8 @@ def test_the_latest_model_of_a_molecule_gives_its_path_and_its_label(shell, tmp_
     _stored_fit(tmp_path, [0.1, 0.9], fitted=[1], model_name="ebhmm", project=Project.open(path))
     assert shell.load_project(path) is not None
     dock = shell.trace_dock
-    first = (pytest.approx(0.3), "Idealized path: vbconhmm")
+    older = "Idealized path: vbconhmm (older fit; ebhmm left this molecule out)"  # #2478
+    first = (pytest.approx(0.3), older)
     second = (pytest.approx(0.9), "Idealized path: ebhmm")
     # Two neighbours with paths of two models: the label and the line always agree, going
     # there and back, and again after a reopen.
@@ -1263,6 +1275,150 @@ def test_the_latest_model_of_a_molecule_gives_its_path_and_its_label(shell, tmp_
         assert shell.project_path is None and dock.fret_note is None
         assert shell.load_project(path) is not None
         assert (_drawn(shell), dock.fret_note) == first
+
+
+def _of_conditions(tmp_path, conditions):
+    """A project whose molecule ``i`` is in the condition ``conditions[i]``."""
+    import h5py
+
+    project = _store(tmp_path, n=len(conditions))
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules/table"][:]
+        table["condition_id"] = [each.encode() for each in conditions]
+        f["molecules/table"][:] = table
+    return project
+
+
+@pytest.mark.parametrize(
+    ("left_out", "third"),
+    [
+        ("rejected", "Mutant"),
+        ("undecided in a finished curation", "Mutant"),
+        ("rejected", "WT"),  # one condition in the whole project (#2478)
+    ],
+    ids=["rejected", "undecided in a finished curation", "rejected, one condition"],
+)
+def test_a_path_from_before_the_last_project_fit_names_that_fit(
+    shell, qtbot, tmp_path, sidecar, left_out, third
+) -> None:
+    """#2224: the fit runs as **Idealize project** does, and leaves the molecule out."""
+    from _analysis_store import to_str
+    from tether.gui.idealize_project import ProjectFit
+    from tether.imaging.extract import read_molecules
+    from tether.project import curation_finishes
+    from tether.project.correction_states import Actor  # noqa: E402
+
+    project = _of_conditions(tmp_path, ["WT", "WT", third])
+    _stored_fit(tmp_path, [0.3, 0.6, 0.9], project=project)
+    molecules = read_molecules(project.path)
+    keys = [to_str(key) for key in molecules["molecule_key"]]
+    for key in keys[1:]:
+        project.accept(key)
+    if left_out == "rejected":
+        project.reject(keys[0])
+    else:
+        with project.write_lock():
+            curation_finishes.finish_curation(
+                project,
+                to_str(molecules["movie_id"][0]),
+                curation_finishes.Undecided.LEAVE_OUT,
+                Actor.person("A. Curator"),
+            )
+    assert shell.load_project(project.path) is not None
+    assert shell.trace_dock.fret_note == "Idealized path: vbconhmm"
+
+    assert shell.idealize_project(ProjectFit(method="ebhmm", nstates=2))
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
+    assert _drawn(shell) == pytest.approx(0.3)
+    older = "Idealized path: vbconhmm (older fit; ebhmm left this molecule out)"
+    assert shell.trace_dock.fret_note == older
+    shell.molecule_list.setCurrentRow(1)
+    assert shell.trace_dock.fret_note == "Idealized path: ebhmm"
+    shell.molecule_list.setCurrentRow(0)
+    assert shell.trace_dock.fret_note == older
+
+
+def _notes(shell, path) -> list[str | None]:
+    """What the FRET panel says of each molecule of the project ``path``."""
+    assert shell.load_project(path) is not None
+    notes = []
+    for row in range(shell.molecule_list.count()):
+        shell.molecule_list.setCurrentRow(row)
+        notes.append(shell.trace_dock.fret_note)
+    shell.close_project()
+    return notes
+
+
+def test_only_a_newer_fit_of_its_own_condition_makes_a_path_older(shell, tmp_path) -> None:
+    project = _of_conditions(tmp_path, ["WT", "WT", "Mutant"])
+
+    def fit(name, day, fitted, condition):
+        _stored_fit(
+            tmp_path,
+            [0.3, 0.6, 0.9],
+            fitted=fitted,
+            model_name=name,
+            project=project,
+            day=day,
+            condition=condition,
+        )
+
+    # Separate fits: the one of Mutant is newer, and could not have taken a molecule of WT.
+    fit("WT_vbconhmm", 1, [0, 1], "WT")
+    fit("Mutant_vbconhmm", 2, [2], "Mutant")
+    wt, mutant = "Idealized path: WT_vbconhmm", "Idealized path: Mutant_vbconhmm"
+    assert _notes(shell, project.path) == [wt, wt, mutant]
+
+    # The latest fit of WT without its first molecule. The older one of the two is not named.
+    fit("WT_vbconhmm_2", 3, [1], "WT")
+    fit("WT_vbconhmm_3", 4, [1], "WT")
+    older = f"{wt} (older fit; WT_vbconhmm_3 left this molecule out)"
+    assert _notes(shell, project.path) == [older, "Idealized path: WT_vbconhmm_3", mutant]
+
+
+@pytest.mark.parametrize(
+    ("fitted", "older"),
+    [
+        ([1, 2], " (older fit; second left this molecule out)"),
+        ([1], ""),
+        ([1, 3], ""),
+        ([2, 4], ""),  # `tether idealize --condition Mutant --condition Other` (#2473)
+    ],
+    ids=["two conditions", "one condition", "one condition and no condition", "two others"],
+)
+def test_a_newer_model_with_no_recorded_condition_counts_only_as_a_whole_project_fit(
+    shell, tmp_path, fitted, older
+) -> None:
+    project = _of_conditions(tmp_path, ["WT", "WT", "Mutant", "", "Other"])
+    levels = [0.2, 0.4, 0.6, 0.8, 0.9]
+    _stored_fit(tmp_path, levels, model_name="first", project=project, day=1)
+    _stored_fit(tmp_path, levels, fitted=fitted, model_name="second", project=project)
+    assert _notes(shell, project.path)[0] == f"Idealized path: first{older}"
+
+
+@pytest.mark.parametrize(
+    ("conditions", "older"),
+    [
+        (["WT", "WT", "WT"], True),
+        (["", "", ""], True),
+        (["WT", "WT", ""], False),
+        (["WT", "WT", "Mutant"], False),
+    ],
+    ids=["one condition", "no condition", "one condition and none", "two conditions"],
+)
+def test_a_fit_with_no_recorded_condition_counts_in_a_project_of_one_condition(
+    shell, tmp_path, conditions, older
+) -> None:
+    """#2478: each fit of a project with one condition could have taken each molecule."""
+    project = _of_conditions(tmp_path, conditions)
+    levels = [0.3, 0.6, 0.9]
+    _stored_fit(tmp_path, levels, model_name="first", project=project, day=1)
+    _stored_fit(tmp_path, levels, fitted=[1], model_name="second", project=project)
+    note = " (older fit; second left this molecule out)" if older else ""
+    assert _notes(shell, project.path)[:2] == [
+        f"Idealized path: first{note}",
+        "Idealized path: second",
+    ]
 
 
 def test_a_trace_shorter_than_the_stored_paths_shows_its_own_frames(shell, tmp_path) -> None:

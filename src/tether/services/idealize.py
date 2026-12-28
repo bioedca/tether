@@ -720,12 +720,15 @@ class StoredPath:
     ``path`` is the per-frame level a stored model gave the molecule, or ``None``.
     ``model_name`` is that model. ``reason`` says why there is no path, and is ``None``
     beside a path. ``any_model`` is ``False`` when the project stores no model at all.
+    ``left_out_by`` is the latest newer model that could have taken the molecule and left it
+    out, or ``None``: beside it, the path is from an older fit (#2224).
     """
 
     path: np.ndarray | None = None
     model_name: str | None = None
     reason: str | None = None
     any_model: bool = True
+    left_out_by: str | None = None
 
 
 def stored_path(project_path: str | Path, row: int, molecule_key: str) -> StoredPath:
@@ -737,6 +740,13 @@ def stored_path(project_path: str | Path, row: int, molecule_key: str) -> Stored
     the molecule the list shows. Only the one row of the path is read, so a selection stays
     quick in a project with many molecules. An ebFRET path stored before #2133 has an extra
     last axis of length 1, which is dropped; any other extra axis gives a reason.
+
+    A newer model that does not hold the molecule is named with the path when it could have
+    taken it (#2224): it records the molecule's own condition, or it records none and its
+    molecules are from more than one condition, the molecule's own among them, as in a fit of
+    the whole project. In a project whose molecules all have the same condition, or none, a
+    model that records no condition could have taken each of them (#2478). The conditions of
+    the molecules are read only for a newer model that records none.
     """
     import h5py
 
@@ -757,16 +767,20 @@ def stored_path(project_path: str | Path, row: int, molecule_key: str) -> Stored
             return StoredPath(reason="the project file no longer holds the molecule in its row")
         wanted = text(record["molecule_id"])
         fits: list[tuple[str, str, int]] = []
+        others: list[tuple[str, str, list[str]]] = []
         for name in names:
             group = f[IDEALIZATION_GROUP][name]
             ids = [text(each) for each in group["molecule_id"][()]]
+            written = text(group.attrs.get("created_utc", ""))
             if wanted in ids:
-                fits.append((text(group.attrs.get("created_utc", "")), name, ids.index(wanted)))
+                fits.append((written, name, ids.index(wanted)))
+            else:
+                others.append((written, name, ids))
         if not fits:
             which = f"model {names[0]}" if len(names) == 1 else "no stored model"
             verb = "did not fit" if len(names) == 1 else "fitted"
             return StoredPath(reason=f"{which} {verb} the molecule")
-        _created, name, index = max(fits)
+        created, name, index = max(fits)
         group = f[IDEALIZATION_GROUP][name]
         if "idealized" not in group:
             return StoredPath(model_name=name, reason=f"model {name} stores no path")
@@ -775,4 +789,19 @@ def stored_path(project_path: str | Path, row: int, molecule_key: str) -> Stored
         except ValueError:
             why = f"the path that model {name} stores does not have one value for each frame"
             return StoredPath(model_name=name, reason=why)
+
+        own = text(record["condition_id"])
+        condition_of: dict[str, str] = {}
+        for written, other, ids in sorted(others, reverse=True):
+            if written <= created:
+                break
+            fitted_for = text(f[IDEALIZATION_GROUP][other].attrs.get("condition_id", ""))
+            if not fitted_for and not condition_of:
+                rows = zip(table["molecule_id"], table["condition_id"], strict=True)
+                condition_of = {text(each): text(condition) for each, condition in rows}
+            taken = {fitted_for} if fitted_for else {condition_of.get(each) for each in ids}
+            # Only one condition, or none, in the whole project: any fit could take them all.
+            alike = len(set(condition_of.values())) == 1
+            if own in taken and (fitted_for or alike or len(taken - {"", None}) > 1):
+                return StoredPath(path=path, model_name=name, left_out_by=other)
         return StoredPath(path=path, model_name=name)

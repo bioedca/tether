@@ -9,11 +9,13 @@ both on the page and what the program actually produces:
 
 * the sample movie still regenerates byte for byte from ``scripts/make_tutorial_movie.py``,
   and stays under the 200 KB budget the page's size line quotes;
-* ``tether extract``, run through :func:`tether.cli.main`, prints the summary line and the
-  donor-side check's line;
-* the shell opens the project, browses, goes from a trace to its movie spot and back,
-  rejects, accepts, draws the population histogram and exports the molecule table with the
-  status-bar lines the page quotes (``gui``; headless);
+* the shell previews and extracts the movie on its extraction page and opens the project,
+  with the counts and the lines the page quotes (#603) (``gui``; headless);
+* in the same shell it browses, goes from a trace to its movie spot and back, rejects,
+  accepts, draws the population histogram and exports the molecule table with the
+  status-bar lines the page quotes;
+* no step asks for a terminal, and ``tether extract``, to which step 3 links, finds the same
+  molecules;
 * **File → Export** writes the molecule table with the count the page shows (#621).
 
 Step 7 (idealize) needs the tMAVEN sidecar for the fit itself, so the store-backed
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -48,10 +51,25 @@ SCRIPT = _ROOT / "scripts" / "make_tutorial_movie.py"
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
 
+#: Step 3 (#603): the movie's line, the end of the preview and the result panel's three lines.
+SUMMARY_LINE = "tutorial_movie.tif: 24 frames, 80 × 40 px, 16-bit, frame time not given"
+PREVIEW_LINE = "Preview of tutorial_movie.tif completed"
+RESULT_START = (
+    "Extracted 3 molecule(s) into tutorial.tether. Condition Tutorial; frame time not given:"
+)
+REGISTRATION_LINE = (
+    "Registration: a native fit from the movie's own spots, with a residual of 0.000 px, "
+    "within the 0.5 px gate. The two halves line up."
+)
+#: The donor-side check (#646): three molecules are too few for it to judge.
+DONOR_SIDE_LINE = (
+    "Donor side, inconclusive: not enough bleach events to check the donor side "
+    "(0 found, 15 needed)."
+)
+#: The same extraction from the command line, for a reader who follows step 3's link.
 EXTRACT_LINE = "Extracted 3 molecule(s) -> tutorial.tether"
 #: The colocalization rule (#920): every tutorial donor spot has its acceptor spot.
 COLOC_LINE = "  colocalization: partner-in-both kept 3 (donor-anchored would keep 3)"
-#: The donor-side check (#646): three molecules are too few for it to judge.
 SIDE_CHECK_LINE = (
     "  donor side: not enough bleach events to check the donor side (0 found, 15 needed)."
 )
@@ -70,6 +88,8 @@ ACCEPT_LINES = (
     "Accepted mol-1; Molecule mol-2 (3/3)",
     "Accepted mol-2; end of the list reached",
 )
+#: Step 4: what the status bar says once the project is open; the tutorial trains no ranker.
+RANKER_START = "Ranker: No model loaded: tutorial.tether has no labeled molecules"
 HISTOGRAM_LINE = "FRET-efficiency histogram — All molecules: 2 molecule(s)"
 #: Step 9's line: the molecule table of the two accepted molecules (#621).
 EXPORT_LINE = "Exported 2 molecule(s) -> tutorial.csv"
@@ -100,7 +120,7 @@ def _load_script():
 
 
 def _extract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> str:
-    """Run step 3 exactly as the page does, from inside the tutorial folder."""
+    """Make step 3's project with ``tether extract``, from inside the tutorial folder."""
     shutil.copyfile(MOVIE, tmp_path / "tutorial_movie.tif")
     monkeypatch.chdir(tmp_path)
     assert main(["extract", "tutorial_movie.tif", "-o", "tutorial.tether"]) == 0
@@ -118,17 +138,26 @@ def test_sample_movie_size_is_quoted_and_under_budget() -> None:
 
 
 def test_page_builds_the_project_from_the_movie() -> None:
-    """No project is downloaded: the first mention of one is the extract that writes it."""
+    """No project is downloaded: the first mention of one is the step that writes it."""
     page = _page()
-    extract = page.index("tether extract tutorial_movie.tif -o tutorial.tether")
+    extract = page.index("\n## 3. Extract the molecules\n")
     assert page.index("tutorial/data/tutorial_movie.tif") < extract
     assert page.index("tutorial.tether") > extract
 
 
-def test_extract_prints_the_line_the_page_quotes(tmp_path, monkeypatch, capsys) -> None:
+def test_no_step_needs_a_terminal() -> None:
+    """The page has no command to type and no shell fence: it is done in the application (#603)."""
+    page = _page()
+    steps = page[page.index("\n## 1. ") : page.index("\n## You are done")]
+    assert set(re.findall(r"^```(\w*)$", steps, re.M)) == {"text", ""}
+    assert not re.findall(r"`(?:tether|tether-gui|cd|python)(?: [^`]*)?`", steps)
+    # Step 3 says once where the command line is, for a reader who wants it.
+    assert _step(page, 3).count("(cli.md") == 1
+
+
+def test_the_command_line_finds_the_same_molecules(tmp_path, monkeypatch, capsys) -> None:
     out = _extract(tmp_path, monkeypatch, capsys)
     assert out.splitlines() == [EXTRACT_LINE, COLOC_LINE, SIDE_CHECK_LINE]
-    assert f"```text\n{EXTRACT_LINE}\n{COLOC_LINE}\n{SIDE_CHECK_LINE}\n```" in _page()
     assert (tmp_path / "tutorial.tether").is_file()
 
 
@@ -139,7 +168,7 @@ def _step(page: str, number: int) -> str:
 
 
 def _dismiss_as_the_page_says(qtbot, shell, *, warned: bool) -> None:
-    """Click **Dismiss** when the opening line carries a warning, as step 4 tells (#1312)."""
+    """Click **Dismiss** when the status bar holds a warning, as step 4 tells (#1312)."""
     from pyqtgraph.Qt import QtCore
 
     # The window is never shown headless, so "shown" is read as "not hidden".
@@ -151,12 +180,83 @@ def _dismiss_as_the_page_says(qtbot, shell, *, warned: bool) -> None:
         assert button.isHidden()
 
 
-def test_step_4_tells_what_to_do_with_the_movie_panel_warning() -> None:
-    """Step 4 names the optional warning suffix and the **Dismiss** action (#1312)."""
+def _extract_in_the_application(qtbot, shell, folder: Path, monkeypatch) -> None:
+    """Do step 3 on the extraction page: its buttons are clicked, its two file dialogs answered."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    import tether.gui.shell as shell_module
+
+    step = _step(_page(), 3)
+    shell.set_section("prepare")
+    section = shell.extraction
+    no_panel = shell_module._movie_panel_unavailable()
+    if no_panel:
+        # A napari viewer ends the process on macOS offscreen, so the page is told that it has
+        # none, as on a computer without OpenGL. The counts and the lines do not need it.
+        def no_viewer():
+            raise RuntimeError(no_panel)
+
+        monkeypatch.setattr(section, "_panel_factory", no_viewer)
+    left = QtCore.Qt.MouseButton.LeftButton
+
+    # Choose the movie.
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getOpenFileName",
+        lambda *_args, **_kwargs: (str(folder / "tutorial_movie.tif"), ""),
+    )
+    choose = [
+        b for b in section.widget.findChildren(QtWidgets.QPushButton) if b.text() == "Choose…"
+    ]
+    qtbot.mouseClick(choose[0], left)
+    qtbot.waitUntil(lambda: "frames" in section.summary_label.text(), timeout=30_000)
+    assert section.summary_label.text() == SUMMARY_LINE
+    assert f"`{SUMMARY_LINE}`" in step
+    section.condition_combo.setCurrentText("Tutorial")
+    assert "In **Condition**, type `Tutorial`." in step
+
+    # Preview the extraction.
+    qtbot.mouseClick(section.preview_button, left)
+    qtbot.waitUntil(lambda: not section.busy, timeout=60_000)
+    assert shell.window.statusBar().currentMessage() == PREVIEW_LINE
+    table = section.stage_table
+    assert {table.item(row, 1).text() for row in range(table.rowCount())} == {"ok"}
+    counts = [(name, count) for name, count, _meaning in section.result_lines]
+    assert counts == [
+        ("Donor spots", "3"),
+        ("Acceptor spots", "3"),
+        ("Control-point pairs", "3"),
+        ("Molecules, partner-in-both (in use)", "3"),
+        ("Molecules, donor-anchored (not in use)", "3"),
+    ]
+    for name, count in counts[:3]:
+        assert f"- **{name}**: {count}." in step, name
+    assert "- **Molecules**: 3 on both lines." in step
+
+    # Write the project.
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getSaveFileName",
+        lambda *_args, **_kwargs: (str(folder / "tutorial.tether"), ""),
+    )
+    qtbot.mouseClick(section.extract_button, left)
+    qtbot.waitUntil(lambda: not section.busy, timeout=60_000)
+    assert section.result_label.text().startswith(RESULT_START)
+    assert section.registration_label.text() == REGISTRATION_LINE
+    assert section.donor_side_label.text().startswith(DONOR_SIDE_LINE)
+    assert "Next check: " in section.donor_side_label.text()
+    assert "**Next check**" in step
+    for line in (PREVIEW_LINE, RESULT_START, REGISTRATION_LINE, DONOR_SIDE_LINE):
+        assert f"```text\n{line}\n```" in step, line
+    assert (folder / "tutorial.tether").is_file()
+
+
+def test_step_4_tells_what_to_do_with_the_warnings() -> None:
+    """Step 4 names the **Dismiss** action and the reason of a missing movie panel (#1312)."""
     step = _step(_page(), 4)
-    assert f"```text\n{OPEN_LINE}\n```" in step
-    assert "`; movie panel unavailable:`" in step
+    assert "`movie panel unavailable:`" in step
     assert "**Dismiss**" in step
+    assert "**View → Messages**" in step
     assert "step 5" in step
 
 
@@ -174,7 +274,7 @@ def test_step_5_shows_the_movie_panel_and_the_way_back() -> None:
 def test_unavailable_movie_panel_warning_is_dismissed_before_step_5(
     qtbot, tmp_path, monkeypatch, capsys
 ) -> None:
-    """Without a movie panel, step 4's warning hides step 5's line until it is dismissed.
+    """Without a movie panel, the opening line gives the reason and is held until dismissed.
 
     The shell takes this branch only where no OpenGL context exists (macOS offscreen), so the
     reason is forced here and every platform runs it (#1312).
@@ -211,14 +311,15 @@ def test_unavailable_movie_panel_warning_is_dismissed_before_step_5(
 
 @pytest.mark.gui
 @_needs_qt
-def test_shell_steps_print_the_lines_the_page_quotes(qtbot, tmp_path, monkeypatch, capsys) -> None:
+def test_shell_steps_print_the_lines_the_page_quotes(qtbot, tmp_path, monkeypatch) -> None:
     import numpy as np
     from pyqtgraph.Qt import QtCore
 
     import tether.gui.shell as shell_module
     from tether.gui.app import create_shell
 
-    _extract(tmp_path, monkeypatch, capsys)
+    shutil.copyfile(MOVIE, tmp_path / "tutorial_movie.tif")
+    monkeypatch.chdir(tmp_path)
     page = _page()
 
     # Step 7's fit runs in the tMAVEN sidecar, which this tier does not have. Everything
@@ -263,25 +364,35 @@ def test_shell_steps_print_the_lines_the_page_quotes(qtbot, tmp_path, monkeypatc
     monkeypatch.setattr(service, "_probe", lambda _supervision: ProbeResult(True, "stub"))
     monkeypatch.setattr(service, "_runner", stub_runner)
 
-    # Step 4: open the project.
-    _app, shell = create_shell(["tutorial.tether"])
+    # Step 1: the application starts with no project.
+    _app, shell = create_shell([])
     qtbot.addWidget(shell.window)
     status = shell.window.statusBar()
     try:
-        lst = shell.molecule_list
+        _extract_in_the_application(qtbot, shell, tmp_path, monkeypatch)
+
+        # Step 4: open the project.
+        open_button = shell.extraction.open_button
+        assert open_button.text().replace("&", "") == "Open in Curate"
+        assert "click **Open in Curate**" in _step(page, 4)
+        qtbot.mouseClick(open_button, QtCore.Qt.MouseButton.LeftButton)
+        assert shell.section == "curate"
         # The page quotes what a display shows. Without OpenGL (macOS offscreen in CI) the
         # shell builds no movie panel and says why at the end of the same line (#356).
         no_panel = shell_module._movie_panel_unavailable()
         tail = f"; movie panel unavailable: {no_panel}" if no_panel else ""
-        assert status.currentMessage() == OPEN_LINE + tail
-        # Step 4's note: that warning stays in the status bar until the learner clicks
-        # **Dismiss** (#1274), else it hides step 5's line (#1312).
-        _dismiss_as_the_page_says(qtbot, shell, warned=bool(no_panel))
+        assert OPEN_LINE + tail in [message.text for message in shell.messages.history]
+        # The ranker's line replaces the opening line, as the page says.
+        qtbot.waitUntil(lambda: status.currentMessage().startswith(RANKER_START), timeout=30_000)
+        assert "the ranker has no model" in _step(page, 4)
+        # The missing frame time is held as a warning until **Dismiss** (#1274).
+        _dismiss_as_the_page_says(qtbot, shell, warned=True)
         # Each row names the molecule, then its state (#630), as the page says.
+        lst = shell.molecule_list
         assert [lst.item(i).text() for i in range(lst.count())] == [
             f"mol-{i} · Undecided" for i in range(3)
         ]
-        assert "`mol-0 · Undecided`" in page
+        assert "The **Decision** column shows the state of each molecule, `Undecided`" in page
         assert lst.currentRow() == 0
 
         def press(key: QtCore.Qt.Key) -> str:
@@ -360,7 +471,7 @@ def test_shell_steps_print_the_lines_the_page_quotes(qtbot, tmp_path, monkeypatc
     finally:
         shell.close()
 
-    for line in (OPEN_LINE, BROWSE_LINE, HISTOGRAM_LINE, REJECT_LINE, *ACCEPT_LINES, EXPORT_LINE):
+    for line in (BROWSE_LINE, HISTOGRAM_LINE, REJECT_LINE, *ACCEPT_LINES, EXPORT_LINE):
         assert f"```text\n{line}\n```" in page, line
     assert f"```text\n{JUMP_LINE}\n```" in _step(page, 5)
     for line in (IDEALIZING_LINE, IDEALIZED_LINE):
