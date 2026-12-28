@@ -724,59 +724,31 @@ def _main_window() -> Any:
     return _MainWindow()
 
 
-def _elided_label() -> Any:
-    """A one-line label that draws its text elided with ``…`` where it has too little room (#1935).
-
-    ``text()`` stays whole, for the tooltip and a screen reader; ``shown_text()`` is the text
-    as drawn. The section bar can shrink it, so it never pushes the item after it off the bar.
-    """
-    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
-
-    class _ElidedLabel(QtWidgets.QLabel):
-        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - Qt override
-            width = self.fontMetrics().horizontalAdvance("Next step…")
-            return QtCore.QSize(width, super().minimumSizeHint().height())
-
-        def shown_text(self) -> str:
-            return self.fontMetrics().elidedText(
-                self.text(), QtCore.Qt.TextElideMode.ElideRight, self.contentsRect().width()
-            )
-
-        def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
-            painter = QtGui.QPainter(self)
-            self.style().drawItemText(
-                painter,
-                self.contentsRect(),
-                self.alignment(),
-                self.palette(),
-                self.isEnabled(),
-                self.shown_text(),
-                self.foregroundRole(),
-            )
-            painter.end()
-
-    label = _ElidedLabel()
-    label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-    return label
-
-
 def _keep_focus_in_sight(area: Any) -> None:
     """Scroll ``area`` to show whole each control in it that takes the focus (#2332).
 
     Qt scrolls only as Tab goes from one control of the area to the next, and then to the
     current row of a table, not to the table. A click scrolls nothing: the control it is on
-    must not move away from the pointer.
+    must not move away from the pointer. Nor does a return from another window, when Qt gives
+    the focus back to the control that had it: the area stays where the user scrolled it (#2452).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     app = QtWidgets.QApplication
 
     class Follower(QtCore.QObject):
+        _last: Any = None  # the control of the area with the focus, kept while its window is left
+
         @QtCore.Slot(QtWidgets.QWidget, QtWidgets.QWidget)
         def follow(self, _old: Any, control: Any) -> None:
             area = self.parent()
+            if app.activeWindow() is not area.window():
+                return
+            if control is not None and not area.widget().isAncestorOf(control):
+                control = None
+            back, self._last = control is self._last, control
             clicked = app.mouseButtons() != QtCore.Qt.MouseButton.NoButton
-            if clicked or control is None or not area.widget().isAncestorOf(control):
+            if clicked or back or control is None:
                 return
             top = control.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
             # The top last, for a control that is higher than the area.
@@ -1220,6 +1192,9 @@ class TetherShell:
         self._recommend_movie: str | None = None
         self._recommend_gates: list[Any] = []
         self._presort_token = 0
+        # The last line of a read of the project that was open already, while that read is the
+        # latest. A later line is the result of the action that read it again (#2227).
+        self._read_again_line: Any = None
         # Why the ranker and Find similar lack feature values, in plain words, while they do;
         # the Ranker dock then offers Compute now (#1967).
         self._feature_gap: str | None = None
@@ -1238,9 +1213,8 @@ class TetherShell:
         # The rows whose carried label waits for review, as `_seed_text` last read them.
         self._pending_label_rows: frozenset[int] = frozenset()
         self._seed_dialog: Any | None = None
-        # The record of each seed written in this run whose model is not saved yet: the next
-        # Retrain model of that condition in that project records it (#644). A reload of the
-        # same project keeps it; Close project drops it.
+        # The seed of each condition that waits in the open project for a model to record it
+        # (#644, #1992), as the last read found it.
         self._pending_seeds: dict[str, Any] = {}
         self._open_movie: str | None = None
         self._retrain_movie: str | None = None
@@ -1463,6 +1437,11 @@ class TetherShell:
         self._readiness_refresh_timer.setSingleShot(True)
         self._readiness_refresh_timer.setInterval(_READINESS_REFRESH_DEBOUNCE_MS)
         self._readiness_refresh_timer.timeout.connect(self._run_queued_readiness_refresh)
+        # Fits the docks of the section once the running step is done (#1954). A timer of its
+        # own: one of `QTimer.singleShot` keeps a window closed before it alive.
+        self._fit_timer = QtCore.QTimer()
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.timeout.connect(self._fit_shown_section)
         self._states_refresh_due = False
         # Reads of the project that wait until no background task runs (`_read_when_free`).
         self._held_reads: list[Callable[[], object]] = []
@@ -1782,11 +1761,15 @@ class TetherShell:
         # Every dock the restored layout places, so a launch that never builds one keeps
         # it in the layout it stores (#1933).
         self._stored_docks: set[str] = set()
-        # While the default layout shows, the width of each side dock area of each section
-        # whose docks were widened to what their controls need; None once a stored layout
-        # is restored (#1933). Qt keeps one width for each dock area, which the sections
-        # share, so a section that shows again gets its own widths back.
-        self._fitted_sections: dict[str, dict[Any, int]] | None = {}
+        # The width of each side dock area of each section that has shown with its docks: what
+        # their controls need (#1933), or what the user made of it. Qt keeps one width for each
+        # dock area, which the sections share, so a section that shows again gets its own back,
+        # on the next launch too (#2289).
+        self._section_widths: dict[str, dict[Any, int]] = {}
+        # The sections that have their widths now, and those whose widths a stored layout
+        # gave: a dock built later leaves these as the user had them.
+        self._fitted_sections: set[str] = set()
+        self._stored_sections: set[str] = set()
         self._section: str = _DEFAULT_SECTION
         # The menu entries that a curation key runs too, each with its command (#1932): their
         # texts show the current key.
@@ -1947,7 +1930,7 @@ class TetherShell:
         self._act_close_project.setEnabled(False)
         # File -> Open recent (#628): the last projects opened on this computer, newest
         # first; one whose file is missing shows disabled, with its path.
-        self._recent_menu = QtWidgets.QMenu("Open &recent", self._window)
+        self._recent_menu = QtWidgets.QMenu("O&pen recent", self._window)
         self._file_menu.insertMenu(self._act_close_project, self._recent_menu)
         self._recent_menu.aboutToShow.connect(self._sync_recent_menu)
         self._sync_recent_menu()
@@ -2074,7 +2057,9 @@ class TetherShell:
         self._act_next_step.setObjectName("next-step")
         self._act_next_step.triggered.connect(self.go_to_next_step)
         self._section_bar.addSeparator()
-        self._next_step_label = _elided_label()
+        from tether.gui.tags import elided_label
+
+        self._next_step_label = elided_label("Next step…")
         self._next_step_label.setObjectName("next-step-label")
         self._section_bar.addWidget(self._next_step_label)
         self._section_bar.addAction(self._act_next_step)
@@ -2490,10 +2475,7 @@ class TetherShell:
         elif section_id == CURATE_SECTION:
             # A movie linked again in Prepare's Import dock is shown from its new place (#1515).
             self.refresh_movies()
-        if self._fitted_sections is not None and section_id not in self._fitted_sections:
-            self._fit_section_docks(section_id)
-        elif self._fitted_sections is not None:
-            self._set_side_widths(section_id, self._fitted_sections[section_id])
+        self._fit_section_docks(section_id)
         self._sync_section_help()
         self._show_hint(section_id)
 
@@ -2510,8 +2492,8 @@ class TetherShell:
 
         A held dock keeps its answer in ``_dock_restore``, as a dock of another section does,
         so the stored layout still says whether the user had it open. Releasing the docks
-        puts them back as the stored or default layout has them. In the default layout they
-        are fitted on the first release, and later ones give back the widths they had.
+        puts them back as the stored or default layout has them, and they get their widths
+        once the project has built the docks beside them.
         """
         if hold == self._project_docks_held:
             return
@@ -2529,11 +2511,7 @@ class TetherShell:
             dock_widget.toggleViewAction().setVisible(True)
             if self._dock_restore.pop(dock_widget, True):
                 dock_widget.show()
-        fitted = self._fitted_sections or {}
-        if CURATE_SECTION in fitted:
-            self._set_side_widths(CURATE_SECTION, fitted[CURATE_SECTION])
-        else:
-            self._fit_section_docks(CURATE_SECTION)
+        self._fit_again(CURATE_SECTION)
 
     def _attach_section_dock(
         self, section_id: str, title: str, widget: Any, area: DockArea
@@ -2551,6 +2529,8 @@ class TetherShell:
         self._give_dock_help(dock_widget)
         default_area = getattr(QtCore.Qt.DockWidgetArea, area.qt_name)
         self._dock_default_area[dock_widget] = default_area
+        if section_id == self._section:
+            self._keep_side_widths()
         # A dock built after the stored layout was restored takes its stored place (#628);
         # a dock the layout does not know goes to its default area. Restore first:
         # addDockWidget drops the stored placeholder of a dock with the same name.
@@ -2571,14 +2551,21 @@ class TetherShell:
             self._dock_restore[dock_widget] = shown
             dock_widget.hide()
             dock_widget.toggleViewAction().setVisible(False)
-        if self._fitted_sections is not None and not restored:
-            # A dock new to the default layout widens its area as a first start does. An open
-            # project builds several and then fills them, so they are fitted once, after it
-            # (#1954). A window that is not shown has no sizes to fit; `show` fits it.
-            self._fitted_sections.pop(section_id, None)
-            if self._window.isVisible():
-                QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
+        if not restored and section_id not in self._stored_sections:
+            # A dock new to the default layout widens its area as a first start does.
+            self._section_widths.pop(section_id, None)
+        self._fit_again(section_id)
         return dock_widget
+
+    def _fit_again(self, section_id: str) -> None:
+        """Have the docks of ``section_id`` get their widths once the running step is done.
+
+        An open project builds several docks and then fills them, so they are fitted once,
+        after it (#1954). A window that is not shown has no sizes to fit; `show` fits it.
+        """
+        self._fitted_sections.discard(section_id)
+        if self._window.isVisible():
+            self._fit_timer.start(0)
 
     def _detach_section_dock(self, dock_widget: Any) -> None:
         """Remove a lazily-built dock from the window and from its section.
@@ -2820,6 +2807,7 @@ class TetherShell:
         none: outside its states the reason says what it needs and what to do next (#1966).
         ``refusal`` is the rule of the control's command (#1840, #898), read with no lock.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.gui.requirements import state_requirement_reason
         from tether.services.corrections import correction_state_name
 
@@ -2834,7 +2822,7 @@ class TetherShell:
                 state = state_requirement_reason(control, correction_state_name(project.path))
                 if state is not None:
                     return state
-            why = refusal(project.path)
+            why = refusal_words(refusal(project.path))
         except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
             why = f"the project could not be read: {exc}"
         return None if why is None else f"Not available: {why}."
@@ -2888,6 +2876,7 @@ class TetherShell:
         The event is one small row in the project file, so it runs here and not on the
         background service. A refusal is a status message and writes nothing.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.gui.messages import Level
         from tether.services.base import ServiceError
 
@@ -2913,7 +2902,7 @@ class TetherShell:
             text = send(project, guard)
         except ServiceError as exc:
             self._refresh_project_lock()
-            self._status(f"{what} failed: {exc}", Level.ERROR)
+            self._status(f"{what} failed: {refusal_words(str(exc))}", Level.ERROR)
             self.refresh_readiness()
             return False
         self.refresh_readiness()
@@ -2974,6 +2963,7 @@ class TetherShell:
         is two small rows in the project file, so it runs here and not on the background
         service. A refusal is a status message and writes nothing.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.gui.messages import Level
         from tether.services.base import ServiceError
         from tether.services.review import finish_corrected_review
@@ -3000,7 +2990,7 @@ class TetherShell:
             snapshot = finish_corrected_review(project, by=self.curator_name, write_guard=guard)
         except ServiceError as exc:
             self._refresh_project_lock()
-            self._status(f"Finish review failed: {exc}", Level.ERROR)
+            self._status(f"Finish review failed: {refusal_words(str(exc))}", Level.ERROR)
             self.refresh_readiness()
             return False
         self.refresh_readiness()
@@ -3331,7 +3321,7 @@ class TetherShell:
             menu, "Mark photo&bleach", CurationAction.PHOTOBLEACH
         )
         # The P key over the selected molecule's movie (#1959): one service command, one undo.
-        self._act_mark_photobleach = menu.addAction("Mark &photobleach for all molecules")
+        self._act_mark_photobleach = menu.addAction("Mar&k photobleach for all molecules")
         self._act_mark_photobleach.triggered.connect(lambda: self.mark_photobleach_all())
         self._act_mark_photobleach.setStatusTip(
             "End the analysis window of each molecule of the movie at its photobleach, as P "
@@ -3360,7 +3350,7 @@ class TetherShell:
         self.require(self._act_reset_view, "traces")
         # The idealized path and its state markers (#1972): a view, on by default. Its key
         # is the curation key S, which toggles this action, so the two never disagree.
-        self._act_show_idealized = menu.addAction("Show &idealized path")
+        self._act_show_idealized = menu.addAction("Show ideali&zed path")
         self._act_show_idealized.setCheckable(True)
         self._act_show_idealized.setChecked(self._trace_dock.idealization_shown)
         self._act_show_idealized.toggled.connect(self._set_idealized_shown)
@@ -3868,6 +3858,7 @@ class TetherShell:
         self._feature_gap = None
         self._presort_read = None
         self._presort_fit = None
+        self._read_again_line = None
         self._pending_label_rows = frozenset()
         self._recommended = ()
         self._recommend_movie = None
@@ -4044,6 +4035,7 @@ class TetherShell:
         result = outcome.value
         self._reset_presort()
         self._start_presort(path)
+        self._read_again_line = self._messages.latest  # the lines below are the result
         noun = "molecule" if result.n_computed == 1 else "molecules"
         done = f"Computed the feature values of {result.n_computed} {noun}"
         similar, dock = self._similar, self._similar_dock
@@ -4106,12 +4098,18 @@ class TetherShell:
         )
 
     def _on_presort_finished(self, outcome: TaskOutcome) -> None:
-        """Sort the list once by the scores, unless the list changed since the fit started."""
+        """Sort the list once by the scores, unless the list changed since the fit started.
+
+        After an action that read the open project again, such as an added movie, the status
+        bar keeps the result of that action: it is given again below the ranker's lines, which
+        stay in the Messages panel and in the Ranker dock (#2227).
+        """
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
         if outcome.context != self._presort_token:
             return  # a fit for a list that is gone
+        opened, result = self._read_again_line, self._messages.latest
         if outcome.state is not TaskState.DONE:
             self._apply_presort(None, f"the fit failed: {outcome.error}", Level.WARNING)
         else:
@@ -4120,6 +4118,9 @@ class TetherShell:
         if self._retrain_movie is not None:
             # The offer made during the fit says "busy", and can name an old condition (#1892).
             self._offer_retrain(self._retrain_movie)
+        if opened is not None and result is not opened and self._messages.latest is not result:
+            # INFO: a warning among the results is held already, and is not held twice.
+            self._status(result.text, Level.INFO)
 
     def _apply_presort(self, fit: Any, reason: str | None, level: Any = None) -> None:
         """Sort the list once by the project's fit and by each condition's loaded model.
@@ -4129,18 +4130,22 @@ class TetherShell:
         """
         from tether.gui.ranker_panel import values_refusal
         from tether.services.ranking import combined_fit, model_scores
+        from tether.services.ranking_reject import condition_model_identity
 
         read = self._presort_read
         scores: dict[int, float] = {}
+        models: dict[int, str] = {}  # the model behind each score, for a threshold reject
         used: list[str] = []
         for cid, session in self._model_sessions.items():
             if session.model is None:
                 continue
             try:
-                scores.update(model_scores(session.model, read))
+                own = model_scores(session.model, read)
             except ValueError as exc:
                 session.problem = f"it cannot score this project: {exc}"
                 continue
+            scores.update(own)
+            models.update(dict.fromkeys(own, condition_model_identity(session.model)))
             used.append(cid)
         if fit is None and not scores:
             text: Any = f"No model loaded: {reason}. The list is in file order."
@@ -4149,7 +4154,7 @@ class TetherShell:
                 text = values_refusal(what, self._feature_gap, read.detail)
             self._set_ranker_model(text, level)
             return
-        self._presort_fit = combined_fit(read, fit, scores)
+        self._presort_fit = combined_fit(read, fit, scores, models)
         self._file_order_gate.recheck()
         for gate in self._threshold_gates:
             gate.recheck()
@@ -4349,13 +4354,19 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
 
     def _read_prior_keys(self, path: Path) -> None:
-        """Read which molecules carry a provisional prior, for the seed weight (#644)."""
-        from tether.services.ranking_seed import prior_keys
+        """Read which molecules carry a provisional prior, and which seeds wait (#644, #1992)."""
+        from tether.gui.messages import Level
+        from tether.services.ranking_seed import prior_keys, waiting_seeds
 
         try:
             self._prior_keys = prior_keys(path)
         except Exception:  # noqa: BLE001 - the model area then counts no prior in this project
             self._prior_keys = {}
+        try:
+            self._pending_seeds = waiting_seeds(path)
+        except Exception as exc:  # noqa: BLE001 - the project is open; only this read failed
+            self._pending_seeds = {}
+            self._status(f"Ranker: the waiting seeds cannot be read: {exc}", Level.WARNING)
 
     def _close_model_sessions(self, *, keep: bool = False) -> None:
         """Release each model file's lock; ``keep`` keeps the models for the pre-sort."""
@@ -4405,16 +4416,14 @@ class TetherShell:
     def _model_write_blocked(self) -> str | None:
         """Why the project cannot take a model write now: another writer owns the file.
 
-        The gate of `_idealization_blocks_write`: an idealization replaces the project file
-        from a staged copy, so a ``/labels`` weight or a ``/models`` reference written meanwhile
-        would be lost.
+        The gate of `_idealization_blocks_write`: a background task can replace the project
+        file from a staged copy, so a ``/labels`` weight or a ``/models`` reference written
+        meanwhile would be lost.
         """
         import_page = getattr(self, "_import_page", None)
         if import_page is not None and import_page.writing:
             return _RELINK_RUNNING
-        if self._idealize_future is not None:
-            return "Idealize in progress; wait for it to finish"
-        return None
+        return self._running_task_reason()
 
     def _show_condition_model(self, row: int, *, selected: bool = False) -> None:
         """Show the model of the condition of list row ``row`` and the state of its actions.
@@ -4448,19 +4457,23 @@ class TetherShell:
         panel.set_actions(actions)
 
     def _seed_text(self, session: Any) -> str:
-        """The seed lines of the model area: the mark and the current weight (#644)."""
+        """The seed lines of the model area: the mark, the weight, a waiting seed (#644, #1992)."""
         from tether.services.ranking_seed import (
             condition_counts,
             pending_rows,
+            pending_seed_text,
             seed_summary,
             seed_weight_now,
         )
 
         model = None if session is None else session.model
         read = self._presort_read
-        if model is None or model.seed is None or read is None or self._project_path is None:
+        if session is None:
             return ""
         cid = session.condition_id
+        waiting = pending_seed_text(self._pending_seeds.get(cid), model)
+        if model is None or model.seed is None or read is None or self._project_path is None:
+            return waiting
         # A carried label that waits for review does not train, so it is not counted. The rows
         # last read stand while a background task runs: a retrain can end meanwhile (#2340).
         if not self._project_in_use():
@@ -4476,7 +4489,7 @@ class TetherShell:
         weight = seed_weight_now(
             model, self._project_path, open_n_human=n_human, open_n_seed=n_seed
         )
-        return seed_summary(model, weight)
+        return "\n".join(filter(None, (seed_summary(model, weight), waiting)))
 
     def _at_movie(self, movie: str | None) -> None:
         """A selection in another movie ends the movie before it: offer to retrain (#640)."""
@@ -4786,9 +4799,7 @@ class TetherShell:
         if reason is not None:
             self._retrain_refused(reason)
             return False
-        # A seed whose first fit did not finish is recorded by the fit that uses its labels.
-        seed = self._pending_seed(cid) if session.model is None else None
-        read = read_retrain(session, self._curation_project, video_id=movie, seed=seed)
+        read = read_retrain(session, self._curation_project, video_id=movie)
         if read.reason is not None:
             if read.needs_values and self._project_path is not None:
                 # An edit since the open, as of an analysis window, can take the values away.
@@ -4818,12 +4829,10 @@ class TetherShell:
         return True
 
     def _pending_seed(self, cid: str) -> Any | None:
-        """The record of a seed of ``cid`` in the open project whose model is not saved yet."""
-        record = self._pending_seeds.get(cid)
-        if record is None or self._project_path is None:
-            return None
-        same = Path(record.project) == Path(self._project_path).absolute()
-        return record if same else None
+        """The waiting seed of ``cid`` that its next fit records, else ``None`` (#1992)."""
+        session = self._model_sessions.get(cid)
+        model = None if session is None else session.model
+        return self._pending_seeds.get(cid) if model is None or model.seed is None else None
 
     def cancel_retrain(self) -> bool:
         """Ask a running retrain to stop; the saved model stays as it is."""
@@ -4842,9 +4851,10 @@ class TetherShell:
             self._follow_corrected_conditions()
         session = self._model_sessions.get(cid)
         level = Level.WARNING
+        waiting = self._pending_seed(cid) is not None  # before a save settles it
         kept = (
             " The seed labels stay; Retrain model fits on them and records the seed."
-            if self._pending_seed(cid) is not None
+            if waiting
             else ""
         )
         if outcome.state is TaskState.CANCELLED:
@@ -4875,11 +4885,11 @@ class TetherShell:
             if session.model is outcome.value:
                 level = Level.WARNING if note else Level.INFO
                 self._retrain_movie = None
-                seeded = self._pending_seed(cid) is not None
-                self._pending_seeds.pop(cid, None)
+                if waiting and self._project_path is not None:
+                    self._read_prior_keys(self._project_path)
                 done = (
                     f"seeded from condition {outcome.value.seed.source_condition}"
-                    if (kind == "seed" or seeded) and outcome.value.seed is not None
+                    if (kind == "seed" or waiting) and outcome.value.seed is not None
                     else "retrained"
                 )
                 text = (
@@ -4893,9 +4903,13 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
 
     def _resort_by_model(self, cid: str) -> None:
-        """Score condition ``cid`` by its model and sort every movie but the open one again."""
+        """Score condition ``cid`` by its model and sort every movie but the open one again.
+
+        Each score keeps the name of the model that gave it, for a threshold reject (#1920).
+        """
         from tether.gui.messages import Level
         from tether.services.ranking import PresortFit, combined_fit, model_scores
+        from tether.services.ranking_reject import condition_model_identity
 
         read = self._presort_read
         session = self._model_sessions.get(cid)
@@ -4915,17 +4929,24 @@ class TetherShell:
             if movie is not None and t.movie_id == movie
         }
         old = self._presort_fit
-        fit = combined_fit(read, old, {r: v for r, v in scores.items() if r not in keep})
+        models = dict.fromkeys(scores, condition_model_identity(session.model))
+        fit = combined_fit(read, old, {r: v for r, v in scores.items() if r not in keep}, models)
         if old is not None:  # the open movie keeps its scores and its places
             rank = {r: k for r, k in fit.rank_by_row.items() if r not in keep}
             score = {r: v for r, v in fit.score_by_row.items() if r not in keep}
             rank.update({r: old.rank_by_row[r] for r in keep if r in old.rank_by_row})
             score.update({r: old.score_by_row[r] for r in keep if r in old.score_by_row})
             fit = PresortFit(
-                rank_by_row=rank, score_by_row=score, n_train=old.n_train, n_good=old.n_good
+                rank_by_row=rank,
+                score_by_row=score,
+                n_train=old.n_train,
+                n_good=old.n_good,
+                model_by_row=fit.model_by_row,
             )
         self._presort_fit = fit
         self._file_order_gate.recheck()
+        for gate in self._threshold_gates:
+            gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
 
     def _load_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
@@ -5178,14 +5199,13 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive; a lost lock refuses
             self._status(f"{verb} failed: {exc}", Level.WARNING)
             return False
-        self._pending_seeds[cid] = written.record
         if self._project_path is not None:
             self._read_prior_keys(self._project_path)
         done = (
             f"{written.n_labels} seed labels of condition {cid} written ({written.n_accept} "
             f"accept, {written.n_reject} reject) at weight {written.weight:.4g}"
         )
-        read = read_retrain(session, project, video_id=None, seed=written.record)
+        read = read_retrain(session, project, video_id=None)
         if read.reason is not None:
             self._seed_unfitted(f"{done}, and the model was not fitted: {read.reason}")
             return False
@@ -5211,8 +5231,8 @@ class TetherShell:
     def _seed_unfitted(self, text: str) -> None:
         """Say that the seed labels are written and the model is not fitted yet (#644).
 
-        The labels stay as provisional priors: the next **Retrain model** of this run fits on
-        them and records the seed.
+        The labels stay as provisional priors, and the project keeps the seed's record: the
+        next **Retrain model** that finishes fits on them and records the seed (#1992).
         """
         from tether.gui.messages import Level
 
@@ -7045,9 +7065,20 @@ class TetherShell:
         hidden = self._section_hidden_docks()
         # A dock not built in this session keeps its stored place in Qt's state.
         docks = self._window_dock_names() | self._stored_docks
+        self._keep_side_widths()
+        sides = {area: side.value for side, area in self._side_areas().items()}
+        widths = {
+            section: {sides[area]: width for area, width in areas.items()}
+            for section, areas in self._section_widths.items()
+        }
         self._remember(
             lambda: preferences.record_layout(
-                geometry, state, self._preferences_file, section_hidden=hidden, docks=docks
+                geometry,
+                state,
+                self._preferences_file,
+                section_hidden=hidden,
+                docks=docks,
+                side_widths=widths,
             )
         )
 
@@ -7096,7 +7127,14 @@ class TetherShell:
                 Level.WARNING,
             )
             return
-        self._fitted_sections = None
+        areas = self._side_areas()
+        # A layout stored before #2289 names no widths: Curate keeps those that Qt restored.
+        widths = {CURATE_SECTION: {}} if stored.side_widths is None else stored.side_widths
+        self._section_widths = {
+            section: {areas[side]: sides[side] for side in areas if side in sides}
+            for section, sides in widths.items()
+        }
+        self._stored_sections = set(self._section_widths)
         self._stored_section_hidden = set(stored.section_hidden)
         self._stored_docks = set(stored.docks)
         self._enforce_sections(shown_by_section=self._stored_section_hidden)
@@ -7185,7 +7223,9 @@ class TetherShell:
             self._window.windowState() & ~(state.WindowMaximized | state.WindowFullScreen)
         )
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
-        self._fitted_sections = {}
+        self._section_widths = {}
+        self._fitted_sections = set()
+        self._stored_sections = set()
         self._enforce_sections(shown_by_section=every_dock)
         # The size last: the docks hidden above, all of them with no project open (#1931),
         # must not hold the window larger than a first start shows it.
@@ -7195,22 +7235,28 @@ class TetherShell:
         self._fit_section_docks(self._section)
 
     def _fit_section_docks(self, section_id: str) -> None:
-        """Give the docks of ``section_id`` the room their controls need (#1933).
+        """Give the docks of ``section_id`` the widths they had, or the room they need (#1933).
 
-        It runs while the default layout shows, once for each section, when the section
-        first shows in a shown window: before that, Qt has no sizes for the docks. Each side
-        dock area takes its widest dock's need, as far as the window has the room: the window
-        keeps its size, which `_first_size` chose for these docks (#2144). The docks
-        stacked in one area share its height as their controls ask. A dock the user floated
-        keeps its size. In Curate the page holds the traces, so it also keeps at least half
-        of the window (#1954). A section whose docks wait for a project is fitted once they
-        show (#1931).
+        It runs each time the section shows in a shown window: before that, Qt has no sizes
+        for the docks. A section that has shown before, in this session or in the one of the
+        stored layout, gets its widths back (#2289). For any other, each side dock area takes
+        its widest dock's need, as far as the window has the room: the window keeps its size,
+        which `_first_size` chose for these docks (#2144). The docks stacked in one area share
+        its height as their controls ask. A dock the user floated keeps its size. In Curate the
+        page holds the traces, so it also keeps at least half of the window (#1954). A section
+        whose docks wait for a project is fitted once they show (#1931).
         """
         from pyqtgraph.Qt import QtCore
 
-        if self._fitted_sections is None or not self._window.isVisible():
+        if not self._window.isVisible() or self._holds(section_id):
             return
-        if self._holds(section_id):
+        self._fitted_sections.add(section_id)
+        if section_id != CURATE_SECTION and self._section_widths.get(CURATE_SECTION) == {}:
+            # A layout stored before #2289, with Curate not shown yet: the sides still have the
+            # widths that Qt restored, and this section is about to change them.
+            self._section_widths[CURATE_SECTION] = self._side_widths(section_id)
+        if section_id in self._section_widths:
+            self._set_side_widths(section_id, self._section_widths[section_id])
             return
         stacks = self._side_stacks(section_id)
         widths = {
@@ -7227,7 +7273,7 @@ class TetherShell:
                 self._window.resizeDocks(
                     stack, self._stack_heights(stack, widths[area]), QtCore.Qt.Orientation.Vertical
                 )
-        self._fitted_sections[section_id] = widths
+        self._section_widths[section_id] = widths
 
     @staticmethod
     def _dock_content(dock: Any) -> Any:
@@ -7305,6 +7351,16 @@ class TetherShell:
             narrowed[area] = max(narrowed[area] - over, min(least, narrowed[area]))
         return narrowed
 
+    @staticmethod
+    def _side_areas() -> dict[DockArea, Any]:
+        """Qt's dock area of each side of the window."""
+        from pyqtgraph.Qt import QtCore
+
+        return {
+            side: getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
+            for side in (DockArea.LEFT, DockArea.RIGHT)
+        }
+
     def _side_stacks(self, section_id: str) -> dict[Any, list[Any]]:
         """The shown docks of each side area of ``section_id``, one for each tab group.
 
@@ -7312,8 +7368,6 @@ class TetherShell:
         the sizes they had hidden. So is each dock, from its content out: one whose text was
         just written still asks for the size of its old text (#1954).
         """
-        from pyqtgraph.Qt import QtCore
-
         for dock in self._section_docks[section_id]:
             content = self._dock_content(dock)
             if content.layout() is not None:
@@ -7321,10 +7375,7 @@ class TetherShell:
             dock.widget().updateGeometry()
             dock.layout().activate()
         self._window.layout().activate()
-        sides = {
-            getattr(QtCore.Qt.DockWidgetArea, side.qt_name)
-            for side in (DockArea.LEFT, DockArea.RIGHT)
-        }
+        sides = set(self._side_areas().values())
         stacks: dict[Any, list[Any]] = {}
         for dock in self._section_docks[section_id]:
             area = self._window.dockWidgetArea(dock)
@@ -7345,15 +7396,19 @@ class TetherShell:
     def _keep_side_widths(self) -> None:
         """Keep the widths the current section shows with, the user's own included (#1933).
 
-        Read as the section is left and as a project closes, before its docks go (#1931).
+        Read as the section is left, as a dock joins it, as a project closes, before its docks
+        go (#1931), and as the layout is stored. A side whose docks are all closed keeps the
+        width it had.
         """
         if (
-            self._fitted_sections is not None
-            and self._section in self._fitted_sections
+            self._section in self._fitted_sections
             and self._window.isVisible()
             and not self._holds(self._section)
         ):
-            self._fitted_sections[self._section] = self._side_widths(self._section)
+            self._section_widths[self._section] = {
+                **self._section_widths.get(self._section, {}),
+                **self._side_widths(self._section),
+            }
 
     def _set_side_widths(self, section_id: str, widths: dict[Any, int]) -> None:
         """Give each side dock area of ``section_id`` its width in ``widths``."""
@@ -7539,10 +7594,11 @@ class TetherShell:
         it is frozen while idealization owns HDF5 as well (#346, ADR-0112). It needs no
         writable session: it writes its own files under each one's writer lock.
         """
-        enabled = self._curation_read_only_reason is None and self._idealize_future is None
+        running = self._running_task_reason()
+        enabled = self._curation_read_only_reason is None and running is None
         self._unreject_button.setEnabled(enabled)
-        if self._idealize_future is not None:
-            off = "Not available: Idealize in progress; wait for it to finish."
+        if running is not None:
+            off = f"Not available: {running}."
         else:
             off = f"Not available: the project is read-only: {self._curation_read_only_reason}"
         self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
@@ -7556,8 +7612,8 @@ class TetherShell:
             why = "" if enabled else self._correction_write_unavailable()
             set_menu_reason(entry, f"Not available: {why}." if why else "")
         self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
-        self._act_import_deeplasi.setEnabled(self._idealize_future is None)
-        self._act_import_analysis.setEnabled(self._idealize_future is None)
+        self._act_import_deeplasi.setEnabled(running is None)
+        self._act_import_analysis.setEnabled(running is None)
         self._manual_factor_gate.recheck()
         if self._finish_review_gate is not None:
             self._finish_review_gate.recheck()
@@ -7567,6 +7623,22 @@ class TetherShell:
             if gate is not None:
                 gate.recheck()
         self._sync_extraction_project()
+
+    def _running_task_reason(self) -> str | None:
+        """Why an action waits for the task that runs on the shell's service, else ``None``.
+
+        The service runs the project fit, and also the correction pass, an export, the feature
+        values and an extraction into the open project. The text names idealization unless the
+        task is known to be another one (#2227).
+        """
+        from tether.gui.idealize_project import ProjectFit
+
+        if self._idealize_future is None:
+            return None
+        task = self._tasks.active
+        if task is None or isinstance(task.context, ProjectFit):
+            return "Idealize in progress; wait for it to finish"
+        return "a background task is running; wait for it to finish"
 
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.
@@ -7578,9 +7650,10 @@ class TetherShell:
         if import_page is not None and import_page.writing:
             self._status(f"{feature} unavailable: {_RELINK_RUNNING}")
             return True
-        if self._idealize_future is None:
+        running = self._running_task_reason()
+        if running is None:
             return False
-        self._status(f"{feature} unavailable: Idealize in progress; wait for it to finish")
+        self._status(f"{feature} unavailable: {running}")
         return True
 
     def load_project(
@@ -7636,8 +7709,9 @@ class TetherShell:
         from tether.services.movies import ProjectMovies, read_project_movies
         from tether.services.notices import conflict_copy_warning
 
-        if self._idealize_future is not None:
-            self._status("Open project unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"Open project unavailable: {running}")
             return None
         if self._session_project is not None and self._curation_project is None:
             self._status("Open project unavailable: waiting to release the prior session lock")
@@ -7838,8 +7912,8 @@ class TetherShell:
         self._failure_declined = None
         # The project being replaced keeps the molecule it shows now (#628).
         self._remember_position()
-        if not reusing_session:  # another project, or this one opened anew: as Close project
-            self._pending_seeds = {}
+        self._pending_seeds = {}  # read again with the model sessions
+        read_again = self._project_path == Path(proj_path)
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
@@ -7898,6 +7972,8 @@ class TetherShell:
         self._status(self._with_no_path_note(f"Opened {name}{mode_suffix} — {detail}"))
         if not analysis_only:
             self._report_damaged_frame_times(damaged_frame_times)
+        if read_again:
+            self._read_again_line = self._messages.latest
         return project
 
     def _report_damaged_frame_times(self, damaged: Mapping[str, str]) -> None:
@@ -8019,8 +8095,9 @@ class TetherShell:
         from tether.project.lock import LockedError, RecoveryAction
 
         label = "Recover" if action is RecoveryAction.RECOVER else "Take over"
-        if self._idealize_future is not None:
-            self._status(f"{label} unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"{label} unavailable: {running}")
             return None
         recovery = self._lock_recovery
         path = self._project_path
@@ -8500,6 +8577,7 @@ class TetherShell:
                 dock.close()
             setattr(self, dock_attr, None)
             setattr(self, widget_attr, None)
+        self._fit_again(CURATE_SECTION)
         self._forget_similar()
 
     def _open_project_dialog(self) -> None:  # pragma: no cover - interactive file dialog
@@ -8574,6 +8652,7 @@ class TetherShell:
         readiness read; while that read fails, its corrected E stays off. Analyze reads the
         store itself.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.services.corrections import corrected_view_refusal
 
         if self._project_path is None:
@@ -8581,7 +8660,7 @@ class TetherShell:
         elif self._readiness is None:
             refusal = _UNREAD_CORRECTION_STATE_TEXT
         else:
-            refusal = corrected_view_refusal(self._readiness.correction_state)
+            refusal = refusal_words(corrected_view_refusal(self._readiness.correction_state))
         trace_refusal = refusal
         if refusal is None:
             if self._traces_layer == "raw":
@@ -8659,8 +8738,8 @@ class TetherShell:
     def close_project(self) -> bool:
         """Close the open project and release its session lock; show the start page.
 
-        Refused (returns ``False`` with a status message) while idealization owns the
-        store, as [`load_project`][] is. The lock release takes the same nonce-safe
+        Refused (returns ``False`` with a status message) while a background task runs, as
+        [`load_project`][] is. The lock release takes the same nonce-safe
         route as a lock-loss fallback: a transient failure keeps the handle and the
         release timer retries it. It also closes the summary of the last correction
         pass, so [`correction_summary`][] is ``None`` afterwards (#1393).
@@ -8668,8 +8747,9 @@ class TetherShell:
         if self._project_path is None:
             self._status("Close project: no project is open")
             return False
-        if self._idealize_future is not None:
-            self._status("Close project unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"Close project unavailable: {running}")
             return False
         name = self._project_path.name
         self._remember_position()
@@ -9520,13 +9600,14 @@ class TetherShell:
         [`PASS_STATES`][tether.services.corrections.PASS_STATES] and no manual factor
         ([`pass_refusal`][tether.services.corrections.pass_refusal], read now, with no lock).
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.services.corrections import pass_refusal
 
         reason = self._correction_write_unavailable()
         if reason is not None or self._curation_project is None:
             return reason
         try:
-            return pass_refusal(self._curation_project.path)
+            return refusal_words(pass_refusal(self._curation_project.path))
         except Exception as exc:  # noqa: BLE001 - a state that cannot be read refuses the pass
             return f"the correction state could not be read: {exc}"
 
@@ -9633,7 +9714,7 @@ class TetherShell:
 
     def _finish_correction_pass(self, outcome: TaskOutcome) -> None:
         """Apply a finished correction pass on the main thread: show it, or say why not."""
-        from tether.gui.corrected_review import state_words
+        from tether.gui.corrected_review import refusal_words, state_words
         from tether.gui.corrections import BANNER_FAILURE
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
@@ -9645,7 +9726,8 @@ class TetherShell:
             # A lost lock is one way to fail: the refresh turns the window read-only then,
             # and does nothing while the lock is still held.
             self._refresh_project_lock()
-            self._status(f"Correction pass failed: {outcome.error}", Level.ERROR)
+            why = refusal_words(str(outcome.error))
+            self._status(f"Correction pass failed: {why}", Level.ERROR)
             return
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # a changed correction method makes a fit stale (#1423)
@@ -9932,6 +10014,7 @@ class TetherShell:
         service bound to the session lock, as [`run_correction_pass`][] does. A refusal is a
         status message and starts nothing.
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.services.corrections import apply_override, override_refusal
 
         verb = "Enter α and γ"
@@ -9941,12 +10024,14 @@ class TetherShell:
         project = self._curation_project
         if reason is None and project is not None:
             try:
-                reason = override_refusal(
-                    project.path,
-                    condition_id=condition_id,
-                    alpha=alpha,
-                    gamma=gamma,
-                    source=source,
+                reason = refusal_words(
+                    override_refusal(
+                        project.path,
+                        condition_id=condition_id,
+                        alpha=alpha,
+                        gamma=gamma,
+                        source=source,
+                    )
                 )
             except Exception as exc:  # noqa: BLE001 - a store that cannot be read refuses
                 reason = f"the project could not be read: {exc}"
@@ -9999,7 +10084,7 @@ class TetherShell:
 
     def _finish_manual_factors(self, outcome: TaskOutcome) -> None:
         """Apply finished manual factors on the main thread: say what changed, or why not."""
-        from tether.gui.corrected_review import state_words
+        from tether.gui.corrected_review import refusal_words, state_words
         from tether.gui.corrections import condition_label
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
@@ -10010,7 +10095,8 @@ class TetherShell:
         if outcome.state is not TaskState.DONE:
             self._refresh_project_lock()
             self.sync_correction_failure_banner()
-            self._status(f"Enter α and γ failed: {outcome.error}", Level.ERROR)
+            why = refusal_words(str(outcome.error))
+            self._status(f"Enter α and γ failed: {why}", Level.ERROR)
             return
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # a changed factor makes a fit stale (#1423)
@@ -10086,6 +10172,7 @@ class TetherShell:
         after a write that succeeded. A refusal before the write, or a failed write, is a
         status message; the dock and the banner read the project again either way (#930).
         """
+        from tether.gui.corrected_review import refusal_words
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
@@ -10109,7 +10196,7 @@ class TetherShell:
         def settle(error: object | None, result: Any = None) -> None:
             if error is not None:
                 self._refresh_project_lock()
-                self._status(f"{label} failed: {error}", Level.ERROR)
+                self._status(f"{label} failed: {refusal_words(str(error))}", Level.ERROR)
             self._queue_readiness_refresh()
             self._queue_states_refresh()  # a changed factor makes a fit stale (#1423)
             self._refresh_corrections()
@@ -10577,7 +10664,7 @@ class TetherShell:
 
     def _threshold_reject_unavailable(self) -> str | None:
         """Why **Threshold-reject…** is off: the ranker has no scores for this list."""
-        if self._presort_fit is not None:
+        if self._presort_fit is not None and self._presort_fit.score_by_row:
             return None
         return (
             "Not available: the ranker has no scores for this list. A threshold reject "
@@ -10673,7 +10760,7 @@ class TetherShell:
         Never automatic: it acts only after a confirmation that states the count, and the
         count written is the count confirmed. The movie is ``movie_id``, else the selected
         molecule's. Each molecule gets a human reject with the reason ``threshold``, the
-        threshold and the model's identity, through
+        threshold and the identity of the model that scored it, through
         [`threshold_reject_held`][tether.services.ranking_reject.threshold_reject_held]; an
         accepted or rejected molecule never changes. The action is one step on the undo
         list: **Edit → Undo threshold-reject** writes every molecule back, by new rows.
@@ -10691,7 +10778,7 @@ class TetherShell:
 
         verb = "Threshold-reject"
         fit = self._presort_fit
-        if fit is None:
+        if self._threshold_reject_unavailable() is not None:
             self._status(f"{verb} unavailable: the ranker has no scores for this list")
             return 0
         writable = self._writable_project(verb)
@@ -10716,7 +10803,7 @@ class TetherShell:
             return 0
         keys = [c.molecule_key for c in candidates]
         before = {k: _read_or_none(lambda k=k: curation_snapshot(project.path, k)) for k in keys}
-        model = model_identity(fit)
+        models = {c.molecule_key: model_identity(fit, c.row) for c in candidates}
         failure: Exception | None = None
         logged: tuple[str, ...] = ()
         try:
@@ -10725,7 +10812,7 @@ class TetherShell:
                 project,
                 keys,
                 threshold=threshold,
-                model=model,
+                model=models,
                 by=self._curator_name,
             ).rejected
         except RequestRefused as exc:
@@ -10757,7 +10844,7 @@ class TetherShell:
             rows,
             f"threshold-reject of {len(written)} molecule{'s' if len(written) != 1 else ''}",
             threshold=threshold,
-            model=model,
+            models=models,
         )
         view = self._molecule_view
         for key in written:
@@ -10841,15 +10928,15 @@ class TetherShell:
         description: str,
         *,
         threshold: float,
-        model: str,
+        models: Mapping[str, str],
     ) -> None:
         """Put a threshold reject of ``keys`` on the undo list as one step (#643).
 
         ``before`` is each molecule's state before the action and ``rows`` its
         ``/molecules`` row. When a state cannot be read, the action is stored but cannot be
         undone, and the entries of its molecules leave both lists. A redo gives a molecule
-        whose reason was not stored the ``threshold`` and ``model`` of the action, never the
-        ``unspecified`` that its state reads (#2305).
+        whose reason was not stored the ``threshold`` of the action and its own model of
+        ``models``, never the ``unspecified`` that its state reads (#2305).
         """
         from tether.services.ranking_reject import with_threshold_reason
 
@@ -10864,7 +10951,7 @@ class TetherShell:
             self._sync_undo_actions()
             return
         whole = tuple(
-            (key, with_threshold_reason(snap, threshold=threshold, model=model))
+            (key, with_threshold_reason(snap, threshold=threshold, model=models[key]))
             for key, snap in after
         )
         entry = UndoEntry(
@@ -12606,7 +12693,9 @@ class TetherShell:
             trace = self._trace_dock.trace
             own = stored.path[trace.frame_offset : trace.frame_offset + trace.n_frames]
             try:
-                self._trace_dock.set_idealization(own, stored.model_name)
+                self._trace_dock.set_idealization(
+                    own, stored.model_name, left_out_by=stored.left_out_by
+                )
                 return None, True
             except ValueError:  # not one level for each frame of the trace
                 reason: str | None = (
@@ -12698,6 +12787,7 @@ class TetherShell:
             IdealizeProjectDialog,
             located_sidecar,
             read_fit_facts,
+            read_origins,
         )
         from tether.services.curation_finish import undecided_rules
         from tether.services.ranking_reject import rejected_counts
@@ -12716,6 +12806,7 @@ class TetherShell:
             rejected = rejected_counts(project, facts.conditions)
             # The rule of each choice's undecided molecules, which the dialog states (#1927).
             undecided = undecided_rules(project, facts.conditions)
+            origins = read_origins(project)
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the read failure
             self._status(f"Idealize project unavailable: {exc}")
             return None
@@ -12726,6 +12817,8 @@ class TetherShell:
             exclude_rejected=self._exclude_rejected,
             rejected=rejected,
             undecided=undecided,
+            origins=origins,
+            read_plan=lambda fit: self._plan_conditions(project, fit),
             sidecar_python=located_sidecar(),
             on_run=lambda fit: self._idealize_from_dialog(project, fit),
             on_show_analyze=self._show_idealized_in_analyze,
@@ -12745,6 +12838,19 @@ class TetherShell:
         dialog.dialog.setModal(False)
         dialog.dialog.show()
         return dialog
+
+    def _plan_conditions(self, project: Any, fit: Any) -> Any:
+        """Read what *fit* by condition would do, for the open dialog (#2223).
+
+        HDF5 refuses a write while the same process reads the file, so nothing is read while a
+        task has the project; the dialog then follows it once the task has ended.
+        """
+        from tether.gui.idealize_project import condition_plan
+
+        if self._project_in_use():
+            self._read_when_free(self._refresh_idealize_rule)
+            raise RuntimeError("a background task is running; wait for it to finish")
+        return condition_plan(project, fit)
 
     def idealize_for_plot(self) -> Any | None:
         """Do what Analyze's **Idealize now…** does (#1978); return the dialog.
@@ -12825,6 +12931,8 @@ class TetherShell:
                 fit = dataclasses.replace(fit, sidecar_python=str(located))
         label = METHOD_LABELS.get(fit.method, fit.method)
         what = f"Refitting the stale {fit.method} model" if fit.stale_only else "Idealizing project"
+        if fit.conditions:
+            what = "Idealizing each condition"
         self._status(f"{what} ({label})…")
         tracker = FitProgress(fit)
         idealizer = self._idealizer
@@ -12852,12 +12960,14 @@ class TetherShell:
         """Apply a finished project fit on the main thread: report it and draw the step line."""
         from tether.gui.idealize_project import (
             SIDECAR_REMEDY,
+            conditions_message,
             outcome_message,
             skipped_molecules,
             stored_model,
         )
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
+        from tether.services.condition_fits import FAILED, SAVED, ConditionFitsResult
         from tether.services.idealize import SidecarUnavailable
 
         # The service has already stopped the timer, restored the cursor and stopped the
@@ -12891,29 +13001,58 @@ class TetherShell:
                 dialog.show_failed(plain, self._idealization_names())
             return
         result = outcome.value
+        # A run that makes several models can end with some of them saved (#2223).
+        several = isinstance(result, ConditionFitsResult)
+        if several:
+            names = [one.model_name for one in result.in_state(SAVED)]
+            if result.unsaved:
+                self._refresh_project_lock()
+        else:
+            stored = stored_model(result)
+            names = [] if stored is None else [stored.model_name]
         self._queue_readiness_refresh()
         self._queue_states_refresh()  # the rows now have a fit
-        stored = stored_model(result)
-        if self._idealize_for_plot and stored is not None:
+        if self._idealize_for_plot and names:
             # The plot asked for this fit, so it reads the model the fit wrote (#1978).
             with suppress(KeyError):
-                self._analysis_section.read_new_fit(stored.model_name)
+                self._analysis_section.read_new_fit(names[0])
         self._queue_analysis_refresh()  # a model-derived plot may read the new fit
-        self._status(outcome_message(fit, result))
-        if dialog is not None:
-            try:
-                keys = [trace.molecule_key for trace in self._traces]
-                skipped = skipped_molecules(self._curation_project, fit, result, keys)
-            except Exception:  # noqa: BLE001 - the summary must not hide the result
-                skipped = {}
-            dialog.show_finished(fit, result, skipped)
-        if stored is not None:
-            self._show_state_counts(stored)
+        if several:
+            self._status(
+                conditions_message(fit, result), Level.ERROR if result.in_state(FAILED) else None
+            )
+            if dialog is not None:
+                dialog.show_conditions(fit, result)
+            for name in names:
+                self._show_state_counts_of(name)
+        else:
+            self._status(outcome_message(fit, result))
+            if dialog is not None:
+                try:
+                    keys = [trace.molecule_key for trace in self._traces]
+                    skipped = skipped_molecules(self._curation_project, fit, result, keys)
+                except Exception:  # noqa: BLE001 - the summary must not hide the result
+                    skipped = {}
+                dialog.show_finished(fit, result, skipped)
+            if stored is not None:
+                self._show_state_counts(stored)
         # The shown molecule's path, read from the project as a selection reads it (#2132).
         self._show_stored_path(self._molecule_list.currentRow())
         said = self._with_no_path_note(self.status_message)
         if said != self.status_message:
             self._status(said)
+
+    def _show_state_counts_of(self, model_name: str) -> None:
+        """Fill the **States** column from a model that a run of several saved (#2223)."""
+        project = self._curation_project
+        if project is None:
+            return
+        try:
+            stored = project.read_idealization(model_name)
+        except Exception as exc:  # noqa: BLE001 - a failed read must not hide the result
+            self._status(f"Idealize project: the state counts cannot be shown: {exc}")
+            return
+        self._show_state_counts(stored)
 
     def _show_state_counts(self, stored: Any) -> None:
         """Fill the list's **States** column from the model a fit wrote (#1972).
@@ -12978,13 +13117,11 @@ class TetherShell:
         # Qt has sizes for the docks once the window shows, and the window has its first
         # size once the events of the show are handled; a resize before then is lost
         # (#1933).
-        from pyqtgraph.Qt import QtCore
-
-        QtCore.QTimer.singleShot(0, self._window, self._fit_shown_section)
+        self._fit_timer.start(0)
 
     def _fit_shown_section(self) -> None:
         """Fit the current section's docks, unless it was fitted already (#1933)."""
-        if self._fitted_sections is not None and self._section not in self._fitted_sections:
+        if self._section not in self._fitted_sections:
             self._fit_section_docks(self._section)
 
     def close(self) -> None:
@@ -13020,6 +13157,7 @@ class TetherShell:
         self._lock_release_timer.stop()
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
+        self._fit_timer.stop()
         self._held_reads.clear()
         future = self._idealize_future
         writable_project = self._curation_project

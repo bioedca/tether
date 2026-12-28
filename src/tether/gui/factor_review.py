@@ -674,6 +674,7 @@ class FactorReviewDock:
         return _NO_PROJECT if evidence is None else None
 
     def _confirm_rule(self) -> str | None:
+        from tether.gui.corrected_review import refusal_words
         from tether.services.correction_evidence import confirm_refusal, frozen_refusal
 
         if self._bleedthrough is None:
@@ -687,8 +688,8 @@ class FactorReviewDock:
                 self._bt_source.currentText(),
                 self._bt_reference.text(),
             )
-            reason = confirm_refusal(*values) or frozen_refusal(
-                self._bleedthrough, self._bt_condition.currentData(), *values
+            reason = confirm_refusal(*values) or refusal_words(
+                frozen_refusal(self._bleedthrough, self._bt_condition.currentData(), *values)
             )
         return reason
 
@@ -721,9 +722,11 @@ class FactorReviewDock:
         return self._decide_rule(include=True)
 
     def _approve_rule(self) -> str | None:
+        from tether.gui.corrected_review import refusal_words
+
         if self._gamma is None:
             return _NO_PROJECT
-        return self._write_unavailable() or self._gamma.refusal
+        return self._write_unavailable() or refusal_words(self._gamma.refusal)
 
     def _donor_only_rule(self) -> str | None:
         if self._blocked is None:

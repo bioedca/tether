@@ -37,6 +37,12 @@ pytest.importorskip("h5py")
 
 from test_deposit_zenodo import _DEPOSIT, _ORDER, _TOKEN, _package, _Replay  # noqa: E402, PLC2701
 from test_package_check import _project  # noqa: E402, PLC2701
+from test_recipe import (  # noqa: E402, PLC2701
+    _recipe,
+    _replace_run,
+    _split_as_the_shell_does,
+    _step,
+)
 from tether.cli import _command_line, main  # noqa: E402, PLC2701 - the quoting rule
 from tether.deposit import token_store  # noqa: E402
 from tether.deposit.metadata import Author, DepositMetadata, write_metadata_file  # noqa: E402
@@ -50,6 +56,7 @@ from tether.deposit.zenodo import (  # noqa: E402
 from tether.project import Project  # noqa: E402
 from tether.project.deposits import read_deposits, record_draft, record_publication  # noqa: E402
 from tether.services import deposit as service  # noqa: E402
+from tether.services.recipe import ApprovalStop  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -600,6 +607,134 @@ def test_the_errors_of_a_metadata_file_keep_one_line_each(
     assert "Run\\xa07" in head and head.endswith("has errors, so nothing was sent:")
     names = ("title", "description")
     assert errors == [f"  {name}: give the {name} of the record" for name in names]
+
+
+# --- the deposit steps of a recipe (#2454) ----------------------------------------------------
+
+
+def _recipe_of(name: str, project: Path, package: Path, folder: Path) -> str:
+    """The path of a recipe with one step, ``deposit name`` on the sandbox site."""
+    fields: dict[str, object] = {"project": str(project), "package": str(package), "sandbox": True}
+    if name == "draft":
+        fields["metadata"] = str(_metadata(folder / "metadata.json"))
+    path = folder / "recipe.json"
+    path.write_text(_recipe(_step(f"deposit {name}", **fields)), encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize("name", ["draft", "upload", "reconcile"])
+def test_tether_run_and_status_show_a_refusal_of_zenodo_as_one_line_of_text(
+    name: str,
+    tmp_path: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    project, package = _setup(tmp_path)
+    if name != "draft":
+        _with_draft(project, package)
+    site = _Site(monkeypatch, package, f"cli-{name}", change=_refusal)
+    refusal = "HTTP 403: No µ access.\\x1b[2J\\r\\nDeposit 7: published"
+
+    assert main(["run", _recipe_of(name, project, package, tmp_path)]) == 1
+    out, err = capsys.readouterr()
+    line = out.removesuffix("\n")
+    assert line.startswith(f"step 1/1 deposit {name}: failed: ") and line.endswith(refusal)
+    assert line.isprintable() and err.removesuffix("\n").isprintable()
+    assert site.done()
+    if name == "reconcile":  # it only reads the project, so the project stores no job
+        return
+
+    assert main(["status", str(project)]) == 0
+    lines = capsys.readouterr().out.removesuffix("\n").split("\n")
+    assert all(line.isprintable() for line in lines)
+    (job,) = [line for line in lines if f" deposit {name}: failed, " in line]
+    assert job.endswith(refusal)
+    assert main(["status", "--json", str(project)]) == 0  # the stored error does not change
+    (stored,) = json.loads(capsys.readouterr().out)["jobs"]
+    assert stored["error"].endswith(f"No µ access.{_CLEAR}\r\nDeposit 7: published")
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_tether_run_keeps_the_command_of_a_draft_error_as_it_is_quoted(
+    recorded: bool,  # noqa: FBT001 - a test parameter
+    tmp_path: Path,
+    token: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    folder = tmp_path / "Run\N{NO-BREAK SPACE}7"
+    project, package = _setup(folder)
+
+    def change(replay: _Replay) -> None:
+        refused = {"status": 403, "json": {"message": f"Not now.{_CLEAR}"}}
+        replay.exchanges[-1]["response"] = refused
+
+    def not_recorded(*args: object) -> None:
+        raise OSError(f"Not now.{_CLEAR}")
+
+    if not recorded:
+        monkeypatch.setattr("tether.project.deposits.record_draft", not_recorded)
+    _Site(monkeypatch, package, "cli-draft", change=change)
+    recipe = _recipe_of("draft", project, package, folder)
+    assert main(["run", recipe]) == 1
+    out, err = capsys.readouterr()
+    error, command = out.splitlines()
+    assert "Not now.\\x1b[2J" in error and error.isprintable()
+    metadata = str(folder / "metadata.json")
+    assert _shell_words(command, tmp_path) == [
+        "deposit", "draft", str(project), str(package), "--metadata", metadata,
+        "--deposit-id", str(_DEPOSIT), "--sandbox",
+    ]  # fmt: skip
+    resume = err.removesuffix("\n").rpartition(" continue with ")[2]
+    assert _split_as_the_shell_does(resume) == ["tether", "run", recipe, "--resume"]
+
+    # tether status shows the whole error, with the command, on the line of the job.
+    assert main(["status", str(project)]) == 0
+    lines = capsys.readouterr().out.removesuffix("\n").split("\n")
+    assert all(line.isprintable() for line in lines)
+    (job,) = [line for line in lines if " deposit draft: failed, " in line]
+    assert "Not now.\\x1b[2J" in job and "\\n  tether deposit draft " in job
+
+
+def test_a_stop_of_tether_run_is_shown_as_text_and_its_commands_keep_their_paths(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    folder = tmp_path / "Run\N{NO-BREAK SPACE}7"
+    project, package = _setup(folder)
+    report = str(folder / "gamma.json")
+
+    def stop(request: Any, **_observers: object) -> None:
+        raise ApprovalStop(
+            "gamma.approve", "c 1", project=request.project, report=report, reason=f"no{_CLEAR}"
+        )
+
+    _replace_run(monkeypatch, "deposit upload", stop)
+    recipe = _recipe_of("upload", project, package, folder)
+    assert main(["run", recipe]) == 4
+    out, err = capsys.readouterr()
+    why = "stopped at approval step 'gamma.approve' for 'c 1': no\\x1b[2J"
+    assert out == f"step 1/1 deposit upload: stopped: {why}\n"
+    first, _evidence, approve, resume = err.splitlines()
+    assert first == f"tether run: {why}."
+    assert _split_as_the_shell_does(approve.removeprefix("  approve:  ")) == [
+        "tether", "approve", str(project), "gamma.approve", "--subject", "c 1", "--report", report,
+    ]  # fmt: skip
+    assert _split_as_the_shell_does(resume.removeprefix("  continue: ")) == [
+        "tether", "run", recipe, "--resume",
+    ]  # fmt: skip
+
+
+def test_the_plan_of_tether_run_is_shown_as_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """The plan of a resumed run holds the message of a skipped step, and the paths."""
+    project, package = _setup(tmp_path / "Run\N{NO-BREAK SPACE}7")
+    recipe = _recipe_of("upload", project, package, tmp_path)
+    assert main(["run", recipe, "--dry-run"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert all(line.isprintable() for line in lines)
+    assert any(line.startswith("  project: ") and "Run\\xa07" in line for line in lines)
 
 
 def test_status_shows_a_draft_as_zenodo_shows_it(

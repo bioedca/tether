@@ -242,6 +242,7 @@ def _append(
     the project, and the ``movie_id`` of the project's movie with ``movie``'s content
     when another writer appended it since the read before the lock (``None`` otherwise).
     """
+    from tether.project.batch_inputs import _is_free  # noqa: PLC0415, PLC2701
     from tether.project.extract import add_movie_to_project, extract_movie  # noqa: PLC0415
     from tether.project.lock import publish_lock  # noqa: PLC0415
 
@@ -255,7 +256,7 @@ def _append(
         "confirm_optics": request.confirm_optics,
         **settings,
     }
-    if not os.path.lexists(project):
+    if _is_free(project):
         # A new path is published only while it is still absent, so no lock is needed;
         # a project that appeared meanwhile is refused, never replaced (as batch --into).
         return extract_movie(movie, project, **kwargs), True, None
@@ -365,13 +366,15 @@ def _verdicts(
 
 
 def _import_one(request: ImportRequest, movie: str, settings: dict[str, Any]) -> ImportedMovie:
+    from tether.project.batch_inputs import _is_free  # noqa: PLC0415, PLC2701
     from tether.project.sources import read_sources  # noqa: PLC0415
     from tether.services.movie_import import read_frame_times  # noqa: PLC0415
 
     project = Path(request.into)
-    if os.path.lexists(project):
+    existing = None
+    if not _is_free(project):
         _refuse_non_project(project)
-    existing = _present(request, movie)
+        existing = _present(request, movie)
     if existing is None:
         summary, created, existing = _append(request, movie, settings)
     check: DonorSideCheck | None = None
@@ -426,7 +429,9 @@ def run(request: ImportRequest) -> ImportResult:
     unreadable file, a file that the ``adapter`` reader does not open, an ``into`` that is not
     a project) is an [`ImportFailure`][] and leaves the project as it was; a movie already in
     the project is skipped, not appended again. An ``into`` that is not a project is refused
-    before its writer lock is taken, so no lock file is left beside it (#1662).
+    before its writer lock is taken, so no lock file is left beside it (#1662). The empty
+    file that a killed publish left counts as absent, so the first movie creates the
+    project there (#2366).
     """
     from tether.project.extract import ExtractionError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415

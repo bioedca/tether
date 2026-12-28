@@ -174,6 +174,14 @@ The FRET plot names the model of the line at its top left, for example
 `Idealized path: vbconhmm`. When several stored models fitted the molecule, the line is from the
 model that was written last. So two molecules can show lines from different models.
 
+A newer fit can leave a molecule out, for example because you rejected it. The line is then still
+from the older fit, and the plot says so:
+`Idealized path: WT_vbconhmm (older fit; WT_vbconhmm_2 left this molecule out)`. Only a newer fit of
+the whole project, or of the condition of the molecule, gives this note.
+
+A fit of the whole project gives the note only when it has molecules of more than one condition.
+One of these must be the condition of the molecule.
+
 Press the S key, or choose **Curation → Show idealized path**, to
 hide or show the path and its lines. This changes the view only. The path stays in the project.
 
@@ -385,10 +393,10 @@ least one accept and one reject of the condition. The dock says how many labels 
 Sometimes the model is saved but the project cannot record it. The dock then says so. The
 new model still sorts the next movies.
 
-Only the condition-owner curator saves the model. The application takes the model file's lock
-when it loads the model. When another session holds the lock, **Retrain model** is off. The
-dock and its tooltip name the session that holds it. The model still sorts the list. A
-project that is open read-only cannot retrain either.
+Only the session that holds the model's lock can save the model. The application takes the
+lock when it loads the model. When another session holds the lock, **Retrain model** is off.
+The dock and its tooltip name that session and say when it last renewed the lock. The model
+still sorts the list. A project that is open read-only cannot retrain either.
 
 When you [correct a condition](#name-the-conditions), the dock follows it. After you close the
 **Conditions** window, the dock shows the corrected condition and its model. **Retrain model**
@@ -438,9 +446,15 @@ labels and your labels. Each seed label has the weight w₀ / (1 + n), where n i
 your labels of the condition.
 
 The fit cannot always run at once. For example, all the seed labels can be accepts, and the
-condition then has no reject. The seed labels stay in the label log. Give the labels that the
-fit needs, then select **Retrain model**. That fit records the seed, as the first fit does. Do
-this before you close the project: a model fitted after that does not record the seed.
+condition then has no reject. The seed labels stay in the label log, and the project keeps the
+record of the seed. The **Ranker** dock says that the seed is not in a model yet.
+
+Give the labels that the fit needs, then select **Retrain model**. That fit records the seed, as
+the first fit does. You can close the project before that, and do it in a later session.
+
+You can also select **Load model…** before that fit. If the model that you load has no seed
+record, its next retrain records the seed. If it has one, it keeps its own, and the project keeps
+the record of your seed.
 
 The **Ranker** dock then marks the model "Seeded from" the other condition. It states the
 weight of each seed label now, and of all of them together. The weight changes with each label
@@ -760,6 +774,8 @@ stays one key. A reject with no choice records the reason `unspecified`. The rej
 molecule that is rejected already keeps the reason it has.
 
 The **Reject reason** row under the plots shows the reason of the selected molecule's reject.
+Point at the reason to read the whole note. For a threshold reject, the note names the model
+that gave the score.
 To choose another reason:
 
 1. Select the rejected molecule. After a reject, the selection moves on, so go back one row.
@@ -1335,6 +1351,9 @@ gives. It does not show the section that was open when you closed the project.
 If the project or its next step cannot be read, the start page shows. The status bar then says
 why. To start on the start page, clear **File → Reopen last project at start**. A project that
 you name at start, or open from your file manager, opens in place of the last project.
+
+Tether keeps the size of the window and the positions of its panels for the next start. Each
+section keeps its own panel widths.
 
 **View → Reset layout** puts the window and its panels back in their first positions and sizes.
 A maximized window gets its first size again. It also forgets the saved positions.

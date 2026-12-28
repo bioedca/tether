@@ -751,6 +751,72 @@ def test_a_hint_follows_the_width_of_its_page(qtbot, section_id) -> None:
     assert heights[0] == heights[2] < heights[1]
 
 
+def _edge_colors(card, page) -> dict[str, tuple[str, str, str]]:
+    """The drawn colors at each edge of ``card``: just outside it, on it and just inside it.
+
+    The color of a line of pixels is its most common one: a plot can have a line there.
+    """
+    from pyqtgraph.Qt import QtGui
+
+    image = QtGui.QImage(page.size(), QtGui.QImage.Format.Format_RGB32)
+    page.render(image)
+    place = card.geometry()
+
+    def line(edge: str, out: int) -> str:
+        """The line of pixels ``out`` pixels from ``edge``, away from the card."""
+        if edge in ("left", "right"):
+            x = place.left() - out if edge == "left" else place.right() + out
+            points = [(x, y) for y in range(place.top() + 2, place.bottom() - 1)]
+        else:
+            y = place.top() - out if edge == "top" else place.bottom() + out
+            points = [(x, y) for x in range(place.left() + 2, place.right() - 1)]
+        colors = [image.pixelColor(*point).name() for point in points]
+        return max(set(colors), key=colors.count)
+
+    return {
+        edge: (line(edge, 1), line(edge, 0), line(edge, -1))
+        for edge in ("left", "right", "top", "bottom")
+    }
+
+
+def _card_problems(card, page, active) -> list[str]:
+    """Each edge of ``card`` that the theme ``active`` hides, or where the page shows through."""
+    from tether.gui.theme import contrast_ratio
+
+    floor = 1.4 if active.base == "dark" else 1.7
+    problems = []
+    for edge, (outside, on, inside) in _edge_colors(card, page).items():
+        if contrast_ratio(on, outside) < floor:
+            problems.append(f"{active.name}: {edge} edge {on} on {outside}")
+        if inside != active.color("window"):
+            problems.append(f"{active.name}: {inside} inside the {edge} edge")
+    return problems
+
+
+def test_the_edge_of_a_hint_shows_in_every_theme(hinted, qapp, qtbot, tmp_path) -> None:
+    """#2360: the card has the color of the page, so its edge alone sets it apart.
+
+    The theme changes while the card is open, so the edge and the background follow it too.
+    """
+    from test_shell_basics import _store
+    from tether.gui import theme
+
+    project = _store(tmp_path)
+    before = theme.mode()
+    theme.install(qapp)
+    try:
+        shell = hinted()
+        _shown(shell, qtbot)
+        assert shell.load_project(project.path) is not None  # The plots are under the card.
+        card, page = shell.hint_card, shell.section_stack
+        problems = []
+        for name in theme.THEME_NAMES:
+            problems += _card_problems(card, page, theme.set_mode(name))
+        assert problems == []
+    finally:
+        theme.set_mode(before)
+
+
 def test_show_hints_again_brings_every_hint_back(hinted, qtbot) -> None:
     from tether.gui import preferences
 

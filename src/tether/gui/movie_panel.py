@@ -225,6 +225,23 @@ def _validate_xy(xy: object, name: str) -> np.ndarray:
     return out
 
 
+def _hide_idle_marker(layer, marker) -> None:
+    """Draw ``marker``, napari's highlight of the spots of ``layer``, only while it has one.
+
+    With no spot highlighted, napari 0.5.6 still draws one marker of size 0 with an edge above 0.
+    At some canvas sizes and with some graphics drivers that came out as a large blue square over
+    the movie (#2475). A new slice changes the highlight without a ``highlight`` event, so
+    ``set_data``, which follows it, is watched too.
+    """
+
+    def follow(_event: object = None) -> None:
+        marker.visible = len(layer._highlight_index) > 0
+
+    layer.events.highlight.connect(follow)
+    layer.events.set_data.connect(follow)
+    follow()
+
+
 def _to_rowcol(xy: np.ndarray) -> np.ndarray:
     """Convert ``(N, 2)`` ``[x, y]`` = ``[col, row]`` to napari ``(N, 2)`` ``[row, col]``.
 
@@ -961,7 +978,7 @@ class NapariMoviePanel:
             layer.data = data
             layer.size = size
             return layer
-        return self._viewer.add_points(
+        layer = self._viewer.add_points(
             data,
             name=name,
             symbol=symbol,
@@ -969,6 +986,9 @@ class NapariMoviePanel:
             face_color=face,
             border_color=border,
         )
+        visual = self._qt_viewer.canvas.layer_to_visual[layer]
+        _hide_idle_marker(layer, visual.node.selection_markers)
+        return layer
 
     # --- round-trip navigation (#357, PRD §7.3, §5.2) ------------------------
 

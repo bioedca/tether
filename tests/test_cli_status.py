@@ -773,7 +773,7 @@ def _documented_json_keys() -> set[str]:
     return set(re.findall(r"^\| `([a-z0-9_\[\].]+)` \|", section, re.MULTILINE))
 
 
-def _approve_a_version(path: Path) -> None:
+def _approve_a_version(path: Path, person: str = "A. Curator") -> None:
     """Give the molecules factors and a γ pass record, and approve them as a version (#929).
 
     Each condition's bleedthrough factor is set and confirmed first, since an approval is
@@ -791,7 +791,7 @@ def _approve_a_version(path: Path) -> None:
     report = path.with_name("alpha.json")
     report.write_text(json.dumps({"alpha": 0.1}), encoding="utf-8")
     project = Project(path)
-    curator = cs.Actor.person("A. Curator")
+    curator = cs.Actor.person(person)
     project.acquire_lock()  # a factor write needs the retained lock
     try:
         for condition in lf.missing_leakage_factors(path):
@@ -1034,6 +1034,47 @@ def test_a_control_character_of_a_deposit_value_is_shown_as_text(tmp_path: Path,
     assert listed[0]["record_url"] == f"https://s/7{clear}"
     assert listed[1]["record_version"] == f"1.0{clear}"
     assert listed[2]["doi"] == f"10.5281/z.12{line}"
+
+
+def test_a_control_character_of_an_approver_a_stale_item_or_a_job_is_shown_as_text(
+    tmp_path: Path, capsys
+) -> None:
+    """#2454: no other stored value of the text output acts on the terminal."""
+    path = _store(tmp_path)
+    clear = "\x1b[2J\r\n  jobs: none"
+    _approve_a_version(path, f"µ Curator{clear}")
+    project = Project(path)
+
+    def fail(_part: str, _cancel: jobs.CancelToken) -> None:
+        raise ValueError(f"no µ movie{clear}")
+
+    with project.write_lock():
+        jobs.record_inputs(project, "trace_generation", f"g1{clear}", {("map", "m1"): "v1"})
+        jobs.set_stale_marks(project, "map", "m1", "v2")
+    project.acquire_lock()
+    try:
+        job = jobs.submit_job(project, ExtractRequest(movie="m.tif", output="m.tether"), ("a",))
+        jobs.run_job(project, job.job_id, fail)
+    finally:
+        project.release_lock()
+    assert main(["status", str(path)]) == 0
+    lines = capsys.readouterr().out.removesuffix("\n").split("\n")
+    assert all(line.isprintable() for line in lines)
+    shown = "\\x1b[2J\\r\\n  jobs: none"
+    starts = (
+        f"    version 1: approved by µ Curator{shown}, ",
+        f"    Trace generation g1{shown}: Map edit (Map m1 changed)",
+        f"    {job.job_id[:8]} extract: failed, 0 of 1 parts complete; "
+        f"ValueError: no µ movie{shown}",
+    )
+    for start in starts:
+        assert any(line.startswith(start) for line in lines), start
+    # The JSON document keeps each value as it is stored.
+    assert main(["status", "--json", str(path)]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["correction_versions"][0]["approved_by"] == f"µ Curator{clear}"
+    assert document["stale"][0]["item"] == f"Trace generation g1{clear}"
+    assert document["jobs"][0]["error"] == f"ValueError: no µ movie{clear}"
 
 
 def test_an_unreadable_deposit_table_makes_status_exit_1(tmp_path: Path, capsys) -> None:
