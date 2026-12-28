@@ -481,6 +481,17 @@ def test_a_data_table_never_replaces_the_composition(one, tmp_path, name) -> Non
     assert read_composition(named).plot == E_PLOT
 
 
+def test_a_folder_that_cannot_be_listed_gives_a_message(one, tmp_path, monkeypatch, capsys) -> None:
+    composition = _saved(one)
+
+    def refuse(_folder):
+        raise PermissionError(13, "Permission denied", "figures")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    assert main(["plot", composition, "-o", str(tmp_path / "fig.svg"), "--data-csv"]) == 1
+    assert capsys.readouterr().err.startswith("tether plot: [Errno 13] Permission denied")
+
+
 def test_a_file_that_is_no_composition_is_refused(one, tmp_path, capsys) -> None:
     assert main(["plot", str(one), "-o", str(tmp_path / "fig.pdf")]) == 2
     assert main(["plot", str(tmp_path / "no.json"), "-o", str(tmp_path / "fig.pdf")]) == 2

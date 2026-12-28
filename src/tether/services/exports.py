@@ -832,15 +832,15 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
     if not project.is_file():
         raise RequestRefused(f"the project {project} cannot be found")
     likely = [stem.with_name(f"{stem.name}.{fmt}") for fmt in (*formats, "provenance.json")]
-    targets = list(likely)
-    if request.data_csv or request.analysis_set is not None:
-        # The plot decides which data tables there are, so each name that one can have counts.
-        targets += [p for p in stem.parent.iterdir() if _is_data_table(p.name, stem.name)]
-    for target in targets:
-        for source in (project, Path(request.composition)):
-            if target.exists() and os.path.samefile(target, source):
-                raise RequestRefused(f"the figure would replace {source}; give another name")
     try:
+        targets = list(likely)
+        if request.data_csv or request.analysis_set is not None:
+            # The plot decides which data tables there are, so each name that one can have counts.
+            targets += [p for p in stem.parent.iterdir() if _is_data_table(p.name, stem.name)]
+        for target in targets:
+            for source in (project, Path(request.composition)):
+                if target.exists() and os.path.samefile(target, source):
+                    raise RequestRefused(f"the figure would replace {source}; give another name")
         if not request.overwrite:
             _refuse_existing(likely)  # before the draw; checked again when the files are placed
         if request.analysis_set is not None:
