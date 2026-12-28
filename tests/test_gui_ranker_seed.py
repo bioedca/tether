@@ -594,6 +594,105 @@ def test_an_unflagged_seed_is_used_without_a_warning(qtbot, shell, tmp_path) -> 
     assert not shell.ranker_panel.button("seed").isEnabled()  # B has a model now
 
 
+# --- a seed that needs the feature values computed again (#2403) ----------------------------
+
+
+def _change_feature_ids(path, condition: str, count: int | None = None) -> None:
+    """Give ``count`` feature rows of ``condition`` (all by default) the id of no molecule."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        molecules = f["molecules/table"][:]
+        ids = {m["molecule_id"] for m in molecules if _text(m["condition_id"]) == condition}
+        rows = f["features/table"][:]
+        for i in [i for i, mid in enumerate(rows["molecule_id"]) if mid in ids][:count]:
+            rows["molecule_id"][i] = f"gone-{i}".encode()
+        f["features/table"][...] = rows
+
+
+def _compute_now(qtbot, shell) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    qtbot.mouseClick(shell.ranker_panel.button("compute"), QtCore.Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=20000)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert shell.ranker_panel.missing_text is None
+
+
+@pytest.mark.parametrize("values", ["gone", "of other molecules"])
+def test_a_seed_with_no_usable_values_offers_compute_now(qtbot, shell, tmp_path, values) -> None:
+    """The feature values go while the dialog is open; the refusal says what to press (#2403)."""
+    from tether.services.ranking import default_model_path
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    panel = shell.ranker_panel
+    dialog = shell.seed_from_file(model_path)
+    assert panel.button("compute").isHidden()
+    if values == "gone":
+        shell._nudge_window(1, -1)  # the end of the analysis window, by one frame
+        why, cause = "the project has no feature values", "no /features/table"
+    else:
+        _change_feature_ids(path, cond_b)
+        why = "the feature values do not match the molecules of the project"
+        cause = "does not match an active molecule"
+    _seed(qtbot, shell, dialog)
+    message = shell.messages.latest
+    assert message.text == f"Seed refused: {why}; press Compute now to compute them"
+    assert cause in message.details[0] and "compute_features" in message.details[0]
+    assert message.details[0] in shell.messages.log_file.read_text(encoding="utf-8")
+    assert panel.missing_text is not None and not panel.button("compute").isHidden()
+    assert _seed_rows(path, cond_b) == []
+
+    _compute_now(qtbot, shell)
+    _select_condition(shell, path, cond_b)
+    _seed(qtbot, shell, shell.seed_from_file(model_path))
+    assert len(_seed_rows(path, cond_b)) == 60
+    assert default_model_path(path, cond_b).exists()
+
+
+def test_a_seed_whose_fit_needs_the_values_again_offers_compute_now(qtbot, shell, tmp_path) -> None:
+    """One value row matches no molecule: the labels are written, and the fit is refused."""
+    from tether.services.ranking import default_model_path
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    _change_feature_ids(path, cond_b, 1)
+    _seed(qtbot, shell, dialog)
+    panel, message = shell.ranker_panel, shell.messages.latest
+    assert "was not fitted: the feature values do not match" in panel.offer_text
+    assert "press Compute now" in panel.offer_text and message.text.endswith(panel.offer_text)
+    assert "compute_features" not in message.text and "compute_features" in message.details[0]
+    assert panel.missing_text is not None and not panel.button("compute").isHidden()
+
+    _compute_now(qtbot, shell)
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b)
+    assert f"seeded from condition {cond_a}" in offer, offer
+    assert default_model_path(path, cond_b).exists()
+
+
+def test_a_seed_of_an_unreadable_project_keeps_its_cause(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.project import features
+
+    def unreadable(*args, **kwargs):
+        raise OSError("the disk is gone")
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    monkeypatch.setattr(features, "feature_matrix", unreadable)
+    _seed(qtbot, shell, dialog)
+    said = "Seed failed: cannot read two.tether: the disk is gone"
+    assert shell.messages.latest.text == said
+    assert shell.ranker_panel.button("compute").isHidden()
+
+
 # --- 4. the decay law, and the weight shown -------------------------------------------------
 
 

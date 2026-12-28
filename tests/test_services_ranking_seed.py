@@ -493,6 +493,41 @@ def test_a_seed_is_refused_before_any_write(tmp_path) -> None:
     held.release_lock()
 
 
+@pytest.mark.parametrize("table", ["features", "molecules"])
+def test_a_seed_names_missing_values_only_for_the_feature_table(tmp_path, table) -> None:
+    """No feature values is a refusal with its own words; no molecules keeps its cause (#2403)."""
+    import h5py
+
+    from tether.project.labels import read_labels
+    from tether.services import CommandFailed
+    from tether.services.ranking_seed import (
+        SeedValuesRefused,
+        read_seed_source,
+        seed_advisory,
+        write_seed_held,
+    )
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, cond_b)
+    before = len(read_labels(path))
+    held = _held(project)
+    with h5py.File(path, "r+") as f:
+        del f[table]["table"]
+    error = SeedValuesRefused if table == "features" else CommandFailed
+    with pytest.raises(error) as refused:
+        write_seed_held(held, source, cond_b, advisory, override=False)
+    held.release_lock()
+    if table == "features":
+        said = "the project has no feature values; press Compute now to compute them"
+        assert str(refused.value) == said
+        assert "no /features/table" in refused.value.detail
+    else:
+        assert str(refused.value).startswith(f"cannot read {path.name}: ")
+    assert len(read_labels(path)) == before
+
+
 def _narrow_ranker(model):
     import dataclasses
 
