@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 import os
 import re
 import struct
@@ -296,6 +297,9 @@ _LEAST_BROWSER = 240
 #: size (#2144). Qt knows them only once the window shows. Windows takes the most: 8 px on the
 #: left, on the right and at the bottom, and 31 px at the top.
 _FRAME_ROOM = (16, 40)
+#: How long, in ms after the first window shows, Tether waits to learn which screen it is on
+#: (#2290). Sway says it within 0.2 s; a user needs longer to move the window to another one.
+_FIRST_SCREEN_MS = 1000
 #: The height kept above the start page for the update question of a first start, whose bar
 #: is put there after the window has its size ([`tether.gui.update_notice`][]).
 _QUESTION_ROOM = 80
@@ -729,18 +733,26 @@ def _keep_focus_in_sight(area: Any) -> None:
 
     Qt scrolls only as Tab goes from one control of the area to the next, and then to the
     current row of a table, not to the table. A click scrolls nothing: the control it is on
-    must not move away from the pointer.
+    must not move away from the pointer. Nor does a return from another window, when Qt gives
+    the focus back to the control that had it: the area stays where the user scrolled it (#2452).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     app = QtWidgets.QApplication
 
     class Follower(QtCore.QObject):
+        _last: Any = None  # the control of the area with the focus, kept while its window is left
+
         @QtCore.Slot(QtWidgets.QWidget, QtWidgets.QWidget)
         def follow(self, _old: Any, control: Any) -> None:
             area = self.parent()
+            if app.activeWindow() is not area.window():
+                return
+            if control is not None and not area.widget().isAncestorOf(control):
+                control = None
+            back, self._last = control is self._last, control
             clicked = app.mouseButtons() != QtCore.Qt.MouseButton.NoButton
-            if clicked or control is None or not area.widget().isAncestorOf(control):
+            if clicked or back or control is None:
                 return
             top = control.mapTo(area.widget(), QtCore.QPoint(0, 0)).y()
             # The top last, for a control that is higher than the area.
@@ -1184,6 +1196,9 @@ class TetherShell:
         self._recommend_movie: str | None = None
         self._recommend_gates: list[Any] = []
         self._presort_token = 0
+        # The last line of a read of the project that was open already, while that read is the
+        # latest. A later line is the result of the action that read it again (#2227).
+        self._read_again_line: Any = None
         # Why the ranker and Find similar lack feature values, in plain words, while they do;
         # the Ranker dock then offers Compute now (#1967).
         self._feature_gap: str | None = None
@@ -1202,9 +1217,8 @@ class TetherShell:
         # The rows whose carried label waits for review, as `_seed_text` last read them.
         self._pending_label_rows: frozenset[int] = frozenset()
         self._seed_dialog: Any | None = None
-        # The record of each seed written in this run whose model is not saved yet: the next
-        # Retrain model of that condition in that project records it (#644). A reload of the
-        # same project keeps it; Close project drops it.
+        # The seed of each condition that waits in the open project for a model to record it
+        # (#644, #1992), as the last read found it.
         self._pending_seeds: dict[str, Any] = {}
         self._open_movie: str | None = None
         self._retrain_movie: str | None = None
@@ -1432,6 +1446,13 @@ class TetherShell:
         self._fit_timer = QtCore.QTimer()
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self._fit_shown_section)
+        # The screen and the size chosen for a window with no stored layout, until it is known
+        # on which screen the window shows (#2290); `None` when there is nothing to correct.
+        self._first_choice: tuple[Any, QtCore.QSize] | None = None
+        self._first_screen_timer = QtCore.QTimer()
+        self._first_screen_timer.setSingleShot(True)
+        self._first_screen_timer.setInterval(_FIRST_SCREEN_MS)
+        self._first_screen_timer.timeout.connect(self._keep_first_size)
         self._states_refresh_due = False
         # Reads of the project that wait until no background task runs (`_read_when_free`).
         self._held_reads: list[Callable[[], object]] = []
@@ -1873,12 +1894,20 @@ class TetherShell:
         outer = self
 
         drag_events = (QtCore.QEvent.Type.DragEnter, QtCore.QEvent.Type.DragMove)
+        # A window may get only the second one: see `_shown_screen`.
+        screen_events = (
+            QtCore.QEvent.Type.ScreenChangeInternal,
+            QtCore.QEvent.Type.DevicePixelRatioChange,
+        )
 
         class _WindowCloseFilter(QtCore.QObject):
             def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802
                 event_type = event.type()
                 if event_type == QtCore.QEvent.Type.Close:
                     outer._close(close_window=False)
+                elif event_type in screen_events:
+                    # Once Qt is done with the change.
+                    QtCore.QTimer.singleShot(0, outer._follow_first_screen)
                 elif event_type in drag_events and _local_paths(event.mimeData()):
                     # Accept any local file so the drop arrives and a wrong type gets
                     # its one refusal message (rather than a silent no-entry cursor).
@@ -3864,6 +3893,7 @@ class TetherShell:
         self._feature_gap = None
         self._presort_read = None
         self._presort_fit = None
+        self._read_again_line = None
         self._pending_label_rows = frozenset()
         self._recommended = ()
         self._recommend_movie = None
@@ -4040,6 +4070,7 @@ class TetherShell:
         result = outcome.value
         self._reset_presort()
         self._start_presort(path)
+        self._read_again_line = self._messages.latest  # the lines below are the result
         noun = "molecule" if result.n_computed == 1 else "molecules"
         done = f"Computed the feature values of {result.n_computed} {noun}"
         similar, dock = self._similar, self._similar_dock
@@ -4102,12 +4133,18 @@ class TetherShell:
         )
 
     def _on_presort_finished(self, outcome: TaskOutcome) -> None:
-        """Sort the list once by the scores, unless the list changed since the fit started."""
+        """Sort the list once by the scores, unless the list changed since the fit started.
+
+        After an action that read the open project again, such as an added movie, the status
+        bar keeps the result of that action: it is given again below the ranker's lines, which
+        stay in the Messages panel and in the Ranker dock (#2227).
+        """
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
         if outcome.context != self._presort_token:
             return  # a fit for a list that is gone
+        opened, result = self._read_again_line, self._messages.latest
         if outcome.state is not TaskState.DONE:
             self._apply_presort(None, f"the fit failed: {outcome.error}", Level.WARNING)
         else:
@@ -4116,6 +4153,9 @@ class TetherShell:
         if self._retrain_movie is not None:
             # The offer made during the fit says "busy", and can name an old condition (#1892).
             self._offer_retrain(self._retrain_movie)
+        if opened is not None and result is not opened and self._messages.latest is not result:
+            # INFO: a warning among the results is held already, and is not held twice.
+            self._status(result.text, Level.INFO)
 
     def _apply_presort(self, fit: Any, reason: str | None, level: Any = None) -> None:
         """Sort the list once by the project's fit and by each condition's loaded model.
@@ -4130,8 +4170,7 @@ class TetherShell:
         read = self._presort_read
         scores: dict[int, float] = {}
         models: dict[int, str] = {}  # the model behind each score, for a threshold reject
-        used: list[str] = []
-        for cid, session in self._model_sessions.items():
+        for session in self._model_sessions.values():
             if session.model is None:
                 continue
             try:
@@ -4141,7 +4180,6 @@ class TetherShell:
                 continue
             scores.update(own)
             models.update(dict.fromkeys(own, condition_model_identity(session.model)))
-            used.append(cid)
         if fit is None and not scores:
             text: Any = f"No model loaded: {reason}. The list is in file order."
             if self._feature_gap is not None:
@@ -4155,22 +4193,62 @@ class TetherShell:
             gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
         self._badge_recommended(self._open_movie)
-        parts = []
-        if used:
-            parts.append("Pre-sorted by the model of condition " + ", ".join(used) + ".")
-        if fit is not None:
+        self._set_ranker_model(self._ranking_text())
+        self._show_condition_model(self._molecule_list.currentRow())
+
+    def _ranking_text(self) -> str:
+        """The first text of the Ranker dock: where the scores of the list come from now.
+
+        It follows the scores, so it is true at opening and after a load or a retrain, which
+        leaves the open movie as it was (#2440): a movie with rows that its condition's model
+        can score and did not score is named as kept.
+        """
+        from tether.services.ranking_reject import condition_model_identity
+
+        read, fit = self._presort_read, self._presort_fit
+        movies = {row: t.movie_id for row, t in zip(self._store_rows, self._traces, strict=True)}
+        used: list[str] = []
+        idle: list[str] = []
+        others = set(fit.model_by_row.values())  # each model that is not in use now
+        kept: dict[str, None] = {}
+        for cid, session in self._model_sessions.items():
+            model = session.model
+            if model is None or tuple(model.feature_names) != tuple(read.feature_names):
+                continue  # it cannot score this project
+            name = condition_model_identity(model)
+            own = [r for r in sorted(read.features_by_row) if read.condition_of_row.get(r) == cid]
+            (used if any(fit.model_by_row.get(r) == name for r in own) else idle).append(cid)
+            others.discard(name)
+            left = (r for r in own if fit.model_by_row.get(r) != name)
+            kept.update((movies[r], None) for r in left if r in movies)
+        sources = [f"the model of condition {', '.join(used)}"] if used else []
+        if others:
+            sources.append("an earlier model")
+        parts = [f"Pre-sorted by {' and '.join(sources)}."] if sources else []
+        if fit.n_train:
+            scores = "" if not sources else " scores the other molecules"
+            if fit.score_by_row.keys() <= fit.model_by_row.keys():
+                scores = " gives no score now"
             parts.append(
                 f"Model fitted on the {fit.n_train} labeled molecules of this project "
-                f"({fit.n_good} accepted) when it opened"
-                + (" scores the other conditions." if used else ".")
+                f"({fit.n_good} accepted) when it opened{scores}."
             )
-        parts.append(
-            "The list is in file order."
-            if self._file_order_box.isChecked()
-            else "Each movie's traces are in the ranker's order, best first, for this pass."
-        )
-        self._set_ranker_model(" ".join(parts))
-        self._show_condition_model(self._molecule_list.currentRow())
+        parts += [f"The model of condition {cid} that is loaded now gave no score." for cid in idle]
+        parts += [
+            f"Movie {self._movie_name(movie)} was open, so it keeps its earlier order."
+            for movie in kept
+        ]
+        if self._file_order_box.isChecked() or not fit.score_by_row:
+            parts.append("The list is in file order.")
+        else:
+            scored = {movie for row, movie in movies.items() if row in fit.score_by_row}
+            where = (
+                "Each movie's traces are"
+                if scored == set(movies.values())
+                else "In each movie with scores, the traces are"
+            )
+            parts.append(f"{where} in the ranker's order, best first, for this pass.")
+        return " ".join(parts)
 
     def _file_order_unavailable(self) -> str | None:
         """Why "File order" is off: the list has no scores, so it is in file order already."""
@@ -4244,6 +4322,8 @@ class TetherShell:
             if checked
             else "Ranker: each movie's traces are in the ranker's order again"
         )
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_model(self._ranking_text())
 
     def _show_ranker_row(self, row: int) -> None:
         """Show list row ``row``'s score and feature values in the Ranker dock (no file read).
@@ -4349,13 +4429,19 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
 
     def _read_prior_keys(self, path: Path) -> None:
-        """Read which molecules carry a provisional prior, for the seed weight (#644)."""
-        from tether.services.ranking_seed import prior_keys
+        """Read which molecules carry a provisional prior, and which seeds wait (#644, #1992)."""
+        from tether.gui.messages import Level
+        from tether.services.ranking_seed import prior_keys, waiting_seeds
 
         try:
             self._prior_keys = prior_keys(path)
         except Exception:  # noqa: BLE001 - the model area then counts no prior in this project
             self._prior_keys = {}
+        try:
+            self._pending_seeds = waiting_seeds(path)
+        except Exception as exc:  # noqa: BLE001 - the project is open; only this read failed
+            self._pending_seeds = {}
+            self._status(f"Ranker: the waiting seeds cannot be read: {exc}", Level.WARNING)
 
     def _close_model_sessions(self, *, keep: bool = False) -> None:
         """Release each model file's lock; ``keep`` keeps the models for the pre-sort."""
@@ -4405,16 +4491,14 @@ class TetherShell:
     def _model_write_blocked(self) -> str | None:
         """Why the project cannot take a model write now: another writer owns the file.
 
-        The gate of `_idealization_blocks_write`: an idealization replaces the project file
-        from a staged copy, so a ``/labels`` weight or a ``/models`` reference written meanwhile
-        would be lost.
+        The gate of `_idealization_blocks_write`: a background task can replace the project
+        file from a staged copy, so a ``/labels`` weight or a ``/models`` reference written
+        meanwhile would be lost.
         """
         import_page = getattr(self, "_import_page", None)
         if import_page is not None and import_page.writing:
             return _RELINK_RUNNING
-        if self._idealize_future is not None:
-            return "Idealize in progress; wait for it to finish"
-        return None
+        return self._running_task_reason()
 
     def _show_condition_model(self, row: int, *, selected: bool = False) -> None:
         """Show the model of the condition of list row ``row`` and the state of its actions.
@@ -4448,19 +4532,23 @@ class TetherShell:
         panel.set_actions(actions)
 
     def _seed_text(self, session: Any) -> str:
-        """The seed lines of the model area: the mark and the current weight (#644)."""
+        """The seed lines of the model area: the mark, the weight, a waiting seed (#644, #1992)."""
         from tether.services.ranking_seed import (
             condition_counts,
             pending_rows,
+            pending_seed_text,
             seed_summary,
             seed_weight_now,
         )
 
         model = None if session is None else session.model
         read = self._presort_read
-        if model is None or model.seed is None or read is None or self._project_path is None:
+        if session is None:
             return ""
         cid = session.condition_id
+        waiting = pending_seed_text(self._pending_seeds.get(cid), model)
+        if model is None or model.seed is None or read is None or self._project_path is None:
+            return waiting
         # A carried label that waits for review does not train, so it is not counted. The rows
         # last read stand while a background task runs: a retrain can end meanwhile (#2340).
         if not self._project_in_use():
@@ -4476,7 +4564,7 @@ class TetherShell:
         weight = seed_weight_now(
             model, self._project_path, open_n_human=n_human, open_n_seed=n_seed
         )
-        return seed_summary(model, weight)
+        return "\n".join(filter(None, (seed_summary(model, weight), waiting)))
 
     def _at_movie(self, movie: str | None) -> None:
         """A selection in another movie ends the movie before it: offer to retrain (#640)."""
@@ -4786,9 +4874,7 @@ class TetherShell:
         if reason is not None:
             self._retrain_refused(reason)
             return False
-        # A seed whose first fit did not finish is recorded by the fit that uses its labels.
-        seed = self._pending_seed(cid) if session.model is None else None
-        read = read_retrain(session, self._curation_project, video_id=movie, seed=seed)
+        read = read_retrain(session, self._curation_project, video_id=movie)
         if read.reason is not None:
             if read.needs_values and self._project_path is not None:
                 # An edit since the open, as of an analysis window, can take the values away.
@@ -4818,12 +4904,10 @@ class TetherShell:
         return True
 
     def _pending_seed(self, cid: str) -> Any | None:
-        """The record of a seed of ``cid`` in the open project whose model is not saved yet."""
-        record = self._pending_seeds.get(cid)
-        if record is None or self._project_path is None:
-            return None
-        same = Path(record.project) == Path(self._project_path).absolute()
-        return record if same else None
+        """The waiting seed of ``cid`` that its next fit records, else ``None`` (#1992)."""
+        session = self._model_sessions.get(cid)
+        model = None if session is None else session.model
+        return self._pending_seeds.get(cid) if model is None or model.seed is None else None
 
     def cancel_retrain(self) -> bool:
         """Ask a running retrain to stop; the saved model stays as it is."""
@@ -4842,9 +4926,10 @@ class TetherShell:
             self._follow_corrected_conditions()
         session = self._model_sessions.get(cid)
         level = Level.WARNING
+        waiting = self._pending_seed(cid) is not None  # before a save settles it
         kept = (
             " The seed labels stay; Retrain model fits on them and records the seed."
-            if self._pending_seed(cid) is not None
+            if waiting
             else ""
         )
         if outcome.state is TaskState.CANCELLED:
@@ -4875,11 +4960,11 @@ class TetherShell:
             if session.model is outcome.value:
                 level = Level.WARNING if note else Level.INFO
                 self._retrain_movie = None
-                seeded = self._pending_seed(cid) is not None
-                self._pending_seeds.pop(cid, None)
+                if waiting and self._project_path is not None:
+                    self._read_prior_keys(self._project_path)
                 done = (
                     f"seeded from condition {outcome.value.seed.source_condition}"
-                    if (kind == "seed" or seeded) and outcome.value.seed is not None
+                    if (kind == "seed" or waiting) and outcome.value.seed is not None
                     else "retrained"
                 )
                 text = (
@@ -4896,6 +4981,8 @@ class TetherShell:
         """Score condition ``cid`` by its model and sort every movie but the open one again.
 
         Each score keeps the name of the model that gave it, for a threshold reject (#1920).
+        The first text of the dock follows the scores; the status bar is for the caller's
+        result (#2440).
         """
         from tether.gui.messages import Level
         from tether.services.ranking import PresortFit, combined_fit, model_scores
@@ -4938,6 +5025,8 @@ class TetherShell:
         for gate in self._threshold_gates:
             gate.recheck()
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
+        if self._ranker_panel is not None:
+            self._ranker_panel.set_model(self._ranking_text())
 
     def _load_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Ranker dock: pick another model file for the selected molecule's condition."""
@@ -5189,14 +5278,13 @@ class TetherShell:
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive; a lost lock refuses
             self._status(f"{verb} failed: {exc}", Level.WARNING)
             return False
-        self._pending_seeds[cid] = written.record
         if self._project_path is not None:
             self._read_prior_keys(self._project_path)
         done = (
             f"{written.n_labels} seed labels of condition {cid} written ({written.n_accept} "
             f"accept, {written.n_reject} reject) at weight {written.weight:.4g}"
         )
-        read = read_retrain(session, project, video_id=None, seed=written.record)
+        read = read_retrain(session, project, video_id=None)
         if read.reason is not None:
             self._seed_unfitted(f"{done}, and the model was not fitted: {read.reason}")
             return False
@@ -5222,8 +5310,8 @@ class TetherShell:
     def _seed_unfitted(self, text: str) -> None:
         """Say that the seed labels are written and the model is not fitted yet (#644).
 
-        The labels stay as provisional priors: the next **Retrain model** of this run fits on
-        them and records the seed.
+        The labels stay as provisional priors, and the project keeps the seed's record: the
+        next **Retrain model** that finishes fits on them and records the seed (#1992).
         """
         from tether.gui.messages import Level
 
@@ -7128,6 +7216,7 @@ class TetherShell:
         self._stored_sections = set(self._section_widths)
         self._stored_section_hidden = set(stored.section_hidden)
         self._stored_docks = set(stored.docks)
+        self._first_choice = None
         self._enforce_sections(shown_by_section=self._stored_section_hidden)
 
     def _layout_problem(self, stored: preferences.StoredLayout) -> str | None:
@@ -7416,11 +7505,40 @@ class TetherShell:
                 QtCore.Qt.Orientation.Horizontal,
             )
 
+    @staticmethod
+    def _on_wayland() -> bool:
+        """Whether the desktop, and not Tether, chooses the screen and the place of a window."""
+        from pyqtgraph.Qt import QtGui
+
+        return QtGui.QGuiApplication.platformName().startswith("wayland")
+
+    def _shown_screen(self) -> Any:
+        """Return the screen that shows the window, or ``None``.
+
+        On Wayland, Qt names the first screen that the window touched. A window wider than its
+        screen touches the one beside it too, and Qt can name that one (#2290). The desktop
+        gives the window the scale of the screen it is on, and a screen reports its own scale
+        as the next whole number, so the scale finds the screen where the two differ. A window
+        with the very scale that the named screen reports is on it, as where the user set the
+        scale of that screen for Qt.
+        """
+        from pyqtgraph.Qt import QtGui
+
+        named = self._window.screen()
+        if named is None or not self._on_wayland():
+            return named
+        given = self._window.devicePixelRatioF()
+        scale = math.ceil(given)
+        if named.devicePixelRatio() in (given, scale):
+            return named
+        fitting = [s for s in QtGui.QGuiApplication.screens() if s.devicePixelRatio() == scale]
+        return fitting[0] if len(fitting) == 1 else named
+
     def _available_size(self) -> QtCore.QSize:
         """Return the size of the window's screen, less the taskbar and the like."""
         from pyqtgraph.Qt import QtCore
 
-        screen = self._window.screen()
+        screen = self._shown_screen()
         return QtCore.QSize(0, 0) if screen is None else screen.availableGeometry().size()
 
     def _read_first_need(self) -> QtCore.QSize:
@@ -7468,7 +7586,8 @@ class TetherShell:
 
         size = self._first_size()
         self._window.resize(size)
-        screen = self._window.screen()
+        screen = self._shown_screen()
+        self._first_choice = None if self._window.isVisible() else (screen, size)
         if screen is None:
             return
         spare = self._available_size() - size - QtCore.QSize(*_FRAME_ROOM)
@@ -7477,6 +7596,34 @@ class TetherShell:
             screen.availableGeometry().topLeft()
             + QtCore.QPoint(max(0, spare.width() // 2), max(0, spare.height() // 2))
         )
+
+    def _follow_first_screen(self) -> None:
+        """Size the first window again, once, if it shows on another screen (#2290).
+
+        On Wayland the desktop chooses the screen, and Qt learns it only after the window
+        shows. A window that no longer has the size it was given, for example because the
+        desktop tiled it, keeps the size it has. The desktop chooses the place too, for the
+        size at the time: a window too high for the screen has its title bar above the edge,
+        and keeps it there when it gets lower. So there the window shows anew.
+        """
+        if self._first_choice is None or not self._first_screen_timer.isActive():
+            return
+        screen, size = self._first_choice
+        if self._shown_screen() == screen or self._window.size() != size:
+            return
+        self._keep_first_size()
+        self._give_first_geometry()
+        if self._on_wayland():
+            self._window.hide()
+            self._window.show()
+        # The docks were fitted to the first size.
+        self._section_widths.pop(self._section, None)
+        self._fit_again(self._section)
+
+    def _keep_first_size(self) -> None:
+        """Keep the size of the window from now on, whichever screen it goes to (#2290)."""
+        self._first_screen_timer.stop()
+        self._first_choice = None
 
     def _first_size(self) -> QtCore.QSize:
         """Return the size of the window on its screen when no layout is stored (#1930).
@@ -7585,10 +7732,11 @@ class TetherShell:
         it is frozen while idealization owns HDF5 as well (#346, ADR-0112). It needs no
         writable session: it writes its own files under each one's writer lock.
         """
-        enabled = self._curation_read_only_reason is None and self._idealize_future is None
+        running = self._running_task_reason()
+        enabled = self._curation_read_only_reason is None and running is None
         self._unreject_button.setEnabled(enabled)
-        if self._idealize_future is not None:
-            off = "Not available: Idealize in progress; wait for it to finish."
+        if running is not None:
+            off = f"Not available: {running}."
         else:
             off = f"Not available: the project is read-only: {self._curation_read_only_reason}"
         self._trace_dock.reject_reason.set_editable(enabled, "" if enabled else off)
@@ -7602,8 +7750,8 @@ class TetherShell:
             why = "" if enabled else self._correction_write_unavailable()
             set_menu_reason(entry, f"Not available: {why}." if why else "")
         self._act_merge_labels.setEnabled(enabled and self._curation_project is not None)
-        self._act_import_deeplasi.setEnabled(self._idealize_future is None)
-        self._act_import_analysis.setEnabled(self._idealize_future is None)
+        self._act_import_deeplasi.setEnabled(running is None)
+        self._act_import_analysis.setEnabled(running is None)
         self._manual_factor_gate.recheck()
         if self._finish_review_gate is not None:
             self._finish_review_gate.recheck()
@@ -7613,6 +7761,22 @@ class TetherShell:
             if gate is not None:
                 gate.recheck()
         self._sync_extraction_project()
+
+    def _running_task_reason(self) -> str | None:
+        """Why an action waits for the task that runs on the shell's service, else ``None``.
+
+        The service runs the project fit, and also the correction pass, an export, the feature
+        values and an extraction into the open project. The text names idealization unless the
+        task is known to be another one (#2227).
+        """
+        from tether.gui.idealize_project import ProjectFit
+
+        if self._idealize_future is None:
+            return None
+        task = self._tasks.active
+        if task is None or isinstance(task.context, ProjectFit):
+            return "Idealize in progress; wait for it to finish"
+        return "a background task is running; wait for it to finish"
 
     def _idealization_blocks_write(self, feature: str) -> bool:
         """Report and reject a source-project mutation while another writer owns HDF5.
@@ -7624,9 +7788,10 @@ class TetherShell:
         if import_page is not None and import_page.writing:
             self._status(f"{feature} unavailable: {_RELINK_RUNNING}")
             return True
-        if self._idealize_future is None:
+        running = self._running_task_reason()
+        if running is None:
             return False
-        self._status(f"{feature} unavailable: Idealize in progress; wait for it to finish")
+        self._status(f"{feature} unavailable: {running}")
         return True
 
     def load_project(
@@ -7682,8 +7847,9 @@ class TetherShell:
         from tether.services.movies import ProjectMovies, read_project_movies
         from tether.services.notices import conflict_copy_warning
 
-        if self._idealize_future is not None:
-            self._status("Open project unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"Open project unavailable: {running}")
             return None
         if self._session_project is not None and self._curation_project is None:
             self._status("Open project unavailable: waiting to release the prior session lock")
@@ -7884,8 +8050,8 @@ class TetherShell:
         self._failure_declined = None
         # The project being replaced keeps the molecule it shows now (#628).
         self._remember_position()
-        if not reusing_session:  # another project, or this one opened anew: as Close project
-            self._pending_seeds = {}
+        self._pending_seeds = {}  # read again with the model sessions
+        read_again = self._project_path == Path(proj_path)
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
         self._import_page.set_project(self._project_path, self._curation_project)
@@ -7944,6 +8110,8 @@ class TetherShell:
         self._status(self._with_no_path_note(f"Opened {name}{mode_suffix} — {detail}"))
         if not analysis_only:
             self._report_damaged_frame_times(damaged_frame_times)
+        if read_again:
+            self._read_again_line = self._messages.latest
         return project
 
     def _report_damaged_frame_times(self, damaged: Mapping[str, str]) -> None:
@@ -8065,8 +8233,9 @@ class TetherShell:
         from tether.project.lock import LockedError, RecoveryAction
 
         label = "Recover" if action is RecoveryAction.RECOVER else "Take over"
-        if self._idealize_future is not None:
-            self._status(f"{label} unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"{label} unavailable: {running}")
             return None
         recovery = self._lock_recovery
         path = self._project_path
@@ -8707,8 +8876,8 @@ class TetherShell:
     def close_project(self) -> bool:
         """Close the open project and release its session lock; show the start page.
 
-        Refused (returns ``False`` with a status message) while idealization owns the
-        store, as [`load_project`][] is. The lock release takes the same nonce-safe
+        Refused (returns ``False`` with a status message) while a background task runs, as
+        [`load_project`][] is. The lock release takes the same nonce-safe
         route as a lock-loss fallback: a transient failure keeps the handle and the
         release timer retries it. It also closes the summary of the last correction
         pass, so [`correction_summary`][] is ``None`` afterwards (#1393).
@@ -8716,8 +8885,9 @@ class TetherShell:
         if self._project_path is None:
             self._status("Close project: no project is open")
             return False
-        if self._idealize_future is not None:
-            self._status("Close project unavailable: wait for idealization to finish")
+        running = self._running_task_reason()
+        if running is not None:
+            self._status(f"Close project unavailable: {running}")
             return False
         name = self._project_path.name
         self._remember_position()
@@ -12661,7 +12831,9 @@ class TetherShell:
             trace = self._trace_dock.trace
             own = stored.path[trace.frame_offset : trace.frame_offset + trace.n_frames]
             try:
-                self._trace_dock.set_idealization(own, stored.model_name)
+                self._trace_dock.set_idealization(
+                    own, stored.model_name, left_out_by=stored.left_out_by
+                )
                 return None, True
             except ValueError:  # not one level for each frame of the trace
                 reason: str | None = (
@@ -13084,6 +13256,8 @@ class TetherShell:
         # size once the events of the show are handled; a resize before then is lost
         # (#1933).
         self._fit_timer.start(0)
+        if self._first_choice is not None:
+            self._first_screen_timer.start()
 
     def _fit_shown_section(self) -> None:
         """Fit the current section's docks, unless it was fitted already (#1933)."""
@@ -13124,6 +13298,7 @@ class TetherShell:
         self._analysis_refresh_timer.stop()
         self._readiness_refresh_timer.stop()
         self._fit_timer.stop()
+        self._keep_first_size()
         self._held_reads.clear()
         future = self._idealize_future
         writable_project = self._curation_project

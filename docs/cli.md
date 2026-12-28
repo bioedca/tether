@@ -1829,6 +1829,10 @@ space in quotes. It uses double quotes for the Tether Command Prompt on Windows,
 on macOS and Linux, for example `--subject 'condition 1'`. The command that `tether run` prints
 when a step fails has the same quotes.
 
+The message of a step and the plan of `--dry-run` show a character that cannot be printed as
+text. For example, the escape character shows as `\x1b`. A command that `tether run` prints
+keeps the character.
+
 > **On Windows, run the printed commands in the Tether Command Prompt.** PowerShell reads quotes
 > in a different way.
 
@@ -3075,8 +3079,9 @@ the Zenodo sandbox is a test: its line says "not a publication", and `--json` gi
 citation. A new version of a record has its own deposit id and its own line, and the earlier
 lines stay.
 
-A deposit line shows a character that cannot be printed as text, for example the escape
-character as `\x1b`. So the values of a project from another person cannot act on the terminal.
+Each line of the text output shows a character that cannot be printed as text, for example the
+escape character as `\x1b`. So the values of a project from another person cannot act on the
+terminal. The error of a job that holds several lines shows on one line.
 
 **How the next step is chosen.** Tether looks for these, in this order:
 
@@ -3462,8 +3467,16 @@ the molecules that have no condition in the same way. Two conditions that are fi
 each have their own states: state 1 of one condition is not the state 1 of the other.
 
 **The names.** A candidate has the name `<condition>_<family>_K<state count>`, such as
-`WT_vbconhmm_K3`. The first part is `all` for the whole version. A name that is in use gets the
-next free number, such as `WT_vbconhmm_K3_2`.
+`WT_vbconhmm_K3`. The first part is `all` for the whole version, or the label of the condition with
+`-` for each character that a name cannot have. A name that is in use gets the next free number,
+such as `WT_vbconhmm_K3_2`.
+
+**The labels of the conditions.** The label of a condition group is its name, and the label of
+another condition is its construct. Where two labels would be equal, a condition gets more words
+until they differ. First come its other fields, such as the ligand, and then the name of its project
+file. The last word is the reference of the project with the condition ID, such as
+`owner:cond-4569449763e3`. When a group has that whole label as its name, the label of
+the condition also gets the next free number, such as `_2`.
 
 **The parity mark.** Some families have no check that compares their fits with an independent
 result. The line of each fit of such a family ends in `no parity evidence`. In a scan, these

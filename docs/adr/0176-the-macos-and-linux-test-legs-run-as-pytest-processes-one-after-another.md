@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# 0176 — The Linux test leg runs as six pytest processes, one after another
+# 0176 — A test command can run as several pytest processes, one after another
 
 - **Status:** accepted
 - **Date:** 2026-12-22 (the maintainer asked for this change in a chat session, outside the sprint map)
@@ -212,3 +212,19 @@ processes took 38 minutes for the tests at the median of 27 runs (#2096), and th
   screen open. A worker does not make this check, so only the Linux leg makes it now. A test that
   leaves one of them open on macOS alone is found only by the tests that read those registries, as
   on Windows.
+
+## Amendment, 2026-12-27 — the Linux leg runs in workers, and no leg runs as processes (#2075)
+
+The step `Run tests` does not set `TETHER_PYTEST_PROCESSES` any more. The Linux leg takes three
+pytest-xdist workers, as the amendment of ADR-0170 of the same date records.
+
+**Why.** This record kept workers off the Linux leg until #2037 was fixed, and PR #2193 fixed it.
+The six processes took 43 minutes for the whole job at the median of 162 merge-queue legs
+(2026-12-24 to 2026-12-27, 29 to 63 minutes). They used one of the four cores of the runner.
+
+**Consequences.**
+
+- The variable and `tests/_pytest_processes.py` stay. A person can still split a run on a
+  computer with little memory, and the module holds the memory report of each process.
+- The check of the three registries moves to the workers, so all three legs make it now. The
+  amendment of ADR-0170 says how.

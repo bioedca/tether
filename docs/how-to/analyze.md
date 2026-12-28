@@ -241,6 +241,36 @@ A [composition](#save-the-composition-and-open-it-again) saves such a series wit
 Tether does not add the series when a molecule in it shares its key with a molecule outside it.
 A message then says so.
 
+### The footer of the figure
+
+Under each plot, a footer says what the figure shows, so that you can publish it as it is. It
+gives the FRET efficiency, the replicates, the error bars, the state model and the Tether version.
+For dwell times, it also gives the unit of the rates.
+For example:
+
+```text
+The plot shows apparent E. Technical replicates only: 3 movies, 212 molecules. No error bars or
+intervals are drawn. Tether 1.0.0.
+```
+
+Read the replicate level before you publish a figure:
+
+- **Technical replicates only** means that the movies are the only replicates. Tether says this
+  for each series until an analysis set gives its movies a biological replicate.
+- **Nested in biological replicates** means that each molecule is in a movie that has a biological
+  replicate.
+
+To change the footer, open the menu beside **Footer**, under the other settings of the plot:
+
+- **Edit footer…** lets you write your own text. The default text follows the plot. Your own text
+  stays as you wrote it, so read it again after you change the plot.
+- **Show footer** hides the footer, and shows it again with the same text.
+- **Default footer** puts the default text back.
+
+An export always keeps the default text in its provenance file. The data tables that a script writes
+have it too. The [exports reference](../reference/exports.md#the-footer-of-a-figure)
+lists each part of the footer.
+
 ### Undecided molecules after a finished curation
 
 Undecided molecules are drawn, as accepted ones are, until you
@@ -316,6 +346,8 @@ above the figure say why. To get rates in s⁻¹:
 3. Do this for each movie of the plot.
 4. Open **Analyze** again. **Rates in s⁻¹** is now on.
 
+The [footer of the figure](#the-footer-of-the-figure) names the unit too.
+
 Clear **Rates in s⁻¹** to see the rates per frame when the frame time is verified. A saved
 composition keeps this choice.
 
@@ -372,8 +404,11 @@ A name such as `movie-dwell-time-survival` gives four files:
   the choice about stale fits. A plot with a time axis records the frame time and its source.
 
 The files hold the plot, the series, the colors and the limits that you see. Their size does not
-follow the window: a figure of one panel is 6.4 × 4.8 inches. Each file has the Tether version, the
-kind of plot and the time at its bottom edge. Tether writes all four files or none. A large heatmap can take some
+follow the window: a figure of one panel is 6.4 × 4.8 inches. A very long footer makes it higher.
+Each file has the [footer](#the-footer-of-the-figure) under the plot. The last line gives the kind
+of plot and the time.
+
+Tether writes all four files or none. A large heatmap can take some
 seconds. **Open folder** shows the files.
 
 The export reads the figure and writes nothing to the project, so it stores no result snapshot
@@ -403,8 +438,9 @@ The section then names the series and what is missing under the buttons. It leav
 series out and never draws it from a guess. A file of an unknown format version is refused
 with a message.
 
-A composition with a setting or a color you chose has format version 4, which
-an older Tether refuses. A composition that states the unit of its rates has format version 5.
+A composition with a setting or a color you chose has format version 4. A composition that states
+the unit of its rates has format version 5. One with a footer that is not the default has format
+version 6. An older Tether refuses a version that it does not know.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
@@ -662,13 +698,14 @@ You can also give `population_intervals` a FRET-efficiency histogram, a state-nu
 a transition-probability histogram. From the model Gaussians it gives the share of the frames and
 the mean E of each state. Pass the same `molecule_keys` that made the result.
 
-Each interval resamples whole replicates, not molecules. Two limits matter for a rare FRET state:
+Each interval resamples whole replicates, not molecules. Read an interval with these limits:
 
 - The interval of a share near zero is too narrow, and so is one near 100%. In a test, the true
   share was 2%. The 95% interval held it in only 81% to 86% of the data sets.
 - An empty bin has an interval of zero width. It means "not observed" in these data. It does not
   show that the state is absent. The table `intervals` of the export marks such a value with
   `observed` = 0.
+- An error bar can have no visible length. This does not show that the value is certain.
 
 [ADR-0180](../adr/0180-an-interval-resamples-whole-replicates-and-uses-student-s-t.md) has the
 method, its literature and its measured coverage.

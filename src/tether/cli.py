@@ -100,6 +100,7 @@ from tether.cli_deposit import (
     deposit_reconcile_request,
     deposit_status_request,
     deposit_upload_request,
+    escaped_draft_error,
     package_check_request,
     package_create_request,
     package_verify_request,
@@ -187,6 +188,7 @@ from tether.services import (
 )
 from tether.services import run as run_service
 from tether.services.correction_events import CALCULATE_AGAIN, CALIBRATION_CHANGED
+from tether.services.deposit import DepositDraftRequest
 from tether.services.profile import read_profile
 
 if TYPE_CHECKING:
@@ -2671,7 +2673,7 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
     from tether.services.recipe import ApprovalStop  # noqa: PLC0415
 
     assert isinstance(stop, ApprovalStop)
-    print(f"tether run: {stop}.", file=sys.stderr)
+    print(*_printable_lines([f"tether run: {stop}."]), file=sys.stderr)
     if stop.report:
         print(f"  evidence: {stop.report}", file=sys.stderr)
     report = stop.report or "REPORT.json"
@@ -2708,6 +2710,18 @@ def _warn_apparent_e_advisory() -> None:
         _warn_apparent_e()
 
 
+def _step_message(request: Request, message: str) -> str:
+    """Return the message of a recipe step as one line of text that cannot act on the terminal.
+
+    A message can hold an answer of Zenodo or a value of a project from another person
+    (#2454). The command that can end the error of a ``deposit draft`` step stays on its own
+    line, as it is quoted, because an escape in it would name another path.
+    """
+    if isinstance(request, DepositDraftRequest):
+        return escaped_draft_error(request, message)
+    return _printable_lines([message])[0]
+
+
 def _run_recipe(args: argparse.Namespace) -> int:
     """Handle ``tether run``: ``0``, ``1`` failed, ``2`` refused, ``3`` deferred, ``4`` stop."""
     from tether.services.recipe import (  # noqa: PLC0415
@@ -2720,7 +2734,7 @@ def _run_recipe(args: argparse.Namespace) -> int:
     try:
         recipe = read_recipe(args.recipe)
         if args.dry_run:
-            for line in plan_recipe(recipe, resume=args.resume):
+            for line in _printable_lines(plan_recipe(recipe, resume=args.resume)):
                 print(line)
             return 0
         total = len(recipe.steps)
@@ -2729,7 +2743,8 @@ def _run_recipe(args: argparse.Namespace) -> int:
         def report(outcome: StepOutcome) -> None:
             nonlocal warned
             text = f"step {outcome.number}/{total} {outcome.command}: {outcome.state}"
-            print(text + (f": {outcome.message}" if outcome.message else ""))
+            message = _step_message(recipe.steps[outcome.number - 1].request, outcome.message)
+            print(text + (f": {message}" if message else ""))
             # Once a run, as soon as a step idealized: a run stopped later still warned.
             if not warned and _step_idealized(outcome):
                 warned = True
@@ -3101,7 +3116,11 @@ def _add_status_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _format_readiness(r: ProjectReadiness) -> str:
-    """The text form of one [`ProjectReadiness`][tether.project.readiness.ProjectReadiness]."""
+    """The text form of one [`ProjectReadiness`][tether.project.readiness.ProjectReadiness].
+
+    The project can come from another party, so each line is escaped where it is not
+    printable (``_printable_lines``, #1996, #2454).
+    """
     from tether.project.readiness import SECTIONS  # noqa: PLC0415
 
     lines = [r.path]
@@ -3149,21 +3168,11 @@ def _format_readiness(r: ProjectReadiness) -> str:
     else:
         lines.append("  jobs: none")
     lines.append(f"  next step: {r.next_step.action}")
-    return "\n".join(lines)
+    return "\n".join(_printable_lines(lines))
 
 
 def _deposit_line(d: DepositRecord) -> str:
-    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication.
-
-    The project can come from another party, so a character of its values that cannot be
-    printed is escaped, as ``tether batch`` escapes a recorded movie name (#1996).
-    """
-    from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
-
-    return _printable(_deposit_text(d))
-
-
-def _deposit_text(d: DepositRecord) -> str:
+    """One deposit record (#957) for ``tether status``; a sandbox one is never a publication."""
     head = f"{d.site} {d.deposit_id}"
     if d.is_sandbox:
         kind = "test draft" if d.is_draft else "test record"

@@ -1814,7 +1814,7 @@ def test_the_fret_note_is_readable_and_hides_no_line(qtbot, theme_name, lines) -
         dock.set_efficiency("corrected" if lines == 2 else "apparent")
         dock.set_trace(trace)
         narrowest = dock.widget.minimumSizeHint().width()
-        dock.set_idealization(high, "vbconhmm")
+        dock.set_idealization(high, "vbconhmm", left_out_by="ebhmm" if lines == 2 else None)
         dock.widget.show()
         assert len(dock.fret_note.split("\n")) == lines
         assert dock.widget.minimumSizeHint().width() == narrowest
@@ -1909,6 +1909,45 @@ def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
         boxes(1)
         dock.set_idealization_shown(False)
         assert boxes(0)[1].height() == pytest.approx(without_note[1].height())
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_note_wider_than_the_panel_takes_more_lines(qtbot) -> None:
+    """#2224: the note of an older fit names two models, and shows both whole in a narrow
+    window, with no part of it over a plot."""
+    from tether.gui.trace_dock import TraceDock
+
+    old, new = "a long name of a condition_vbconhmm", "a long name of a condition_vbconhmm_2"
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(TraceView(donor=np.ones(50), acceptor=np.ones(50)))
+        dock.set_idealization(np.full(50, 0.5), old, left_out_by=new)
+        assert dock.fret_note == f"Idealized path: {old} (older fit; {new} left this molecule out)"
+        dock.widget.show()
+        item = dock._fret_note.item
+
+        def height(width: int) -> float:
+            """The height of the note in a window of ``width``, where it is whole."""
+            dock.widget.resize(width, 700)
+            dock.graphics.grab()
+            for layout in (dock._fret_plot.layout, dock.graphics.ci.layout):
+                layout.activate()
+            note = item.mapRectToScene(item.boundingRect())
+            assert note.right() <= dock.graphics.sceneRect().right() + 1
+            assert dock._intensity_plot.sceneBoundingRect().bottom() <= note.top()
+            plot = dock._fret_plot.getViewBox().sceneBoundingRect()
+            assert note.bottom() == pytest.approx(plot.top(), abs=2)
+            return note.height()
+
+        one_line = height(2400)
+        assert height(dock.widget.minimumSizeHint().width()) > 1.5 * one_line
+        assert height(2400) == pytest.approx(one_line)
+
+        dock.clear_idealization()
+        assert dock.fret_note is None
+        dock.set_idealization(np.full(50, 0.5), new)  # the next path is from the latest fit
+        assert dock.fret_note == f"Idealized path: {new}"
 
 
 _DOCK_BEFORE_THE_STYLE = """

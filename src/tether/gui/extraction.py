@@ -104,9 +104,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from functools import partial
+from functools import cache, partial
 from os import PathLike
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from tether.gui.messages import EmptyState
@@ -188,6 +189,11 @@ _TETHER_FILTER = "Tether project (*.tether)"
 _POLL_MS = 50
 #: How long the movie field waits for typing to settle before it reads the movie, in ms.
 _SUMMARY_WAIT_MS = 300
+#: The room that a text of **Preview result** needs beside its label, in characters.
+_TEXT_CHARS = 30
+#: The height that the movie viewer always has, in px: a square movie fills it in the narrowest
+#: column. A taller page gives it more.
+_VIEWER_PX = 360
 #: The summary line before a movie is chosen.
 _NO_MOVIE = "No movie chosen yet."
 #: The words under **Frame time** for each origin of its value (#1951).
@@ -932,7 +938,7 @@ class ExtractionSection:
         left = QtWidgets.QWidget()
         left_layout = QtWidgets.QVBoxLayout(left)
         movie_box = QtWidgets.QGroupBox("Movie")
-        movie_form = QtWidgets.QFormLayout(movie_box)
+        movie_form = _form_widgets().Form(movie_box)
         self._movie_field = QtWidgets.QLineEdit()
         self._movie_field.setAccessibleName("Movie file")
         movie_form.addRow("Movie", _with_button(self._movie_field, "Choose…", self._choose_movie))
@@ -994,7 +1000,7 @@ class ExtractionSection:
         page_layout.addWidget(self._action_bar)
         page_layout.addWidget(self._plan_label)
 
-        right = QtWidgets.QWidget()
+        right = _form_widgets().Column()
         right_layout = QtWidgets.QVBoxLayout(right)
         self._stage_table = QtWidgets.QTableWidget(0, 3)
         self._stage_table.setAccessibleName("Extraction stages")
@@ -1020,7 +1026,8 @@ class ExtractionSection:
         # What the preview found, each count with one line on what it means (#1948).
         self._result_box = QtWidgets.QGroupBox("Preview result")
         self._result_box.setAccessibleName("Preview result")
-        self._result_form = QtWidgets.QFormLayout(self._result_box)
+        self._result_form = _form_widgets().Form(self._result_box)
+        self._result_form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
         self._result_box.setHidden(True)
         right_layout.addWidget(self._result_box)
         self._over_gate_box = QtWidgets.QFrame()
@@ -1138,7 +1145,7 @@ class ExtractionSection:
         from pyqtgraph.Qt import QtCore, QtWidgets
 
         box = QtWidgets.QGroupBox("Project")
-        form = QtWidgets.QFormLayout(box)
+        form = _form_widgets().Form(box)
         self._add_choice = QtWidgets.QRadioButton("Add to the open project")
         self._new_choice = QtWidgets.QRadioButton("New project")
         self._new_choice.setChecked(True)
@@ -1282,9 +1289,10 @@ class ExtractionSection:
             box = QtWidgets.QGroupBox(group)
             box.setAccessibleName(f"{group} options")
             self._group_boxes[group] = box
-            form = self._group_forms[group] = QtWidgets.QFormLayout(box)
-            # A long label (Expert adds the code name) puts its input under it, so the
-            # input is never cut off at the side of a narrow column.
+            form = self._group_forms[group] = _form_widgets().Form(box)
+            # A long label (Expert adds the code name) puts its input under it, and a label
+            # longer than the column wraps, so the input is never cut off at the side of a
+            # narrow column.
             form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
             options_layout.addWidget(box)
             if group == _CHANNELS:
@@ -1302,12 +1310,12 @@ class ExtractionSection:
                 widget.setCurrentIndex(max(widget.findData(self._defaults[spec.name]), 0))
                 widget.currentIndexChanged.connect(self._refresh_options)
             else:
-                widget = QtWidgets.QLineEdit(self._defaults[spec.name])
+                widget = _form_widgets().Field(self._defaults[spec.name])
                 if spec.optional:
                     widget.setPlaceholderText("(none)")
                 widget.textChanged.connect(self._refresh_options)
             widget.setAccessibleName(spec.name)
-            label = QtWidgets.QLabel(option_label(spec.name))
+            label = _form_widgets().Label(option_label(spec.name))
             label.setBuddy(widget)
             self._group_forms[OPTION_TEXTS[spec.name].group].addRow(label, widget)
             self._fields[spec.name] = widget
@@ -1950,11 +1958,32 @@ class ExtractionSection:
             note = QtWidgets.QLabel(HALVES_NOTE)
             note.setWordWrap(True)
             form.addRow(note)
+        self._keep_result_width()
         self._result_box.setHidden(not lines and not halves)
         over_gate = None if preview is None else over_gate_text(preview)
         self._over_gate_label.setText(over_gate or "")
         self._over_gate_box.setHidden(over_gate is None)
         self._spot_label.setText("")
+
+    def _keep_result_width(self) -> None:
+        """Let a text of **Preview result** go under its label where the column is narrow (#2318).
+
+        Beside a long label it would be a word or two wide, and the group about twice as high.
+        The smallest width of the group stays the one with every text beside its label.
+        """
+        form, box = self._result_form, self._result_box
+        # Not the size hint of the form: it leaves out the rows added since the last event.
+        labels = [form.itemAt(row, form.ItemRole.LabelRole) for row in range(form.rowCount())]
+        names = [label.widget() for label in labels if label is not None]
+        texts = [form.itemAt(row, form.ItemRole.FieldRole).widget() for row in range(len(names))]
+        width = form.horizontalSpacing()
+        for widgets in (names, texts):
+            width += max((widget.minimumSizeHint().width() for widget in widgets), default=0)
+        for margins in (form.contentsMargins(), box.contentsMargins()):
+            width += margins.left() + margins.right()
+        box.setMinimumWidth(width)
+        for text in texts:
+            text.setMinimumWidth(_TEXT_CHARS * text.fontMetrics().averageCharWidth())
 
     def use_map_file(self) -> None:
         """Choose a channel map file as the registration, as **Use a channel map file** does.
@@ -2044,7 +2073,7 @@ class ExtractionSection:
             if self._panel is None:
                 self._panel = self._panel_factory()
                 self._level_viewer()
-                self._viewer_host.addWidget(self._panel.qt_window)
+                self._viewer_host.addWidget(_viewer_area(self._panel.qt_window))
                 # A click on the movie names the nearest detected spot (#1948).
                 connect = getattr(self._panel, "connect_spot_click", None)
                 if connect is not None:
@@ -2646,6 +2675,124 @@ def _napari_panel() -> Any:
     from tether.gui.movie_panel import NapariMoviePanel
 
     return NapariMoviePanel(title="Tether — extraction preview", show=False)
+
+
+@cache
+def _form_widgets() -> Any:
+    """Return the widgets that show the texts and fields of the page whole.
+
+    ``Form``, ``Label`` and ``Field`` are for the left column (#2479); ``Column`` is the right
+    one, whose **Preview result** is a ``Form`` too (#2318).
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    class Label(QtWidgets.QLabel):
+        """A row label that is one line where the form has room for it, and wraps where not."""
+
+        def __init__(self, text: str) -> None:
+            super().__init__(text)
+            self.setWordWrap(True)
+            self.room = self.maximumWidth()
+
+        def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            line = self.fontMetrics().horizontalAdvance(self.text()) + 2
+            width = min(line, self.room)
+            return QtCore.QSize(width, self.heightForWidth(width))
+
+    class Field(QtWidgets.QLineEdit):
+        """A text field with room for its first text, its placeholder and a short number.
+
+        ``QFormLayout`` puts a field under its label only when the smallest width of the field
+        does not fit beside it, and Qt's own smallest width is about one character.
+        """
+
+        def __init__(self, text: str) -> None:
+            super().__init__(text)
+            self._first = text
+
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            least = super().minimumSizeHint()
+            metrics = self.fontMetrics()
+            texts = (self._first, self.placeholderText(), "0.98")
+            # One more character for the margins and the cursor that Qt keeps in the field.
+            text = max(map(metrics.horizontalAdvance, texts)) + metrics.horizontalAdvance("0")
+            option = QtWidgets.QStyleOptionFrame()
+            self.initStyleOption(option)
+            size = QtCore.QSize(text, metrics.height())
+            style = self.style()
+            kind = QtWidgets.QStyle.ContentsType.CT_LineEdit
+            whole = style.sizeFromContents(kind, option, size, self).width()
+            # QFormLayout leaves the space between a label and its field out of that sum, and
+            # takes it from the field.
+            gap = style.pixelMetric(QtWidgets.QStyle.PixelMetric.PM_LayoutHorizontalSpacing)
+            return least.expandedTo(QtCore.QSize(whole + max(gap, 0), 0))
+
+    class Form(QtWidgets.QFormLayout):
+        """A form that lays its rows out again at each new size.
+
+        Qt's own can keep the row heights of the width before, so a text that wraps is cut.
+        """
+
+        # Not ``geometry()``, which ``invalidate`` empties: the form would never come to rest.
+        _size: QtCore.QSize | None = None
+
+        def setGeometry(self, rect: QtCore.QRect) -> None:  # noqa: N802 - the Qt name
+            margins = self.contentsMargins()
+            if rect.size() != self._size:
+                self._size = rect.size()
+                for row in range(self.rowCount()):
+                    item = self.itemAt(row, self.ItemRole.LabelRole)
+                    if item is not None and isinstance(item.widget(), Label):
+                        item.widget().room = rect.width() - margins.left() - margins.right()
+                        item.widget().updateGeometry()
+                self.invalidate()
+            super().setGeometry(rect)
+            # With every field under its label, Qt still moves the fields in by the space beside
+            # a label.
+            gap = self.horizontalSpacing()
+            for row in range(self.rowCount()):
+                field = self.itemAt(row, self.ItemRole.FieldRole)
+                if field and field.geometry().left() == rect.left() + margins.left() + gap:
+                    field.setGeometry(field.geometry().adjusted(-gap, 0, 0, 0))
+
+    class Column(QtWidgets.QWidget):
+        """A column of a splitter that is never lower than its wrapped texts need.
+
+        A ``QSplitter`` passes on the smallest height of a column, but not a height that
+        depends on the width, so the page stayed too short and the layout cut the texts.
+        """
+
+        def event(self, event: QtCore.QEvent) -> bool:
+            done = super().event(event)
+            kinds = QtCore.QEvent.Type
+            if event.type() in (kinds.Resize, kinds.LayoutRequest, kinds.Show, kinds.Hide):
+                # Hidden itself, another view of the page is in its place and keeps its own
+                # height. With the whole page out of view the height stays, and so does the
+                # place that the page is scrolled to.
+                height = 0 if self.isHidden() else self.layout().totalHeightForWidth(self.width())
+                self.setMinimumHeight(height)
+            return done
+
+    return SimpleNamespace(Form=Form, Label=Label, Field=Field, Column=Column)
+
+
+def _viewer_area(viewer: Any) -> Any:
+    """``viewer`` in a widget that asks for `_VIEWER_PX` of height, and stretches from there.
+
+    napari asks for the height that it has, so a column that follows its texts could grow with
+    the viewer and never become lower again (#2318).
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    area = QtWidgets.QWidget()
+    layout = QtWidgets.QVBoxLayout(area)
+    layout.setContentsMargins(0, 0, 0, 0)
+    policy = viewer.sizePolicy()
+    policy.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Ignored)
+    viewer.setSizePolicy(policy)
+    layout.addWidget(viewer)
+    area.setMinimumHeight(_VIEWER_PX)
+    return area
 
 
 def _with_button(field: Any, text: str, slot: Callable[[], None]) -> Any:

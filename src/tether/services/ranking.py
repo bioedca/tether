@@ -51,6 +51,10 @@ owner-curator. The UC3 loop is again in parts, so that no file is open while a m
 3. [`save_retrain`][] saves the model under its lock and records it in the project's
    ``/models`` ([`tether.project.model_artifact.ModelWriter.save`][]).
 
+The waiting seed of the condition, if the project holds one
+([`tether.project.pending_seeds`][]), goes into the first model that is saved after it
+(#1992, ADR-0182): [`read_retrain`][] reads it and [`save_retrain`][] settles it.
+
 The three parts give the model of
 [`train_condition_model`][tether.project.condition_model.train_condition_model] or
 [`retrain_condition_model`][tether.project.condition_model.retrain_condition_model] for the
@@ -68,9 +72,11 @@ and its command-line route is a later issue.
 
 from __future__ import annotations
 
+import logging
 import math
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -113,6 +119,8 @@ __all__ = [
     "save_retrain",
     "similar_traces",
 ]
+
+_log = logging.getLogger(__name__)
 
 #: ``feature name -> (label, unit)`` for the panel beside the trace, in the order of
 #: [`FEATURE_NAMES`][tether.ml.features.FEATURE_NAMES]. A feature that a newer cache records
@@ -453,6 +461,22 @@ def default_model_path(project_path: str | Path, condition_id: str) -> Path:
     return Path(project_path).absolute().parent / f"{safe.strip('.') or 'condition'}{MODEL_SUFFIX}"
 
 
+def _local_minute(when: datetime) -> str:
+    """Return ``when`` to the minute in the time of this computer, with its zone's name."""
+    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
+        when = when.astimezone()
+    return when.strftime("%Y-%m-%d %H:%M %Z")
+
+
+def _stored_minute(stamp: str) -> str:
+    """Return [`_local_minute`][] of a stored UTC ``stamp``, or ``stamp`` if it is no time."""
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    return _local_minute(when if when.tzinfo is not None else when.replace(tzinfo=UTC))
+
+
 def _owner_text(exc: BaseException) -> str:
     """Return why this session cannot save the model, naming the session that can (#2374).
 
@@ -464,16 +488,24 @@ def _owner_text(exc: BaseException) -> str:
     owner = getattr(exc, "owner", None)
     if owner is None:
         return "another session holds the model's lock"
-    when = owner.acquired_at()
-    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
-        when = when.astimezone()
-    renewed = when.strftime("%Y-%m-%d %H:%M %Z")
+    renewed = _local_minute(owner.acquired_at())
     if getattr(exc, "stale", False):
         renewed += f", more than {DEFAULT_STALENESS_TIMEOUT_S / 60:.0f} minutes ago"
     return (
         f"{owner.user}@{owner.host} holds the model's lock (last renewed {renewed}), "
         "and only that session can save the model"
     )
+
+
+def _loss_text(exc: BaseException) -> str:
+    """Return why this session lost the model's lock, naming who holds it now (#2472)."""
+    from tether.project.lock import LockedError  # noqa: PLC0415
+
+    if not isinstance(exc, LockedError):
+        return str(exc)
+    if exc.owner is not None:
+        return _owner_text(exc)
+    return "its lock file cannot be read" if exc.corrupt else "its lock file is gone"
 
 
 class ModelSession:
@@ -698,7 +730,7 @@ class ModelSession:
             )
             lines.append(f"Model loaded from {self.path}.")
             lines.append(
-                f"Last trained {model.updated_utc}, on {trained} "
+                f"Last trained {_stored_minute(model.updated_utc)}, on {trained} "
                 f"({model.n_train} training rows, {model.n_retrains} retrains)."
             )
         if self.unavailable is not None:
@@ -756,7 +788,7 @@ class ModelSession:
             self._writer.refresh()
         except (LockError, OSError) as exc:
             self.close()
-            self.unavailable = f"the model's lock was lost: {exc}"
+            self.unavailable = f"the model's lock was lost: {_loss_text(exc)}"
 
     def close(self) -> None:
         """Release the model file's lock, if this session holds it."""
@@ -826,8 +858,9 @@ class RetrainRead:
     reason:
         Why no fit can run, in plain words, else ``None``.
     seed:
-        The seed from another condition that the training rows hold, for the fit to record
-        ([`tether.services.ranking_seed`][]; #644), else ``None``.
+        The waiting seed of the condition ([`tether.project.pending_seeds`][]), for the fit to
+        record (#644, #1992). ``None`` when no seed waits, or when ``parent`` has a seed record
+        of its own, which the fit carries forward.
     detail:
         The technical cause of ``reason``, for a log, or ``None``.
     needs_values:
@@ -880,7 +913,6 @@ def read_retrain(
     project: Any,
     *,
     video_id: str | None,
-    seed: SeedRecord | None = None,
 ) -> RetrainRead:
     """Read what a retrain of ``session``'s model fits on, on the thread that writes the project.
 
@@ -889,8 +921,9 @@ def read_retrain(
     lock) by the decay law, and reads the condition's training rows from every project the
     model records. A model file that the session does not trust ([`ModelSession`][]) is not
     unpickled. No exception for a retrain that cannot run: the result then carries the
-    ``reason``, for example how many labels a first fit still needs. ``seed`` is carried to
-    the fit, which records it on the model (#644).
+    ``reason``, for example how many labels a first fit still needs. The seed of the
+    condition that waits in the project goes to the fit, which records it on the model, unless
+    the model on disk has a seed record of its own (#644, #1992).
     """
     from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
@@ -900,6 +933,7 @@ def read_retrain(
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
+    from tether.project.pending_seeds import pending_seeds  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
@@ -952,6 +986,14 @@ def read_retrain(
         )
     except (OSError, SourceProjectUnavailableError, LockError) as exc:
         return RetrainRead(cid, parent=parent, reason=str(exc))
+    seed = None
+    if parent is None or parent.seed is None:
+        try:
+            seed = pending_seeds(project.path).get(cid)
+        except (OSError, KeyError, ValueError) as exc:
+            # No fit without it: the model would train on the seed's labels and not say so.
+            reason = "the waiting seed of the condition cannot be read"
+            return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:
         return RetrainRead(
@@ -1015,7 +1057,8 @@ def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any
     Returns the SHA-256 of the file written, which the session then trusts. Raises what
     [`ModelWriter.save`][tether.project.model_artifact.ModelWriter.save] raises when the
     file on disk is unchanged; ``ModelNotRecordedError`` when the file was saved but the
-    reference was not; ``RuntimeError`` when the session does not hold the lock.
+    reference was not; ``RuntimeError`` when the session does not hold the lock. The waiting
+    seed that ``model`` records is then settled in the project (#1992).
     """
     writer = session._writer
     if writer is None:
@@ -1030,7 +1073,25 @@ def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any
         _adopt(session, model, digest)
         raise ModelNotRecordedError(session.path, digest, exc) from exc
     _adopt(session, model, digest)
+    _settle_seed(model, project)
     return digest
+
+
+def _settle_seed(model: PortableRankerModel, project: Any) -> None:
+    """Settle the waiting seed of ``project`` that the saved ``model`` records (#1992).
+
+    A failed write is logged and not raised: the model is saved, and its record is what a later
+    fit carries forward, so the row can wait for the next save.
+    """
+    from tether.project.pending_seeds import holding_for_seed, settle_seed  # noqa: PLC0415
+
+    if model.seed is None:
+        return
+    try:
+        with holding_for_seed(project):
+            settle_seed(project.path, model.condition_id, model.seed)
+    except Exception as exc:  # noqa: BLE001 - the model is saved; the next save settles it
+        _log.warning("the seed of condition %s still waits: %s", model.condition_id, exc)
 
 
 def _adopt(session: ModelSession, model: PortableRankerModel, digest: str) -> None:

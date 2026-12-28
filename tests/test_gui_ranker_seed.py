@@ -40,13 +40,26 @@ def _text(value: object) -> str:
 
 
 @pytest.fixture
-def shell(qapp, qtbot):
+def make_shell(qapp, qtbot):
+    """Make shells, each one a new session of the application, and close them all."""
     from tether.gui.shell import TetherShell
 
-    s = TetherShell()
-    qtbot.addWidget(s.window)
-    yield s
-    s.close()
+    shells = []
+
+    def make():
+        s = TetherShell()
+        qtbot.addWidget(s.window)
+        shells.append(s)
+        return s
+
+    yield make
+    for s in shells:
+        s.close()
+
+
+@pytest.fixture
+def shell(make_shell):
+    return make_shell()
 
 
 def _store(tmp_path, *, fret_b: float):
@@ -231,55 +244,179 @@ def test_a_flagged_seed_is_used_only_after_the_override(qtbot, shell, tmp_path) 
     assert all(curation_label_of(path, k) == 0 for k in keys)  # a prior never labels
 
 
-def test_a_seed_whose_first_fit_cannot_run_is_recorded_by_the_next_retrain(
-    qtbot, shell, tmp_path
-) -> None:
-    """The seed record waits for the fit that uses its labels (Codex review of #1984)."""
+def _seed_with_no_fit(qtbot, shell, path, condition: str, model_path) -> None:
+    """Seed ``condition`` where every seed label is an accept: the first fit is refused."""
+    from tether.services.ranking import default_model_path
+
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, condition)
+    dialog = shell.seed_from_file(model_path)
+    dialog.override_box.setChecked(True)
+    _seed(qtbot, shell, dialog)
+    offer = shell.ranker_panel.offer_text
+    assert "not fitted" in offer and "records the seed" in offer, offer
+    assert not default_model_path(path, condition).exists()
+    assert _seed_rows(path, condition)
+
+
+def _reject_and_retrain(qtbot, shell, path, condition: str, row: int = 0) -> str:
+    """Reject the molecule ``row`` of ``condition`` and retrain; return the offer line."""
     from pyqtgraph.Qt import QtCore
 
+    first = _select_condition(shell, path, condition)
+    shell.molecule_list.setCurrentRow(shell._list_row(first + row))
+    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)  # the second class
+    assert shell.finish_movie()  # the open movie is of the condition
+    assert shell.retrain_model(), shell.ranker_panel.offer_text
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    return shell.ranker_panel.offer_text
+
+
+def _model_of(path, condition: str, target, *, seed=None):
+    """Save a model of ``condition`` fitted on a copy of ``path`` with its own labels."""
+    import shutil
+
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import condition_training_set, fit_condition_training
+    from tether.project.core import Project
+
+    copy = target.with_suffix(".tether")
+    shutil.copy(path, copy)
+    project = Project.open(copy)
+    for i, key in enumerate(_text(r["molecule_key"]) for r in _seed_rows(path, condition)):
+        (project.accept if i % 2 else project.reject)(key)
+    training = condition_training_set([copy], condition)
+    save_model(fit_condition_training(None, training, seed=seed), target)
+    return target
+
+
+def test_a_later_session_records_a_seed_whose_first_fit_did_not_finish(
+    qtbot, make_shell, tmp_path
+) -> None:
+    """The record outlives the session, and a model carries it once (#1992)."""
     from tether.ml.persistence import load_model
+    from tether.project.pending_seeds import pending_seeds
     from tether.services.ranking import default_model_path
 
     path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    first = make_shell()
+    _seed_with_no_fit(qtbot, first, path, cond_b, model_path)
+    waiting = pending_seeds(path)[cond_b]
+    first.close()
+
+    shell = make_shell()
     _open(qtbot, shell, path)
-    b_row = _select_condition(shell, path, cond_b)
-    dialog = shell.seed_from_file(model_path)
-    dialog.override_box.setChecked(True)
-    _seed(qtbot, shell, dialog)  # every seed label is an accept: no first fit
-    offer = shell.ranker_panel.offer_text
-    assert "not fitted" in offer and "records the seed" in offer, offer
-    assert not default_model_path(path, cond_b).exists()
-    assert _seed_rows(path, cond_b)
-
-    _open(qtbot, shell, path)  # a reload of the same project keeps the seed's record
-    b_row = _select_condition(shell, path, cond_b)
-    shell.molecule_list.setCurrentRow(shell._list_row(b_row))
-    qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Backspace)  # the second class
-    assert shell.finish_movie()  # the open movie is of condition B
-    assert shell.retrain_model(), shell.ranker_panel.offer_text
-    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
-    assert "seeded from condition" in shell.ranker_panel.offer_text, shell.ranker_panel.offer_text
+    _select_condition(shell, path, cond_b)
+    text = shell.ranker_panel.condition_model_text
+    assert f"A seed from condition {cond_a}" in text and "is not in a model yet" in text, text
+    assert "the next Retrain model that finishes records it" in text, text
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b)
+    assert f"seeded from condition {cond_a}" in offer, offer
     saved = load_model(default_model_path(path, cond_b))
-    assert saved.seed is not None
-    assert saved.seed.source_condition == cond_a and saved.seed.override is True
-    assert not shell._pending_seeds  # recorded once
+    assert saved.seed == waiting and saved.seed.override is True
+    assert pending_seeds(path) == {}
+    assert "is not in a model yet" not in shell.ranker_panel.condition_model_text
+
+    # A later fit takes the record from the model: the project has none to give.
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b, row=1)
+    assert "retrained and saved" in offer, offer
+    again = load_model(default_model_path(path, cond_b))
+    assert again.n_retrains == 1 and again.seed == waiting
 
 
-def test_a_switch_to_another_project_drops_a_pending_seed(qtbot, shell, tmp_path) -> None:
-    """Opening another project ends the pending seed, as Close project does (CodeRabbit)."""
-    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+def test_a_cancelled_first_fit_keeps_the_seed_when_another_project_opens(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.gui.tasks import TaskCancelled
+    from tether.project.pending_seeds import pending_seeds
+    from tether.services import ranking
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.5)
     other = tmp_path / "other"
     other.mkdir()
     other_path, *_ = _store(other, fret_b=0.5)
     _open(qtbot, shell, path)
     _select_condition(shell, path, cond_b)
-    dialog = shell.seed_from_file(model_path)
-    dialog.override_box.setChecked(True)
-    _seed(qtbot, shell, dialog)  # the first fit cannot run: the record waits
-    assert cond_b in shell._pending_seeds
+
+    def cancelled(*args, **kwargs):
+        raise TaskCancelled
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ranking, "fit_retrain", cancelled)
+        _seed(qtbot, shell, shell.seed_from_file(model_path))
+    assert "records the seed" in shell.ranker_panel.offer_text, shell.ranker_panel.offer_text
+    assert cond_b in pending_seeds(path)
     _open(qtbot, shell, other_path)
-    _open(qtbot, shell, path)
     assert shell._pending_seeds == {}
+    _open(qtbot, shell, path)
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b)
+    assert f"seeded from condition {cond_a}" in offer, offer
+    assert pending_seeds(path) == {}
+
+
+def test_a_loaded_model_keeps_its_own_seed_and_the_project_keeps_the_waiting_one(
+    qtbot, shell, tmp_path
+) -> None:
+    from dataclasses import replace
+
+    from tether.ml.persistence import load_model
+    from tether.project.pending_seeds import pending_seeds
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    _seed_with_no_fit(qtbot, shell, path, cond_b, model_path)
+    waiting = pending_seeds(path)[cond_b]
+    own = replace(waiting, source_condition="cond-own", source_sha256="1" * 64)
+    loaded = _model_of(path, cond_b, tmp_path / "own.tethermodel", seed=own)
+    _select_condition(shell, path, cond_b)
+    assert shell.load_model_file(loaded), shell.window.statusBar().currentMessage()
+    text = shell.ranker_panel.condition_model_text
+    assert "Seeded from condition cond-own" in text or "Seed from condition cond-own" in text, text
+    assert f"A seed from condition {cond_a}" in text and "The project keeps the record" in text
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b)
+    assert "retrained and saved" in offer, offer
+    assert load_model(loaded).seed == own
+    assert pending_seeds(path) == {cond_b: waiting}  # kept, not dropped by the save
+
+
+def test_a_loaded_model_with_no_seed_records_the_waiting_one_at_its_next_fit(
+    qtbot, shell, tmp_path
+) -> None:
+    """The retrain of the loaded model trains on the seed labels, so it records their seed."""
+    from tether.ml.persistence import load_model
+    from tether.project.pending_seeds import pending_seeds
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    _seed_with_no_fit(qtbot, shell, path, cond_b, model_path)
+    waiting = pending_seeds(path)[cond_b]
+    loaded = _model_of(path, cond_b, tmp_path / "plain.tethermodel")
+    _select_condition(shell, path, cond_b)
+    assert shell.load_model_file(loaded), shell.window.statusBar().currentMessage()
+    assert shell.model_sessions[cond_b].model.seed is None  # a load changes no record
+    assert pending_seeds(path) == {cond_b: waiting}
+    assert "is not in a model yet" in shell.ranker_panel.condition_model_text
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b)
+    assert f"seeded from condition {cond_a}" in offer, offer
+    assert load_model(loaded).seed == waiting
+    assert pending_seeds(path) == {}
+
+
+def test_waiting_seeds_that_cannot_be_read_are_reported(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    """The project still opens, and the dock shows the model with no waiting seed."""
+    from tether.project import pending_seeds as module
+
+    def unreadable(path):
+        raise ValueError("bad row")
+
+    path, _, cond_b, _ = _store(tmp_path, fret_b=0.5)
+    monkeypatch.setattr(module, "pending_seeds", unreadable)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    assert shell._pending_seeds == {}
+    said = [m.text for m in shell.messages.history]
+    assert any("the waiting seeds cannot be read: bad row" in text for text in said), said
+    assert "No model loaded" in shell.ranker_panel.condition_model_text
 
 
 def test_a_seed_is_refused_for_a_condition_that_has_a_model(qtbot, shell, tmp_path) -> None:

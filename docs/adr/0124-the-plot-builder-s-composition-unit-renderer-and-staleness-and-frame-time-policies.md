@@ -252,6 +252,11 @@ above does not fix. It is this:
   frame. A version-4 file with `rate_unit` is refused. On the command line the option is
   `--rate-unit`. `save-composition` refuses `"s"` where it is not available, and
   `open-composition` says why a file that states it cannot be drawn so.
+- **Version 6 (amended 2026-12-24, #946)** keeps the footer of the figure: `settings` gains
+  `footer`, the text that the user put under the plot, or `""` for a hidden footer. A save writes
+  version 6 only for a composition whose footer is not the default one, and the lower version as
+  above otherwise. The default text is never in the file: the reader makes it again from the
+  project. A file of version 1 to 5 with a `footer` setting is refused.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a
