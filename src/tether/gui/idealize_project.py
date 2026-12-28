@@ -1286,21 +1286,21 @@ def _fit_rows_in(table: QtWidgets.QTableWidget, most: int) -> None:
     table.setMinimumHeight(rows + head + 2 * table.frameWidth())
 
 
-def _call_on_show(dialog: QtWidgets.QDialog, method: weakref.WeakMethod[Any]) -> None:
-    """Call *method* each time *dialog* is shown, before it is on screen.
-
-    Qt opens a dialog no wider than two thirds of the screen, and then does not count the lines
-    that its texts wrap to at that width (#2439).
-    """
+def _call_on(
+    dialog: QtWidgets.QDialog, kinds: Sequence[str], method: weakref.WeakMethod[Any]
+) -> None:
+    """Call *method* at each event of *kinds* that *dialog* gets, before the dialog has it."""
     from pyqtgraph.Qt import QtCore
 
-    class _OnShow(QtCore.QObject):
+    types = {getattr(QtCore.QEvent.Type, kind) for kind in kinds}
+
+    class _OnEvent(QtCore.QObject):
         def eventFilter(self, _watched: Any, event: Any) -> bool:  # noqa: N802 (Qt override)
-            if event.type() == QtCore.QEvent.Type.Show and (call := method()) is not None:
+            if event.type() in types and (call := method()) is not None:
                 call()
             return False
 
-    dialog.installEventFilter(_OnShow(dialog))
+    dialog.installEventFilter(_OnEvent(dialog))
 
 
 def _set_text(edit: QtWidgets.QLineEdit, text: str) -> None:
@@ -1545,7 +1545,14 @@ class IdealizeProjectDialog:
             signal.connect(self._sync)
         if self._conditions is not None:
             dialog.finished.connect(self._conditions.stop)
-        _call_on_show(dialog, weakref.WeakMethod(self._grow))
+        # Qt opens a dialog no wider than two thirds of the screen, and then does not count the
+        # lines that its texts wrap to at that width (#2439).
+        _call_on(dialog, ("Show",), weakref.WeakMethod(self._grow))
+        _call_on(
+            dialog,
+            ("Resize", "LayoutRequest", "ScreenChangeInternal"),
+            weakref.WeakMethod(self._hold),
+        )
         self._sync()
 
     @property
@@ -1964,6 +1971,22 @@ class IdealizeProjectDialog:
         need = layout.totalHeightForWidth(size.width())
         if need > size.height():
             self._dialog.resize(size.width(), need)
+
+    def _hold(self) -> None:
+        """Let nobody make the dialog so low, at its width, that a text is cut (#2524).
+
+        The least height that Qt gives a dialog does not count the lines that its texts wrap to.
+        Where they need more than the free height of the screen, that height is the least one, so
+        that the buttons can be reached.
+        """
+        dialog = self._dialog
+        if not dialog.isVisible():
+            return
+        frame = dialog.frameGeometry().height() - dialog.height()
+        room = dialog.screen().availableGeometry().height() - frame
+        dialog.setMinimumHeight(
+            min(dialog.layout().totalMinimumHeightForWidth(dialog.width()), room)
+        )
 
     def show_progress(self) -> None:
         """Show the stage and the elapsed time now; a timer calls it twice a second."""

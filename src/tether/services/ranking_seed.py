@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 from tether.ml.drift import DEFAULT_DRIFT_ALPHA
 from tether.ml.weighting import DEFAULT_SEED_WEIGHT
 from tether.services.base import CommandFailed, RequestRefused
+from tether.services.ranking import _counted, _stored_minute
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -515,31 +516,18 @@ def waiting_seeds(path: str | Path) -> dict[str, SeedRecord]:
     return pending_seeds(path)
 
 
-def prior_keys(project_path: str | Path) -> dict[str, frozenset[str]]:
-    """``condition_id ->`` the molecules that carry a provisional prior now, from ``/labels``.
+def prior_keys(project_path: str | Path) -> frozenset[str]:
+    """Return the molecules that carry a provisional prior now, from ``/labels``. Read-only.
 
-    A molecule carries a prior when its latest provisional event (``deeplasi-provisional`` or
-    ``cross-condition-seed``) is an accept or a reject: a later provisional clear removes it
-    (the rule of [`tether.project.gbranking`][], ADR-0038). Read-only.
+    A molecule carries a prior when its latest provisional event is an accept or a reject, which
+    is the rule of the fit ([`tether.project.gbranking`][], ADR-0038). A ``/labels`` row holds the
+    condition that the molecule had when the row was written, so this set has no conditions: read
+    the condition of each molecule from ``/molecules``.
     """
-    from tether.project.labels import (  # noqa: PLC0415
-        PROVISIONAL_LABEL_SOURCES,
-        CurationLabel,
-        read_labels,
-    )
+    from tether.project.gbranking import _latest_provisional_labels  # noqa: PLC0415
+    from tether.project.labels import read_labels  # noqa: PLC0415
 
-    def text(value: object) -> str:
-        return value.decode() if isinstance(value, bytes) else str(value)
-
-    latest: dict[str, tuple[str, int]] = {}
-    for row in read_labels(project_path):
-        if text(row["source"]) in PROVISIONAL_LABEL_SOURCES:
-            latest[text(row["molecule_key"])] = (text(row["condition_id"]), int(row["label_value"]))
-    out: dict[str, set[str]] = {}
-    for key, (cond, value) in latest.items():
-        if value != int(CurationLabel.UNCURATED):
-            out.setdefault(cond, set()).add(key)
-    return {cond: frozenset(keys) for cond, keys in out.items()}
+    return frozenset(_latest_provisional_labels(read_labels(project_path)))
 
 
 @dataclass(frozen=True)
@@ -620,10 +608,11 @@ def seed_summary(model: PortableRankerModel, weight: SeedWeight) -> str:
         else f"Seed from condition {seed.source_condition} is now negligible"
     )
     return (
-        f"{head} ({Path(seed.source_path).name}, by {seed.labeler} at {seed.timestamp}; "
-        f"{drift}).\n"
-        f"Seed weight now: {weight.n_seed} provisional labels at {weight.weight:.4g} each "
-        f"(w₀ / (1 + {weight.n_human} human labels)), {weight.total:.4g} together. The "
+        f"{head} ({Path(seed.source_path).name}, by {seed.labeler} at "
+        f"{_stored_minute(seed.timestamp)}; {drift}).\n"
+        f"Seed weight now: {_counted(weight.n_seed, 'provisional label')} at "
+        f"{weight.weight:.4g} each (w₀ / (1 + {_counted(weight.n_human, 'human label')})), "
+        f"{weight.total:.4g} together. The "
         "seed mark stays while they together weigh at least one human label."
     )
 
@@ -638,7 +627,7 @@ def pending_seed_text(record: SeedRecord | None, model: PortableRankerModel | No
         return ""
     head = (
         f"A seed from condition {record.source_condition} ({Path(record.source_path).name}, by "
-        f"{record.labeler} at {record.timestamp})"
+        f"{record.labeler} at {_stored_minute(record.timestamp)})"
     )
     own = None if model is None else model.seed
     if own is None:

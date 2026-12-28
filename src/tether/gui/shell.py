@@ -1211,9 +1211,9 @@ class TetherShell:
         # The SHA-256 of each model file version this program may unpickle: one the user
         # chose with Load model… or one a retrain saved. Kept for this run of the program only.
         self._trusted_models: set[str] = set()
-        # The molecules of each condition that carry a provisional prior in the open project,
+        # The molecules that carry a provisional prior in the open project, of any condition,
         # and the open "Seed from another condition…" dialog (#644).
-        self._prior_keys: dict[str, frozenset[str]] = {}
+        self._prior_keys: frozenset[str] = frozenset()
         # The rows whose carried label waits for review, as `_seed_text` last read them.
         self._pending_label_rows: frozenset[int] = frozenset()
         self._seed_dialog: Any | None = None
@@ -1696,6 +1696,10 @@ class TetherShell:
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
+        # An opened composition brings its own choice of rejected molecules (#1894).
+        self._analysis_section.connect_include_rejected(
+            lambda include: self.set_exclude_rejected(not include)
+        )
         # The mouse edits of the analysis window (#1956): stored as the window keys store.
         self._trace_dock.connect_window_edge(self._set_window_edge)
         # The calibration band's view option (#1958): as stored, and each click stored.
@@ -3088,12 +3092,16 @@ class TetherShell:
             self._refresh_project_lock()
             if outcome.state is not TaskState.DONE:
                 return
+            shown = self._messages.latest
+            if shown is None or shown.text != line:  # the page gave its line already (#2514)
+                self._status(line)
             quantity = self._intensity_quantity
-            if self.load_project(project.path, intensity_quantity=quantity) is None:
-                return
-            if outcome.value.reconciliation is not None:
-                self.show_generation_reconcile()
-            self._status(line)
+            with self._messages.behind_the_line():
+                loaded = self.load_project(project.path, intensity_quantity=quantity)
+                if loaded is not None and outcome.value.reconciliation is not None:
+                    self.show_generation_reconcile()
+            if loaded is None:
+                self._messages.show_newest()  # why the project could not be read again
 
         return self._start_replacing_write(
             label, project, lambda: work(guard), finished, go_to=CURATE_SECTION
@@ -3722,10 +3730,10 @@ class TetherShell:
 
     @property
     def status_message(self) -> str:
-        """The latest status message (#627).
+        """The message that the status bar shows (#627).
 
-        The status bar shows it, elided when it is too long for the bar (#1925); an earlier
-        warning or error stays held until the user dismisses it, and
+        The bar elides it when it is too long (#1925). A warning or an error that another
+        line covers stays held until the user dismisses it, and
         [`messages`][tether.gui.shell.TetherShell.messages] has both.
         """
         latest = self._messages.latest
@@ -3917,7 +3925,7 @@ class TetherShell:
             self._threshold_dialog.dialog.close()
             self._threshold_dialog = None
         self._close_seed_dialog()
-        self._prior_keys = {}
+        self._prior_keys = frozenset()
         box = self._file_order_box
         box.blockSignals(True)
         box.setChecked(False)
@@ -4147,15 +4155,21 @@ class TetherShell:
         """Sort the list once by the scores, unless the list changed since the fit started.
 
         After an action that read the open project again, such as an added movie, the status
-        bar keeps the result of that action: it is given again below the ranker's lines, which
-        stay in the Messages panel and in the Ranker dock (#2227).
+        bar keeps the result of that action, and the ranker's lines go to the Messages panel
+        and the Ranker dock only (#2227, #2514).
         """
+        if outcome.context != self._presort_token:
+            return  # a fit for a list that is gone
+        opened = self._read_again_line
+        result_shown = opened is not None and self._messages.latest is not opened
+        with self._messages.behind_the_line(result_shown):
+            self._use_presort(outcome)
+
+    def _use_presort(self, outcome: TaskOutcome) -> None:
+        """Sort the list by the scores of an ended fit, or say why it gave none."""
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
-        if outcome.context != self._presort_token:
-            return  # a fit for a list that is gone
-        opened, result = self._read_again_line, self._messages.latest
         if outcome.state is not TaskState.DONE:
             self._apply_presort(None, f"the fit failed: {outcome.error}", Level.WARNING)
         else:
@@ -4165,9 +4179,6 @@ class TetherShell:
         if self._retrain_movie is not None:
             # The offer made during the fit says "busy", and can name an old condition (#1892).
             self._offer_retrain(self._retrain_movie)
-        if opened is not None and result is not opened and self._messages.latest is not result:
-            # INFO: a warning among the results is held already, and is not held twice.
-            self._status(result.text, Level.INFO)
 
     def _apply_presort(self, fit: Any, reason: str | None, level: Any = None) -> None:
         """Sort the list once by the project's fit and by each condition's loaded model.
@@ -4449,7 +4460,7 @@ class TetherShell:
         try:
             self._prior_keys = prior_keys(path)
         except Exception:  # noqa: BLE001 - the model area then counts no prior in this project
-            self._prior_keys = {}
+            self._prior_keys = frozenset()
         try:
             self._pending_seeds = waiting_seeds(path)
         except Exception as exc:  # noqa: BLE001 - the project is open; only this read failed
@@ -4637,8 +4648,8 @@ class TetherShell:
         n_human, undecided = condition_counts(
             self._molecule_view.states, read.condition_of_row, cid, self._pending_label_rows
         )
-        priors = self._prior_keys.get(cid, frozenset())
-        n_seed = sum(1 for key in undecided if key in priors)  # one for each training row
+        # `undecided` is of the condition now, so a corrected condition counts right (#2463).
+        n_seed = sum(1 for key in undecided if key in self._prior_keys)  # one per training row
         weight = seed_weight_now(
             model, self._project_path, open_n_human=n_human, open_n_seed=n_seed
         )
@@ -8189,7 +8200,7 @@ class TetherShell:
         if not analysis_only:
             self._report_damaged_frame_times(damaged_frame_times)
         if read_again:
-            self._read_again_line = self._messages.latest
+            self._read_again_line = self._messages.history[-1]
         return project
 
     def _report_damaged_frame_times(self, damaged: Mapping[str, str]) -> None:

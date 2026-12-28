@@ -229,6 +229,38 @@ def test_molecules_with_no_movie_beside_a_verified_one_are_a_mix(two_movies, uni
     assert rate_refusal(path, DWELL, EVERY, model_name=MODEL) == outcome.missing
 
 
+def test_the_frame_times_of_rejected_molecules_count_only_while_they_are_drawn(
+    two_movies, tmp_path
+) -> None:
+    # #1894: a composition that draws rejected molecules also reads the movies they are from.
+    import h5py
+
+    from tether.services import OpenCompositionRequest, run
+    from tether.services.compositions import PlotComposition
+
+    path, movies = two_movies
+    _give(two_movies, 0.1, 0.05)
+    with h5py.File(path, "r+") as handle:
+        table = handle["molecules/table"][:]
+        table["curation_label"][table["movie_id"] == movies[1].encode()] = -1
+        handle["molecules/table"][:] = table
+    for rejected in (False, True):
+        said = rate_refusal(path, DWELL, EVERY, model_name=MODEL, include_rejected=rejected)
+        composition = PlotComposition(
+            DWELL,
+            str(path),
+            tuple(EVERY),
+            model_name=MODEL,
+            states=(("state", 0),),
+            settings=(("rate_unit", "s"),),
+            include_rejected=rejected,
+        )
+        out = tmp_path / f"{rejected}.json"
+        out.write_text(composition.to_text(), encoding="utf-8")
+        assert run(OpenCompositionRequest(path=str(out))).rate_refusal == said
+        assert ("movies with different frame times" in (said or "")) is rejected
+
+
 def test_a_project_that_cannot_be_read_is_refused_with_its_reason(two_movies) -> None:
     import h5py
 
