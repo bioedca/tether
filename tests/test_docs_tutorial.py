@@ -14,6 +14,7 @@ both on the page and what the program actually produces:
 * in the same shell it browses, goes from a trace to its movie spot and back, rejects,
   accepts, draws the population histogram and exports the molecule table with the
   status-bar lines the page quotes;
+* in a shown window, the first key of step 5 acts with no click before it (#2531);
 * no step asks for a terminal, and ``tether extract``, to which step 3 links, finds the same
   molecules;
 * **File → Export** writes the molecule table with the count the page shows (#621).
@@ -267,6 +268,65 @@ def test_step_5_shows_the_movie_panel_and_the_way_back() -> None:
     assert "Press **Enter**." in step
     assert "click inside the ring of another green dot" in step
     assert "skip the movie part of step 5" in _step(_page(), 4)
+
+
+def test_step_5_starts_with_a_key_and_asks_for_no_click_before_it() -> None:
+    """The keys act as soon as the project is open, so no click comes first (#2531)."""
+    step = _step(_page(), 5)
+    before_the_first_key = step[: step.index("Press ")]
+    assert not re.search(r"\bclick", before_the_first_key, re.IGNORECASE)
+    assert re.findall(r"^1\. (.*)$", step, re.M)[0].startswith("Press the **Right arrow**")
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("dismissed", [True, False], ids=["after Dismiss", "without Dismiss"])
+def test_the_first_key_of_step_5_goes_to_the_next_molecule(
+    qtbot, tmp_path, monkeypatch, dismissed
+) -> None:
+    """In a shown window, **Open in Curate** and then **Right arrow** go to ``mol-1`` (#2531).
+
+    The key goes to the control that has the focus, as it does for a reader. The window is
+    asked for that control, because on macOS offscreen the application has none.
+    """
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.app import create_shell
+    from tether.gui.messages import Level
+
+    shutil.copyfile(MOVIE, tmp_path / "tutorial_movie.tif")
+    monkeypatch.chdir(tmp_path)
+    left = QtCore.Qt.MouseButton.LeftButton
+
+    _app, shell = create_shell([])
+    qtbot.addWidget(shell.window)
+    try:
+        with qtbot.waitExposed(shell.window):
+            shell.show()
+        _extract_in_the_application(qtbot, shell, tmp_path, monkeypatch)
+        qtbot.mouseClick(shell.extraction.open_button, left)
+        assert shell.section == "curate"
+        assert shell.molecule_list.currentRow() == 0
+        # The ranker's line comes from a worker, so it is there before the key gives its own.
+        status = shell.window.statusBar()
+        qtbot.waitUntil(lambda: status.currentMessage().startswith(RANKER_START), timeout=30_000)
+
+        if shell.messages.sticky is None:  # the extraction held no warning
+            shell.messages.post("a warning that this test holds", Level.WARNING)
+        button = shell.messages.dismiss_button
+        assert button.isVisible()
+        if dismissed:
+            focused = shell.window.focusWidget()
+            qtbot.mouseClick(button, left)
+            assert button.isHidden()
+            assert shell.window.focusWidget() is focused  # not the section bar (#2504)
+        assert (shell.messages.sticky is None) is dismissed
+
+        qtbot.keyClick(shell.window.focusWidget(), QtCore.Qt.Key.Key_Right)
+        assert shell.molecule_list.currentRow() == 1
+        assert status.currentMessage() == BROWSE_LINE
+    finally:
+        shell.close()
 
 
 @pytest.mark.gui
