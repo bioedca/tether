@@ -341,7 +341,8 @@ class ExtractionQueue:
         summary_row = QtWidgets.QHBoxLayout()
         summary_row.addWidget(self._button("Save summary…", self._summary_dialog))
         self._open_button = self._button("Open in Curate", self.open_project)
-        self._open_button.setHidden(self._open_project is None)
+        if self._open_project is None:
+            self._open_button.setHidden(True)
         summary_row.addWidget(self._open_button)
         summary_row.addStretch(1)
         summary_layout.addLayout(summary_row)
