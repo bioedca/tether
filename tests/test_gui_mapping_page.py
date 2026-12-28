@@ -144,6 +144,9 @@ class _Bench:
 
 @pytest.fixture
 def bench(qapp, qtbot, tmp_path):
+    from tether.gui import theme
+
+    theme.install(qapp)  # the style of the application, also when no test before this one set it
     made = _Bench(qtbot, tmp_path)
     yield made
     made.actions.close()
