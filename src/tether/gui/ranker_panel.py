@@ -219,6 +219,8 @@ class RankerPanel:
         self._condition_model.setAccessibleName("Ranker model file")
         self._offer = QtWidgets.QLabel("")
         self._offer.setAccessibleName("Ranker retrain")
+        self._outcome = ""
+        self._standing: str | None = None
         for label in (self._model, self._condition_model, self._offer, self._score, self._flags):
             label.setWordWrap(True)
             label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -323,16 +325,32 @@ class RankerPanel:
         """Show ``text`` in the "Ranker model" area."""
         self._condition_model.setText(_breakable(text))
 
-    def set_offer(self, text: str) -> None:
-        """Show ``text`` on the retrain line."""
-        self._offer.setText(_breakable(text))
+    @property
+    def standing_offer(self) -> str | None:
+        """The offer to retrain that the retrain line shows, or ``None`` when it shows none."""
+        return self._standing
 
-    def set_actions(self, unavailable: dict[str, str | None]) -> None:
-        """Turn each action on (``None``) or off with the reason as its tooltip."""
+    def set_offer(self, text: str, *, standing: str | None = None) -> None:
+        """Show ``text`` on the retrain line, with the offer ``standing`` below it (#1897)."""
+        self._outcome, self._standing = text, standing
+        self._offer.setText(_breakable("\n".join(filter(None, (text, standing)))))
+
+    def renew_offer(self, standing: str) -> None:
+        """Show ``standing`` in place of the offer; the text above it stays."""
+        self.set_offer(self._outcome, standing=standing)
+
+    def set_actions(
+        self, unavailable: dict[str, str | None], tips: dict[str, str] | None = None
+    ) -> None:
+        """Turn each action on (``None``) or off with the reason as its tooltip.
+
+        ``tips`` replaces the tooltip of an action that is on.
+        """
+        on = {**_ACTION_TIPS, **(tips or {})}
         for key, reason in unavailable.items():
             button = self._buttons[key]
             button.setEnabled(reason is None)
-            button.setToolTip(_ACTION_TIPS[key] if reason is None else f"Not available: {reason}")
+            button.setToolTip(on[key] if reason is None else f"Not available: {reason}")
 
     def rows(self) -> list[tuple[str, str, str]]:
         """Return the ``(feature, value, unit)`` rows the table shows."""

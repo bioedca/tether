@@ -640,6 +640,29 @@ def test_a_save_refused_by_the_project_lock_leaves_the_model_file_alone(tmp_path
     assert read_model_reference(project_path, cid).artifact_sha256 == before
 
 
+def test_a_save_and_a_record_can_be_bound_to_the_project_lock(tmp_path) -> None:
+    """With ``project_nonce``, a takeover that has ended still refuses the write (#1897)."""
+    path = tmp_path / "p.tether"
+    _store(path, seed=3)
+    project = Project.open(path)
+    model = train_condition_model(path, condition_id=_condition(path))
+    artifact = tmp_path / "cond.tethermodel"
+    nonce = project.acquire_lock().nonce
+    taken, _ = lock.steal_lock(project.path, identity=BOB)
+    assert lock.release(project.path, taken)
+    with model_writer(artifact) as writer:
+        with pytest.raises(LockedError):
+            writer.save(model, project=project, project_nonce=nonce)
+        assert not artifact.exists()
+        writer.save(model, project=project)  # the default asks only for no other writer
+    recorded = read_model_references(project.path)
+    with pytest.raises(LockedError):
+        record_model_reference(project, model, artifact, project_nonce=nonce)
+    with pytest.raises(TypeError, match="Project handle"):
+        record_model_reference(project.path, model, artifact, project_nonce=nonce)
+    assert read_model_references(project.path) == recorded
+
+
 def test_the_model_lock_sits_beside_the_model_file(tmp_path) -> None:
     path = tmp_path / "cond.tethermodel"
     _seed_model(path)
