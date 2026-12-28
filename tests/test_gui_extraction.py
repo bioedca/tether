@@ -2156,13 +2156,16 @@ def test_the_page_follows_the_shells_detail_level(section_shell) -> None:
     assert "rms_gate" not in page.shown_options()
 
 
-def test_the_extraction_guide_lists_each_label_beside_its_code_name() -> None:
+def test_the_parameter_reference_lists_each_label_and_the_guide_links_it() -> None:
+    """One page lists the options (#603); ``test_docs_parameter_defaults`` pins each row of it."""
     from pathlib import Path
 
-    guide = Path(__file__).resolve().parents[1] / ex.DONOR_SIDE_GUIDE
-    text = guide.read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    reference = (root / "docs" / "reference" / "parameters.md").read_text(encoding="utf-8")
     for name, words in ex.OPTION_TEXTS.items():
-        assert re.search(rf"^- \*\*{re.escape(words.label)}\*\* \(`{name}`\)", text, re.M), name
+        assert f"**{words.label}**" in reference, name
+    text = (root / ex.DONOR_SIDE_GUIDE).read_text(encoding="utf-8")
+    assert "(../reference/parameters.md#detection-and-extraction)" in text
     assert ex.OTHERS_AT_DEFAULTS.split(".")[0] in " ".join(text.split())
 
 

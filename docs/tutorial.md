@@ -15,22 +15,17 @@ population histogram and one exported table. It takes about fifteen minutes and 
 Each step shows what you should see when it worked. If what you see differs, stop there. Read
 [Troubleshooting](troubleshooting.md) before you go on.
 
-## 1. Check that Tether answers
+## 1. Start Tether
 
-Open a terminal and run:
+1. Choose **Tether** from your Start menu or your applications menu.
+2. If a bar at the top of the window asks about new releases, click either answer. The answer
+   changes nothing in this tutorial.
 
-```bash
-tether --version
-```
+The application window opens with no project loaded. This tutorial needs no terminal.
 
-It prints `tether` and a version number, as in
-[step 5 of the install guide](install.md#5-check-that-tether-runs).
-
-If it says the command is not found, open a terminal as
-[step 4 of the install guide](install.md#4-open-a-terminal-where-tether-works) tells. On
-Windows, from the next release, that is the **Tether Command Prompt**. On other systems, do the
-optional `PATH` step there. Or type the launcher's full path for `tether` and `tether-gui` in
-every command of this tutorial.
+If you find no **Tether** entry in the menu, see
+[step 5 of the install guide](install.md#5-check-that-tether-runs). It tells how to start the
+application on each system.
 
 ## 2. Download the sample movie
 
@@ -46,68 +41,101 @@ The movie shows no real sample. Tether's own script
 [`scripts/make_tutorial_movie.py`](https://github.com/bioedca/tether/blob/main/scripts/make_tutorial_movie.py)
 made it. You can reuse it under the same license as Tether, GPL-3.0-or-later.
 
-In the terminal, move into that folder:
-
-```bash
-cd ~/tether-tutorial
-```
-
-In Windows PowerShell, the command is `cd $env:USERPROFILE\tether-tutorial`. In the Tether
-Command Prompt, it is `cd /d "%USERPROFILE%\tether-tutorial"`.
-
 ## 3. Extract the molecules
 
-Run:
+### Choose the movie
 
-```bash
-tether extract tutorial_movie.tif -o tutorial.tether
-```
+1. Choose **View → Section → Prepare**. You can also click **Prepare** on the section bar, or
+   press Ctrl+1 (Cmd+1 on macOS).
+2. Click **Choose…** beside **Movie**, and choose `tutorial_movie.tif` in your tutorial folder.
+3. Read the line under **Movie**. It says
+   `tutorial_movie.tif: 24 frames, 80 × 40 px, 16-bit, frame time not given`.
+4. In **Condition**, type `Tutorial`.
+5. Leave **Frame time (s)** empty. The sample movie has no frame time, so Tether counts in
+   frames.
+6. Keep every value under **Options**. The donor is in the left half, and **Donor half** is
+   `left` by default.
 
-It finishes in a few seconds and prints three lines:
+### Preview the extraction
+
+Click **Preview**. Tether runs each stage of the extraction and writes nothing. When it ends,
+the status bar reads:
 
 ```text
-Extracted 3 molecule(s) -> tutorial.tether
-  colocalization: partner-in-both kept 3 (donor-anchored would keep 3)
-  donor side: not enough bleach events to check the donor side (0 found, 15 needed).
+Preview of tutorial_movie.tif completed
 ```
 
-Tether found the three molecules and matched each donor spot to its acceptor spot. It wrote
-their intensity traces into a new project file, `tutorial.tether`, next to the movie. That one
-file is where everything from here on is saved.
+Every stage in the table reads `ok`. The **Preview result** panel under the table shows these
+counts:
 
-The second line says that Tether kept a molecule only where it found an acceptor spot too. It
-also says that to keep every donor spot would give the same three here
-([choosing the rule](cli.md#choose-the-colocalization-rule)).
+- **Donor spots**: 3.
+- **Acceptor spots**: 3.
+- **Control-point pairs**: 3. Tether matched each donor spot to its acceptor spot.
+- **Molecules**: 3 on both lines.
 
-The third line is the check that the donor and acceptor halves are not swapped. The check needs
-at least 15 bleach events in which one channel drops and the other clearly rises. On three
-molecules, it says that it cannot tell. That is expected here.
+The two **Molecules** lines are the two rules for what counts as a molecule. The rule in use
+keeps a donor spot only where Tether found an acceptor spot too. The other rule keeps every
+donor spot. Here both give the same three
+([choose the rule](how-to/extract-traces.md#3-set-the-registration-and-the-options)).
 
-The [Command line](cli.md#tether-extract) reference lists the options that `tether extract`
-accepts. This tutorial needs none of them.
+<!-- Screenshot: the Prepare section after the preview of the sample movie. -->
+
+### Write the project
+
+1. Click **Extract…**. A dialog asks for the name of the new project.
+2. Go to your tutorial folder.
+3. Give the name `tutorial.tether`, and save.
+
+It finishes in a few seconds. The **Extraction result** panel then shows below the
+**Preview result** panel. Scroll down to it. Its first line starts with:
+
+```text
+Extracted 3 molecule(s) into tutorial.tether. Condition Tutorial; frame time not given:
+```
+
+The rest of the line says what a missing frame time means. The next line says how well the two
+halves of the movie line up:
+
+```text
+Registration: a native fit from the movie's own spots, with a residual of 0.000 px, within the 0.5 px gate. The two halves line up.
+```
+
+The third line checks that the donor and acceptor halves are not swapped:
+
+```text
+Donor side, inconclusive: not enough bleach events to check the donor side (0 found, 15 needed).
+```
+
+The check needs at least 15 bleach events in which one channel drops and the other clearly
+rises. On three molecules, it says that it cannot tell. That is expected here. You can skip the
+**Next check** that the panel then gives.
+
+Tether wrote the intensity traces of the three molecules into the new project file,
+`tutorial.tether`, next to the movie. That one file is where everything from here on is saved.
+
+To do this step from a terminal or a script, see the
+[Command line](cli.md#tether-extract) reference.
 
 ## 4. Open the project
 
-Start the desktop application with the project already open:
+1. In the **Extraction result** panel, click **Open in Curate**. Tether opens the project in the
+   section **Curate and correct**.
+2. If **Dismiss** shows at the right end of the status bar, click it. It clears a reminder that
+   the movie has no frame time.
 
-```bash
-tether-gui tutorial.tether
-```
+The status bar then says that the ranker has no model. That is expected. This tutorial does not
+use the ranker.
 
-You can also start Tether from your Start menu or applications menu. Then choose
-**File → Open project…** and pick `tutorial.tether`.
-
-The status bar at the bottom of the application window reads:
-
-```text
-Opened tutorial.tether — 3 molecule(s)
-```
+To open the project again on another day, choose **File → Open project…** and choose
+`tutorial.tether`.
 
 The list on the left holds three molecules, `mol-0`, `mol-1` and `mol-2`, with `mol-0`
-selected. Each row shows the state of the molecule after its name, `Undecided` for now, for
-example `mol-0 · Undecided`. The large panel shows the trace of the selected molecule. On top are the donor
-intensity in green, the acceptor intensity in magenta and their total in gray. Underneath is
-its apparent FRET efficiency in blue.
+selected. The **Decision** column shows the state of each molecule, `Undecided` for now. The
+large panel shows the trace of the selected molecule. On top are the donor intensity in green,
+the acceptor intensity in magenta and their total in gray. Underneath is its
+apparent FRET efficiency in blue.
+
+<!-- Screenshot: the Curate and correct section with mol-0 selected. -->
 
 These are the default **Color-blind safe** trace colors. You may have selected
 **View → Trace colors → Classic green and red** before. If so, Tether keeps that choice, and
@@ -118,16 +146,14 @@ selected set has a check mark.
 To give the whole window another light or dark theme, use **Edit → Preferences…**.
 
 On some systems, Tether cannot show the movie panel, for example where OpenGL is not
-available. Then the status-bar line above ends with `; movie panel unavailable:` and the
-reason. Then skip the movie part of step 5.
-
-The next line in the status bar replaces the warning. **Dismiss** stays at the right end of the
-status bar until you click it. If you see it, click **Dismiss**. Then go on to step 5.
+available. Then the window has no **Movie** panel on the right. **View → Messages** gives the
+reason after `movie panel unavailable:`. Then skip the movie part of step 5.
 
 ## 5. Look at each trace
 
-1. Press the **Right arrow** (or **Down arrow**) to move to the next molecule.
-2. Press the **Left arrow** (or **Up arrow**) to go back.
+1. Click `mol-0` in the list. The keys of this step then act on the list.
+2. Press the **Right arrow** (or **Down arrow**) to move to the next molecule.
+3. Press the **Left arrow** (or **Up arrow**) to go back.
 
 You can also click a name in the list. The status bar names the molecule you are on, for
 example:
@@ -153,7 +179,7 @@ you will set aside.
 ### See where a molecule sits in the movie
 
 The **Movie** panel on the right shows the sample movie. A green dot marks each donor spot, and a
-red dot marks each acceptor spot. Tether keeps each trace tied to its spot, both ways.
+magenta dot marks each acceptor spot. Tether keeps each trace tied to its spot, both ways.
 
 1. Select `mol-1`.
 2. Press **Enter**.
