@@ -503,6 +503,15 @@ _FOOTER_TIP = (
 #: The width, in pixels, that the dialog of *Edit footer…* opens with (#946).
 _FOOTER_DIALOG_WIDTH = 560
 
+#: What the notice says when an opened composition changed the **Exclude rejected** box, by
+#: whether the file draws the rejected molecules (#1894).
+_BOX_NOTICES = {
+    True: "Exclude rejected (in Curate and correct) is now off: this file draws rejected "
+    "molecules too.",
+    False: "Exclude rejected (in Curate and correct) is now on: this file leaves rejected "
+    "molecules out.",
+}
+
 #: What the notice says when a layer control is used with no layer selected (#1975).
 _NO_LAYER_STYLE = "Select a series in the layer list to change its name or its color."
 
@@ -2142,12 +2151,15 @@ class AnalysisSection:
         """Draw the rejected molecules too, or leave them out, and draw again (#643).
 
         The shell's **Exclude rejected** box calls it with the opposite of its state. Off
-        (``False``) is the default of every population function (PRD §7.5).
+        (``False``) is the default of every population function (PRD §7.5). What the notice
+        said about the box after an open is no longer true then, so it goes away (#1894).
         """
         include = bool(include)
         if include == self._include_rejected:
             return
         self._include_rejected = include
+        for sentence in _BOX_NOTICES.values():
+            self._notice.setText(self._notice.text().replace(f"\n{sentence}", ""))
         self.refresh(announce=False)
 
     def connect_include_rejected(self, callback: Callable[[bool], object]) -> None:
@@ -2476,13 +2488,7 @@ class AnalysisSection:
             for callback in list(self._efficiency_callbacks):
                 callback(composition.efficiency)
         if toggled:
-            lines.append(
-                "Exclude rejected (in Curate and correct) is now off: this file draws rejected "
-                "molecules too."
-                if rejected
-                else "Exclude rejected (in Curate and correct) is now on: this file leaves "
-                "rejected molecules out."
-            )
+            lines.append(_BOX_NOTICES[rejected])
             for notify in list(self._include_rejected_callbacks):
                 notify(rejected)
         self._notice.setText("\n".join(lines))

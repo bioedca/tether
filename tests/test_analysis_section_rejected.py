@@ -9,7 +9,8 @@ They check that:
   rejected** was set again, and the box, the project fit and an export follow;
 * one saved with them left out sets the box, and says so;
 * a file of an older format version opens with them left out;
-* a file that is not opened leaves the choice as it was.
+* a file that is not opened leaves the choice as it was;
+* what the notice says about the box goes away when the box is set by hand.
 """
 
 from __future__ import annotations
@@ -133,3 +134,25 @@ def test_a_composition_that_is_not_opened_leaves_the_choice(shell, tmp_path) -> 
     assert "open that project first" in page.notice_text
     assert box.isChecked() and not page.include_rejected
     assert _drawn(page) == 3
+
+
+@pytest.mark.parametrize("rejected", [True, False])
+def test_the_notice_says_nothing_of_the_box_after_a_click(shell, tmp_path, rejected) -> None:
+    page, box = shell.analysis_section, shell.exclude_rejected_box
+    if rejected:
+        box.click()  # off: the file draws the rejected molecule
+    out = tmp_path / "saved.json"
+    assert page.save_composition(out) is not None, page.notice_text
+    box.click()
+    assert page.open_composition(out) is not None, page.notice_text
+    assert f"is now {'off' if rejected else 'on'}" in page.notice_text
+
+    box.click()  # by hand, to the state that the notice does not name
+    assert box.isChecked() is rejected
+    assert _drawn(page) == (3 if rejected else 4)
+    assert page.notice_text == "Opened saved.json."
+
+    # A notice of another action stays as it is.
+    assert page.save_composition(out) is not None, page.notice_text
+    box.click()
+    assert page.notice_text == "Saved the composition to saved.json."
