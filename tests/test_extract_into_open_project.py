@@ -343,7 +343,8 @@ def test_a_project_that_another_writer_holds_takes_no_movie(section_shell, tmp_p
         assert reason in shell.read_only_banner.text()
         assert not page.add_choice.isEnabled()
         assert page.new_choice.isChecked()
-        assert reason in page.add_choice.toolTip()
+        # A long reason takes several lines in the tooltip (#2320).
+        assert reason in page.add_choice.toolTip().replace("\n", " ")
         assert reason in page.destination_note.text()
         page.set_movie(_movie_b(tmp_path))
         page.set_condition("WT")
@@ -370,8 +371,9 @@ def test_a_project_without_raw_traces_takes_no_movie(shell, section_shell, tmp_p
     assert page.new_choice.isChecked() and not page.adds_to_open_project
     reason = page.destination_note.text()
     assert reason.startswith("imported.tether does not hold the raw traces and image patches")
-    assert page.add_choice.toolTip() == f"Not available: {reason}"
-    assert page.add_choice.accessibleDescription() == page.add_choice.toolTip()
+    # A long reason takes several lines in the tooltip (#2320).
+    assert page.add_choice.toolTip().replace("\n", " ") == f"Not available: {reason}"
+    assert page.add_choice.accessibleDescription() == f"Not available: {reason}"
     before = imported.read_bytes()
     assert page.add_to_project() is False
     assert imported.read_bytes() == before
