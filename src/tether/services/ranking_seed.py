@@ -518,11 +518,10 @@ def waiting_seeds(path: str | Path) -> dict[str, SeedRecord]:
 def prior_keys(project_path: str | Path) -> frozenset[str]:
     """Return the molecules that carry a provisional prior now, from ``/labels``. Read-only.
 
-    They are the molecules of the fit's own rule in [`tether.project.gbranking`][] (ADR-0038):
-    a molecule carries a prior when its latest provisional event is an accept or a reject.
-    The condition of a ``/labels`` row is the one the molecule had when the row was written,
-    and a later correction does not change it. So the molecules are not grouped here: a caller
-    takes each one's condition from ``/molecules``, as the fit does (#2463).
+    A molecule carries a prior when its latest provisional event is an accept or a reject, which
+    is the rule of the fit ([`tether.project.gbranking`][], ADR-0038). A ``/labels`` row holds the
+    condition that the molecule had when the row was written, so this set has no conditions: read
+    the condition of each molecule from ``/molecules``.
     """
     from tether.project.gbranking import _latest_provisional_labels  # noqa: PLC0415
     from tether.project.labels import read_labels  # noqa: PLC0415
