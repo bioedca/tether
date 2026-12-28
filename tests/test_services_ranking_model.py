@@ -372,6 +372,31 @@ def test_last_trained_is_a_local_time(tmp_path, stored, instant) -> None:
     assert load_model(path).updated_utc == stored
 
 
+@pytest.mark.parametrize("human", [False, True])
+def test_last_trained_counts_one_in_the_singular(tmp_path, human) -> None:
+    """Also for a model that records no source projects, which says "labels" only (#2513)."""
+    import dataclasses
+
+    from test_services_ranking_seed import _toy_fit
+    from tether.ml.persistence import SourceProject
+
+    model, _, _ = _toy_fit()
+    session = ranking.ModelSession(
+        "cond-b", tmp_path / "m.tethermodel", writable=False, read_only_reason=None
+    )
+    kind = "human label" if human else "label"
+    for n, s in ((0, "s"), (1, ""), (2, "s")):
+        source = SourceProject(str(tmp_path / "p.tether"), "0" * 64, n_rows=60, n_human=n)
+        session.model = dataclasses.replace(
+            model,
+            ranker=dataclasses.replace(model.ranker, n_train=n),
+            n_retrains=n,
+            source_projects=(source,) if human else (),
+        )
+        counts = f", on {n} {kind}{s} ({n} training row{s}, {n} retrain{s})."
+        assert counts in session.summary()
+
+
 def test_a_file_changed_since_the_open_is_not_retrained(tmp_path) -> None:
     from tether.ml.persistence import save_model
     from tether.project.condition_model import train_condition_model

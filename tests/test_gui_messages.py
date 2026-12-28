@@ -190,6 +190,48 @@ def test_a_later_line_replaces_a_held_warning_which_stays_reachable(shell) -> No
     assert bar.currentMessage() == "Molecule mol-2 (3/3)"
 
 
+def test_a_message_behind_the_line_leaves_the_status_bar_as_it_is(shell) -> None:
+    """#2514: the panel and the log get it in its turn, and a warning is held as always."""
+    bar, center, button = shell.window.statusBar(), shell.messages, shell.messages.action_button
+    ran: list[str] = []
+    center.post("Exported a.csv", Level.INFO, action=("Open folder", lambda: ran.append("a")))
+    with center.behind_the_line():
+        center.post("Ranker: sorted", Level.INFO, action=("Undo", lambda: ran.append("behind")))
+        center.post("Ranker: the fit failed: boom", Level.WARNING)
+    assert bar.currentMessage() == shell.status_message == "Exported a.csv"
+    assert not button.isHidden() and button.text() == "Open folder"
+    expected = ["Exported a.csv", "Ranker: sorted", "Ranker: the fit failed: boom"]
+    assert [text for _level, text in _rows(shell)[-3:]] == expected
+    assert [
+        re.split(" (?:INFO|WARNING) ", line)[1] for line in _log_text(shell).splitlines()[-3:]
+    ] == (expected)
+    # The warning is held: Show warning opens it, and Dismiss releases it.
+    assert center.sticky.text == expected[-1]
+    assert not center.dismiss_button.isHidden() and not center.show_button.isHidden()
+    center.show_button.click()
+    assert shell.messages_panel.table.currentItem().text(2) == expected[-1]
+    center.dismiss_button.click()
+    assert center.held == [] and center.show_button.isHidden()
+    assert bar.currentMessage() == "Exported a.csv"
+    button.click()
+    assert ran == ["a"]
+
+    # A caller can give the line to the newest message after all.
+    with center.behind_the_line():
+        shell._status("Open project failed: gone")
+    assert bar.currentMessage() == "Exported a.csv"
+    center.show_newest()
+    assert bar.currentMessage() == shell.status_message == "Open project failed: gone"
+    assert center.show_button.isHidden() and not center.dismiss_button.isHidden()
+
+    # The next message, and one in a block that keeps nothing, take the line as always.
+    shell._status("Molecule mol-1 (2/3)")
+    assert bar.currentMessage() == "Molecule mol-1 (2/3)"
+    with center.behind_the_line(False):
+        shell._status("Molecule mol-2 (3/3)")
+    assert bar.currentMessage() == shell.status_message == "Molecule mol-2 (3/3)"
+
+
 def test_a_held_warning_keeps_its_panel_row_past_the_history_limit(qapp, qtbot, monkeypatch):
     # Codex review on PR #2053: the panel drops its oldest rows past the limit, but never
     # one that is held, so Show warning still opens it.

@@ -6,12 +6,14 @@ Every message the window gives goes through one [`MessageCenter`][]. It
 
 * keeps the session's messages, each with its time and its [`Level`][], and shows them in the
   **Messages** panel ([`MessagesPanel`][]), where **Copy** puts them on the clipboard as text;
-* shows the newest message in the status bar, always: a later message replaces an earlier
-  warning or error there (#1925). A warning or an error stays *held* until the user presses
-  **Dismiss**: while a later line covers it, **Show warning** beside **Dismiss** opens it in
-  the panel, and a held message that offers an action (**Add categories…**) keeps its button.
-  A plain result line can offer one too (**Open folder**, #1979): its button lasts as long as
-  the line is the latest;
+* shows the newest message in the status bar: a later message replaces an earlier warning or
+  error there (#1925). Only a message posted *behind the line* does not: the bar then keeps its
+  line and the button of it, as the result of an action stays when the ranker's fit ends after
+  it (#2514). A warning or an error stays *held* until the user presses **Dismiss**: while
+  another line is in the bar, **Show warning** beside **Dismiss** opens it in the panel, and a
+  held message that offers an action (**Add categories…**) keeps its button. A plain result
+  line can offer one too (**Open folder**, #1979): its button lasts as long as the bar shows
+  the line;
 * elides a message longer than the status bar with ``…`` and opens it whole in the panel
   on a click; the panel wraps long text and shows each affected file of a message as an
   entry of its own;
@@ -456,8 +458,8 @@ class MessageCenter:
     """The messages of one window: history, status bar, held warnings and the log file.
 
     Build it on the main thread, after the ``QApplication``. It adds three buttons to the
-    status bar: the action the latest line or a held message offers (**Open folder**,
-    **Add categories…**), **Show warning**, shown while a later line covers a held warning or
+    status bar: the action the shown line or a held message offers (**Open folder**,
+    **Add categories…**), **Show warning**, shown while another line covers a held warning or
     error, and **Dismiss**, shown while one is held. A button that hides while it has the
     focus gives it back to the control that had it before, or to the main one when Tab moved
     the focus to the button (#2504).
@@ -489,10 +491,13 @@ class MessageCenter:
         self._window = window
         self._status_bar = window.statusBar()
         self._history: list[Message] = []
+        # The line of the status bar, and whether a new message leaves it there (#2514).
+        self._line: Message | None = None
+        self._line_stays = False
         # The warnings and errors given since the last Dismiss, oldest first (#1925).
         self._held: list[Message] = []
         self._action: tuple[Message, str, Callable[[], object]] | None = None
-        # The action of the latest line, when that line is a plain result (#1979).
+        # The action of the shown line, when that line is a plain result (#1979).
         self._offer: tuple[Message, str, Callable[[], object]] | None = None
         self._listeners: list[Any] = []
         self._viewer: Callable[[Message], None] | None = None
@@ -543,14 +548,18 @@ class MessageCenter:
 
     @property
     def latest(self) -> Message | None:
-        """The latest message, else ``None``. The status bar shows it."""
-        return self._history[-1] if self._history else None
+        """The message the status bar shows, else ``None``.
+
+        It is the latest one posted outside
+        [`behind_the_line`][tether.gui.messages.MessageCenter.behind_the_line].
+        """
+        return self._line
 
     @property
     def sticky(self) -> Message | None:
         """The latest warning or error held until it is dismissed, else ``None``.
 
-        A later message replaces it in the status bar (#1925); it stays in the panel, and
+        Another line can be in the status bar instead (#1925); it stays in the panel, and
         **Show warning** opens it there.
         """
         return self._held[-1] if self._held else None
@@ -567,17 +576,17 @@ class MessageCenter:
 
     @property
     def show_button(self) -> Any:
-        """The status-bar **Show warning** button, shown while a later line covers one."""
+        """The status-bar **Show warning** button, shown while another line covers one."""
         return self._show
 
     @property
     def action_button(self) -> Any:
-        """The button of the action the latest line offers, else of a held message's."""
+        """The button of the action the shown line offers, else of a held message's."""
         return self._action_button
 
     @property
     def shown_text(self) -> str:
-        """The line the status bar shows now: the latest message, elided to fit the bar."""
+        """The line the status bar shows now, elided to fit the bar."""
         return self._status_bar.currentMessage()
 
     @property
@@ -638,19 +647,42 @@ class MessageCenter:
         )
         self._history.append(message)
         del self._history[:-_HISTORY_LIMIT]
-        self._offer = None
+        behind = self._line_stays and self._line is not None
+        if not behind:
+            self._line, self._offer = message, None
         if message.level is not Level.INFO:
             self._held.append(message)
             del self._held[:-_HISTORY_LIMIT]
             if action is not None:
                 self._action = (message, *action)
-        elif action is not None:
+        elif action is not None and not behind:
             self._offer = (message, *action)
         self._sync()
         self._write(message)
         for listener in list(self._listeners):
             listener(message)
         return message
+
+    @contextlib.contextmanager
+    def behind_the_line(self, keep: bool = True) -> Iterator[None]:
+        """Let the status bar keep its line, and the button of it, while messages are posted.
+
+        The panel and the log file get each message posted inside the ``with`` block as
+        always, and a warning or an error is held until **Dismiss** (#2514). An action that an
+        info message offers is not shown, as its line is not. With ``keep`` False, the block
+        changes nothing.
+        """
+        before, self._line_stays = self._line_stays, keep
+        try:
+            yield
+        finally:
+            self._line_stays = before
+
+    def show_newest(self) -> None:
+        """Show the newest message in the status bar, also one posted behind its line."""
+        if self._history and self._history[-1] is not self._line:
+            self._line, self._offer = self._history[-1], None
+            self._sync()
 
     def acknowledge(self) -> None:
         """Release every held warning and error, and the action one of them offers."""
@@ -682,7 +714,7 @@ class MessageCenter:
                 log.close()
 
     def _sync(self) -> None:
-        """Show the latest line and the buttons that the held messages call for."""
+        """Show the line and the buttons that the held messages call for."""
         held = bool(self._held)
         latest = self.latest
         covered = held and latest is not self._held[-1]
@@ -779,7 +811,7 @@ class MessageCenter:
         return part.isWindow() or (place.right() >= 0 and place.bottom() >= 0)
 
     def _show_latest(self) -> None:
-        """Show the latest message, elided with ``…`` when the bar is too narrow for it."""
+        """Show the line, elided with ``…`` when the bar is too narrow for it."""
         latest = self.latest
         text = "" if latest is None else " ".join(latest.text.splitlines())
         shown = self._elided(text)
@@ -789,7 +821,7 @@ class MessageCenter:
             self._status_bar.showMessage(shown)
 
     def _refit(self) -> None:
-        """Elide the latest line again for a new width, unless another line replaced it."""
+        """Elide the line again for a new width, unless another line replaced it."""
         if self._status_bar.currentMessage() == self._shown:
             self._show_latest()
 

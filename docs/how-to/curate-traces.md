@@ -339,7 +339,8 @@ an acceptor-then-donor bleach. This version does not compute the second flag yet
 dock says so.
 
 The ranker needs the feature values of the project, and at least one accept and one reject.
-When it cannot fit, the list stays in file order, and the status bar and the dock say why.
+When it cannot fit, the list stays in file order, and the dock and the **Messages** panel say why.
+The status bar says it too, unless it keeps the result of an action, such as an added movie.
 
 When molecules have no feature values, the dock says how many have none. Click **Compute now**
 to compute them.

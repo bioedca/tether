@@ -12,8 +12,8 @@ under test, one or more tests each:
 3. "File order" gives the extraction order back and keeps the scores; clearing it gives the
    ranker's order again.
 4. With no model, the list is in file order and the status says that no model is loaded.
-   After a write that read the open project again, the result of the write stays the last
-   status line, and the Messages panel has both (#2227).
+   After a write that read the open project again, the status bar keeps the result of the
+   write (#2227), and the Messages panel has each line once (#2514).
 5. The fit runs on a worker that holds no file: the list is usable, and a curation write
    is stored, before the scores arrive; then the list sorts once.
 6. The Ranker dock shows the values ``compute_features`` returned for the selected molecule,
@@ -240,18 +240,44 @@ def test_after_a_plain_open_the_status_bar_says_why_there_is_no_model(
         assert shell.status_message == f"Ranker: {_NO_MODEL}"
 
 
-@pytest.mark.parametrize("write", ["add a movie", "compute the feature values"])
+@pytest.mark.parametrize(
+    ("write", "meanwhile"),
+    [
+        ("add a movie", None),
+        ("compute the feature values", None),
+        ("add a movie", "accept a molecule"),
+        ("add a movie", "a line with a button"),
+        ("add a movie", "the fit fails"),
+    ],
+)
 def test_the_status_bar_keeps_the_result_of_a_write_that_reads_the_project_again(
-    qtbot, shell, tmp_path, monkeypatch, write
+    qtbot, shell, tmp_path, monkeypatch, write, meanwhile
 ) -> None:
-    """#2227: the ranker's line covered the result a few seconds after the write."""
+    """#2227: the ranker's line covered the result a few seconds after the write.
+
+    #2514: the last line was then posted again. The panel had it twice, and a button that it
+    offered was gone.
+    """
     from types import SimpleNamespace
+
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.messages import Level
+    from tether.services import ranking
 
     release = _no_model_when_released(monkeypatch)
     project, _ = ranked_store(tmp_path)
     release.set()
     _open(qtbot, shell, project.path)
     release.clear()
+    failed = meanwhile == "the fit fails"
+    if failed:
+
+        def fails(_read):
+            assert release.wait(20)
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(ranking, "fit_presort", fails)
     if write == "add a movie":  # the write itself is a stand-in; the window reads again
         result = "Added c.tif to ranked.tether: 3 molecules"
         written = SimpleNamespace(reconciliation=None)
@@ -262,14 +288,79 @@ def test_the_status_bar_keeps_the_result_of_a_write_that_reads_the_project_again
     qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20000)
     assert shell.ranker_busy
     assert shell.status_message == result
-    before = len(shell.messages.history)
+    center = shell.messages
+    if meanwhile == "accept a molecule":
+        shell.molecule_list.setCurrentRow(3)
+        qtbot.keyClick(shell.molecule_list, QtCore.Qt.Key.Key_Space)
+        result = shell.status_message
+        assert result.startswith("Accepted")
+    elif meanwhile == "a line with a button":
+        result = "Exported a.csv"
+        center.post(result, Level.INFO, action=("Open folder", lambda: None))
+    before = len(center.history)
 
     release.set()
     qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
     assert shell.status_message == result
-    assert shell.ranker_panel.model_text == _NO_MODEL
+    reason = "No model loaded: the fit failed: boom. The list is in file order."
+    model = reason if failed else _NO_MODEL
+    assert shell.ranker_panel.model_text == model
+    assert [message.text for message in center.history[before:]] == [f"Ranker: {model}"]
+    assert [message.text for message in center.history].count(result) == 1
+    assert center.action_button.isHidden() == (meanwhile != "a line with a button")
+    # A fit that failed is a warning: it is held, and Show warning opens it.
+    assert [message.text for message in center.held] == ([f"Ranker: {model}"] if failed else [])
+    assert center.show_button.isHidden() == (not failed)
+
+
+@pytest.mark.parametrize("read_again", [True, False])
+def test_an_added_movie_has_its_line_in_the_panel_once(
+    qtbot, shell, tmp_path, monkeypatch, read_again
+) -> None:
+    """#2514: the page gives the line before the project is read again, and it came again after.
+
+    When the project cannot be read again, the status bar ends on the reason.
+    """
+    from types import SimpleNamespace
+
+    from tether.services import movies
+
+    release = _no_model_when_released(monkeypatch)
+    project, _ = ranked_store(tmp_path)
+    release.set()
+    _open(qtbot, shell, project.path)
+    release.clear()
+    result = "Added c.tif to ranked.tether: 3 molecules"
+    written = SimpleNamespace(reconciliation=None)
+
+    def done(_end) -> str:  # as the extraction page does
+        shell.messages.post(result)
+        return result
+
+    def broken(_path):
+        raise OSError("the disk is gone")
+
+    if not read_again:
+        monkeypatch.setattr(movies, "read_project_movies", broken)
+    before = len(shell.messages.history)
+    assert shell.publish_extraction("Extraction", lambda *_guard, **_task: written, done)
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20000)
+    if read_again:
+        assert shell.ranker_busy
+        assert shell.status_message == result
+    release.set()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
     later = [message.text for message in shell.messages.history[before:]]
-    assert later == [f"Ranker: {_NO_MODEL}", result]
+    assert later.count(result) == 1
+    if read_again:
+        assert shell.status_message == result
+        opened = next(i for i, text in enumerate(later) if text.startswith("Opened ranked"))
+        assert later.index(result) < opened < later.index(f"Ranker: {_NO_MODEL}")
+    else:
+        refusal = "Open project failed: the disk is gone"
+        assert shell.status_message == later[-1] == refusal
+        assert shell.messages.sticky.text == refusal  # held until Dismiss, as always
+        assert shell.messages.show_button.isHidden()  # the bar shows it itself
 
 
 # --- 5. the worker ------------------------------------------------------------------------

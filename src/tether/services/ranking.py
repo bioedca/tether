@@ -169,6 +169,11 @@ class FeatureValue:
     value: float
 
 
+def _counted(n: int, word: str) -> str:
+    """Return ``n`` and ``word``, which takes an s unless ``n`` is one."""
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
 def format_value(value: float, unit: str) -> str:
     """Return the text of a value: ``"yes"``/``"no"`` for a flag.
 
@@ -742,12 +747,15 @@ class ModelSession:
         else:
             humans = sum(src.n_human for src in model.source_projects)
             trained = (
-                f"{humans} human labels" if model.source_projects else f"{model.n_train} labels"
+                _counted(humans, "human label")
+                if model.source_projects
+                else _counted(model.n_train, "label")
             )
             lines.append(f"Model loaded from {self.path}.")
             lines.append(
                 f"Last trained {_stored_minute(model.updated_utc)}, on {trained} "
-                f"({model.n_train} training rows, {model.n_retrains} retrains)."
+                f"({_counted(model.n_train, 'training row')}, "
+                f"{_counted(model.n_retrains, 'retrain')})."
             )
         if self.unavailable is not None:
             lines.append(f"Retrain unavailable: {self.unavailable}.")
