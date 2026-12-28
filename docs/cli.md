@@ -732,6 +732,11 @@ within `--match-px` of a molecule of the previous extraction. Each must also be 
 the other. It then keeps the key of that molecule. Its label, its category, its analysis window
 and its curator tags move to it, with the mark **carried**.
 
+A profile can name the other half of the frame as the donor, because the halves were swapped. The
+donor positions of the new extraction are then in the other half. So Tether compares them with the
+acceptor positions of the previous extraction. `None` for `--match-px` then means 2 pixels
+(`EXCHANGED_MATCH_PX`).
+
 - A carried label does not train the ranker until a person confirms it in the application
   (Curation → Reconcile trace generation…). Accepting or rejecting the molecule again also
   confirms it.

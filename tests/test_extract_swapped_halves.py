@@ -7,7 +7,7 @@ and its acceptor half exchanged. Each test runs on a real extraction of a small 
 
 * after the question, the window shows the new generation and its reconciliation;
 * the question names the movie and what becomes stale, and **Cancel** changes nothing;
-* a missing movie file refuses it, with the reason;
+* a read-only project, a running task and a missing movie file each refuse it, with the reason;
 * a failure leaves the project as it was, and says so.
 
 ``tests/test_generation_exchange.py`` tests what the new generation holds.
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import threading
 
 import pytest
 
@@ -28,7 +29,7 @@ pytest.importorskip("tifffile")
 
 from test_project_append import _project_with_a, _read  # noqa: E402, PLC2701
 from tether.io.generations import read_generation  # noqa: E402
-from tether.project import labels  # noqa: E402
+from tether.project import labels, lock  # noqa: E402
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 pytestmark = [
@@ -163,3 +164,41 @@ def test_a_failure_leaves_the_project_as_it_was_and_says_why(
     assert said.startswith(f"Extraction with the halves exchanged failed: {_MOVIE} is not the file")
     assert said.endswith("(experiment.tether is as it was)")
     assert shell.project_path.read_bytes() == before
+
+
+def test_the_menu_entry_acts_on_the_movie_of_the_selected_molecule(
+    section_shell, qtbot, tmp_path, asked
+) -> None:
+    shell = section_shell("curate", project=_project_with_a(tmp_path))
+    entry = shell._act_swapped_halves
+    assert entry.text() == "The halves are swapped…" and entry.isEnabled()
+    entry.trigger()
+    _wait(qtbot, shell)
+    assert asked == [_MOVIE]
+    assert _said(shell).startswith("Halves exchanged. ")
+    bare = section_shell("curate", project=False)
+    assert not bare._act_swapped_halves.isEnabled()
+    assert bare.correct_swapped_halves() is False
+
+
+def test_a_read_only_project_and_a_running_task_refuse_it(
+    section_shell, qtbot, tmp_path, asked
+) -> None:
+    project = _project_with_a(tmp_path)
+    shell = section_shell("curate", project=project)
+    before = project.read_bytes()
+    go = threading.Event()
+    try:
+        assert shell.publish_extraction("Another task", lambda _guard: go.wait(20) and 1 / 0, str)
+        assert shell.correct_swapped_halves() is False
+        assert "a background task is running; wait for it to finish" in _said(shell)
+    finally:
+        go.set()
+        _wait(qtbot, shell)
+    other = lock.LockIdentity(user="other", host="far", pid=4242)
+    taken, _ = lock.steal_lock(project, identity=other)
+    assert shell.correct_swapped_halves() is False
+    assert _said(shell).startswith("The halves are swapped unavailable: project is read-only: ")
+    assert not asked
+    assert project.read_bytes() == before
+    lock.release(project, taken)

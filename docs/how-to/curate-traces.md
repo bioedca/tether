@@ -1228,6 +1228,10 @@ A new map, channel geometry or extraction option can make you extract a movie ag
 that did not move keeps its key. Its label, category, analysis window and your tags move to it
 with the mark **carried**. Every fit and correction of the movie becomes stale.
 
+If only the donor half and the acceptor half are swapped, choose
+**Curation → The halves are swapped…**. Tether then extracts the movie again for you
+([steps](extract-traces.md#correct-a-movie-whose-halves-are-swapped)).
+
 To see what moved, open the project and choose **Curation → Reconcile trace generations…**.
 The page lists each movie extracted again, in three groups:
 

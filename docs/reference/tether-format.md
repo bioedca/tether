@@ -877,7 +877,7 @@ The readers are in `src/tether/io/generations.py`: `read_generations`, `active_g
 | `inputs` | `str:utf-8` | scalar | — | — | A JSON object of the inputs of the extraction (note 2). |
 | `n_molecules` | `i4` | scalar | count | — | The molecule count of the generation. |
 | `carried_keys` | `str:utf-8` | scalar | — | `[]` (first generation) | A JSON list of the `molecule_key` of each molecule that kept its curation label, category, analysis window and curator tags from the previous generation. |
-| `match_px` | `f8` | scalar | pixels | `NaN` (first generation) | The donor distance that decided "did not move" for the carried molecules (`GENERATION_MATCH_PX`, `0.5`). |
+| `match_px` | `f8` | scalar | pixels | `NaN` (first generation) | The donor distance that decided "did not move" for the carried molecules (`GENERATION_MATCH_PX`, `0.5`). After an exchange of the donor half and the acceptor half, it is the distance from the new donor to the previous acceptor (`EXCHANGED_MATCH_PX`, `2.0`). |
 | `app_version` | `str:utf-8` | scalar | — | — | The writing Tether version. |
 
 **Notes**
