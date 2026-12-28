@@ -3716,10 +3716,10 @@ class TetherShell:
 
     @property
     def status_message(self) -> str:
-        """The latest status message (#627).
+        """The message that the status bar shows (#627).
 
-        The status bar shows it, elided when it is too long for the bar (#1925); an earlier
-        warning or error stays held until the user dismisses it, and
+        The bar elides it when it is too long (#1925). A warning or an error that another
+        line covers stays held until the user dismisses it, and
         [`messages`][tether.gui.shell.TetherShell.messages] has both.
         """
         latest = self._messages.latest
