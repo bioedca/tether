@@ -631,7 +631,9 @@ def _step_jobs(
     try:
         recorded = read_jobs(project)
     except OSError as exc:
-        raise OSError(f"cannot read the project {project}: {exc}") from exc
+        from tether.project.batch import _printable  # noqa: PLC0415, PLC2701 - one escaping rule
+
+        raise OSError(_printable(f"cannot read the project {project}: {exc}")) from exc
     for job in reversed(recorded):
         part = _parse_part(job.parts[0]) if len(job.parts) == 1 else None
         if (

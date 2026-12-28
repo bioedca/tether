@@ -1453,22 +1453,32 @@ def _files(*folders: Path) -> dict[str, tuple[int, bytes]]:
     return {str(p): (p.stat().st_mtime_ns, p.read_bytes()) for p in files}
 
 
-def _refused_resume(path: Path, project: Path, reason: str, capsys, *options: str) -> None:
+def _refused_resume(path: Path, shown: str, reason: str, capsys, *options: str) -> None:
     capsys.readouterr()
     assert main(["run", str(path), "--resume", *options]) == 2
     captured = capsys.readouterr()
     (line,) = captured.err.splitlines()
-    assert line.startswith("tether run: ") and line.endswith(f"{project}: {reason}")
+    assert line.startswith("tether run: ") and line.endswith(f"{shown}: {reason}")
     assert captured.out == ""
 
 
-@pytest.mark.parametrize("content", [b"", b"not a project"], ids=["empty", "text"])
-def test_resume_names_the_project_that_it_cannot_read(tmp_path, capsys, content) -> None:
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("new.tether", b""),
+        ("new.tether", b"not a project"),
+        # A line break that Windows allows in a file name too.
+        ("a\u2028b.tether", b"not a project"),
+    ],
+    ids=["empty", "text", "line-break"],
+)
+def test_resume_names_the_project_that_it_cannot_read(tmp_path, capsys, name, content) -> None:
     """The dry run and the run stop with one line, and the dry run writes nothing (#2537)."""
     (tmp_path / "m.tif").write_bytes(b"not a movie")
-    project = tmp_path / "new.tether"
+    project = tmp_path / name
     project.write_bytes(content)
-    path = _write(tmp_path, _recipe(_step(movie="m.tif", output="new.tether")))
+    shown = str(project).replace("\u2028", "\\u2028")
+    path = _write(tmp_path, _recipe(_step(movie="m.tif", output=name)))
     with pytest.raises(OSError) as refused:  # noqa: PT011 - the words of HDF5 differ by version
         read_jobs(project)
     state = rc._checkpoint_path(rc.read_recipe(path)).parent
@@ -1478,10 +1488,10 @@ def test_resume_names_the_project_that_it_cannot_read(tmp_path, capsys, content)
         if run_first:
             assert main(["run", str(path)]) == 1
         before = _files(tmp_path, state)
-        _refused_resume(path, project, str(refused.value), capsys, "--dry-run")
+        _refused_resume(path, shown, str(refused.value), capsys, "--dry-run")
         assert _files(tmp_path, state) == before
         assert state.exists() == run_first
-    _refused_resume(path, project, str(refused.value), capsys)
+    _refused_resume(path, shown, str(refused.value), capsys)
     assert project.read_bytes() == content
 
 
@@ -1505,9 +1515,9 @@ def test_resume_names_the_project_that_another_program_holds(
 
     monkeypatch.setattr(jobs, "read_jobs", read)
     before = _files(tmp_path, state)
-    _refused_resume(path, held, reason, capsys, "--dry-run")
+    _refused_resume(path, str(held), reason, capsys, "--dry-run")
     assert _files(tmp_path, state) == before
-    _refused_resume(path, held, reason, capsys)
+    _refused_resume(path, str(held), reason, capsys)
 
 
 @pytest.mark.parametrize("fail_at", [0, 1])
