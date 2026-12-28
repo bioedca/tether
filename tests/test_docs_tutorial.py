@@ -168,6 +168,23 @@ def _step(page: str, number: int) -> str:
     return page[start : page.index("\n## ", start + 1)]
 
 
+def _keep_the_viewers_from_drawing(monkeypatch) -> None:
+    """Build each movie viewer with a canvas that draws nothing, for a test that shows the window.
+
+    With the offscreen platform under Xvfb, the Linux leg of CI, the first draw of a shown
+    canvas ends in ``GL_INVALID_VALUE``. The viewer is still in the window and takes its focus.
+    """
+    from tether.gui.movie_panel import NapariMoviePanel
+
+    build = NapariMoviePanel.__init__
+
+    def build_and_stop(self, *args, **kwargs) -> None:
+        build(self, *args, **kwargs)
+        self.stop_drawing()
+
+    monkeypatch.setattr(NapariMoviePanel, "__init__", build_and_stop)
+
+
 def _dismiss_as_the_page_says(qtbot, shell, *, warned: bool) -> None:
     """Click **Dismiss** when the status bar holds a warning, as step 4 tells (#1312)."""
     from pyqtgraph.Qt import QtCore
@@ -296,6 +313,7 @@ def test_the_first_key_of_step_5_goes_to_the_next_molecule(
 
     shutil.copyfile(MOVIE, tmp_path / "tutorial_movie.tif")
     monkeypatch.chdir(tmp_path)
+    _keep_the_viewers_from_drawing(monkeypatch)
     left = QtCore.Qt.MouseButton.LeftButton
 
     _app, shell = create_shell([])
