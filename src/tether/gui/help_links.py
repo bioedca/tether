@@ -44,6 +44,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any, Final
 
 from tether import __version__
+from tether.gui import theme
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -322,6 +323,7 @@ def help_button(
     button.setProperty(HELP_PROPERTY, topic.key)
     button.setProperty(HELP_CONTROL_PROPERTY, True)
     button.clicked.connect(lambda _checked=False: open_topic(topic))
+    theme.show_focus(button)
     return button
 
 
@@ -417,6 +419,7 @@ def _title_bar_class() -> type:
             button.setIcon(self.style().standardIcon(icon, None, self))
             button.setProperty("tetherVerb", verb)
             button.setProperty(HELP_CONTROL_PROPERTY, True)
+            theme.show_focus(button)
             return button
 
         def _sync(self, *_args: object) -> None:
@@ -448,8 +451,6 @@ def hint_card(
     shows it.
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
-
-    from tether.gui import theme
 
     card = QtWidgets.QFrame(page)
     card.setObjectName("first-use-hint")

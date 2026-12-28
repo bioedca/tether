@@ -1083,7 +1083,7 @@ def test_a_retrain_refused_for_the_values_shows_compute_now(shell, qtbot, tmp_pa
     assert not shell.retrain_model()
     assert panel.offer_text.endswith("press Compute now to compute them.")
     assert not panel.button("compute").isHidden()
-    assert panel.missing_text.startswith("The project has no feature values yet.")
+    assert panel.missing_text.startswith("The project has no feature values.")
     panel.button("compute").click()
     qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=20_000)
     qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20_000)
