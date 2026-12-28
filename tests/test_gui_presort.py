@@ -313,6 +313,56 @@ def test_the_status_bar_keeps_the_result_of_a_write_that_reads_the_project_again
     assert center.show_button.isHidden() == (not failed)
 
 
+@pytest.mark.parametrize("read_again", [True, False])
+def test_an_added_movie_has_its_line_in_the_panel_once(
+    qtbot, shell, tmp_path, monkeypatch, read_again
+) -> None:
+    """#2514: the page gives the line before the project is read again, and it came again after.
+
+    When the project cannot be read again, the status bar ends on the reason.
+    """
+    from types import SimpleNamespace
+
+    from tether.services import movies
+
+    release = _no_model_when_released(monkeypatch)
+    project, _ = ranked_store(tmp_path)
+    release.set()
+    _open(qtbot, shell, project.path)
+    release.clear()
+    result = "Added c.tif to ranked.tether: 3 molecules"
+    written = SimpleNamespace(reconciliation=None)
+
+    def done(_end) -> str:  # as the extraction page does
+        shell.messages.post(result)
+        return result
+
+    def broken(_path):
+        raise OSError("the disk is gone")
+
+    if not read_again:
+        monkeypatch.setattr(movies, "read_project_movies", broken)
+    before = len(shell.messages.history)
+    assert shell.publish_extraction("Extraction", lambda *_guard, **_task: written, done)
+    qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20000)
+    if read_again:
+        assert shell.ranker_busy
+        assert shell.status_message == result
+    release.set()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    later = [message.text for message in shell.messages.history[before:]]
+    assert later.count(result) == 1
+    if read_again:
+        assert shell.status_message == result
+        opened = next(i for i, text in enumerate(later) if text.startswith("Opened ranked"))
+        assert later.index(result) < opened < later.index(f"Ranker: {_NO_MODEL}")
+    else:
+        refusal = "Open project failed: the disk is gone"
+        assert shell.status_message == later[-1] == refusal
+        assert shell.messages.sticky.text == refusal  # held until Dismiss, as always
+        assert shell.messages.show_button.isHidden()  # the bar shows it itself
+
+
 # --- 5. the worker ------------------------------------------------------------------------
 
 

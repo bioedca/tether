@@ -216,6 +216,14 @@ def test_a_message_behind_the_line_leaves_the_status_bar_as_it_is(shell) -> None
     button.click()
     assert ran == ["a"]
 
+    # A caller can give the line to the newest message after all.
+    with center.behind_the_line():
+        shell._status("Open project failed: gone")
+    assert bar.currentMessage() == "Exported a.csv"
+    center.show_newest()
+    assert bar.currentMessage() == shell.status_message == "Open project failed: gone"
+    assert center.show_button.isHidden() and not center.dismiss_button.isHidden()
+
     # The next message, and one in a block that keeps nothing, take the line as always.
     shell._status("Molecule mol-1 (2/3)")
     assert bar.currentMessage() == "Molecule mol-1 (2/3)"

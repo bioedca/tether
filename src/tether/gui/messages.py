@@ -656,6 +656,12 @@ class MessageCenter:
         finally:
             self._line_stays = before
 
+    def show_newest(self) -> None:
+        """Show the newest message in the status bar, also one posted behind its line."""
+        if self._history and self._history[-1] is not self._line:
+            self._line, self._offer = self._history[-1], None
+            self._sync()
+
     def acknowledge(self) -> None:
         """Release every held warning and error, and the action one of them offers."""
         if not self._held:

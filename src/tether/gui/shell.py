@@ -3067,12 +3067,16 @@ class TetherShell:
             self._refresh_project_lock()
             if outcome.state is not TaskState.DONE:
                 return
+            shown = self._messages.latest
+            if shown is None or shown.text != line:  # the page gave its line already (#2514)
+                self._status(line)
             quantity = self._intensity_quantity
-            if self.load_project(project.path, intensity_quantity=quantity) is None:
-                return
-            if outcome.value.reconciliation is not None:
-                self.show_generation_reconcile()
-            self._status(line)
+            with self._messages.behind_the_line():
+                loaded = self.load_project(project.path, intensity_quantity=quantity)
+                if loaded is not None and outcome.value.reconciliation is not None:
+                    self.show_generation_reconcile()
+            if loaded is None:
+                self._messages.show_newest()  # why the project could not be read again
 
         return self._start_replacing_write(
             label, project, lambda: work(guard), finished, go_to=CURATE_SECTION
@@ -7976,7 +7980,7 @@ class TetherShell:
         if not analysis_only:
             self._report_damaged_frame_times(damaged_frame_times)
         if read_again:
-            self._read_again_line = self._messages.latest
+            self._read_again_line = self._messages.history[-1]
         return project
 
     def _report_damaged_frame_times(self, damaged: Mapping[str, str]) -> None:
