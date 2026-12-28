@@ -437,6 +437,37 @@ def test_the_indicator_is_reached_by_keyboard(jobs_window, qtbot) -> None:
     assert panel.empty_label.isVisible() and not panel.table.isVisible()
 
 
+@pytest.mark.gui
+def test_the_indicator_shows_the_keyboard_focus_in_each_theme(jobs_window, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from tether.gui import theme
+
+    _log, _make, _panel, indicator, _sections, _posted = jobs_window
+    theme.install()
+    window = indicator.window()
+    field = QtWidgets.QLineEdit()
+    window.setCentralWidget(field)
+    plain = QtWidgets.QPushButton(indicator.text(), window)
+    plain.setFlat(True)
+    plain.hide()
+    window.show()
+    window.activateWindow()
+    for name in theme.THEME_NAMES:
+        # theme.set_mode would restyle each widget that earlier tests left: seconds a call.
+        for button in (indicator, plain):
+            button.setPalette(theme._palette(theme.theme(name)))
+        field.setFocus()
+        qtbot.waitUntil(field.hasFocus)
+        size, without = indicator.size(), indicator.grab().toImage()
+        plain.resize(size)
+        assert without == plain.grab().toImage(), name  # no focus: a flat button of Qt
+        qtbot.keyClick(field, QtCore.Qt.Key.Key_Tab)
+        assert indicator.hasFocus()
+        assert indicator.grab().toImage() != without, name
+        assert indicator.size() == size
+
+
 # --- the Prepare page's preview and extraction are jobs -------------------------------------
 
 
@@ -472,7 +503,7 @@ def test_a_preview_and_an_extraction_of_the_page_are_jobs(
         gate.wait(timeout=5)
         raise RuntimeError("no spots")
 
-    def fake_run(request):
+    def fake_run(request, **_observers):
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(preview_service, "run_preview", fake_preview)
@@ -493,7 +524,7 @@ def test_a_preview_and_an_extraction_of_the_page_are_jobs(
     extraction = log.jobs[-1]
     assert extraction.name == "Extraction of movie.tif"
     assert extraction.result_line == "Extraction failed: disk full"
-    assert extraction.cancel_action is None  # the extract command takes no cancel
+    assert extraction.cancellable  # with a Cancel, as the preview (#354)
     extraction.go_to()  # Go to result opens the project the extraction writes
     assert opened == [tmp_path / "new.tether"]
 

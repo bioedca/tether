@@ -712,6 +712,51 @@ def test_dock_crosscorr_non_finite_and_flat_traces_show_empty_state(qtbot) -> No
 
 @pytest.mark.gui
 @_needs_qt
+def test_dock_crosscorr_empty_state_is_whole_in_a_narrow_dock(qtbot) -> None:
+    """#2469: each reason for no curve is inside the plot at the smallest width of the dock,
+    and is one line again when there is room."""
+    from tether.gui.trace_dock import TraceDock
+
+    rising, gappy = np.arange(100.0), np.arange(100.0)
+    gappy[40] = np.nan
+    reasons = {
+        "too short": TraceView(donor=np.ones(10), acceptor=np.ones(10)),
+        "non-finite": TraceView(donor=gappy, acceptor=rising),
+        "constant": TraceView(donor=np.ones(100), acceptor=rising),
+    }
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        narrowest = dock.widget.minimumSizeHint().width()
+        dock.widget.show()
+        item = dock._crosscorr_text.textItem
+
+        def height(width: int) -> float:
+            """The height of the text in a dock of ``width``, where it is whole."""
+            dock.widget.resize(width, 700)
+            assert dock.widget.width() == width
+            dock.graphics.grab()
+            text = item.mapRectToScene(item.boundingRect())
+            plot = dock.crosscorr_plot.getViewBox().sceneBoundingRect()
+            assert plot.adjusted(-1, -1, 1, 1).contains(text)
+            assert text.center().x() == pytest.approx(plot.center().x(), abs=1)
+            return text.height()
+
+        for reason, trace in reasons.items():
+            dock.set_trace(trace)  # at the width that the last reason left: wide
+            assert reason in (dock.crosscorr_message or "")
+            one_line = height(1600)
+            wrapped = height(narrowest)
+            if reason == "too short":  # the longest one
+                assert wrapped > 1.5 * one_line
+            dock.set_trace(trace)  # and at a width that is narrow already
+            assert height(narrowest) == wrapped
+            assert item.toPlainText() == dock.crosscorr_message
+            assert height(1600) == one_line
+        assert dock.widget.minimumSizeHint().width() == narrowest
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_dock_crosscorr_new_trace_replaces_and_clear_blanks(qtbot) -> None:
     from tether.gui.trace_dock import TraceDock
 

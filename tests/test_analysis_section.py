@@ -429,6 +429,55 @@ def test_a_new_project_empties_the_layer_list(section, modelled, tmp_path) -> No
     assert section.empty_text == "Open a project to draw a plot."
 
 
+@pytest.mark.parametrize("then", ["another", "the-same", "closed"])
+def test_the_line_under_the_composition_buttons_goes_with_its_project(
+    section, modelled, tmp_path, then
+) -> None:
+    path, _keys = modelled
+    other = tmp_path / "other.tether"
+    shutil.copy(path, other)
+    section.set_project(path)
+    out = tmp_path / "frames.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert section.open_composition(out) is not None, section.notice_text
+    opened = section.notice_text
+    assert opened.startswith("Opened frames.json")
+    # A change in the open project keeps the line.
+    section.set_plot("population_transition_density")
+    section.refresh()
+    section.read_new_fit(MODEL)
+    section.refresh()
+    assert section.notice_text == opened
+
+    section.set_project({"another": other, "the-same": path, "closed": None}[then])
+    assert section.notice_text == ""
+
+
+@pytest.mark.parametrize("then", ["another", "closed"])
+def test_a_limit_still_typed_when_the_project_goes_leaves_no_line(
+    qtbot, section, dynamic_path, tmp_path, then
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    other = tmp_path / "other.tether"
+    shutil.copy(dynamic_path, other)
+    section.set_project(dynamic_path)
+    with qtbot.waitExposed(section.widget):
+        section.widget.show()
+    low, _high = section.setting_fields["x_range"]
+    low.setFocus()
+    low.lineEdit().setText("2.0")  # not entered: the box reads it when it loses the focus
+    section.set_project(other if then == "another" else None)
+    assert section.notice_text == ""
+    if then == "closed":
+        assert QtWidgets.QApplication.focusWidget() is not low
+        return
+    # The number typed for the project before is gone, so to leave the box later adds no line.
+    assert low.value() == -0.25 and section.settings == {}
+    section.plot_combo.setFocus()
+    assert section.notice_text == "" and section.settings == {}
+
+
 @pytest.mark.parametrize(
     ("before", "models"),
     [
@@ -817,17 +866,19 @@ def test_a_file_of_an_unknown_version_is_refused_with_a_message(
 ) -> None:
     import json
 
+    from tether.services.compositions import COMPOSITION_VERSION
+
     path, keys = modelled
     _open(section, path)
     section.add_series(_saved(path, "early", keys[:2]))
     out = tmp_path / "c.json"
     section.save_composition(out)
     data = json.loads(out.read_text(encoding="utf-8"))
-    data["version"] = 7
+    data["version"] = COMPOSITION_VERSION + 1
     out.write_text(json.dumps(data), encoding="utf-8")
     assert section.open_composition(out) is None
     assert "The composition was not opened" in section.notice_text
-    assert "version 7 is not supported" in section.notice_text
+    assert f"version {COMPOSITION_VERSION + 1} is not supported" in section.notice_text
     assert section.series_labels == ["early"]
 
 
@@ -2624,6 +2675,72 @@ def test_tab_reaches_the_footer_button_with_the_settings_of_a_mac(
     finally:
         hints.setTabFocusBehavior(before)
     assert section.label_edit in reached and section.footer_button in reached
+
+
+@pytest.fixture
+def mac_section(qapp, qtbot, section, dynamic_path):
+    """The section in sight, with the window's event filter and the Tab setting of a Mac."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.app import install_wheel_guard
+
+    section.set_project(dynamic_path)
+    guard = install_wheel_guard(qapp)
+    with qtbot.waitActive(section.widget):
+        section.widget.show()
+        section.widget.activateWindow()
+    hints = qapp.styleHints()
+    before = hints.tabFocusBehavior()
+    hints.setTabFocusBehavior(QtCore.Qt.TabFocusBehavior(3))  # text controls and lists
+    yield section
+    hints.setTabFocusBehavior(before)
+    qapp.removeEventFilter(guard)
+    guard.setParent(None)
+    guard.deleteLater()
+
+
+def test_tab_reaches_add_selection_and_color_with_the_settings_of_a_mac(qtbot, mac_section) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    start = mac_section.label_edit
+    start.setFocus()
+    reached: list = []
+    # The line about apparent E takes two presses, so only the first control ends the round.
+    while start not in reached and len(reached) < 60:
+        qtbot.keyClick(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Tab)
+        reached.append(QtWidgets.QApplication.focusWidget())
+    assert {start, mac_section.add_button, mac_section.color_button} <= set(reached)
+
+
+@pytest.mark.parametrize("name", ["add_button", "color_button"])
+def test_a_click_on_add_selection_or_color_leaves_the_keys_where_they_were(
+    qtbot, mac_section, name
+) -> None:
+    """A layer name that was typed and not confirmed is kept, and the arrow keys choose a layer."""
+    from pyqtgraph.Qt import QtCore
+
+    section, button = mac_section, getattr(mac_section, name)
+    menu, opened = button.menu(), []
+    # The click returns when the menu closes.
+    menu.aboutToShow.connect(
+        lambda: QtCore.QTimer.singleShot(0, lambda: (opened.append(name), menu.close()))
+    )
+    section.add_series(PlotSeries("Second", section.series[0].selection))
+    section.layers.setCurrentRow(1)
+    section.label_edit.setFocus()
+    section.label_edit.selectAll()
+    qtbot.keyClicks(section.label_edit, "Typed name")
+    qtbot.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(opened) == 1)
+    assert section.series_labels == [ALL_MOLECULES, "Typed name"]
+    # The window may not be active again yet, so ask it, not the application, for the focus.
+    assert section.widget.focusWidget() is section.label_edit
+
+    section.layers.setFocus()
+    qtbot.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(opened) == 2)
+    qtbot.keyClick(section.widget.focusWidget(), QtCore.Qt.Key.Key_Up)
+    assert section.layers.currentRow() == 0
 
 
 @pytest.mark.parametrize("restore", ["menu", "dialog"])

@@ -12,6 +12,8 @@ Qt-free. The rules under test:
 5. ``model_scores`` scores only the model's condition, and ``combined_fit`` ranks every
    scored row and drops none.
 6. ``default_model_path`` names a file beside the project that a file system can hold.
+7. A reference names the version that the session loaded, a save is refused when the project's lock
+   changed hands since the training rows were read, and a failed release is tried again (#1897).
 """
 
 from __future__ import annotations
@@ -280,6 +282,119 @@ def test_the_holder_of_the_model_lock_is_named_with_a_local_time(tmp_path, minut
         f"kim@lab-2 holds the model's lock (last renewed {clock}{age}), "
         "and only that session can save the model"
     )
+
+
+def test_a_lost_model_lock_names_who_took_it_with_a_local_time(tmp_path) -> None:
+    """The holder and the time of its last renewal, in this computer's time (#2472)."""
+    import datetime as dt
+
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    # As another time zone writes it, so a time that is not converted shows.
+    renewed = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    try:
+        assert session.owner
+        held, _ = lock.steal_lock(path, identity=kim, now=renewed)
+        session.refresh()
+        assert not session.owner
+        assert lock.read_lock(path) == held  # the lock of the other session stays
+    finally:
+        session.close()
+    clock = renewed.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    assert session.unavailable == (
+        f"the model's lock was lost: kim@lab-2 holds the model's lock (last renewed {clock}), "
+        "and only that session can save the model"
+    )
+    assert f"Retrain unavailable: {session.unavailable}." in session.summary()
+    assert renewed.isoformat() not in session.summary()
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [(None, "its lock file is gone"), ("not a lock", "its lock file cannot be read")],
+)
+def test_a_lost_model_lock_with_no_known_holder_names_nobody(tmp_path, content, reason) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    try:
+        assert session.owner
+        if content is None:
+            lock.lock_path(path).unlink()
+        else:
+            lock.lock_path(path).write_text(content, encoding="utf-8")
+        session.refresh()
+        assert not session.owner
+        assert session.unavailable == f"the model's lock was lost: {reason}"
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize(
+    ("stored", "instant"),
+    [
+        ("2026-12-26T15:11:20.602824+00:00", "2026-12-26T15:11:20+00:00"),
+        ("2026-12-26T20:41:20+05:30", "2026-12-26T15:11:20+00:00"),
+        ("2026-12-26T15:11:20", "2026-12-26T15:11:20+00:00"),  # with no zone it is UTC
+        ("last Tuesday", None),
+    ],
+)
+def test_last_trained_is_a_local_time(tmp_path, stored, instant) -> None:
+    """The dock gives this computer's time, and the file keeps its own text (#2472)."""
+    import dataclasses
+    import datetime as dt
+
+    from tether.ml.persistence import load_model, save_model
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    save_model(dataclasses.replace(load_model(path), updated_utc=stored), path)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    try:
+        assert session.model is not None
+        text = session.summary()
+    finally:
+        session.close()
+    shown = stored
+    if instant is not None:
+        shown = dt.datetime.fromisoformat(instant).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+        assert stored not in text
+    assert f"\nLast trained {shown}, on " in text
+    assert load_model(path).updated_utc == stored
+
+
+@pytest.mark.parametrize("human", [False, True])
+def test_last_trained_counts_one_in_the_singular(tmp_path, human) -> None:
+    """Also for a model that records no source projects, which says "labels" only (#2513)."""
+    import dataclasses
+
+    from test_services_ranking_seed import _toy_fit
+    from tether.ml.persistence import SourceProject
+
+    model, _, _ = _toy_fit()
+    session = ranking.ModelSession(
+        "cond-b", tmp_path / "m.tethermodel", writable=False, read_only_reason=None
+    )
+    kind = "human label" if human else "label"
+    for n, s in ((0, "s"), (1, ""), (2, "s")):
+        source = SourceProject(str(tmp_path / "p.tether"), "0" * 64, n_rows=60, n_human=n)
+        session.model = dataclasses.replace(
+            model,
+            ranker=dataclasses.replace(model.ranker, n_train=n),
+            n_retrains=n,
+            source_projects=(source,) if human else (),
+        )
+        counts = f", on {n} {kind}{s} ({n} training row{s}, {n} retrain{s})."
+        assert counts in session.summary()
 
 
 def test_a_file_changed_since_the_open_is_not_retrained(tmp_path) -> None:
@@ -716,3 +831,141 @@ def test_a_save_refused_before_the_write_changes_nothing(tmp_path) -> None:
         session.close()
         project.release_lock()
     assert session.model is None and not session.path.exists()
+
+
+# --- the records and the locks of a session (#1897) -----------------------------------------
+
+
+def test_the_reference_names_the_version_that_the_session_loaded(tmp_path) -> None:
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import retrain_condition_model
+    from tether.project.model_artifact import artifact_sha256, read_model_reference
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    loaded = artifact_sha256(path)
+    session = ranking.ModelSession.open(cid, path, writable=False, trust_file=True)
+    # The owner of the model saves a newer version before this session records its own.
+    save_model(retrain_condition_model(session.model, project.path), path)
+    try:
+        ranking.remember_model(session, _held(project))
+    finally:
+        project.release_lock()
+    reference = read_model_reference(project.path, cid)
+    assert reference.artifact_sha256 == loaded == session.sha256 != artifact_sha256(path)
+    assert reference.n_retrains == session.model.n_retrains
+    assert not reference.is_current()
+
+
+def test_a_save_is_bound_to_the_project_lock_of_its_training_rows(tmp_path) -> None:
+    from tether.project.lock import LockedError
+    from tether.project.model_artifact import read_model_reference
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    session = ranking.ModelSession.open(cid, tmp_path / "m.tethermodel")
+    try:
+        read = ranking.read_retrain(session, _held(project), video_id=None)
+        model = ranking.fit_retrain(read)
+        project.release_lock()
+        project.acquire_lock()  # held again, and another writer can have been here meanwhile
+        with pytest.raises(LockedError):
+            ranking.save_retrain(session, model, project, project_nonce=read.project_nonce)
+        assert not session.path.exists() and session.model is None
+        assert read_model_reference(project.path, cid) is None
+        again = ranking.read_retrain(session, project, video_id=None)
+        ranking.save_retrain(session, model, project, project_nonce=again.project_nonce)
+    finally:
+        session.close()
+        project.release_lock()
+    assert read_model_reference(project.path, cid).is_current()
+
+
+def test_a_failed_release_is_kept_for_a_retry(tmp_path, monkeypatch) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(cid, path, trust_file=True)
+    assert session.owner and not session.release_pending
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away")
+
+    with monkeypatch.context() as away:
+        away.setattr(lock, "release", refused)
+        session.close()
+        assert session.release_pending and not session.owner
+        session.close()
+        assert session.release_pending
+        assert lock.read_lock(path) is not None
+    # The session takes the lock again: its own lock on the disk does not refuse it.
+    parent, reason = session.take_parent()
+    assert reason is None and parent is not None and session.owner
+    assert not session.release_pending
+    session.close()
+    assert lock.read_lock(path) is None
+
+
+@pytest.mark.parametrize("first", ["unreadable", "refused"])
+def test_a_release_that_cannot_read_the_lock_file_is_tried_again(
+    tmp_path, monkeypatch, first
+) -> None:
+    """``lock.release`` returns False for a lock file that it cannot read, and raises nothing."""
+    from tether.project import lock
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away")
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    sidecar = lock.lock_path(path)
+    record = sidecar.read_bytes()
+    if first == "refused":
+        with monkeypatch.context() as away:
+            away.setattr(lock, "release", refused)
+            session.close()
+        assert session.release_pending
+    sidecar.write_bytes(b"")
+    session.close()
+    assert session.release_pending and not session.owner
+    sidecar.write_bytes(record)  # the share is back
+    session.close()
+    assert not session.release_pending and lock.read_lock(path) is None
+
+
+def test_a_lock_that_another_session_took_is_not_released_again(tmp_path) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    session = ranking.ModelSession.open(_condition(project.path), path, trust_file=True)
+    taken, _ = lock.steal_lock(path, identity=lock.LockIdentity(host="lab-2", user="kim", pid=1))
+    session.close()
+    assert not session.release_pending
+    assert lock.read_lock(path).nonce == taken.nonce
+
+
+@pytest.mark.parametrize(
+    ("condition", "name"),
+    [
+        ("NUL", "_NUL"),
+        ("con", "_con"),
+        ("Com1.v2", "_Com1.v2"),
+        ("LPT9", "_LPT9"),
+        ("COM\u00b9", "_COM\u00b9"),
+        ("NULL", "NULL"),
+        ("COM10", "COM10"),
+        ("x.NUL", "x.NUL"),
+    ],
+)
+def test_the_default_model_path_is_no_windows_device(tmp_path, condition, name) -> None:
+    path = ranking.default_model_path(tmp_path / "p.tether", condition)
+    assert path == tmp_path / f"{name}.tethermodel"

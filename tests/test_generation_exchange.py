@@ -6,7 +6,7 @@ The new generation has the former acceptor half as its donor, and every other se
 one that the project records. A molecule's new donor position is in the other half of the
 camera frame, so it is found by the acceptor position of the generation before. Small
 synthetic movies cover the native fit on each kind of layout, a map file, the channel recipes,
-the labels and the marks, and each refusal.
+the labels and the marks, each refusal, and a cancel.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 import tifffile  # noqa: E402
 
+from tether.gui.tasks import CancelToken, TaskCancelled  # noqa: E402
 from tether.imaging.calibrate import read_calibration  # noqa: E402
 from tether.imaging.extract import (  # noqa: E402
     EXCHANGED_MATCH_PX,
@@ -44,6 +45,7 @@ from tether.io.generations import (  # noqa: E402
 from tether.project import labels, lock  # noqa: E402
 from tether.project.core import Project  # noqa: E402
 from tether.project.extract import (  # noqa: E402
+    EXTRACTION_STAGES,
     ExtractionError,
     ExtractOptions,
     add_movie_to_project,
@@ -415,3 +417,30 @@ def test_a_file_of_another_movie_is_refused(tmp_path: Path) -> None:
         with pytest.raises(CommandFailed, match="movie not found"):
             exchange_halves(project, _movie_id(project), tmp_path / "gone.tif", publish_guard=guard)
     assert project.read_bytes() == content
+
+
+@pytest.mark.parametrize("stage", ["read", "extract", "write"])
+def test_a_cancelled_exchange_leaves_the_project_as_it_was(tmp_path: Path, stage: str) -> None:
+    """The exchange tells its stages and stops at a cancel, as each extraction does (#354)."""
+    movie, project = _movie(tmp_path), tmp_path / "experiment.tether"
+    extract_movie(movie, project, options=_options())
+    movie_id, content = _movie_id(project), project.read_bytes()
+    token, seen = CancelToken(), []
+
+    def on_stage(name: str, _done: int, total: int) -> None:
+        seen.append((name, total))
+        if name == stage:
+            token.cancel()
+
+    watch = {"cancel": token, "on_stage": on_stage}
+    with lock.publish_lock(project) as guard:
+        with pytest.raises(TaskCancelled):
+            exchange_halves(project, movie_id, movie, publish_guard=guard, **watch)
+        assert project.read_bytes() == content
+        assert not list(tmp_path.glob(".*.tmp"))
+        stages = EXTRACTION_STAGES[: EXTRACTION_STAGES.index(stage) + 1]
+        # The first stage is told twice: for the checksum, and as the run itself starts.
+        assert list(dict.fromkeys(seen)) == [(name, len(EXTRACTION_STAGES)) for name in stages]
+        # Nothing of the cancelled run is in the way of the next one.
+        result = exchange_halves(project, movie_id, movie, publish_guard=guard)
+    assert len(result.reconciliation.carried) == len(_DONOR)

@@ -45,15 +45,14 @@ The command line has these subcommands:
 | [`tether deposit`](#tether-deposit) | Sends a package to Zenodo as a draft, and publishes it. A publication cannot be undone. |
 | [`tether lock recover`](#tether-lock-recover) | Removes a writer lock that a stopped Tether of yours left on this computer. |
 
-**Start a new movie here.** The desktop application does not extract a movie yet. It opens a
-`.tether` project and imports a Deep-LASI acquisition. In it, you curate traces by hand, select
-states by looking at the traces and read plots.
+**You do not need this page to extract a movie.** The desktop application extracts a movie in its
+**Prepare** section. [Extract traces](how-to/extract-traces.md) gives the steps. The application is
+the better place for a first movie, because it shows each stage before it writes a project.
 
-Only `tether extract` and `tether batch` make a `.tether` project from a raw movie. So, for a new
-acquisition, run one of them first. Then open
-its output in the application. The next section tells you how to start the application. The
-extraction section of the application is planned work: see
-[its milestone on GitHub](https://github.com/bioedca/tether/milestone/17).
+Use `tether extract` and `tether batch` for a script, for many movies or for an unattended run.
+Both make the same `.tether` project as the application, and the application opens it. In the
+application, you then curate traces by hand, select states by looking at the traces and read
+plots.
 
 ## How to read this page
 
@@ -2515,6 +2514,10 @@ stderr says why, and the application refuses to open the file.
 Tether prints `rates: in s^-1` or `rates: per frame` for a file that states the unit of its rates.
 When the file states s⁻¹ and it is not available now, stderr says why, and the application refuses
 to open the file.
+
+Tether prints `rejected molecules: included` for a file that draws rejected molecules too, which
+is what the application saves while **Exclude rejected** is off. A file of format version 1 to 6
+keeps no such choice, so it opens with rejected molecules left out.
 
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing

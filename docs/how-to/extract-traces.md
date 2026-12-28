@@ -1,301 +1,250 @@
 ---
-description: "Make a .tether project of donor and acceptor traces from a dual-view TIRF movie, with or without a Deep-LASI channel map."
+description: "Make a .tether project of donor and acceptor traces from a dual-view TIRF movie in the application, and add more movies to it."
 ---
 
 # Extract traces from a dual-view movie
 
 ## Who this page is for
 
-You have a dual-view TIRF movie on disk, saved as a TIFF. Each frame holds the donor and
-acceptor channels side by side. You want a `.tether` project that holds one donor trace and
-one acceptor trace for every molecule in the movie.
+You have a dual-view TIRF movie on disk. Each frame holds the donor and the acceptor channel.
+You want a `.tether` project that holds one donor trace and one acceptor trace for every
+molecule in the movie. This page does it in the desktop application, with no terminal.
 
-You may also have a Deep-LASI `.tmap` (a channel map) or `.tdat` (a detection setup) from the
-same microscope. This page says when to use them.
+You may also have a Deep-LASI `.tmap` (a channel map) from the same microscope. This page says
+when to use it.
 
 If you have not run Tether before, do [Your first analysis](../tutorial.md) first. It takes a
 small sample movie through every stage once. This page and the five after it pick up from
 there with your own data.
 
 If your traces were already extracted in Deep-LASI, you do not need this page. Bring them in
-with [Legacy Deep-LASI import](../io/legacy-import.md) instead.
+with [Legacy Deep-LASI import](../io/legacy-import.md) instead. For a script or an unattended
+run, see [Extract from the command line](#extract-from-the-command-line).
 
 ## Before you start
 
-- Tether is installed and `tether --version` answers, as in
-  [step 5 of the install guide](../install.md#5-check-that-tether-runs).
-- Your movie fits what Tether reads. That is an uncompressed multi-page TIFF from one camera.
-  The vertical midline splits each frame into a left and a right half.
-  [Does Tether fit my data?](../compatibility.md) has the details.
-- You know which half of the frame is the donor channel. Ask whoever set up the emission
-  path, or check an earlier analysis of the same setup.
-- Optional: a `.tmap` from a calibration of the same microscope.
-- Optional: a `.tdat` from a Deep-LASI analysis whose detection you want to match.
+- Tether is installed, and you can
+  [start the application](../install.md#5-check-that-tether-runs).
+- Your movie fits what Tether reads. [Does Tether fit my data?](../compatibility.md) has the
+  details.
+- You know which channel of the frame is the donor. Ask whoever set up the emission path, or
+  check an earlier analysis of the same setup.
+- You know the condition of the movie, and its frame time if the file does not record one.
+- Optional: a channel map from a calibration of the same microscope. It is a Tether map file
+  (`.npz`) or a Deep-LASI `.tmap`.
 
-The examples below use a movie called `movie.tif` and run in the folder that holds it.
-
-## 1. Name the donor half
-
-Tether assumes the donor is the **left** half. If yours is on the right, you will add
-`--donor-side right` to the command in step 4
-([`donor_side`](../reference/parameters.md#param-donor-side)).
-
-Getting this backwards raises no error. It swaps the channels and inverts every FRET
-efficiency. When the movie has enough bleach events, Tether checks the side after the
-extraction and warns you. Step 5 shows what to look for. It also shows how to check a trace
-yourself when the check cannot decide.
-
-## 2. Choose how molecules are found
-
-Pick one of these:
-
-- **Most movies:** add nothing. Tether uses its `wavelet` detector, which copes with an
-  uneven background.
-- **To match a Deep-LASI analysis of the same movies:** add `--tdat run.tdat`. Tether reads
-  the detection method and threshold from that file. You cannot combine `--tdat` with the
-  two options in the next item.
-- **To set the detector yourself:** add `--detection-mode intensity`,
-  `--detection-mode bandpass` or `--detection-mode zmw`
-  ([`detection_mode`](../reference/parameters.md#param-detection-mode)). You can also add
-  `--detection-threshold`
-  ([`detection_threshold`](../reference/parameters.md#param-detection-threshold)). Give it as
-  a fraction of the brightest pixel in the image that the detector searches. The fraction is
-  at least 0 and below 1. A lower threshold finds more, dimmer molecules.
-
-If two molecules close together come out as one, lower `--min-separation`
-([`min_separation`](../reference/parameters.md#param-min-separation)).
-
-Then choose which donor spots become molecules
-([`colocalization`](../reference/parameters.md#param-colocalization)):
-
-- **Most movies, and to match Deep-LASI:** add nothing. Tether keeps a donor spot only
-  when it also finds an acceptor spot there (`partner-in-both`).
-- **Low-FRET molecules, or a dark acceptor:** add `--colocalization donor-anchored`.
-  Tether then keeps every donor spot. It reads the acceptor at the mapped place, found or
-  not. The default drops these molecules. A FRET histogram without them leans toward high
-  FRET.
-
-!!! note "The default changed"
-    Before this version every extraction was `donor-anchored`. A new extraction now keeps
-    only molecules with an acceptor spot. It can find fewer molecules than before. A
-    project made before the change opens as it was, and reads as `donor-anchored`.
-
-To see the cost before you run, count the molecules under both rules. This writes no
-project:
-
-```bash
-tether extract movie.tif -o movie.tether --count-only
-```
-
-```text
-Molecules in movie.tif under each colocalization rule (nothing written):
-  partner-in-both: 412 (selected)
-  donor-anchored: 455
-```
-
-## 3. Choose how the two halves are lined up
-
-- **Native registration (the default):** add nothing. Tether matches spots between the two
-  halves of your movie and fits the map from them.
-- **An imported map:** add `--tmap beads.tmap` to use a Deep-LASI channel map instead,
-  for example one made from a bead slide. The map carries its own channel layout, so
-  `--donor-side` is ignored when you pass one. Tether splits each channel with the map's
-  rotation, flip and crop, in that order. A movie whose frames cannot hold that geometry stops
-  the extraction with an error. An example is a movie turned by 90 degrees against the map.
-  The error names the frame size of the movie and the geometry of the map.
-- **A saved Tether map:** make a map once from a bead slide with
-  `tether map create beads.tif -o beads.npz`, or
-  [make it in the application](#make-a-channel-map-in-the-application). Then add
-  `--map beads.npz` to extract each later movie with it. The map keeps its own channel layout.
-  So `--donor-side` is ignored here too.
-
-Pass one map at most. Tether refuses `--tmap` and `--map` together. The
-[command reference](../cli.md#registration-one-map-source) gives the full rule.
-
-## 4. Run the extraction
-
-With the defaults:
-
-```bash
-tether extract movie.tif -o movie.tether
-```
-
-With the donor on the right and detection matched to a Deep-LASI `.tdat`:
-
-```bash
-tether extract movie.tif -o movie.tether --donor-side right --tdat run.tdat
-```
-
-With an imported channel map:
-
-```bash
-tether extract movie.tif -o movie.tether --tmap beads.tmap
-```
-
-Tether refuses to replace a project that already exists. To extract again into the same
-file, add `--overwrite`. Tether then takes the project's writer lock before it replaces the
-file.
-
-Close the project in any other Tether application window or process first. If another one has
-the project open, the command stops with `is locked` and does not change the file. There is one
-exception. Another user may have opened the same file through a different hard-link name. See
-[Troubleshooting](../troubleshooting.md) for that case.
-
-## 5. Check that it worked
-
-A successful run prints three lines. The first names the molecule count and the project. The
-second names the colocalization rule and the count that the other rule would keep. The third
-gives the result of the donor-side check:
-
-```text
-Extracted 412 molecule(s) -> movie.tether
-  colocalization: partner-in-both kept 412 (donor-anchored would keep 455)
-  donor side: 38 of 40 bleach events agree with the donor side as extracted.
-```
-
-With `--tmap`, it adds a line starting `registration: imported from`. With `--tdat`, it adds
-a line starting `detection: mode`. Each line names what was applied. Then check three things:
-
-1. No line starting `warning: registration RMS` appeared. If one did, the extraction still
-   finished. But every molecule is tagged as having a doubtful channel map. See
-   [Registration was flagged low-confidence](../troubleshooting.md#registration-was-flagged-low-confidence).
-2. The molecule count is roughly what you see in the movie. If it is far off, see
-   [Extraction found far fewer, or far more, molecules than
-   expected](../troubleshooting.md#extraction-found-far-fewer-or-far-more-molecules-than-expected).
-   If the command stopped with `registration failed` instead, see
-   [Extraction found no molecules](../troubleshooting.md#extraction-found-no-molecules).
-3. The donor half is right. Tether checks this from the molecules whose acceptor bleaches
-    before their donor ([how it works](../cli.md#get-donor-side-right-and-read-the-donor-side-check)):
-
-    - `donor side: 38 of 40 bleach events agree with the donor side as extracted.` The
-      side is right. Go on.
-    - `warning: 38 of 40 bleach events are consistent with swapped donor and acceptor
-      halves; extract this movie again with --donor-side right.` The halves are swapped.
-      Extract again as the message says, with `--overwrite`, which replaces
-      `movie.tether`. With `--tmap`, the message names the channel order of the map instead,
-      because `--donor-side` is ignored. Extract again with a correctly oriented map. Or
-      extract without `--tmap`, and give the `--donor-side` of the true donor. With a
-      channel layout from Python
-      ([other layouts](../compatibility.md#acquisition-geometry)), the message names a
-      change to the layout. Give the other half as the donor, or exchange `donor_rect` and
-      `acceptor_rect`.
-    - `donor side: not enough bleach events to check the donor side (…)`, or a result that
-      is *not a clear majority either way*. The check cannot decide, which is usual with
-      low FRET, with no acceptor, or with few molecules. Check a trace yourself.
-
-    **To check a trace yourself**, open the project with `tether-gui movie.tether`. Find a
-    molecule whose acceptor bleaches partway through. When the acceptor goes dark, the
-    **donor** trace (green) should step **up**. If it steps down instead, close the project
-    in `tether-gui`. Then extract again with the other `--donor-side` and `--overwrite`.
-
-    If you extracted with `--tmap`, extract again with a correctly oriented map instead. Or
-    extract without `--tmap`, and give the `--donor-side` of the true donor.
+The examples below use a movie called `movie.tif`.
 
 ## Extract in the application
 
-The **Prepare** section of the application window does the same extraction, with a preview of
-each stage first. Open it with **View → Section → Prepare**, or press Ctrl+1.
+The **Prepare** section of the application window extracts a movie. Open it with
+**View → Section → Prepare**, or press Ctrl+1 (Cmd+1 on macOS). **Preview** and **Extract…**
+stay at the foot of the page, however far you scroll.
+
+<!-- Screenshot: the Prepare section with a movie chosen, before a preview. -->
 
 The mouse wheel scrolls the page. It changes a box only after you click the box or move to it
 with Tab. To zoom an image, hold Ctrl (Command on macOS) and turn the wheel. The movie viewer
 and the frame of **Apertures and background** are images. The first time that you turn the
 wheel over an image, a hint near it tells you this.
 
-1. Choose the movie with **Choose…** beside **Movie**. The dialog lists every movie container
-   that extraction reads, and **Preview** reads the movie the same way as **Extract…**. The
-   line under **Movie** gives the file name and the number of frames. It also gives the frame
-   size, the bit depth and the frame time, or "frame time not given". A movie that no reader
-   opens shows the reason on that line instead. A movie that extraction refuses gives the same message on
-   **Preview** and **Extract…**, beside the two buttons. **Use in extraction** in the
-   **Import** dock fills the same **Movie** and the same layout rows.
-2. Choose the registration: a native fit, a saved channel map file (`.npz`), or a Deep-LASI
-   `.tmap`. A map file or a `.tmap` needs its file in **Map file**. **Preview** and
-   **Extract…** run the same [reuse check](../cli.md#reuse-a-map-file) on a map file. A map
-   made at another pixel size is refused on both, with the same message beside the buttons. The
-   page has no optics field, so the check does not compare the optics. Use
-   `tether extract --optics` for that.
-3. Set the options. There is one row for each field of an
-   [extraction profile](../cli.md#extraction-profiles), with the same default. The rows sit in
-   five groups: **Channels**, **Detection**, **Registration**, **Colocalization** and
-   **Apertures and background**. Each label gives the option in plain words, with its unit.
-   Its tooltip adds one sentence and the code name of the profile field. A value that Tether
-   refuses shows its reason beside **Preview** and **Extract…**, and nothing starts.
+### 1. Choose the movie and the project
 
-   At the **Simple** detail level, the page shows only the options that a first extraction
-   needs. A line under them reads `Other options at their defaults.` when you left the others
-   alone. Otherwise it counts the ones that differ. Choose **Expert** in **Preferences** to
-   see every option, with its code name. Both levels run the same options.
-   [The options and their code names](#the-options-and-their-code-names) lists them.
+1. Click **Choose…** beside **Movie** and choose the movie file. The dialog lists every movie
+   container that extraction reads.
+2. Read the line under **Movie**. It gives the file name, the number of frames, the frame size,
+   the bit depth and the frame time. For a movie that no reader opens, the line gives the reason
+   instead.
+3. In the **Project** group, choose where the movie goes:
+    - **New project** makes a project of this one movie.
+    - **Add to the open project** puts the movie into the project that is open. Tether chooses
+      it when a project that you can write is open. See
+      [Add a movie in the application](#add-a-movie-in-the-application).
+4. In **Condition**, type the name of the movie's condition. **Extract…** does not start without
+   one. A name that you used before on the page is in the list.
+5. Look at **Frame time (s)**. If it is empty, type the seconds per frame, or leave it empty.
 
-   The channel layout decides which donor options the page offers. With no layout,
-   **Donor half** names the donor half. A layout names its own donor, so **Donor half** is
-   then not offered. A line under **Channels** says which options are not offered, and why.
-   Tether reads such an option at its default.
+The project then holds a row for that condition, so the **Conditions** window shows it as
+*named*.
 
-   A dot before a label marks an option that differs from its default. **Reset to defaults**
-   sets every option back to its default.
+The line under **Frame time (s)** says where the value comes from:
 
-   Fill the **Project** group under **Movie**. It first asks where the movie goes:
+- `From the movie's file.` You cannot change this value.
+- `From you, typed in the Import dock: recorded as not verified.`
+- `From you: recorded as not verified.`
 
-   - **Add to the open project** puts the movie into the project that is open. Tether chooses
-     it when a project that you can write is open. See
-     [Add a movie in the application](#add-a-movie-in-the-application).
-   - **New project** makes a project of this one movie.
+Without a frame time, the time axis is in frames, and rates in s⁻¹ are not available. You can
+give the frame time later in the **Open project** group of the **Import** dock.
 
-   The group then asks for two values:
+You can also choose the movie in the **Import** dock on the left. **Use in extraction** there
+fills the same **Movie** and the same layout rows. See
+[Import movies and set their channels](import-movies.md). The page cannot take a movie pair or
+geometry steps yet. That guide tells you what to use for them.
 
-   - **Condition** is the name of the movie's condition. **Extract…** does not start without
-     one. The project then holds a row for that condition, so the **Conditions** window shows
-     it as *named*. A name that you used before on the page is in the list.
-   - **Frame time (s)** shows the frame time of the movie's file. It is marked *From the movie's
-     file*, and you cannot change it. Otherwise it shows a frame time that you typed in the
-     **Import** dock. If neither is there, type the seconds per frame, or leave the field empty.
-     Tether records a frame time that you give as *from you, not verified*. Without a frame
-     time, the time axis is in frames, and rates in s⁻¹ are not available. The result line
-     after the run says so. You can give the frame time later in the **Open project** group of
-     the **Import** dock.
+### 2. Check the channel split and the donor half
 
-   `tether extract --condition NAME --frame-time SECONDS` does the same from the
-   [command line](../cli.md#tether-extract).
-4. Click **Preview**. **Preview** and **Extract…** stay at the foot of the page, however far
-   you scroll. Before a preview, a line above the stage table says that no preview has run, and every
-   stage is `not run yet`. The preview
-   gives the outcome of each stage: `ok`, `over-gate`, `skipped` or `failed`. A failed stage
-   gives its reason, and the stages after it are `not run`. Nothing is written. While the
-   preview runs, a busy mark and **Cancel** show beside the buttons. **Preview** and
-   **Extract…** stay disabled until the preview ends, so a second click starts nothing.
-   **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
-   nothing of that preview is shown. In the background, the stage that runs goes to its end,
-   and no later stage runs. A preview or an extraction that you start next waits only for
-   that stage.
-5. Look at the movie viewer. **Detected spots** shows the spots of each half (donor green,
-   acceptor red). **Control-point residuals** shows the control points in the acceptor half.
-   Green is where the fit puts each donor control point. Red is the acceptor spot of its pair.
-   The distance between the two is the residual of that pair. A map file or a `.tmap` has no
-   fit, so it has no residual view.
-6. Click **Extract…**. With **Add to the open project** chosen, the extraction starts at once.
-   With **New project** chosen, give a name for the new project. One line says what it makes: the
-   movie, the channel layout and the channel map. It is the title of the dialog, and it shows
-   under **Extract…** until the run ends. For example, it reads
-   `A new project from movie.tif: side-by-side layout, donor left; a native fit`. The dialog
-   proposes the movie's name in the folder of the open project. With no project open, it
-   proposes the folder you chose for your last new project. Else it proposes the default work folder of
-   **Preferences**. That is your documents folder unless you set another. It proposes the
-   movie's folder only when it is one of these folders. Tether refuses a name that already
-   exists. If the registration is over its gate, a dialog asks what to do before anything is
-   written. See [When the registration is over the gate](#when-the-registration-is-over-the-gate).
-7. Read the **Extraction result** panel. It gives:
-    - The molecule count, the condition and the frame time.
-    - The registration in plain words: where the channel map came from, its residual and its
-      gate.
-    - The donor-side check. It is a warning with the evidence and the remedy when the halves
-      look swapped. A check that cannot decide reads `Donor side, inconclusive:` and names the
-      next check. The check never changes the data.
-    - Each tag that the extraction applied to the molecules, with what it is for.
-8. Click **Open in Curate**. Tether opens the project in **Curate** with its first molecule
-   selected. The option **Compute the feature values after the extraction** is on by default.
-   Tether then computes the feature values that the ranker and **Find similar traces** read.
-   **Open in Curate** waits for them.
+> **Check which half of the frame is the donor before you extract.** The wrong half raises no
+> error. It swaps the two channels and inverts every FRET efficiency.
+
+Set the split in the **Channels** group of **Options**:
+
+1. For the usual frame, with the two channels side by side, keep **Channel layout** at `(none)`.
+2. In **Donor half**, choose `left` or `right`. The default is `left`.
+3. For another frame, choose the **Channel layout**: `side-by-side`, `top-bottom` or
+   `rectangles`. Then set the options that the layout shows.
+    - For two halves, choose the **Donor half of the layout**.
+    - For `rectangles`, type the **Donor rectangle** and the **Acceptor rectangle** as
+      `y1, x1, y2, x2`.
+
+A layout names its own donor, so **Donor half** is then not offered. A line under the group says
+which options are not offered, and why. Tether reads such an option at its default.
+
+A channel map file and a `.tmap` hold their own channel layout. With one of them, Tether does not
+use **Donor half**.
+
+If you are not sure of the donor half, see
+[Help to choose the donor half](#help-to-choose-the-donor-half). After the extraction, Tether also
+checks the side from the bleach events and warns you ([step 5](#5-check-that-it-worked)).
+
+### 3. Set the registration and the options
+
+The registration lines up the two channels. In **Registration**, choose where the channel map
+comes from:
+
+- **Native fit from the movie's own spots**, the default. Tether matches spots between the two
+  channels of your movie and fits the map from them.
+- **Channel map file (.npz)**: a map that Tether saved, for example from a bead slide. To make one,
+  see [Make a channel map in the application](#make-a-channel-map-in-the-application).
+- **Deep-LASI .tmap**: a channel map from Deep-LASI. Tether splits each channel with the
+  rotation, flip and crop of the map. A movie whose frames cannot hold that geometry stops with
+  an error. An example is a movie turned by 90 degrees against the map.
+
+For a map file or a `.tmap`, click **Choose…** beside **Map file** and choose the file.
+
+Tether checks a map file against the movie before it uses it. It refuses a map made at another
+pixel size, with a message beside the buttons. The page has no field for the optics, so this
+[reuse check](../cli.md#reuse-a-map-file) does not compare them.
+
+Then set the options. For most movies, the defaults are a good start:
+
+- **Detection method** sets how Tether finds spots. Empty uses `wavelet`, which copes with an
+  uneven background.
+- **Detection threshold** applies to the methods `intensity`, `bandpass` and `zmw`. A lower
+  threshold finds more, dimmer molecules.
+- **Colocalization rule** sets which donor spots become molecules.
+
+The default rule is `partner-in-both`, a partner in both channels. Tether keeps a donor spot
+only when it also finds an acceptor spot where the map puts it. Deep-LASI uses the same rule.
+
+> **Choose `donor-anchored` in Colocalization rule for low-FRET molecules or a dark acceptor.**
+> The default rule drops these molecules. A FRET histogram without them leans toward high FRET.
+
+With `donor-anchored`, Tether keeps every donor spot. It reads the acceptor at the mapped place,
+found or not. The preview gives the count of both rules, so you can compare them before you
+extract.
+
+!!! note "The default changed"
+    Before this version every extraction was `donor-anchored`. A new extraction now keeps
+    only molecules with an acceptor spot. It can find fewer molecules than before. A
+    project made before the change opens as it was, and reads as `donor-anchored`.
+
+At the **Simple** detail level, the page shows only the options that a first extraction needs. A
+line above them reads `Other options at their defaults.` when you left the others alone. Otherwise
+it counts the ones that differ. To see every option, choose **Expert** in **Edit → Preferences…**.
+Both levels run the same options.
+
+For example, **Minimum spot separation** is an Expert option. Lower it if two molecules close
+together come out as one.
+
+A dot before a label marks an option that differs from its default. **Reset to defaults** sets
+every option back. The tooltip of an option says what it does and gives its code name.
+[Analysis parameters](../reference/parameters.md#detection-and-extraction) lists every option,
+with its default, its unit, its label on this page and its command-line flag.
+
+### 4. Preview, then extract
+
+1. Click **Preview**. Tether runs each stage on the movie and writes nothing.
+2. Read the stage table. The outcome of each stage is `ok`, `over-gate`, `skipped` or `failed`.
+3. Read the **Preview result** panel. Compare the count of molecules with what you see in the
+   movie. See [Read the preview result](#read-the-preview-result).
+4. Look at the spots in the movie viewer. **Detected spots** marks the spots of each channel.
+   See [Read the movie viewer](#read-the-movie-viewer).
+5. If a stage or a count is not right, change an option and click **Preview** again.
+6. Click **Extract…**.
+7. With **New project** chosen, give a name for the project and save. Tether refuses a name that
+   already exists.
+
+<!-- Screenshot: the stage table, the Preview result panel and the detected spots. -->
+
+A failed stage gives its reason, and the stages after it are `not run`. Before a preview, every
+stage is `not run yet`. If Tether refuses a value of the page, the reason shows beside the two
+buttons and nothing starts.
+
+While the preview runs, a busy mark and **Cancel** show beside the buttons, and both buttons are
+disabled. **Cancel** frees the page at once. The status bar then says `Preview cancelled`, and
+nothing of that preview is shown. In the background, the stage that runs goes to its end, and no
+later stage runs. A preview or an extraction that you start next waits only for that stage. Until
+it starts, the page says `Waiting for the cancelled preview to stop…`.
+
+With **Add to the open project** chosen, the extraction starts at once and asks for no name. One
+line under the buttons says what the run makes until it ends. For example, it reads
+`A new project from movie.tif: side-by-side layout, donor left; a native fit`.
+
+While the extraction runs, a line under the buttons gives its stage, for example
+`Reading the traces… 7 of 9 stages done`. The **Jobs** panel shows the same count. You can go
+to another section. To stop the extraction, see [Cancel an extraction](#cancel-an-extraction).
+
+The dialog for the name proposes the movie's name, in one of these folders:
+
+1. The folder of the open project.
+2. With no project open, the folder that you chose for your last new project.
+3. Else the default work folder of **Preferences**. That is your documents folder unless you set
+   another.
+
+If the registration is over its gate, a dialog asks what to do before Tether writes anything. See
+[When the registration is over the gate](#when-the-registration-is-over-the-gate).
+
+### 5. Check that it worked
+
+When the extraction ends, the **Extraction result** panel shows. Check four things in it:
+
+1. **The molecule count.** The first line gives it, with the condition and the frame time. The
+   count is roughly what you see in the movie. If it is far off, see
+   [Extraction found far fewer, or far more, molecules than
+   expected](../troubleshooting.md#extraction-found-far-fewer-or-far-more-molecules-than-expected).
+   If the line starts with `Extraction failed:`, it gives the reason. For a failed registration, see
+   [Extraction found no molecules](../troubleshooting.md#extraction-found-no-molecules).
+2. **The registration.** The line says where the channel map came from. It gives the residual and
+   the gate, and ends with `The two halves line up.` when the residual is within the gate. The
+   residual of a `.tmap` is not known, so check a few of its traces.
+3. **The donor half.** The next line gives the donor-side check:
+    - `Donor side:` with `bleach events agree with the donor side as extracted`. The side is
+      right. Go on.
+    - `Warning:` with `consistent with swapped donor and acceptor halves`. The halves are
+      swapped. The line ends with what to change, in the words of the command line. On this page,
+      `--donor-side right` is `right` in **Donor half**. Make the change and extract the movie
+      again. With a channel map, check the channel order of the map.
+      In place of these steps, you can also
+      [exchange the halves from Curate](#correct-a-movie-whose-halves-are-swapped). That keeps
+      your settings and your labels, with a channel map too.
+    - `Donor side, inconclusive:`. The check cannot decide, which is usual with low FRET, with no
+      acceptor or with few molecules. Do
+      [the check on a few traces](#when-the-donor-side-check-cannot-decide).
+4. **The tags.** The panel lists each tag that the extraction applied to the molecules, with what
+   it is for. With no tag, it reads
+   `Tags: none. The extraction applied no tag to the molecules.`
+
+The donor-side check never changes the data
+([how it works](../cli.md#get-donor-side-right-and-read-the-donor-side-check)).
+
+<!-- Screenshot: the Extraction result panel. -->
+
+Then click **Open in Curate**. Tether opens the project in **Curate and correct** with its first
+molecule selected.
+
+The option **Compute the feature values after the extraction** is on by default. Tether then
+computes the values that the ranker and **Find similar traces** read. **Open in Curate** shows when
+they are ready.
 
 An extraction applies one tag, and only when the registration is over the gate and you accept
 it. The panel lists it with this line:
@@ -304,13 +253,31 @@ it. The panel lists it with this line:
   read beside its spot. Check a few of these molecules in Curate. Nothing later in Tether
   removes a tagged molecule.
 
+### Cancel an extraction
+
+1. Click **Cancel** beside the busy mark or in the **Jobs** panel. When the movie goes into the
+   open project, the status bar has a **Cancel** too. Tether does not ask you to confirm.
+2. Wait until the stage that runs goes to its end. The page says so until then. Tether stops the
+   checksum of a large movie file without that wait.
+3. Read the line in the **Extraction result** panel:
+    - `Extraction cancelled: nothing was written`: there is no new project and no temporary file.
+    - `Extraction cancelled: movie.tether is as it was`: the open project did not change. The line
+      gives the name of your project.
+
+If the project already holds the movie when you click **Cancel**, the movie stays there. Tether
+then stops only the calculation of the feature values, and the panel says so.
+
+If you close the window of Tether during an extraction, Tether cancels the extraction. The open
+project stays as it was, and there is no new project. To add the movie, extract it again. The
+project stays locked until the extraction has stopped.
+
 ### When the registration is over the gate
 
 Tether measures how well the channel map fits: the RMS residual, in pixels. The gate is the
-option **Registration gate** (`rms_gate`), 0.5 px by default. A saved channel map file keeps
-the gate it was made with. When the residual is over the gate, the extraction stops before it
-writes anything. A dialog then gives the RMS residual, the gate and the number of
-control-point pairs. It says what they mean:
+option **Registration gate**, 0.5 px by default. A saved channel map file keeps the gate it was
+made with. When the residual is over the gate, the extraction stops before it writes anything. A
+dialog then gives the RMS residual, the gate and the number of control-point pairs. It says what
+they mean:
 
 `The two halves may not line up, so an acceptor may be read beside its spot.`
 
@@ -318,19 +285,28 @@ On Windows and Linux, the title of the dialog is **Low-confidence registration**
 dialog is a sheet on the window of Tether. A sheet has no title bar, so it shows no title and
 no close button.
 
+<!-- Screenshot: the Low-confidence registration dialog. -->
+
 Choose one of three:
 
 - **Import a .tmap…**: `Tether extracts the movie with a Deep-LASI channel map that you choose.
   The .tmap also sets where the two channels are, so a channel layout that you set is not
-  used.` This is the default, so the Enter key chooses it. The page then shows the `.tmap` in
-  **Registration**. Tether cannot measure the residual of a `.tmap`, so check a few traces in
-  Curate.
+  used.` This is the default, so the Enter key chooses it. A file dialog asks for the `.tmap`. If
+  you cancel it, the three choices show again. The extraction then runs, and the page shows the
+  `.tmap` in **Registration**. Tether cannot measure the residual of a `.tmap`, so check a few
+  traces in Curate.
 - **Accept with a flag**: `Tether keeps every molecule and tags each one
   low-confidence-registration. Curate shows the tag. Nothing later in Tether removes a tagged
-  molecule.` The movie is then read again and extracted.
+  molecule.` Tether then reads the movie again and extracts it. The **Extraction result** panel
+  names the tag. Check a few of these molecules in Curate.
 - **Abort this movie**: `Tether writes nothing. The Esc key does the same.` Where the
   dialog has a title bar, its close button aborts too. The page then says why the movie was
-  not extracted, with the residual.
+  not extracted, with the residual. Choose another registration or another option, and click
+  **Extract…** again.
+
+A fourth button, **Open the mapping page**, aborts the movie too. It then opens the
+**Channel mapping** window, where you can
+[make a channel map](#make-a-channel-map-in-the-application) from a bead image.
 
 To use a saved channel map file (`.npz`) instead, abort the movie. Then choose **Channel map
 file (.npz)** in **Registration** and click **Extract…** again.
@@ -340,35 +316,6 @@ movie with the channel map…** in the **Calibration** menu shows the same dialo
 line never asks: `tether extract` keeps the movie, tags its molecules and prints a warning. For
 `tether batch`, `--policy` decides
 ([Registration was flagged low-confidence](../troubleshooting.md#registration-was-flagged-low-confidence)).
-
-### The options and their code names
-
-Each option of the page is a field of an [extraction profile](../cli.md#extraction-profiles).
-The command line and a profile file name it by its code name. The list gives each label with
-its code name, then its group, its unit and the levels that show it.
-
-- **Donor half** (`donor_side`): Channels, no unit, Simple and Expert.
-- **Channel layout** (`channel_layout`): Channels, no unit, Simple and Expert.
-- **Donor half of the layout** (`channel_layout_donor`): Channels, no unit, Simple and Expert.
-- **Donor rectangle** (`channel_layout_donor_rect`): Channels, unit px, Simple and Expert.
-- **Acceptor rectangle** (`channel_layout_acceptor_rect`): Channels, unit px, Simple and Expert.
-- **Detection method** (`detection_mode`): Detection, no unit, Simple and Expert.
-- **Detection threshold** (`detection_threshold`): Detection, unit fraction of the maximum, Simple and Expert.
-- **Frames averaged for detection** (`detection_block`): Detection, unit frames, Expert only.
-- **Minimum spot separation** (`min_separation`): Detection, unit px, Expert only.
-- **Prealignment** (`prealign`): Registration, no unit, Expert only.
-- **Prealignment upsampling** (`prealign_upsample`): Registration, no unit, Expert only.
-- **Prealignment low sigma** (`prealign_low_sigma`): Registration, unit px, Expert only.
-- **Prealignment high sigma** (`prealign_high_sigma`): Registration, unit px, Expert only.
-- **Pairing tolerance** (`pair_tol`): Registration, unit px, Expert only.
-- **Registration gate** (`rms_gate`): Registration, unit px, Expert only.
-- **Colocalization distance** (`coloc_distance`): Colocalization, unit px, Expert only.
-- **Colocalization rule** (`colocalization`): Colocalization, no unit, Simple and Expert.
-- **Aperture window** (`window`): Apertures and background, unit px, Expert only.
-- **Signal disk radius** (`disk_radius`): Apertures and background, unit px, Expert only.
-- **Background ring inner radius** (`ring_inner`): Apertures and background, unit px, Expert only.
-- **Background ring outer radius** (`ring_outer`): Apertures and background, unit px, Expert only.
-- **Background window** (`bg_window`): Apertures and background, unit frames, Expert only.
 
 ### Read the preview result
 
@@ -394,7 +341,7 @@ has one line on what it means:
   set as acceptor.` A line under the two means says: `These numbers describe the two halves.
   They do not say which half is the donor.`
 
-When the residual of the fit is over `rms_gate`, the `register` stage is `over-gate`. A note
+When the residual of the fit is over the **Registration gate**, the `register` stage is `over-gate`. A note
 under the panel then gives the residual and the gate. It says what that means:
 
 `The two halves may not line up, so an acceptor may be read beside its spot.`
@@ -406,7 +353,8 @@ Extract… to continue.`
 
 1. To use a channel map, click **Use a channel map file**. **Registration** becomes
    **Channel map file (.npz)**. Choose the file in **Map file**, or choose **Deep-LASI .tmap**
-   in **Registration** instead. Then click **Preview** again.
+   in **Registration** instead.
+   Then click **Preview** again.
 2. To continue, click **Extract…**. The note says what follows: `Extract… asks you again before
    it writes. If you accept, it keeps every molecule and tags each one
    low-confidence-registration. Nothing later in Tether removes a tagged molecule.` See
@@ -414,8 +362,8 @@ Extract… to continue.`
 
 Click a spot in the movie viewer to read it. A line under the panel names the nearest
 detected spot and its channel. It gives the position of the spot in the frame, in pixels. It
-also gives the value of its pixel in the frame on show. A click farther than `disk_radius`
-from every spot says so, with the radius of the form:
+also gives the value of its pixel in the frame on show. A click farther than the
+**Signal disk radius** from every spot says so, with that radius:
 
 `No detected spot within 3 px of the click.`
 
@@ -437,7 +385,8 @@ Use these numbers with what you know of the setup ([Before you start](#before-yo
 
 ### When the donor-side check cannot decide
 
-After **Extract…**, the donor-side check can end without a decision:
+After **Extract…**, the donor-side check ([step 5](#5-check-that-it-worked)) can end without a
+decision:
 
 - `not enough bleach events to check the donor side`.
 - A result that is not a clear majority either way.
@@ -462,8 +411,7 @@ When the donor bleaches first, both traces fall together.`
     - A trace falls but does not stay at background. That can be a change of FRET state.
     - The other trace never reaches background. That can be a change of FRET state too.
 
-This is the trace check of [step 5](#5-check-that-it-worked). A conclusive result does not add
-the next check.
+A conclusive result does not add the next check.
 
 ### Correct a movie whose halves are swapped
 
@@ -473,7 +421,10 @@ keep your labels, and you set no extraction option again.
 1. Open the project in Curate, and select a molecule of the movie.
 2. Choose **Curation → The halves are swapped…**. The question names the movie and what becomes
    stale.
-3. Click **Extract again**. You cannot change the project until the extraction ends.
+3. Click **Extract again**. You cannot change the project until the extraction ends. To stop it,
+   click **Cancel** in the status bar. The project then stays as it was, as when you
+   [cancel another extraction](#cancel-an-extraction). If you close the window during this
+   extraction, Tether does not cancel it. The project then holds the exchanged halves.
 4. The **Reconcile trace generations** window opens. Confirm the labels that Tether carried
    ([how](curate-traces.md#after-a-movie-is-extracted-again)).
 5. Correct and idealize the movie again. Its corrections and its idealizations are stale.
@@ -583,40 +534,41 @@ removed pair.
 The **Apertures and background** view of the same page reviews the apertures before you
 extract. It uses the movie and the options on the left. Nothing is written to a project.
 
-1. Click **Apertures and background** above the stage table. Then click **Review apertures**. The review runs in the background, and the window stays usable.
+1. Click **Apertures and background** above the stage table. Then click **Review apertures**. The
+   review runs in the background, and the window stays usable.
 2. Look at the frame. It is the mean of all frames of the movie. Each spot has a solid circle,
-   its signal aperture of `disk_radius`. Two dotted circles show its background ring, from
-   `ring_inner` to `ring_outer`. Each spot is drawn twice: at the donor spot, and where the
+   its signal aperture. Two dotted circles show its background ring. The options of the group
+   **Apertures and background** set the three radii. Each spot is drawn twice: at the donor spot, and where the
    registration maps it in the acceptor half.
 3. Read the marks and the counts above the frame. The rules are the ones the run applies.
-   - **Orange** is a spot at an edge. Its `window`-pixel crop leaves a channel, so the run
-     skips it.
-   - **Magenta** is a molecule whose aperture overlaps the aperture of its nearest neighbour.
-     The curation overlap view uses the same rule: the centres are closer than twice
-     `disk_radius`.
-   - **Grey** is a spot with no acceptor partner. The `partner-in-both` rule skips it.
+    - Orange is a spot at an edge. The square of its **Aperture window** leaves a channel, so
+      the run skips it.
+    - Magenta is a molecule whose aperture overlaps the aperture of its nearest neighbor. The
+      **Overlap** panel of **Curate and correct** uses the same rule. The centers are closer than
+      twice the **Signal disk radius**.
+    - Gray is a spot with no acceptor partner. The `partner-in-both` rule skips it.
 4. Select molecules in the list to see their preview traces, donor and acceptor. A preview
    trace is the trace the run gives that molecule.
-5. Change an option, for example `disk_radius`, and press Enter. The view reviews the movie
-   again.
+5. Change an option, for example **Signal disk radius**, and press Enter. The view reviews the
+   movie again.
 6. Click **Save report…** to write the report. The JSON file has the options, the counts, every
    spot and the traces of the selected molecules. The PNG shows the frame with the apertures.
 
-The command line writes the same report with the same functions. Give it the movie, an
-extraction profile, the registration source and the molecules:
-
-```sh
-tether apertures movie.tif --json apertures.json --png apertures.png --profile profile.json --molecule 0
-```
-
-`--disk-radius`, `--ring-inner`, `--ring-outer` and `--window` change one option of the
-profile. The command refuses to replace an existing report without `--overwrite`.
+The command line writes the same report with
+[`tether apertures`](../cli.md#tether-apertures).
 
 ### Read the movie viewer
 
 The **Overlay** box above the movie viewer chooses the view. Its text names the color of each
 channel, as **View → Trace colors** sets it. For example, it reads
-`Detected spots (green: donor, magenta: acceptor)`.
+`Detected spots (green: donor, magenta: acceptor)`. The box has two views:
+
+- **Detected spots** shows the spots of each channel.
+- **Control-point residuals** shows the control points in the acceptor channel. One color is where
+  the fit puts each donor control point. The other is the acceptor spot of its pair. The distance
+  between the two is the residual of that pair.
+
+A map file or a `.tmap` has no fit, so it has no residual view.
 
 Above the movie, **Contrast** sets the brightness shown as white. **Fit to view** shows the whole
 movie again. At the Simple detail level, the spots cannot be moved, deleted or recolored from
@@ -637,7 +589,8 @@ from the command line or with a Python script.
 3. In the **Project** group, keep **Add to the open project**.
 4. Type the **Condition** of the movie. Type its **Frame time (s)** if the file does not
    record one.
-5. Click **Extract…**. You cannot change the project until the extraction ends.
+5. Click **Extract…**. You cannot change the project until the extraction ends. You can look at
+   its molecules, or [cancel the extraction](#cancel-an-extraction).
 
 The **Extraction result** panel then gives the number of molecules added and their condition.
 The molecule list and the plots of **Analyze** show the larger project. The list of edits that
@@ -648,8 +601,8 @@ If the project already holds the movie, Tether extracts it again into a new
 frame time. A molecule that did not move keeps its labels. The window **Reconcile trace
 generations** then opens and lists the carried, new and lost molecules.
 
-An extraction that fails leaves the project as it was. That includes an extraction during
-which another writer takes the project's lock.
+An extraction that fails or that you cancel leaves the project as it was. That includes an
+extraction during which another writer takes the project's lock.
 
 You cannot choose **Add to the open project** in these cases, and its tooltip gives the reason:
 
@@ -738,6 +691,26 @@ The script stops with an error, and leaves the project unchanged, in these cases
 - Another Tether application window or process has the project open. The error says
   `is locked`.
 
+## Extract from the command line
+
+Use the command line for a script, or to run movies while nobody is at the computer. It does the
+same extraction, with the same options and defaults:
+
+```bash
+tether extract movie.tif -o movie.tether
+```
+
+The [command-line reference](../cli.md#tether-extract) gives every option and what the command
+prints. These parts of it answer the questions of this page:
+
+- [Name the donor half and read the check](../cli.md#get-donor-side-right-and-read-the-donor-side-check).
+- [Take the detection settings from a Deep-LASI `.tdat`](../cli.md#detection-settings-pick-one-source).
+  The application has no control for a `.tdat`.
+- [Choose the source of the channel map](../cli.md#registration-one-map-source).
+- [Count the molecules under both colocalization rules](../cli.md#choose-the-colocalization-rule).
+- [Keep the options in a file](../cli.md#extraction-profiles).
+- [Extract a pair of files from two cameras](../cli.md#channel-layout-movie-pairs-and-the-reader).
+
 ## Many movies at once
 
 `tether batch` extracts a whole folder of movies, either into one project each or all into
@@ -781,16 +754,14 @@ gives the details.
 To add one movie from Python, with extraction only, see
 [Add another movie to a project](#add-another-movie-to-a-project).
 
-`tether batch` has no `--donor-side`, `--detection-mode` or `--detection-threshold` option.
-So it extracts every movie with the donor on the left and the default detector. A shared
-`--tdat` replaces only the detector settings, never the donor side. A shared `--tmap` sets the
-channel layout from the map.
-
-So use `tether batch` when your donor is on the left. Also use it when you pass a `--tmap` from
-the same microscope. Otherwise, run `tether extract --donor-side right` on each movie.
+By default, `tether batch` extracts every movie with the donor on the left and the default
+detector. For a donor on the right, add `--channel-layout side-by-side --layout-donor right`. A
+shared `--tmap` sets the channel layout from the map instead. A shared `--tdat` replaces only the
+detector settings, never the donor side. An
+[extraction profile](../cli.md#extraction-profiles) sets every option.
 
 The batch summary marks a movie whose halves look swapped `halves-swapped?`. It lists that
-movie at the end. So a right-side movie that slipped into a batch is named there, if it has
+movie at the end. So a movie with its donor on the other side is named there, if it has
 enough bleach events. [Command line](../cli.md#tether-batch) lists the options of
 `tether batch`.
 

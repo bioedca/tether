@@ -8,7 +8,7 @@ and its acceptor half exchanged. Each test runs on a real extraction of a small 
 * after the question, the window shows the new generation and its reconciliation;
 * the question names the movie and what becomes stale, and **Cancel** changes nothing;
 * a read-only project, a running task and a missing movie file each refuse it, with the reason;
-* a failure leaves the project as it was, and says so.
+* a failure and a cancel each leave the project as it was, and say so.
 
 ``tests/test_generation_exchange.py`` tests what the new generation holds.
 """
@@ -27,7 +27,8 @@ pytest.importorskip("skimage")
 pytest.importorskip("h5py")
 pytest.importorskip("tifffile")
 
-from test_project_append import _project_with_a, _read  # noqa: E402, PLC2701
+from test_extract_into_open_project import _hold_after  # noqa: E402, PLC2701
+from test_project_append import _no_stage_left, _project_with_a, _read  # noqa: E402, PLC2701
 from tether.io.generations import read_generation  # noqa: E402
 from tether.project import labels, lock  # noqa: E402
 
@@ -164,6 +165,56 @@ def test_a_failure_leaves_the_project_as_it_was_and_says_why(
     assert said.startswith(f"Extraction with the halves exchanged failed: {_MOVIE} is not the file")
     assert said.endswith("(experiment.tether is as it was)")
     assert shell.project_path.read_bytes() == before
+
+
+def test_a_cancel_from_the_status_bar_leaves_the_project_as_it_was(
+    section_shell, qtbot, tmp_path, asked, monkeypatch
+) -> None:
+    from tether.gui.tasks import TaskState
+
+    shell = section_shell("curate", project=_project_with_a(tmp_path))
+    before, movie_id = shell.project_path.read_bytes(), _movie_id(shell.project_path)
+    written, go = _hold_after(monkeypatch, "write_generation")  # the staged copy is written
+    assert _start(shell) is True
+    try:
+        qtbot.waitUntil(written.is_set, timeout=20_000)
+        (job,) = shell.jobs.running
+        assert job.progress_text() == "8 of 9"
+        shell._busy_indicator.cancel_button.click()
+        assert shell.is_idealizing
+    finally:
+        go.set()
+    _wait(qtbot, shell)
+    line = "Extraction with the halves exchanged cancelled: experiment.tether is as it was"
+    assert _said(shell) == line
+    assert job.state is TaskState.CANCELLED
+    assert shell.project_path.read_bytes() == before
+    _no_stage_left(shell.project_path)
+    assert shell.generation_page is None
+    # The session writes on, and the same action works now.
+    assert _start(shell) is True
+    _wait(qtbot, shell)
+    assert read_generation(shell.project_path, movie_id).generation.generation == 2
+
+
+def test_a_window_that_closes_during_the_run_lets_it_end(
+    section_shell, qtbot, tmp_path, asked, monkeypatch
+) -> None:
+    shell = section_shell("curate", project=_project_with_a(tmp_path))
+    path, movie_id = shell.project_path, _movie_id(shell.project_path)
+    extracted, go = _hold_after(monkeypatch, "_run_pipeline")
+    assert _start(shell) is True
+    future = shell._idealize_future
+    try:
+        qtbot.waitUntil(extracted.is_set, timeout=20_000)
+        shell.close()
+        assert lock.read_lock(path) is not None  # held until the work has ended
+    finally:
+        go.set()
+    assert future.result(timeout=20).appended is False
+    qtbot.waitUntil(lambda: lock.read_lock(path) is None, timeout=10_000)
+    assert read_generation(path, movie_id).generation.generation == 2
+    _no_stage_left(path)
 
 
 def test_the_menu_entry_acts_on_the_movie_of_the_selected_molecule(

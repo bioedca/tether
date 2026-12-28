@@ -60,11 +60,11 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   ([`ApertureSection`][tether.gui.apertures.ApertureSection], #922) draws the signal aperture
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
   and shows the preview traces of the molecules the user selects, before the run.
-* While a preview runs, the action bar shows a busy mark with **Cancel**, and **Preview**
-  and **Extract…** are disabled, so a second click starts no second run (#1948). **Cancel**
-  frees the page at once and nothing of that preview is shown. Its work ends with the stage
-  it is in, runs no later stage and closes its movie (#2054), so a preview or an extraction
-  started meanwhile waits for that stage only.
+* While a preview or an extraction runs, the action bar shows a busy mark with **Cancel**, and
+  **Preview** and **Extract…** are disabled, so a second click starts no second run (#1948).
+  **Cancel** of a preview frees the page at once and nothing of that preview is shown. Its
+  work ends with the stage it is in, runs no later stage and closes its movie (#2054), so a
+  preview or an extraction started meanwhile waits for that stage only, and says so.
   The **Preview result** panel then gives the spots of each channel, the control-point pairs
   and the molecule count of both colocalization rules, the rule in use named, each with one
   line of explanation ([`preview_result_lines`][]), then the mean intensity of each half of
@@ -72,6 +72,11 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   and are no verdict on which half is the donor (#1952). An over-gate registration adds what the
   number means and the two choices, and decides nothing ([`over_gate_text`][]). A click on
   the movie gives the position and the intensity of the nearest detected spot.
+* While an extraction runs, a line under the bar names its stage and counts the stages done
+  ([`stage_text`][], #354), and its job in the **Jobs** panel shows the same count. **Cancel**
+  asks the work to stop between two stages: it then writes nothing, removes its temporary
+  file, and the result panel says so. A cancel that comes after the project is written
+  stops the feature values only. Closing the window cancels it the same way.
 
 The options form has one row for each field of
 [`ExtractionFields`][tether.services.profile.ExtractionFields], the fields of an extraction
@@ -107,6 +112,7 @@ The module imports no Qt at import time; the class imports it when it is built.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache, partial
@@ -131,7 +137,7 @@ from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
     from tether.gui.movie_panel import MovieOverlay
-    from tether.gui.tasks import CancelToken, JobLog, TaskOutcome
+    from tether.gui.tasks import BackgroundTask, CancelToken, JobLog, ProgressReport, TaskOutcome
     from tether.project.extract import ExtractionSummary, ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractRequest, ExtractResult
@@ -159,6 +165,7 @@ __all__ = [
     "REGISTRATION_SOURCES",
     "RESULT_TEXTS",
     "RULE_TEXTS",
+    "STAGE_TEXTS",
     "SWAPPED_HALVES",
     "SWAPPED_HALVES_QUESTION",
     "TAG_TEXTS",
@@ -178,6 +185,7 @@ __all__ = [
     "preview_result_lines",
     "publish_text",
     "registration_text",
+    "stage_text",
     "swapped_halves_question",
     "tag_lines",
     "unused_options",
@@ -197,8 +205,31 @@ _SOURCE_FILTERS = {"map-file": "Channel map (*.npz)", "tmap": "Deep-LASI map (*.
 _TETHER_FILTER = "Tether project (*.tether)"
 #: The interval of the main-thread poll of a running preview or extraction, in ms.
 _POLL_MS = 50
+#: What the page says of each stage of a running extraction (#354): the stages of
+#: [`EXTRACTION_STAGES`][tether.project.extract.EXTRACTION_STAGES], then
+#: [`FEATURES_STAGE`][tether.services.extract.FEATURES_STAGE].
+STAGE_TEXTS: Mapping[str, str] = {
+    "read": "Reading the movie",
+    "split": "Splitting the two channels",
+    "detect": "Finding the spots",
+    "prealign": "Aligning the two channels",
+    "pair": "Matching the spots into pairs",
+    "register": "Fitting the channel map",
+    "colocalize": "Choosing the molecules",
+    "extract": "Reading the traces",
+    "write": "Writing the project",
+    "features": "Computing the feature values",
+}
+_CANCELLING = "Cancelling… The stage that runs now goes to its end first."
+_CANCELLING_FEATURES = "Cancelling… The movie is in the project. Only its feature values stop."
+_WAITING_FOR_PREVIEW = "Waiting for the cancelled preview to stop…"
 #: How long the movie field waits for typing to settle before it reads the movie, in ms.
 _SUMMARY_WAIT_MS = 300
+#: The room that a text of **Preview result** needs beside its label, in characters.
+_TEXT_CHARS = 30
+#: The height that the movie viewer always has, in px: a square movie fills it in the narrowest
+#: column. A taller page gives it more.
+_VIEWER_PX = 360
 #: The summary line before a movie is chosen.
 _NO_MOVIE = "No movie chosen yet."
 #: The words under **Frame time** for each origin of its value (#1951).
@@ -359,7 +390,7 @@ _CHANNELS, _DETECTION, _REGISTRATION, _COLOC, _APERTURES = OPTION_GROUPS
 
 #: The label, unit, tooltip and group of each option, by its code name (#1946). A test fails
 #: when a field of the extraction profile has no entry. The units are those of
-#: ``ExtractionFields``; the extraction guide lists each label beside its code name.
+#: ``ExtractionFields``; the documentation lists each label beside its code name.
 OPTION_TEXTS: dict[str, OptionText] = {
     "donor_side": OptionText(
         "Donor half",
@@ -807,6 +838,33 @@ def preview_overlays(
     }
 
 
+class _Stage:
+    """The stage a running extraction is in (#354): its work writes it and the page reads it.
+
+    ``now`` is one tuple that the worker replaces whole, so the main thread needs no lock.
+    """
+
+    now: tuple[str, int, int] | None = None
+
+    def report(self, progress: ProgressReport | None, name: str, done: int, total: int) -> None:
+        """Record the stage that starts, and count the stages done for the job's progress."""
+        self.now = (name, done, total)
+        if progress is not None:
+            progress.report(done, total)
+
+
+@dataclass
+class _Running:
+    """The preview or the extraction that the page shows as running."""
+
+    text: str
+    #: The stage of an extraction; ``None`` for a preview, which shows no stage.
+    stage: _Stage | None
+    #: Whether it waits for the stage in which a cancelled preview ends (#354).
+    waiting: bool
+    task: BackgroundTask | None = None
+
+
 @dataclass
 class _Inputs:
     """The inputs of one preview or extraction, kept to read its outcome."""
@@ -817,6 +875,11 @@ class _Inputs:
     profile: ExtractionProfile
     #: The open project that the movie goes into (#352), or ``None`` for a new project.
     into: Path | None = None
+
+
+def stage_text(name: str, done: int, total: int) -> str:
+    """Return the line of an extraction in stage ``name``, after ``done`` of ``total`` (#354)."""
+    return f"{STAGE_TEXTS[name]}… {done} of {total} stages done"
 
 
 class ExtractionSection:
@@ -835,9 +898,10 @@ class ExtractionSection:
     shows its level and follows a change (#1946); without one it shows the Simple level.
     ``open_in_curate`` opens a ``.tether`` and shows it in Curate: **Open in Curate** calls
     it, else ``open_project`` (#1950). ``publish(label, work, done)`` runs a write into the
-    open project (#352): it calls ``work(guard)`` on the window's worker with the check of the
-    session lock, then ``done(outcome)`` on the main thread, which returns the result line; it
-    returns whether the write started, after a status message when it did not. Without it the
+    open project (#352): it calls ``work(guard, cancel=token, progress=report)`` on the window's
+    worker with the check of the session lock, then ``done(outcome)`` on the main thread, which
+    returns the result line; it returns the task, or ``None`` after a status message when the
+    write did not start. Without it the
     page makes new projects only. ``open_mapping`` opens the mapping
     page: with it, the dialog of an over-gate registration offers that page too (#917).
     Create this on the main thread, after the ``QApplication``. The page is [`widget`][].
@@ -861,7 +925,7 @@ class ExtractionSection:
         section: str | None = None,
         detail: Any = None,
         open_in_curate: Callable[[Path], object] | None = None,
-        publish: Callable[..., bool] | None = None,
+        publish: Callable[..., BackgroundTask | None] | None = None,
         open_mapping: Callable[[], object] | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
@@ -876,6 +940,10 @@ class ExtractionSection:
         # can write it, and why nothing can be added to it now.
         self._publish = publish
         self._publishing = False
+        # The preview or extraction on show as running, or None, and what is set once the
+        # work of the last cancelled preview has ended (#354).
+        self._running: _Running | None = None
+        self._preview_ended: threading.Event | None = None
         self._open_path: Path | None = None
         self._open_writable = False
         self._open_refusal: str | None = None
@@ -987,8 +1055,8 @@ class ExtractionSection:
         self._error_label = QtWidgets.QLabel()
         self._error_label.setWordWrap(True)
         self._error_label.setAccessibleName("Options error")
-        # A running preview shows the busy mark and its Cancel here, beside the buttons it
-        # disables (#1948).
+        # A running preview or extraction shows the busy mark and its Cancel here, beside the
+        # buttons it disables (#1948, #354).
         from tether.gui.indicators import BusyIndicator
 
         self._preview_busy = BusyIndicator()
@@ -1003,9 +1071,18 @@ class ExtractionSection:
         bar_layout.addWidget(self._preview_busy)
         bar_layout.addWidget(self._error_label, 1)
         page_layout.addWidget(self._action_bar)
+        # The stage of a running extraction, or what a run waits for (#354). A line of its own
+        # that wraps, so it never widens the bar; its text is its accessible name.
+        self._stage_label = QtWidgets.QLabel()
+        self._stage_label.setWordWrap(True)
+        self._stage_label.setHidden(True)
+        page_layout.addWidget(self._stage_label)
+        self._stage_timer = QtCore.QTimer(page)
+        self._stage_timer.setInterval(_POLL_MS)
+        self._stage_timer.timeout.connect(self._show_running)
         page_layout.addWidget(self._plan_label)
 
-        right = QtWidgets.QWidget()
+        right = _form_widgets().Column()
         right_layout = QtWidgets.QVBoxLayout(right)
         self._stage_table = QtWidgets.QTableWidget(0, 3)
         self._stage_table.setAccessibleName("Extraction stages")
@@ -1031,7 +1108,8 @@ class ExtractionSection:
         # What the preview found, each count with one line on what it means (#1948).
         self._result_box = QtWidgets.QGroupBox("Preview result")
         self._result_box.setAccessibleName("Preview result")
-        self._result_form = QtWidgets.QFormLayout(self._result_box)
+        self._result_form = _form_widgets().Form(self._result_box)
+        self._result_form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
         self._result_box.setHidden(True)
         right_layout.addWidget(self._result_box)
         self._over_gate_box = QtWidgets.QFrame()
@@ -1597,21 +1675,26 @@ class ExtractionSection:
 
     @property
     def preview_button(self) -> Any:
-        """The **Preview** button, disabled while a preview runs (#1948)."""
+        """The **Preview** button, disabled while a preview or an extraction runs (#1948)."""
         return self._preview_button
 
     @property
     def extract_button(self) -> Any:
-        """The **Extract…** button, disabled while a preview runs (#1948)."""
+        """The **Extract…** button, disabled while a preview or an extraction runs (#1948)."""
         return self._extract_button
 
     @property
     def preview_busy(self) -> Any:
-        """The busy mark of a running preview, with its **Cancel** (#1948).
+        """The busy mark of a running preview or extraction, with its **Cancel** (#1948, #354).
 
         A ``BusyIndicator`` of [`tether.gui.indicators`][].
         """
         return self._preview_busy
+
+    @property
+    def stage_label(self) -> Any:
+        """The line on the stage of a running extraction or what a run waits for, else hidden."""
+        return self._stage_label
 
     @property
     def result_box(self) -> Any:
@@ -1865,10 +1948,9 @@ class ExtractionSection:
         options = inputs.profile.extract_options()
         kwargs = _source_kwargs(inputs)
         text = f"Previewing the extraction of {Path(inputs.movie).name}…"
-        self._status(text)
         # The busy mark starts before the work is submitted, as the task service's does.
-        self._set_previewing(text)
-        task = self._tasks.start(
+        running = self._start_running(text, self.cancel_preview, waits=self._preview_ending())
+        running.task = task = self._tasks.start(
             _preview_task(preview_service.run_preview, inputs.movie, options, kwargs),
             context=inputs,
             label=f"Preview of {Path(inputs.movie).name}",
@@ -1879,7 +1961,7 @@ class ExtractionSection:
             go_to=self._section,
         )
         if task is None:  # pragma: no cover - the busy check above refuses first
-            self._set_previewing(None)
+            self._end_running()
         return task is not None
 
     def cancel_preview(self) -> bool:
@@ -1888,33 +1970,99 @@ class ExtractionSection:
         The page is free at once: its buttons come back and nothing of the preview is shown.
         The service asks the task's token between the stages, so the work ends with the stage
         it is in and closes its movie (#2054); a preview or an extraction started meanwhile
-        waits for that stage only on the page's one worker.
+        waits for that stage only on the page's one worker, and says so.
         """
-        task = self._tasks.active
-        if task is None or not task.cancellable:  # only a preview is cancellable
+        running = self._running
+        if running is None or running.stage is not None or running.task is None:
             return False
         self._tasks.cancel()
         self._tasks.abandon()
-        self._set_previewing(None)
+        # The event and not the future is kept: a future holds its error, whose traceback
+        # holds the frames of the movie.
+        ended = self._preview_ended = threading.Event()
+        running.task.future.add_done_callback(lambda _done: ended.set())
+        self._end_running()
         self._clear_preview()
         self._status("Preview cancelled")
         return True
 
-    def _set_previewing(self, text: str | None) -> None:
-        """Show the busy state of a preview called ``text``, or end it for ``None``."""
-        running = text is not None
-        self._preview_button.setEnabled(not running)
-        self._extract_button.setEnabled(not running)
-        if running:
-            self._preview_busy.start(text)
-            self._preview_busy.offer_cancel(self.cancel_preview)
-        else:
-            self._preview_busy.stop()
+    def _preview_ending(self) -> bool:
+        """Whether the page's one worker still ends the stage of a cancelled preview (#354)."""
+        return self._preview_ended is not None and not self._preview_ended.is_set()
+
+    def _start_running(
+        self,
+        text: str,
+        cancel: Callable[[], object],
+        *,
+        stage: _Stage | None = None,
+        waits: bool = False,
+    ) -> _Running:
+        """Show the busy state of a run called ``text``; ``waits`` says that it waits first.
+
+        The caller gives the returned record the task once it is submitted. While the run
+        waits for a cancelled preview, the page says that, and ``text`` only once it starts.
+        """
+        running = self._running = _Running(text, stage, waits)
+        self._preview_button.setEnabled(False)
+        self._extract_button.setEnabled(False)
+        shown = _WAITING_FOR_PREVIEW if waits else text
+        self._status(shown)
+        self._preview_busy.start(shown)
+        self._preview_busy.offer_cancel(cancel)
+        self._show_running()
+        self._stage_timer.start()
+        return running
+
+    def _end_running(self) -> None:
+        """End the busy state of `_start_running`."""
+        self._running = None
+        self._stage_timer.stop()
+        self._stage_label.clear()
+        self._stage_label.setHidden(True)
+        self._preview_busy.stop()
+        self._preview_button.setEnabled(True)
+        self._extract_button.setEnabled(True)
+
+    def _show_running(self) -> None:
+        """Show where the run is: it waits, the stage it is in, or that it is being cancelled.
+
+        A timer calls this while a run is on show. The **Cancel** of the status bar and of the
+        **Jobs** panel reach the task too, so the page's own follows the task (#354).
+        """
+        running = self._running
+        if running is None:
+            return
+        busy = self._preview_busy
+        if running.waiting and not self._preview_ending():
+            running.waiting = False
+            self._status(running.text)
+            # Not start(): it reads the reduced-motion setting, which forks a process on Linux
+            # while the worker may have a project open (#1785).
+            busy.label.setText(running.text)
+            busy.mark.setAccessibleName(running.text)
+            busy.cancel_button.setAccessibleName(f"Cancel {running.text}")
+        cancelling = running.task is not None and running.task.cancel_requested
+        if cancelling:
+            busy.cancel_button.setEnabled(False)
+            busy.cancel_button.setText("Cancelling…")
+        line = ""
+        if running.stage is not None:
+            now = running.stage.now
+            if cancelling:
+                # The feature values come after the publish, and stop at once.
+                late = now is not None and now[0] == "features"
+                line = _CANCELLING_FEATURES if late else _CANCELLING
+            elif not running.waiting:
+                line = f"{STAGE_TEXTS['read']}…" if now is None else stage_text(*now)
+        if self._stage_label.text() != line:
+            self._stage_label.setText(line)
+        self._stage_label.setHidden(not line)
 
     def _finish_preview(self, outcome: TaskOutcome) -> None:
         from tether.gui.tasks import TaskState
 
-        self._set_previewing(None)
+        self._end_running()
         if outcome.state is not TaskState.DONE:
             # The last preview's movie and residuals belong to other inputs: clear them.
             self._clear_preview()
@@ -1962,11 +2110,32 @@ class ExtractionSection:
             note = QtWidgets.QLabel(HALVES_NOTE)
             note.setWordWrap(True)
             form.addRow(note)
+        self._keep_result_width()
         self._result_box.setHidden(not lines and not halves)
         over_gate = None if preview is None else over_gate_text(preview)
         self._over_gate_label.setText(over_gate or "")
         self._over_gate_box.setHidden(over_gate is None)
         self._spot_label.setText("")
+
+    def _keep_result_width(self) -> None:
+        """Let a text of **Preview result** go under its label where the column is narrow (#2318).
+
+        Beside a long label it would be a word or two wide, and the group about twice as high.
+        The smallest width of the group stays the one with every text beside its label.
+        """
+        form, box = self._result_form, self._result_box
+        # Not the size hint of the form: it leaves out the rows added since the last event.
+        labels = [form.itemAt(row, form.ItemRole.LabelRole) for row in range(form.rowCount())]
+        names = [label.widget() for label in labels if label is not None]
+        texts = [form.itemAt(row, form.ItemRole.FieldRole).widget() for row in range(len(names))]
+        width = form.horizontalSpacing()
+        for widgets in (names, texts):
+            width += max((widget.minimumSizeHint().width() for widget in widgets), default=0)
+        for margins in (form.contentsMargins(), box.contentsMargins()):
+            width += margins.left() + margins.right()
+        box.setMinimumWidth(width)
+        for text in texts:
+            text.setMinimumWidth(_TEXT_CHARS * text.fontMetrics().averageCharWidth())
 
     def use_map_file(self) -> None:
         """Choose a channel map file as the registration, as **Use a channel map file** does.
@@ -2056,7 +2225,7 @@ class ExtractionSection:
             if self._panel is None:
                 self._panel = self._panel_factory()
                 self._level_viewer()
-                self._viewer_host.addWidget(self._panel.qt_window)
+                self._viewer_host.addWidget(_viewer_area(self._panel.qt_window))
                 # A click on the movie names the nearest detected spot (#1948).
                 connect = getattr(self._panel, "connect_spot_click", None)
                 if connect is not None:
@@ -2109,8 +2278,9 @@ class ExtractionSection:
     def extract(self, output: str | PathLike[str]) -> bool:
         """Start extracting the movie into a new ``output`` project; return whether it started.
 
-        The ``extract`` service command runs on a background worker; an existing ``output``
-        is refused, never replaced. When it finishes, the result panel shows the summary, the
+        The ``extract`` service command runs on a background worker, with its stage on show
+        and **Cancel** ([`cancel_extraction`][], #354); an existing ``output`` is refused,
+        never replaced. When it finishes, the result panel shows the summary, the
         registration, the donor-side check and the tags applied, and **Open in Curate**
         opens the project in Curate (#1950). A registration over its gate writes nothing and
         asks the user first (#351):
@@ -2182,22 +2352,52 @@ class ExtractionSection:
             self._tags_label,
         ):
             label.setText("")
-        self._status(f"Extracting {Path(inputs.movie).name}…")
         if inputs.into is not None:
             return self._start_publish(inputs, request)
         from tether.services import run as run_service
 
         output = Path(request.output)
         opened = None if self._open_project is None else partial(self._open_project, output)
-        task = self._tasks.start(
+        stage = _Stage()
+        running = self._start_running(
+            f"Extracting {Path(inputs.movie).name}…",
+            self.cancel_extraction,
+            stage=stage,
+            waits=self._preview_ending(),
+        )
+        running.task = task = self._tasks.start(
+            _extract_work,
             run_service,
             request,
+            stage,
             context=(inputs, request),
             label=f"Extraction of {Path(inputs.movie).name}",
             on_finished=self._finish_extract,
+            cancellable=True,
+            reports_progress=True,
+            cancel=self.cancel_extraction,
             go_to=opened,
         )
+        if task is None:  # pragma: no cover - the busy check refused before
+            self._end_running()
         return task is not None
+
+    def cancel_extraction(self) -> bool:
+        """Ask the running extraction to stop, as its **Cancel** does; return whether one ran.
+
+        The work asks its token between two stages, for the last time just before the project
+        is written (#354). It then writes nothing and removes its temporary file. The page
+        stays busy until the work has ended, so what it says then is what happened: a cancel
+        that comes too late leaves the finished extraction, and only its feature values are
+        not computed.
+        """
+        running = self._running
+        if running is None or running.stage is None or running.task is None:
+            return False
+        if not running.task.cancel():
+            return False
+        self._show_running()
+        return True
 
     def _start_publish(self, inputs: _Inputs, request: ExtractRequest) -> bool:
         """Start the write of ``request`` into the open project through the window (#352)."""
@@ -2209,20 +2409,28 @@ class ExtractionSection:
             self._plan_label.setText("")
             self._status(f"Extraction not started: {Path(request.output).name} is not open now")
             return False
-        work = partial(_publish_work, publish_into_project, request, self._features_box.isChecked())
+        stage = _Stage()
+        compute_features = self._features_box.isChecked()
+        work = partial(_publish_work, publish_into_project, request, compute_features, stage)
         # Set first: the window reports the state of the project while the write starts.
         self._publishing = True
+        # The window's worker, not the page's: no cancelled preview keeps this waiting.
+        running = self._start_running(
+            f"Extracting {Path(inputs.movie).name}…", self.cancel_extraction, stage=stage
+        )
         try:
-            started = self._publish(
+            running.task = self._publish(
                 f"Extraction of {Path(inputs.movie).name}",
                 work,
                 partial(self._finish_publish, inputs, request),
             )
         except BaseException:
             self._publishing = False
+            self._end_running()
             raise
-        self._publishing = started
+        started = self._publishing = running.task is not None
         if not started:
+            self._end_running()
             self._plan_label.setText("")
         return started
 
@@ -2237,6 +2445,7 @@ class ExtractionSection:
         from tether.services.extract import OverGateRefused
 
         self._publishing = False
+        self._end_running()
         assert inputs.into is not None  # noqa: S101 - set by add_to_project
         if isinstance(outcome.error, OverGateRefused):
             self._ask_over_gate(inputs, request, outcome.error)
@@ -2246,8 +2455,11 @@ class ExtractionSection:
         from tether.gui.tasks import TaskState
 
         if outcome.state is not TaskState.DONE:
-            error = preview_service.window_error(outcome.error)
-            line = f"Extraction failed: {error} ({inputs.into.name} is as it was)"
+            if outcome.state is TaskState.CANCELLED:
+                line = f"Extraction cancelled: {inputs.into.name} is as it was"
+            else:
+                error = preview_service.window_error(outcome.error)
+                line = f"Extraction failed: {error} ({inputs.into.name} is as it was)"
             self._result_label.setText(line)
             self._status(line)
             return line
@@ -2306,6 +2518,12 @@ class ExtractionSection:
         from tether.gui.tasks import TaskState
         from tether.services.extract import OverGateRefused
 
+        # A cancel that came after the project was written still stops its feature values.
+        running = self._running
+        cancelled = (
+            running is not None and running.task is not None and running.task.cancel_requested
+        )
+        self._end_running()
         inputs, request = outcome.context
         if isinstance(outcome.error, OverGateRefused):
             self._ask_over_gate(inputs, request, outcome.error)
@@ -2314,9 +2532,12 @@ class ExtractionSection:
         self._plan_label.setText("")  # the result panel now says what was made
         if outcome.state is not TaskState.DONE:
             self._result = None
-            error = preview_service.window_error(outcome.error)
-            self._result_label.setText(f"Extraction failed: {error}")
-            self._status(f"Extraction failed: {error}")
+            if outcome.state is TaskState.CANCELLED:
+                line = "Extraction cancelled: nothing was written"
+            else:
+                line = f"Extraction failed: {preview_service.window_error(outcome.error)}"
+            self._result_label.setText(line)
+            self._status(line)
             return
         result: ExtractResult = outcome.value
         summary = result.summary
@@ -2326,7 +2547,7 @@ class ExtractionSection:
             f"{_project_note(summary)}"
         )
         self._show_extraction(result, inputs, text)
-        self._after_extract(result)
+        self._after_extract(result, cancelled=cancelled)
 
     def _show_extraction(
         self, result: ExtractResult | PublishResult, inputs: _Inputs, text: str
@@ -2369,12 +2590,13 @@ class ExtractionSection:
         )
         layout.addWidget(box)
 
-    def _after_extract(self, result: ExtractResult) -> None:
+    def _after_extract(self, result: ExtractResult, *, cancelled: bool = False) -> None:
         """Compute the new project's feature values when the option is on (#1967).
 
         The ``compute-feature-values`` command runs on the page's worker; **Open in Curate**
         waits for it, so the project opens with its values. A failure leaves the
-        project as the extraction wrote it and says so on the result line.
+        project as the extraction wrote it and says so on the result line. So does a
+        ``cancelled`` extraction, whose cancel came after the project was written (#354).
         """
         from tether.services.feature_values import ComputeFeatureValuesRequest
         from tether.services.feature_values import run as compute
@@ -2382,6 +2604,9 @@ class ExtractionSection:
         if not self._features_box.isChecked() or result.summary is None:
             return
         text = self._result_label.text().rstrip(".")
+        if cancelled:
+            self._show_features(text, _features_missing("cancelled"))
+            return
         request = ComputeFeatureValuesRequest(project=str(result.summary.output_path))
         self._open_button.setHidden(True)
         self._result_label.setText(f"{text}. Computing the feature values…")
@@ -2394,11 +2619,12 @@ class ExtractionSection:
         if outcome.state is TaskState.DONE:
             note = f"Computed the feature values of {outcome.value.n_computed} molecule(s)"
         else:
-            note = (
-                f"Feature values not computed: {outcome.error}. Compute now in Curate and "
-                "correct computes them"
-            )
-        line = f"{outcome.context}. {note}"
+            note = _features_missing(str(outcome.error))
+        self._show_features(outcome.context, note)
+
+    def _show_features(self, text: str, note: str) -> None:
+        """Show ``note`` on the feature values after the result ``text``, and offer to open it."""
+        line = f"{text}. {note}"
         self._result_label.setText(line)
         self._open_button.setHidden(self._opener() is None or self._result is None)
         self._status(line)
@@ -2456,7 +2682,7 @@ class ExtractionSection:
         return True
 
     def close(self) -> None:
-        """Forget a running task, stop the worker, and close the movie and the viewer.
+        """Cancel a running task, stop the worker, and close the movie and the viewer.
 
         The last preview is cleared too: its stages hold views of the movie's frames, so
         keeping it would keep the movie's memory map or temporary copy (#1415).
@@ -2471,8 +2697,13 @@ class ExtractionSection:
         if self._over_gate_dialog is not None:
             self._over_gate_dialog.dismiss()  # nothing was written, and nothing is
             self._over_gate_dialog = None
-        self._tasks.cancel()  # a preview then stops after its stage and closes its movie
+        # The work then stops after the stage it is in: a preview closes its movie, and an
+        # extraction writes nothing and removes its temporary file (#354). One into the open
+        # project runs on the window's worker, whose session lock waits for its end.
+        if self._running is not None and self._running.task is not None:
+            self._running.task.cancel()
         self._tasks.abandon()
+        self._end_running()
         self._tasks.shutdown()
         self._summary_timer.stop()
         self._summary_tasks.abandon()
@@ -2608,21 +2839,45 @@ def publish_text(movie: str, result: PublishResult) -> str:
     if result.n_feature_values is not None:
         return f"{text}. Computed the feature values of {result.n_feature_values} molecule(s)"
     if result.feature_error:
-        return (
-            f"{text}. Feature values not computed: {result.feature_error}. Compute now in "
-            "Curate and correct computes them"
-        )
+        return f"{text}. {_features_missing(result.feature_error)}"
     return text
+
+
+def _features_missing(why: str) -> str:
+    """Return the sentence on feature values that an extraction did not compute."""
+    return f"Feature values not computed: {why}. Compute now in Curate and correct computes them"
+
+
+def _extract_work(
+    run: Callable[..., ExtractResult],
+    request: ExtractRequest,
+    stage: _Stage,
+    *,
+    cancel: CancelToken,
+    progress: ProgressReport,
+) -> ExtractResult:
+    """Run ``request`` into a new project, its stages told to ``stage`` (worker thread, #354)."""
+    return run(request, cancel=cancel, on_stage=partial(stage.report, progress))
 
 
 def _publish_work(
     publish: Callable[..., PublishResult],
     request: ExtractRequest,
     compute_features: bool,
+    stage: _Stage,
     guard: Callable[[], None],
+    *,
+    cancel: CancelToken,
+    progress: ProgressReport,
 ) -> PublishResult:
     """Run one write into the open project under ``guard`` (worker thread, #352)."""
-    return publish(request, publish_guard=guard, compute_features=compute_features)
+    return publish(
+        request,
+        publish_guard=guard,
+        compute_features=compute_features,
+        cancel=cancel,
+        on_stage=partial(stage.report, progress),
+    )
 
 
 #: The title of the question on a movie whose two halves were exchanged, and what a refusal of
@@ -2672,7 +2927,7 @@ def correct_swapped_halves(
     project: Path,
     movie: ProjectMovie,
     *,
-    publish: Callable[..., bool],
+    publish: Callable[..., BackgroundTask | None],
     status: Callable[[str], None],
     parent: Any = None,
     ask: Callable[[Any, str], bool] | None = None,
@@ -2681,10 +2936,10 @@ def correct_swapped_halves(
 
     ``publish`` is the window's write into the open project
     ([`publish_extraction`][tether.gui.shell.TetherShell.publish_extraction]): it refuses a
-    read-only project and a project on which a task runs, shows the new generation and opens its
-    reconciliation. A movie whose file is missing, a movie pair and a movie with no recorded
-    settings are refused here, before the question, with the reason in ``status``. ``ask`` stands
-    in for the question. Returns whether the extraction started.
+    read-only project and a project on which a task runs, offers **Cancel**, shows the new
+    generation and opens its reconciliation. A movie whose file is missing, a movie pair and a
+    movie with no recorded settings are refused here, before the question, with the reason in
+    ``status``. ``ask`` stands in for the question. Returns whether the extraction started.
     """
     from tether.services.reextract import exchange_halves, exchange_refusal
 
@@ -2695,11 +2950,25 @@ def correct_swapped_halves(
         return False
     if not (ask or _ask_swapped_halves)(parent, movie.name):
         return False
-    return publish(
+
+    def work(
+        guard: Callable[[], None], *, cancel: CancelToken, progress: ProgressReport
+    ) -> PublishResult:
+        return exchange_halves(
+            project,
+            movie.movie_id,
+            movie.path,
+            publish_guard=guard,
+            cancel=cancel,
+            on_stage=lambda _name, done, total: progress.report(done, total),
+        )
+
+    task = publish(
         f"{_SWAPPED_HALVES_FEATURE} of {movie.name}",
-        lambda guard: exchange_halves(project, movie.movie_id, movie.path, publish_guard=guard),
+        work,
         partial(_swapped_halves_line, project, movie, status),
     )
+    return task is not None
 
 
 def _swapped_halves_line(
@@ -2710,8 +2979,11 @@ def _swapped_halves_line(
 
     if outcome.state is TaskState.DONE:
         return f"Halves exchanged. {publish_text(movie.name, outcome.value)}"
-    error = preview_service.window_error(outcome.error)
-    line = f"{_SWAPPED_HALVES_FEATURE} failed: {error} ({project.name} is as it was)"
+    if outcome.state is TaskState.CANCELLED:
+        line = f"{_SWAPPED_HALVES_FEATURE} cancelled: {project.name} is as it was"
+    else:
+        error = preview_service.window_error(outcome.error)
+        line = f"{_SWAPPED_HALVES_FEATURE} failed: {error} ({project.name} is as it was)"
     status(line)
     return line
 
@@ -2753,7 +3025,11 @@ def _napari_panel() -> Any:
 
 @cache
 def _form_widgets() -> Any:
-    """Return the ``Form``, ``Label`` and ``Field`` that keep the left column whole (#2479)."""
+    """Return the widgets that show the texts and fields of the page whole.
+
+    ``Form``, ``Label`` and ``Field`` are for the left column (#2479); ``Column`` is the right
+    one, whose **Preview result** is a ``Form`` too (#2318).
+    """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
     class Label(QtWidgets.QLabel):
@@ -2825,7 +3101,44 @@ def _form_widgets() -> Any:
                 if field and field.geometry().left() == rect.left() + margins.left() + gap:
                     field.setGeometry(field.geometry().adjusted(-gap, 0, 0, 0))
 
-    return SimpleNamespace(Form=Form, Label=Label, Field=Field)
+    class Column(QtWidgets.QWidget):
+        """A column of a splitter that is never lower than its wrapped texts need.
+
+        A ``QSplitter`` passes on the smallest height of a column, but not a height that
+        depends on the width, so the page stayed too short and the layout cut the texts.
+        """
+
+        def event(self, event: QtCore.QEvent) -> bool:
+            done = super().event(event)
+            kinds = QtCore.QEvent.Type
+            if event.type() in (kinds.Resize, kinds.LayoutRequest, kinds.Show, kinds.Hide):
+                # Hidden itself, another view of the page is in its place and keeps its own
+                # height. With the whole page out of view the height stays, and so does the
+                # place that the page is scrolled to.
+                height = 0 if self.isHidden() else self.layout().totalHeightForWidth(self.width())
+                self.setMinimumHeight(height)
+            return done
+
+    return SimpleNamespace(Form=Form, Label=Label, Field=Field, Column=Column)
+
+
+def _viewer_area(viewer: Any) -> Any:
+    """``viewer`` in a widget that asks for `_VIEWER_PX` of height, and stretches from there.
+
+    napari asks for the height that it has, so a column that follows its texts could grow with
+    the viewer and never become lower again (#2318).
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    area = QtWidgets.QWidget()
+    layout = QtWidgets.QVBoxLayout(area)
+    layout.setContentsMargins(0, 0, 0, 0)
+    policy = viewer.sizePolicy()
+    policy.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Ignored)
+    viewer.setSizePolicy(policy)
+    layout.addWidget(viewer)
+    area.setMinimumHeight(_VIEWER_PX)
+    return area
 
 
 def _with_button(field: Any, text: str, slot: Callable[[], None]) -> Any:

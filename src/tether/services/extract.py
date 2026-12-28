@@ -32,6 +32,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from tether.project.generation_reconcile import GenerationReconciliation
 
 __all__ = [
+    "FEATURES_STAGE",
     "ExtractRequest",
     "ExtractResult",
     "OverGateRefused",
@@ -42,6 +43,10 @@ __all__ = [
     "publish_into_project",
     "run",
 ]
+
+#: The stage that [`publish_into_project`][] adds after those of
+#: [`EXTRACTION_STAGES`][tether.project.extract.EXTRACTION_STAGES]: the feature values (#354).
+FEATURES_STAGE = "features"
 
 
 class OverGateRefused(CommandFailed):  # noqa: N818 - a refusal the user answers
@@ -314,7 +319,12 @@ def _core_settings(request: ExtractRequest) -> dict[str, Any]:
     }
 
 
-def run(request: ExtractRequest) -> ExtractResult:
+def run(
+    request: ExtractRequest,
+    *,
+    cancel: Any = None,
+    on_stage: Callable[[str, int, int], None] | None = None,
+) -> ExtractResult:
     """Run *request*; raise [`CommandFailed`][tether.services.base.CommandFailed] on a user error.
 
     The message of the error is the message of the core's
@@ -323,6 +333,11 @@ def run(request: ExtractRequest) -> ExtractResult:
     registration under ``refuse_over_gate`` raises
     [`OverGateRefused`][tether.services.extract.OverGateRefused], whose message gives the
     residual and the gate.
+
+    ``cancel`` is a token with ``raise_if_cancelled()`` and ``on_stage(name, done, total)`` is
+    told each stage as it starts, as [`extract_movie`][tether.project.extract.extract_movie]
+    takes them (#354). A cancelled run raises what the token raises and leaves the destination
+    as it was, with no temporary file beside it. A ``count_only`` request uses neither.
     """
     from contextlib import nullcontext
 
@@ -350,6 +365,8 @@ def run(request: ExtractRequest) -> ExtractResult:
                 condition=request.condition,
                 frame_time=request.frame_time,
                 refuse_over_gate=request.refuse_over_gate,
+                cancel=cancel,
+                on_stage=on_stage,
                 **settings,
             )
     except OverGateError as exc:
@@ -362,14 +379,19 @@ def run(request: ExtractRequest) -> ExtractResult:
 
 
 def held_movie_id(
-    project: str | Path, movie: str | Path, acceptor_movie: str | Path | None = None
+    project: str | Path,
+    movie: str | Path,
+    acceptor_movie: str | Path | None = None,
+    *,
+    cancel: Any = None,
 ) -> str | None:
     """Return the ``movie_id`` of the project's movie with ``movie``'s content, or ``None``.
 
     The content is what the core's duplicate check compares (the ``/movies.sha256`` of the
     movie, or of the pair, #909). A movie is hashed only when the project holds a movie of
     its file size, as ``tether batch --into`` does (#1151). A project that does not exist,
-    or has no ``/movies`` table, holds no movie, so this is ``None``.
+    or has no ``/movies`` table, holds no movie, so this is ``None``. ``cancel``, a token with
+    ``raise_if_cancelled()``, is asked at each block of a movie that is hashed (#354).
     """
     import os
 
@@ -392,9 +414,10 @@ def held_movie_id(
     rows = [row for row in table if int(row["file_size"]) in (size, 0)]
     if not rows:
         return None
-    sha256 = _hash_movie(Path(movie))[0]
+    check = None if cancel is None else cancel.raise_if_cancelled
+    sha256 = _hash_movie(Path(movie), check)[0]
     if acceptor_movie is not None:
-        sha256 = pair_sha256(sha256, _hash_movie(Path(acceptor_movie))[0])
+        sha256 = pair_sha256(sha256, _hash_movie(Path(acceptor_movie), check)[0])
 
     def text(value: object) -> str:
         return value.decode("utf-8") if isinstance(value, bytes) else str(value)
@@ -435,6 +458,8 @@ def publish_into_project(
     *,
     publish_guard: Callable[[], None],
     compute_features: bool = False,
+    cancel: Any = None,
+    on_stage: Callable[[str, int, int], None] | None = None,
 ) -> PublishResult:
     """Extract the movie of *request* into ``request.output``, a project the caller holds (#352).
 
@@ -455,6 +480,13 @@ def publish_into_project(
     With ``compute_features`` the feature values of the project are computed next, under the
     same guard. If that fails, the extraction stays in the project and the result says why.
 
+    ``cancel`` is a token with ``cancelled`` and ``raise_if_cancelled()``, such as the window's
+    background-task token (#354). A cancel before the movie is in the project raises what the
+    token raises and leaves the project as it was. One that comes later stops the feature
+    values only, and the result says so. ``on_stage(name, done, total)`` is told each stage as
+    it starts, as [`extract_movie`][tether.project.extract.extract_movie] tells it; the feature
+    values are one more stage, [`FEATURES_STAGE`][].
+
     Raises [`RequestRefused`][tether.services.base.RequestRefused] for a request that is not a
     publish (``overwrite`` or ``count_only``), [`OverGateRefused`][] as [`run`][] does, and
     [`CommandFailed`][tether.services.base.CommandFailed] with the core's message otherwise.
@@ -471,10 +503,19 @@ def publish_into_project(
     if request.overwrite or request.count_only:
         raise RequestRefused("a publish into an open project takes no overwrite and no count_only")
     project = Path(request.output)
+    n_stages = 0
+
+    def stage(name: str, done: int, total: int) -> None:
+        nonlocal n_stages
+        n_stages = total + int(compute_features)
+        if on_stage is not None:
+            on_stage(name, done, n_stages)
+
     try:
         publish_guard()  # a lock that is gone already refuses before the long work
         settings = _core_settings(request)
-        appended = held_movie_id(project, request.movie, request.acceptor_movie) is None
+        held = held_movie_id(project, request.movie, request.acceptor_movie, cancel=cancel)
+        appended = held is None
         if appended:
             summary = add_movie_to_project(
                 project,
@@ -483,6 +524,8 @@ def publish_into_project(
                 condition=request.condition,
                 frame_time=request.frame_time,
                 refuse_over_gate=request.refuse_over_gate,
+                cancel=cancel,
+                on_stage=stage,
                 **settings,
             )
         else:
@@ -491,6 +534,8 @@ def publish_into_project(
                 request.movie,
                 publish_guard=publish_guard,
                 refuse_over_gate=request.refuse_over_gate,
+                cancel=cancel,
+                on_stage=stage,
                 **settings,
             )
             summary = generation.extraction
@@ -505,7 +550,9 @@ def publish_into_project(
             reconciliation = reconcile_generation(project, summary.movie_id)
     n_features, error = None, ""
     if compute_features:
-        n_features, error = _feature_values(project, publish_guard)
+        if on_stage is not None:
+            on_stage(FEATURES_STAGE, n_stages - 1, n_stages)
+        n_features, error = _feature_values(project, publish_guard, cancel)
     return PublishResult(
         summary=summary,
         appended=appended,
@@ -515,11 +562,16 @@ def publish_into_project(
     )
 
 
-def _feature_values(project: Path, guard: Callable[[], None]) -> tuple[int | None, str]:
+def _feature_values(
+    project: Path, guard: Callable[[], None], cancel: Any = None
+) -> tuple[int | None, str]:
     """Compute the feature values of ``project`` under ``guard``; return the count or why not."""
-    from tether.services.feature_values import compute_feature_values
+    from tether.services.feature_values import FeatureValuesStopped, compute_feature_values
 
+    stop = None if cancel is None else lambda: bool(cancel.cancelled)
     try:
-        return compute_feature_values(project, write_guard=guard).n_computed, ""
+        return compute_feature_values(project, write_guard=guard, stop=stop).n_computed, ""
+    except FeatureValuesStopped:
+        return None, "cancelled"
     except Exception as exc:  # noqa: BLE001 - the extraction is in the project all the same
         return None, str(exc)

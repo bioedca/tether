@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 from tether.ml.drift import DEFAULT_DRIFT_ALPHA
 from tether.ml.weighting import DEFAULT_SEED_WEIGHT
 from tether.services.base import CommandFailed, RequestRefused
+from tether.services.ranking import _counted, _stored_minute
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -73,6 +74,7 @@ __all__ = [
     "AxisVerdict",
     "SeedAdvisory",
     "SeedSource",
+    "SeedValuesRefused",
     "SeedWeight",
     "SeedWrite",
     "advisory_text",
@@ -319,6 +321,21 @@ class SeedWrite:
         return self.n_accept + self.n_reject
 
 
+class SeedValuesRefused(RequestRefused):
+    """A seed is refused, and computing the feature values of the project (again) answers it.
+
+    The message says so in plain words, as the refusal of a retrain does (#2403). ``detail`` is
+    the technical cause, for a log.
+    """
+
+    def __init__(self, what: str, detail: str) -> None:
+        """Say ``what`` is wrong with the feature values, and name **Compute now**."""
+        from tether.services.ranking import _compute_first  # noqa: PLC0415
+
+        super().__init__(_compute_first(what, here=True))
+        self.detail = detail
+
+
 @contextmanager
 def seed_model_lock(session: ModelSession) -> Iterator[None]:
     """Hold the lock of the model that a seed will fit, around the write of the seed labels.
@@ -370,7 +387,9 @@ def write_seed_held(
     Refused with [`RequestRefused`][] before any write: the source is of the same condition
     (that is a load, not a seed), the advisory is of another pair of conditions, the advisory
     is flagged and ``override`` is false, the source model reads other feature columns than the
-    project stores, or no undecided molecule of the condition has feature values. A failed
+    project stores, or no undecided molecule of the condition has feature values. The refusal is
+    a [`SeedValuesRefused`][] when the project has no feature values, or when none of the
+    undecided molecules has them and the values do not match the molecules of the project. A failed
     write raises [`CommandFailed`][]; the labels are one write, so they are never half written,
     and a record whose labels were not written counts for no condition.
     """
@@ -387,9 +406,15 @@ def write_seed_held(
         default_labeler,
     )
     from tether.project.pending_seeds import add_pending_seed, holding_for_seed  # noqa: PLC0415
+    from tether.project.ranking import ranking_dataset  # noqa: PLC0415
     from tether.project.weighting import (  # noqa: PLC0415
         human_counts_by_condition,
         training_curation_codes,
+    )
+    from tether.services.ranking import (  # noqa: PLC0415
+        _NO_VALUES,
+        _VALUES_DO_NOT_MATCH,
+        _detail,
     )
 
     target = str(target_condition)
@@ -409,9 +434,14 @@ def write_seed_held(
     path = Path(project.path)
     try:
         project._assert_held_lock()
-        stored = feature_matrix(path)
+        try:
+            stored = feature_matrix(path)
+        except KeyError as exc:  # an edit, as of an analysis window, takes the values away
+            raise SeedValuesRefused(_NO_VALUES, _detail(exc)) from exc
         molecules = read_molecules(path)
         pending = pending_label_ids(path)
+    except SeedValuesRefused:
+        raise
     except (OSError, KeyError, ValueError) as exc:
         raise CommandFailed(f"cannot read {path.name}: {str(exc).strip(chr(39))}") from exc
     except Exception as exc:  # noqa: BLE001 - a lock the session lost refuses the write
@@ -446,6 +476,12 @@ def write_seed_held(
         keys.append(key)
         rows.append(i)
     if not keys:
+        undecided = (target, int(CurationLabel.UNCURATED))
+        if undecided in {(cond, label) for _, cond, label in by_id.values()}:
+            try:
+                ranking_dataset(path)
+            except ValueError as exc:
+                raise SeedValuesRefused(_VALUES_DO_NOT_MATCH, _detail(exc)) from exc
         raise RequestRefused(
             f"no undecided molecule of condition {target} has feature values to seed"
         )
@@ -515,31 +551,18 @@ def waiting_seeds(path: str | Path) -> dict[str, SeedRecord]:
     return pending_seeds(path)
 
 
-def prior_keys(project_path: str | Path) -> dict[str, frozenset[str]]:
-    """``condition_id ->`` the molecules that carry a provisional prior now, from ``/labels``.
+def prior_keys(project_path: str | Path) -> frozenset[str]:
+    """Return the molecules that carry a provisional prior now, from ``/labels``. Read-only.
 
-    A molecule carries a prior when its latest provisional event (``deeplasi-provisional`` or
-    ``cross-condition-seed``) is an accept or a reject: a later provisional clear removes it
-    (the rule of [`tether.project.gbranking`][], ADR-0038). Read-only.
+    A molecule carries a prior when its latest provisional event is an accept or a reject, which
+    is the rule of the fit ([`tether.project.gbranking`][], ADR-0038). A ``/labels`` row holds the
+    condition that the molecule had when the row was written, so this set has no conditions: read
+    the condition of each molecule from ``/molecules``.
     """
-    from tether.project.labels import (  # noqa: PLC0415
-        PROVISIONAL_LABEL_SOURCES,
-        CurationLabel,
-        read_labels,
-    )
+    from tether.project.gbranking import _latest_provisional_labels  # noqa: PLC0415
+    from tether.project.labels import read_labels  # noqa: PLC0415
 
-    def text(value: object) -> str:
-        return value.decode() if isinstance(value, bytes) else str(value)
-
-    latest: dict[str, tuple[str, int]] = {}
-    for row in read_labels(project_path):
-        if text(row["source"]) in PROVISIONAL_LABEL_SOURCES:
-            latest[text(row["molecule_key"])] = (text(row["condition_id"]), int(row["label_value"]))
-    out: dict[str, set[str]] = {}
-    for key, (cond, value) in latest.items():
-        if value != int(CurationLabel.UNCURATED):
-            out.setdefault(cond, set()).add(key)
-    return {cond: frozenset(keys) for cond, keys in out.items()}
+    return frozenset(_latest_provisional_labels(read_labels(project_path)))
 
 
 @dataclass(frozen=True)
@@ -620,10 +643,11 @@ def seed_summary(model: PortableRankerModel, weight: SeedWeight) -> str:
         else f"Seed from condition {seed.source_condition} is now negligible"
     )
     return (
-        f"{head} ({Path(seed.source_path).name}, by {seed.labeler} at {seed.timestamp}; "
-        f"{drift}).\n"
-        f"Seed weight now: {weight.n_seed} provisional labels at {weight.weight:.4g} each "
-        f"(w₀ / (1 + {weight.n_human} human labels)), {weight.total:.4g} together. The "
+        f"{head} ({Path(seed.source_path).name}, by {seed.labeler} at "
+        f"{_stored_minute(seed.timestamp)}; {drift}).\n"
+        f"Seed weight now: {_counted(weight.n_seed, 'provisional label')} at "
+        f"{weight.weight:.4g} each (w₀ / (1 + {_counted(weight.n_human, 'human label')})), "
+        f"{weight.total:.4g} together. The "
         "seed mark stays while they together weigh at least one human label."
     )
 
@@ -638,7 +662,7 @@ def pending_seed_text(record: SeedRecord | None, model: PortableRankerModel | No
         return ""
     head = (
         f"A seed from condition {record.source_condition} ({Path(record.source_path).name}, by "
-        f"{record.labeler} at {record.timestamp})"
+        f"{record.labeler} at {_stored_minute(record.timestamp)})"
     )
     own = None if model is None else model.seed
     if own is None:

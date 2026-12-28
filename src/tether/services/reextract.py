@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import dataclasses
 from contextlib import suppress
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from tether.services.base import CommandFailed, Request
 from tether.services.profile import ExtractionFields, frame_steps_from_text
@@ -189,6 +189,8 @@ def exchange_halves(
     movie: str | Path,
     *,
     publish_guard: Callable[[], None],
+    cancel: Any = None,
+    on_stage: Callable[[str, int, int], None] | None = None,
 ) -> PublishResult:
     """Extract ``movie_id`` again with its donor half and its acceptor half exchanged (#1953).
 
@@ -196,6 +198,9 @@ def exchange_halves(
     file, and ``publish_guard`` is the check of the writer lock that the caller holds, as in
     [`publish_into_project`][tether.services.extract.publish_into_project]. The result is a
     new trace generation with its reconciliation; a failure leaves the project as it was.
+    ``cancel`` and ``on_stage`` are as for
+    [`reextract_movie`][tether.project.extract.reextract_movie] (#354): a cancelled run raises
+    what the token raises and leaves the project as it was.
 
     A native registration that is over its gate is refused with
     [`OverGateRefused`][tether.services.extract.OverGateRefused], unless the one before the
@@ -221,6 +226,8 @@ def exchange_halves(
             publish_guard=publish_guard,
             refuse_over_gate=not accepted,
             exchange_halves_of=movie_id,
+            cancel=cancel,
+            on_stage=on_stage,
         ).extraction
     except OverGateError as exc:
         raise OverGateRefused(exc.rms_residual, exc.gate_px, exc.n_control_points) from exc

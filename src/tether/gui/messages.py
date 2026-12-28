@@ -6,12 +6,14 @@ Every message the window gives goes through one [`MessageCenter`][]. It
 
 * keeps the session's messages, each with its time and its [`Level`][], and shows them in the
   **Messages** panel ([`MessagesPanel`][]), where **Copy** puts them on the clipboard as text;
-* shows the newest message in the status bar, always: a later message replaces an earlier
-  warning or error there (#1925). A warning or an error stays *held* until the user presses
-  **Dismiss**: while a later line covers it, **Show warning** beside **Dismiss** opens it in
-  the panel, and a held message that offers an action (**Add categories…**) keeps its button.
-  A plain result line can offer one too (**Open folder**, #1979): its button lasts as long as
-  the line is the latest;
+* shows the newest message in the status bar: a later message replaces an earlier warning or
+  error there (#1925). Only a message posted *behind the line* does not: the bar then keeps its
+  line and the button of it, as the result of an action stays when the ranker's fit ends after
+  it (#2514). A warning or an error stays *held* until the user presses **Dismiss**: while
+  another line is in the bar, **Show warning** beside **Dismiss** opens it in the panel, and a
+  held message that offers an action (**Add categories…**) keeps its button. A plain result
+  line can offer one too (**Open folder**, #1979): its button lasts as long as the bar shows
+  the line;
 * elides a message longer than the status bar with ``…`` and opens it whole in the panel
   on a click; the panel wraps long text and shows each affected file of a message as an
   entry of its own;
@@ -42,7 +44,7 @@ import logging
 import os
 import re
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from logging.handlers import RotatingFileHandler
@@ -456,14 +458,20 @@ class MessageCenter:
     """The messages of one window: history, status bar, held warnings and the log file.
 
     Build it on the main thread, after the ``QApplication``. It adds three buttons to the
-    status bar: the action the latest line or a held message offers (**Open folder**,
-    **Add categories…**), **Show warning**, shown while a later line covers a held warning or
-    error, and **Dismiss**, shown while one is held.
+    status bar: the action the shown line or a held message offers (**Open folder**,
+    **Add categories…**), **Show warning**, shown while another line covers a held warning or
+    error, and **Dismiss**, shown while one is held. A button that hides while it has the
+    focus gives it back to the control that had it before, or to the main one when Tab moved
+    the focus to the button (#2504).
 
     Parameters
     ----------
     window : QMainWindow
         The window whose status bar shows the messages.
+    main_controls : callable, optional
+        Returns the controls to try, the main one first, when a button that has the focus hides
+        and the control that had it before is gone or hidden. The default is ``None``: Qt then
+        chooses the next control.
     log_folder : pathlib.Path or None, optional
         The folder of the log file. The default is [`log_folder_path`][]; ``None`` there
         writes no log.
@@ -471,16 +479,25 @@ class MessageCenter:
 
     _DEFAULT = object()
 
-    def __init__(self, window: Any, *, log_folder: Any = _DEFAULT) -> None:
+    def __init__(
+        self,
+        window: Any,
+        *,
+        main_controls: Callable[[], Iterable[Any]] | None = None,
+        log_folder: Any = _DEFAULT,
+    ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
         self._window = window
         self._status_bar = window.statusBar()
         self._history: list[Message] = []
+        # The line of the status bar, and whether a new message leaves it there (#2514).
+        self._line: Message | None = None
+        self._line_stays = False
         # The warnings and errors given since the last Dismiss, oldest first (#1925).
         self._held: list[Message] = []
         self._action: tuple[Message, str, Callable[[], object]] | None = None
-        # The action of the latest line, when that line is a plain result (#1979).
+        # The action of the shown line, when that line is a plain result (#1979).
         self._offer: tuple[Message, str, Callable[[], object]] | None = None
         self._listeners: list[Any] = []
         self._viewer: Callable[[Message], None] | None = None
@@ -504,8 +521,16 @@ class MessageCenter:
         self._dismiss.setToolTip("Dismiss the warning or error in the status bar")
         self._dismiss.clicked.connect(self.acknowledge)
         self._dismiss.setVisible(False)
-        for button in (self._action_button, self._show, self._dismiss):
+        self._buttons = (self._action_button, self._show, self._dismiss)
+        for button in self._buttons:
             self._status_bar.addPermanentWidget(button)
+        # The control where the person last was, held weakly; whether another window gave the
+        # focus to the one that has it now; and whether Tab took it to a button (#2504).
+        self._origin: Callable[[], Any] = lambda: None
+        self._given = False
+        self._tabbed = False
+        self._main_controls = main_controls or (lambda: ())
+        _follow_focus(self)
         # A menu's status tip clears the status bar when the pointer leaves an item; while a
         # warning is held the line comes back then, so opening a menu does not hide it.
         self._status_bar.messageChanged.connect(self._on_message_changed)
@@ -523,14 +548,18 @@ class MessageCenter:
 
     @property
     def latest(self) -> Message | None:
-        """The latest message, else ``None``. The status bar shows it."""
-        return self._history[-1] if self._history else None
+        """The message the status bar shows, else ``None``.
+
+        It is the latest one posted outside
+        [`behind_the_line`][tether.gui.messages.MessageCenter.behind_the_line].
+        """
+        return self._line
 
     @property
     def sticky(self) -> Message | None:
         """The latest warning or error held until it is dismissed, else ``None``.
 
-        A later message replaces it in the status bar (#1925); it stays in the panel, and
+        Another line can be in the status bar instead (#1925); it stays in the panel, and
         **Show warning** opens it there.
         """
         return self._held[-1] if self._held else None
@@ -547,17 +576,17 @@ class MessageCenter:
 
     @property
     def show_button(self) -> Any:
-        """The status-bar **Show warning** button, shown while a later line covers one."""
+        """The status-bar **Show warning** button, shown while another line covers one."""
         return self._show
 
     @property
     def action_button(self) -> Any:
-        """The button of the action the latest line offers, else of a held message's."""
+        """The button of the action the shown line offers, else of a held message's."""
         return self._action_button
 
     @property
     def shown_text(self) -> str:
-        """The line the status bar shows now: the latest message, elided to fit the bar."""
+        """The line the status bar shows now, elided to fit the bar."""
         return self._status_bar.currentMessage()
 
     @property
@@ -618,19 +647,42 @@ class MessageCenter:
         )
         self._history.append(message)
         del self._history[:-_HISTORY_LIMIT]
-        self._offer = None
+        behind = self._line_stays and self._line is not None
+        if not behind:
+            self._line, self._offer = message, None
         if message.level is not Level.INFO:
             self._held.append(message)
             del self._held[:-_HISTORY_LIMIT]
             if action is not None:
                 self._action = (message, *action)
-        elif action is not None:
+        elif action is not None and not behind:
             self._offer = (message, *action)
         self._sync()
         self._write(message)
         for listener in list(self._listeners):
             listener(message)
         return message
+
+    @contextlib.contextmanager
+    def behind_the_line(self, keep: bool = True) -> Iterator[None]:
+        """Let the status bar keep its line, and the button of it, while messages are posted.
+
+        The panel and the log file get each message posted inside the ``with`` block as
+        always, and a warning or an error is held until **Dismiss** (#2514). An action that an
+        info message offers is not shown, as its line is not. With ``keep`` False, the block
+        changes nothing.
+        """
+        before, self._line_stays = self._line_stays, keep
+        try:
+            yield
+        finally:
+            self._line_stays = before
+
+    def show_newest(self) -> None:
+        """Show the newest message in the status bar, also one posted behind its line."""
+        if self._history and self._history[-1] is not self._line:
+            self._line, self._offer = self._history[-1], None
+            self._sync()
 
     def acknowledge(self) -> None:
         """Release every held warning and error, and the action one of them offers."""
@@ -662,15 +714,18 @@ class MessageCenter:
                 log.close()
 
     def _sync(self) -> None:
-        """Show the latest line and the buttons that the held messages call for."""
+        """Show the line and the buttons that the held messages call for."""
         held = bool(self._held)
         latest = self.latest
         covered = held and latest is not self._held[-1]
+        offered = self._offer or self._action
+        for button, stays in zip(self._buttons, (offered is not None, covered, held), strict=True):
+            if not stays and self._window.focusWidget() is button:
+                self._give_focus_back(button)
         if covered:
             self._show.setText(_show_text(self._held))
         self._show.setVisible(covered)
         self._dismiss.setVisible(held)
-        offered = self._offer or self._action
         if offered is not None:
             message, label, _run = offered
             self._action_button.setText(label)
@@ -679,8 +734,84 @@ class MessageCenter:
         self._action_button.setVisible(offered is not None)
         self._show_latest()
 
+    def _note_focus(self, old: Any, new: Any, tabbed: bool) -> bool:
+        """Keep the control where the person was before one of the buttons took the focus.
+
+        A click on a button from a floating dock first makes this window active, and Qt gives
+        the focus to the control that had it last there. The person was not at that control
+        until they use it. Return whether that is to be watched for.
+        """
+        from pyqtgraph.Qt import QtCore, isQObjectAlive
+
+        tool = QtCore.Qt.WindowType.Tool  # the window of a floating dock
+        if old is not None and old in self._buttons:
+            return False
+        # A dialog that closes gives the focus back, and is not a place to return to.
+        window = None if old is None or self._given else old.window()
+        if window is not None and (window is self._window or window.windowType() == tool):
+            self._origin = weakref.ref(old)
+        self._given = False
+        if new is None:
+            return False
+        if new in self._buttons:
+            self._tabbed = tabbed
+            return False
+        origin = self._origin()
+        if origin is not None and isQObjectAlive(origin):
+            moved = old is None or old.window() is not new.window()
+            self._given = moved and origin.window().windowType() == tool
+        return self._given
+
+    def _give_focus_back(self, button: Any) -> None:
+        """Move the focus off ``button``, which is about to hide (#2504).
+
+        Left to itself, Qt gives it to the next control in the Tab order. That is the section
+        bar, where Space opens a section. After Tab, the control before is only the neighbour
+        of the button in that order, and not where the person was, so the main control is first.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        def usable() -> Iterator[Any]:
+            groups = [[self._origin()], self._main_controls()]
+            for group in reversed(groups) if self._tabbed else groups:
+                yield from filter(self._takes_focus, group)
+
+        # In a floating dock or a dialog now: the button is only where this window was left.
+        current = QtWidgets.QApplication.focusWidget()
+        elsewhere = current is not None and current.window() is not self._window
+        control = current if elsewhere else next(usable(), None)
+        if control is None:
+            return
+        control.setFocus()
+        if control.window() is self._window:
+            return
+        # A desktop can refuse to activate the other window (Sway does by default). A control
+        # of this window has the keys until then.
+        here = next((c for c in usable() if c.window() is self._window), None)
+        if here is not None:
+            here.setFocus()
+        if elsewhere:
+            control.setFocus()
+        if current is not None:
+            control.window().activateWindow()
+
+    def _takes_focus(self, control: Any | None) -> bool:
+        """Whether ``control`` still exists, is in sight and is enabled."""
+        from pyqtgraph.Qt import isQObjectAlive
+
+        if control is None or not isQObjectAlive(control):
+            return False
+        if not (control.isVisible() and control.isEnabled()):
+            return False
+        # Qt moves a dock whose tab is not in front out of the window, and calls it visible.
+        part = control
+        while part.parentWidget() is not None and not part.parentWidget().isWindow():
+            part = part.parentWidget()
+        place = part.geometry()
+        return part.isWindow() or (place.right() >= 0 and place.bottom() >= 0)
+
     def _show_latest(self) -> None:
-        """Show the latest message, elided with ``…`` when the bar is too narrow for it."""
+        """Show the line, elided with ``…`` when the bar is too narrow for it."""
         latest = self.latest
         text = "" if latest is None else " ".join(latest.text.splitlines())
         shown = self._elided(text)
@@ -690,7 +821,7 @@ class MessageCenter:
             self._status_bar.showMessage(shown)
 
     def _refit(self) -> None:
-        """Elide the latest line again for a new width, unless another line replaced it."""
+        """Elide the line again for a new width, unless another line replaced it."""
         if self._status_bar.currentMessage() == self._shown:
             self._show_latest()
 
@@ -1019,6 +1150,56 @@ def _opening_filter(panel: MessagesPanel) -> Any:
             return False
 
     return _Filter(panel.table)
+
+
+def _follow_focus(center: MessageCenter) -> None:
+    """Tell ``center`` of each move of the focus, for as long as its status bar exists."""
+    from pyqtgraph.Qt import QtCore, QtWidgets, isQObjectAlive
+
+    held = weakref.ref(center)  # weak, as in the status-bar filter
+    tab = (QtCore.Qt.FocusReason.TabFocusReason, QtCore.Qt.FocusReason.BacktabFocusReason)
+    kinds = QtCore.QEvent.Type
+    # The curation keys take a press before a control sees it, but not the event ahead of it.
+    use = (kinds.ShortcutOverride, kinds.KeyPress, kinds.MouseButtonPress)
+
+    class _Follower(QtCore.QObject):
+        tabbed = False
+        watched: Any = None
+
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+            shown, kind = held(), event.type()
+            if shown is None:
+                return False
+            if watched in shown._buttons:
+                # Only this event has the reason. A button gets it before the signal comes.
+                if kind == kinds.FocusIn:
+                    self.tabbed = event.reason() in tab
+            elif kind in use:
+                shown._given = False
+                self.watch(None)
+            return False
+
+        def watch(self, control: Any | None) -> None:
+            """See the keys and clicks of ``control``, and of no other one."""
+            last = None if self.watched is None else self.watched()
+            self.watched = None if control is None else weakref.ref(control)
+            for part, act in ((last, "removeEventFilter"), (control, "installEventFilter")):
+                if part is None or not isQObjectAlive(part):
+                    continue
+                getattr(part, act)(self)
+                if isinstance(part, QtWidgets.QAbstractScrollArea):
+                    getattr(part.viewport(), act)(self)  # it gets the clicks
+
+        @QtCore.Slot(QtWidgets.QWidget, QtWidgets.QWidget)
+        def follow(self, old: Any, new: Any) -> None:
+            shown = held()
+            if shown is not None:
+                self.watch(new if shown._note_focus(old, new, self.tabbed) else None)
+
+    follower = _Follower(center._status_bar)
+    for button in center._buttons:
+        button.installEventFilter(follower)
+    QtWidgets.QApplication.instance().focusChanged.connect(follower.follow)
 
 
 def _status_bar_filter(center: MessageCenter) -> Any:

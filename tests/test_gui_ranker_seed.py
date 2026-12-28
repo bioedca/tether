@@ -21,6 +21,7 @@ seed goes to condition B.
 from __future__ import annotations
 
 import importlib.util
+import re
 
 import numpy as np
 import pytest
@@ -28,7 +29,12 @@ import pytest
 pytest.importorskip("h5py")
 pytest.importorskip("sklearn")
 
-from test_project_drift import _two_condition_store  # noqa: E402
+from test_project_drift import (  # noqa: E402
+    _FILE_B,
+    _condition_traces,
+    _two_condition_store,
+    _write_movie,
+)
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
@@ -489,6 +495,7 @@ def _refused_for_a_file(qtbot, shell, tmp_path, action: str):
     path, _, cond_b, source = _store(tmp_path, fret_b=0.5)
     _open(qtbot, shell, path)
     b_row = _select_condition(shell, path, cond_b)
+    assert shell.finish_movie()  # Retrain model is for the open movie now, of condition B
     panel = shell.ranker_panel
     assert panel.button("seed").isEnabled() and panel.button("retrain").isEnabled()
     x = np.random.default_rng(0).normal(size=(20, len(FEATURE_NAMES)))
@@ -497,7 +504,6 @@ def _refused_for_a_file(qtbot, shell, tmp_path, action: str):
     if action == "seed":
         _seed(qtbot, shell, shell.seed_from_file(source))
     else:
-        assert shell.finish_movie()  # the open movie is of condition B
         assert not shell.retrain_model()
     message = shell.window.statusBar().currentMessage()
     assert "loads one only after you choose it" in message, message
@@ -559,6 +565,19 @@ def test_the_dock_offers_seed_and_retrain_again_once_the_file_is_gone(
 # --- 3. an unflagged seed: no warning -------------------------------------------------------
 
 
+def test_a_seed_keeps_the_offer_of_a_movie_of_another_condition(qtbot, shell, tmp_path) -> None:
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_a)
+    _select_condition(shell, path, cond_b)  # the movie of condition A ends (#1897)
+    offer = f"Movie mov-A: retrain the model of condition {cond_a} on the labels so far?"
+    assert shell.ranker_panel.offer_text == offer
+    _seed(qtbot, shell, shell.seed_from_file(model_path))
+    result, standing = shell.ranker_panel.offer_text.splitlines()
+    assert f"Model of condition {cond_b} seeded from condition {cond_a}" in result
+    assert standing == offer
+
+
 def test_an_unflagged_seed_is_used_without_a_warning(qtbot, shell, tmp_path) -> None:
     from tether.ml.persistence import load_model
     from tether.services.ranking import default_model_path
@@ -579,6 +598,105 @@ def test_an_unflagged_seed_is_used_without_a_warning(qtbot, shell, tmp_path) -> 
     text = shell.ranker_panel.condition_model_text
     assert f"Seeded from condition {cond_a}" in text, text
     assert not shell.ranker_panel.button("seed").isEnabled()  # B has a model now
+
+
+# --- a seed that needs the feature values computed again (#2403) ----------------------------
+
+
+def _change_feature_ids(path, condition: str, count: int | None = None) -> None:
+    """Give ``count`` feature rows of ``condition`` (all by default) the id of no molecule."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        molecules = f["molecules/table"][:]
+        ids = {m["molecule_id"] for m in molecules if _text(m["condition_id"]) == condition}
+        rows = f["features/table"][:]
+        for i in [i for i, mid in enumerate(rows["molecule_id"]) if mid in ids][:count]:
+            rows["molecule_id"][i] = f"gone-{i}".encode()
+        f["features/table"][...] = rows
+
+
+def _compute_now(qtbot, shell) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    qtbot.mouseClick(shell.ranker_panel.button("compute"), QtCore.Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: not shell.feature_values_busy, timeout=20000)
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert shell.ranker_panel.missing_text is None
+
+
+@pytest.mark.parametrize("values", ["gone", "of other molecules"])
+def test_a_seed_with_no_usable_values_offers_compute_now(qtbot, shell, tmp_path, values) -> None:
+    """The feature values go while the dialog is open; the refusal says what to press (#2403)."""
+    from tether.services.ranking import default_model_path
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    panel = shell.ranker_panel
+    dialog = shell.seed_from_file(model_path)
+    assert panel.button("compute").isHidden()
+    if values == "gone":
+        shell._nudge_window(1, -1)  # the end of the analysis window, by one frame
+        why, cause = "the project has no feature values", "no /features/table"
+    else:
+        _change_feature_ids(path, cond_b)
+        why = "the feature values do not match the molecules of the project"
+        cause = "does not match an active molecule"
+    _seed(qtbot, shell, dialog)
+    message = shell.messages.latest
+    assert message.text == f"Seed refused: {why}; press Compute now to compute them"
+    assert cause in message.details[0] and "compute_features" in message.details[0]
+    assert message.details[0] in shell.messages.log_file.read_text(encoding="utf-8")
+    assert panel.missing_text is not None and not panel.button("compute").isHidden()
+    assert _seed_rows(path, cond_b) == []
+
+    _compute_now(qtbot, shell)
+    _select_condition(shell, path, cond_b)
+    _seed(qtbot, shell, shell.seed_from_file(model_path))
+    assert len(_seed_rows(path, cond_b)) == 60
+    assert default_model_path(path, cond_b).exists()
+
+
+def test_a_seed_whose_fit_needs_the_values_again_offers_compute_now(qtbot, shell, tmp_path) -> None:
+    """One value row matches no molecule: the labels are written, and the fit is refused."""
+    from tether.services.ranking import default_model_path
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    _change_feature_ids(path, cond_b, 1)
+    _seed(qtbot, shell, dialog)
+    panel, message = shell.ranker_panel, shell.messages.latest
+    assert "was not fitted: the feature values do not match" in panel.offer_text
+    assert "press Compute now" in panel.offer_text and message.text.endswith(panel.offer_text)
+    assert "compute_features" not in message.text and "compute_features" in message.details[0]
+    assert panel.missing_text is not None and not panel.button("compute").isHidden()
+
+    _compute_now(qtbot, shell)
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b)
+    assert f"seeded from condition {cond_a}" in offer, offer
+    assert default_model_path(path, cond_b).exists()
+
+
+def test_a_seed_of_an_unreadable_project_keeps_its_cause(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    from tether.project import features
+
+    def unreadable(*args, **kwargs):
+        raise OSError("the disk is gone")
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    monkeypatch.setattr(features, "feature_matrix", unreadable)
+    _seed(qtbot, shell, dialog)
+    said = "Seed failed: cannot read two.tether: the disk is gone"
+    assert shell.messages.latest.text == said
+    assert shell.ranker_panel.button("compute").isHidden()
 
 
 # --- 4. the decay law, and the weight shown -------------------------------------------------
@@ -631,10 +749,96 @@ def test_the_seed_mark_goes_once_the_seed_is_negligible(qtbot, shell, tmp_path) 
     _open(qtbot, shell, path)
     _select_condition(shell, path, cond_b)
     _seed(qtbot, shell, shell.seed_from_file(model_path))
-    shell._prior_keys = {}  # as if every seed label had a human label over it
+    shell._prior_keys = frozenset()  # as if every seed label had a human label over it
     shell._show_condition_model(shell.molecule_list.currentRow())
     text = shell.ranker_panel.condition_model_text
     assert f"Seed from condition {cond_a} is now negligible" in text, text
+
+
+def _provisional_rows(path, condition: str) -> int:
+    from tether.project.condition_model import condition_training_set
+
+    training = condition_training_set([path], condition)
+    return training.n_train - training.n_human
+
+
+def _seed_count_shown(shell) -> int:
+    text = shell.ranker_panel.condition_model_text
+    found = re.search(r"(\d+) provisional labels at", text)
+    assert found, text
+    return int(found[1])
+
+
+def _seed_labels_only(path, condition: str, model_path):
+    """Write the seed labels of ``condition`` with no window and no fit; return the record."""
+    from tether.project.core import Project
+    from tether.services.ranking_seed import read_seed_source, seed_advisory, write_seed_held
+
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, condition)
+    project = Project.open(path)
+    project.acquire_lock()
+    try:
+        return write_seed_held(project, source, condition, advisory, override=True).record
+    finally:
+        project.release_lock()
+
+
+def test_the_dock_counts_the_seed_labels_of_two_merged_conditions(qtbot, shell, tmp_path) -> None:
+    """C is corrected to B, and both have seed labels: a fit of B trains on all (#2463)."""
+    from tether.io.filename import parse_filename
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import condition_training_set, fit_condition_training
+    from tether.project.conditions import rekey_condition
+    from tether.project.core import Project
+    from tether.project.features import compute_features
+    from tether.services.ranking import default_model_path
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    donor, acceptor = _condition_traces(60, seed=3, fret=0.5)
+    name = "Bla_UCKOPSB_T-box_35pM_tRNA_900nM_012.tif"
+    _write_movie(path, "mov-C", f"{3:064x}", name, donor, acceptor, create=False)
+    compute_features(Project.open(path))
+    cond_c = parse_filename(name).condition_id
+    record = _seed_labels_only(path, cond_b, model_path)
+    _seed_labels_only(path, cond_c, model_path)
+    assert _provisional_rows(path, cond_b) == _provisional_rows(path, cond_c) == 60
+    target = default_model_path(path, cond_b)
+    training = condition_training_set([path], cond_b)
+    save_model(fit_condition_training(None, training, seed=record), target)
+    rekey_condition(path, cond_c, parse_filename(_FILE_B).key, confirm=True)
+
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    assert shell.load_model_file(target)
+    assert _seed_count_shown(shell) == _provisional_rows(path, cond_b) == 120
+
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b)
+    assert "retrained and saved" in offer, offer
+    assert _seed_count_shown(shell) == _provisional_rows(path, cond_b) == 119
+
+
+def test_the_dock_counts_the_seed_labels_of_a_corrected_condition(
+    qtbot, make_shell, tmp_path
+) -> None:
+    """The first model with the seed's record comes after the correction (#2463, #1992)."""
+    from tether.io.filename import ConditionKey
+    from tether.project.conditions import rekey_condition
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    first = make_shell()
+    _seed_with_no_fit(qtbot, first, path, cond_b, model_path)
+    first.close()
+    corrected = ConditionKey(construct_variant="corrected")
+    new = corrected.condition_id()
+    rekey_condition(path, cond_b, corrected)
+
+    shell = make_shell()
+    _open(qtbot, shell, path)
+    offer = _reject_and_retrain(qtbot, shell, path, new)
+    assert f"seeded from condition {cond_a}" in offer, offer
+    assert _seed_count_shown(shell) == _provisional_rows(path, new) == 59
+    assert "is now negligible" not in shell.ranker_panel.condition_model_text
 
 
 # --- 5. a model of another condition, loaded by hand ---------------------------------------

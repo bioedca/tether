@@ -110,7 +110,7 @@ Population:
   state of the idealization. It needs a fit.
 - **Time-vs-signal heatmap**: FRET efficiency against time, all molecules together.
 - **State-number distribution**: How many molecules visit one state, two states and so on. It
-  needs a fit.
+  needs a fit. With one layer, the number of molecules, `N`, is under the title.
 
 Kinetics:
 
@@ -432,6 +432,11 @@ A FRET-efficiency histogram saved with **Corrected E** checked opens in correcte
 trace dock too. When the correction state does not allow corrected E, the file is not opened
 and the section says why.
 
+The file also keeps whether the plot draws rejected molecules. When you open it, Tether sets
+[**Exclude rejected**](curate-traces.md) in **Curate and correct** to match. The section then says
+that the box changed. The next project fit follows the box too. A file from before Tether kept
+this choice opens with rejected molecules left out.
+
 Open the project of the composition first. When the file reads another project, the section
 says so and changes nothing. A series can name molecules that are no longer in the project.
 The section then names the series and what is missing under the buttons. It leaves that
@@ -440,7 +445,8 @@ with a message.
 
 A composition with a setting or a color you chose has format version 4. A composition that states
 the unit of its rates has format version 5. One with a footer that is not the default has format
-version 6. An older Tether refuses a version that it does not know.
+version 6. One that draws rejected molecules has format version 7. An older Tether refuses a
+version that it does not know.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
