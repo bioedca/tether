@@ -211,6 +211,9 @@ _FULL_PASS_WAIT = 5
 #: It also waits until the tests since the last one left this share of the objects that one kept
 #: (the interpreter has the same rule, with the same share, for its own full passes) ...
 _FULL_PASS_SHARE = 0.25
+#: ... or until this many more widgets are alive than after it: the parts of a closed window are
+#: few objects and many widgets, and a change of the theme restyles each of them (#2506) ...
+_FULL_PASS_WIDGETS = 5000
 #: ... or until this many times its length has gone by: a few objects can hold much memory.
 _FULL_PASS_LONGEST_WAIT = 50
 
@@ -222,6 +225,16 @@ class _FullPass:
     took = 0.0  # seconds
     kept = 0  # objects that were alive after it
     left = 0  # objects that the tests since then left alive
+    widgets = 0  # widgets that were alive after it
+
+
+def _widgets_alive() -> int:
+    """The number of widgets in this process, or 0 where no test has imported them.
+
+    The binding is read from ``sys.modules``, so a session with no GUI test imports nothing.
+    """
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    return len(widgets.QApplication.allWidgets()) if widgets is not None else 0
 
 
 def _read_the_whole_heap() -> None:
@@ -231,15 +244,22 @@ def _read_the_whole_heap() -> None:
     _FullPass.ended = time.monotonic()
     _FullPass.took = _FullPass.ended - started
     _FullPass.kept, _FullPass.left = len(gc.get_objects()), 0
+    _FullPass.widgets = _widgets_alive()
 
 
 def _a_full_pass_is_due() -> bool:
-    """Whether the next pass over the whole heap has waited long enough (#2094)."""
+    """Whether the next pass over the whole heap has waited long enough (#2094).
+
+    The widgets come last: a count takes milliseconds, and this runs after each test.
+    """
     waited = time.monotonic() - _FullPass.ended
     if waited < _FULL_PASS_WAIT * _FullPass.took:
         return False
-    enough = _FullPass.left >= _FULL_PASS_SHARE * _FullPass.kept
-    return enough or waited >= _FULL_PASS_LONGEST_WAIT * _FullPass.took
+    if _FullPass.left >= _FULL_PASS_SHARE * _FullPass.kept:
+        return True
+    if waited >= _FULL_PASS_LONGEST_WAIT * _FullPass.took:
+        return True
+    return _widgets_alive() - _FullPass.widgets >= _FULL_PASS_WIDGETS
 
 
 def _hide_modal_windows_left_open() -> None:
@@ -349,7 +369,8 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     test the heap is unfrozen, and a pass over all of it runs here, on the main thread, where
     no wait is open and no clock runs. ``_a_full_pass_is_due`` says when: with the wait of
     ``_FULL_PASS_WAIT`` alone the passes took a sixth of every session, however little there was
-    to free (#2094), so a pass also waits until the tests have left enough new objects.
+    to free (#2094), so a pass also waits until the tests have left enough new objects or
+    widgets.
 
     Nothing is kept for good: what an earlier test left is freed by the next of these passes
     after it becomes garbage, where the collector alone freed it at a moment of its choosing.
