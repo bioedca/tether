@@ -1337,9 +1337,9 @@ class TetherShell:
         # panel's index of that movie; a movie that cannot be shown has no entry.
         self._movie_panel: Any | None = None
         self._movie_dock_widget: Any | None = None
-        # The molecule the project opened on, until the user goes to another one or to its spot:
-        # the movie shows whole for it, also after the list is sorted (#2145).
-        self._opened_on: str | None = None
+        # The /molecules row the project opened on, until the user goes to another row or to its
+        # spot: its movie shows whole, and a sort of the list leaves the view as it is (#2145).
+        self._opened_on: int | None = None
         self._movie_readers: list[Any] = []
         # The reader of each shown movie by ``movie_id``, with the place it was opened from,
         # so a rebuild of the panel keeps the readers of the movies whose place did not
@@ -3807,6 +3807,7 @@ class TetherShell:
         from tether.gui.molecule_list import FILTER_ALL
 
         self._traces = list(traces)
+        self._opened_on = None
         self._store_rows = list(range(len(self._traces)))
         self._reset_presort()
         self._forget_similar()
@@ -6737,11 +6738,11 @@ class TetherShell:
         self._roundtrip_site_of_row = {row: site for site, row in enumerate(rows)}
         self._wire_frame_link(panel)
 
-    def _focus_movie(self, row: int) -> bool:
+    def _focus_movie(self, row: int, *, opened: bool = False) -> bool:
         """Show list row ``row``'s molecule in the movie panel; ``False`` if it has no spot.
 
-        The molecule that the project opened on shows in the whole movie (#2145), any other
-        one with its spot in the middle. With no panel, the movie switcher names the
+        The row that the project opens on (``opened``) shows in the whole movie (#2145), any
+        other one with its spot in the middle. With no panel, the movie switcher names the
         molecule's movie instead (#2346).
         """
         if self._movie_panel is None:
@@ -6750,16 +6751,26 @@ class TetherShell:
                 self._movie_switcher.blockSignals(True)
                 self._movie_switcher.setCurrentIndex(listed)
                 self._movie_switcher.blockSignals(False)
-        if self._opened_on != self._traces[row].molecule_key:
+        # By the /molecules row: a molecule key can name two rows (§7.10).
+        store_row = self._store_row(row)
+        if opened:
+            self._opened_on = store_row
+        elif self._opened_on != store_row:
             self._opened_on = None
         navigator = self._roundtrip
         site = self._roundtrip_site_of_row.get(row)
         if navigator is None or site is None:
             return False
+        panel = self._movie_panel
         try:
+            shown = navigator.movie_ids[panel.active_index] == navigator.index.site(site).movie_id
+            if shown and self._opened_on is not None and not opened:
+                # The list was sorted or the movies were read again: nobody chose a row, so a
+                # view that the user has moved stays.
+                return True
             navigator.focus_molecule(site)
             if self._opened_on is not None:
-                self._movie_panel.fit_to_view()
+                panel.fit_to_view()
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
             self._status(f"Movie jump failed: {exc}")
             return False
@@ -8263,8 +8274,7 @@ class TetherShell:
         # Nobody has chosen a molecule yet, so the movie shows whole (#2145).
         row = self._molecule_list.currentRow()
         if 0 <= row < len(self._traces):
-            self._opened_on = self._traces[row].molecule_key
-            self._focus_movie(row)
+            self._focus_movie(row, opened=True)
         # The ranker scores the molecules on a worker; the list stays in file order until the
         # scores arrive, then sorts once (#639).
         self._start_presort(Path(proj_path))
