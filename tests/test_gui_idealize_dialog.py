@@ -26,11 +26,10 @@ import pytest
 
 pytest.importorskip("h5py")
 
-from test_gui_theme_controls import (  # noqa: E402, F401 - a fixture and what it measures
+from test_gui_theme_controls import (  # noqa: E402
     DISABLED_FLOOR,
     ENABLED_FLOOR,
     _edge_contrast,
-    themed,
 )
 from test_services_condition_fits import A, B, C, D, store  # noqa: E402, F401 - a fixture
 from test_shell_idealize_project import _wait_for_the_fit, shell  # noqa: E402, F401 - a fixture
@@ -1165,6 +1164,33 @@ LIGHT_FRAMES = {
 OFF, ON, CANNOT = 0, 1, 3  # the rows of A, of B and of D, which has no molecule to fit
 
 
+@pytest.fixture
+def set_theme(qapp, monkeypatch):
+    """Set a theme with the palettes of the application, and restyle only the dialog given.
+
+    A new style sheet of the application restyles each widget that earlier tests left, which
+    takes seconds a call on macOS (#2474). It holds nothing that a table or a box uses.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    def set_theme(name: str, dialog=None) -> theme.Theme:
+        active = theme.set_mode(name)
+        if dialog is not None:
+            for widget in (dialog.dialog, *dialog.dialog.findChildren(QtWidgets.QWidget)):
+                widget.setPalette(qapp.palette(widget))
+        return active
+
+    theme.install(qapp)
+    before = theme.mode()
+    palettes_only = SimpleNamespace(
+        setPalette=qapp.setPalette, setStyleSheet=lambda _sheet: None, allWidgets=list
+    )
+    with monkeypatch.context() as patch:
+        patch.setitem(theme._state, "app", palettes_only)
+        yield set_theme
+        theme.set_mode(before)
+
+
 def _list_of_conditions(qtbot, store):  # noqa: F811
     """Show the dialog with a box that is off, one that is on and one that is disabled."""
     dialog, _ran = _dialog(qtbot, store)
@@ -1198,32 +1224,34 @@ def _beside(image, box) -> str:
 
 @pytest.mark.gui
 @_needs_qt
-@pytest.mark.parametrize("name", theme.THEME_NAMES)
-def test_the_box_of_each_condition_is_easy_to_see(themed, qtbot, store, name) -> None:  # noqa: F811
-    """Also after a change of theme with the dialog open, and in a selected cell."""
+def test_the_box_of_each_condition_is_easy_to_see(set_theme, qtbot, store) -> None:  # noqa: F811
+    """In each theme, set while the dialog is open, and also in a selected cell."""
     dialog, table = _list_of_conditions(qtbot, store)
-    theme.set_mode(name)
-    image, boxes = _drawn(table)
-    dark = theme.current().base == "dark"
-    for row in (OFF, ON, CANNOT):
-        ratio = _edge_contrast(image, boxes[row], _beside(image, boxes[row]))
-        floor = (DISABLED_FLOOR if row == CANNOT else ENABLED_FLOOR) if dark else LIGHT_FRAMES[name]
-        assert ratio >= floor, row
-    fresh, places = _drawn(_list_of_conditions(qtbot, store)[1])
-    assert [image.copy(box) for box in boxes] == [fresh.copy(box) for box in places]
+    opened = []  # one in each theme; Qt can crash when a shown dialog is dropped before the end
+    for name in theme.THEME_NAMES:
+        dark = set_theme(name, dialog).base == "dark"
+        table.setCurrentCell(-1, -1)
+        image, boxes = _drawn(table)
+        for row in (OFF, ON, CANNOT):
+            ratio = _edge_contrast(image, boxes[row], _beside(image, boxes[row]))
+            floor = DISABLED_FLOOR if row == CANNOT else ENABLED_FLOOR
+            assert ratio >= (floor if dark else LIGHT_FRAMES[name]), (name, row)
+        opened.append(_list_of_conditions(qtbot, store))
+        fresh, places = _drawn(opened[-1][1])
+        assert [image.copy(box) for box in boxes] == [fresh.copy(box) for box in places], name
 
-    table.setCurrentCell(OFF, CONDITION)
-    image, boxes = _drawn(table)
-    # The frame is close to the color of the selection in a dark theme: the inside shows the box.
-    inside = image.pixelColor(boxes[OFF].center()).name()
-    assert theme.contrast_ratio(inside, _beside(image, boxes[OFF])) >= ENABLED_FLOOR
+        table.setCurrentCell(OFF, CONDITION)
+        image, boxes = _drawn(table)
+        # The frame is close to the color of the selection in a dark theme: the inside shows it.
+        inside = image.pixelColor(boxes[OFF].center()).name()
+        assert theme.contrast_ratio(inside, _beside(image, boxes[OFF])) >= ENABLED_FLOOR, name
 
 
 @pytest.mark.gui
 @_needs_qt
-def test_only_the_boxes_in_the_list_change(themed, qtbot, store) -> None:  # noqa: F811
+def test_only_the_boxes_in_the_list_change(set_theme, qtbot, store) -> None:  # noqa: F811
     """The grid, the header, the selection, the texts and the rows are as Qt draws them."""
-    theme.set_mode("dark")
+    set_theme("dark")
     _shown, table = _list_of_conditions(qtbot, store)
     table.setCurrentCell(ON, CONDITION)
     _, boxes = _drawn(table)
