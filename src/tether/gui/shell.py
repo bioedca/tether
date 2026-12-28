@@ -1207,9 +1207,9 @@ class TetherShell:
         # The SHA-256 of each model file version this program may unpickle: one the user
         # chose with Load model… or one a retrain saved. Kept for this run of the program only.
         self._trusted_models: set[str] = set()
-        # The molecules of each condition that carry a provisional prior in the open project,
+        # The molecules that carry a provisional prior in the open project, of any condition,
         # and the open "Seed from another condition…" dialog (#644).
-        self._prior_keys: dict[str, frozenset[str]] = {}
+        self._prior_keys: frozenset[str] = frozenset()
         # The rows whose carried label waits for review, as `_seed_text` last read them.
         self._pending_label_rows: frozenset[int] = frozenset()
         self._seed_dialog: Any | None = None
@@ -3872,7 +3872,7 @@ class TetherShell:
             self._threshold_dialog.dialog.close()
             self._threshold_dialog = None
         self._close_seed_dialog()
-        self._prior_keys = {}
+        self._prior_keys = frozenset()
         box = self._file_order_box
         box.blockSignals(True)
         box.setChecked(False)
@@ -4361,7 +4361,7 @@ class TetherShell:
         try:
             self._prior_keys = prior_keys(path)
         except Exception:  # noqa: BLE001 - the model area then counts no prior in this project
-            self._prior_keys = {}
+            self._prior_keys = frozenset()
         try:
             self._pending_seeds = waiting_seeds(path)
         except Exception as exc:  # noqa: BLE001 - the project is open; only this read failed
@@ -4484,8 +4484,8 @@ class TetherShell:
         n_human, undecided = condition_counts(
             self._molecule_view.states, read.condition_of_row, cid, self._pending_label_rows
         )
-        priors = self._prior_keys.get(cid, frozenset())
-        n_seed = sum(1 for key in undecided if key in priors)  # one for each training row
+        # `undecided` is of the condition now, so a corrected condition counts right (#2463).
+        n_seed = sum(1 for key in undecided if key in self._prior_keys)  # one per training row
         weight = seed_weight_now(
             model, self._project_path, open_n_human=n_human, open_n_seed=n_seed
         )
