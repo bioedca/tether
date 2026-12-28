@@ -37,7 +37,9 @@ The command line has these subcommands:
 | [`tether info`](#tether-info) | Reads projects and prints a summary. It changes nothing. |
 | [`tether status`](#tether-status) | Reads a project and prints which steps are complete, which are stale and what to do next. |
 | [`tether idealize`](#tether-idealize) | Fits the traces of a project that exists. |
-| [`tether scan`](#tether-scan) | Fits an analysis set with several model families and state counts, and keeps every fit. |
+| [`tether set`](#tether-set) | Makes, changes, freezes and shows an analysis set. |
+| [`tether scan`](#tether-scan) | Fits an analysis set with several model families and state counts, compares the fits and selects the active one. |
+| [`tether results`](#tether-results) | Lists, shows and exports the results of a project. |
 | [`tether compute-feature-values`](#tether-compute-feature-values) | Computes the feature values that the ranker and the similar-trace search read. |
 | [`tether metadata`](#tether-metadata) | Shows or gives the frame time, the pixel size and the channel roles of the movies of a project. |
 | [`tether export`](#tether-export) | Writes the molecule table, the trace text file or a subset project. |
@@ -1807,9 +1809,15 @@ For a recipe that idealizes, select the sidecar interpreter on your computer wit
 
 **Approval steps.** At a step that needs a person, a policy that the recipe names for the step
 decides (ADR-0102). With no policy and no recorded approval, the run stops with exit code `4`. It
-prints the command that approves the step and the command that continues the run. No command
-reaches an approval step yet. So today Tether refuses a recipe that names a policy, and it gives
-the reason.
+prints the command that approves the step and the command that continues the run.
+
+Two commands reach an approval step: [`tether map create`](#tether-map-create) the step
+`map.accept`, and [`tether scan select`](#tether-scan-select) the step `fit.select`. Tether refuses
+a recipe with such a policy for another command, and it gives the reason.
+
+At `fit.select`, a person must select one of the fits, and an approval alone selects none. So the
+run prints a `tether scan select` command in place of `tether approve`, and the names of the
+candidates. Write one of the names in the place of `CANDIDATE`.
 
 **Exit codes:**
 
@@ -1867,6 +1875,9 @@ The approval is one row of `/settings/approvals`. The row holds the step and the
 `person` and the name, the SHA-256 of each report file, and the time. When `tether run` stopped
 in this project, the row also names that recipe. `tether run RECIPE --resume` then goes on past
 the step.
+
+An approval of `fit.select` names no fit, so it selects none. Use
+[`tether scan select`](#tether-scan-select) for that step.
 
 For a subject that starts with a hyphen, write `--subject=SUBJECT`, for example `--subject=-FMN`.
 If the subject also holds a space, put quotes around the whole word, for example
@@ -3040,7 +3051,7 @@ The stages, in the order of the workflow, and the section of the application tha
 | `corrections` | corrections | Curate and correct | the correction state is `ANALYSIS_READY` |
 | `analysis_sets` | analysis sets | Analyze | not available in this version |
 | `fits` | fits | Analyze | the project has a fit and no fit is stale, or it has only candidates of a model scan and one is not stale |
-| `results` | results | Analyze | not available in this version |
+| `results` | results | Analyze | the project has a result, and at least one result is not stale |
 | `deposit` | deposit | Deposit | not available in this version |
 
 Each stage has one of these states:
@@ -3064,6 +3075,11 @@ With at least one candidate that is not stale, the stage stays `ready`. Its deta
 number of stale ones, for example `3 scan candidates, 1 stale`. Tether finds a stale candidate by
 the same rule that refuses it as the active fit. For this it reads the traces of the molecules of
 the candidates, also those in a linked project.
+
+The results stage counts the [results](#tether-results) of the project. It is `stale` when every
+result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
+the number of stale ones. A project can be complete with no result, so the results stage is never
+the next step.
 
 The corrections stage also names the correction state of the project
 ([the correction states](reference/tether-format.md#correction-states),
@@ -3102,7 +3118,7 @@ terminal. The error of a job that holds several lines shows on one line.
 Once curation is ready, the corrections come before a stale stage after them, such as a
 stale fit. A fit made before the corrections apply goes stale again when they do.
 
-A stage that is not available is never the next step. The step for a stale fit is
+A stage that is not available is never the next step, and nor is the results stage. The step for a stale fit is
 `tether idealize PROJECT --stale-only`. A fit imported from standalone tMAVEN is the exception,
 because that command never refits it. For such a fit, the step is to give its molecules to tMAVEN
 again and import the new fit. For a model scan with only stale candidates, the step is to freeze
@@ -3132,7 +3148,7 @@ out/movie_010.tether
   Analyze
     analysis sets: not available in this version (#935)
     fits: stale (1 model)
-    results: not available in this version (#944)
+    results: not started (no result)
   Deposit
     deposit: not available in this version (#956)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
@@ -3395,15 +3411,286 @@ movie_010.tether
 
 The numbers above are an example, not a reference result.
 
+## `tether set`
+
+Make, change, freeze and show an [analysis set](reference/tether-format.md#analysis-sets). A set
+names the molecules of one or more projects that are analyzed together. One subcommand has seven
+forms:
+
+| Form | What it does |
+|---|---|
+| [`tether set create`](#tether-set-create) | Makes a set with no member. |
+| [`tether set add`](#tether-set-add) | Adds molecules of a project. |
+| [`tether set remove`](#tether-set-remove) | Removes molecules, or a whole project. |
+| [`tether set group`](#tether-set-group) | Puts conditions in a group that is analyzed as one condition. |
+| [`tether set replicates`](#tether-set-replicates) | Gives the movies their biological replicates from a table file. |
+| [`tether set freeze`](#tether-set-freeze) | Freezes the set as its next version. |
+| [`tether set show`](#tether-set-show) | Prints a set, or lists the sets of a project. |
+
+- **One project stores the set.** This is the `project` of each form. Another project that has
+  members is only read. The set keeps a link to it.
+- **Each change is one revision.** It never changes a frozen version, and no data of a project.
+  A form that would change nothing writes nothing.
+- **An analysis reads a frozen version**, not the set. So freeze the set after the last change.
+
+Each form except `show` holds the lock of the project for a short time. Close the project in the
+desktop application first.
+
+**In a recipe.** A step that changes or freezes a set needs the text of its rule in the field
+`policy`, as for [`tether finish-curation`](#tether-finish-curation). A recipe is never recorded as
+a person.
+
+**Exit codes:**
+
+- `0`: the command is done, also when nothing changed.
+- `1`: the command failed, for example because the project is locked or cannot be read.
+- `2`: bad command-line arguments, or a refusal. No set changed.
+
+### Example — a set of two projects
+
+```console
+$ tether set create day1.tether "WT 35 pM" --mode apparent
+day1.tether: 'WT 35 pM': made the set, with no member
+  revision 1, 0 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set add day1.tether "WT 35 pM" --all
+day1.tether: 'WT 35 pM': added 214 member(s) of day1.tether
+  revision 2, 214 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set add day1.tether "WT 35 pM" --from day2.tether --condition WT
+day1.tether: 'WT 35 pM': added 180 member(s) of day2.tether
+  revision 3, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set freeze day1.tether "WT 35 pM"
+day1.tether: froze version 1 of 'WT 35 pM'
+  371 molecules, 5 movies
+  sha256 0c9a4e7d51f2b8c3a6e0d4f7b1c5a9e8d2f6b0c4a7e1d5f9b3c8a2e6d0f4b7c1
+```
+
+The freeze took 371 of the 394 members, because the other ones are rejected.
+
+## `tether set create`
+
+```text
+tether set create [-h] --mode {apparent,corrected}
+                  [--filter {not-rejected,accepted}] [--scope {pooled,per-movie}]
+                  [--not-kinetic] [--by NAME] [--json]
+                  project name
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `name` | *(required)* | The name of the new set. No other set of the project has it. |
+| `--mode` | *(required)* | The E that the set is analyzed in: `apparent` or `corrected`. |
+| `--filter` | `not-rejected` | The members that a freeze takes: each one that is not rejected, or only accepted ones. |
+| `--scope` | `pooled` | Analyze the movies of a condition together, or each movie alone. |
+| `--not-kinetic` | off | No time or rate is read from the set, so its movies can have different frame times. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+A corrected set can be frozen only when each of its projects is `ANALYSIS_READY`
+([the correction states](reference/tether-format.md#correction-states)).
+
+## `tether set add`
+
+```text
+tether set add [-h] [--from PROJECT] [--all] [--condition NAME] [--movie MOVIE]
+               [--molecule KEY] [--by NAME] [--json]
+               project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `--from PROJECT` | the project of the set | Take the molecules from this other `.tether` project. |
+| `--all` | off | Every molecule that the project has now. |
+| `--condition NAME` | none | The molecules of this condition (note 1). Give it again for more. |
+| `--movie MOVIE` | none | The molecules of this movie, by its file name or its id. Give it again for more. |
+| `--molecule KEY` | none | The molecule with this `molecule_key`. Give it again for more. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+**Notes**
+
+1. NAME is the label of the condition, which is its construct where that is clear, or its
+   condition ID.
+
+Give `--all`, or one or more of the other three. Each molecule that one of the options names is
+added. A molecule that joins the project later is not a member until you add it.
+
+**Rejected molecules can be members.** The filter of the set works at the freeze. So you can add
+all molecules now and curate them later.
+
+**Two molecules can have one key.** A set names its members by key, so it cannot take one of the
+two without the other. The command prints a note when another molecule comes with a named one.
+
+**A project that moved.** Remove it with `tether set remove --all` and its earlier path. Then add its
+molecules again from the new path.
+
+## `tether set remove`
+
+```text
+tether set remove [-h] [--from PROJECT] [--all] [--condition NAME] [--movie MOVIE]
+                  [--molecule KEY] [--by NAME] [--json]
+                  project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `--from PROJECT` | the project of the set | Remove members of this other `.tether` project. |
+| `--all` | off | Remove the whole project from the set. |
+| `--condition NAME` | none | The members of this condition, by its label or its id. Give it again for more. |
+| `--movie MOVIE` | none | The members of this movie, by its file name or its id. Give it again for more. |
+| `--molecule KEY` | none | The member with this `molecule_key`. Give it again for more. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+`--all` also takes the conditions of the project out of the groups and removes its replicates. It
+works when the file of the project is not there any more: give the path that `tether set show`
+prints.
+
+## `tether set group`
+
+```text
+tether set group [-h] --condition NAME [--from PROJECT] [--remove] [--by NAME]
+                 [--json]
+                 project analysis_set group
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `group` | *(required)* | The name of the condition group. |
+| `--condition NAME` | *(required)* | A condition, by its label or its id. Give it again for more. |
+| `--from PROJECT` | the project of the set | The conditions are of this other `.tether` project. |
+| `--remove` | off | Take the conditions out. A group with no condition is removed. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+A condition that is in no group stays separate in each project, also when two projects have the
+same condition. To analyze it as one, put the condition of each project in one group:
+
+```console
+$ tether set group day1.tether "WT 35 pM" WT --condition WT
+day1.tether: 'WT 35 pM': the group 'WT' has 1 condition(s)
+  revision 4, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set group day1.tether "WT 35 pM" WT --condition WT --from day2.tether
+day1.tether: 'WT 35 pM': the group 'WT' has 2 condition(s)
+  revision 5, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+```
+
+A condition is in one group at most. To move it, take it out of its group first.
+
+## `tether set replicates`
+
+```text
+tether set replicates [-h] [--by NAME] [--json] project analysis_set table
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `table` | *(required)* | The CSV file with the replicate of each movie. |
+| `--by NAME` | your login name | The name of the person who made the change. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+A movie is a technical replicate. A *biological replicate* is a fact about your experiment, so
+only you can give it. The file is a CSV file in UTF-8 with commas. Its first line names these three
+columns, in any order:
+
+| Column | Meaning |
+|---|---|
+| `project` | The project of the movie. An empty cell is the project of the set. |
+| `movie` | The movie, by its file name or its `movie_id`. |
+| `replicate` | The name of its biological replicate. An empty cell gives none. |
+
+```text
+project,movie,replicate
+,movie_010.tif,prep 1
+,movie_011.tif,prep 2
+day2.tether,movie_003.tif,prep 2
+```
+
+A `project` cell holds the file name of the project, or its path from the folder of the table. The
+project must have members in the set.
+
+- **The file is the whole assignment.** A movie that is not in it has no biological replicate.
+- **One movie has one replicate.** Tether refuses a second replicate for a movie. This is also so
+  for one movie file that is in two projects.
+- **A line with an error changes nothing.** The message gives the number of the line.
+
+## `tether set freeze`
+
+```text
+tether set freeze [-h] [--by NAME] [--json] project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `--by NAME` | your login name | The name of the person who freezes the set. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+A version holds the molecules, their analysis windows, the correction version of each project and
+the replicate of each movie. No later action changes it. The version is the same one that each
+other part of Tether gets for this set. When nothing changed since the latest version, the command
+writes nothing and names that version.
+
+Tether refuses a set that cannot be analyzed, and it prints each reason. For example, a kinetic set
+needs one frame time for all its movies. `tether set show` gives the reasons before the freeze.
+
+A new version makes the fits and the results of the earlier versions stale.
+
+## `tether set show`
+
+```text
+tether set show [-h] [--json] project [analysis_set]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | each one | The name or the id of the set. Without it, print one line for each set. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The command opens the project read-only and takes no lock. For one set, it prints these:
+
+- the settings and the number of members of each project,
+- the condition groups, and the number of movies of each biological replicate,
+- each reason to refuse a freeze now, or the number of molecules that a freeze takes,
+- each frozen version.
+
+### Example — a set with one reason to refuse a freeze
+
+```console
+$ tether set show day1.tether "WT 35 pM"
+WT 35 pM (set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b): revision 6, 394 members, version 1
+  apparent E, filter not_rejected, scope pooled, kinetic
+  214 members of this project
+  180 members of /data/day2.tether
+  condition group WT: 2 condition(s)
+  biological replicate prep 1: 2 movie(s)
+  biological replicate prep 2: 3 movie(s)
+  a freeze is refused: a kinetic set needs one frame time, and its movies have (0.1 s: this project mov-1; 0.2 s: day2.tether mov-7)
+  version 1, frozen 2026-12-27T21:04:11.120394+00:00: 371 molecules, 5 movies
+```
+
 ## `tether scan`
 
 Fit a frozen version of an [analysis set](reference/tether-format.md#analysis-sets) with several
-model families and several state counts, and keep every fit. One subcommand has two forms:
+model families and several state counts, and keep every fit. One subcommand has five forms:
 
 | Form | What it does |
 |---|---|
 | [`tether scan run`](#tether-scan-run) | Fits each family with each state count, as one shared model or for each condition separately. |
 | [`tether scan retry`](#tether-scan-retry) | Runs again the fits that were not stored. |
+| [`tether scan list`](#tether-scan-list) | Lists the stored fits with their scores, their ranks and the active fit. |
+| [`tether scan report`](#tether-scan-report) | Writes the comparison of the fits to a file, and selects none. |
+| [`tether scan select`](#tether-scan-select) | Selects one fit as the active fit. |
 
 - **Each fit is one job.** Tether stores every job before the first fit starts. A fit that fails
   does not stop the other fits.
@@ -3411,20 +3698,22 @@ model families and several state counts, and keep every fit. One subcommand has 
   seed and the ids of its molecules
   ([candidates of a model scan](reference/tether-format.md#candidates-of-a-model-scan)).
 - **A scan replaces nothing.** It changes no model of `tether idealize` and no other candidate.
-- **A scan does not select an active fit.** The Python module
-  [`tether.services.scan_compare`](api/services.md#tether.services.scan_compare) compares the
-  candidates and selects one. Its commands are planned work.
+- **A scan does not select an active fit.** A person selects it with `tether scan select`, or a
+  recipe selects it with a policy.
 
-Both forms fit in the tMAVEN sidecar and hold the lock of the project while they run. Close the
-project in the desktop application first. The fits read apparent E, so both print the
+`run` and `retry` fit in the tMAVEN sidecar and hold the lock of the project while they run. Close
+the project in the desktop application first. The fits read apparent E, so both print the
 [apparent-E warning](#the-apparent-e-warning) on stderr when a fit was stored.
 
-**Exit codes:**
+**Exit codes of `run` and `retry`:**
 
 - `0`: every fit is stored.
 - `1`: at least one fit was not stored, or the command could not take or keep the lock.
 - `2`: bad command-line arguments, or a refusal to start. Nothing was written.
 - `3`: the sidecar was not available. Nothing was written.
+
+The other three forms exit `0` when they are done, `1` when they failed, and `2` for bad
+command-line arguments or a refusal. After a refusal, nothing was written.
 
 ## `tether scan run`
 
@@ -3555,6 +3844,216 @@ exp.tether: 1 of 1 fits stored
   WT_vbconhmm_K3: WT, 3 states, 6973.46 (ELBO), best, 40 molecules, 2.6 s
   Mutant_vbconhmm_K2: Mutant, 2 states, 5120.18 (ELBO), 31 molecules, 1.8 s
   Mutant_vbconhmm_K3: Mutant, 3 states, 5133.72 (ELBO), best, 31 molecules, 4.4 s
+```
+
+## `tether scan list`
+
+```text
+tether scan list [-h] [--json] project [analysis_set]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | each one | The name or the id of the set. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The command opens the project read-only and takes no lock. It lists each stored candidate of each
+version of the set, under one line for each group of fits that can be compared.
+
+**The rank.** Tether ranks a fit only among the fits of one group. They have the same version,
+condition, family, type of score and clip range, and they read the same data. The rank counts the
+fits of all scans. So it can differ from the `best` of `tether scan run`, which counts the fits of
+one scan. A fit that cannot be ranked says why.
+
+Two groups can differ only in their data, for example when a fit was run again after a trace
+changed. The line of each group then gives the start of the checksum of its data.
+
+**The marks.** `ACTIVE` marks the active fit of its version or its condition. `stale` gives each
+reason that a candidate is stale. A stale candidate cannot be selected. `no parity evidence` is the
+mark that [`tether scan run`](#tether-scan-run) prints.
+
+### Example — one family, three state counts
+
+```console
+$ tether scan list exp.tether WT
+WT, version 1: 3 candidate(s)
+  whole version, vbconhmm (ELBO), clip -1 to 2
+    all_vbconhmm_K1: 1 states, 6110.2, rank 3
+    all_vbconhmm_K2: 2 states, 6973.46, rank 1, ACTIVE
+    all_vbconhmm_K3: 3 states, 6946.85, rank 2
+```
+
+The numbers above are an example, not a reference result.
+
+## `tether scan report`
+
+```text
+tether scan report [-h] -o FILE [--set-version N] [--condition NAME] [--json]
+                   project analysis_set
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `-o FILE`, `--output FILE` | *(required)* | The report to write. The name must end in `.json`. |
+| `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
+| `--condition NAME` | the whole version | The fits of this condition, by its label, its condition ID or its condition group. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The report holds each candidate that a person can choose from, with its score, its rank, its states
+and its marks. It is the file that `tether scan select` writes, but with no selected fit. The
+command does not write the project.
+
+Tether never replaces a report, because it can be the evidence of an approval. When the file is
+there, the new report gets the next free name, such as `fits-2.json`. When that file already holds
+the same comparison, Tether writes nothing and prints its name.
+
+## `tether scan select`
+
+```text
+tether scan select [-h] --report FILE [--set-version N] [--condition NAME]
+                   [--by NAME] [--json]
+                   project analysis_set candidate
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that stores the set. |
+| `analysis_set` | *(required)* | The name or the id of the set. |
+| `candidate` | *(required)* | The name of the candidate, as `tether scan list` prints it. |
+| `--report FILE` | *(required)* | The report to write as the evidence. The name must end in `.json`. |
+| `--set-version N` | the latest | Refuse unless N is the latest version of the set. |
+| `--condition NAME` | the whole version | The fits of this condition, by its label, its condition ID or its condition group. |
+| `--by NAME` | your login name | The name of the person who selects the fit. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The candidate becomes the [active fit](reference/tether-format.md#active-fits) of the version, or of
+one condition of it. The selection is the approval step `fit.select`
+([ADR-0102](adr/0102-a-batch-run-stops-at-an-approval-step-or-applies-a-recipe-policy.md)). So the
+project records the name of the person and the checksum of the report.
+
+Another selection for the same version and condition replaces the active fit. The earlier candidate
+stays. Each result that was made from it becomes stale. The command holds the lock of the project
+for a short time.
+
+**In a recipe.** A `scan select` step names no candidate, and Tether refuses one that does. A fit
+can have another name in another project, so the policy names what to select:
+
+- `best-score` takes the best score of one `family`,
+- `model` takes the fit of one `family` with `n_states` states.
+
+With no policy, the run stops with exit code `4`, and a person selects the fit. A step that finds a
+current active fit keeps it. So `tether run --resume` goes on after the selection.
+
+### Example — select the fit with two states
+
+```console
+$ tether scan select exp.tether WT all_vbconhmm_K2 --report runs/fits.json --by "A. Curator"
+exp.tether: the active fit is all_vbconhmm_K2, selected by A. Curator
+  whole version, vbconhmm (ELBO), clip -1 to 2
+    all_vbconhmm_K1: 1 states, 6110.2, rank 3
+    all_vbconhmm_K2: 2 states, 6973.46, rank 1, ACTIVE
+    all_vbconhmm_K3: 3 states, 6946.85, rank 2
+Report: runs/fits.json
+```
+
+## `tether results`
+
+List, show and export the [result snapshots](reference/tether-format.md#result-snapshots) of a
+project. A result is the record of one exported figure. It says what the figure was drawn from, and
+it holds the data tables and the checksum of each file. One subcommand has three forms:
+
+| Form | What it does |
+|---|---|
+| [`tether results list`](#tether-results-list) | Prints one line for each result. |
+| [`tether results show`](#tether-results-show) | Prints the record of one result. |
+| [`tether results export`](#tether-results-export) | Writes the data tables and the record of one result to a folder. |
+
+**The project does not hold the figures.** It holds the data tables and the record. So no form
+writes a PDF, SVG or PNG file. Keep the files of the first export. The record has the SHA-256 of
+each one, so you can check that a file is the one of the result.
+
+Each form opens the project read-only and takes no lock. A stale result stays in the list, and you
+can show and export it.
+
+**Exit codes:**
+
+- `0`: the command is done.
+- `1`: the command failed. For example, a stored table does not match its checksum. A subset export
+  has the record of a result but not its tables, so its result cannot be exported.
+- `2`: bad command-line arguments, or a refusal. Nothing was written.
+
+## `tether results list`
+
+```text
+tether results list [-h] [--json] project
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that has the results. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+Each line gives the number of the result, its plot, its analysis set and the time of the figure. A
+stale result has `STALE` and the reason.
+
+## `tether results show`
+
+```text
+tether results show [-h] [--json] project result
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that has the result. |
+| `result` | *(required)* | The number of the result. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+With `--json`, the key `record` holds the stored record with all its keys
+([result snapshots](reference/tether-format.md#result-snapshots)).
+
+### Example — one result
+
+```console
+$ tether results show exp.tether 3
+result 3: population_apparent_e_histogram, WT version 1, 2026-12-27T21:10:42+00:00
+  res-6b2d9e4f8a1c4735b0d6e2f9a8c3b517, saved by A. Curator, 2026-12-27T21:10:43.512201+00:00
+  series WT: 371 molecules
+  figure pdf: fig2.pdf, 18344 bytes, sha256 5d0c…
+  table data: fig2.csv, 2210 bytes, sha256 91fe…
+  provenance: fig2.provenance.json, 4120 bytes, sha256 c37a…
+  footer: The plot shows apparent E. …
+```
+
+The checksums and the footer are cut here. The command prints them whole.
+
+## `tether results export`
+
+```text
+tether results export [-h] -o FOLDER [--json] project result
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | *(required)* | The `.tether` project that has the result. |
+| `result` | *(required)* | The number of the result. |
+| `-o FOLDER`, `--output FOLDER` | *(required)* | The new folder to write to. |
+| `--json` | off | Print one JSON document in place of the text. |
+
+The command writes each data table with the name and the exact bytes of the first export. It also
+writes `result-<number>.json`, the stored record. Tether makes the folder and refuses one that is
+there already.
+
+### Example — write the tables of a result
+
+```console
+$ tether results export exp.tether 3 -o tables
+exp.tether: result 3
+  table data: tables/fig2.csv
+  record: tables/result-3.json
+  The project does not hold the figure files; the record names them.
 ```
 
 ## `tether compute-feature-values`
@@ -4477,8 +4976,21 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether import` | `tether.services.import_movies.ImportRequest` (version 1) | `tether.services.import_movies.ImportResult` | append movies to a .tether project with extraction, and print their sources |
 | `tether idealize` | `tether.services.idealize.IdealizeRequest` (version 1) | `tether.services.idealize.IdealizeResult` | fit the molecules of a .tether project, or refit its stale models |
 | `tether idealize --each-condition` | `tether.services.condition_fits.ConditionFitsRequest` (version 1) | `tether.services.condition_fits.ConditionFitsResult` | fit each condition of a .tether project separately, as a model of its own |
+| `tether set create` | `tether.services.analysis_sets.SetCreateRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | make an analysis set with no member in a .tether project |
+| `tether set add` | `tether.services.analysis_sets.SetAddRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | add molecules of one or more .tether projects to an analysis set |
+| `tether set remove` | `tether.services.analysis_sets.SetRemoveRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | remove molecules or a project from an analysis set |
+| `tether set group` | `tether.services.analysis_sets.SetGroupRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | put conditions of an analysis set in a group that is analyzed as one |
+| `tether set replicates` | `tether.services.analysis_sets.SetReplicatesRequest` (version 1) | `tether.services.analysis_sets.SetChangeResult` | give the movies of an analysis set their biological replicates from a CSV file |
+| `tether set freeze` | `tether.services.analysis_sets.SetFreezeRequest` (version 1) | `tether.services.analysis_sets.SetFreezeResult` | freeze an analysis set as its next version |
+| `tether set show` | `tether.services.analysis_sets.SetShowRequest` (version 1) | `tether.services.analysis_sets.SetShowResult` | print an analysis set, its counts and its versions, or list the sets |
 | `tether scan run` | `tether.services.scan.ScanRequest` (version 1) | `tether.services.scan.ScanResult` | fit an analysis set with each of several model families and state counts |
 | `tether scan retry` | `tether.services.scan.ScanRetryRequest` (version 1) | `tether.services.scan.ScanResult` | run again the fits of model scans that were not stored |
+| `tether scan list` | `tether.services.scan_compare.ListFitsRequest` (version 1) | `tether.services.scan_compare.FitListResult` | list the scan candidates with their scores, their ranks and the active fit |
+| `tether scan report` | `tether.services.scan_compare.ReportFitsRequest` (version 1) | `tether.services.scan_compare.FitReportResult` | write the comparison of the scan candidates to a report |
+| `tether scan select` | `tether.services.scan_compare.SelectFitRequest` (version 1) | `tether.services.scan_compare.SelectFitResult` | select a scan candidate as the active fit of an analysis-set version |
+| `tether results list` | `tether.services.snapshots_read.ResultsListRequest` (version 1) | `tether.services.snapshots_read.ResultsListResult` | list the result snapshots of a .tether project |
+| `tether results show` | `tether.services.snapshots_read.ResultsShowRequest` (version 1) | `tether.services.snapshots_read.ResultsListResult` | print the record of a result snapshot |
+| `tether results export` | `tether.services.snapshots_read.ResultsExportRequest` (version 1) | `tether.services.snapshots_read.ResultsExportResult` | write the data tables and the record of a result snapshot to a folder |
 | `tether compute-feature-values` | `tether.services.feature_values.ComputeFeatureValuesRequest` (version 1) | `tether.services.feature_values.ComputeFeatureValuesResult` | compute the feature values that the ranker and the similar-trace search read |
 | `tether map` | `tether.services.maps.MapCreateRequest` (version 1) | `tether.services.maps.MapCreateResult` | make a channel map file (.npz) from a bead video or image, with its report |
 | `tether map check` | `tether.services.maps.MapCheckRequest` (version 1) | `tether.services.maps.MapCheckResult` | check whether a map file may register a movie (the reuse check) |
@@ -4657,7 +5169,7 @@ items:
 
 - the step and its subject,
 - the report that is the evidence,
-- the command that approves the step,
+- the command that approves the step, or for the active fit the command that selects a fit,
 - the command that continues the run.
 
 Tether keeps the work done before the stop, and the continued run does not do it again. A run

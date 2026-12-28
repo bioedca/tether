@@ -2091,7 +2091,9 @@ class TetherShell:
         # Qt gives the buttons of a tool bar no focus: let Tab stop on them (#1937). A click
         # still leaves the focus where it was, so the curation keys act on after it.
         for action in (*self._section_actions.values(), self._act_next_step):
-            self._section_bar.widgetForAction(action).setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+            button = self._section_bar.widgetForAction(action)
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+            theme.show_focus(button)
         # The ? of each section (#1938): it shows while its section shows.
         from tether.gui import help_links
 
@@ -13889,12 +13891,12 @@ def launch() -> None:  # pragma: no cover - interactive smoke entry point
     to exercise the focus contract by hand / with the computer-use MCP.
     """
     import numpy as np
-    from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.app import make_application
     from tether.gui.identity import apply_application_identity
     from tether.gui.trace_dock import TraceView
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app = make_application()
     app.setApplicationName(_APP_NAME)
     app.setOrganizationName("MondragonLab")
     apply_application_identity(app)

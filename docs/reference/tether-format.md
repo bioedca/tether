@@ -1890,6 +1890,7 @@ project. A project with no movie has the ids of its molecules there. Its attribu
 | `identity_sha256` | `str` | The SHA-256 of a JSON list of `[movie_id, sha256]` pairs, or of `[molecule_id, molecule_key]` pairs, sorted. |
 | `linked_utc` | `str` | When the project was linked, or linked again (ISO-8601 UTC). |
 
+- **The commands.** [`tether set`](../cli.md#tether-set) makes, changes, freezes and shows a set.
 - **A moved project.** Tether links the file again only when its `identity_sha256` is the same and
   no other reference names the file.
 - **What a version records in the dependency graph.** A version is the instance

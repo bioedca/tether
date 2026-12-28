@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from tether.services import (
+    analysis_sets,
     approve,
     batch,
     bleach_windows,
@@ -37,6 +38,8 @@ from tether.services import (
     reextract,
     review,
     scan,
+    scan_compare,
+    snapshots_read,
 )
 from tether.services.base import Request, RequestError, request_from_mapping
 
@@ -121,6 +124,55 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         summary="fit each condition of a .tether project separately, as a model of its own",
     ),
     ServiceCommand(
+        name="set create",
+        request_type=analysis_sets.SetCreateRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_change,
+        summary="make an analysis set with no member in a .tether project",
+    ),
+    ServiceCommand(
+        name="set add",
+        request_type=analysis_sets.SetAddRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_change,
+        summary="add molecules of one or more .tether projects to an analysis set",
+    ),
+    ServiceCommand(
+        name="set remove",
+        request_type=analysis_sets.SetRemoveRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_change,
+        summary="remove molecules or a project from an analysis set",
+    ),
+    ServiceCommand(
+        name="set group",
+        request_type=analysis_sets.SetGroupRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_change,
+        summary="put conditions of an analysis set in a group that is analyzed as one",
+    ),
+    ServiceCommand(
+        name="set replicates",
+        request_type=analysis_sets.SetReplicatesRequest,
+        result_type=analysis_sets.SetChangeResult,
+        run=analysis_sets.run_change,
+        summary="give the movies of an analysis set their biological replicates from a CSV file",
+    ),
+    ServiceCommand(
+        name="set freeze",
+        request_type=analysis_sets.SetFreezeRequest,
+        result_type=analysis_sets.SetFreezeResult,
+        run=analysis_sets.run_freeze,
+        summary="freeze an analysis set as its next version",
+    ),
+    ServiceCommand(
+        name="set show",
+        request_type=analysis_sets.SetShowRequest,
+        result_type=analysis_sets.SetShowResult,
+        run=analysis_sets.run_show,
+        summary="print an analysis set, its counts and its versions, or list the sets",
+    ),
+    ServiceCommand(
         name="scan run",
         request_type=scan.ScanRequest,
         result_type=scan.ScanResult,
@@ -133,6 +185,49 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=scan.ScanResult,
         run=scan.retry,
         summary="run again the fits of model scans that were not stored",
+    ),
+    ServiceCommand(
+        name="scan list",
+        request_type=scan_compare.ListFitsRequest,
+        result_type=scan_compare.FitListResult,
+        run=scan_compare.run_list,
+        summary="list the scan candidates with their scores, their ranks and the active fit",
+    ),
+    ServiceCommand(
+        name="scan report",
+        request_type=scan_compare.ReportFitsRequest,
+        result_type=scan_compare.FitReportResult,
+        run=scan_compare.run_report,
+        summary="write the comparison of the scan candidates to a report",
+    ),
+    ServiceCommand(
+        name="scan select",
+        request_type=scan_compare.SelectFitRequest,
+        result_type=scan_compare.SelectFitResult,
+        run=scan_compare.select,
+        summary="select a scan candidate as the active fit of an analysis-set version",
+        approval_steps=("fit.select",),
+    ),
+    ServiceCommand(
+        name="results list",
+        request_type=snapshots_read.ResultsListRequest,
+        result_type=snapshots_read.ResultsListResult,
+        run=snapshots_read.run_list,
+        summary="list the result snapshots of a .tether project",
+    ),
+    ServiceCommand(
+        name="results show",
+        request_type=snapshots_read.ResultsShowRequest,
+        result_type=snapshots_read.ResultsListResult,
+        run=snapshots_read.run_show,
+        summary="print the record of a result snapshot",
+    ),
+    ServiceCommand(
+        name="results export",
+        request_type=snapshots_read.ResultsExportRequest,
+        result_type=snapshots_read.ResultsExportResult,
+        run=snapshots_read.run_export,
+        summary="write the data tables and the record of a result snapshot to a folder",
     ),
     ServiceCommand(
         name="compute-feature-values",
