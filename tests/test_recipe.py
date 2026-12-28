@@ -1447,6 +1447,79 @@ def test_resume_reports_an_unreadable_checkpoint(tmp_path, capsys) -> None:
     assert "cannot read the recipe checkpoint" in capsys.readouterr().err
 
 
+def _files(*folders: Path) -> dict[str, tuple[int, bytes]]:
+    """The time and the bytes of each file below ``folders``."""
+    files = (p for folder in folders for p in folder.rglob("*") if p.is_file())
+    return {str(p): (p.stat().st_mtime_ns, p.read_bytes()) for p in files}
+
+
+def _refused_resume(path: Path, shown: str, reason: str, capsys, *options: str) -> None:
+    capsys.readouterr()
+    assert main(["run", str(path), "--resume", *options]) == 2
+    captured = capsys.readouterr()
+    (line,) = captured.err.splitlines()
+    assert line.startswith("tether run: ") and line.endswith(f"{shown}: {reason}")
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("new.tether", b""),
+        ("new.tether", b"not a project"),
+        # A line break that Windows allows in a file name too.
+        ("a\u2028b.tether", b"not a project"),
+    ],
+    ids=["empty", "text", "line-break"],
+)
+def test_resume_names_the_project_that_it_cannot_read(tmp_path, capsys, name, content) -> None:
+    """The dry run and the run stop with one line, and the dry run writes nothing (#2537)."""
+    (tmp_path / "m.tif").write_bytes(b"not a movie")
+    project = tmp_path / name
+    project.write_bytes(content)
+    shown = str(project).replace("\u2028", "\\u2028")
+    path = _write(tmp_path, _recipe(_step(movie="m.tif", output=name)))
+    with pytest.raises(OSError) as refused:  # noqa: PT011 - the words of HDF5 differ by version
+        read_jobs(project)
+    state = rc._checkpoint_path(rc.read_recipe(path)).parent
+
+    # With no checkpoint, then with the checkpoint of a run that failed at the project.
+    for run_first in (False, True):
+        if run_first:
+            assert main(["run", str(path)]) == 1
+        before = _files(tmp_path, state)
+        _refused_resume(path, shown, str(refused.value), capsys, "--dry-run")
+        assert _files(tmp_path, state) == before
+        assert state.exists() == run_first
+    _refused_resume(path, shown, str(refused.value), capsys)
+    assert project.read_bytes() == content
+
+
+def test_resume_names_the_project_that_another_program_holds(
+    tmp_path, capsys, monkeypatch, calibrate
+) -> None:
+    """The recipe has two projects, and only the second one cannot be opened now (#2537)."""
+    held = tmp_path / "held.tether"
+    Project.create(held)
+    second = _step("calibrate", project=held.name, report="gamma.json")
+    path = _write(tmp_path, _recipe(_calibrate_step(), second))
+    _replace_run(monkeypatch, "calibrate", _fail_on("none"))
+    assert main(["run", str(path)]) == 0
+    state = rc._checkpoint_path(rc.read_recipe(path)).parent
+    reason = "Unable to synchronously open file (unable to lock file)"
+
+    def read(project: str | Path) -> list[jobs.JobRecord]:
+        if Path(project) == held:
+            raise BlockingIOError(reason)
+        return read_jobs(project)
+
+    monkeypatch.setattr(jobs, "read_jobs", read)
+    before = _files(tmp_path, state)
+    _refused_resume(path, str(held), reason, capsys, "--dry-run")
+    assert _files(tmp_path, state) == before
+    _refused_resume(path, str(held), reason, capsys)
+
+
 @pytest.mark.parametrize("fail_at", [0, 1])
 def test_run_reports_checkpoint_write_failures(tmp_path, capsys, monkeypatch, fail_at) -> None:
     _make_movie(tmp_path, name="m.tif")
