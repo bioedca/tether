@@ -248,13 +248,16 @@ def test_a_cancel_asked_elsewhere_shows_on_the_button_and_calls_nothing(qapp, qt
     busy.offer_cancel(lambda: calls.append("cancel"))
     busy.show_cancelling()
     assert (button.text(), button.isEnabled(), button.isHidden()) == ("Cancelling…", False, False)
+    assert button.accessibleName() == "Cancelling Fitting"  # what a screen reader says
     assert calls == []
     busy.stop()
     assert button.isHidden()
     busy.start("Fitting again")
     busy.offer_cancel(lambda: calls.append("cancel"))
     assert (button.text(), button.isEnabled(), button.isHidden()) == ("Cancel", True, False)
+    assert button.accessibleName() == "Cancel Fitting again"
     button.click()
+    assert button.accessibleName() == "Cancelling Fitting again"
     assert (button.text(), button.isEnabled(), calls) == ("Cancelling…", False, ["cancel"])
     busy.stop()
 

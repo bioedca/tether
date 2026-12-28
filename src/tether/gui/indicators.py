@@ -281,6 +281,7 @@ def _widget_classes() -> dict[str, type]:
             self._cancel_callback = None
             self._cancel.setEnabled(False)
             self._cancel.setText("Cancelling…")
+            self._cancel.setAccessibleName(f"Cancelling {self._task or 'the task'}")
 
         def _on_cancel(self) -> None:
             callback = self._cancel_callback
