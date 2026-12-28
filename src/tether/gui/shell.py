@@ -6763,8 +6763,11 @@ class TetherShell:
             return False
         panel = self._movie_panel
         try:
-            shown = navigator.movie_ids[panel.active_index] == navigator.index.site(site).movie_id
-            if shown and self._opened_on is not None and not opened:
+            if (
+                self._opened_on is not None
+                and not opened
+                and navigator.movie_ids[panel.active_index] == navigator.index.site(site).movie_id
+            ):
                 # The list was sorted or the movies were read again: nobody chose a row, so a
                 # view that the user has moved stays.
                 return True
