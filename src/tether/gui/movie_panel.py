@@ -731,6 +731,8 @@ class NapariMoviePanel:
         layers.setCheckable(True)
         layers.toggled.connect(self._show_layer_controls)
         row.addWidget(layers)
+        for button in (fit, layers):  # napari's style sheet shows no focus on a tool button
+            theme.show_focus(button)
         # napari's central widget lays out its viewer alone in a row; the bar goes above it.
         central = window.centralWidget().layout()
         central.removeWidget(qt_viewer)

@@ -92,6 +92,7 @@ __all__ = [
     "rgba",
     "set_mode",
     "set_trace_palette",
+    "show_focus",
     "style_graphics",
     "subscribe",
     "system_theme_name",
@@ -529,7 +530,7 @@ def focus_button_class() -> type[QtWidgets.QPushButton]:
     just inside its edge. It does so only while Qt itself would show the focus: after the
     keyboard moved it, and not after a click. Its size stays the same.
     """
-    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+    from pyqtgraph.Qt import QtWidgets
 
     state = QtWidgets.QStyle.StateFlag
     shown = state.State_HasFocus | state.State_KeyboardFocusChange
@@ -541,17 +542,66 @@ def focus_button_class() -> type[QtWidgets.QPushButton]:
             self.initStyleOption(option)
             if option.state & shown != shown:
                 return
-            painter = QtGui.QPainter(self)
-            try:
-                painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-                painter.setPen(QtGui.QPen(option.palette.buttonText(), _FOCUS_LINE))
-                edge = _FOCUS_LINE / 2 + 1  # inside the frame, which stays visible
-                area = QtCore.QRectF(self.rect()).adjusted(edge, edge, -edge, -edge)
-                painter.drawRoundedRect(area, 2, 2)
-            finally:
-                painter.end()
+            _draw_focus(self, option.palette.buttonText(), inset=1)  # its frame stays visible
 
     return FocusButton
+
+
+def _draw_focus(widget: QtWidgets.QWidget, ink: QtGui.QBrush, *, inset: float = 0) -> None:
+    """Draw the line of the focus around *widget*, *inset* pixels inside its edge."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    painter = QtGui.QPainter(widget)
+    try:
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setPen(QtGui.QPen(ink, _FOCUS_LINE))
+        edge = _FOCUS_LINE / 2 + inset
+        area = QtCore.QRectF(widget.rect()).adjusted(edge, edge, -edge, -edge)
+        painter.drawRoundedRect(area, 2, 2)
+    finally:
+        painter.end()
+
+
+def show_focus(button: QtWidgets.QAbstractButton) -> None:
+    """Draw a line around *button* while it has the keyboard focus (#2534).
+
+    It is for a button that cannot be of the class of [`focus_button_class`][], such as a tool
+    button that Qt makes for a tool bar. The line lies on the button as a child widget, so it
+    also shows where a style sheet draws the button with no mark for the focus. The button
+    keeps its look and its size. The line shows only while Qt itself would show the focus.
+    """
+    _focus_line_class()(button)
+
+
+@cache
+def _focus_line_class() -> type[QtWidgets.QWidget]:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    kinds = QtCore.QEvent.Type
+    attribute = QtCore.Qt.WidgetAttribute
+
+    class FocusLine(QtWidgets.QWidget):
+        def __init__(self, button: QtWidgets.QAbstractButton) -> None:
+            super().__init__(button)
+            self.setAttribute(attribute.WA_TransparentForMouseEvents)
+            self.setAttribute(attribute.WA_NoSystemBackground)
+            self.hide()
+            button.installEventFilter(self)
+
+        def eventFilter(self, button: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+            kind = event.type()
+            if kind in (kinds.FocusIn, kinds.Resize):
+                self.setGeometry(button.rect())
+                self.setVisible(button.hasFocus())
+            elif kind == kinds.FocusOut:
+                self.hide()
+            return False
+
+        def paintEvent(self, _event: QtGui.QPaintEvent) -> None:  # noqa: N802 - Qt override
+            if self.window().testAttribute(attribute.WA_KeyboardFocusChange):
+                _draw_focus(self, self.parentWidget().palette().buttonText())
+
+    return FocusLine
 
 
 # --- the heading font -------------------------------------------------------------
