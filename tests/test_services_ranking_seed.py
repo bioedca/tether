@@ -449,7 +449,7 @@ def test_the_seed_labels_are_the_models_verdicts_at_the_decay_weight(tmp_path) -
         score = float(source.model.score(stored.matrix[[index[id_of[key]]]])[0])
         assert value == (1 if score > SEED_ACCEPT_ABOVE else -1)
     assert written.n_accept == sum(1 for v in by_key.values() if v == 1)
-    assert prior_keys(path)[cond_b] == frozenset(by_key)
+    assert prior_keys(path) == frozenset(by_key)
     held.release_lock()
 
 
@@ -861,15 +861,40 @@ def test_prior_keys_follow_the_latest_provisional_event(tmp_path) -> None:
     )
     from tether.services.ranking_seed import prior_keys
 
-    project, cond_a, cond_b, _ = _store(tmp_path)
+    project, _, cond_b, _ = _store(tmp_path)
     path = Path(project.path)
     k0, k1, k2 = _keys_of(path, cond_b)[:3]
     append_provisional_labels(
         path, {k0: 1, k1: -1}, source=LABEL_SOURCE_CROSS_CONDITION, weight=0.3
     )
     append_provisional_labels(path, {k1: 0, k2: 1}, source=LABEL_SOURCE_DEEPLASI, weight=0.3)
-    assert prior_keys(path) == {cond_b: frozenset({k0, k2})}
-    assert cond_a not in prior_keys(path)
+    assert prior_keys(path) == frozenset({k0, k2})
+
+
+def test_a_corrected_molecule_keeps_its_prior(tmp_path) -> None:
+    """The label rows keep the condition they were written with; the fit's rows do not (#2463)."""
+    from tether.io.filename import ConditionKey
+    from tether.project.condition_model import condition_training_set
+    from tether.project.conditions import rekey_condition
+    from tether.project.labels import LABEL_SOURCE_CROSS_CONDITION, append_provisional_labels
+    from tether.services.ranking_seed import prior_keys
+
+    project, cond_a, cond_b, _ = _store(tmp_path)
+    path = Path(project.path)
+    undecided_a, keys_b = _keys_of(path, cond_a)[40:], _keys_of(path, cond_b)
+    seeded = [*undecided_a, *keys_b]
+    append_provisional_labels(
+        path, dict.fromkeys(seeded, 1), source=LABEL_SOURCE_CROSS_CONDITION, weight=0.3
+    )
+    corrected = ConditionKey(construct_variant="corrected")
+    new = corrected.condition_id()
+    rekey_condition(path, cond_b, corrected)
+    rekey_condition(path, cond_a, corrected, confirm=True)
+
+    training = condition_training_set([path], new)
+    keys_now = _keys_of(path, new)
+    assert len(prior_keys(path) & set(keys_now)) == training.n_train - training.n_human
+    assert prior_keys(path) == frozenset(seeded)
 
 
 def _hold_for_review(path: Path, keys: list[str]) -> list[int]:

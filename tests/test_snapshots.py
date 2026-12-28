@@ -146,6 +146,22 @@ def test_a_snapshot_keeps_the_default_footer_that_the_figure_does_not_show(
     assert (read.footer, read.settings["footer"]) == (saved.footer, shown)
 
 
+def test_an_export_records_that_rejected_molecules_are_drawn(owner, tmp_path) -> None:
+    # A frozen version holds no rejected molecule (#1894), so the result is the same one.
+    project, keys = owner
+    reject(project.path, keys[0])
+    version = _frozen(project, _definition(keys))
+    saved = []
+    for include in (False, True):
+        folder = tmp_path / str(include)
+        composition = _composition(project, version, include_rejected=include)
+        saved.append(_export(project, composition, folder).snapshot)
+        stamp = json.loads((folder / "fig.provenance.json").read_bytes())["parameters"]
+        assert stamp.get("include_rejected", False) is include
+    assert saved[0].series == saved[1].series
+    assert saved[0].snapshot_id == saved[1].snapshot_id
+
+
 def test_the_lineage_gives_the_trace_ids_the_windows_and_the_fit(owner, tmp_path) -> None:
     project, keys = owner
     _edit(project.path, "molecules", analysis_window=[(0, 0), (1, 7)])

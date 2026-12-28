@@ -21,6 +21,7 @@ seed goes to condition B.
 from __future__ import annotations
 
 import importlib.util
+import re
 
 import numpy as np
 import pytest
@@ -28,7 +29,12 @@ import pytest
 pytest.importorskip("h5py")
 pytest.importorskip("sklearn")
 
-from test_project_drift import _two_condition_store  # noqa: E402
+from test_project_drift import (  # noqa: E402
+    _FILE_B,
+    _condition_traces,
+    _two_condition_store,
+    _write_movie,
+)
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
@@ -644,10 +650,96 @@ def test_the_seed_mark_goes_once_the_seed_is_negligible(qtbot, shell, tmp_path) 
     _open(qtbot, shell, path)
     _select_condition(shell, path, cond_b)
     _seed(qtbot, shell, shell.seed_from_file(model_path))
-    shell._prior_keys = {}  # as if every seed label had a human label over it
+    shell._prior_keys = frozenset()  # as if every seed label had a human label over it
     shell._show_condition_model(shell.molecule_list.currentRow())
     text = shell.ranker_panel.condition_model_text
     assert f"Seed from condition {cond_a} is now negligible" in text, text
+
+
+def _provisional_rows(path, condition: str) -> int:
+    from tether.project.condition_model import condition_training_set
+
+    training = condition_training_set([path], condition)
+    return training.n_train - training.n_human
+
+
+def _seed_count_shown(shell) -> int:
+    text = shell.ranker_panel.condition_model_text
+    found = re.search(r"(\d+) provisional labels at", text)
+    assert found, text
+    return int(found[1])
+
+
+def _seed_labels_only(path, condition: str, model_path):
+    """Write the seed labels of ``condition`` with no window and no fit; return the record."""
+    from tether.project.core import Project
+    from tether.services.ranking_seed import read_seed_source, seed_advisory, write_seed_held
+
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, condition)
+    project = Project.open(path)
+    project.acquire_lock()
+    try:
+        return write_seed_held(project, source, condition, advisory, override=True).record
+    finally:
+        project.release_lock()
+
+
+def test_the_dock_counts_the_seed_labels_of_two_merged_conditions(qtbot, shell, tmp_path) -> None:
+    """C is corrected to B, and both have seed labels: a fit of B trains on all (#2463)."""
+    from tether.io.filename import parse_filename
+    from tether.ml.persistence import save_model
+    from tether.project.condition_model import condition_training_set, fit_condition_training
+    from tether.project.conditions import rekey_condition
+    from tether.project.core import Project
+    from tether.project.features import compute_features
+    from tether.services.ranking import default_model_path
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    donor, acceptor = _condition_traces(60, seed=3, fret=0.5)
+    name = "Bla_UCKOPSB_T-box_35pM_tRNA_900nM_012.tif"
+    _write_movie(path, "mov-C", f"{3:064x}", name, donor, acceptor, create=False)
+    compute_features(Project.open(path))
+    cond_c = parse_filename(name).condition_id
+    record = _seed_labels_only(path, cond_b, model_path)
+    _seed_labels_only(path, cond_c, model_path)
+    assert _provisional_rows(path, cond_b) == _provisional_rows(path, cond_c) == 60
+    target = default_model_path(path, cond_b)
+    training = condition_training_set([path], cond_b)
+    save_model(fit_condition_training(None, training, seed=record), target)
+    rekey_condition(path, cond_c, parse_filename(_FILE_B).key, confirm=True)
+
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    assert shell.load_model_file(target)
+    assert _seed_count_shown(shell) == _provisional_rows(path, cond_b) == 120
+
+    offer = _reject_and_retrain(qtbot, shell, path, cond_b)
+    assert "retrained and saved" in offer, offer
+    assert _seed_count_shown(shell) == _provisional_rows(path, cond_b) == 119
+
+
+def test_the_dock_counts_the_seed_labels_of_a_corrected_condition(
+    qtbot, make_shell, tmp_path
+) -> None:
+    """The first model with the seed's record comes after the correction (#2463, #1992)."""
+    from tether.io.filename import ConditionKey
+    from tether.project.conditions import rekey_condition
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.8)
+    first = make_shell()
+    _seed_with_no_fit(qtbot, first, path, cond_b, model_path)
+    first.close()
+    corrected = ConditionKey(construct_variant="corrected")
+    new = corrected.condition_id()
+    rekey_condition(path, cond_b, corrected)
+
+    shell = make_shell()
+    _open(qtbot, shell, path)
+    offer = _reject_and_retrain(qtbot, shell, path, new)
+    assert f"seeded from condition {cond_a}" in offer, offer
+    assert _seed_count_shown(shell) == _provisional_rows(path, new) == 59
+    assert "is now negligible" not in shell.ranker_panel.condition_model_text
 
 
 # --- 5. a model of another condition, loaded by hand ---------------------------------------

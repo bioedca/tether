@@ -179,7 +179,7 @@ def test_a_missing_project_is_named_for_every_series(modelled, tmp_path) -> None
     assert opened.found == ()
 
 
-@pytest.mark.parametrize("version", [0, 7, "1", "2", "3", "4", None, True])
+@pytest.mark.parametrize("version", [0, COMPOSITION_VERSION + 1, "1", "2", "3", "4", None, True])
 def test_an_unknown_format_version_is_refused(modelled, tmp_path, version) -> None:
     project, keys = modelled
     out = tmp_path / "c.json"
@@ -1679,7 +1679,7 @@ def test_an_edited_or_hidden_footer_saves_as_version_6_and_opens_again(
     out = tmp_path / "footer.json"
     saved = _save(out, project, ["all"], model=MODEL, settings=(f"footer={json.dumps(own)}",))
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == 6 == COMPOSITION_VERSION
+    assert data["version"] == 6
     assert data["parameters"]["settings"] == {"footer": own}
     opened = run(OpenCompositionRequest(path=str(out))).composition
     assert opened == saved.composition
@@ -1696,3 +1696,67 @@ def test_the_default_footer_leaves_the_format_version_as_it_was(modelled, tmp_pa
     out = tmp_path / "bins.json"
     _save(out, project, ["all"], plot=HISTOGRAM, settings=("bins=20",))
     assert json.loads(out.read_text(encoding="utf-8"))["version"] == 4
+
+
+# --- rejected molecules (#1894, format version 7) ----------------------------------------
+
+
+def test_a_composition_that_draws_rejected_molecules_saves_as_version_7(
+    modelled, tmp_path, capsys
+) -> None:
+    from tether.cli import main
+
+    project, _keys = modelled
+    out = tmp_path / "rejected.json"
+    saved = _save(out, project, ["all"], plot=HISTOGRAM, include_rejected=True)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == 7 == COMPOSITION_VERSION
+    assert data["parameters"]["include_rejected"] is True
+    opened = run(OpenCompositionRequest(path=str(out))).composition
+    assert opened == saved.composition
+    assert opened.include_rejected is True
+    capsys.readouterr()
+    assert main(["open-composition", str(out)]) == 0
+    assert "  rejected molecules: included\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("fields", "version"),
+    [
+        ({}, 1),
+        ({"settings": ("bins=20",)}, 4),
+        ({"settings": ('footer="Mine."',)}, 6),
+    ],
+)
+def test_a_composition_that_leaves_rejected_molecules_out_keeps_its_version(
+    modelled, tmp_path, fields, version, capsys
+) -> None:
+    from tether.cli import main
+
+    project, _keys = modelled
+    out = tmp_path / "kept.json"
+    _save(out, project, ["all"], plot=HISTOGRAM, **fields)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == version
+    assert "include_rejected" not in data["parameters"]
+    assert run(OpenCompositionRequest(path=str(out))).composition.include_rejected is False
+    capsys.readouterr()
+    assert main(["open-composition", str(out)]) == 0
+    assert "rejected" not in capsys.readouterr().out
+
+
+def test_each_version_refuses_an_include_rejected_key_it_does_not_have(modelled, tmp_path) -> None:
+    project, _keys = modelled
+    out = tmp_path / "rejected.json"
+    _save(out, project, ["all"], plot=HISTOGRAM, include_rejected=True)
+    data = json.loads(out.read_text(encoding="utf-8"))
+
+    def refused(message: str, **changes) -> None:
+        with pytest.raises(ValueError, match=message):
+            PlotComposition.from_dict({**data, **changes})
+
+    refused(r"a version 6 composition has no parameter \['include_rejected'\]", version=6)
+    parameters = data["parameters"]
+    refused("must be true or false", parameters={**parameters, "include_rejected": 1})
+    del parameters["include_rejected"]
+    refused("the composition is missing 'include_rejected'")

@@ -207,6 +207,9 @@ def export_result(
         },
         efficiency=composition.efficiency,
         settings=dict(composition.settings),
+        # The provenance file records it. The recipe does not: a frozen version holds no
+        # rejected molecule, so the choice changes nothing of what is drawn.
+        include_rejected=composition.include_rejected,
     )
     if outcome.figure is None:
         raise CommandFailed(outcome.missing)
