@@ -4101,15 +4101,21 @@ class TetherShell:
         """Sort the list once by the scores, unless the list changed since the fit started.
 
         After an action that read the open project again, such as an added movie, the status
-        bar keeps the result of that action: it is given again below the ranker's lines, which
-        stay in the Messages panel and in the Ranker dock (#2227).
+        bar keeps the result of that action, and the ranker's lines go to the Messages panel
+        and the Ranker dock only (#2227, #2514).
         """
+        if outcome.context != self._presort_token:
+            return  # a fit for a list that is gone
+        opened = self._read_again_line
+        result_shown = opened is not None and self._messages.latest is not opened
+        with self._messages.behind_the_line(result_shown):
+            self._use_presort(outcome)
+
+    def _use_presort(self, outcome: TaskOutcome) -> None:
+        """Sort the list by the scores of an ended fit, or say why it gave none."""
         from tether.gui.messages import Level
         from tether.gui.tasks import TaskState
 
-        if outcome.context != self._presort_token:
-            return  # a fit for a list that is gone
-        opened, result = self._read_again_line, self._messages.latest
         if outcome.state is not TaskState.DONE:
             self._apply_presort(None, f"the fit failed: {outcome.error}", Level.WARNING)
         else:
@@ -4118,9 +4124,6 @@ class TetherShell:
         if self._retrain_movie is not None:
             # The offer made during the fit says "busy", and can name an old condition (#1892).
             self._offer_retrain(self._retrain_movie)
-        if opened is not None and result is not opened and self._messages.latest is not result:
-            # INFO: a warning among the results is held already, and is not held twice.
-            self._status(result.text, Level.INFO)
 
     def _apply_presort(self, fit: Any, reason: str | None, level: Any = None) -> None:
         """Sort the list once by the project's fit and by each condition's loaded model.

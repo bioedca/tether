@@ -42,7 +42,7 @@ import logging
 import os
 import re
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from logging.handlers import RotatingFileHandler
@@ -477,6 +477,9 @@ class MessageCenter:
         self._window = window
         self._status_bar = window.statusBar()
         self._history: list[Message] = []
+        # The line of the status bar, and whether a new message leaves it there (#2514).
+        self._line: Message | None = None
+        self._line_stays = False
         # The warnings and errors given since the last Dismiss, oldest first (#1925).
         self._held: list[Message] = []
         self._action: tuple[Message, str, Callable[[], object]] | None = None
@@ -523,8 +526,12 @@ class MessageCenter:
 
     @property
     def latest(self) -> Message | None:
-        """The latest message, else ``None``. The status bar shows it."""
-        return self._history[-1] if self._history else None
+        """The message the status bar shows, else ``None``.
+
+        It is the latest one posted outside
+        [`behind_the_line`][tether.gui.messages.MessageCenter.behind_the_line].
+        """
+        return self._line
 
     @property
     def sticky(self) -> Message | None:
@@ -618,19 +625,36 @@ class MessageCenter:
         )
         self._history.append(message)
         del self._history[:-_HISTORY_LIMIT]
-        self._offer = None
+        behind = self._line_stays and self._line is not None
+        if not behind:
+            self._line, self._offer = message, None
         if message.level is not Level.INFO:
             self._held.append(message)
             del self._held[:-_HISTORY_LIMIT]
             if action is not None:
                 self._action = (message, *action)
-        elif action is not None:
+        elif action is not None and not behind:
             self._offer = (message, *action)
         self._sync()
         self._write(message)
         for listener in list(self._listeners):
             listener(message)
         return message
+
+    @contextlib.contextmanager
+    def behind_the_line(self, keep: bool = True) -> Iterator[None]:
+        """Let the status bar keep its line, and the button of it, while messages are posted.
+
+        The panel and the log file get each message posted inside the ``with`` block as
+        always, and a warning or an error is held until **Dismiss** (#2514). An action that an
+        info message offers is not shown, as its line is not. With ``keep`` False, the block
+        changes nothing.
+        """
+        before, self._line_stays = self._line_stays, keep
+        try:
+            yield
+        finally:
+            self._line_stays = before
 
     def acknowledge(self) -> None:
         """Release every held warning and error, and the action one of them offers."""
