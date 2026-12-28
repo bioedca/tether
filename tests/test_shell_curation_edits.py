@@ -523,6 +523,62 @@ def test_edits_are_refused_while_idealization_runs(shell, qtbot, tmp_path, key_n
     assert project.read_molecule_audit().shape[0] == 0
 
 
+@pytest.mark.parametrize("task", ["fit", "feature values"])
+def test_a_refusal_names_idealization_only_while_a_fit_runs(
+    shell, qtbot, tmp_path, monkeypatch, task
+) -> None:
+    """#2227: every task of the window's service was called an idealization."""
+    import threading
+
+    from tether.services import feature_values
+
+    project, keys = _loaded(shell, tmp_path)
+    started = threading.Event()
+    gate = threading.Event()
+
+    def held(*_args, **_kw):
+        started.set()
+        gate.wait(timeout=5.0)
+        if task == "fit":
+            return _no_model()
+        raise feature_values.FeatureValuesStopped("stopped; nothing was written")
+
+    shell._idealizer = held
+    monkeypatch.setattr(feature_values, "compute_feature_values", held)
+    said = {}
+    try:
+        if task == "fit":
+            assert shell.idealize_project(_project_fit())
+        else:
+            assert shell.compute_feature_values()
+        qtbot.waitUntil(started.is_set, timeout=2000)
+        assert not shell.close_project()
+        said["Close project"] = shell.status_message
+        assert shell.load_project(tmp_path / "other.tether") is None
+        said["Open project"] = shell.status_message
+        assert shell.recover_project_lock() is None
+        said["Recover"] = shell.status_message
+        assert shell.take_over_project_lock(confirmation="") is None
+        said["Take over"] = shell.status_message
+        _press(qtbot, shell, "Key_Space")
+        said["Accept"] = shell.status_message
+        said["menu entry"] = shell._act_validate_conditions.toolTip()
+        said["model write"] = shell._model_write_blocked()
+    finally:
+        gate.set()
+        qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=5000)
+
+    other = "a background task is running; wait for it to finish"
+    reason = "Idealize in progress; wait for it to finish" if task == "fit" else other
+    for action in ("Close project", "Open project", "Recover", "Take over"):
+        assert said[action] == f"{action} unavailable: {reason}"
+    assert said["Accept"].endswith(f"unavailable: {reason}")
+    assert said["menu entry"] == f"Not available: {reason}."
+    assert said["model write"] == reason
+    assert _label(project, keys[0]) == 0  # nothing was written meanwhile
+    assert shell.close_project()  # and it closes once the task ended
+
+
 @pytest.mark.parametrize("key_name", _EDIT_KEYS)
 def test_edits_are_refused_on_a_read_only_project(qapp, qtbot, tmp_path, key_name) -> None:
     from tether.gui.shell import TetherShell
