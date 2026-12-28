@@ -272,6 +272,30 @@ def test_an_over_gate_movie_follows_the_choice_of_the_queue(
     assert other.rows[0].detail.endswith("Already in the project")
 
 
+def test_a_movie_that_the_project_no_longer_holds_is_not_done(
+    make_page, qtbot, tmp_path, monkeypatch
+) -> None:
+    page = make_page()
+    queue = page.queue
+    queue.add([batch_helpers._folder(tmp_path, 2)])
+    queue.idealize_box.setChecked(False)
+    project = tmp_path / "experiment.tether"
+    _into(monkeypatch, project)
+    reached, go = _hold(monkeypatch, "add_movie_to_project")
+    queue.start_button.click()
+    qtbot.waitUntil(reached.is_set, timeout=30_000)
+    try:
+        (tmp_path / "other").mkdir()
+        other = _project_with_a(tmp_path / "other")
+        other.replace(project)  # another writer replaces the project between two movies
+    finally:
+        go.set()
+    _wait(qtbot, page)
+    assert FAILED in _states(page) and DONE not in _states(page)
+    assert _cells(page, 3)[0] == "Not corrected: no longer in experiment.tether"
+    assert queue_mod.queue_path().is_file()  # and it is not dropped from the queue
+
+
 # --- cancel and resume ------------------------------------------------------------
 
 
@@ -303,8 +327,13 @@ def test_a_queue_that_a_closed_window_cut_goes_on_in_the_next_window(
         assert "correction" not in f["settings"]
     _no_stage_left(project)
 
-    second = make_page()
+    later = make_page()
+    assert later.queue.add([batch_helpers._movie(tmp_path, "later.tif", 500.0)]) is True
+    second = make_page()  # the movie that was added to the queue is there too
     queue = second.queue
+    assert _cells(second, 0)[3] == "later.tif"
+    queue.table.selectRow(3)
+    assert queue.remove_selected() is True
     assert _states(second) == [WAITING] * 3
     assert str(project) in queue.note and "goes on with the registration" in queue.note
     assert not queue.idealize_box.isChecked()

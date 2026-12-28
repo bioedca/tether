@@ -123,6 +123,9 @@ def row_after(row: QueueRow, result: MovieResult) -> QueueRow:
         stage, error = result.failures[0].stage, result.failures[0].error
         why = f"{_IN_THE_PROJECT.get(stage, '')}{error}"
         return dataclasses.replace(row, state=FAILED, detail=why)
+    blocked = [stage.detail for stage in result.stages.values() if stage.status == "blocked"]
+    if blocked:  # another writer replaced the project, which no longer holds the movie
+        return dataclasses.replace(row, state=FAILED, detail=f"Not corrected: {blocked[0]}")
     notes = [row.flag] if row.flag else []
     if result.stages["extract"].status == "skipped":
         notes.append("Already in the project")
@@ -469,6 +472,7 @@ class ExtractionQueue:
             self._status(f"Movies not added: {exc}")
             return False
         self._rows = [rows.get(movie, QueueRow(movie)) for movie in (*movies, *gone)]
+        self._keep()
         self._show()
         self._status(f"The extraction queue has {len(self._rows)} movie(s)")
         return True
@@ -619,7 +623,7 @@ class ExtractionQueue:
         self._replace(rows.values())
         self._keep()
         if all(row.complete for row in self._rows):
-            self._saved = None
+            self._saved = self._request = None
         if result is not None:
             self._show_summary(result.summary)
         self._show()
@@ -641,7 +645,7 @@ class ExtractionQueue:
     # --- the resume ---------------------------------------------------------------
 
     def _keep(self) -> None:
-        """Keep the movies that are not complete for the next start, or drop the file."""
+        """Keep the movies of a queue that has run and is not complete, or drop the file."""
         from tether.services.recipe import write_recipe
 
         left = tuple(str(row.movie) for row in self._rows if not row.complete)
