@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project import readiness as rd  # noqa: E402
 from tether.project import snapshots as snap  # noqa: E402
 from tether.project.export import export_subset_tether  # noqa: E402
+from tether.services import recipe  # noqa: E402
 from tether.services import snapshots_read as service  # noqa: E402
 
 
@@ -143,6 +145,32 @@ def test_a_copy_without_the_tables_says_so_and_writes_nothing(exported, tmp_path
 def test_a_file_name_of_a_project_cannot_leave_the_folder(name) -> None:
     assert not service._is_plain(name)
     assert service._is_plain("fig 1.v2_µ.data.csv")
+
+
+def test_a_stored_file_name_with_a_folder_is_not_exported(
+    exported, tmp_path, monkeypatch, capsys
+) -> None:
+    path, _, _ = exported
+    (stored,) = snap.read_result_snapshots(path)
+    data = dataclasses.replace(stored.tables["data"], file="../data.csv")
+    damaged = dataclasses.replace(stored, tables={"data": data})
+    monkeypatch.setattr(snap, "read_result_snapshots", lambda _path: (damaged,))
+    assert main(["results", "export", str(path), "1", "-o", str(tmp_path / "out")]) == 1
+    assert "has a file name with a folder" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "data.csv").exists()
+
+
+def test_a_recipe_exports_a_result_and_does_not_write_the_project(exported, tmp_path) -> None:
+    path, _, first = exported
+    before = _bytes(path)
+    fields = {"project": str(path), "result": 1, "output": str(tmp_path / "out")}
+    steps = [{"command": "results export", "version": 1, "fields": fields}]
+    file = tmp_path / "r.json"
+    file.write_text(json.dumps({"format": "tether-recipe", "version": 1, "steps": steps}))
+    assert not recipe.run_recipe(recipe.read_recipe(file)).failed
+    assert {"result-1.json"} == _files(tmp_path / "out").keys() - _files(first).keys()
+    assert _bytes(path) == before
 
 
 def test_the_results_stage_of_the_status(exported, tmp_path, capsys) -> None:

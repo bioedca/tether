@@ -26,6 +26,7 @@ from tether.project.correction_states import Actor, AnalysisMode  # noqa: E402
 from tether.project.labels import reject  # noqa: E402
 from tether.services import analysis_sets as service  # noqa: E402
 from tether.services import recipe  # noqa: E402
+from tether.services.base import RequestRefused  # noqa: E402
 
 ME = ("--by", "A. Curator")
 
@@ -189,6 +190,23 @@ def test_a_project_that_is_gone_can_leave_the_set(two, capsys) -> None:
     assert after.biological_replicates == {OWNER: {"mov-one": "prep 1"}}
 
 
+def test_the_project_at_a_path_now_is_the_one_that_leaves_the_set(two, tmp_path, capsys) -> None:
+    path, other, ref = two
+    other.rename(other.with_name("moved.tether"))
+    _store(tmp_path / "day3", "three")[0].path.rename(other)
+    argv = ["set", "add", str(path), "WT", "--from", str(other), "--all"]
+    assert main(argv) == 0
+    assert len(_set(path).definition.references) == 3  # two of them have one stored path
+    argv[1] = "remove"
+    assert main(argv) == 0
+    assert _set(path).definition.references == {OWNER, ref}
+
+
+def test_a_name_that_two_movies_have_is_refused_with_their_ids() -> None:
+    with pytest.raises(RequestRefused, match="2 movies of p have the name 'a'; .*ids: m1, m3"):
+        service._one_of(["a"], {"m1": "a", "m2": "b", "m3": "a"}, "movie", "p")
+
+
 def test_a_group_takes_conditions_of_two_projects_and_gives_them_back(two, capsys) -> None:
     path, other, ref = two
     condition = read_molecules(path)["condition_id"][0].decode()
@@ -259,6 +277,15 @@ def test_a_table_assigns_the_movies_of_two_projects(two, capsys) -> None:
 def test_a_table_that_is_not_clear_is_refused(one, capsys, text, message) -> None:
     path, _ = one
     assert message in _refused(capsys, "set", "replicates", str(path), "WT", _table(path, text))
+
+
+def test_a_table_that_cannot_be_read_is_refused(one, capsys) -> None:
+    path, _ = one
+    table = path.with_name("no.csv")
+    base = ("set", "replicates", str(path), "WT", str(table))
+    assert "cannot read the table no.csv" in _refused(capsys, *base)
+    table.write_bytes(b"project,movie,replicate\n,mov-\xb5,1\n")  # not UTF-8
+    assert "cannot read the table no.csv" in _refused(capsys, *base)
 
 
 def test_one_movie_file_in_two_projects_has_one_replicate(two, capsys) -> None:
@@ -373,6 +400,40 @@ def test_a_project_that_is_open_elsewhere_is_not_changed(one, capsys) -> None:
         assert lock.read_lock(path) is not None
     finally:
         held.release_lock()
+
+
+def test_a_write_that_fails_changes_no_set(one, monkeypatch, capsys) -> None:
+    path, _ = one
+    before = _bytes(path)
+
+    def refuse(*_args, **_settings):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(sets, "save_analysis_set", refuse)
+    assert main(["set", "add", str(path), "WT", "--all"]) == 1
+    assert "the analysis set was not stored: no space left" in capsys.readouterr().err
+    assert _bytes(path) == before
+
+
+@pytest.mark.parametrize("command", ["set show", "scan list", "results list"])
+def test_a_project_whose_sets_cannot_be_read_fails(command, one, monkeypatch, capsys) -> None:
+    def refuse(_path):
+        raise ValueError("the record is damaged")
+
+    monkeypatch.setattr(sets, "read_analysis_sets", refuse)
+    capsys.readouterr()
+    assert main([*command.split(), str(one[0])]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.startswith(f"tether {command}: cannot read the ")
+    assert "one.tether: the record is damaged" in err
+
+
+def test_a_group_request_with_no_condition_is_refused(one) -> None:
+    path, _ = one
+    request = service.SetGroupRequest(project=str(path), analysis_set="WT", group="g")
+    with pytest.raises(RequestRefused, match="name the conditions"):
+        service.run_change(request)
 
 
 def test_two_threads_of_one_window_lose_no_change(one, monkeypatch) -> None:
