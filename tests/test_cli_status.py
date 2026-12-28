@@ -139,7 +139,7 @@ def test_a_new_project(tmp_path: Path, capsys) -> None:
         "corrections": "not_started",
         "analysis_sets": "not_available",
         "fits": "not_started",
-        "results": "not_available",
+        "results": "not_started",
         "deposit": "not_available",
     }
     assert r.stale == r.jobs == ()
@@ -673,7 +673,10 @@ def test_a_stale_fit_comes_first_while_the_curation_is_open(tmp_path: Path) -> N
 def test_a_finished_correction_review_leaves_no_correction_step(tmp_path: Path) -> None:
     r = rd.read_project_readiness(_curated(tmp_path, "ANALYSIS_READY"))
     assert r.stage("corrections").state is rd.StageState.READY
-    assert r.next_step.stage != "corrections"
+    # A project with no result is complete (#944).
+    assert r.stage("results").state is rd.StageState.NOT_STARTED
+    done = "nothing: every stage that a project needs is ready"
+    assert r.next_step == rd.NextStep(None, None, done)
 
 
 # --- stages a later issue adds ------------------------------------------------------------
@@ -685,12 +688,11 @@ def test_a_stage_that_has_not_landed_reads_not_available_in_this_version(
     path = _store(tmp_path)
     r = rd.read_project_readiness(path)
     later = {s.key: s.issue for s in r.stages if s.state is rd.StageState.NOT_AVAILABLE}
-    assert later == {"analysis_sets": 935, "results": 944, "deposit": 956}
+    assert later == {"analysis_sets": 935, "deposit": 956}
     assert rd.StageState.NOT_AVAILABLE.text == "not available in this version"
     assert main(["status", str(path)]) == 0
     out = capsys.readouterr().out
     assert "    analysis sets: not available in this version (#935)\n" in out
-    assert "    results: not available in this version (#944)\n" in out
     assert "    deposit: not available in this version (#956)\n" in out
     # The next step never points at a stage that is not available.
     assert r.next_step.stage not in later
