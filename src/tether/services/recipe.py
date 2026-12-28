@@ -619,12 +619,20 @@ def _is_job_file(request: Request, project: str) -> bool:
 def _step_jobs(
     recipe: Recipe, step: RecipeStep, project: str
 ) -> Iterator[tuple[dict[str, Any], Any]]:
-    """Yield the part and the job of each recorded attempt of the step, newest first."""
+    """Yield the part and the job of each recorded attempt of the step, newest first.
+
+    A project that cannot be read raises ``OSError``, and the message names the project: the
+    words of HDF5 do not, and a recipe can have several (#2537).
+    """
     from tether.project.jobs import read_jobs  # noqa: PLC0415
 
     if not _is_project_file(project):
         return
-    for job in reversed(read_jobs(project)):
+    try:
+        recorded = read_jobs(project)
+    except OSError as exc:
+        raise OSError(f"cannot read the project {project}: {exc}") from exc
+    for job in reversed(recorded):
         part = _parse_part(job.parts[0]) if len(job.parts) == 1 else None
         if (
             part is not None
@@ -1237,10 +1245,14 @@ def _run_from_checkpoint(
 def plan_recipe(recipe: Recipe, *, resume: bool = False) -> list[str]:
     """Return what ``tether run --dry-run`` prints: each step, its inputs and approval steps.
 
-    With ``resume``, it also reads the checkpoint and any relevant job records.
+    With ``resume``, it also reads the checkpoint and any relevant job records, and raises
+    [`RecipeError`][] when one of them cannot be read.
     """
     registry = _registry()
-    state = _resume_checkpoint(recipe, _checkpoint_path(recipe)) if resume else _Checkpoint(0)
+    try:
+        state = _resume_checkpoint(recipe, _checkpoint_path(recipe)) if resume else _Checkpoint(0)
+    except OSError as exc:
+        raise RecipeError(f"cannot find the completed steps of the recipe: {exc}") from exc
     total = len(recipe.steps)
     lines = [f"recipe {recipe.sha256[:12]} (version {recipe.version}), {total} step(s)"]
     for step in recipe.steps:
