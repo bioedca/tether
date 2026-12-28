@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 from tether.ml.drift import DEFAULT_DRIFT_ALPHA
 from tether.ml.weighting import DEFAULT_SEED_WEIGHT
 from tether.services.base import CommandFailed, RequestRefused
+from tether.services.ranking import _counted, _stored_minute
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -620,10 +621,11 @@ def seed_summary(model: PortableRankerModel, weight: SeedWeight) -> str:
         else f"Seed from condition {seed.source_condition} is now negligible"
     )
     return (
-        f"{head} ({Path(seed.source_path).name}, by {seed.labeler} at {seed.timestamp}; "
-        f"{drift}).\n"
-        f"Seed weight now: {weight.n_seed} provisional labels at {weight.weight:.4g} each "
-        f"(w₀ / (1 + {weight.n_human} human labels)), {weight.total:.4g} together. The "
+        f"{head} ({Path(seed.source_path).name}, by {seed.labeler} at "
+        f"{_stored_minute(seed.timestamp)}; {drift}).\n"
+        f"Seed weight now: {_counted(weight.n_seed, 'provisional label')} at "
+        f"{weight.weight:.4g} each (w₀ / (1 + {_counted(weight.n_human, 'human label')})), "
+        f"{weight.total:.4g} together. The "
         "seed mark stays while they together weigh at least one human label."
     )
 
@@ -638,7 +640,7 @@ def pending_seed_text(record: SeedRecord | None, model: PortableRankerModel | No
         return ""
     head = (
         f"A seed from condition {record.source_condition} ({Path(record.source_path).name}, by "
-        f"{record.labeler} at {record.timestamp})"
+        f"{record.labeler} at {_stored_minute(record.timestamp)})"
     )
     own = None if model is None else model.seed
     if own is None:

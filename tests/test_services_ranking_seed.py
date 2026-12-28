@@ -836,6 +836,48 @@ def test_the_seed_weight_adds_the_models_other_projects(tmp_path) -> None:
     assert seed_summary(dataclasses.replace(model, seed=None), weight) == ""
 
 
+def test_the_seed_weight_counts_one_label_in_the_singular() -> None:
+    """One label is no "1 provisional labels" and no "1 human labels" (#2513)."""
+    from tether.services.ranking_seed import SeedWeight, seed_summary
+
+    model, _, _ = _toy_fit(_record())
+    for n, s in ((0, "s"), (1, ""), (2, "s")):
+        text = seed_summary(model, SeedWeight(n_seed=n, n_human=n, weight=0.15))
+        assert f"Seed weight now: {n} provisional label{s} at 0.15 each " in text
+        assert f"(w₀ / (1 + {n} human label{s})), " in text
+
+
+def test_the_seed_lines_give_a_local_time() -> None:
+    """The mark and both waiting lines give this computer's time (#2513).
+
+    The record keeps its own stamp, and a stamp that is no time shows as it is stored.
+    """
+    import dataclasses
+    import datetime as dt
+
+    from tether.services.ranking_seed import SeedWeight, pending_seed_text, seed_summary
+
+    base, _, _ = _toy_fit()
+    another = dataclasses.replace(base, seed=_record(source_condition="cond-c"))
+    instant = dt.datetime(2026, 12, 27, 13, 38, 10, tzinfo=dt.UTC)
+    local = instant.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    for stored, shown in (
+        ("2026-12-27T13:38:10.178425+00:00", local),
+        ("2026-12-27T19:08:10+05:30", local),
+        ("last Tuesday", "last Tuesday"),
+    ):
+        record = _record(timestamp=stored)
+        model = dataclasses.replace(base, seed=record)
+        seeded = seed_summary(model, SeedWeight(n_seed=59, n_human=1, weight=0.15))
+        assert f"Seeded from condition cond-a (a.tethermodel, by curator at {shown}; " in seeded
+        first = pending_seed_text(record, None)
+        assert f"(a.tethermodel, by curator at {shown}) is not in a model yet" in first
+        later = pending_seed_text(record, another)
+        assert f"(a.tethermodel, by curator at {shown}) is not in this model" in later
+        assert model.seed == record and record.timestamp == stored
+        assert pending_seed_text(record, model) == ""  # compared as stored, not as shown
+
+
 def test_the_list_counts_of_a_condition() -> None:
     from tether.services.curation import ACCEPTED, REJECTED, UNDECIDED, MoleculeState
     from tether.services.ranking_seed import condition_counts
