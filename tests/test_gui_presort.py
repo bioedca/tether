@@ -255,7 +255,11 @@ def test_the_status_bar_keeps_the_result_of_a_write_that_reads_the_project_again
     if write == "add a movie":  # the write itself is a stand-in; the window reads again
         result = "Added c.tif to ranked.tether: 3 molecules"
         written = SimpleNamespace(reconciliation=None)
-        assert shell.publish_extraction("Extraction", lambda _guard: written, lambda _end: result)
+
+        def write_movie(_guard, **_run):  # the window also gives a cancel token and a report
+            return written
+
+        assert shell.publish_extraction("Extraction", write_movie, lambda _end: result)
     else:
         result = "Computed the feature values of 20 molecules"
         assert shell.compute_feature_values()
