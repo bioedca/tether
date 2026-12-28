@@ -857,9 +857,3 @@ def test_a_candidate_is_never_fitted_again_in_its_place(scanned) -> None:
     with pytest.raises(ValueError, match="names a candidate of a model scan"):
         core.reidealize(path, store._instance("all_vbconhmm_K2"))
     assert _bytes(path) == before
-
-
-def test_the_command_is_not_in_the_registry_until_it_has_a_route() -> None:
-    from tether.services.registry import COMMANDS
-
-    assert compare.SelectFitRequest.COMMAND not in COMMANDS
