@@ -100,8 +100,9 @@ def test_before_the_approval_both_checkboxes_name_the_state(shell, tmp_path) -> 
         why = box.accessibleDescription()
         assert f"the correction state is “{state_words('GAMMA_REVIEW')}”; apparent E" in why
         assert "GAMMA_REVIEW" not in why  # no name of a state (#2374)
-        assert box.toolTip() == box.statusTip() == box.accessibleDescription()
-        assert box.toolTip().startswith("Not available: ")
+        reason = box.toolTip().replace("\n", " ")  # a long reason takes several lines (#2320)
+        assert reason == box.statusTip() == box.accessibleDescription()
+        assert reason.startswith("Not available: ")
     assert shell.trace_dock.fret_plot.getAxis("left").labelText == "apparent E"
 
 
@@ -409,7 +410,7 @@ def test_views_handed_to_set_molecules_after_a_raw_open_are_not_called_raw(shell
     assert shell.load_project(project.path, intensity_quantity="raw") is not None
     shell.set_molecules(traces_from_store(project))
 
-    tooltip = shell.trace_dock.efficiency_checkbox.toolTip()
+    tooltip = shell.trace_dock.efficiency_checkbox.toolTip().replace("\n", " ")
     assert "not opened from the project" in tooltip
     assert "raw layer" not in tooltip
 
