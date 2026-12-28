@@ -352,6 +352,8 @@ def _add(request: SetAddRequest, project: Project, before: AnalysisSetDefinition
 
     path = Path(request.source or project.path)
     keys, notes = _chosen(path, request)
+    if not keys:  # a project or a movie with no molecule
+        return before, f"{path.name} has no molecule to add", notes
     ref = link_project(project, path)  # only now: a refused request leaves no link
     old = set(before.members.get(ref, ()))
     after = dataclasses.replace(before, members={**before.members, ref: tuple(old | keys)})

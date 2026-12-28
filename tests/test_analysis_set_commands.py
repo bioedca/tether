@@ -137,6 +137,18 @@ def test_an_add_that_changes_nothing_writes_nothing(one, capsys) -> None:
     assert _bytes(path) == before
 
 
+def test_an_add_of_a_movie_with_no_molecule_leaves_no_link(one, tmp_path, capsys) -> None:
+    path, _ = one
+    other = _store(tmp_path / "day2", "two")[0].path
+    _edit(other, "molecules", movie_id=["mov-other"] * 4)
+    before = _bytes(path)
+    capsys.readouterr()
+    argv = ["set", "add", str(path), "WT", "--from", str(other), "--movie", "mov-two"]
+    assert main(argv) == 0
+    assert "nothing changed" in capsys.readouterr().out
+    assert _bytes(path) == before
+
+
 def test_a_choice_that_is_not_there_is_refused_and_leaves_no_link(one, tmp_path, capsys) -> None:
     path, keys = one
     other = _store(tmp_path / "day2", "two")[0].path
