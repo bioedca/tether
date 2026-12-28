@@ -265,12 +265,20 @@ class MovieResult:
     extraction provenance (#646, ADR-0070): the check's record from
     ``/settings/extraction`` plus the ``donor_side``, ``registration_source`` and
     channel layout (#908, ``None`` when none was given) it was extracted with, or
-    ``None`` when the movie has no readable record.
+    ``None`` when the movie has no readable record. ``n_molecules`` is the count of a movie
+    that this run put into one project ([`run_batch_into`][], #645), else ``None``.
     """
 
     job: MovieJob
     stages: dict[str, StageResult]
     donor_side: dict[str, Any] | None = None
+    n_molecules: int | None = None
+
+    @property
+    def low_confidence(self) -> bool:
+        """Whether this run kept the movie although its registration is over the gate."""
+        extract = self.stages.get(STAGE_EXTRACT)
+        return extract is not None and extract.ok and _FLAG_MARK in extract.detail
 
     @property
     def donor_side_swapped(self) -> bool:
@@ -304,6 +312,10 @@ class BatchSummary:
     results: list[MovieResult]
     policy: str
     idealize_requested: bool
+    #: Whether a cancel ended the run ([`run_batch_into`][], #645), and the number of its
+    #: movies that then have no result.
+    cancelled: bool = False
+    n_not_reached: int = 0
 
     @property
     def n_movies(self) -> int:
@@ -375,6 +387,11 @@ class BatchSummary:
                 f"{name} in {n} of {self.n_movies} movie(s)" for name, n in deferred.items()
             )
             lines.append(f"Deferred: {stages}; re-run the same command to resume.")
+        if self.cancelled:
+            lines.append(
+                f"Cancelled: {self.n_not_reached} movie(s) not reached; run the same movies "
+                "again to resume."
+            )
         flagged = self.donor_side_flagged
         if flagged:
             lines.append(
@@ -558,6 +575,13 @@ class BatchProgress:
 
     def movie_started(self, index: int, total: int, job: MovieJob) -> None:
         """A movie is about to be processed."""
+
+    def extract_stage(self, name: str, done: int, total: int) -> None:
+        """The movie's extraction starts stage ``name`` after ``done`` of ``total`` (#645).
+
+        Only [`run_batch_into`][tether.project.batch.run_batch_into] tells this. The names are
+        those of [`EXTRACTION_STAGES`][tether.project.extract.EXTRACTION_STAGES].
+        """
 
     def movie_finished(self, index: int, total: int, result: MovieResult) -> None:
         """A movie's stages are all recorded."""
@@ -1361,6 +1385,8 @@ class _Recorder:
     canonical_write_safe: bool = True
     #: The movie's content hash when this run appended it or found it in the project.
     movie_sha256: str | None = None
+    #: The molecules of the movie when this run appended it (``--into``).
+    n_molecules: int | None = None
 
     def record(
         self,
@@ -2098,6 +2124,8 @@ def run_batch_into(
     stamp_provenance: bool = True,
     log: BatchLog | None = None,
     progress: BatchProgress | None = None,
+    guard: Callable[[], None] | None = None,
+    cancel: Any = None,
     _extract: Callable[..., Any] | None = None,
     _append: Callable[..., Any] | None = None,
     _correct: Callable[..., str] | None = None,
@@ -2149,7 +2177,20 @@ def run_batch_into(
         project stages cover, so a later run does not redo them (#1243).
     progress
         As for [`run_batch`][]; ``movie_finished`` is told after the movie's extract
-        stage, and the project's correct and idealize stages reach it as run events.
+        stage, and the project's correct and idealize stages reach it as run events. It is
+        also told each stage of a movie's extraction (``extract_stage``).
+    guard
+        The check of the project's writer lock, from a caller that holds that lock for the
+        whole run, such as a window with the project open (#645). The run then takes no lock
+        of its own, calls ``guard`` before each write, and never creates the project.
+        ``None`` takes the lock for each write.
+    cancel
+        A token with ``cancelled`` and ``raise_if_cancelled()``, such as the window's
+        background-task token (#645). A cancel stops the extraction that runs between two of
+        its stages, and that movie is not written. The movies before it stay in the project,
+        and a later run over the same movies does the rest: it skips the movies that are in,
+        and corrects and idealizes the project. Correction goes to its end once started, and
+        idealization is ``deferred`` when the cancel comes before it.
     _extract, _append, _correct, _idealize, _probe
         Injectable runners (test seams). ``_extract`` creates the project from the first
         movie ([`extract_movie`][tether.project.extract.extract_movie]); ``_append``
@@ -2159,7 +2200,7 @@ def run_batch_into(
     Returns
     -------
     BatchSummary
-        One result for each job, in order.
+        One result for each job, in order; after a cancel, one for each job that ended.
 
     Raises
     ------
@@ -2206,6 +2247,8 @@ def run_batch_into(
         # refuses a project that no longer holds it (#1777).
         anchor: str | None = None
         for index, job in enumerate(jobs, start=1):
+            if _cancelled(cancel):
+                break
             if progress is not None:
                 with contextlib.suppress(Exception):
                     progress.movie_started(index, total, job)
@@ -2221,7 +2264,11 @@ def run_batch_into(
                     create=_extract,
                     append=_append,
                     anchor=anchor,
+                    guard=guard,
+                    watch=_watch(cancel, progress),
                 )
+                if not rec.stages:
+                    break  # cancelled inside its extraction, which wrote nothing
                 stamp_safe = stamp_safe and rec.canonical_write_safe
                 anchor = anchor if anchor is not None else movie_id
             except Exception as exc:  # a log-sink / infra failure must not kill the queue
@@ -2249,33 +2296,78 @@ def run_batch_into(
                         index,
                         total,
                         copy.deepcopy(
-                            MovieResult(job=job, stages=dict(rec.stages), donor_side=donor_side)
+                            MovieResult(job, dict(rec.stages), donor_side, rec.n_molecules)
                         ),
                     )
 
-        _finish_project(
-            project,
-            recorders,
-            log=log,
-            policy=policy,
-            idealize=idealize,
-            idealize_kwargs=idealize_kwargs,
-            supervision=supervision,
-            deferred=idealize_deferred,
-            correct=_correct,
-            run_idealize=_idealize,
-            stamp_provenance=stamp_provenance,
-            stamp_safe=stamp_safe,
-            anchor=anchor,
-        )
+        # Each append marked the project stages unfinished, so the run that resumes a
+        # cancelled one does them (#1243).
+        stopped = _cancelled(cancel)
+        if not stopped:
+            _finish_project(
+                project,
+                recorders,
+                log=log,
+                policy=policy,
+                idealize=idealize,
+                idealize_kwargs=idealize_kwargs,
+                supervision=supervision,
+                deferred=idealize_deferred,
+                correct=_correct,
+                run_idealize=_idealize,
+                stamp_provenance=stamp_provenance,
+                stamp_safe=stamp_safe,
+                anchor=anchor,
+                guard=guard,
+                cancel=cancel,
+            )
+            # A cancel that came too late to defer the idealization stopped nothing.
+            stopped = _cancelled(cancel) and any(
+                (sr := rec.stages.get(STAGE_IDEALIZE)) is not None and sr.status == STATUS_DEFERRED
+                for rec in recorders
+            )
         results = [
-            MovieResult(job=rec.job, stages=dict(rec.stages), donor_side=donor_side)
+            MovieResult(rec.job, dict(rec.stages), donor_side, rec.n_molecules)
             for rec, donor_side in zip(recorders, donor_sides, strict=True)
         ]
     finally:
         if own_log:
             log.close()
-    return BatchSummary(results=results, policy=policy, idealize_requested=idealize)
+    return BatchSummary(
+        results=results,
+        policy=policy,
+        idealize_requested=idealize,
+        cancelled=stopped,
+        n_not_reached=len(jobs) - len(results),
+    )
+
+
+def _cancelled(cancel: Any) -> bool:
+    """Whether the token ``cancel``, if any, was asked to stop the run (#645)."""
+    return cancel is not None and bool(cancel.cancelled)
+
+
+def _watch(cancel: Any, progress: BatchProgress | None) -> dict[str, Any]:
+    """Return the ``cancel`` and ``on_stage`` arguments of one movie's extraction (#645)."""
+    watch: dict[str, Any] = {} if cancel is None else {"cancel": cancel}
+    tell = getattr(progress, "extract_stage", None)
+    if tell is not None:
+
+        def on_stage(name: str, done: int, total: int) -> None:
+            with contextlib.suppress(Exception):
+                tell(name, done, total)
+
+        watch["on_stage"] = on_stage
+    return watch
+
+
+def _writer_lock(
+    project: Path, guard: Callable[[], None] | None
+) -> contextlib.AbstractContextManager[Callable[[], None]]:
+    """Hold ``project``'s writer lock for one write, or use the caller's ``guard`` of it (#645)."""
+    from tether.project.lock import publish_lock  # noqa: PLC0415
+
+    return publish_lock(project) if guard is None else contextlib.nullcontext(guard)
 
 
 def _finish_project(
@@ -2293,6 +2385,8 @@ def _finish_project(
     stamp_provenance: bool,
     stamp_safe: bool,
     anchor: str | None = None,
+    guard: Callable[[], None] | None = None,
+    cancel: Any = None,
 ) -> None:
     """Run the project's correct and idealize stages and stamp it, under its writer lock.
 
@@ -2304,16 +2398,14 @@ def _finish_project(
     ``stamp_safe`` is false when the run may have lost the project path to another
     writer; nothing is then stamped. Otherwise the movies each stage covers are always
     recorded, and the rest of the provenance stamp only with ``stamp_provenance``
-    (#1243).
+    (#1243). With ``guard`` the caller of the run holds the lock (#645).
     """
-    from tether.project.lock import publish_lock  # noqa: PLC0415
-
     # Claim the project whenever a movie of the run went into it, whether or not the
     # path is there now: a project that another writer creates or replaces in the
     # meantime is then never read or written by the stages without the lock.
     in_project = any((sr := r.stages.get(STAGE_EXTRACT)) and sr.ok for r in recorders)
     scope: contextlib.AbstractContextManager[Callable[[], None] | None]
-    scope = publish_lock(project) if in_project else contextlib.nullcontext()
+    scope = _writer_lock(project, guard) if in_project else contextlib.nullcontext()
     try:
         with scope as guard:
             if guard is not None:
@@ -2332,6 +2424,7 @@ def _finish_project(
                 run_idealize=run_idealize,
                 ownership_guard=guard,
                 anchor=anchor,
+                cancel=cancel,
             )
             if outcome is not None and stamp_safe and guard is not None:
                 project_stages, covered = outcome
@@ -2384,6 +2477,8 @@ def _do_append(
     create: Callable[..., Any],
     append: Callable[..., Any],
     anchor: str | None = None,
+    guard: Callable[[], None] | None = None,
+    watch: dict[str, Any] | None = None,
 ) -> str | None:
     """Run (or skip) one movie's extract stage into ``project``; return its ``movie_id``.
 
@@ -2391,9 +2486,12 @@ def _do_append(
     is the first movie the run put into the project or found there; once it is set the
     project is never created again, and a skip, or the append under the writer lock,
     refuses a project that no longer holds it ([`refuse_replaced_project`][], #1777).
+    ``guard`` is the caller's check of the writer lock, and ``watch`` holds the ``cancel``
+    and ``on_stage`` of the extraction (#645); a cancelled one records no stage.
     """
     from tether.project.batch_inputs import _is_free  # noqa: PLC0415
 
+    watch = watch or {}
     refused = _refused_reader(job)  # before the project is read, as in _do_extract
     if refused is not None:
         rec.record(STAGE_EXTRACT, STATUS_FAILED, error=refused)
@@ -2416,7 +2514,8 @@ def _do_append(
                 return None
         return _skip_present(rec, project, existing)
     refuse = policy == POLICY_FAIL
-    creating = anchor is None and _is_free(project)
+    # A caller that holds the lock has the project open: one that is gone is not made again.
+    creating = guard is None and anchor is None and _is_free(project)
     try:
         if creating:
             # A new path is published only while it is still absent, so no lock is
@@ -2430,16 +2529,15 @@ def _do_append(
                 refuse_over_gate=refuse,
                 **job.steps_kwargs(),
                 **job.pair_kwargs(),
+                **watch,
             )
         else:
-            from tether.project.lock import publish_lock  # noqa: PLC0415
-
-            with publish_lock(project) as guard:
+            with _writer_lock(project, guard) as held:
                 # Another writer may have replaced the project, or appended this movie,
                 # since the reads above; both are read again now that nobody else can.
                 # The append itself marks the project stages unfinished, in the publish
                 # that adds the movie (#1243).
-                guard()
+                held()
                 if anchor is not None:
                     refuse_replaced_project(project, anchor)
                 _assert_output_not_newer(project)
@@ -2451,14 +2549,17 @@ def _do_append(
                         options=options,
                         tmap=job.tmap,
                         tdat=job.tdat,
-                        publish_guard=guard,
+                        publish_guard=held,
                         refuse_over_gate=refuse,
                         **job.steps_kwargs(),
                         **job.pair_kwargs(),
+                        **watch,
                     )
             if existing is not None:
                 return _skip_present(rec, project, existing)
     except Exception as exc:  # ExtractionError, a lost lock, any lower-level failure
+        if _cancelled(watch.get("cancel")):
+            return None
         if creating and not _is_free(project):
             # An unguarded creation may have lost a race to another writer whose project
             # now sits at the path; the run must not stamp that one.
@@ -2472,6 +2573,7 @@ def _do_append(
     if getattr(summary, "low_confidence_registration", False):
         detail += f"; low-confidence registration {_FLAG_MARK}"
     rec.movie_sha256 = getattr(summary, "movie_sha256", None)
+    rec.n_molecules = getattr(summary, "n_molecules", None)
     rec.record(STAGE_EXTRACT, STATUS_DONE, detail=detail)
     return str(getattr(summary, "movie_id", "")) or None
 
@@ -2579,6 +2681,7 @@ def _project_stages(
     run_idealize: Callable[..., Any],
     ownership_guard: Callable[[], None] | None = None,
     anchor: str | None = None,
+    cancel: Any = None,
 ) -> tuple[dict[str, StageResult], dict[str, str]] | None:
     """Correct and idealize ``project`` once, and give each movie's recorder the outcome.
 
@@ -2656,18 +2759,24 @@ def _project_stages(
         rerun=stale(STAGE_CORRECT),
     )
     corrected_now = project_rec.stages[STAGE_CORRECT].status == STATUS_DONE
-    _do_idealize(
-        project_job,
-        project_rec,
-        upstream_ok=correct_ok,
-        idealize=idealize,
-        idealize_kwargs=idealize_kwargs,
-        runner=run_idealize,
-        supervision=supervision,
-        deferred=deferred,
-        ownership_guard=ownership_guard,
-        rerun=corrected_now or stale(STAGE_IDEALIZE),
-    )
+    refit = corrected_now or stale(STAGE_IDEALIZE)
+    if idealize and correct_ok and _cancelled(cancel) and (refit or not _is_idealized(project)):
+        project_rec.record(
+            STAGE_IDEALIZE, STATUS_DEFERRED, detail="cancelled — deferred to a later run"
+        )
+    else:
+        _do_idealize(
+            project_job,
+            project_rec,
+            upstream_ok=correct_ok,
+            idealize=idealize,
+            idealize_kwargs=idealize_kwargs,
+            runner=run_idealize,
+            supervision=supervision,
+            deferred=deferred,
+            ownership_guard=ownership_guard,
+            rerun=refit,
+        )
     for rec in in_project:
         rec.stages[STAGE_CORRECT] = project_rec.stages[STAGE_CORRECT]
         rec.stages[STAGE_IDEALIZE] = project_rec.stages[STAGE_IDEALIZE]

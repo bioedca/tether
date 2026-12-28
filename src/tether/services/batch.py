@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
@@ -35,7 +36,15 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from tether.project.batch import BatchSummary, MovieJob, MovieResult
     from tether.project.extract import ExtractOptions
 
-__all__ = ["BatchPlan", "BatchRequest", "BatchResult", "PlannedMovie", "plan", "run"]
+__all__ = [
+    "BatchPlan",
+    "BatchRequest",
+    "BatchResult",
+    "PlannedMovie",
+    "movie_files",
+    "plan",
+    "run",
+]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -240,7 +249,9 @@ class _Progress(Protocol):
     """What ``run`` needs of a progress observer.
 
     [`BatchProgress`][tether.project.batch.BatchProgress] provides it. It is written out
-    here so that this module imports no part of the core (ADR-0100).
+    here so that this module imports no part of the core (ADR-0100). An observer that has
+    ``extract_stage(name, done, total)`` too is told each stage of an extraction into one
+    project (#645).
     """
 
     def run_started(
@@ -413,6 +424,21 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
         )
         for (movie, acceptor), stem in zip(inputs, stems, strict=True)
     ]
+
+
+def movie_files(arguments: Sequence[str]) -> tuple[Path, ...]:
+    """Return the movie files that ``arguments`` give, once each, in the order of a run (#645).
+
+    Each argument is a file, a folder or a pattern, read as ``movies`` of
+    [`BatchRequest`][] is. Raises [`RequestRefused`][tether.services.base.RequestRefused]
+    for one that gives no movie.
+    """
+    from tether.project.batch_inputs import MovieArgumentError, expand_inputs
+
+    try:
+        return tuple(movie for movie, _ in expand_inputs(arguments))
+    except MovieArgumentError as exc:
+        raise RequestRefused(str(exc)) from exc
 
 
 def _out_dir(request: BatchRequest) -> Path:
@@ -598,7 +624,12 @@ def plan(request: BatchRequest) -> BatchPlan:
 
 
 def run(
-    request: BatchRequest, *, progress: _Progress | None = None, movie_root: Path | None = None
+    request: BatchRequest,
+    *,
+    progress: _Progress | None = None,
+    movie_root: Path | None = None,
+    guard: Callable[[], None] | None = None,
+    cancel: Any = None,
 ) -> BatchResult:
     """Run *request*.
 
@@ -608,6 +639,12 @@ def run(
     exception it raises is swallowed and costs no movie a stage.
 
     *movie_root* is the literal directory for relative movie arguments in a recipe.
+
+    *guard* and *cancel* are for a run with ``into`` (#645). *guard* is the check of the
+    writer lock that the caller holds on that project, and the run then takes no lock of its
+    own. *cancel* is a token that stops the run between two stages of an extraction; the
+    summary then says that the run was cancelled, and a later run of the same request does
+    the rest. Both are as [`run_batch_into`][tether.project.batch.run_batch_into] takes them.
 
     Raises [`RequestRefused`][tether.services.base.RequestRefused] before any movie is read
     and before anything is written when the policy, the supervision settings or the
@@ -627,6 +664,8 @@ def run(
     from tether.project.batch import BatchLog, run_batch, run_batch_into
 
     extract_options, supervision = _settings(request)
+    if request.into is None and (guard is not None or cancel is not None):
+        raise RequestRefused("only a run with --into takes a writer-lock check or a cancel")
     out_dir = _out_dir(request)
     jobs = _jobs(request, out_dir, movie_root)
     try:
@@ -664,6 +703,8 @@ def run(
                     supervision=supervision,
                     log=log,
                     progress=progress,
+                    guard=guard,
+                    cancel=cancel,
                 )
             else:
                 summary = run_batch(
