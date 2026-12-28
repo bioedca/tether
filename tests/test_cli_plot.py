@@ -12,6 +12,7 @@ The tests check:
 * one composition is drawn for another project: each series is its filter, run there. A series
   with no filter, and a series that a project cannot give, are errors;
 * a frozen version of an analysis set gives the series, and the project gets a result snapshot;
+* the files of an earlier figure of the same name stay, and the command names them;
 * the format, the files that exist, the exit codes and the escaping of the printed text.
 """
 
@@ -426,7 +427,8 @@ def test_files_that_exist_are_replaced_only_with_force(one, tmp_path, capsys) ->
     out.write_text("mine", encoding="utf-8")
     capsys.readouterr()
     assert main(argv) == 2
-    assert "fig.svg, fig.provenance.json exists; give --force" in capsys.readouterr().err
+    refused = "fig.svg, fig.provenance.json exists; give another name, or --force"
+    assert refused in capsys.readouterr().err
     assert out.read_text(encoding="utf-8") == "mine"
     assert main([*argv, "--force"]) == 0
     assert out.read_bytes().startswith(b"<?xml")
@@ -440,12 +442,56 @@ def test_files_that_exist_are_replaced_only_with_force(one, tmp_path, capsys) ->
     assert _files(other) == {"fig.csv": b"mine"}
 
 
+LEFT = (
+    "Not replaced: {}. fig.provenance.json describes only the new figure, not these files. To "
+    "keep the files of each figure together, give each figure its own name."
+)
+
+
+def test_the_files_of_an_earlier_figure_stay_and_are_named(one, tmp_path, capsys) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    # Figure A with its numbers, whose header names fig.provenance.json.
+    assert main(["plot", _saved(one), "-o", str(out / "fig.pdf"), "--data-csv"]) == 0
+    assert "Not replaced" not in capsys.readouterr().err
+    earlier = _files(out)
+    # Not of figure A: a table of the figure "fig.v2", and a file of the user's own.
+    (out / "fig.v2.csv").write_text("# provenance: fig.v2.provenance.json\nx\n", encoding="utf-8")
+    (out / "fig.v2.provenance.json").write_text("{}", encoding="utf-8")
+    (out / "fig.notes.csv").write_text("day,note\n", encoding="utf-8")
+
+    # Figure B, another plot, under the same name.
+    argv = ["plot", _saved(one, STATES_PLOT), "-o", str(out / "fig.svg")]
+    assert main(argv) == 2
+    assert "give another name, or --force" in capsys.readouterr().err
+    assert {name: _files(out)[name] for name in earlier} == earlier
+    assert main([*argv, "--force"]) == 0
+    assert f"  warning: {LEFT.format('fig.pdf, fig.csv')}\n" in capsys.readouterr().err
+    now = _files(out)
+    assert (now["fig.pdf"], now["fig.csv"]) == (earlier["fig.pdf"], earlier["fig.csv"])
+    assert json.loads(now["fig.provenance.json"])["tether_export"] == f"plot:{STATES_PLOT}"
+
+    # An export that writes all of these files leaves none behind.
+    result = _plot(argv[1], out / "fig", formats=("pdf", "svg"), data_csv=True, overwrite=True)
+    assert result.left_behind == ()
+
+
+def test_a_figure_of_a_set_names_the_files_that_stay(with_set, tmp_path) -> None:
+    _plot(_saved(with_set, DWELL), tmp_path / "out" / "fig.pdf", data_csv=True)
+    tables = {p.name for p in (tmp_path / "out").glob("*.csv")}
+    composition = _saved(with_set, STATES_PLOT)
+    result = _plot(composition, tmp_path / "out" / "fig.svg", analysis_set="WT", overwrite=True)
+    written = {p.name for p in result.files.data_paths.values()}
+    assert tables - written  # a dwell-time plot has a table that the other plot does not have
+    assert {p.name for p in result.left_behind} == {"fig.pdf"} | (tables - written)
+
+
 def test_a_refused_figure_of_a_set_stores_no_snapshot(with_set, tmp_path) -> None:
     composition = _saved(with_set, STATES_PLOT)
     out = tmp_path / "out"
     out.mkdir()
     (out / "fig.csv").write_text("mine", encoding="utf-8")
-    with pytest.raises(RequestRefused, match="fig.csv exists; give --force"):
+    with pytest.raises(RequestRefused, match="fig.csv exists; give another name, or --force"):
         _plot(composition, out / "fig.svg", analysis_set="WT")
     assert _files(out) == {"fig.csv": b"mine"}
     assert snap.read_result_snapshots(with_set) == []

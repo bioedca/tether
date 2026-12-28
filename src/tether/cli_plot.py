@@ -139,6 +139,7 @@ def run_plot(args: argparse.Namespace) -> int:
         _warn_apparent_e,
         _warn_conflict_copies,
     )
+    from tether.services.exports import left_behind_text  # noqa: PLC0415
     from tether.services.plots import APPARENT_E_PLOTS  # noqa: PLC0415
 
     try:
@@ -147,7 +148,9 @@ def run_plot(args: argparse.Namespace) -> int:
         print(*_printable_lines([f"tether plot: {exc}"]), file=sys.stderr)
         return 2 if isinstance(exc, RequestRefused) else 1
     print("\n".join(_printable_lines(_report(result))))
-    for line in _printable_lines([f"  warning: {w}" for w in result.outcome.warnings]):
+    left = left_behind_text(result.files.stem, result.left_behind)
+    warnings = [*result.outcome.warnings, *([left] if left else [])]
+    for line in _printable_lines([f"  warning: {w}" for w in warnings]):
         print(line, file=sys.stderr)
     _warn_conflict_copies(result.composition.project_path)
     if result.outcome.plot_id in APPARENT_E_PLOTS and result.composition.efficiency != "corrected":

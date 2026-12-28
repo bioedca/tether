@@ -71,7 +71,9 @@ __all__ = [
     "export_plot",
     "figure_files",
     "figure_stem",
+    "files_left_behind",
     "include_rejected_default",
+    "left_behind_text",
     "run_export",
     "run_plot",
     "with_suffix",
@@ -404,7 +406,9 @@ def _refuse_existing(targets: Iterable[Path]) -> None:
     """Raise ``FileExistsError`` when one of ``targets`` exists, and name them all."""
     taken = [target.name for target in targets if os.path.lexists(target)]
     if taken:
-        raise FileExistsError(f"{', '.join(taken)} exists; give --force to replace it")
+        raise FileExistsError(
+            f"{', '.join(taken)} exists; give another name, or --force to replace it"
+        )
 
 
 def _drop(kept: list[tuple[Path, Path]]) -> None:
@@ -442,6 +446,59 @@ def figure_files(out_stem: str | os.PathLike[str]) -> tuple[Path, ...]:
     """Return the files that [`export_plot`][] writes at ``out_stem``."""
     stem = Path(out_stem)
     return tuple(stem.with_name(stem.name + ending) for ending in _FIGURE_ENDINGS)
+
+
+def files_left_behind(
+    out_stem: str | os.PathLike[str], written: Iterable[Path]
+) -> tuple[Path, ...]:
+    """Return the files of an earlier export at ``out_stem`` that are not in ``written``.
+
+    An export to a name that is in use replaces the provenance file, and only the files that it
+    writes itself. A figure in another format and a data table of the earlier figure stay beside
+    a provenance file that does not describe them. A CSV file counts only when its header names
+    that provenance file, so a file of your own does not. Call it after an export with the files
+    it wrote, or before one with the files it will write. Nothing is changed or deleted.
+    """
+    stem, names = Path(out_stem), {path.name for path in written}
+    *figures, provenance = figure_files(stem)
+    left = [path for path in figures if path.name not in names and path.is_file()]
+    with contextlib.suppress(OSError):  # a folder that cannot be listed: the figures only
+        left += sorted(
+            path
+            for path in stem.absolute().parent.iterdir()
+            if path.name not in names
+            and _is_data_table(path.name, stem.name)
+            and _names_provenance(path, provenance)
+        )
+    return tuple(left)
+
+
+def _names_provenance(table: Path, provenance: Path) -> bool:
+    """Whether the header of the data table ``table`` names the file ``provenance``."""
+    key = "# provenance: "
+    try:
+        with table.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if not line.startswith("#"):
+                    break
+                if line.startswith(key):
+                    named = table.with_name(line.removeprefix(key).rstrip("\r\n"))
+                    return os.path.samefile(named, provenance)
+    except (OSError, ValueError):  # not readable, or the header names no file
+        pass
+    return False
+
+
+def left_behind_text(out_stem: str | os.PathLike[str], left: Iterable[Path]) -> str:
+    """Return the warning for the files of [`files_left_behind`][], or ``""`` for none."""
+    names = ", ".join(path.name for path in left)
+    if not names:
+        return ""
+    return (
+        f"Not replaced: {names}. {figure_files(out_stem)[-1].name} describes only the new "
+        "figure, not these files. To keep the files of each figure together, give each figure "
+        "its own name."
+    )
 
 
 #: The height that the layout leaves free for the stamp of ``export_figure``: one line of
@@ -488,8 +545,9 @@ def export_plot(
 
     The files are written to a temporary folder beside the destination and then moved into
     place, so a failed export leaves the earlier files as they were. Files with the same names
-    are replaced: ask first ([`figure_files`][]), or pass ``overwrite=False``. A file of
-    another format from an earlier export stays, and the provenance file does not name it.
+    are replaced: ask first ([`figure_files`][]), or pass ``overwrite=False``. Another file of
+    an earlier export stays, and the provenance file does not describe it:
+    [`files_left_behind`][] names such files.
 
     Raises
     ------
@@ -596,7 +654,8 @@ class PlotResult:
 
     ``composition`` is what was drawn, over the project that was drawn. ``rules`` says, by
     series label, what a finished curation did with the undecided molecules (#1927).
-    ``snapshot`` is the result snapshot of a figure of an analysis-set version.
+    ``snapshot`` is the result snapshot of a figure of an analysis-set version. ``left_behind``
+    names the files of an earlier export that stay beside the new ones ([`files_left_behind`][]).
     """
 
     files: PlotExportResult
@@ -604,6 +663,7 @@ class PlotResult:
     outcome: PlotOutcome
     rules: dict[str, str]
     snapshot: ResultSnapshot | None = None
+    left_behind: tuple[Path, ...] = ()
 
 
 def _figure_output(request: PlotRequest) -> tuple[Path, tuple[str, ...]]:
@@ -845,12 +905,17 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
             _refuse_existing(likely)  # before the draw; checked again when the files are placed
         if request.analysis_set is not None:
             actor = _actor(request.by, request.policy, "a result snapshot")
-            return _export_version(composition, project, stem, formats, request, actor, created_utc)
-        named = Path(composition.project_path)
-        if not (named.exists() and os.path.samefile(project, named)):
-            composition = _in_project(composition, project.resolve())
-        return _export_composition(composition, stem, formats, request, created_utc)
+            result = _export_version(
+                composition, project, stem, formats, request, actor, created_utc
+            )
+        else:
+            named = Path(composition.project_path)
+            if not (named.exists() and os.path.samefile(project, named)):
+                composition = _in_project(composition, project.resolve())
+            result = _export_composition(composition, stem, formats, request, created_utc)
     except FileExistsError as exc:
         raise RequestRefused(str(exc)) from exc
     except (OSError, ValueError, KeyError, LockError) as exc:
         raise CommandFailed(error_text(exc)) from exc
+    written = [*result.files.paths.values(), *result.files.data_paths.values()]
+    return replace(result, left_behind=files_left_behind(stem, written))

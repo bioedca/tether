@@ -2576,8 +2576,15 @@ out and says so. The command writes no figure.
 
 Tether prints each file that it wrote, and one line for each series. That line has the number of
 molecules read, the stale fits and the frame time. Warnings go to stderr. All the files are
-written, or none. A file of another format from an earlier export stays, and the new provenance
-file does not name it.
+written, or none.
+
+**Use a new name for each figure.** With `--force`, the command replaces only the files that it
+writes, and one of them is always the provenance file. It deletes nothing. A figure in another
+format, or a CSV file of the earlier figure, stays.
+
+The new provenance file does not describe the files that stay, although such a CSV file still
+names it. Tether names these files in a warning. To keep the files of each figure together, give
+each figure its own name.
 
 **Exit codes:**
 
