@@ -58,7 +58,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from pyqtgraph.Qt import QtGui
+    from pyqtgraph.Qt import QtGui, QtWidgets
 
 __all__ = [
     "BRAND_ART",
@@ -78,6 +78,7 @@ __all__ = [
     "contrast_ratio",
     "current",
     "figure_colors",
+    "focus_button_class",
     "heading_font",
     "icon",
     "icon_renders",
@@ -512,6 +513,45 @@ def _style_sheet(active: Theme) -> str:
         "padding: 6px; }\n"
         f'QLabel[tetherRole="error"] {{ color: {reject}; }}\n'
     )
+
+
+#: The width, in logical pixels, of the line that the buttons below draw.
+_FOCUS_LINE = 1.5
+
+
+@cache
+def focus_button_class() -> type[QtWidgets.QPushButton]:
+    """Return a ``QPushButton`` class that draws a line around its focus (#2510).
+
+    Fusion shows the keyboard focus of a push button by the color of its frame. A flat
+    button has no frame, and the frame of a default button has that color already, so
+    neither of them changes. A button of this class also draws a line in the text color
+    just inside its edge. It does so only while Qt itself would show the focus: after the
+    keyboard moved it, and not after a click. Its size stays the same.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    state = QtWidgets.QStyle.StateFlag
+    shown = state.State_HasFocus | state.State_KeyboardFocusChange
+
+    class FocusButton(QtWidgets.QPushButton):
+        def paintEvent(self, event: QtGui.QPaintEvent) -> None:  # noqa: N802 - Qt override
+            super().paintEvent(event)
+            option = QtWidgets.QStyleOptionButton()
+            self.initStyleOption(option)
+            if option.state & shown != shown:
+                return
+            painter = QtGui.QPainter(self)
+            try:
+                painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+                painter.setPen(QtGui.QPen(option.palette.buttonText(), _FOCUS_LINE))
+                edge = _FOCUS_LINE / 2 + 1  # inside the frame, which stays visible
+                area = QtCore.QRectF(self.rect()).adjusted(edge, edge, -edge, -edge)
+                painter.drawRoundedRect(area, 2, 2)
+            finally:
+                painter.end()
+
+    return FocusButton
 
 
 # --- the heading font -------------------------------------------------------------

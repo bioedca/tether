@@ -452,9 +452,9 @@ def export_plot(
     ``<stem>.svg``, ``<stem>.png`` and ``<stem>.provenance.json`` with the parameters of the
     outcome ([`export_parameters`][tether.services.plots.PlotOutcome.export_parameters]): for
     each series, its stale-fit choice and its frame time with the source. The project is named
-    by its file name only, and it is not read. ``export_figure`` draws the footer on the figure,
-    so export each outcome once. With a fixed ``created_utc``, an equal outcome gives the same
-    files again.
+    by its file name only, and it is not read. ``export_figure`` draws its stamp on a figure that
+    shows no footer, so export each outcome once. With a fixed ``created_utc``, an equal outcome
+    gives the same files again.
 
     The files are written to a temporary folder beside the destination and then moved into
     place, so a failed export leaves the earlier files as they were. Files with the same names

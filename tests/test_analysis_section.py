@@ -51,11 +51,13 @@ import importlib.util
 import shutil
 import threading
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import test_shell_idealize_project as fits
+from test_analysis_footer import drawn_footer
 from test_scan import _request as _scan_request
 from test_scan import frozen  # noqa: F401
 from test_scan import sidecar as scan_sidecar  # noqa: F401
@@ -425,6 +427,55 @@ def test_a_new_project_empties_the_layer_list(section, modelled, tmp_path) -> No
     section.set_project(None)
     assert section.series == () and section.layers.count() == 0
     assert section.empty_text == "Open a project to draw a plot."
+
+
+@pytest.mark.parametrize("then", ["another", "the-same", "closed"])
+def test_the_line_under_the_composition_buttons_goes_with_its_project(
+    section, modelled, tmp_path, then
+) -> None:
+    path, _keys = modelled
+    other = tmp_path / "other.tether"
+    shutil.copy(path, other)
+    section.set_project(path)
+    out = tmp_path / "frames.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert section.open_composition(out) is not None, section.notice_text
+    opened = section.notice_text
+    assert opened.startswith("Opened frames.json")
+    # A change in the open project keeps the line.
+    section.set_plot("population_transition_density")
+    section.refresh()
+    section.read_new_fit(MODEL)
+    section.refresh()
+    assert section.notice_text == opened
+
+    section.set_project({"another": other, "the-same": path, "closed": None}[then])
+    assert section.notice_text == ""
+
+
+@pytest.mark.parametrize("then", ["another", "closed"])
+def test_a_limit_still_typed_when_the_project_goes_leaves_no_line(
+    qtbot, section, dynamic_path, tmp_path, then
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    other = tmp_path / "other.tether"
+    shutil.copy(dynamic_path, other)
+    section.set_project(dynamic_path)
+    with qtbot.waitExposed(section.widget):
+        section.widget.show()
+    low, _high = section.setting_fields["x_range"]
+    low.setFocus()
+    low.lineEdit().setText("2.0")  # not entered: the box reads it when it loses the focus
+    section.set_project(other if then == "another" else None)
+    assert section.notice_text == ""
+    if then == "closed":
+        assert QtWidgets.QApplication.focusWidget() is not low
+        return
+    # The number typed for the project before is gone, so to leave the box later adds no line.
+    assert low.value() == -0.25 and section.settings == {}
+    section.plot_combo.setFocus()
+    assert section.notice_text == "" and section.settings == {}
 
 
 @pytest.mark.parametrize(
@@ -1673,7 +1724,7 @@ def _choices(combo) -> list[tuple[str, int]]:
 
 def test_the_dwell_state_chooser_lists_e_levels_in_ascending_order(section, three_levels) -> None:
     from tether.analysis.dwell import population_dwell_times
-    from tether.analysis.plot_export import render_dwell_survival
+    from tether.analysis.plot_export import render_dwell_survival, set_figure_footer
 
     path, _keys = three_levels
     section.set_project(path)
@@ -1698,6 +1749,7 @@ def test_the_dwell_state_chooser_lists_e_levels_in_ascending_order(section, thre
     np.testing.assert_array_equal(drawn.tau, expected.tau)
     np.testing.assert_array_equal(drawn.survival, expected.survival)
     reference = render_dwell_survival([(label, expected)])
+    set_figure_footer(reference, section.outcome.footer)  # each plot has one (#946)
     # The legend names the layer where the renderer says "survival" (#1975).
     named = _all_texts(reference).replace("survival single exp", f"{label} single exp")
     assert _all_texts(section.figure) == named
@@ -1764,8 +1816,6 @@ def test_the_dwell_plot_shows_the_counts_of_the_analysis_function(section, three
 
 
 def test_the_dwell_counts_name_r_squared_only_where_a_fit_is_drawn() -> None:
-    from types import SimpleNamespace
-
     from tether.gui.analysis_section import _dwell_counts
     from tether.services.plots import PlotOutcome
 
@@ -2260,6 +2310,7 @@ def test_an_export_records_the_settings_the_color_and_the_name(
         "density": True,
         "x_range": [0.0, 1.0],
         "y_range": None,
+        "footer": None,
     }
     (series,) = record["series"]
     assert (series["label"], series["display"]["color"]) == ("Wild type", "#aa00aa")
@@ -2503,6 +2554,155 @@ def test_with_no_layer_selected_the_name_and_color_say_to_select_one(
     section.label_edit.editingFinished.emit()
     assert section.label_edit.text() == ""
     assert section.series_labels == [ALL_MOLECULES]
+
+
+# --- the footer of the figure (#946) ------------------------------------------------------
+
+
+def _footer_actions(section) -> dict[str, object]:
+    return {action.text(): action for action in section.footer_button.menu().actions()}
+
+
+@pytest.fixture
+def footer_dialog(monkeypatch):
+    """Answer the dialog of *Edit footer…*: record its text, then give ``answer``."""
+    from pyqtgraph.Qt import QtWidgets
+
+    dialog = SimpleNamespace(opened=[], answer=("", True), look=lambda _dialog: None)
+
+    def answer(shown):
+        dialog.opened.append(shown.textValue())
+        dialog.look(shown)
+        text, accepted = dialog.answer
+        shown.setTextValue(text)
+        return QtWidgets.QDialog.DialogCode(int(accepted))
+
+    monkeypatch.setattr(QtWidgets.QInputDialog, "exec", answer)
+    return dialog
+
+
+def test_the_footer_can_be_edited_hidden_and_restored(section, dynamic_path, footer_dialog) -> None:
+    section.set_project(dynamic_path)
+    default = section.outcome.footer
+    assert "apparent E" in default and drawn_footer(section.figure) == default
+    button, actions = section.footer_button, _footer_actions(section)
+    assert (button.text(), actions["Show footer"].isChecked()) == ("Default", True)
+
+    footer_dialog.answer = ("Wild type at 25 °C.\n", True)
+    actions["Edit footer…"].trigger()
+    assert drawn_footer(section.figure) == "Wild type at 25 °C."
+    assert section.outcome.footer == default  # the exports keep it
+    assert button.text() == "Your text"
+
+    actions["Show footer"].trigger()
+    assert drawn_footer(section.figure) == "" and section.settings == {"footer": ""}
+    assert (button.text(), actions["Show footer"].isChecked()) == ("Hidden", False)
+    actions["Show footer"].trigger()  # the user's own text comes back
+    assert drawn_footer(section.figure) == "Wild type at 25 °C."
+
+    actions["Default footer"].trigger()
+    assert drawn_footer(section.figure) == default and section.settings == {}
+    assert footer_dialog.opened == [default]
+
+
+def test_the_footer_dialog_starts_from_the_text_and_can_be_cancelled(
+    section, dynamic_path, footer_dialog
+) -> None:
+    section.set_project(dynamic_path)
+    default = section.outcome.footer
+    section.set_setting("footer", "Mine.")
+    section.show_footer(False)
+    footer_dialog.answer = ("Not this.", False)
+    assert section.edit_footer() is None and section.settings == {"footer": ""}
+    assert footer_dialog.opened == ["Mine."]
+    # A text that is too long is refused with its reason.
+    footer_dialog.answer = ("x" * 2001, True)
+    assert section.edit_footer() is None and section.settings == {"footer": ""}
+    assert "at most 2000 characters" in section.notice_text
+    # An empty text hides the footer; the default text is the default again, not a copy of it.
+    footer_dialog.answer = (" ", True)
+    assert drawn_footer(section.edit_footer().figure) == ""
+    footer_dialog.answer = (default, True)
+    assert section.edit_footer().drawn and section.settings == {}
+    # A reset forgets the hidden text too.
+    section.set_setting("footer", "Mine.")
+    section.show_footer(False)
+    section.reset_settings()
+    section.show_footer(False)
+    assert drawn_footer(section.show_footer(True).figure) == default
+
+
+def test_the_footer_dialog_shows_the_whole_text(section, dynamic_path, footer_dialog) -> None:
+    """A footer is one long line, so the dialog wraps it (live check of #2309)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    def look(dialog) -> None:
+        dialog.show()
+        (field,) = dialog.findChildren(QtWidgets.QPlainTextEdit)
+        assert field.isVisible() and dialog.windowTitle() == "Edit footer"
+        assert field.horizontalScrollBar().maximum() == 0
+        assert field.verticalScrollBar().maximum() == 0
+        looked.append(dialog)
+
+    looked: list = []
+    footer_dialog.look, footer_dialog.answer = look, ("", False)
+    section.set_project(dynamic_path)
+    section.edit_footer()
+    assert looked and len(footer_dialog.opened[0]) > 100
+
+
+def test_tab_reaches_the_footer_button_with_the_settings_of_a_mac(
+    qtbot, section, dynamic_path
+) -> None:
+    """By default, Tab on a Mac stops at text fields and lists, and at each strong focus."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    section.set_project(dynamic_path)
+    hints = QtWidgets.QApplication.styleHints()
+    before = hints.tabFocusBehavior()
+    hints.setTabFocusBehavior(QtCore.Qt.TabFocusBehavior(3))  # text controls and lists
+    try:
+        with qtbot.waitActive(section.widget):
+            section.widget.show()
+            section.widget.activateWindow()
+        section.label_edit.setFocus()
+        reached = []
+        while (at := QtWidgets.QApplication.focusWidget()) not in reached:
+            reached.append(at)
+            qtbot.keyClick(at, QtCore.Qt.Key.Key_Tab)
+    finally:
+        hints.setTabFocusBehavior(before)
+    assert section.label_edit in reached and section.footer_button in reached
+
+
+@pytest.mark.parametrize("restore", ["menu", "dialog"])
+def test_a_restored_default_footer_forgets_the_hidden_text(
+    section, dynamic_path, footer_dialog, restore
+) -> None:
+    section.set_project(dynamic_path)
+    default = section.outcome.footer
+    section.set_setting("footer", "Mine.")
+    section.show_footer(False)
+    if restore == "menu":
+        _footer_actions(section)["Default footer"].trigger()
+    else:
+        footer_dialog.answer = (default, True)
+        section.edit_footer()
+    section.show_footer(False)
+    assert drawn_footer(section.show_footer(True).figure) == default
+
+
+def test_a_composition_keeps_the_edited_footer(section, dynamic_path, tmp_path) -> None:
+    import json
+
+    section.set_project(dynamic_path)
+    section.set_setting("footer", "Mine.")
+    out = tmp_path / "c.json"
+    assert section.save_composition(out) is not None, section.notice_text
+    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 6
+    section.show_footer(False)
+    assert section.open_composition(out) is not None, section.notice_text
+    assert drawn_footer(section.figure) == "Mine."
 
 
 # --- the plot chooser's groups, lines and reasons (#1974) ---------------------------------
@@ -3133,14 +3333,17 @@ def test_the_note_of_an_alpha_shape_is_clear_of_the_outline_and_the_title(
         assert _box(axes.title).y1 <= figure.bbox.y1
 
 
+@pytest.mark.parametrize(("footer", "texts"), [(None, 1), ("", 2)])
 @pytest.mark.parametrize("plot_id", [HISTOGRAM, HEATMAP])
 def test_the_stamp_of_an_export_is_clear_of_the_axis_label(
-    section, dynamic_path, tmp_path, plot_id
+    section, dynamic_path, tmp_path, plot_id, footer, texts
 ) -> None:
+    """The stamp is the last line of the footer (#946), or two texts when the footer is hidden."""
     from tether.analysis.plot_export import export_figure
 
     section.set_project(dynamic_path)
     section.set_plot(plot_id)
+    section.set_setting("footer", footer)
     figure = section.figure
     export_figure(
         figure,
@@ -3151,7 +3354,7 @@ def test_the_stamp_of_an_export_is_clear_of_the_axis_label(
         formats=("png",),
     )
     figure.draw_without_rendering()
-    assert len(figure.texts) == 2
+    assert len(figure.texts) == texts
     # Below it, not only beside it: a longer version or plot name would reach the label.
     label = _box(figure.axes[0].xaxis.label)
     assert all(_box(stamp).y1 < label.y0 for stamp in figure.texts)

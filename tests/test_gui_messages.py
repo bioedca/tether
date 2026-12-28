@@ -415,6 +415,265 @@ def test_space_on_the_focused_dismiss_button_dismisses_and_does_not_curate(shell
     assert shell.messages.sticky is None and button.isHidden()
 
 
+# --- the focus after a button of the status bar hides (#2504) -----------------------------
+
+_WARNING = "Drop refused: drop one .tether project file at a time"
+
+
+@pytest.fixture
+def curating(shell, qtbot, tmp_path):
+    """A shown window in Curate and correct, with three molecules and the list in focus."""
+    import numpy as np
+
+    from _analysis_store import build_store_with_channels
+
+    donor = np.random.default_rng(1).uniform(400.0, 800.0, size=(3, 12))
+    project, keys = build_store_with_channels(tmp_path, donor, donor / 2, name="focus.tether")
+    assert shell.load_project(project.path) is not None
+    shell.window.resize(1400, 900)
+    with qtbot.waitActive(shell.window):
+        shell.window.show()
+        shell.window.activateWindow()
+    shell.molecule_list.setCurrentRow(1)
+    shell.molecule_list.setFocus()
+    return SimpleNamespace(shell=shell, project=project, keys=keys)
+
+
+def _focus() -> object:
+    from pyqtgraph.Qt import QtWidgets
+
+    return QtWidgets.QApplication.focusWidget()
+
+
+def _press_button(qtbot, button, way: str) -> None:
+    """Click ``button``, or go to it with Tab from the focused control and press Space."""
+    from pyqtgraph.Qt import QtCore
+
+    if way == "click":
+        qtbot.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+        return
+    for _step in range(200):
+        qtbot.keyClick(_focus(), QtCore.Qt.Key.Key_Tab)
+        if _focus() is button:
+            break
+    assert _focus() is button
+    qtbot.keyClick(button, QtCore.Qt.Key.Key_Space)
+
+
+@pytest.mark.parametrize("way", ["click", "tab"])
+def test_a_status_bar_button_gives_the_focus_back_to_the_list(curating, qtbot, way) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    shell, center = curating.shell, curating.shell.messages
+    ran: list[str] = []
+    shell._status(_WARNING)
+    _press_button(qtbot, center.dismiss_button, way)
+    assert center.sticky is None and center.dismiss_button.isHidden()
+    assert _focus() is shell.molecule_list
+
+    center.post("Exported a.csv", Level.INFO, action=("Copy name", lambda: ran.append("copy")))
+    _press_button(qtbot, center.action_button, way)
+    assert ran == ["copy"] and center.action_button.isHidden()
+    assert _focus() is shell.molecule_list
+
+    qtbot.keyClick(_focus(), QtCore.Qt.Key.Key_Space)
+    assert curating.project.curation_label(curating.keys[1]) == 1
+    assert shell.section == "curate"
+
+
+def test_a_focused_show_warning_button_that_hides_gives_the_focus_back(curating) -> None:
+    shell, center = curating.shell, curating.shell.messages
+    shell._status(_WARNING)
+    shell._status("Molecule mol-1 (2/3)")
+    center.show_button.setFocus()
+    shell._status(_WARNING)  # the latest line is a warning again, so there is none to show
+    assert center.show_button.isHidden()
+    assert _focus() is shell.molecule_list
+
+
+def test_dismiss_gives_the_focus_back_to_the_search_box(curating, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    shell, box = curating.shell, curating.shell._molecule_view.go_to_field
+    box.setFocus()
+    shell._status(_WARNING)
+    _press_button(qtbot, shell.messages.dismiss_button, "click")
+    assert _focus() is box
+    last = shell.controller.last
+    qtbot.keyClick(_focus(), QtCore.Qt.Key.Key_Space)
+    qtbot.keyClicks(_focus(), "mol")
+    assert box.text() == " mol" and shell.controller.last == last
+
+
+def test_dismiss_gives_the_focus_to_the_main_control_when_the_earlier_one_is_gone(
+    curating, qtbot
+) -> None:
+    from pyqtgraph.Qt import QtWidgets, isQObjectAlive
+
+    shell, dismiss = curating.shell, curating.shell.messages.dismiss_button
+
+    def dismiss_after(control, change) -> None:
+        control.show()
+        control.setFocus()
+        assert _focus() is control
+        shell._status(_WARNING)
+        dismiss.setFocus()
+        change()
+        _press_button(qtbot, dismiss, "click")
+        assert dismiss.isHidden()
+
+    field = QtWidgets.QLineEdit()
+    shell._browser_panel.widget().layout().addWidget(field)
+    dismiss_after(field, field.hide)
+    assert _focus() is shell.molecule_list
+    dismiss_after(field, lambda: field.setEnabled(False))
+    assert _focus() is shell.molecule_list
+    field.setEnabled(True)
+    dismiss_after(field, lambda: _delete(field))
+    assert not isQObjectAlive(field) and _focus() is shell.molecule_list
+
+    # Behind another tab Qt moves a dock out of the window, and still calls it visible.
+    review = shell._factor_review_dock
+    inside = QtWidgets.QLineEdit(review)
+    review.raise_()
+    qtbot.waitUntil(lambda: review.geometry().right() > 0, timeout=5000)
+    dismiss_after(inside, shell._browser_dock.raise_)
+    assert _focus() is shell.molecule_list
+
+    # With the list behind that tab, the trace view of the page is next.
+    dismiss_after(shell.molecule_list, review.raise_)
+    assert shell.section_page("curate").isAncestorOf(_focus())
+
+    # A section with no molecule list: the first control of its page.
+    dismiss_after(shell.molecule_list, lambda: shell.set_section("analyze"))
+    assert shell.section_page("analyze").isAncestorOf(_focus())
+
+
+def _delete(widget) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    widget.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(widget, QtCore.QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("used", ["", "key", "click", "click in a table"])
+def test_dismiss_gives_the_focus_back_to_a_control_in_a_floating_dock(
+    curating, qtbot, used
+) -> None:
+    """The click makes the main window active first, which moves the focus to its last control."""
+    from pyqtgraph import GraphicsLayoutWidget
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    shell = curating.shell
+    # The plots, which a click on the trace view gives the focus to. They pass the click on to
+    # their parent, and a table does not.
+    last = shell.trace_dock.widget.findChild(GraphicsLayoutWidget)
+    if used == "click in a table":
+        shell.messages_dock.show()
+        last = shell.messages_panel.table
+    shell._browser_dock.setFloating(True)
+    box = shell._molecule_view.go_to_field
+    floating = box.window()
+    assert floating is not shell.window
+    shell.window.activateWindow()
+    last.setFocus()
+    qtbot.waitUntil(lambda: _focus() is last, timeout=5000)
+    floating.activateWindow()
+    box.setFocus()
+    qtbot.waitUntil(lambda: _focus() is box, timeout=5000)
+    shell._status(_WARNING)
+
+    shell.window.activateWindow()
+    qtbot.waitUntil(lambda: _focus() is last, timeout=5000)
+    if used == "key":
+        qtbot.keyClick(last, QtCore.Qt.Key.Key_Space)  # a curation key
+    elif used:
+        qtbot.mouseClick(last.viewport(), QtCore.Qt.MouseButton.LeftButton)
+    _press_button(qtbot, shell.messages.dismiss_button, "click")
+    if used:  # the person was at that control, after all
+        assert _focus() is last
+        return
+    qtbot.waitUntil(lambda: QtWidgets.QApplication.activeWindow() is floating, timeout=5000)
+    assert _focus() is box
+
+
+@pytest.mark.parametrize("active", ["before the click", "after the click"])
+def test_a_desktop_that_keeps_a_floating_dock_inactive_leaves_the_keys_here(
+    curating, qtbot, monkeypatch, active
+) -> None:
+    """Sway refuses by default to activate a window that asks for it."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    shell, box = curating.shell, curating.shell._molecule_view.go_to_field
+    shell._browser_dock.setFloating(True)
+    floating = box.window()
+    floating.activateWindow()
+    box.setFocus()
+    qtbot.waitUntil(lambda: _focus() is box, timeout=5000)
+    shell._status(_WARNING)
+    asked: list[bool] = []
+    monkeypatch.setattr(floating, "activateWindow", lambda: asked.append(True))
+
+    def main_is_active() -> bool:
+        return QtWidgets.QApplication.activeWindow() is shell.window
+
+    shell.window.activateWindow()
+    if active == "before the click":
+        qtbot.waitUntil(main_is_active, timeout=5000)
+    _press_button(qtbot, shell.messages.dismiss_button, "click")
+    qtbot.waitUntil(main_is_active, timeout=5000)
+    assert asked == [True] and _focus().window() is shell.window
+    qtbot.keyClick(_focus(), QtCore.Qt.Key.Key_Space)
+    assert curating.project.curation_label(curating.keys[1]) == 1
+    assert shell.section == "curate"
+
+
+def test_a_line_that_hides_a_button_takes_no_focus_from_a_floating_dock(curating, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    shell, center = curating.shell, curating.shell.messages
+    shell._browser_dock.setFloating(True)
+    box = shell._molecule_view.go_to_field
+    earlier = shell.trace_dock.widget
+    earlier.setFocus()
+    center.post("Exported a.csv", Level.INFO, action=("Open folder", lambda: None))
+    center.action_button.setFocus()
+    box.window().activateWindow()
+    box.setFocus()
+    qtbot.waitUntil(
+        lambda: QtWidgets.QApplication.activeWindow() is box.window() and _focus() is box,
+        timeout=5000,
+    )
+    assert shell.window.focusWidget() is center.action_button  # for when the window is next used
+    shell._status("Molecule mol-1 (2/3)")
+    assert center.action_button.isHidden() and _focus() is box
+    shell.window.activateWindow()
+    qtbot.waitUntil(lambda: _focus() is not box, timeout=5000)
+    # The control of this window that had the focus before the button, not the section bar.
+    assert _focus() is earlier
+
+
+def test_a_closed_dialog_is_not_the_control_to_go_back_to(curating, qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    shell, dismiss = curating.shell, curating.shell.messages.dismiss_button
+    box = shell._molecule_view.go_to_field
+    box.setFocus()
+    shell._status(_WARNING)
+    dismiss.setFocus()
+    dialog = QtWidgets.QDialog(shell.window)
+    field = QtWidgets.QLineEdit(dialog)
+    dialog.show()
+    dialog.activateWindow()
+    field.setFocus()
+    qtbot.waitUntil(lambda: _focus() is field, timeout=5000)
+    shell.window.activateWindow()
+    qtbot.waitUntil(lambda: _focus() is dismiss, timeout=5000)
+    _press_button(qtbot, dismiss, "click")
+    assert _focus() is box
+    dialog.close()
+
+
 def test_a_cleared_status_bar_shows_the_held_warning_again(shell, qtbot) -> None:
     # A menu's status tip clears the bar when the pointer leaves an item.
     bar = shell.window.statusBar()

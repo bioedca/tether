@@ -38,6 +38,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_cli_correct import NAN, _factors  # noqa: E402, PLC2701 - a project with factors
 from test_extract_cli import _make_movie  # noqa: E402, PLC2701 - the synthetic movie
 from test_map_file import _write_beads  # noqa: E402, PLC2701 - the synthetic bead image
+from test_project_guarded_publish import (  # noqa: E402
+    _NOT_ABANDONED,  # noqa: PLC2701
+    _killed_publish,  # noqa: PLC2701
+    _lock_bytes,  # noqa: PLC2701
+    _not_an_abandoned_reservation,  # noqa: PLC2701
+)
 
 
 def _recipe(*steps: dict) -> str:
@@ -1864,3 +1870,106 @@ def test_an_approval_of_the_factors_completes_a_failed_correction_step(tmp_path,
     assert main(["run", str(path), "--resume"]) == 0
     out = capsys.readouterr().out
     assert "skipped: not run again: the approval of correction version 1, stored by Ana at" in out
+
+
+# --- the empty file of a killed publish (#2487) -----------------------------------------------
+
+#: A step of each command that creates the project ``new.tether`` from the movie ``m.tif``.
+_CREATING_STEPS = {
+    "extract": _step(movie="m.tif", output="new.tether"),
+    "import": _step("import", movies=["m.tif"], into="new.tether"),
+    "batch": _step("batch", movies=["m.tif"], into="new.tether", idealize=False),
+}
+
+
+def _entry(project: Path) -> tuple[bytes, bytes | None]:
+    return project.read_bytes(), _lock_bytes(project)
+
+
+@pytest.mark.parametrize("command", _CREATING_STEPS)
+def test_a_step_creates_the_project_that_a_killed_publish_left_empty(
+    tmp_path, capsys, command
+) -> None:
+    """The empty file is no project, so the step stores its job in the project it creates."""
+    project = _killed_publish(tmp_path)
+    _make_movie(tmp_path, name="m.tif")
+    path = _write(tmp_path, _recipe(_CREATING_STEPS[command]))
+
+    assert main(["run", str(path)]) == 0, capsys.readouterr().out
+
+    (job,) = read_jobs(project)
+    assert job.command == command and job.state is JobState.DONE
+    assert _lock_bytes(project) is None
+
+
+@pytest.mark.parametrize("command", _CREATING_STEPS)
+def test_a_step_that_fails_beside_a_killed_publish_gives_the_error_of_its_command(
+    tmp_path, command
+) -> None:
+    """The step fails as it does with no file at the output, and leaves the empty file."""
+    (tmp_path / "m.tif").write_bytes(b"not a movie")
+    recipe = rc.read_recipe(_write(tmp_path, _recipe(_CREATING_STEPS[command])))
+    (absent,) = rc.run_recipe(recipe).steps
+    assert absent.state == "failed" and "job" not in absent.message
+    project = _killed_publish(tmp_path)
+    left = _entry(project)
+
+    assert rc.run_recipe(recipe).steps == (absent,)
+    assert _entry(project) == left
+
+
+def test_resume_runs_a_step_that_a_killed_publish_stopped(tmp_path, capsys) -> None:
+    """The line that a failed run prints works while the empty file is still there."""
+    (tmp_path / "m.tif").write_bytes(b"not a movie")
+    path = _write(tmp_path, _recipe(_CREATING_STEPS["extract"]))
+    project = _killed_publish(tmp_path)
+    left = _entry(project)
+    assert main(["run", str(path)]) == 1
+    _make_movie(tmp_path, name="m.tif")
+
+    assert main(["run", str(path), "--dry-run", "--resume"]) == 0
+    assert _entry(project) == left
+    assert main(["run", str(path), "--resume"]) == 0, capsys.readouterr().out
+    (job,) = read_jobs(project)
+    assert job.state is JobState.DONE
+
+
+def test_the_steps_that_create_a_project_are_the_commands_with_an_output_project() -> None:
+    fields = {e.name: e.request_type.PROJECT_FIELD for e in registry.COMMANDS}
+    creating = {name for name, field in fields.items() if field not in (None, "project")}
+    assert creating == set(_CREATING_STEPS) == rc._CREATES_PROJECT
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        _step("map", source="beads.tif", output="beads.npz", project="new.tether"),
+        _step("idealize", project="new.tether"),
+    ],
+    ids=["map", "idealize"],
+)
+def test_a_step_that_needs_a_project_does_not_run_beside_a_killed_publish(
+    tmp_path, capsys, step
+) -> None:
+    """Its command cannot create the project, so it fails before it writes anything."""
+    _write_beads(tmp_path / "beads.tif")
+    path = _write(tmp_path, _recipe(step))
+    project = _killed_publish(tmp_path)
+    left, names = _entry(project), sorted(os.listdir(tmp_path))
+
+    for resume in ([], ["--resume"]):
+        assert main(["run", str(path), *resume]) == 1
+        assert "cannot store the job of the step" in capsys.readouterr().out
+        assert _entry(project) == left
+        assert sorted(os.listdir(tmp_path)) == names
+
+
+@pytest.mark.parametrize("case", _NOT_ABANDONED)
+def test_a_step_still_fails_at_any_other_entry_and_leaves_it(tmp_path, capsys, case) -> None:
+    _make_movie(tmp_path, name="m.tif")
+    path = _write(tmp_path, _recipe(_CREATING_STEPS["extract"]))
+    with _not_an_abandoned_reservation(case, tmp_path) as project:
+        before = _entry(project)
+        assert main(["run", str(path)]) == 1
+        assert "cannot store the job of the step" in capsys.readouterr().out
+        assert _entry(project) == before

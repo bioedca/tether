@@ -51,6 +51,10 @@ owner-curator. The UC3 loop is again in parts, so that no file is open while a m
 3. [`save_retrain`][] saves the model under its lock and records it in the project's
    ``/models`` ([`tether.project.model_artifact.ModelWriter.save`][]).
 
+The waiting seed of the condition, if the project holds one
+([`tether.project.pending_seeds`][]), goes into the first model that is saved after it
+(#1992, ADR-0182): [`read_retrain`][] reads it and [`save_retrain`][] settles it.
+
 The three parts give the model of
 [`train_condition_model`][tether.project.condition_model.train_condition_model] or
 [`retrain_condition_model`][tether.project.condition_model.retrain_condition_model] for the
@@ -68,9 +72,11 @@ and its command-line route is a later issue.
 
 from __future__ import annotations
 
+import logging
 import math
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -80,6 +86,7 @@ if TYPE_CHECKING:
     from tether.ml.persistence import PortableRankerModel, SeedRecord
     from tether.project.condition_model import ConditionTrainingSet
     from tether.project.gbranking import ScoringInputs
+    from tether.project.lock import LockInfo
     from tether.project.model_artifact import ModelWriter
 
 __all__ = [
@@ -103,6 +110,7 @@ __all__ = [
     "fit_presort",
     "fit_retrain",
     "format_value",
+    "load_chosen_model",
     "model_scores",
     "open_model_sessions",
     "presorted_rows",
@@ -113,6 +121,8 @@ __all__ = [
     "save_retrain",
     "similar_traces",
 ]
+
+_log = logging.getLogger(__name__)
 
 #: ``feature name -> (label, unit)`` for the panel beside the trace, in the order of
 #: [`FEATURE_NAMES`][tether.ml.features.FEATURE_NAMES]. A feature that a newer cache records
@@ -442,15 +452,42 @@ MODEL_SUFFIX = ".tethermodel"
 _MIN_EACH_CLASS = 1
 
 
+#: The names that Windows keeps for devices. It opens the device also when an extension follows.
+_WINDOWS_DEVICES = frozenset(
+    ("CON", "PRN", "AUX", "NUL", *(f"{port}{n}" for port in ("COM", "LPT") for n in "123456789¹²³"))
+)
+
+
 def default_model_path(project_path: str | Path, condition_id: str) -> Path:
     """Return the model file of ``condition_id`` when the project names none: beside it.
 
     ``<project folder>/<condition_id>.tethermodel``, with each character that a file name
-    cannot hold replaced by ``_``. A project of the same condition in the same folder finds
-    the same file, so one condition's model serves each of them (ADR-0035).
+    cannot hold replaced by ``_``, and with ``_`` before a name that Windows keeps for a device,
+    such as ``NUL`` (on every system, so that they all find the same file). A project of the
+    same condition in the same folder finds the same file, so one condition's model serves each
+    of them (ADR-0035).
     """
     safe = "".join(c if c.isalnum() or c in "-_.+" else "_" for c in str(condition_id))
-    return Path(project_path).absolute().parent / f"{safe.strip('.') or 'condition'}{MODEL_SUFFIX}"
+    name = safe.strip(".") or "condition"
+    if name.partition(".")[0].upper() in _WINDOWS_DEVICES:
+        name = f"_{name}"
+    return Path(project_path).absolute().parent / f"{name}{MODEL_SUFFIX}"
+
+
+def _local_minute(when: datetime) -> str:
+    """Return ``when`` to the minute in the time of this computer, with its zone's name."""
+    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
+        when = when.astimezone()
+    return when.strftime("%Y-%m-%d %H:%M %Z")
+
+
+def _stored_minute(stamp: str) -> str:
+    """Return [`_local_minute`][] of a stored UTC ``stamp``, or ``stamp`` if it is no time."""
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    return _local_minute(when if when.tzinfo is not None else when.replace(tzinfo=UTC))
 
 
 def _owner_text(exc: BaseException) -> str:
@@ -464,16 +501,24 @@ def _owner_text(exc: BaseException) -> str:
     owner = getattr(exc, "owner", None)
     if owner is None:
         return "another session holds the model's lock"
-    when = owner.acquired_at()
-    with suppress(OverflowError, OSError, ValueError):  # a stamp the platform cannot convert
-        when = when.astimezone()
-    renewed = when.strftime("%Y-%m-%d %H:%M %Z")
+    renewed = _local_minute(owner.acquired_at())
     if getattr(exc, "stale", False):
         renewed += f", more than {DEFAULT_STALENESS_TIMEOUT_S / 60:.0f} minutes ago"
     return (
         f"{owner.user}@{owner.host} holds the model's lock (last renewed {renewed}), "
         "and only that session can save the model"
     )
+
+
+def _loss_text(exc: BaseException) -> str:
+    """Return why this session lost the model's lock, naming who holds it now (#2472)."""
+    from tether.project.lock import LockedError  # noqa: PLC0415
+
+    if not isinstance(exc, LockedError):
+        return str(exc)
+    if exc.owner is not None:
+        return _owner_text(exc)
+    return "its lock file cannot be read" if exc.corrupt else "its lock file is gone"
 
 
 class ModelSession:
@@ -533,6 +578,8 @@ class ModelSession:
         self._writable = writable
         self._stack = ExitStack()
         self._writer: ModelWriter | None = None
+        #: The model file and the lock record of a release that failed, for a retry (#1897).
+        self._unreleased: tuple[Path, LockInfo] | None = None
 
     @classmethod
     def open(
@@ -576,6 +623,7 @@ class ModelSession:
             return True
         if not self._writable:
             return False
+        self._retry_release()  # its own lock, left by a failed release, would refuse it
         try:
             self._writer = self._stack.enter_context(model_writer(self.path))
         except LockedError as exc:
@@ -698,7 +746,7 @@ class ModelSession:
             )
             lines.append(f"Model loaded from {self.path}.")
             lines.append(
-                f"Last trained {model.updated_utc}, on {trained} "
+                f"Last trained {_stored_minute(model.updated_utc)}, on {trained} "
                 f"({model.n_train} training rows, {model.n_retrains} retrains)."
             )
         if self.unavailable is not None:
@@ -756,12 +804,62 @@ class ModelSession:
             self._writer.refresh()
         except (LockError, OSError) as exc:
             self.close()
-            self.unavailable = f"the model's lock was lost: {exc}"
+            self.unavailable = f"the model's lock was lost: {_loss_text(exc)}"
+
+    @property
+    def release_pending(self) -> bool:
+        """Whether a lock of this session can still be on the disk because its release failed."""
+        return self._unreleased is not None
+
+    def _retry_release(self) -> None:
+        from tether.project import lock  # noqa: PLC0415
+
+        if self._unreleased is not None:
+            with suppress(OSError):
+                lock.release(*self._unreleased)  # it removes only the lock of this record
+            self._forget_released_lock()
+
+    def _forget_released_lock(self) -> None:
+        """Drop the waiting release when the lock file shows that it has nothing to do.
+
+        As for the project's lock: a file that cannot be read does not show it, and
+        ``lock.release`` returns False for one instead of raising.
+        """
+        from tether.project import lock  # noqa: PLC0415
+
+        if self._unreleased is None:
+            return
+        path, held = self._unreleased
+        with suppress(OSError, lock.LockError):
+            current = lock.read_lock(path)
+            if current is None or current.nonce != held.nonce:
+                self._unreleased = None
 
     def close(self) -> None:
-        """Release the model file's lock, if this session holds it."""
-        self._writer = None
-        self._stack.close()
+        """Release the model file's lock, if this session holds it.
+
+        A release that did not work, as on a network share that is away, raises
+        nothing: ``release_pending`` is then true, and the next ``close`` tries it again (#1897).
+        """
+        self._retry_release()
+        writer, self._writer = self._writer, None
+        if writer is not None:
+            self._unreleased = (writer.path, writer.held)
+        try:
+            self._stack.close()
+        except OSError:
+            if writer is None:
+                raise
+        self._forget_released_lock()
+
+    def _hand_over_lock(self, new: ModelSession) -> None:
+        """Give the held lock to ``new``, a session that loaded the same file without it."""
+        writer = self._writer
+        assert writer is not None
+        writer.base_sha256, writer._current = new.sha256, new.model
+        new._writer, self._writer = writer, None
+        new._stack = self._stack.pop_all()
+        new._writable, new.unavailable = True, None
 
 
 def open_model_sessions(
@@ -809,6 +907,57 @@ def open_model_sessions(
     return sessions
 
 
+def _same_file(one: Path, other: Path) -> bool:
+    try:
+        return one.samefile(other)
+    except OSError:
+        return False
+
+
+def load_chosen_model(
+    old: ModelSession | None,
+    condition_id: str,
+    path: str | Path,
+    read: PresortRead | None,
+    *,
+    writable: bool,
+    read_only_reason: str | None = None,
+    trusted: set[str] | None = None,
+) -> tuple[ModelSession | None, str | None]:
+    """Open the model file that the user chose, in place of the session ``old`` (#1897).
+
+    Returns ``(session, None)``, and the caller then closes ``old``. Returns ``(None, reason)``
+    when the file cannot be used: it does not load, or its model cannot score ``read``. Until the
+    new session is there, ``old`` keeps its model and its lock, so a refused file changes
+    nothing, whatever happened to the file of ``old`` meanwhile. When ``old`` holds the lock of
+    the same file, the new session takes that lock over.
+    """
+    chosen = Path(path)
+    same = old is not None and old.owner and _same_file(old.path, chosen)
+    new = ModelSession.open(
+        condition_id,
+        old.path if same and old is not None else chosen,
+        writable=writable and not same,  # `old` holds the lock of the same file
+        read_only_reason=read_only_reason,
+        trusted=trusted,
+        trust_file=True,
+    )
+    problem = new.problem
+    if new.model is None:
+        problem = problem or f"no model file at {path}"
+    elif read is not None:
+        try:
+            model_scores(new.model, read)
+        except ValueError as exc:
+            problem = f"the model cannot score this project: {exc}"
+    if problem is not None:
+        new.close()
+        return None, problem
+    if same and old is not None:
+        old._hand_over_lock(new)
+    return new, None
+
+
 @dataclass(frozen=True, eq=False)
 class RetrainRead:
     """What [`read_retrain`][] read, for [`fit_retrain`][].
@@ -826,12 +975,16 @@ class RetrainRead:
     reason:
         Why no fit can run, in plain words, else ``None``.
     seed:
-        The seed from another condition that the training rows hold, for the fit to record
-        ([`tether.services.ranking_seed`][]; #644), else ``None``.
+        The waiting seed of the condition ([`tether.project.pending_seeds`][]), for the fit to
+        record (#644, #1992). ``None`` when no seed waits, or when ``parent`` has a seed record
+        of its own, which the fit carries forward.
     detail:
         The technical cause of ``reason``, for a log, or ``None``.
     needs_values:
         Whether computing the feature values of the open project (again) answers ``reason``.
+    project_nonce:
+        The nonce of the project's lock under which the training rows were read, for
+        [`save_retrain`][] (#1897), or ``None`` when ``reason`` is set.
     """
 
     condition_id: str
@@ -842,6 +995,7 @@ class RetrainRead:
     seed: SeedRecord | None = None
     detail: str | None = None
     needs_values: bool = False
+    project_nonce: str | None = None
 
 
 def _compute_first(what: str, here: bool) -> str:
@@ -880,7 +1034,6 @@ def read_retrain(
     project: Any,
     *,
     video_id: str | None,
-    seed: SeedRecord | None = None,
 ) -> RetrainRead:
     """Read what a retrain of ``session``'s model fits on, on the thread that writes the project.
 
@@ -889,8 +1042,9 @@ def read_retrain(
     lock) by the decay law, and reads the condition's training rows from every project the
     model records. A model file that the session does not trust ([`ModelSession`][]) is not
     unpickled. No exception for a retrain that cannot run: the result then carries the
-    ``reason``, for example how many labels a first fit still needs. ``seed`` is carried to
-    the fit, which records it on the model (#644).
+    ``reason``, for example how many labels a first fit still needs. The seed of the
+    condition that waits in the project goes to the fit, which records it on the model, unless
+    the model on disk has a seed record of its own (#644, #1992).
     """
     from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
@@ -900,6 +1054,7 @@ def read_retrain(
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
+    from tether.project.pending_seeds import pending_seeds  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
@@ -909,7 +1064,7 @@ def read_retrain(
     try:
         # This session's own project lock, not only "no other writer": a lock that another
         # writer took and released since is refused, as the other curation writes do (§5.4).
-        project._assert_held_lock()
+        nonce = project._assert_held_lock()
         recompute_label_weights(project)
         training = condition_training_for(parent, project, condition_id=cid)
     except FeatureCacheIncompleteError as exc:
@@ -952,6 +1107,14 @@ def read_retrain(
         )
     except (OSError, SourceProjectUnavailableError, LockError) as exc:
         return RetrainRead(cid, parent=parent, reason=str(exc))
+    seed = None
+    if parent is None or parent.seed is None:
+        try:
+            seed = pending_seeds(project.path).get(cid)
+        except (OSError, KeyError, ValueError) as exc:
+            # No fit without it: the model would train on the seed's labels and not say so.
+            reason = "the waiting seed of the condition cannot be read"
+            return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:
         return RetrainRead(
@@ -962,7 +1125,14 @@ def read_retrain(
                 f"rejected label of condition {cid}; it has {good} accepted and {bad} rejected"
             ),
         )
-    return RetrainRead(cid, parent=parent, training=training, video_id=video_id, seed=seed)
+    return RetrainRead(
+        cid,
+        parent=parent,
+        training=training,
+        video_id=video_id,
+        seed=seed,
+        project_nonce=nonce,
+    )
 
 
 def fit_retrain(read: RetrainRead, *, cancel: Any = None, progress: Any = None) -> Any:
@@ -1009,20 +1179,31 @@ class ModelNotRecordedError(RuntimeError):
         )
 
 
-def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any) -> str:
+def save_retrain(
+    session: ModelSession,
+    model: PortableRankerModel,
+    project: Any,
+    *,
+    project_nonce: str | None = None,
+) -> str:
     """Save ``model`` under the session's lock and record it in ``project``'s ``/models``.
+
+    ``project_nonce`` is the ``project_nonce`` of the [`RetrainRead`][] that ``model`` was fitted
+    on. The save is then refused when ``project`` lost its lock since, also when the other writer
+    has released it again (#1897).
 
     Returns the SHA-256 of the file written, which the session then trusts. Raises what
     [`ModelWriter.save`][tether.project.model_artifact.ModelWriter.save] raises when the
     file on disk is unchanged; ``ModelNotRecordedError`` when the file was saved but the
-    reference was not; ``RuntimeError`` when the session does not hold the lock.
+    reference was not; ``RuntimeError`` when the session does not hold the lock. The waiting
+    seed that ``model`` records is then settled in the project (#1992).
     """
     writer = session._writer
     if writer is None:
         raise RuntimeError(session.unavailable or "the model's lock is not held")
     before = writer.base_sha256
     try:
-        digest = writer.save(model, project=project)
+        digest = writer.save(model, project=project, project_nonce=project_nonce)
     except Exception as exc:
         if writer.base_sha256 == before:
             raise  # nothing was written
@@ -1030,7 +1211,25 @@ def save_retrain(session: ModelSession, model: PortableRankerModel, project: Any
         _adopt(session, model, digest)
         raise ModelNotRecordedError(session.path, digest, exc) from exc
     _adopt(session, model, digest)
+    _settle_seed(model, project)
     return digest
+
+
+def _settle_seed(model: PortableRankerModel, project: Any) -> None:
+    """Settle the waiting seed of ``project`` that the saved ``model`` records (#1992).
+
+    A failed write is logged and not raised: the model is saved, and its record is what a later
+    fit carries forward, so the row can wait for the next save.
+    """
+    from tether.project.pending_seeds import holding_for_seed, settle_seed  # noqa: PLC0415
+
+    if model.seed is None:
+        return
+    try:
+        with holding_for_seed(project):
+            settle_seed(project.path, model.condition_id, model.seed)
+    except Exception as exc:  # noqa: BLE001 - the model is saved; the next save settles it
+        _log.warning("the seed of condition %s still waits: %s", model.condition_id, exc)
 
 
 def _adopt(session: ModelSession, model: PortableRankerModel, digest: str) -> None:
@@ -1105,14 +1304,15 @@ def remember_model(session: ModelSession, project: Any) -> None:
     """Record ``session``'s loaded model in ``project``'s ``/models``, so the next open loads it.
 
     A write to the open ``project`` (a writable [`Project`][tether.project.core.Project]
-    handle) only: the model file is not changed. Raises what
+    handle) only: the model file is not changed. The record names the version that the session
+    loaded, also when the file holds a newer one by now (#1897). Raises what
     [`record_model_reference`][tether.project.model_artifact.record_model_reference] raises.
     """
     from tether.project.model_artifact import record_model_reference  # noqa: PLC0415
 
     if session.model is None:
         raise ValueError(session.problem or "no model is loaded")
-    record_model_reference(project, session.model, session.path)
+    record_model_reference(project, session.model, session.path, artifact_sha256=session.sha256)
 
 
 # --- "find traces like these" (#641) ------------------------------------------------------

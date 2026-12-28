@@ -712,6 +712,51 @@ def test_dock_crosscorr_non_finite_and_flat_traces_show_empty_state(qtbot) -> No
 
 @pytest.mark.gui
 @_needs_qt
+def test_dock_crosscorr_empty_state_is_whole_in_a_narrow_dock(qtbot) -> None:
+    """#2469: each reason for no curve is inside the plot at the smallest width of the dock,
+    and is one line again when there is room."""
+    from tether.gui.trace_dock import TraceDock
+
+    rising, gappy = np.arange(100.0), np.arange(100.0)
+    gappy[40] = np.nan
+    reasons = {
+        "too short": TraceView(donor=np.ones(10), acceptor=np.ones(10)),
+        "non-finite": TraceView(donor=gappy, acceptor=rising),
+        "constant": TraceView(donor=np.ones(100), acceptor=rising),
+    }
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        narrowest = dock.widget.minimumSizeHint().width()
+        dock.widget.show()
+        item = dock._crosscorr_text.textItem
+
+        def height(width: int) -> float:
+            """The height of the text in a dock of ``width``, where it is whole."""
+            dock.widget.resize(width, 700)
+            assert dock.widget.width() == width
+            dock.graphics.grab()
+            text = item.mapRectToScene(item.boundingRect())
+            plot = dock.crosscorr_plot.getViewBox().sceneBoundingRect()
+            assert plot.adjusted(-1, -1, 1, 1).contains(text)
+            assert text.center().x() == pytest.approx(plot.center().x(), abs=1)
+            return text.height()
+
+        for reason, trace in reasons.items():
+            dock.set_trace(trace)  # at the width that the last reason left: wide
+            assert reason in (dock.crosscorr_message or "")
+            one_line = height(1600)
+            wrapped = height(narrowest)
+            if reason == "too short":  # the longest one
+                assert wrapped > 1.5 * one_line
+            dock.set_trace(trace)  # and at a width that is narrow already
+            assert height(narrowest) == wrapped
+            assert item.toPlainText() == dock.crosscorr_message
+            assert height(1600) == one_line
+        assert dock.widget.minimumSizeHint().width() == narrowest
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_dock_crosscorr_new_trace_replaces_and_clear_blanks(qtbot) -> None:
     from tether.gui.trace_dock import TraceDock
 
@@ -1814,7 +1859,7 @@ def test_the_fret_note_is_readable_and_hides_no_line(qtbot, theme_name, lines) -
         dock.set_efficiency("corrected" if lines == 2 else "apparent")
         dock.set_trace(trace)
         narrowest = dock.widget.minimumSizeHint().width()
-        dock.set_idealization(high, "vbconhmm")
+        dock.set_idealization(high, "vbconhmm", left_out_by="ebhmm" if lines == 2 else None)
         dock.widget.show()
         assert len(dock.fret_note.split("\n")) == lines
         assert dock.widget.minimumSizeHint().width() == narrowest
@@ -1909,6 +1954,45 @@ def test_the_fret_note_has_its_own_strip_above_the_plot(qtbot) -> None:
         boxes(1)
         dock.set_idealization_shown(False)
         assert boxes(0)[1].height() == pytest.approx(without_note[1].height())
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_note_wider_than_the_panel_takes_more_lines(qtbot) -> None:
+    """#2224: the note of an older fit names two models, and shows both whole in a narrow
+    window, with no part of it over a plot."""
+    from tether.gui.trace_dock import TraceDock
+
+    old, new = "a long name of a condition_vbconhmm", "a long name of a condition_vbconhmm_2"
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(TraceView(donor=np.ones(50), acceptor=np.ones(50)))
+        dock.set_idealization(np.full(50, 0.5), old, left_out_by=new)
+        assert dock.fret_note == f"Idealized path: {old} (older fit; {new} left this molecule out)"
+        dock.widget.show()
+        item = dock._fret_note.item
+
+        def height(width: int) -> float:
+            """The height of the note in a window of ``width``, where it is whole."""
+            dock.widget.resize(width, 700)
+            dock.graphics.grab()
+            for layout in (dock._fret_plot.layout, dock.graphics.ci.layout):
+                layout.activate()
+            note = item.mapRectToScene(item.boundingRect())
+            assert note.right() <= dock.graphics.sceneRect().right() + 1
+            assert dock._intensity_plot.sceneBoundingRect().bottom() <= note.top()
+            plot = dock._fret_plot.getViewBox().sceneBoundingRect()
+            assert note.bottom() == pytest.approx(plot.top(), abs=2)
+            return note.height()
+
+        one_line = height(2400)
+        assert height(dock.widget.minimumSizeHint().width()) > 1.5 * one_line
+        assert height(2400) == pytest.approx(one_line)
+
+        dock.clear_idealization()
+        assert dock.fret_note is None
+        dock.set_idealization(np.full(50, 0.5), new)  # the next path is from the latest fit
+        assert dock.fret_note == f"Idealized path: {new}"
 
 
 _DOCK_BEFORE_THE_STYLE = """
