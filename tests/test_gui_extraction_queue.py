@@ -19,6 +19,7 @@ import re
 import shutil
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -178,9 +179,14 @@ def test_the_queue_makes_the_store_of_tether_batch_and_shows_each_row(
     # No sidecar here: the idealization that is left shows on each row.
     assert all("Idealize deferred" in text for text in _cells(page, 3))
     assert page.messages[-1] == (
-        "Extraction queue finished: 2 of 2 movie(s) in experiment.tether. The project stages "
-        "are not complete: Start the queue does them"
+        "Extraction queue finished: 2 of 2 movie(s) in experiment.tether. Not idealized: the "
+        "sidecar is not available"
     )
+    # The queue can do no more on this computer, so it says what the user can do instead.
+    assert "Idealize project…" in queue.note and "Locate…" in queue.note
+    assert queue.start() is False
+    assert page.messages[-1] == "Extraction queue not started: each movie is complete"
+    assert make_page().queue.rows == ()  # and the next window does not bring it back
     assert "extract=done correct=done idealize=deferred" in queue.summary_text
 
     options = tmp_path / "profile.json"
@@ -190,6 +196,45 @@ def test_the_queue_makes_the_store_of_tether_batch_and_shows_each_row(
     assert main(["batch", str(folder), "--into", str(batch), "--profile", str(options)]) == 3
     capsys.readouterr()
     assert _store(project) == _store(batch)
+
+
+def test_a_running_row_names_its_stage_and_the_page_counts_the_stages(tmp_path) -> None:
+    movie = tmp_path / "a.tif"
+    watch = queue_mod.QueueWatch([queue_mod.QueueRow(movie)])
+    counted: list[tuple[str, int, int]] = []
+    watch.on_stage = lambda *stage: counted.append(stage)
+    watch.movie_started(1, 1, SimpleNamespace(movie_path=movie))
+    watch.extract_stage("pair", 4, 9)
+    assert watch.rows[movie].detail == "Matching the spots into pairs…"
+    assert counted == [("pair", 4, 9)]
+
+
+def test_a_sidecar_that_is_there_later_idealizes_the_movies_of_both_runs(
+    make_page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.idealize import supervisor
+    from tether.project import idealize
+
+    page = make_page()
+    queue = page.queue
+    queue.add([batch_helpers._movie(tmp_path, "a.tif", 400.0)])
+    _into(monkeypatch, tmp_path / "experiment.tether")
+    queue.start_button.click()
+    _wait(qtbot, page)
+    assert _cells(page, 3) == ["Idealize deferred: the sidecar is not available"]
+
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        supervisor, "probe_sidecar", lambda *_a, **_k: supervisor.ProbeResult(True, "")
+    )
+    monkeypatch.setattr(idealize, "idealize_molecules", batch_helpers._idealize_recorder(calls))
+    queue.add([batch_helpers._movie(tmp_path, "b.tif", 500.0)])
+    queue.start_button.click()
+    _wait(qtbot, page)
+    assert len(calls) == 1
+    assert _states(page) == [DONE, DONE] and _cells(page, 3) == ["", ""]
+    assert page.messages[-1] == ("Extraction queue finished: 2 of 2 movie(s) in experiment.tether")
+    assert "Idealize project…" not in queue.note
 
 
 def test_a_failed_movie_leaves_the_others_done_and_is_retried_alone(
@@ -488,3 +533,24 @@ def test_the_queue_is_saved_as_a_recipe_and_its_summary_as_text(
     text = (tmp_path / "summary.txt").read_text(encoding="utf-8")
     assert text == queue.summary_text + "\n"
     assert text.startswith("Batch run: 1 movie(s), 1 ok")
+
+
+def test_the_queue_makes_the_page_no_wider(make_page, qtbot) -> None:
+    page = make_page()
+    page.widget.resize(1200, 800)
+    page.widget.show()
+    stages, review, queue = page._view_buttons.buttons()
+    qtbot.waitUntil(lambda: queue.x() > review.x() > stages.x())
+    row = stages.parentWidget()
+    assert stages.y() == review.y() == queue.y()
+    # The width of the two buttons that were there before, and no view needs more.
+    two = stages.sizeHint().width() + review.sizeHint().width()
+    least = row.minimumSizeHint().width()
+    assert two <= least < two + queue.sizeHint().width()
+    assert page.views.minimumSizeHint().width() <= least
+
+    page.widget.resize(500, 800)
+    qtbot.waitUntil(lambda: queue.y() > stages.y())
+    assert stages.y() == review.y() and queue.x() == stages.x()
+    assert row.height() >= queue.geometry().bottom()
+    assert review.width() >= review.sizeHint().width()

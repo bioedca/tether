@@ -1202,7 +1202,6 @@ class ExtractionSection:
         views = QtWidgets.QWidget()
         views_layout = QtWidgets.QVBoxLayout(views)
         views_layout.setContentsMargins(0, 0, 0, 0)
-        switcher = QtWidgets.QHBoxLayout()
         self._views = QtWidgets.QStackedWidget()
         self._views.setAccessibleName("Prepare views")
         self._view_buttons = QtWidgets.QButtonGroup(views)
@@ -1218,11 +1217,9 @@ class ExtractionSection:
             button.setCheckable(True)
             button.setChecked(index == 0)
             self._view_buttons.addButton(button, index)
-            switcher.addWidget(button)
             self._views.addWidget(view)
-        switcher.addStretch(1)
         self._view_buttons.idClicked.connect(self._views.setCurrentIndex)
-        views_layout.addLayout(switcher)
+        views_layout.addWidget(_form_widgets().Buttons(*self._view_buttons.buttons()))
         views_layout.addWidget(self._views, 1)
         splitter.addWidget(views)
         # The movie and the map file change by typing or by their file pickers, which set
@@ -3064,7 +3061,8 @@ def _form_widgets() -> Any:
     """Return the widgets that show the texts and fields of the page whole.
 
     ``Form``, ``Label`` and ``Field`` are for the left column (#2479); ``Column`` is the right
-    one, whose **Preview result** is a ``Form`` too (#2318).
+    one, whose **Preview result** is a ``Form`` too (#2318). ``Buttons`` is a row of buttons
+    that takes a second line rather than make the page wider (#645).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -3155,7 +3153,55 @@ def _form_widgets() -> Any:
                 self.setMinimumHeight(height)
             return done
 
-    return SimpleNamespace(Form=Form, Label=Label, Field=Field, Column=Column)
+    class Buttons(QtWidgets.QWidget):
+        """Buttons side by side, or two on a line where the row has no room for all of them."""
+
+        def __init__(self, *buttons: QtWidgets.QAbstractButton) -> None:
+            super().__init__()
+            self._buttons = buttons
+            for button in buttons:  # one with no parent counts as hidden
+                button.setParent(self)
+            self._placed: tuple[int, list[QtWidgets.QAbstractButton]] = (0, [])
+            self._grid = QtWidgets.QGridLayout(self)
+            self._grid.setContentsMargins(0, 0, 0, 0)
+            self._grid.setColumnStretch(len(buttons), 1)
+            self._place()
+
+        def _shown(self) -> list[QtWidgets.QAbstractButton]:
+            return [button for button in self._buttons if not button.isHidden()]
+
+        def _needs(self, columns: int) -> int:
+            """Return the width of the row with ``columns`` buttons on a line."""
+            widths = [button.sizeHint().width() for button in self._shown()]
+            used = [max(widths[column::columns]) for column in range(min(columns, len(widths)))]
+            return sum(used) + max(self._grid.horizontalSpacing(), 0) * (len(used) - 1)
+
+        def _place(self) -> None:
+            shown = self._shown()
+            fits = (n for n in range(len(shown), 2, -1) if self._needs(n) <= self.width())
+            columns = next(fits, 2)
+            if (columns, shown) == self._placed:
+                return
+            self._placed = (columns, shown)
+            for button in self._buttons:
+                self._grid.removeWidget(button)
+            for index, button in enumerate(shown):
+                self._grid.addWidget(button, *divmod(index, columns))
+            self.updateGeometry()
+
+        def event(self, event: QtCore.QEvent) -> bool:
+            done = super().event(event)
+            if event.type() in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.LayoutRequest):
+                self._place()
+            return done
+
+        def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return QtCore.QSize(self._needs(len(self._buttons)), super().sizeHint().height())
+
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return QtCore.QSize(self._needs(2), super().minimumSizeHint().height())
+
+    return SimpleNamespace(Form=Form, Label=Label, Field=Field, Column=Column, Buttons=Buttons)
 
 
 def _viewer_area(viewer: Any) -> Any:

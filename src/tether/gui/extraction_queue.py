@@ -65,14 +65,23 @@ WAITING, RUNNING, DONE, FLAGGED, FAILED = "waiting", "running", "done", "flagged
 QUEUE_TEXT = (
     "Extract many movies into one project, one after another, with the registration and the "
     "options of this page. Check them on one movie with Preview first. Each movie keeps the "
-    "condition of its file name and the frame time of its file. After the last movie, Tether "
-    "corrects the project."
+    "condition of its file name and the frame time of its file. The queue skips a movie that "
+    "the project holds already. After the last movie, Tether corrects the project."
 )
 #: The empty state of the table.
 NO_MOVIES_TEXT = "No movie is in the queue. Add movies or a folder of movies."
 _OVER_GATE = "Registration over the gate: its molecules are tagged low-confidence-registration"
 _SWAPPED = "The donor and acceptor halves look swapped: the summary has the evidence"
 _POLICIES = (("warn", "Keep the movie with a flag"), ("fail", "Leave the movie out"))
+#: The end of a row whose project waits for an idealization that this computer cannot do now.
+_NO_SIDECAR = "Idealize deferred: the sidecar is not available"
+#: What the user can do then, over the buttons.
+_NO_SIDECAR_REMEDY = (
+    "The project is corrected, but not idealized: the sidecar, the separate environment that "
+    "every fit runs in, is not available. To idealize, open the project and choose Process → "
+    "Idealize project… in Curate and correct. Locate… in that dialog finds the sidecar; the "
+    "install guide says how to install it."
+)
 _IN_THE_PROJECT = {
     "correct": "In the project, but not corrected: ",
     "idealize": "In the project, but not idealized: ",
@@ -86,7 +95,8 @@ _TABLE_PX = 260
 class QueueRow:
     """One movie of the queue: its state, why, and the molecules that the run added.
 
-    ``complete`` says that nothing is left to do for it, so **Start the queue** leaves it out.
+    ``complete`` says that the queue can do no more for it, so **Start the queue** leaves it out.
+    ``no_sidecar`` says that its project is not idealized, as the sidecar is not available.
     ``flag`` is what the user must look at in a movie that is in the project; it stays when a
     later run skips the movie.
     """
@@ -97,6 +107,7 @@ class QueueRow:
     molecules: int | None = None
     complete: bool = False
     flag: str = ""
+    no_sidecar: bool = False
 
 
 def queue_path() -> Path:
@@ -112,6 +123,8 @@ def row_after(row: QueueRow, result: MovieResult) -> QueueRow:
     A stage of the project (correction, idealization) that failed or was deferred shows on the
     row of each movie of the run, because ``tether batch`` gives it to each of them too.
     """
+    from tether.services.batch import only_the_sidecar_is_missing
+
     molecules = result.n_molecules if result.n_molecules is not None else row.molecules
     flags = [text for text in (row.flag,) if text]
     if result.low_confidence and _OVER_GATE not in row.flag:
@@ -129,13 +142,22 @@ def row_after(row: QueueRow, result: MovieResult) -> QueueRow:
     notes = [row.flag] if row.flag else []
     if result.stages["extract"].status == "skipped":
         notes.append("Already in the project")
-    notes += [
-        f"{name.capitalize()} deferred: {result.stages[name].detail}" for name in result.deferred
-    ]
-    # A result without the stages of the project is from a run that was cancelled before them.
-    complete = "correct" in result.stages and not result.deferred
+    # Another run of the queue cannot help then, so the movie is complete.
+    no_sidecar = only_the_sidecar_is_missing(result)
+    if no_sidecar:
+        notes.append(_NO_SIDECAR)
+    else:
+        notes += [
+            f"{name.capitalize()} deferred: {result.stages[name].detail}"
+            for name in result.deferred
+        ]
     return dataclasses.replace(
-        row, state=FLAGGED if row.flag else DONE, detail=". ".join(notes), complete=complete
+        row,
+        state=FLAGGED if row.flag else DONE,
+        detail=". ".join(notes),
+        # A result without the stages of the project is from a run cancelled before them.
+        complete="correct" in result.stages and (no_sidecar or not result.deferred),
+        no_sidecar=no_sidecar,
     )
 
 
@@ -154,6 +176,8 @@ def end_text(rows: Sequence[QueueRow], project: Path, *, cancelled: bool) -> str
         text += f", {counts[FLAGGED]} flagged"
     if any(not row.complete and row.state in (DONE, FLAGGED) for row in rows):
         text += ". The project stages are not complete: Start the queue does them"
+    elif any(row.no_sidecar for row in rows):
+        text += ". Not idealized: the sidecar is not available"
     return text
 
 
@@ -190,12 +214,12 @@ class QueueWatch:
 
     def extract_stage(self, name: str, done: int, total: int) -> None:
         """Show the stage of the running movie on its row."""
-        from tether.gui.extraction import stage_text
+        from tether.gui.extraction import STAGE_TEXTS
 
         self.on_stage(name, done, total)
         assert self._movie is not None  # noqa: S101 - a movie started first
         self.rows[self._movie] = dataclasses.replace(
-            self.rows[self._movie], detail=stage_text(name, done, total)
+            self.rows[self._movie], detail=f"{STAGE_TEXTS[name]}…"
         )
 
     def movie_finished(self, index: int, total: int, result: MovieResult) -> None:
@@ -285,7 +309,8 @@ class ExtractionQueue:
         from tether.gui.extraction import _form_widgets
         from tether.gui.import_page import _table
 
-        self._widget = _form_widgets().Column()
+        widgets = _form_widgets()
+        self._widget = widgets.Column()
         layout = QtWidgets.QVBoxLayout(self._widget)
         layout.addWidget(_wrapped(QUEUE_TEXT))
         grid = QtWidgets.QGridLayout()
@@ -306,19 +331,17 @@ class ExtractionQueue:
         gate.setBuddy(self._policy)
         layout.addWidget(gate)
         layout.addWidget(self._policy)
-        self._idealize = QtWidgets.QCheckBox("Idealize the project after its correction")
+        self._idealize = QtWidgets.QCheckBox("Idealize the corrected project")
         self._idealize.setChecked(True)
         layout.addWidget(self._idealize)
         self._note = _wrapped("")
         layout.addWidget(self._note)
-        run_row = QtWidgets.QHBoxLayout()
         self._start_button = self._button("Start the queue", self.start)
         self._retry_button = self._button("Retry failed", self.retry_failed)
         self._recipe_button = self._button("Save as recipe…", self._recipe_dialog)
-        for button in (self._start_button, self._retry_button, self._recipe_button):
-            run_row.addWidget(button)
-        run_row.addStretch(1)
-        layout.addLayout(run_row)
+        layout.addWidget(
+            widgets.Buttons(self._start_button, self._retry_button, self._recipe_button)
+        )
         # The table comes after the buttons, so a long page never hides **Start the queue**.
         self._empty = EmptyState("Empty queue")
         layout.addWidget(self._empty.widget)
@@ -326,7 +349,7 @@ class ExtractionQueue:
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         # The names of one experiment differ at their ends, so a long one is cut in the middle.
         self._table.setTextElideMode(QtCore.Qt.TextElideMode.ElideMiddle)
-        self._table.setColumnWidth(0, 150)
+        self._table.setColumnWidth(0, 110)
         for column in (1, 2):
             self._table.horizontalHeader().setSectionResizeMode(
                 column, QtWidgets.QHeaderView.ResizeMode.ResizeToContents
@@ -391,7 +414,7 @@ class ExtractionQueue:
 
     @property
     def idealize_box(self) -> Any:
-        """**Idealize the project after its correction**, on by default."""
+        """**Idealize the corrected project**, on by default."""
         return self._idealize
 
     @property
@@ -442,6 +465,8 @@ class ExtractionQueue:
                 " This queue is not complete. Start the queue goes on with the registration and "
                 "the options that it had; Clear drops them."
             )
+        elif not self.running and any(row.no_sidecar for row in self._rows):
+            note += f" {_NO_SIDECAR_REMEDY}"
         self._note.setText(note.strip())
         self._note.setHidden(not note)
 
@@ -621,6 +646,19 @@ class ExtractionQueue:
             if row.state == RUNNING:
                 rows[movie] = QueueRow(movie)
         self._replace(rows.values())
+        if result is not None and any(
+            ended.stages["idealize"].status in ("done", "skipped")
+            for ended in result.summary.results
+            if "idealize" in ended.stages
+        ):  # the whole project is idealized, so also the movies of an earlier run
+            self._rows = [
+                dataclasses.replace(
+                    row,
+                    detail=row.detail.removesuffix(_NO_SIDECAR).removesuffix(". "),
+                    no_sidecar=False,
+                )
+                for row in self._rows
+            ]
         self._keep()
         if all(row.complete for row in self._rows):
             self._saved = self._request = None

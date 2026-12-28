@@ -108,6 +108,8 @@ STATUS_BLOCKED = "blocked"  #: an upstream stage did not complete, so this could
 STATUS_NOT_REQUESTED = "not-requested"  #: idealize when ``idealize=False``
 STATUS_WARNING = "warning"  #: a non-fatal issue (e.g. provenance stamping failed)
 STATUS_DEFERRED = "deferred"  #: idealize skipped this run — sidecar unavailable at startup
+#: The detail of an idealization that is deferred because the sidecar did not start.
+NO_SIDECAR_DETAIL = "sidecar unavailable at startup — deferred to a later run"
 
 #: The ``analysis_mode`` of a finished idealization's log record (#933): no fit applies the
 #: leakage factor α or γ, so each reads apparent E.
@@ -2018,7 +2020,7 @@ def _do_idealize(
         return rec.record(
             STAGE_IDEALIZE,
             STATUS_DEFERRED,
-            detail="sidecar unavailable at startup — deferred to a later run",
+            detail=NO_SIDECAR_DETAIL,
         ).ok
     try:
         if ownership_guard is not None:

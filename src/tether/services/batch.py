@@ -42,6 +42,7 @@ __all__ = [
     "BatchResult",
     "PlannedMovie",
     "movie_files",
+    "only_the_sidecar_is_missing",
     "plan",
     "run",
 ]
@@ -424,6 +425,18 @@ def _jobs(request: BatchRequest, out_dir: Path, movie_root: Path | None = None) 
         )
         for (movie, acceptor), stem in zip(inputs, stems, strict=True)
     ]
+
+
+def only_the_sidecar_is_missing(result: MovieResult) -> bool:
+    """Whether the one stage left for this movie is an idealization with no sidecar to run it.
+
+    The same run again defers it again, until the sidecar is available on this computer.
+    """
+    from tether.project.batch import NO_SIDECAR_DETAIL, STAGE_IDEALIZE
+
+    return {name: result.stages[name].detail for name in result.deferred} == {
+        STAGE_IDEALIZE: NO_SIDECAR_DETAIL
+    }
 
 
 def movie_files(arguments: Sequence[str]) -> tuple[Path, ...]:

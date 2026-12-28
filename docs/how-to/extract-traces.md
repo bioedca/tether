@@ -699,6 +699,9 @@ the **Frame time (s)** of the page do not count here. Each movie gets the provis
 parsed from its filename, and the frame time that its file records. A channel map file (`.npz`)
 is not possible in the queue. Use a `.tmap` or a native fit.
 
+The queue skips a movie that the project holds already. To extract such a movie again, use
+**Extract…**.
+
 The table shows each movie with its state:
 
 - `waiting`: its turn comes later.
@@ -708,10 +711,13 @@ The table shows each movie with its state:
   gate, or its halves look swapped.
 - `failed`: the row gives the reason. Point at it to read the whole text.
 
-After the last movie, Tether corrects the whole project. With **Idealize the project after its
-correction** on, it then idealizes the project too. If the idealization is not possible on this
-computer now, each row says that it is deferred. The queue does not calculate the feature
-values. Click **Compute now** in the **Ranker** panel of Curate to calculate them.
+After the last movie, Tether corrects the whole project. With **Idealize the corrected project**
+on, it then idealizes the project too. The queue does not calculate the feature values. Click
+**Compute now** in the **Ranker** panel of Curate to calculate them.
+
+The idealization needs the [sidecar](../glossary.md#sidecar). If it is not available, each row
+says `Idealize deferred: the sidecar is not available`, and the queue does not wait for it. When
+you have the sidecar, open the project in Curate and [fit it there](idealize.md).
 
 The **Queue summary** gives the result of every movie. **Save summary…** writes it to a text
 file. **Save as recipe…** writes the queue to a file that `tether run` runs.
