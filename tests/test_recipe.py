@@ -229,9 +229,14 @@ def test_a_recipe_plots_a_set_only_under_a_policy(tmp_path) -> None:
         step = _step("plot", **fields, **more)
         with pytest.raises(rc.RecipeError, match="cannot save a result snapshot for a person"):
             rc.read_recipe(_write(tmp_path, _recipe(step)))
+    # The run stores the job of the step in the project, so the step must name it.
     step = _step("plot", **fields, policy="plot each version")
+    with pytest.raises(rc.RecipeError, match="give the step's 'project' field"):
+        rc.read_recipe(_write(tmp_path, _recipe(step)))
+    step = _step("plot", **fields, policy="plot each version", project="p.tether")
     (read,) = rc.read_recipe(_write(tmp_path, _recipe(step))).steps
     assert read.request.writes_project()
+    assert rc._project_of(read.request) == str(tmp_path / "p.tether")
 
 
 @pytest.mark.parametrize(

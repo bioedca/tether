@@ -60,6 +60,7 @@ from tether.services.deposit import (
     DepositStatusResult,
     DepositUploadResult,
 )
+from tether.services.exports import PlotRequest
 from tether.services.package import PackageCheckResult, PackageVerifyResult
 from tether.services.scan import (
     ScanFitRequest,
@@ -408,6 +409,13 @@ def _check_step(number: int, data: Any, folder: Path, policy_source: str | None)
         raise RecipeError(
             f"{where}: a recipe cannot {_POLICY_ACTOR[name]} for a person; give the step's "
             "'policy' field the text of the rule it follows"
+        )
+    if isinstance(request, PlotRequest) and request.writes_project() and not request.project:
+        # The composition names the project, but an earlier step can write that file. The run
+        # stores the job of the step in the project, so the recipe must name it (#659).
+        raise RecipeError(
+            f"{where}: a plot of an analysis set writes its project; give the step's 'project' "
+            "field the path of the project"
         )
     policy = None
     if "policy" in data:

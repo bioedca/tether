@@ -632,6 +632,15 @@ def _figure_output(request: PlotRequest) -> tuple[Path, tuple[str, ...]]:
     return path, tuple(fmt for fmt in known if fmt in request.formats)
 
 
+def _is_data_table(name: str, stem: str) -> bool:
+    """Whether a data table of the figure ``stem`` can have the file name ``name``.
+
+    The case does not count, because the file system can ignore it.
+    """
+    name, stem = name.casefold(), stem.casefold()
+    return name.startswith(f"{stem}.") and name.endswith(".csv")
+
+
 def _in_project(composition: PlotComposition, project: Path) -> PlotComposition:
     """Return ``composition`` over ``project``: each series is its filter, run there now.
 
@@ -823,7 +832,11 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
     if not project.is_file():
         raise RequestRefused(f"the project {project} cannot be found")
     likely = [stem.with_name(f"{stem.name}.{fmt}") for fmt in (*formats, "provenance.json")]
-    for target in (*likely, stem.with_name(f"{stem.name}.csv")):
+    targets = list(likely)
+    if request.data_csv or request.analysis_set is not None:
+        # The plot decides which data tables there are, so each name that one can have counts.
+        targets += [p for p in stem.parent.iterdir() if _is_data_table(p.name, stem.name)]
+    for target in targets:
         for source in (project, Path(request.composition)):
             if target.exists() and os.path.samefile(target, source):
                 raise RequestRefused(f"the figure would replace {source}; give another name")

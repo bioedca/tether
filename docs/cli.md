@@ -1779,7 +1779,8 @@ make a recipe not valid:
 - a **publish step**. A recipe can make and upload a deposit draft, but it can never publish.
 - an `approve` step. A recipe approves only with a policy.
 - a `finish-review`, `finish-curation` or `reopen-curation` step with no `policy` field. The
-  field holds the text of the rule. A `plot` step with an `analysis_set` needs it too.
+  field holds the text of the rule. A `plot` step with an `analysis_set` needs it too,
+  and it needs the `project` field.
 - a field that names an account secret.
 
 **A recipe from a later version of Tether.** A request holds every field, even a field that holds

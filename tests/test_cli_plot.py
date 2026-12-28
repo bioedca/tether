@@ -469,6 +469,18 @@ def test_the_figure_never_replaces_its_sources(one, tmp_path) -> None:
     assert read_composition(composition).plot == E_PLOT
 
 
+@pytest.mark.parametrize("name", ["fig.csv", "fig.replicates.csv"])
+def test_a_data_table_never_replaces_the_composition(one, tmp_path, name) -> None:
+    # A composition file has any name, so it can have the name of any data table.
+    named = tmp_path / name
+    named.write_bytes(Path(_saved(one)).read_bytes())
+    with pytest.raises(RequestRefused, match="the figure would replace"):
+        _plot(str(named), tmp_path / "fig.svg", data_csv=True, overwrite=True)
+    assert read_composition(named).plot == E_PLOT
+    _plot(str(named), tmp_path / "fig.svg")  # with no data table, no file has that name
+    assert read_composition(named).plot == E_PLOT
+
+
 def test_a_file_that_is_no_composition_is_refused(one, tmp_path, capsys) -> None:
     assert main(["plot", str(one), "-o", str(tmp_path / "fig.pdf")]) == 2
     assert main(["plot", str(tmp_path / "no.json"), "-o", str(tmp_path / "fig.pdf")]) == 2
