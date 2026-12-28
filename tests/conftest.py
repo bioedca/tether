@@ -213,7 +213,7 @@ _FULL_PASS_WAIT = 5
 _FULL_PASS_SHARE = 0.25
 #: ... or until this many more widgets are alive than after it: the parts of a closed window are
 #: few objects and many widgets, and a change of the theme restyles each of them (#2506) ...
-_FULL_PASS_WIDGETS = 5000
+_FULL_PASS_WIDGETS = 2000
 #: ... or until this many times its length has gone by: a few objects can hold much memory.
 _FULL_PASS_LONGEST_WAIT = 50
 
