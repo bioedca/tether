@@ -528,6 +528,35 @@ def test_a_seed_names_missing_values_only_for_the_feature_table(tmp_path, table)
     assert len(read_labels(path)) == before
 
 
+def test_a_condition_with_no_undecided_molecule_does_not_ask_for_values(tmp_path) -> None:
+    """New feature values give no molecule to seed: a row that matches none is not the cause."""
+    import h5py
+
+    from tether.services import RequestRefused
+    from tether.services.ranking_seed import (
+        SeedValuesRefused,
+        read_seed_source,
+        seed_advisory,
+        write_seed_held,
+    )
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    source = read_seed_source(model_path)
+    advisory = seed_advisory(source.model, path, cond_b)
+    held = _held(project)
+    with h5py.File(path, "r+") as f:
+        rows = f["features/table"][:]
+        rows["molecule_id"][0] = b"gone"
+        f["features/table"][...] = rows
+    for key in _keys_of(path, cond_b):
+        held.accept(key)
+    with pytest.raises(RequestRefused, match="no undecided molecule") as refused:
+        write_seed_held(held, source, cond_b, advisory, override=False)
+    held.release_lock()
+    assert not isinstance(refused.value, SeedValuesRefused)
+
+
 def _narrow_ranker(model):
     import dataclasses
 

@@ -387,8 +387,8 @@ def write_seed_held(
     (that is a load, not a seed), the advisory is of another pair of conditions, the advisory
     is flagged and ``override`` is false, the source model reads other feature columns than the
     project stores, or no undecided molecule of the condition has feature values. The refusal is
-    a [`SeedValuesRefused`][] when the project has no feature values, or when the condition has
-    none to seed and the values do not match the molecules of the project. A failed
+    a [`SeedValuesRefused`][] when the project has no feature values, or when none of the
+    undecided molecules has them and the values do not match the molecules of the project. A failed
     write raises [`CommandFailed`][]; the labels are one write, so they are never half written,
     and a record whose labels were not written counts for no condition.
     """
@@ -475,10 +475,12 @@ def write_seed_held(
         keys.append(key)
         rows.append(i)
     if not keys:
-        try:
-            ranking_dataset(path)
-        except ValueError as exc:
-            raise SeedValuesRefused(_VALUES_DO_NOT_MATCH, _detail(exc)) from exc
+        undecided = (target, int(CurationLabel.UNCURATED))
+        if undecided in {(cond, label) for _, cond, label in by_id.values()}:
+            try:
+                ranking_dataset(path)
+            except ValueError as exc:
+                raise SeedValuesRefused(_VALUES_DO_NOT_MATCH, _detail(exc)) from exc
         raise RequestRefused(
             f"no undecided molecule of condition {target} has feature values to seed"
         )
