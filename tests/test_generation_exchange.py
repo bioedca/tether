@@ -354,7 +354,8 @@ def test_a_movie_pair_has_no_halves(tmp_path: Path) -> None:
     donor = _write(tmp_path / "donor.tif", stack[:, :, :_HALF])
     acceptor = _write(tmp_path / "acceptor.tif", stack[:, :, _HALF:])
     extract_movie(donor, project, options=_options(), acceptor_movie=acceptor)
-    assert "is a movie pair" in _refusal(project)
+    reason = "extract the pair again with the two files exchanged"
+    assert _refusal(project) == f"a movie pair has two files, not two halves; {reason}"
     with lock.publish_lock(project) as guard, pytest.raises(CommandFailed, match="movie pair"):
         exchange_halves(project, _movie_id(project), donor, publish_guard=guard)
 

@@ -439,10 +439,16 @@ The donor spots are now in the other half of the frame. So Tether compares each 
 with the acceptor position that the molecule had. It takes the two as one molecule when they are
 2 px apart or less. A molecule with no such partner is new and has no label.
 
+The number of a molecule can change, for example from `mol-0` to `mol-16`. Its label moves with
+it. The number is the place of the molecule in the project, and Tether sorts the molecules of a
+movie by their brightness in the donor channel. Each new extraction of a movie can change the
+numbers, also those of the movies after it.
+
 The status bar gives the reason when Tether refuses the action:
 
 - The project is read-only, or a background task runs.
-- The movie file is missing. Choose **Curation → Locate movie…** if it moved.
+- The movie file is missing. If it moved, choose **Curation → Locate movie…**. If it moved while
+  the project was open, open the project again first.
 - The movie is a movie pair. Extract the pair again with the two files exchanged.
 - The project holds no extraction settings for the movie, as for some imported projects.
 - The new native map is over the registration gate, and the earlier one was not.

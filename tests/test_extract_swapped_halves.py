@@ -139,17 +139,25 @@ def test_cancel_changes_nothing(section_shell, tmp_path, asked) -> None:
     assert shell.project_path.read_bytes() == before
 
 
-def test_a_missing_movie_file_is_refused_before_the_question(
-    section_shell, tmp_path, asked
+def test_a_moved_movie_file_is_refused_with_the_steps_that_find_it(
+    section_shell, qtbot, tmp_path, asked
 ) -> None:
+    """The steps of the refusal are taken here, one by one, up to the question."""
+    refused = f"Extraction with the halves exchanged unavailable: {_MOVIE}: file missing. If it "
     shell = section_shell("curate", project=_project_with_a(tmp_path))
-    (tmp_path / _MOVIE).unlink()  # gone after the project was opened
+    moved = (tmp_path / _MOVIE).rename(tmp_path / "moved.tif")
     assert _start(shell) is False
-    assert _said(shell) == (
-        f"Extraction with the halves exchanged unavailable: {_MOVIE}: file missing. "
-        "Locate movie… finds a file that moved"
-    )
+    assert _said(shell) == refused + "moved, open the project again, then choose Locate movie…"
+    assert not shell.unavailable_movies()  # so Locate movie… has nothing to offer yet
+
+    shell.load_project(shell.project_path)
+    assert _start(shell) is False
+    assert _said(shell) == refused + "moved, choose Locate movie…"
     assert not asked
+    assert shell.locate_movie(_movie(shell).movie_id, moved)
+    qtbot.waitUntil(lambda: not shell.unavailable_movies(), timeout=30_000)
+    assert _start(shell, ask=lambda _parent, name: asked.append(name)) is False
+    assert asked == [_MOVIE]
 
 
 def test_a_failure_leaves_the_project_as_it_was_and_says_why(

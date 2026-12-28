@@ -2945,7 +2945,12 @@ def correct_swapped_halves(
 
     refusal = exchange_refusal(project, movie)
     if refusal:
-        hint = ". Locate movie… finds a file that moved" if refusal == "file missing" else ""
+        hint = ""
+        if refusal == "file missing" and movie.unavailable is None:
+            # Locate movie… offers the movies that were gone when the project was opened.
+            hint = ". If it moved, open the project again, then choose Locate movie…"
+        elif refusal == "file missing":
+            hint = ". If it moved, choose Locate movie…"
         status(f"{_SWAPPED_HALVES_FEATURE} unavailable: {movie.name}: {refusal}{hint}")
         return False
     if not (ask or _ask_swapped_halves)(parent, movie.name):

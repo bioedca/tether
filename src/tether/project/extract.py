@@ -3007,13 +3007,13 @@ def recorded_extraction(project_path: str | os.PathLike[str], movie_id: str) -> 
     profile = inputs["options"]
     if "movie_pair" in profile:
         raise ExtractionError(
-            f"{movie_id} is a movie pair, whose donor and acceptor are two files and not two "
-            "halves; extract the pair again with the two files exchanged"
+            "a movie pair has two files, not two halves; extract the pair again with the two "
+            "files exchanged"
         )
     if profile.get("pipeline") != "native":
         raise ExtractionError(
-            f"the project holds no extraction settings for {movie_id}, so Tether cannot "
-            "extract it again as it was"
+            "the project holds no extraction settings for this movie, so Tether cannot extract "
+            "it again as it was"
         )
     # Two settings came after the first projects, and their absence has one meaning.
     values = {"channel_layout": None, "colocalization": inputs["colocalization"], **profile}
@@ -3021,8 +3021,8 @@ def recorded_extraction(project_path: str | os.PathLike[str], movie_id: str) -> 
     missing = [name for name in names if name not in values]
     if missing:
         raise ExtractionError(
-            f"the project does not record {', '.join(missing)} for {movie_id}, so Tether "
-            "cannot extract it again as it was"
+            f"the project does not record {', '.join(missing)} for this movie, so Tether cannot "
+            "extract it again as it was"
         )
     try:
         values = {name: values[name] for name in names}
@@ -3038,7 +3038,7 @@ def recorded_extraction(project_path: str | os.PathLike[str], movie_id: str) -> 
         reg_map = read_calibration(project_path, inputs["map"]["calibration_id"])
     except (ChannelLayoutError, ChannelRecipeError, KeyError, TypeError, ValueError) as exc:
         raise ExtractionError(
-            f"the extraction settings recorded for {movie_id} do not read: {exc}"
+            f"the extraction settings recorded for this movie do not read: {exc}"
         ) from exc
     used = reg_map.provenance.get("map_file")
     used = used if isinstance(used, dict) else {}
