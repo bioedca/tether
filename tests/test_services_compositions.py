@@ -32,6 +32,7 @@ from tether.services import (
 from tether.services.compositions import (
     COMPOSITION_VERSION,
     PlotComposition,
+    fit_text,
     series_text,
 )
 from tether.services.plots import ALL_MOLECULES, PlotSeries
@@ -121,11 +122,17 @@ def test_the_file_holds_no_trace_data(modelled, tmp_path) -> None:
     _save(out, project, [*_two(project, keys), "all"], model=MODEL)
     data = json.loads(out.read_text(encoding="utf-8"))
     assert set(data) == {"format", "version", "plot", "project_path", "series", "parameters"}
-    assert data["version"] == 1  # no series includes its stale fits (#1649)
-    assert set(data["parameters"]) == {"model_name", "states"}
+    assert set(data["parameters"]) == {
+        "model_name",
+        "states",
+        "efficiency",
+        "settings",
+        "include_rejected",
+        "fit",
+    }
     for entry in data["series"]:
-        assert set(entry) == {"label", "selection"}
-    assert data["series"][2] == {"label": ALL_MOLECULES, "selection": None}
+        assert set(entry) == {"label", "selection", "include_stale", "color"}
+    assert data["series"][2]["label"] == ALL_MOLECULES and data["series"][2]["selection"] is None
     # Names of molecules, never a number of a trace: every leaf is short text or a flag.
     assert out.stat().st_size < 4096
 
@@ -254,6 +261,8 @@ def test_the_command_line_saves_and_opens_a_composition(modelled, tmp_path, caps
                 "molecule_keys": ["no-such-key"],
                 "filter": {},
             },
+            "include_stale": False,
+            "color": None,
         }
     )
     out.write_text(json.dumps(data), encoding="utf-8")
@@ -272,7 +281,7 @@ def _saved_data(modelled, tmp_path) -> dict:
     """
     project, keys = modelled
     out = tmp_path / "base.json"
-    _save(out, project, [*_two(project, keys)], model=MODEL)
+    _save(out, project, [*_two(project, keys)])
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["version"] == 1
     data["version"] = 2
@@ -1375,7 +1384,7 @@ def test_a_series_that_includes_its_stale_fits_opens_still_including_them(
     project, keys = modelled
     late, early = _two(project, keys)
     out = tmp_path / "stale.json"
-    saved = _save(out, project, [replace(late, include_stale=True), early], model=MODEL)
+    saved = _save(out, project, [replace(late, include_stale=True), early])
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["version"] == 2
     assert [s["include_stale"] for s in data["series"]] == [True, False]
@@ -1450,7 +1459,7 @@ def test_a_composition_with_no_stale_series_is_written_as_version_1(modelled, tm
     """#1649: a file that needs nothing of version 2 stays readable by a version-1 Tether."""
     project, keys = modelled
     out = tmp_path / "v1.json"
-    saved = _save(out, project, [*_two(project, keys), "all"], model=MODEL)
+    saved = _save(out, project, [*_two(project, keys), "all"])
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["version"] == 1
     assert all(set(entry) == {"label", "selection"} for entry in data["series"])
@@ -1467,7 +1476,7 @@ def test_one_stale_series_makes_the_whole_file_version_2(modelled, tmp_path) -> 
     project, keys = modelled
     late, early = _two(project, keys)
     out = tmp_path / "v2.json"
-    _save(out, project, [late, replace(early, include_stale=True)], model=MODEL)
+    _save(out, project, [late, replace(early, include_stale=True)])
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["version"] == 2
     assert [entry["include_stale"] for entry in data["series"]] == [False, True]
@@ -1677,7 +1686,7 @@ def test_an_edited_or_hidden_footer_saves_as_version_6_and_opens_again(
 ) -> None:
     project, _keys = modelled
     out = tmp_path / "footer.json"
-    saved = _save(out, project, ["all"], model=MODEL, settings=(f"footer={json.dumps(own)}",))
+    saved = _save(out, project, ["all"], settings=(f"footer={json.dumps(own)}",))
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["version"] == 6
     assert data["parameters"]["settings"] == {"footer": own}
@@ -1710,7 +1719,7 @@ def test_a_composition_that_draws_rejected_molecules_saves_as_version_7(
     out = tmp_path / "rejected.json"
     saved = _save(out, project, ["all"], plot=HISTOGRAM, include_rejected=True)
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == 7 == COMPOSITION_VERSION
+    assert data["version"] == 7 < COMPOSITION_VERSION
     assert data["parameters"]["include_rejected"] is True
     opened = run(OpenCompositionRequest(path=str(out))).composition
     assert opened == saved.composition
@@ -1760,3 +1769,99 @@ def test_each_version_refuses_an_include_rejected_key_it_does_not_have(modelled,
     refused("must be true or false", parameters={**parameters, "include_rejected": 1})
     del parameters["include_rejected"]
     refused("the composition is missing 'include_rejected'")
+
+
+# --- the fit of the model (#2149, format version 8) --------------------------------------
+
+
+def _refit(project, created: str) -> None:
+    """Give the stored model the time of another fit."""
+    import h5py
+
+    with h5py.File(project, "r+") as f:
+        f["idealization"][MODEL].attrs["created_utc"] = created
+
+
+def test_a_composition_of_a_model_saves_the_fit_and_names_a_later_one(modelled, tmp_path) -> None:
+    project, _keys = modelled
+    out = tmp_path / "fit.json"
+    saved = _save(out, project, ["all"], model=MODEL).composition
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["version"] == 8 == COMPOSITION_VERSION
+    fit = data["parameters"]["fit"]
+    assert fit == {"n_states": 2, "created_utc": saved.fit.created_utc} and fit["created_utc"]
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert opened.composition == saved and opened.refit is None
+
+    _refit(project, "2026-12-02T08:05:00+00:00")
+    refit = run(OpenCompositionRequest(path=str(out))).refit
+    assert refit == (f"The file was saved with another fit of model {MODEL}: {saved.fit.text()}.")
+    # The application sends the fit of its figure, and the file keeps that one.
+    _save(out, project, ["all"], model=MODEL, fit=fit_text(saved.fit), overwrite=True)
+    assert json.loads(out.read_text(encoding="utf-8"))["parameters"]["fit"] == fit
+
+
+@pytest.mark.parametrize(
+    "fields", [{"model": None}, {"model": "gone"}, {"model": MODEL, "plot": HISTOGRAM}]
+)
+def test_a_composition_with_no_fit_keeps_its_lower_version(modelled, tmp_path, fields) -> None:
+    project, _keys = modelled
+    out = tmp_path / "none.json"
+    assert _save(out, project, ["all"], **fields).composition.fit is None
+    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 1
+    assert run(OpenCompositionRequest(path=str(out))).refit is None
+
+
+@pytest.mark.parametrize(
+    ("version", "fields"),
+    [
+        (1, {}),
+        (2, {"series": (PlotSeries(ALL_MOLECULES, None, include_stale=True),)}),
+        (3, {"plot": HISTOGRAM, "efficiency": "corrected"}),
+        (4, {"settings": (("bins", 20),)}),
+        (5, {"plot": "population_dwell_times", "settings": (("rate_unit", "frame"),)}),
+        (6, {"settings": (("footer", "Mine."),)}),
+        (7, {"include_rejected": True}),
+    ],
+)
+def test_a_file_of_an_older_version_opens_with_no_word_of_its_fit(
+    modelled, tmp_path, version, fields
+) -> None:
+    project, _keys = modelled
+    older = PlotComposition(
+        **{"plot": PLOT, "series": (PlotSeries(ALL_MOLECULES, None),), **fields},
+        project_path=str(project),
+        model_name=MODEL,
+    )
+    assert older.to_dict()["version"] == version
+    out = tmp_path / "old.json"
+    out.write_text(older.to_text(), encoding="utf-8")
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert opened.composition == older and opened.composition.fit is None
+    assert opened.refit is None and opened.missing == ()
+
+
+def test_a_bad_fit_is_refused(modelled, tmp_path) -> None:
+    project, _keys = modelled
+    out = tmp_path / "fit.json"
+    _save(out, project, ["all"], model=MODEL)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    parameters = data["parameters"]
+
+    def refused(message: str, fit, **changes) -> None:
+        with pytest.raises(ValueError, match=message):
+            PlotComposition.from_dict({**data, **changes, "parameters": {**parameters, "fit": fit}})
+
+    fit = parameters["fit"]
+    refused(r"a version 7 composition has no parameter \['fit'\]", fit, version=7)
+    refused("'fit' must be null, or an object", {"n_states": 2})
+    refused("must be an integer of 1 or more, or null", {**fit, "n_states": 0})
+    refused("must be an integer of 1 or more, or null", {**fit, "n_states": True})
+    refused("'created_utc' of a fit must be a string", {**fit, "created_utc": 1})
+    parameters["model_name"] = None
+    refused("names no model has no fit", fit)
+    del parameters["fit"]
+    with pytest.raises(ValueError, match="the composition is missing 'fit'"):
+        PlotComposition.from_dict(data)
+    with pytest.raises(RequestRefused, match="must be null, or an object"):
+        _save(tmp_path / "bad.json", project, ["all"], model=MODEL, fit="{}")

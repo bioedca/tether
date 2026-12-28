@@ -308,8 +308,17 @@ above the figure names both, for example:
 Plot now uses model ebhmm (previously vbconhmm).
 ```
 
+Above it, another line always names the model of the plot. It gives the number of states and the
+local time of the fit. So you can also see which model Tether chose when you opened the project.
+For a model that you imported, it is the time of the import. A new fit under the same name
+replaces the one before. The line then says so and gives the earlier fit, for example:
+
+```text
+Model vbconhmm: 2 states, fit of 2026-12-02 09:05 CET. It was fitted again. Before: 3 states, fit of 2026-12-01 11:15 CET.
+```
+
 A figure that you saved before the fit shows the earlier model. The counts of the two figures can
-be equal. Look at the model before you compare them. The line stays until you choose another
+be equal. Look at the model before you compare them. Both messages stay until you choose another
 model in **Idealization model**. A fit from a menu does not change the model of the plot.
 
 ### The states of the dwell-time plot
@@ -437,6 +446,11 @@ The file also keeps whether the plot draws rejected molecules. When you open it,
 that the box changed. The next project fit follows the box too. A file from before Tether kept
 this choice opens with rejected molecules left out.
 
+The file keeps the number of states and the time of the fit too. After a new fit of the model, the
+plot uses the new fit. So it can differ from the plot that you saved. The section then
+names the fit of the file under the buttons. The line above the figure names the new one. A file
+from before Tether kept the fit opens with no such message.
+
 Open the project of the composition first. When the file reads another project, the section
 says so and changes nothing. A series can name molecules that are no longer in the project.
 The section then names the series and what is missing under the buttons. It leaves that
@@ -445,8 +459,9 @@ with a message.
 
 A composition with a setting or a color you chose has format version 4. A composition that states
 the unit of its rates has format version 5. One with a footer that is not the default has format
-version 6. One that draws rejected molecules has format version 7. An older Tether refuses a
-version that it does not know.
+version 6. One that draws rejected molecules has format version 7. Each composition of a plot that
+reads an idealization model has format version 8. An older Tether refuses a version that it does
+not know.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
