@@ -121,6 +121,13 @@ def _hold(monkeypatch, name: str, call: int = 1) -> tuple[threading.Event, threa
     return reached, go
 
 
+def _disk_radii(project: Path) -> list[int]:
+    """Return the disk radius that each movie of ``project`` was extracted with."""
+    with h5py.File(project, "r") as f:
+        records = [str(value) for value in f["settings/extraction/movies"].attrs.values()]
+    return [int(re.search(r'"disk_radius": (\d+)', record)[1]) for record in records]
+
+
 def _store(project: Path) -> list[tuple[str, str]]:
     """Return everything in ``project`` as text, without its new ids and its times."""
     found: list[tuple[str, str]] = []
@@ -400,6 +407,7 @@ def test_a_cancelled_queue_keeps_the_movies_that_are_in_and_goes_on(
     make_page, qtbot, tmp_path, monkeypatch
 ) -> None:
     page = make_page()
+    page.set_field("disk_radius", "4")
     queue = page.queue
     queue.add([batch_helpers._folder(tmp_path, 3)])
     queue.idealize_box.setChecked(False)
@@ -414,11 +422,37 @@ def test_a_cancelled_queue_keeps_the_movies_that_are_in_and_goes_on(
     assert _states(page) == [DONE, WAITING, WAITING]
     assert page.messages[-1].startswith("Extraction queue cancelled: 1 of 3 movie(s) in")
     assert "Cancelled: 2 movie(s) not reached" in queue.summary_text
+    assert "goes on with the registration" in queue.note
 
+    page.set_field("disk_radius", "3")  # the movies left keep the options of the first
     queue.start_button.click()
     _wait(qtbot, page)
     assert _states(page) == [DONE] * 3
-    assert len(batch_helpers._movies(project)) == 3
+    assert _disk_radii(project) == [4, 4, 4]
+    assert "goes on with" not in queue.note
+
+
+def test_a_queue_cancelled_before_its_first_movie_takes_the_options_of_the_page(
+    make_page, qtbot, tmp_path, monkeypatch
+) -> None:
+    page = make_page()
+    page.set_field("disk_radius", "4")
+    queue = page.queue
+    queue.add([batch_helpers._folder(tmp_path, 1)])
+    queue.idealize_box.setChecked(False)
+    project = tmp_path / "experiment.tether"
+    _into(monkeypatch, project)
+    reached, go = _hold(monkeypatch, "extract_movie")
+    queue.start_button.click()
+    qtbot.waitUntil(reached.is_set, timeout=30_000)
+    page.preview_busy.cancel_button.click()
+    go.set()
+    _wait(qtbot, page)
+    assert _states(page) == [WAITING] and "goes on with" not in queue.note
+    page.set_field("disk_radius", "3")
+    queue.start_button.click()
+    _wait(qtbot, page)
+    assert _states(page) == [DONE] and _disk_radii(project) == [3]
 
 
 # --- the open project ---------------------------------------------------------------
@@ -484,6 +518,7 @@ def test_a_queue_does_not_start_into_an_open_project_that_is_read_only(make_page
     assert page.queue.start() is False
     assert page.messages[-1] == "Extraction queue not started: a background task runs"
     assert _states(page) == [WAITING] and not page.busy
+    assert page.queue.note == ""  # the next start asks where the movies go
 
 
 # --- the movies and the files -------------------------------------------------------
@@ -535,8 +570,13 @@ def test_the_queue_is_saved_as_a_recipe_and_its_summary_as_text(
     assert [Path(movie).name for movie in request.movies] == [_movie_b(tmp_path).name]
     assert (Path(request.into).name, request.idealize) == ("experiment.tether", False)
 
+    # A saved recipe does not fix the project of the queue: only a run does.
+    _into(monkeypatch, tmp_path / "other.tether")
     queue.start_button.click()
     _wait(qtbot, page)
+    assert len(batch_helpers._movies(tmp_path / "other.tether")) == 1
+    assert not (tmp_path / "experiment.tether").exists()
+    assert "other.tether" in queue.note
     assert queue.save_summary(tmp_path / "summary.txt") is True
     text = (tmp_path / "summary.txt").read_text(encoding="utf-8")
     assert text == queue.summary_text + "\n"

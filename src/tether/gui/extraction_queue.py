@@ -576,8 +576,10 @@ class ExtractionQueue:
             return False
         request = dataclasses.replace(request, movies=tuple(str(row.movie) for row in rows))
         self._watch = QueueWatch(dataclasses.replace(row, state=WAITING) for row in rows)
+        # Only a run that starts fixes the project: a refused one leaves the choice open.
+        before, self._into = self._into, Path(str(request.into))
         if not self._run(request, self._watch, self._finished):
-            self._watch = None
+            self._watch, self._into = None, before
             self._show()
             return False
         # Kept while it runs, so that a window that closes in the middle resumes it.
@@ -591,8 +593,9 @@ class ExtractionQueue:
     def request(self, rows: Sequence[QueueRow] | None = None) -> BatchRequest | None:
         """Return the ``batch`` request of ``rows`` (every row by default), or ``None``.
 
-        The user names the project when the queue has none yet. ``None`` comes after a line
-        that says why, or when the user names none.
+        The user names the project when the queue has none yet; the queue does not keep it, as
+        only a run fixes it. ``None`` comes after a line that says why, or when the user names
+        none.
         """
         from tether.gui.idealize_project import located_sidecar
         from tether.services.batch import BatchRequest
@@ -610,8 +613,7 @@ class ExtractionQueue:
                 return None
             request = BatchRequest(movies=(), into=str(into), **values)
         else:
-            request, into = self._saved, Path(str(self._saved.into))
-        self._into = into
+            request = self._saved
         sidecar = located_sidecar()
         return dataclasses.replace(
             request,
@@ -649,6 +651,12 @@ class ExtractionQueue:
             if row.state == RUNNING:
                 rows[movie] = QueueRow(movie)
         self._replace(rows.values())
+        # Cut with movies in the project: the rest gets the same settings, whatever the page
+        # shows by then. With no movie in, there is nothing that the rest must agree with.
+        if any(row.state == WAITING for row in rows.values()) and any(
+            row.state in (DONE, FLAGGED) or row.molecules is not None for row in self._rows
+        ):
+            self._saved = self._request
         if result is not None and any(
             ended.stages["idealize"].status in ("done", "skipped")
             for ended in result.summary.results

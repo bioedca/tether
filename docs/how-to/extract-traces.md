@@ -693,7 +693,8 @@ the others.
    movie out**. The queue asks no question about
    [such a movie](#when-the-registration-is-over-the-gate) while it runs.
 6. Click **Start the queue**. With **New project**, the window asks for the project. If you name
-   a project that exists, the queue adds its movies to it.
+   a project that exists, the queue adds its movies to it. The queue keeps its project until you
+   click **Clear**.
 
 Every movie of the queue gets the same registration and the same options. The **Condition** and
 the **Frame time (s)** of the page do not count here. Each movie gets the provisional condition
@@ -724,10 +725,12 @@ The **Queue summary** gives the result of every movie. **Save summary…** write
 file. **Save as recipe…** writes the queue to a file that `tether run` runs.
 
 **Retry failed** runs only the movies that failed. **Start the queue** runs the movies and the
-project stages that are not complete.
+project stages that are not complete. If nothing stopped the queue, you can change
+the registration or the options first. The movies that failed then get the new ones.
 
 **Cancel** stops the queue between two stages. The movies that are done stay in the project. The
-next start goes on after them.
+next start goes on after them, with the registration and the options that they had. To use other
+ones, click **Clear** first.
 
 If you close the application, the queue stops in the same way.
 **Queue** shows the movies that are left when you open the application again. They keep their
