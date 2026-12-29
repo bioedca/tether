@@ -356,6 +356,41 @@ def test_each_job_shows_its_progress_its_time_and_a_working_cancel(
 
 
 @pytest.mark.gui
+def test_the_name_of_cancel_says_cancelling_until_the_job_ends(jobs_window, qtbot) -> None:
+    """A screen reader reads the accessible name, so it changes with the text (#2574)."""
+    _log, make, panel, *_ = jobs_window
+    svc, other = make(), make()
+    started, release = threading.Event(), threading.Event()
+
+    def slow_to_stop(*, cancel):
+        started.set()
+        release.wait(timeout=5)
+        cancel.raise_if_cancelled()
+
+    try:
+        svc.start(slow_to_stop, label="Fit of A", on_finished=lambda _o: None, cancellable=True)
+        assert started.wait(timeout=5)
+        panel.show_jobs()
+        cancel = panel.cancel_button(0)
+        assert (cancel.text(), cancel.accessibleName()) == ("Cancel", "Cancel Fit of A")
+        cancel.click()
+        assert svc.busy  # the work has not read its token yet
+        assert (cancel.text(), cancel.accessibleName()) == ("Cancelling…", "Cancelling Fit of A")
+        # A tick of the clock does not write the name again: it leaves another one in place.
+        cancel.setAccessibleName("not written again")
+        panel._tick.timeout.emit()
+        assert cancel.accessibleName() == "not written again"
+        # Another job starts: the panel builds its rows again, the new job first.
+        other.start(lambda: 1, label="Fit of B", on_finished=lambda _o: None, cancellable=False)
+        cancel = panel.cancel_button(1)
+        assert (cancel.text(), cancel.accessibleName()) == ("Cancelling…", "Cancelling Fit of A")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not svc.busy and not other.busy, timeout=5000)
+    assert (cancel.text(), cancel.accessibleName()) == ("Cancel", "Cancel Fit of A")
+
+
+@pytest.mark.gui
 def test_a_finished_job_keeps_its_result_and_goes_to_it(jobs_window, qtbot) -> None:
     log, make, panel, indicator, sections, posted = jobs_window
     svc = make()
