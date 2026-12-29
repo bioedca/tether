@@ -8,7 +8,8 @@ and its acceptor half exchanged. Each test runs on a real extraction of a small 
 * after the question, the window shows the new generation and its reconciliation;
 * the question names the movie and what becomes stale, and **Cancel** changes nothing;
 * a read-only project, a running task and a missing movie file each refuse it, with the reason;
-* a failure and a cancel each leave the project as it was, and say so.
+* a failure and a cancel each leave the project as it was, and say so;
+* **Confirm all carried** says that the matches are proposed, and asks first.
 
 ``tests/test_generation_exchange.py`` tests what the new generation holds.
 """
@@ -129,6 +130,51 @@ def test_the_question_names_the_movie_and_what_becomes_stale(qtbot) -> None:
     cancel = box.button(QtWidgets.QMessageBox.StandardButton.Cancel)
     assert box.defaultButton() is cancel and box.escapeButton() is cancel
     assert again.text() == "Extract again"
+
+
+def test_confirm_all_carried_says_that_the_matches_are_proposed(
+    section_shell, qtbot, tmp_path, asked, monkeypatch
+) -> None:
+    """A label can be on a neighbor after an exchange, so a click never confirms all at once."""
+    from tether.gui import generation_reconcile
+    from tether.io.generations import carried_molecule_keys
+
+    shell = section_shell("curate", project=_project_with_a(tmp_path))
+    assert _start(shell) is True
+    _wait(qtbot, shell)
+    page, project = shell.generation_page, shell.project_path
+    waiting = page.waiting_keys()
+    assert waiting and carried_molecule_keys(project) == set(waiting)
+    answers, counts = [False, True], []
+
+    def ask(_parent, n_waiting: int) -> bool:
+        counts.append(n_waiting)
+        return answers.pop(0)
+
+    monkeypatch.setattr(generation_reconcile, "_ask_confirm_all", ask)
+    page._confirm_all_button.click()
+    assert page.status_text == "Nothing was confirmed."
+    assert carried_molecule_keys(project) == set(waiting)
+    page._confirm_all_button.click()
+    assert carried_molecule_keys(project) == set() and page.waiting_keys() == []
+    assert counts == [len(waiting)] * 2
+    assert page.ask_confirm_all() is None and len(counts) == 2  # nothing waits: no question
+
+
+def test_the_question_of_confirm_all_carried(qtbot) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.generation_reconcile import confirm_all_question
+
+    box, confirm = confirm_all_question(None, 32)
+    qtbot.addWidget(box)
+    assert box.text() == "Confirm all 32 carried molecule(s) without a check of each one?"
+    more = box.informativeText()
+    assert "proposed matches, not verified molecule identities" in more
+    assert "In a dense field, confirm the molecules one by one" in more
+    cancel = box.button(QtWidgets.QMessageBox.StandardButton.Cancel)
+    assert box.defaultButton() is cancel and box.escapeButton() is cancel
+    assert confirm.text() == "Confirm all"
 
 
 def test_cancel_changes_nothing(section_shell, tmp_path, asked) -> None:

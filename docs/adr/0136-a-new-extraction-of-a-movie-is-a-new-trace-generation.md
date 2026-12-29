@@ -178,7 +178,9 @@ when a project is copied without its siblings, as ADR-0126 found for jobs.
     acceptor half. A new `donor_xy` is then never near a previous `donor_xy` in the camera frame,
     and item 4 would carry no label. `write_generation` finds the exchange from the two `/movies`
     rows: the part of the frame of each new channel shares more pixels with the other previous
-    channel than with its own. A movie pair is never an exchange: its channels are two files, whose
+    channel than with its own. The action that exchanges the halves tells `write_generation` that
+    it did, so a map that cuts one channel so wide that it holds the other one is covered too.
+    A movie pair is never an exchange: its channels are two files, whose
     order is in the content hash. After an exchange, a new `donor_xy` is compared with the previous
     `acceptor_xy`, each mapped to the camera frame by its own channel geometry. All the other rules
     of item 4 hold. Only the default distance is different: 2 px (`EXCHANGED_MATCH_PX`), not 0.5 px.

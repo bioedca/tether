@@ -13,7 +13,9 @@ labels, category and window move to the new rows with the mark *carried*.
   its labels stay readable in the previous generation; it is not in the trace view.
 
 The user can show only the carried molecules, confirm them one by one or as a group, and
-open a carried or new molecule in the trace view. A confirmation removes the mark and
+open a carried or new molecule in the trace view. A carried label is a match that Tether
+proposes from the positions of the spots, so **Confirm all carried** says that and asks first
+(#1953). A confirmation removes the mark and
 records who confirmed and when; the shell makes the write through
 [`Project.confirm_carried`][tether.project.core.Project.confirm_carried] under its writer
 lock. The page itself writes nothing: it calls the callables it is given, so a test drives
@@ -26,7 +28,7 @@ usable while it shows.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -39,9 +41,19 @@ if TYPE_CHECKING:
         ReconciledMolecule,
     )
 
-__all__ = ["GenerationReconcilePage"]
+__all__ = ["GenerationReconcilePage", "confirm_all_question"]
 
 _LABEL_TEXT = {1: "accepted", -1: "rejected", 0: "uncurated"}
+
+#: What the question of **Confirm all carried** says under its first line.
+_PROPOSED_MATCHES = (
+    "These are proposed matches, not verified molecule identities. Tether matched the "
+    "molecules by the positions of their spots. Where spots are close together, a label can be "
+    "on the wrong molecule.\n\n"
+    "In a dense field, confirm the molecules one by one: open each one in the trace view, "
+    "check it, then click Confirm selected.\n\n"
+    "A confirmed label can train the ranker."
+)
 
 
 def _label_text(code: int) -> str:
@@ -61,6 +73,32 @@ def _mark_text(molecule: ReconciledMolecule, previous: int) -> str:
     if molecule.waiting:
         return "carried; waiting for confirmation"
     return f"confirmed by {molecule.confirmed_by}, {_when(molecule.confirmed_utc)}"
+
+
+def confirm_all_question(parent: QtWidgets.QWidget | None, n_waiting: int) -> tuple[Any, Any]:
+    """Return the question box of **Confirm all carried**, and its button that confirms.
+
+    The box says that the carried labels are proposed matches. **Cancel** is the default.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    box = QtWidgets.QMessageBox(parent)
+    box.setWindowTitle("Confirm all carried")
+    box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+    box.setText(f"Confirm all {n_waiting} carried molecule(s) without a check of each one?")
+    box.setInformativeText(_PROPOSED_MATCHES)
+    confirm = box.addButton("Confirm all", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    return box, confirm
+
+
+def _ask_confirm_all(parent: Any, n_waiting: int) -> bool:  # pragma: no cover - modal
+    """Show the question and return whether the user confirms."""
+    box, confirm = confirm_all_question(parent, n_waiting)
+    box.exec()
+    return box.clickedButton() is confirm
 
 
 class GenerationReconcilePage:
@@ -127,7 +165,7 @@ class GenerationReconcilePage:
         self._confirm_selected_button = QtWidgets.QPushButton("Confirm selected")
         self._confirm_selected_button.clicked.connect(self.confirm_selected)
         self._confirm_all_button = QtWidgets.QPushButton("Confirm all carried")
-        self._confirm_all_button.clicked.connect(self.confirm_all)
+        self._confirm_all_button.clicked.connect(self.ask_confirm_all)
         self._open_button = QtWidgets.QPushButton("Open in trace view")
         self._open_button.clicked.connect(self.open_selected)
         close = QtWidgets.QPushButton("Close")
@@ -310,8 +348,16 @@ class GenerationReconcilePage:
         keys = [self._data(i)[1] for i in self.selected_items() if self._data(i)[2]]
         return self._confirm_keys(keys)
 
+    def ask_confirm_all(self) -> ConfirmResult | None:
+        """Say that the carried labels are proposed matches, and confirm all after a yes."""
+        waiting = self.waiting_keys()
+        if waiting and not _ask_confirm_all(self._dialog, len(waiting)):
+            self._status.setText("Nothing was confirmed.")
+            return None
+        return self._confirm_keys(waiting)
+
     def confirm_all(self) -> ConfirmResult | None:
-        """Confirm every carried molecule that waits, in every movie shown."""
+        """Confirm every carried molecule that waits, in every movie shown, with no question."""
         return self._confirm_keys(self.waiting_keys())
 
     def _confirm_keys(self, keys: list[str]) -> ConfirmResult | None:

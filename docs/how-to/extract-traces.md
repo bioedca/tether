@@ -426,7 +426,8 @@ keep your labels, and you set no extraction option again.
    [cancel another extraction](#cancel-an-extraction). If you close the window during this
    extraction, Tether does not cancel it. The project then holds the exchanged halves.
 4. The **Reconcile trace generations** window opens. Confirm the labels that Tether carried
-   ([how](curate-traces.md#after-a-movie-is-extracted-again)).
+   ([how](curate-traces.md#after-a-movie-is-extracted-again)). They are proposed matches. In a
+   dense field, a label can be on a neighbor of its molecule. Confirm them one by one there.
 5. Correct and idealize the movie again. Its corrections and its idealizations are stale.
 
 Tether uses the settings that the project records for the movie, and exchanges only the two
