@@ -3,9 +3,10 @@
 """A set version with biological replicates is drawn with the intervals over them (#946).
 
 No caller passes the replicates: the figure reads them from the frozen version, as ADR-0180
-asks. The tests draw the FRET histogram, which has a band without a request, in the two places
-that a user has: the Analyze page and ``tether.services.snapshots.export_result``. A finished
-curation does not change what the page draws of a version.
+asks. The tests draw the FRET histogram in the two places that a user has: the Analyze page and
+``tether.services.snapshots.export_result``. The histogram with the band has the intervals without
+a request, and the other one with **Error bars over replicates** (#2459). A finished curation does
+not change what the page draws of a version.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from tether.services.plots import PlotSeries  # noqa: E402
 from tether.services.snapshots import export_result  # noqa: E402
 
 BAND = "population_apparent_e_histogram_ci"
+HISTOGRAM = "population_apparent_e_histogram"
 ME = Actor.person("A. Curator")
 NESTED = "The error bars are pointwise 95% CIs over biological replicates."
 LEVEL = f"{ft.NESTED}: 3 biological replicates, 6 movies, 36 molecules."
@@ -105,3 +107,41 @@ def test_the_page_draws_the_intervals_of_the_set(qtbot, owner, finished) -> None
             assert text in page.outcome.footer == drawn_footer(page.figure)
     finally:
         page.close()
+
+
+@pytest.mark.gui
+@pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
+def test_the_box_of_the_page_and_a_result_export_give_the_same_intervals(
+    qtbot, owner, tmp_path
+) -> None:
+    """With the box on, a layer of a set version is nested in its biological replicates (#2459)."""
+    from tether.gui.analysis_section import AnalysisSection
+
+    project, version = owner
+    page = AnalysisSection()
+    qtbot.addWidget(page.widget)
+    try:
+        page.set_project(project.path)
+        page.set_plot(HISTOGRAM)
+        page.add_series(PlotSeries("days", version))
+        page.remove_series(0)
+        assert page.outcome.drawn and not page.outcome.intervals
+        page.setting_fields["intervals"].click()
+        ((drawn,),) = page.outcome.intervals
+        settings = page.settings
+    finally:
+        page.close()
+    assert drawn.level is ReplicateLevel.NESTED and drawn.drawn
+    assert drawn.label == "Pointwise 95% CI, 3 biological replicates (nested)"
+
+    series = (PlotSeries("days", version),)
+    composition = PlotComposition(
+        HISTOGRAM, str(project.path), series, settings=tuple(settings.items())
+    )
+    out = export_result(project, composition, tmp_path / "result", ME)
+    parameters = json.loads(out.files.provenance_path.read_bytes())["parameters"]
+    assert parameters["series"][0]["intervals"] == [drawn.record()]
+    lines = out.files.data_paths["intervals"].read_text(encoding="utf-8").splitlines()
+    rows = list(csv.DictReader(line for line in lines if not line.startswith("#")))
+    assert [float(row["ci_low"]) for row in rows] == drawn.low.tolist()
+    assert [float(row["ci_high"]) for row in rows] == drawn.high.tolist()

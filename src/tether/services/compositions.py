@@ -45,6 +45,8 @@ among the parameters. A save writes it for each composition of a plot that reads
 project has. When the project holds another fit under that name now, ``open-composition`` says
 so ([`OpenCompositionResult.refit`][]) and the composition opens. A file of an older version
 does not name its fit, so nothing is said.
+Version 9 (#2459) adds the setting ``intervals``, the error bars over replicates; a save writes
+it only for a composition that draws them, and a file of an older version reads as without them.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
 ([`OpenCompositionResult.efficiency_refusal`][]), and why one that states a rate in s⁻¹ cannot
 ([`OpenCompositionResult.rate_refusal`][]), and the application refuses to open it.
@@ -103,14 +105,14 @@ COMPOSITION_FORMAT = "tether-plot-composition"
 #: adds each series' ``include_stale``, version 3 (#1765) the parameter ``efficiency``,
 #: version 4 (#1975) the parameter ``settings`` and each series' ``color``, version 5 (#941)
 #: the setting ``rate_unit``, version 6 (#946) the setting ``footer``, version 7 (#1894) the
-#: parameter ``include_rejected``, and version 8 (#2149) the parameter ``fit``;
-#: [`PlotComposition.from_dict`][] reads 1 to 8. A save writes the lowest version that holds
-#: the composition (#1649).
-COMPOSITION_VERSION = 8
+#: parameter ``include_rejected``, version 8 (#2149) the parameter ``fit``, and version 9 (#2459)
+#: the setting ``intervals``; [`PlotComposition.from_dict`][] reads 1 to 9. A save writes the
+#: lowest version that holds the composition (#1649).
+COMPOSITION_VERSION = 9
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8)
+_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
 #: The first format version that has each setting newer than version 4.
-_SETTING_VERSIONS = {"rate_unit": 5, "footer": 6}
+_SETTING_VERSIONS = {"rate_unit": 5, "footer": 6, "intervals": 9}
 #: The keys of one series entry, by format version.
 _SERIES_KEYS = {
     1: frozenset({"label", "selection"}),
@@ -121,6 +123,7 @@ _SERIES_KEYS = {
     6: frozenset({"label", "selection", "include_stale", "color"}),
     7: frozenset({"label", "selection", "include_stale", "color"}),
     8: frozenset({"label", "selection", "include_stale", "color"}),
+    9: frozenset({"label", "selection", "include_stale", "color"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
@@ -134,6 +137,7 @@ _PARAMETER_KEYS = {
     6: frozenset({"model_name", "states", "efficiency", "settings"}),
     7: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected"}),
     8: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
+    9: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
 }
 _FIT_KEYS = frozenset({"n_states", "created_utc"})
 _PRESET_BYS = ("condition", "movie", "source_file")
@@ -208,13 +212,16 @@ class PlotComposition:
         object.__setattr__(self, "series", tuple(self.series))
         object.__setattr__(self, "states", tuple(sorted((str(k), int(v)) for k, v in self.states)))
         settings = check_settings(self.plot, dict(self.settings))
+        if settings.get("intervals") is False:
+            del settings["intervals"]  # the default, which an older format version cannot state
         object.__setattr__(self, "settings", tuple(sorted(settings.items())))
 
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 8, with
-        the parameter ``fit``, when it names the fit of its model (#2149); otherwise version 7,
+        The form is of the lowest format version that holds the record (#1649): version 9 when it
+        draws error bars over replicates (#2459); otherwise version 8, with the parameter
+        ``fit``, when it names the fit of its model (#2149); otherwise version 7,
         with ``include_rejected``, when it draws rejected molecules (#1894); otherwise
         version 6 when the footer is not the default one (#946); otherwise version 5 when it
         states the unit of a rate (#941); otherwise version 4, with the parameter ``settings`` and
@@ -224,7 +231,9 @@ class PlotComposition:
         no ``include_stale`` in any series entry, when none does.
         """
         settings = dict(self.settings)
-        if self.fit is not None:
+        if "intervals" in settings:
+            version = 9
+        elif self.fit is not None:
             version = 8
         elif self.include_rejected:
             version = 7
