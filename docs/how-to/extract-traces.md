@@ -440,9 +440,9 @@ with the acceptor position that the molecule had. It takes the two as one molecu
 2 px apart or less. A molecule with no such partner is new and has no label.
 
 The number of a molecule can change, for example from `mol-0` to `mol-16`. Its label moves with
-it. The number is the place of the molecule in the project, and Tether sorts the molecules of a
-movie by their brightness in the donor channel. Each new extraction of a movie can change the
-numbers, also those of the movies after it.
+it. The number is the place of the molecule in the project. Tether sorts the molecules of a movie
+by their brightness in the donor channel. Each new extraction of a movie can change the numbers,
+also those of the movies after it.
 
 The status bar gives the reason when Tether refuses the action:
 
