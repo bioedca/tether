@@ -427,7 +427,7 @@ class ExtractionQueue:
 
     @property
     def summary_text(self) -> str:
-        """The summary of the last run, as ``tether batch`` prints it."""
+        """The summary of the last run: that of ``tether batch``, with the words of the window."""
         return self._summary.toPlainText()
 
     @property
@@ -497,7 +497,7 @@ class ExtractionQueue:
         self._rows = [rows.get(movie, QueueRow(movie)) for movie in (*movies, *gone)]
         self._keep()
         self._show()
-        self._status(f"The extraction queue has {len(self._rows)} movie(s)")
+        self._say_how_many()
         return True
 
     def add_from_import(self) -> bool:
@@ -526,7 +526,11 @@ class ExtractionQueue:
             return self.clear()
         self._keep()
         self._show()
+        self._say_how_many()
         return True
+
+    def _say_how_many(self) -> None:
+        self._status(f"The extraction queue has {len(self._rows)} movie(s)")
 
     def clear(self) -> bool:
         """Empty the queue, and drop its project and its saved settings."""
@@ -537,6 +541,7 @@ class ExtractionQueue:
         self._summary_box.setHidden(True)
         self._keep()
         self._show()
+        self._say_how_many()
         return True
 
     # --- the run ------------------------------------------------------------------
@@ -669,7 +674,11 @@ class ExtractionQueue:
         return end_text(self._rows, self._into, cancelled=cancelled)
 
     def _show_summary(self, summary: BatchSummary) -> None:
-        self._summary.setPlainText(summary.format_report())
+        from tether.services.batch import only_the_sidecar_is_missing
+
+        waits = all(only_the_sidecar_is_missing(end) for end in summary.results if end.deferred)
+        resume = "the sidecar is not available" if waits else "Start the queue does the rest"
+        self._summary.setPlainText(summary.format_report(resume))
         self._summary_box.setHidden(False)
 
     def open_project(self) -> object:

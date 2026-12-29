@@ -188,6 +188,8 @@ def test_the_queue_makes_the_store_of_tether_batch_and_shows_each_row(
     assert page.messages[-1] == "Extraction queue not started: each movie is complete"
     assert make_page().queue.rows == ()  # and the next window does not bring it back
     assert "extract=done correct=done idealize=deferred" in queue.summary_text
+    # The window has no command to run again.
+    assert "Deferred: idealize in 2 of 2 movie(s); the sidecar is not" in queue.summary_text
 
     options = tmp_path / "profile.json"
     write_profile(page._read_inputs("movie.tif").profile, options)
@@ -500,9 +502,11 @@ def test_movies_come_from_the_import_dock_and_a_row_can_be_removed(make_page, tm
     queue.table.selectRow(0)
     assert queue.remove_selected() is True
     assert _cells(page, 0) == ["movie_001.tif"]
+    assert page.messages[-1] == "The extraction queue has 1 movie(s)"
     assert queue.add([tmp_path / "no-such.tif"]) is False
     assert page.messages[-1].startswith("Movies not added: ")
     queue.clear()
+    assert page.messages[-1] == "The extraction queue has 0 movie(s)"
     assert queue.start() is False
     assert page.messages[-1] == "Extraction queue not started: add movies first"
 

@@ -354,8 +354,11 @@ class BatchSummary:
         """The movies whose donor and acceptor halves look swapped (#646)."""
         return [r for r in self.results if r.donor_side_swapped]
 
-    def format_report(self) -> str:
-        """A human-readable summary enumerating every movie + naming any failure."""
+    def format_report(self, resume: str = "re-run the same command to resume") -> str:
+        """A human-readable summary enumerating every movie + naming any failure.
+
+        ``resume`` says after a deferred stage what to do about it.
+        """
         idealize = "on" if self.idealize_requested else "off"
         header = (
             f"Batch run: {self.n_movies} movie(s), {self.n_ok} ok, "
@@ -384,7 +387,7 @@ class BatchSummary:
             stages = ", ".join(
                 f"{name} in {n} of {self.n_movies} movie(s)" for name, n in deferred.items()
             )
-            lines.append(f"Deferred: {stages}; re-run the same command to resume.")
+            lines.append(f"Deferred: {stages}; {resume}.")
         if self.cancelled:
             lines.append(
                 f"Cancelled: {self.n_not_reached} movie(s) not reached; run the same movies "
