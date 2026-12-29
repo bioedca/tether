@@ -276,11 +276,12 @@ def _widget_classes() -> dict[str, type]:
                 cancel, go = self._buttons[row]
                 cancel.setVisible(job.cancellable)
                 cancel.setEnabled(job.can_cancel)
-                cancel.setText(
-                    "Cancelling…"
-                    if job.running and job.task is not None and job.task.cancel_requested
-                    else "Cancel"
-                )
+                stopping = job.running and job.task is not None and job.task.cancel_requested
+                text = "Cancelling…" if stopping else "Cancel"
+                if cancel.text() != text:
+                    # A screen reader reads the name, not the text (#2574).
+                    cancel.setText(text)
+                    cancel.setAccessibleName(f"{text.rstrip('…')} {job.name}")
                 go.setVisible(job.result_target is not None)
                 # A section shows the project open now: one of another project waits for it.
                 elsewhere = job.result_elsewhere(open_project)

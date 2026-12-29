@@ -144,6 +144,7 @@ __all__ = [
     "STALE_REASON",
     "TDP_SMOOTH_BINS",
     "TIME_PLOTS",
+    "ModelFit",
     "PlotOutcome",
     "PlotSeries",
     "PlotSpec",
@@ -157,6 +158,7 @@ __all__ = [
     "footer_height",
     "idealization_models",
     "is_replaced_active_fit",
+    "model_fit",
     "new_active_fit",
     "plot_region",
     "plot_spec",
@@ -1108,6 +1110,54 @@ def state_levels(project: str | PathLike[str], model_name: str) -> list[float | 
     return [float(m) for m in stored.means]
 
 
+@dataclass(frozen=True)
+class ModelFit:
+    """Which fit a stored model holds: a fit under the same name replaces it (#2149).
+
+    ``n_states`` is the number of states that the molecules share, or ``None`` when each trace
+    has its own states (ADR-0110). ``created_utc`` is the time at which the project got the
+    model, as the project stores it: the time of the fit, or of the import of one.
+    """
+
+    n_states: int | None
+    created_utc: str
+
+    def states_text(self) -> str:
+        """Return the number of states in words."""
+        if self.n_states is None:
+            return "each trace has its own states"
+        return f"{self.n_states} state{'' if self.n_states == 1 else 's'}"
+
+    def text(self) -> str:
+        """Return the states and the local time of the fit, to the minute."""
+        from tether.services.ranking import _stored_minute  # noqa: PLC0415
+
+        if not self.created_utc:
+            return self.states_text()
+        return f"{self.states_text()}, fit of {_stored_minute(self.created_utc)}"
+
+
+def model_fit(project: str | PathLike[str], model_name: str) -> ModelFit:
+    """Return the [`ModelFit`][] that ``project`` holds under ``model_name`` now (a read).
+
+    Raise `KeyError` when the project has no such model.
+    """
+    import h5py  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    from tether.project.idealize import _model_group, _to_str  # noqa: PLC0415
+
+    with h5py.File(project, "r") as f:
+        group = _model_group(f, model_name, project)
+        # The means of a fit with states of its own for each trace are NaN (ADR-0110). A fit
+        # that stores no means has its number of states.
+        shared = "mean" not in group or np.isfinite(group["mean"][()]).any()
+        return ModelFit(
+            int(group.attrs["nstates"]) if shared else None,
+            _to_str(group.attrs.get("created_utc", "")),
+        )
+
+
 def selection_presets(project: str | PathLike[str]) -> dict[str, tuple[SavedSelection, ...]]:
     """Return the one-click selections of ``project``, by preset grouping (ADR-0124).
 
@@ -1711,23 +1761,16 @@ def _default_footer(
     rate_unit: str | None,
 ) -> str:
     """Return the default footer of a figure (#946, [`tether.analysis.footer`][])."""
-    import numpy as np  # noqa: PLC0415
-
     from tether.analysis import footer  # noqa: PLC0415
     from tether.analysis._store import stored_model_type  # noqa: PLC0415
     from tether.project.correction_versions import applied_correction_version  # noqa: PLC0415
-    from tether.project.idealize import read_model_states  # noqa: PLC0415
 
     corrected = spec.efficiency_choice and efficiency == "corrected"
     shown = "corrected" if corrected else "apparent" if spec.id in APPARENT_E_PLOTS else None
     model_type = n_states = None
     if spec.needs_model:
         model_type = stored_model_type(project, model_name)
-        stored = read_model_states(project, model_name)
-        # The means of a fit with states of its own for each trace are NaN (ADR-0110). A fit
-        # that stores no means has its number of states.
-        shared = stored.means is None or np.isfinite(stored.means).any()
-        n_states = stored.nstates if shared else None
+        n_states = model_fit(project, model_name).n_states
     return footer.figure_footer(
         footer.FigureFacts(
             efficiency=shown,

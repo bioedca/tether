@@ -2276,6 +2276,13 @@ class TraceDock:
         self._efficiency_checkbox.setChecked(checked)
         self._efficiency_checkbox.blockSignals(blocker)
 
+    @staticmethod
+    def _set_axis_label(plot: Any, name: str, text: str, units: str = "") -> None:
+        """Label an axis of ``plot``, unless it says that already: a label is laid out anew."""
+        axis = plot.getAxis(name)
+        if (axis.labelText, axis.labelUnits) != (text, units):
+            plot.setLabel(name, text, units=units)
+
     def _render_efficiency(self) -> None:
         """Re-draw what the side of the toggle changes, or only the label with no trace."""
         if self._trace is not None:
@@ -2286,6 +2293,8 @@ class TraceDock:
 
     def _set_fret_note(self, text: str | None) -> None:
         """Show ``text`` as the FRET panel's note in the theme's text colour, or hide it."""
+        if text is None and self._fret_note_text is None:
+            return  # no note, as before: its strip has no height
         self._fret_note_text = text
         # The label takes HTML, and a model's name can hold any character.
         shown = html.escape(text or "", quote=False).replace("\n", "<br>")
@@ -2346,12 +2355,12 @@ class TraceDock:
         self._fret_window_curve.setData(
             x, _inside_window(efficiency, self._shown_window), connect="finite"
         )
-        self._fret_plot.setLabel("left", self.fret_label)
-
-        self._fret_plot.setLabel(
+        self._set_axis_label(self._fret_plot, "left", self.fret_label)
+        self._set_axis_label(
+            self._fret_plot,
             "bottom",
             "Time" if mode == "seconds" else "Frame",
-            units="s" if mode == "seconds" else "",
+            "s" if mode == "seconds" else "",
         )
 
         # Marginal histograms: FRET pinned to 0-1; intensity auto-ranged on total. A hidden
@@ -2661,9 +2670,16 @@ class TraceDock:
 
     def _set_crosscorr_axis_label(self) -> None:
         seconds = self.time_mode == "seconds" and self.seconds_available
-        self._crosscorr_plot.setLabel("bottom", "Lag", units="s" if seconds else "frames")
-        # A lag in frames is a count: no SI prefix ("kframes") on a long axis.
-        self._crosscorr_plot.getAxis("bottom").enableAutoSIPrefix(seconds)
+        units = "s" if seconds else "frames"
+        axis = self._crosscorr_plot.getAxis("bottom")
+        if axis.labelUnits == units:
+            return  # the label says that already, and would be laid out anew
+        # A lag in frames is a count: no SI prefix ("kframes", or "mframes" from a short axis
+        # in seconds). pyqtgraph works a prefix out even as it turns them off, except for a
+        # label that is hidden; setLabel shows it again.
+        axis.showLabel(False)
+        axis.enableAutoSIPrefix(seconds)
+        axis.setLabel("Lag", units=units)
 
     def _render_crosscorr(self) -> None:
         """Draw the cross-correlation on the lag axis of the current time mode.

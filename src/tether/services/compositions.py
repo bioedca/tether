@@ -40,6 +40,12 @@ Version 7 (#1894) keeps whether rejected molecules are drawn, ``include_rejected
 opposite of the box **Leave rejected molecules out of analysis**), among the parameters; a save
 writes it only for a composition that draws them, and a file of an older version reads as leaving
 them out.
+Version 8 (#2149) keeps which fit of its model the plot was drawn with, ``fit``
+([`ModelFit`][tether.services.plots.ModelFit]: the number of states and the time of the fit),
+among the parameters. A save writes it for each composition of a plot that reads a model the
+project has. When the project holds another fit under that name now, ``open-composition`` says
+so ([`OpenCompositionResult.refit`][]) and the composition opens. A file of an older version
+does not name its fit, so nothing is said.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
 ([`OpenCompositionResult.efficiency_refusal`][]), and why one that states a rate in s⁻¹ cannot
 ([`OpenCompositionResult.rate_refusal`][]), and the application refuses to open it.
@@ -65,8 +71,10 @@ from tether.services.base import CommandFailed, Request, RequestRefused
 from tether.services.plots import (
     ALL_MOLECULES,
     EFFICIENCIES,
+    ModelFit,
     PlotSeries,
     check_settings,
+    model_fit,
     plot_spec,
     rate_refusal,
 )
@@ -84,6 +92,7 @@ __all__ = [
     "PlotComposition",
     "SaveCompositionRequest",
     "SaveCompositionResult",
+    "fit_text",
     "run_open",
     "run_save",
     "series_text",
@@ -94,12 +103,13 @@ COMPOSITION_FORMAT = "tether-plot-composition"
 #: The newest format version of a composition file this Tether writes. Version 2 (#1482)
 #: adds each series' ``include_stale``, version 3 (#1765) the parameter ``efficiency``,
 #: version 4 (#1975) the parameter ``settings`` and each series' ``color``, version 5 (#941)
-#: the setting ``rate_unit``, version 6 (#946) the setting ``footer``, and version 7 (#1894)
-#: the parameter ``include_rejected``; [`PlotComposition.from_dict`][] reads 1 to 7. A save
-#: writes the lowest version that holds the composition (#1649).
-COMPOSITION_VERSION = 7
+#: the setting ``rate_unit``, version 6 (#946) the setting ``footer``, version 7 (#1894) the
+#: parameter ``include_rejected``, and version 8 (#2149) the parameter ``fit``;
+#: [`PlotComposition.from_dict`][] reads 1 to 8. A save writes the lowest version that holds
+#: the composition (#1649).
+COMPOSITION_VERSION = 8
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
+_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8)
 #: The first format version that has each setting newer than version 4.
 _SETTING_VERSIONS = {"rate_unit": 5, "footer": 6}
 #: The keys of one series entry, by format version.
@@ -111,6 +121,7 @@ _SERIES_KEYS = {
     5: frozenset({"label", "selection", "include_stale", "color"}),
     6: frozenset({"label", "selection", "include_stale", "color"}),
     7: frozenset({"label", "selection", "include_stale", "color"}),
+    8: frozenset({"label", "selection", "include_stale", "color"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
@@ -123,7 +134,9 @@ _PARAMETER_KEYS = {
     5: frozenset({"model_name", "states", "efficiency", "settings"}),
     6: frozenset({"model_name", "states", "efficiency", "settings"}),
     7: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected"}),
+    8: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
 }
+_FIT_KEYS = frozenset({"n_states", "created_utc"})
 _PRESET_BYS = ("condition", "movie", "source_file")
 #: The prefix of a preset series that includes its stale fits (``stale:all``, #1482).
 _STALE_PREFIX = "stale:"
@@ -148,7 +161,10 @@ class PlotComposition:
     ``settings`` holds the display settings that are not the plot's defaults, as sorted
     ``(name, value)`` pairs (#1975). ``include_rejected`` says whether the plot draws the
     molecules that curation rejected too (#1894); ``False``, the default of every population
-    function, leaves them out. Series labels are distinct, as the section keeps them.
+    function, leaves them out. ``fit`` says which fit of ``model_name`` the plot was drawn with
+    (#2149), and is ``None`` when that is not known. It is of ``project_path``: leave it out of a
+    composition that is taken to another project. Series labels are distinct, as the section
+    keeps them.
     """
 
     plot: str
@@ -159,6 +175,7 @@ class PlotComposition:
     efficiency: str = "apparent"
     settings: tuple[tuple[str, Any], ...] = ()
     include_rejected: bool = False
+    fit: ModelFit | None = None
 
     def __post_init__(self) -> None:
         """Refuse an unknown plot, a repeated label or a setting the plot cannot draw.
@@ -172,6 +189,8 @@ class PlotComposition:
             )
         if self.efficiency == "corrected" and not spec.efficiency_choice:
             raise ValueError(f"{spec.title} pools apparent E only; it is not drawn in corrected E")
+        if self.fit is not None and self.model_name is None:
+            raise ValueError("a composition that names no model has no fit")
         labels = [s.label for s in self.series]
         repeated = sorted({label for label in labels if labels.count(label) > 1})
         if repeated:
@@ -195,8 +214,9 @@ class PlotComposition:
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 7, with
-        the parameter ``include_rejected``, when it draws rejected molecules (#1894); otherwise
+        The form is of the lowest format version that holds the record (#1649): version 8, with
+        the parameter ``fit``, when it names the fit of its model (#2149); otherwise version 7,
+        with ``include_rejected``, when it draws rejected molecules (#1894); otherwise
         version 6 when the footer is not the default one (#946); otherwise version 5 when it
         states the unit of a rate (#941); otherwise version 4, with the parameter ``settings`` and
         the ``color`` of each series, when the plot has a setting or a series a color (#1975);
@@ -205,7 +225,9 @@ class PlotComposition:
         no ``include_stale`` in any series entry, when none does.
         """
         settings = dict(self.settings)
-        if self.include_rejected:
+        if self.fit is not None:
+            version = 8
+        elif self.include_rejected:
             version = 7
         elif "footer" in settings:
             version = 6
@@ -228,6 +250,8 @@ class PlotComposition:
             }
         if version >= 7:
             parameters["include_rejected"] = self.include_rejected
+        if version >= 8:
+            parameters["fit"] = None if self.fit is None else dataclasses.asdict(self.fit)
         return {
             "format": COMPOSITION_FORMAT,
             "version": version,
@@ -282,6 +306,7 @@ class PlotComposition:
             include_rejected = parameters["include_rejected"] if version >= 7 else False
             if type(include_rejected) is not bool:
                 raise ValueError("the parameter 'include_rejected' must be true or false")
+            fit = _fit_from(parameters["fit"]) if version >= 8 else None
             states = parameters.get("states") or {}
             if not isinstance(states, Mapping) or not all(type(v) is int for v in states.values()):
                 raise ValueError("the parameter 'states' must map each option to an integer")
@@ -302,6 +327,7 @@ class PlotComposition:
                 efficiency=efficiency,
                 settings=tuple(settings.items()),
                 include_rejected=include_rejected,
+                fit=fit,
             )
         except KeyError as exc:  # an unknown plot id
             raise ValueError(exc.args[0]) from None
@@ -314,6 +340,39 @@ class PlotComposition:
         except json.JSONDecodeError as exc:
             raise ValueError(f"the file is not valid JSON: {exc}") from None
         return cls.from_dict(data)
+
+
+def _fit_from(entry: Any) -> ModelFit | None:
+    """Read the parameter ``fit`` of a file: an object with the keys of a fit, or null."""
+    if entry is None:
+        return None
+    if not isinstance(entry, Mapping) or set(entry) != _FIT_KEYS:
+        raise ValueError("'fit' must be null, or an object with 'n_states' and 'created_utc' only")
+    n_states, created = entry["n_states"], entry["created_utc"]
+    if n_states is not None and (type(n_states) is not int or n_states < 1):
+        raise ValueError("the 'n_states' of a fit must be an integer of 1 or more, or null")
+    if not isinstance(created, str):
+        raise ValueError("the 'created_utc' of a fit must be a string")
+    return ModelFit(n_states, created)
+
+
+def fit_text(fit: ModelFit) -> str:
+    """Return the JSON text of ``fit``, as [`SaveCompositionRequest.fit`][] takes it."""
+    return json.dumps(dataclasses.asdict(fit), sort_keys=True, separators=(",", ":"))
+
+
+def _fit_now(project: str, plot: str, model_name: str | None) -> ModelFit | None:
+    """Return the fit that ``plot`` reads of ``model_name`` in ``project`` now, or ``None``.
+
+    There is none for a plot that reads no model, a model that the project does not have, and a
+    project that cannot be read.
+    """
+    if model_name is None or not plot_spec(plot).needs_model:
+        return None
+    try:
+        return model_fit(project, model_name)
+    except (KeyError, OSError):
+        return None
 
 
 def _series_dict(series: PlotSeries, version: int = COMPOSITION_VERSION) -> dict[str, Any]:
@@ -380,6 +439,9 @@ class SaveCompositionRequest(Request):
     available for the series ([`rate_refusal`][tether.services.plots.rate_refusal]).
     ``include_rejected`` draws the rejected molecules too (#1894); the application sends it, and
     the command line has no option for it.
+    ``fit`` is the JSON text of the fit that the plot was drawn with ([`fit_text`][]), which the
+    application sends (#2149). Without it, the command records the fit that the project holds
+    under ``model`` when it runs.
     An existing ``path`` is replaced only with ``overwrite``, including one that appears
     while the command runs (#1470).
     """
@@ -398,6 +460,7 @@ class SaveCompositionRequest(Request):
     efficiency: str = "apparent"
     settings: tuple[str, ...] = ()
     include_rejected: bool = False
+    fit: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -778,6 +841,9 @@ def run_save(request: SaveCompositionRequest) -> SaveCompositionResult:
             efficiency=request.efficiency,
             settings=_settings(request.settings),
             include_rejected=request.include_rejected,
+            fit=_fit_now(request.project, request.plot, request.model)
+            if request.fit is None
+            else _fit_from(json.loads(request.fit)),
         )
     except RequestRefused:
         raise
@@ -829,7 +895,10 @@ class OpenCompositionResult:
     ``efficiency_refusal`` says why a composition drawn in corrected E cannot be drawn in
     corrected E now, such as a correction state that no longer allows it (#1765), and is
     ``None`` for one drawn in apparent E or one that can be drawn as it was saved.
-    ``rate_refusal`` is the same for one that states a rate in s⁻¹ (#941).
+    ``rate_refusal`` is the same for one that states a rate in s⁻¹ (#941). ``refit`` says that
+    the project holds another fit of the model than the one the composition was drawn with, and
+    names the one of the file (#2149). It is ``None`` when the fit is the same, when the project
+    does not have the model, and for a file that does not name its fit.
     """
 
     path: Path
@@ -837,6 +906,7 @@ class OpenCompositionResult:
     missing: tuple[tuple[str, str], ...] = ()
     efficiency_refusal: str | None = None
     rate_refusal: str | None = None
+    refit: str | None = None
 
     @property
     def found(self) -> tuple[PlotSeries, ...]:
@@ -925,6 +995,15 @@ def _rate_refusal(composition: PlotComposition, missing: Sequence[str] = ()) -> 
     )
 
 
+def _refit(composition: PlotComposition) -> str | None:
+    """Say that the project holds another fit than ``composition`` was drawn with (#2149)."""
+    drawn = composition.fit
+    now = _fit_now(composition.project_path, composition.plot, composition.model_name)
+    if drawn is None or now is None or now == drawn:
+        return None
+    return f"The file was saved with another fit of model {composition.model_name}: {drawn.text()}."
+
+
 def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
     """Read the file and name each series that cannot be drawn; refuse a file it cannot read."""
     path = Path(request.path)
@@ -943,4 +1022,5 @@ def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
         missing=missing,
         efficiency_refusal=_efficiency_refusal(composition),
         rate_refusal=_rate_refusal(composition, [label for label, _reason in missing]),
+        refit=_refit(composition),
     )
