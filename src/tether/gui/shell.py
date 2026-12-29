@@ -5324,8 +5324,11 @@ class TetherShell:
             if advisory.report is None
             else "the drift check found no drift"
         )
-        self._status(
-            f"Ranker: seed of condition {cid} from condition {source.condition_id}: {verdict}"
+        if advisory.needs_values:  # the advisory names Compute now, so the dock shows it
+            self._show_feature_gap(self._project_path, True)
+        self._messages.post(
+            f"Ranker: seed of condition {cid} from condition {source.condition_id}: {verdict}",
+            details=() if advisory.detail is None else (advisory.detail,),
         )
         return dialog
 

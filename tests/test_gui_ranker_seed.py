@@ -658,6 +658,39 @@ def test_a_seed_with_no_usable_values_offers_compute_now(qtbot, shell, tmp_path,
     assert default_model_path(path, cond_b).exists()
 
 
+def test_a_drift_check_with_no_values_names_compute_now_and_the_dock_shows_it(
+    qtbot, shell, tmp_path
+) -> None:
+    """The values are gone before the dialog opens; its advice leads to the seed (#2559)."""
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    shell._nudge_window(1, -1)  # the end of the analysis window, by one frame
+    panel = shell.ranker_panel
+    assert panel.button("compute").isHidden()
+    dialog = shell.seed_from_file(model_path)
+    text = dialog.advisory_label.text()
+    assert "could not run: the project has no feature values. " in text
+    assert text.endswith("Cancel, press Compute now in the Ranker dock, and seed again.")
+    assert "compute_features" not in text and "/features" not in text
+    assert "Use this seed anyway" not in text and "source projects" not in text
+    assert dialog.override_box.isHidden() and not dialog.seed_button.isEnabled()
+    assert panel.missing_text is not None and not panel.button("compute").isHidden()
+    message = shell.messages.latest
+    assert message.text.endswith("the drift check could not run")
+    assert "no /features/table" in message.details[0]
+    assert message.details[0] in shell.messages.log_file.read_text(encoding="utf-8")
+
+    dialog.dialog.reject()
+    _compute_now(qtbot, shell)
+    _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    assert dialog.advisory.report is not None
+    assert shell.messages.latest.details == ()
+    _seed(qtbot, shell, dialog)
+    assert len(_seed_rows(path, cond_b)) == 60
+
+
 def test_a_seed_whose_fit_needs_the_values_again_offers_compute_now(qtbot, shell, tmp_path) -> None:
     """One value row matches no molecule: the labels are written, and the fit is refused."""
     from tether.services.ranking import default_model_path
