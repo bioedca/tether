@@ -235,7 +235,9 @@ def test_a_chosen_button_of_prepare_and_import_is_easy_to_tell(section_shell) ->
     for button in buttons:
         if button.group() is not None:
             button.group().setExclusive(False)  # so that each can be off by itself
-        button.resize(button.sizeHint())  # Details has no message to show and is hidden
+        # The first picture can be what lays out a window that is not shown, so hold the size.
+        # Details is hidden, as it has no message to show, and gets its size here too.
+        button.setFixedSize(button.sizeHint())
         # The palette of each theme on the button alone: a new theme for the application
         # restyles each widget that earlier tests left (#2474).
         for name in theme.THEME_NAMES:
