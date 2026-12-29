@@ -37,8 +37,9 @@ Version 5 (#941) adds the setting ``rate_unit``: a rate in s⁻¹ (``"s"``) or p
 Version 6 (#946) adds the setting ``footer``, the text under the plot; a save writes it only
 for a composition whose footer the user edited or hid.
 Version 7 (#1894) keeps whether rejected molecules are drawn, ``include_rejected`` (the
-opposite of **Exclude rejected**), among the parameters; a save writes it only for a
-composition that draws them, and a file of an older version reads as leaving them out.
+opposite of the box **Leave rejected molecules out of analysis**), among the parameters; a save
+writes it only for a composition that draws them, and a file of an older version reads as leaving
+them out.
 Version 8 (#2149) keeps which fit of its model the plot was drawn with, ``fit``
 ([`ModelFit`][tether.services.plots.ModelFit]: the number of states and the time of the fit),
 among the parameters. A save writes it for each composition of a plot that reads a model the
@@ -94,6 +95,8 @@ __all__ = [
     "SaveCompositionRequest",
     "SaveCompositionResult",
     "fit_text",
+    "missing_series",
+    "read_composition",
     "run_open",
     "run_save",
     "series_text",
@@ -942,7 +945,8 @@ def _project_keys(project: str) -> frozenset[str] | str:
         return f"the project {project} cannot be read: {exc}"
 
 
-def _check(composition: PlotComposition) -> tuple[tuple[str, str], ...]:
+def missing_series(composition: PlotComposition) -> tuple[tuple[str, str], ...]:
+    """Return ``(label, reason)`` for each series that its project cannot give now (a read)."""
     keys = _project_keys(composition.project_path)
     missing: list[tuple[str, str]] = []
     for series in composition.series:
@@ -1003,6 +1007,18 @@ def _rate_refusal(composition: PlotComposition, missing: Sequence[str] = ()) -> 
     )
 
 
+def read_composition(path: str | os.PathLike[str]) -> PlotComposition:
+    """Read the composition file ``path``, and no project; refuse a file that is not one."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RequestRefused(f"cannot read {path}: {exc}") from exc
+    try:
+        return PlotComposition.from_text(text)
+    except (ValueError, TypeError) as exc:
+        raise RequestRefused(f"{path}: {exc}") from exc
+
+
 def _refit(composition: PlotComposition) -> str | None:
     """Say that the project holds another fit than ``composition`` was drawn with (#2149)."""
     drawn = composition.fit
@@ -1014,18 +1030,10 @@ def _refit(composition: PlotComposition) -> str | None:
 
 def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
     """Read the file and name each series that cannot be drawn; refuse a file it cannot read."""
-    path = Path(request.path)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise RequestRefused(f"cannot read {request.path}: {exc}") from exc
-    try:
-        composition = PlotComposition.from_text(text)
-    except (ValueError, TypeError) as exc:
-        raise RequestRefused(f"{request.path}: {exc}") from exc
-    missing = _check(composition)
+    composition = read_composition(request.path)
+    missing = missing_series(composition)
     return OpenCompositionResult(
-        path=path,
+        path=Path(request.path),
         composition=composition,
         missing=missing,
         efficiency_refusal=_efficiency_refusal(composition),

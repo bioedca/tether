@@ -117,12 +117,24 @@ def test_an_exported_figure_of_a_rare_state_carries_the_limits_of_its_intervals(
 def _pdf_text(path) -> str:
     """The characters that a PDF file draws, with no white space."""
     text = b""
-    for stream in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", path.read_bytes(), re.DOTALL):
+    # A carriage return before the last line feed can be a byte of the data, so it stays in the
+    # stream. After the end of the compressed data, zlib passes over it.
+    for stream in re.findall(rb"stream\r?\n(.*?)\nendstream", path.read_bytes(), re.DOTALL):
         with contextlib.suppress(zlib.error):  # a stream that is not compressed draws no text
             # Each piece between two changes of the letter spacing is a string of its own.
             for block in re.findall(rb"BT\n(.*?)\nET", zlib.decompress(stream), re.DOTALL):
                 text += b"".join(re.findall(rb"\(((?:[^()\\]|\\.)*)\)", block))
     return "".join(re.sub(rb"\\([()\\])", rb"\1", text).decode("latin-1").split())
+
+
+@pytest.mark.parametrize("last", [b"\r", b"\n"])
+def test_the_pdf_reader_takes_a_stream_that_ends_like_a_line(tmp_path, last) -> None:
+    """The last byte of the compressed data is a different one in each export (#2592)."""
+    contents = (b"BT\n[ (limits) ] TJ\nET\n%%%d" % n for n in range(100_000))
+    data = next(d for d in map(zlib.compress, contents) if d.endswith(last))
+    path = tmp_path / "page.pdf"
+    path.write_bytes(b"stream\n" + data + b"\nendstream")
+    assert _pdf_text(path) == "limits"
 
 
 def test_the_figure_export_of_analyze_carries_the_limits_in_each_format(rare, tmp_path) -> None:

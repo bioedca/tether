@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The ring of a radio button and the frame of a check box in every theme (#2500).
+"""The marks of the controls that a user chooses, in every theme (#2500, #2591).
 
 Qt Fusion makes both from the ``Window`` color of the palette, darker. In a dark theme that
 was almost black on black, so an option that was not chosen looked like a line of text. Each
 test draws the controls and reads the pixels of their edge, not those of the dot or the mark.
+
+Fusion also shows a push button that stays down only by a slightly darker face. The last tests
+read the bar that Tether draws on it.
 """
 
 from __future__ import annotations
@@ -203,3 +206,117 @@ def test_a_fixed_theme_follows_the_scheme_of_the_system(themed, monkeypatch) -> 
     monkeypatch.undo()
     theme._on_system_scheme_changed()
     assert seen[0] == seen[2] != seen[1]
+
+
+def _best_contrast(first, second) -> float:
+    """The best contrast of two images over all pixels at the same place."""
+    assert first.size() == second.size()
+    pairs = {
+        (first.pixelColor(x, y).name(), second.pixelColor(x, y).name())
+        for x in range(first.width())
+        for y in range(first.height())
+    }
+    return max(theme.contrast_ratio(*pair) for pair in pairs)
+
+
+def test_a_chosen_button_of_prepare_and_import_is_easy_to_tell(section_shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    shell = section_shell("prepare", project=False)
+    buttons = [
+        button
+        for page in (shell._extraction.widget, shell._import_page.widget)
+        for button in page.findChildren(QtWidgets.QPushButton)
+        if button.isCheckable()
+    ]
+    names = {button.text() for button in buttons}
+    assert names >= {"&Stages", "&Apertures and background", "&Details"}
+    problems = []
+    for button in buttons:
+        if button.group() is not None:
+            button.group().setExclusive(False)  # so that each can be off by itself
+        # The first picture can be what lays out a window that is not shown, so hold the size.
+        # Details is hidden, as it has no message to show, and gets its size here too.
+        button.setFixedSize(button.sizeHint())
+        # The palette of each theme on the button alone: a new theme for the application
+        # restyles each widget that earlier tests left (#2474).
+        for name in theme.THEME_NAMES:
+            button.setPalette(theme._palette(theme.theme(name)))
+            images = []
+            for chosen in (True, False):
+                button.setChecked(chosen)
+                images.append(button.grab().toImage())
+            if (ratio := _best_contrast(*images)) < ENABLED_FLOOR:
+                problems.append((name, button.text(), round(ratio, 2)))
+    assert problems == []
+
+
+def _view_buttons(qtbot, *, marked: bool):
+    """A window with two buttons that stay down, the first one chosen, and one that does not."""
+    from pyqtgraph.Qt import QtWidgets
+
+    window = QtWidgets.QWidget()
+    qtbot.addWidget(window)
+    layout = QtWidgets.QHBoxLayout(window)
+    buttons = [QtWidgets.QPushButton(text) for text in ("&Apertures", "&Queue", "&Run")]
+    for button in buttons:
+        layout.addWidget(button)
+    for button in buttons[:2]:
+        button.setCheckable(True)
+    buttons[0].setChecked(True)
+    if marked:
+        theme.show_checked(window)
+    with qtbot.waitExposed(window):
+        window.show()
+    return window, buttons
+
+
+def test_the_bar_of_a_chosen_button_leaves_its_text_and_focus_alone(themed, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    marked, plain = (_view_buttons(qtbot, marked=on) for on in (True, False))
+    height, below, side = theme._CHECKED_BAR
+    for name in theme.THEME_NAMES:
+        chosen = []
+        for focused in range(3):
+            pictures = []
+            for window, buttons in (marked, plain):
+                for button in buttons:
+                    button.setPalette(theme._palette(theme.theme(name)))
+                window.activateWindow()
+                qtbot.waitUntil(window.isActiveWindow)
+                buttons[focused].setFocus(QtCore.Qt.FocusReason.TabFocusReason)
+                # As after a real Tab: Qt shows the focus only when the keyboard moved it.
+                window.setAttribute(QtCore.Qt.WidgetAttribute.WA_KeyboardFocusChange)
+                pictures.append([button.grab().toImage() for button in buttons])
+            assert [b.sizeHint() for b in marked[1]] == [b.sizeHint() for b in plain[1]]
+            with_bar, without = pictures
+            assert with_bar[1:] == without[1:], (name, focused)  # neither of them is chosen
+            image, clear = with_bar[0], without[0]
+            chosen.append(image)
+            ink, seen, under = theme.theme(name).color("text"), set(), set()
+            for x, y in product(range(image.width()), range(image.height())):
+                if (
+                    side <= x < image.width() - side
+                    and 0 <= y - (image.height() - below - height) < height
+                ):
+                    seen.add(image.pixelColor(x, y).name())
+                    under.add(clear.pixelColor(x, y).name())
+                else:
+                    assert image.pixel(x, y) == clear.pixel(x, y), (name, focused, x, y)
+            assert seen == {ink}
+            # The bar covers the empty face only: no part of the text and none of the focus.
+            assert max(theme.contrast_ratio(*pair) for pair in product(under, under)) < 1.1
+        assert chosen[0] != chosen[1] == chosen[2], name  # the focus does show on it
+
+
+def test_the_bar_of_a_chosen_button_takes_the_color_of_a_new_theme(themed, qtbot) -> None:
+    theme.set_mode("light")
+    _window, buttons = _view_buttons(qtbot, marked=True)
+    buttons[0].grab()
+    for name in ("dark", "light"):
+        theme.set_mode(name)
+        themed.processEvents()  # Qt can give a window its new palette with a posted event
+        image = buttons[0].grab().toImage()
+        x, y = image.width() // 2, image.height() - theme._CHECKED_BAR[1] - 1
+        assert image.pixelColor(x, y).name() == theme.current().color("text")

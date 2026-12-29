@@ -16,7 +16,8 @@ for ``tether extract --map`` — see [`tether.cli_maps`][]; ``tether hand-off`` 
 ``tether return-leg`` run the standalone-tMAVEN round trip — see [`tether.services.handoff`][];
 ``tether deeplasi-import`` makes a project from a folder of Deep-LASI files — see
 [`tether.services.deeplasi`][]; ``tether label reject`` rejects a molecule with a reason, or
-gives its reject another — see [`tether.services.curation`][]; ``tether calibration-changed``
+gives its reject another — see [`tether.services.curation`][]; ``tether plot`` draws a saved
+plot composition to a file — see [`tether.services.exports`][]; ``tether calibration-changed``
 and ``tether calculate-again`` lead back from a stale correction version — see
 [`tether.services.correction_events`][]; ``tether correct`` runs the correction pass and the
 actions of the correction pages — see [`tether.cli_correct`][]; ``tether package`` writes,
@@ -136,6 +137,7 @@ from tether.cli_maps import (
     run_map_create,
     run_map_show,
 )
+from tether.cli_plot import add_plot_parser, plot_request, run_plot
 from tether.cli_results import (
     add_results_export_parser,
     add_results_list_parser,
@@ -2889,6 +2891,7 @@ _ROUTES: dict[str, _Route] = {
     "open-composition": _Route(
         _add_open_composition_parser, _open_composition_request, _run_open_composition
     ),
+    "plot": _Route(add_plot_parser, plot_request, run_plot),
     "hand-off": _Route(add_hand_off_parser, hand_off_request, run_hand_off),
     "return-leg": _Route(add_return_leg_parser, return_leg_request, run_return_leg),
     "deeplasi-import": _Route(

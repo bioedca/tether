@@ -1241,7 +1241,7 @@ def test_a_finish_that_leaves_undecided_out_draws_without_them_and_says_so(
     # The stored layers keep their molecules: the rule applies when they are drawn.
     assert section.series[0].selection is None
     assert set(section.series[1].selection.molecule_keys) == set(keys[:2])
-    # With Exclude rejected off, the words name the rejected molecules the layer draws too.
+    # With the box off, the words name the rejected molecules the layer draws too.
     section.set_include_rejected(True)
     assert layers.item(0).text() == f"{ALL_MOLECULES} — accepted and rejected; 3 undecided left out"
 
@@ -1515,13 +1515,12 @@ def test_the_default_layer_names_its_rule_and_the_rejected_it_left_out(section, 
     section.set_project(path)
     assert section.outcome.results[0][1].n_molecules == 3
     assert section.population_text == (
-        "All molecules: 3 molecule(s), accepted and undecided; 1 rejected left out "
-        "(Exclude rejected is on in Curate and correct); the plot draws all 3."
+        "All molecules: 3 molecule(s), accepted and undecided; 1 rejected left out; "
+        "the plot draws all 3."
     )
     section.set_include_rejected(True)
     assert section.population_text == (
-        "All molecules: 4 molecule(s) of every decision "
-        "(Exclude rejected is off in Curate and correct); the plot draws all 4."
+        "All molecules: 4 molecule(s) of every decision, rejected too; the plot draws all 4."
     )
 
 
@@ -1532,8 +1531,7 @@ def test_a_rejected_layer_says_why_it_draws_nothing(section, labelled) -> None:
     (population,) = section.populations
     assert (population.selected, population.rejected, population.n) == (1, 1, 0)
     assert section.population_text.startswith(
-        "Rejected: 0 molecule(s), accepted and undecided; 1 rejected left out "
-        "(Exclude rejected is on in Curate and correct)"
+        "Rejected: 0 molecule(s), accepted and undecided; 1 rejected left out"
     )
 
 
@@ -1554,8 +1552,7 @@ def test_a_selection_that_only_names_its_keys_for_a_project_is_counted(section, 
     assert (ours.selected, ours.rejected, ours.n, ours.drawn) == (3, 1, 2, 2)
     assert (listed.selected, listed.rejected, listed.n, listed.drawn) == (1, 0, 1, 1)
     assert section.population_text.splitlines() == [
-        "set: 2 molecule(s), accepted and undecided; 1 rejected left out "
-        "(Exclude rejected is on in Curate and correct); the plot draws all 2.",
+        "set: 2 molecule(s), accepted and undecided; 1 rejected left out; the plot draws all 2.",
         "listed: 1 molecule(s), accepted and undecided; the plot draws all 1.",
     ]
 

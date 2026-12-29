@@ -2022,8 +2022,8 @@ def compose_plot(
     drawn on data with biological replicates: that plot then has the nested interval, also
     with ``intervals`` off.
 
-    ``include_rejected`` draws the molecules that curation rejected too: the Curate
-    section's "Exclude rejected" toggle turned off (#643). It is passed to each population
+    ``include_rejected`` draws the molecules that curation rejected too: the box "Leave
+    rejected molecules out of analysis" of Analyze is off (#643). It is passed to each population
     function, to the stale-fit count and to the movies of each series, and an export
     records it ([`PlotOutcome.export_parameters`][]). The default, ``False``, leaves
     rejected molecules out, as every population function does (§7.5).

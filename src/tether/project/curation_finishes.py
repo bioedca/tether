@@ -175,7 +175,8 @@ class UndecidedRule:
         ``undecided_join`` says whether the reader takes undecided molecules at all when no
         finish says otherwise: the **All molecules** layer does, the idealization of the
         application does not. ``include_rejected`` says that the reader also takes the
-        rejected molecules (an Analyze layer while **Exclude rejected** is off). Examples:
+        rejected molecules (an Analyze layer while **Leave rejected molecules out of analysis**
+        is off). Examples:
         ``"accepted only; 25 undecided left out"``, ``"accepted and undecided; 25 undecided
         kept"`` and ``"accepted and rejected; 25 undecided left out"``.
         """

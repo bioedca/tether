@@ -20,7 +20,7 @@ dialog uses these functions:
 * [`with_threshold_reason`][] gives the state that a redo writes for a molecule whose reject
   was stored without its reason.
 * [`rejected_counts`][] counts the rejected molecules that a project fit includes when the
-  **Exclude rejected** box is off.
+  box **Leave rejected molecules out of analysis** is off.
 
 Like [`tether.services.ranking`][], these are plain functions and not registered service
 commands (ADR-0100): the command-line route of the threshold reject is a later issue. They
@@ -323,9 +323,10 @@ def rejected_counts(project: Any, conditions: Sequence[str] = ()) -> dict[str | 
 
     The counts beside the accepted ones of
     [`FitFacts`][tether.services.idealize.FitFacts], so **Idealize project…** can start a fit
-    of rejected molecules alone when the **Exclude rejected** box is off (#643). Each molecule
-    counts by its own row ([`fit_scopes`][tether.services.idealize.fit_scopes]), as the fit
-    takes it, so two that share a ``molecule_key`` count as two (#2348).
+    of rejected molecules alone when **Leave rejected molecules out of analysis** is off
+    (#643). Each molecule counts by its own row
+    ([`fit_scopes`][tether.services.idealize.fit_scopes]), as the fit takes it, so two that share a
+    ``molecule_key`` count as two (#2348).
     """
     from tether.services.idealize import fit_scopes  # noqa: PLC0415
 

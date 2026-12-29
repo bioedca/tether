@@ -1195,8 +1195,8 @@ tMAVEN is **unnormalized**, gradient-based and lag-zero-only. Here "unnormalized
 
 The plot builder is planned for the analysis section of the application. It is to set each of the
 six values without a GUI control on a plot, or on one series of a plot. It is to save them in the
-composition file of the plot. A planned `tether plot` command renders that file again with the same
-values. The builder is also planned to take `dt` from the `frame_time` of each movie itself. It is
+composition file of the plot. [`tether plot`](../cli.md#tether-plot) renders that file again with the
+same values. The builder is also planned to take `dt` from the `frame_time` of each movie itself. It is
 to refuse a series whose movies have different frame times.
 
 ### Earlier ranker evaluations
