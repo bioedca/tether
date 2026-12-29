@@ -275,6 +275,7 @@ def test_the_bar_of_a_chosen_button_leaves_its_text_and_focus_alone(themed, qtbo
     marked, plain = (_view_buttons(qtbot, marked=on) for on in (True, False))
     height, below, side = theme._CHECKED_BAR
     for name in theme.THEME_NAMES:
+        chosen = []
         for focused in range(3):
             pictures = []
             for window, buttons in (marked, plain):
@@ -282,14 +283,15 @@ def test_the_bar_of_a_chosen_button_leaves_its_text_and_focus_alone(themed, qtbo
                     button.setPalette(theme._palette(theme.theme(name)))
                 window.activateWindow()
                 qtbot.waitUntil(window.isActiveWindow)
+                buttons[focused].setFocus(QtCore.Qt.FocusReason.TabFocusReason)
                 # As after a real Tab: Qt shows the focus only when the keyboard moved it.
                 window.setAttribute(QtCore.Qt.WidgetAttribute.WA_KeyboardFocusChange)
-                buttons[focused].setFocus(QtCore.Qt.FocusReason.TabFocusReason)
                 pictures.append([button.grab().toImage() for button in buttons])
             assert [b.sizeHint() for b in marked[1]] == [b.sizeHint() for b in plain[1]]
             with_bar, without = pictures
             assert with_bar[1:] == without[1:], (name, focused)  # neither of them is chosen
             image, clear = with_bar[0], without[0]
+            chosen.append(image)
             ink, seen, under = theme.theme(name).color("text"), set(), set()
             for x, y in product(range(image.width()), range(image.height())):
                 if (
@@ -303,6 +305,7 @@ def test_the_bar_of_a_chosen_button_leaves_its_text_and_focus_alone(themed, qtbo
             assert seen == {ink}
             # The bar covers the empty face only: no part of the text and none of the focus.
             assert max(theme.contrast_ratio(*pair) for pair in product(under, under)) < 1.1
+        assert chosen[0] != chosen[1] == chosen[2], name  # the focus does show on it
 
 
 def test_the_bar_of_a_chosen_button_takes_the_color_of_a_new_theme(themed, qtbot) -> None:
