@@ -92,6 +92,7 @@ __all__ = [
     "rgba",
     "set_mode",
     "set_trace_palette",
+    "show_focus",
     "style_graphics",
     "subscribe",
     "system_theme_name",
@@ -437,11 +438,15 @@ def install(app: Any | None = None) -> Theme:
 def _on_system_scheme_changed(*_args: object) -> None:
     if mode() == "system":
         _refresh()
+    else:  # the frame of a check box depends on the scheme in each theme
+        _apply(current())
 
 
 def _apply(active: Theme) -> None:
     app = _state["app"]
     app.setPalette(_palette(active))
+    for kind, palette in _option_palettes(active, system_theme_name() == "dark").items():
+        app.setPalette(palette, kind)
     app.setStyleSheet(_style_sheet(active))
     _draw_links_again(app)
 
@@ -504,6 +509,44 @@ def _palette(active: Theme) -> QtGui.QPalette:
     return palette
 
 
+def _option_palettes(active: Theme, dark_system: bool) -> dict[str, QtGui.QPalette]:
+    """The palette of each widget class that shows an option to choose (#2500).
+
+    Fusion has no color role for the ring of a radio button or the frame of a check box. It
+    makes both from ``Window``, darker: almost black on black in a dark theme. Inside the
+    window, these classes draw only that and the line around a menu with ``Window``. So in a
+    dark theme the role holds the color from which Fusion makes an edge in ``text-muted``, or
+    halfway from there to the window for a disabled option.
+
+    When the operating system has a dark scheme (``dark_system``), Fusion draws the frame of a
+    check box much lighter, in each theme, and in a light theme it is then lost on the window.
+    The palette takes that back. In ``qfusionstyle.cpp`` of Qt 6.11 a ring is
+    ``window.darker(150)`` and a frame ``window.darker(140).lighter(110)``, or ``lighter(240)``
+    with a dark scheme.
+    """
+    from pyqtgraph.Qt import QtGui
+
+    group = QtGui.QPalette.ColorGroup
+    window, muted = QtGui.QColor(active.color("window")), QtGui.QColor(active.color("text-muted"))
+    both = zip(muted.getRgb(), window.getRgb(), strict=True)
+    halfway = QtGui.QColor(*((a + b) // 2 for a, b in both))
+    dark = active.base == "dark"
+    frame = window.darker(140).lighter(110)
+    palettes = {}
+    for kind in ("QRadioButton", "QCheckBox", "QMenu"):
+        palette = palettes[kind] = _palette(active)
+        for g in (group.Active, group.Inactive, group.Disabled):
+            edge = (halfway if g == group.Disabled else muted) if dark else frame
+            if kind == "QRadioButton":
+                source = edge.lighter(150) if dark else window
+            elif dark_system:
+                source = edge.darker(172)
+            else:
+                source = edge.lighter(127) if dark else window
+            palette.setColor(g, QtGui.QPalette.ColorRole.Window, source)
+    return palettes
+
+
 def _style_sheet(active: Theme) -> str:
     # Short on purpose (#675): the palette does most of the work. A widget opts in to
     # a state colour with the dynamic property ``tetherRole``.
@@ -529,7 +572,7 @@ def focus_button_class() -> type[QtWidgets.QPushButton]:
     just inside its edge. It does so only while Qt itself would show the focus: after the
     keyboard moved it, and not after a click. Its size stays the same.
     """
-    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+    from pyqtgraph.Qt import QtWidgets
 
     state = QtWidgets.QStyle.StateFlag
     shown = state.State_HasFocus | state.State_KeyboardFocusChange
@@ -541,17 +584,66 @@ def focus_button_class() -> type[QtWidgets.QPushButton]:
             self.initStyleOption(option)
             if option.state & shown != shown:
                 return
-            painter = QtGui.QPainter(self)
-            try:
-                painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-                painter.setPen(QtGui.QPen(option.palette.buttonText(), _FOCUS_LINE))
-                edge = _FOCUS_LINE / 2 + 1  # inside the frame, which stays visible
-                area = QtCore.QRectF(self.rect()).adjusted(edge, edge, -edge, -edge)
-                painter.drawRoundedRect(area, 2, 2)
-            finally:
-                painter.end()
+            _draw_focus(self, option.palette.buttonText(), inset=1)  # its frame stays visible
 
     return FocusButton
+
+
+def _draw_focus(widget: QtWidgets.QWidget, ink: QtGui.QBrush, *, inset: float = 0) -> None:
+    """Draw the line of the focus around *widget*, *inset* pixels inside its edge."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    painter = QtGui.QPainter(widget)
+    try:
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setPen(QtGui.QPen(ink, _FOCUS_LINE))
+        edge = _FOCUS_LINE / 2 + inset
+        area = QtCore.QRectF(widget.rect()).adjusted(edge, edge, -edge, -edge)
+        painter.drawRoundedRect(area, 2, 2)
+    finally:
+        painter.end()
+
+
+def show_focus(button: QtWidgets.QAbstractButton) -> None:
+    """Draw a line around *button* while it has the keyboard focus (#2534).
+
+    It is for a button that cannot be of the class of [`focus_button_class`][], such as a tool
+    button that Qt makes for a tool bar. The line lies on the button as a child widget, so it
+    also shows where a style sheet draws the button with no mark for the focus. The button
+    keeps its look and its size. The line shows only while Qt itself would show the focus.
+    """
+    _focus_line_class()(button)
+
+
+@cache
+def _focus_line_class() -> type[QtWidgets.QWidget]:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    kinds = QtCore.QEvent.Type
+    attribute = QtCore.Qt.WidgetAttribute
+
+    class FocusLine(QtWidgets.QWidget):
+        def __init__(self, button: QtWidgets.QAbstractButton) -> None:
+            super().__init__(button)
+            self.setAttribute(attribute.WA_TransparentForMouseEvents)
+            self.setAttribute(attribute.WA_NoSystemBackground)
+            self.hide()
+            button.installEventFilter(self)
+
+        def eventFilter(self, button: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+            kind = event.type()
+            if kind in (kinds.FocusIn, kinds.Resize):
+                self.setGeometry(button.rect())
+                self.setVisible(button.hasFocus())
+            elif kind == kinds.FocusOut:
+                self.hide()
+            return False
+
+        def paintEvent(self, _event: QtGui.QPaintEvent) -> None:  # noqa: N802 - Qt override
+            if self.window().testAttribute(attribute.WA_KeyboardFocusChange):
+                _draw_focus(self, self.parentWidget().palette().buttonText())
+
+    return FocusLine
 
 
 # --- the heading font -------------------------------------------------------------

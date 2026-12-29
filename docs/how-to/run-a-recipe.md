@@ -96,10 +96,12 @@ tether run recipe.json --resume
 
 The approval records your name, the report it was based on, and the recipe that asked for it.
 For the active fit, an approval alone is not enough: a person must select one of the fits
-([active fits](../reference/tether-format.md#active-fits)).
+([active fits](../reference/tether-format.md#active-fits)). The run then prints a
+[`tether scan select`](../cli.md#tether-scan-select) command and the names of the candidates.
+Write one of the names in the place of `CANDIDATE`, and run the command.
 
-The steps that reach these approvals come with the map, correction and fit pages. Until then,
-no recipe step stops.
+Two commands reach an approval step now. `map` can stop to accept a map, and `scan select` can
+stop to select the active fit.
 
 ## 5. Save a recipe from the application
 
@@ -124,7 +126,7 @@ and the seed. So the step makes the same fits with the same settings and seed.
 - **A scan can become more than one step.** This occurs when its stored fits do not have each state
   count for each family and condition. The steps together make exactly the stored fits. The state
   counts of one family and condition stay in one step.
-- **The step needs the frozen version.** A recipe does not freeze an analysis set. Run the recipe on
+- **The step needs the frozen version.** The step does not freeze an analysis set. Run the recipe on
   a copy of the project that has the same version as its latest one. In any other project, the run
   stops at this step, and the message says why. A scan of an earlier version is also a step.
   Remove that step from the recipe before you run it.
@@ -133,7 +135,8 @@ and the seed. So the step makes the same fits with the same settings and seed.
   candidate by its condition, its family and its state count.
 - **The limits of the sidecar are not in the step.** To change the time limit, add
   `sidecar_timeout` to the fields of the step.
-- **A scan does not select an active fit**, so a recipe does not select one.
+- **A scan does not select an active fit.** Add a `scan select` step with a `fit.select` policy
+  after it. The policy names the family, not the candidate, so a new name does no harm.
 
 ## 6. Check what a recipe holds before you share it
 

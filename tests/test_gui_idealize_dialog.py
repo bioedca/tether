@@ -6,7 +6,8 @@ The tests of **Locate…** check which Python it takes, and what it says. Those 
 check what the dialog and the status line say about the molecules it left out. The next group
 checks the three choices of a project with several conditions (#2223): what the dialog shows
 before a fit of each condition, and what it says after one. The tests at the end check that the
-dialog shows its texts whole, also in a larger font (#2439).
+dialog shows its texts whole, also in a larger font (#2439) and after the user changes its size
+(#2524), and that each theme shows the check boxes in the list of conditions (#2520).
 
 The interpreters here are fake files, and no process starts. ``sys.executable`` is replaced,
 so that a test states which environment Tether runs in.
@@ -19,13 +20,20 @@ import importlib.util
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("h5py")
 
+from test_gui_theme_controls import (  # noqa: E402
+    DISABLED_FLOOR,
+    ENABLED_FLOOR,
+    _edge_contrast,
+)
 from test_services_condition_fits import A, B, C, D, store  # noqa: E402, F401 - a fixture
 from test_shell_idealize_project import _wait_for_the_fit, shell  # noqa: E402, F401 - a fixture
+from tether.gui import theme  # noqa: E402
 from tether.gui.env_path import env_interpreter  # noqa: E402
 from tether.gui.idealize_project import check_sidecar  # noqa: E402
 
@@ -989,11 +997,8 @@ def test_what_use_the_default_says_is_not_cut(qtbot, font, monkeypatch, no_prefe
 LONG_REASON = "no finite value in molecule 5; " * 80
 
 
-@pytest.mark.gui
-@_needs_qt
-@pytest.mark.parametrize("reason", ["", LONG_REASON], ids=["saved", "failed"])
-def test_the_summary_after_a_fit_is_not_cut(font, window, store, qtbot, reason) -> None:  # noqa: F811
-    shell, dialog = window  # noqa: F811
+def _run_one_condition(dialog, shell, store, qtbot, reason: str) -> None:  # noqa: F811
+    """Fit one condition and wait for the end; the fit fails when there is a *reason*."""
 
     def fail(_condition) -> None:
         if reason:
@@ -1001,9 +1006,18 @@ def test_the_summary_after_a_fit_is_not_cut(font, window, store, qtbot, reason) 
 
     store.sidecar.before = fail
     _molecules(dialog).setCurrentIndex(ONE)
-    _make_narrow(dialog)
     dialog.ok_button.click()
     _wait_for_the_fit(shell, qtbot)
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("reason", ["", LONG_REASON], ids=["saved", "failed"])
+def test_the_summary_after_a_fit_is_not_cut(font, window, store, qtbot, reason) -> None:  # noqa: F811
+    shell, dialog = window  # noqa: F811
+
+    _make_narrow(dialog)
+    _run_one_condition(dialog, shell, store, qtbot, reason)
     _assert_whole(dialog, "The fit failed: no finite" if reason else "Fitted 2 molecules")
 
 
@@ -1035,3 +1049,226 @@ def test_a_dialog_made_larger_does_not_get_lower(qtbot, store) -> None:  # noqa:
             _give_a_reason(dialog, mode, on)
             _assert_whole(dialog)
             assert dialog.dialog.height() == high
+
+
+# --- no size that the user gives the dialog cuts a text (#2524) ---------------------------
+
+
+def _drag(dialog, *, width: int | None = None, height: int | None = None) -> int:
+    """Ask for a size, as a dragged edge does; return the height that the dialog then has."""
+    from pyqtgraph.Qt import QtWidgets
+
+    size = dialog.dialog.size()
+    dialog.dialog.resize(
+        size.width() if width is None else width, size.height() if height is None else height
+    )
+    for _ in range(3):  # the layout, and a size that follows from it, come in the event loop
+        QtWidgets.QApplication.processEvents()
+    return dialog.dialog.height()
+
+
+def _give_room(dialog, height: int) -> None:
+    """Let the screen of the dialog have *height* pixels free."""
+    from pyqtgraph.Qt import QtCore
+
+    room = QtCore.QRect(0, 0, 3000, height)
+    dialog.dialog.screen = lambda: SimpleNamespace(availableGeometry=lambda: room)
+
+
+def _assert_no_size_cuts_a_text(dialog, *shown: str, long: bool) -> None:
+    """Make the dialog narrow, low, wide and low again: no text is cut.
+
+    With a *long* text, which takes fewer lines in the wide dialog, that one can be made lower.
+    The screen here has room for the texts in every font: the test after these two has a low one.
+    """
+    _give_room(dialog, 3000)
+    _drag(dialog, width=0)
+    _assert_whole(dialog, *shown)
+    narrow = _drag(dialog, height=0)
+    _assert_whole(dialog, *shown)
+    _drag(dialog, width=1200)
+    wide = _drag(dialog, height=0)
+    assert wide < narrow if long else wide <= narrow
+    _assert_whole(dialog, *shown)
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("problem", [None, "none found"], ids=["sidecar", "no-sidecar"])
+@pytest.mark.parametrize("mode", [SHARED, ONE, EACH], ids=["shared", "one", "each"])
+def test_no_size_made_by_hand_cuts_a_text(qtbot, font, store, mode, problem) -> None:  # noqa: F811
+    _fit(store, nstates=2, condition=A, model_names=("WT_vbconhmm",))  # a name in use
+    dialog, _ran = _dialog(qtbot, store, mode=mode, problem=problem)
+    with qtbot.waitExposed(dialog.dialog):
+        dialog.dialog.show()
+    missing = () if problem is None else ("Tether cannot find the sidecar",)
+    for on in (True, False):
+        _give_a_reason(dialog, mode, on)
+        assert bool(dialog.reason) is (on or problem is not None)
+        _assert_no_size_cuts_a_text(
+            dialog, "Rejected molecules", *missing, long=problem is not None
+        )
+
+
+@pytest.mark.gui
+@_needs_qt
+@pytest.mark.parametrize("reason", ["", LONG_REASON[:310]], ids=["saved", "failed"])
+def test_no_size_made_by_hand_cuts_the_summary(font, window, store, qtbot, reason) -> None:  # noqa: F811
+    shell, dialog = window  # noqa: F811
+    _run_one_condition(dialog, shell, store, qtbot, reason)
+    start = "The fit failed: no finite" if reason else "Fitted 2 molecules"
+    _assert_no_size_cuts_a_text(dialog, start, long=bool(reason))
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_long_summary_leaves_the_buttons_on_the_screen(font, window, store, qtbot) -> None:  # noqa: F811
+    """The texts need more height than the screen has, and the dialog can be made to fit it."""
+    shell, dialog = window  # noqa: F811
+    _run_one_condition(dialog, shell, store, qtbot, LONG_REASON)
+    _drag(dialog, width=0)
+    _drag(dialog, height=0)
+    window, summary, close = dialog.dialog, dialog._summary, dialog._close
+    free = window.screen().availableGeometry().height()
+    assert summary.heightForWidth(summary.width()) > free
+    assert window.frameGeometry().height() <= free
+    assert close.mapTo(window, close.rect().bottomLeft()).y() < window.height()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_dialog_moved_to_a_lower_screen_can_be_made_to_fit_it(window, store, qtbot) -> None:  # noqa: F811
+    """It was as low as its long summary let it be on the first screen."""
+    shell, dialog = window  # noqa: F811
+    _give_room(dialog, 600)
+    _run_one_condition(dialog, shell, store, qtbot, LONG_REASON)
+    _drag(dialog, width=0)
+    _drag(dialog, height=0)
+    assert dialog.dialog.frameGeometry().height() == 600
+    _give_room(dialog, 400)
+    handle = dialog.dialog.windowHandle()
+    handle.screenChanged.emit(handle.screen())  # as when the dialog is moved to that screen
+    _drag(dialog, height=0)
+    assert dialog.dialog.frameGeometry().height() == 400
+
+
+# --- the check boxes in the list of conditions (#2520) ------------------------------------
+
+#: What Fusion drew for the frame of a box in the table in each light theme before #2520.
+LIGHT_FRAMES = {
+    "light": 1.77,
+    "catppuccin-latte": 1.77,
+    "everforest-light": 1.75,
+    "rose-pine-dawn": 1.74,
+}
+OFF, ON, CANNOT = 0, 1, 3  # the rows of A, of B and of D, which has no molecule to fit
+
+
+@pytest.fixture
+def set_theme(qapp, monkeypatch):
+    """Set a theme with the palettes of the application, and restyle only the dialog given.
+
+    A new style sheet of the application restyles each widget that earlier tests left, which
+    takes seconds a call on macOS (#2474). It holds nothing that a table or a box uses.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    def set_theme(name: str, dialog=None) -> theme.Theme:
+        active = theme.set_mode(name)
+        if dialog is not None:
+            for widget in (dialog.dialog, *dialog.dialog.findChildren(QtWidgets.QWidget)):
+                widget.setPalette(qapp.palette(widget))
+        return active
+
+    theme.install(qapp)
+    before = theme.mode()
+    palettes_only = SimpleNamespace(
+        setPalette=qapp.setPalette, setStyleSheet=lambda _sheet: None, allWidgets=list
+    )
+    with monkeypatch.context() as patch:
+        patch.setitem(theme._state, "app", palettes_only)
+        yield set_theme
+        theme.set_mode(before)
+
+
+def _list_of_conditions(qtbot, store):  # noqa: F811
+    """Show the dialog with a box that is off, one that is on and one that is disabled."""
+    dialog, _ran = _dialog(qtbot, store)
+    _check(dialog, OFF, False)
+    with qtbot.waitExposed(dialog.dialog):
+        dialog.dialog.show()
+    return dialog, dialog.conditions_table
+
+
+def _drawn(table):
+    """The picture of the cells of *table*, and the place of the box in each row."""
+    from pyqtgraph.Qt import QtWidgets
+
+    QtWidgets.QApplication.processEvents()  # Qt can give a table its new palette with an event
+    places = []
+    for row in range(table.rowCount()):
+        index = table.model().index(row, CONDITION)
+        option = QtWidgets.QStyleOptionViewItem()
+        table.initViewItemOption(option)
+        option.rect = table.visualRect(index)
+        table.itemDelegateForIndex(index).initStyleOption(option, index)
+        part = QtWidgets.QStyle.SubElement.SE_ItemViewItemCheckIndicator
+        places.append(table.style().subElementRect(part, option, table))
+    return table.viewport().grab().toImage(), places
+
+
+def _beside(image, box) -> str:
+    """The color of the cell to the left of its *box*."""
+    return image.pixelColor(box.left() - 2, box.center().y()).name()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_box_of_each_condition_is_easy_to_see(set_theme, qtbot, store) -> None:  # noqa: F811
+    """In each theme, set while the dialog is open, and also in a selected cell."""
+    dialog, table = _list_of_conditions(qtbot, store)
+    opened = []  # one in each theme; Qt can crash when a shown dialog is dropped before the end
+    for name in theme.THEME_NAMES:
+        dark = set_theme(name, dialog).base == "dark"
+        table.setCurrentCell(-1, -1)
+        image, boxes = _drawn(table)
+        for row in (OFF, ON, CANNOT):
+            ratio = _edge_contrast(image, boxes[row], _beside(image, boxes[row]))
+            floor = DISABLED_FLOOR if row == CANNOT else ENABLED_FLOOR
+            assert ratio >= (floor if dark else LIGHT_FRAMES[name]), (name, row)
+        opened.append(_list_of_conditions(qtbot, store))
+        fresh, places = _drawn(opened[-1][1])
+        assert [image.copy(box) for box in boxes] == [fresh.copy(box) for box in places], name
+
+        table.setCurrentCell(OFF, CONDITION)
+        image, boxes = _drawn(table)
+        # The frame is close to the color of the selection in a dark theme: the inside shows it.
+        inside = image.pixelColor(boxes[OFF].center()).name()
+        assert theme.contrast_ratio(inside, _beside(image, boxes[OFF])) >= ENABLED_FLOOR, name
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_only_the_boxes_in_the_list_change(set_theme, qtbot, store) -> None:  # noqa: F811
+    """The grid, the header, the selection, the texts and the rows are as Qt draws them."""
+    set_theme("dark")
+    _shown, table = _list_of_conditions(qtbot, store)
+    table.setCurrentCell(ON, CONDITION)
+    _, boxes = _drawn(table)
+    after, heights = table.grab().toImage(), [table.rowHeight(row) for row in range(4)]
+    delegate = table.itemDelegateForColumn(CONDITION)
+    table.setItemDelegateForColumn(CONDITION, None)
+    assert _drawn(table)[1] == boxes
+    before = table.grab().toImage()
+    table.setItemDelegateForColumn(CONDITION, delegate)
+    assert [table.rowHeight(row) for row in range(4)] == heights
+    assert before != after and before.size() == after.size()
+    places = [box.translated(table.viewport().pos()) for box in boxes]
+    changed = [
+        (x, y)
+        for x in range(before.width())
+        for y in range(before.height())
+        if before.pixel(x, y) != after.pixel(x, y)
+        and not any(place.contains(x, y) for place in places)
+    ]
+    assert changed == []

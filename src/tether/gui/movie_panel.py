@@ -731,6 +731,8 @@ class NapariMoviePanel:
         layers.setCheckable(True)
         layers.toggled.connect(self._show_layer_controls)
         row.addWidget(layers)
+        for button in (fit, layers):  # napari's style sheet shows no focus on a tool button
+            theme.show_focus(button)
         # napari's central widget lays out its viewer alone in a row; the bar goes above it.
         central = window.centralWidget().layout()
         central.removeWidget(qt_viewer)
@@ -1110,12 +1112,13 @@ class NapariMoviePanel:
     def stop_drawing(self) -> None:
         """Stop the canvas for good: the first step of taking the panel down (#2196).
 
-        A host that has docked [`qt_window`][] calls this before it moves the window. Qt
-        destroys the OpenGL context of the canvas when its window goes to another top-level
-        window, and it can draw the canvas again at once with a new context. The programs,
-        buffers and textures of vispy belong to the old one, so on macOS that draw ended the
-        process. A canvas backend of vispy with no canvas ignores each draw, resize and input
-        event. Calling this again does nothing.
+        A host that has docked [`qt_window`][] calls this before it takes the window out for
+        good, not when its dock only floats. In an application that does not share its OpenGL
+        contexts ([`make_application`][tether.gui.app.make_application] does), Qt destroys the
+        context of the canvas when its window goes to another top-level window, and it can draw
+        the canvas again at once with a new context. The programs, buffers and textures of vispy
+        belong to the old one, so on macOS that draw ended the process. A canvas backend of vispy
+        with no canvas ignores each draw, resize and input event. Calling this again does nothing.
         """
         self._qt_viewer.canvas.native._vispy_canvas = None
 

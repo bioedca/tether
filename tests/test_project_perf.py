@@ -22,6 +22,9 @@ Each timed test has two gates (#731):
   below the budget, so a slowdown of the size the audit demonstrated fails here while the
   PRD gate still passes. The factor is wide because the baseline is one machine and the
   required matrix runs on three shared runners; it is not a budget and loosens none.
+  ``set_trace`` is so short that a slow or busy runner alone could use up its factor
+  (#2544). Its test therefore times a fixed piece of other work beside it, converts the
+  time to the speed of the baseline machine, and has a lower factor.
 
 A history of the measured values (to find a slowdown inside the ceiling) is #722's work.
 """
@@ -73,6 +76,15 @@ _SET_TRACE_BASELINE_S = 0.001
 #: ``set_trace``) are about 35 and 90 times the baselines, so they fail here, while both
 #: stay inside the PRD budgets.
 _REGRESSION_FACTOR = 10.0
+
+#: :func:`_reference_work` on the baseline machine: 4.0 to 4.3 ms on 2026-12-28.
+_REFERENCE_BASELINE_S = 0.004
+#: The factor for ``set_trace``, whose time the test converts to the speed of the baseline
+#: machine. The factor does not have to cover slow runners, so it is lower than
+#: ``_REGRESSION_FACTOR``: 10 ms more per ``set_trace`` then fails on slower machines too.
+#: ``set_trace`` took 2.5 to 3.2 ms on that machine on 2026-12-28 (#2544 names what it does
+#: since the baseline).
+_SET_TRACE_FACTOR = 5.0
 
 #: Gzip-compressed ``/traces`` bytes per molecule-frame on the size fixture: 17.72 B with
 #: float32 (the dtype the store declares), 25.40 B with float64. The PRD-derived
@@ -321,6 +333,41 @@ def _realistic_traces(n: int, n_frames: int) -> list:
     return out
 
 
+class _Tally:
+    """The Python part of :func:`_reference_work`: method calls and attribute writes."""
+
+    def __init__(self) -> None:
+        self.total = 0
+        self.last = {}
+
+    def add(self, value: int) -> None:
+        for part in (value, value + 1, value + 2):
+            self.total += part
+            self.last[part % 64] = (self.total, part)
+
+
+def _reference_work(trace) -> None:
+    """Do a fixed amount of the kinds of work ``set_trace`` does, with no code of Tether.
+
+    It is Python calls, NumPy on one trace and small Qt calls, and it takes a little longer
+    than ``set_trace``. A slower machine slows both alike. It has to be the longer one: a
+    busy system lets a process run a few milliseconds at a time, so the shorter of two
+    pieces of work can fit into one turn while the longer never does.
+    """
+    from PySide6 import QtCore  # noqa: PLC0415
+
+    tally = _Tally()
+    for value in range(3000):
+        tally.add(value)
+    for _ in range(36):
+        np.histogram(trace.donor, bins=50)
+        (trace.donor + trace.acceptor).sum()
+    item, box = QtCore.QObject(), QtCore.QRectF(0, 0, 1, 1)
+    for _ in range(3200):
+        item.setObjectName(item.objectName() + "")
+        box.translate(box.width(), box.height())
+
+
 def _shown_dock(qtbot):
     from tether.gui.trace_dock import TraceDock  # noqa: PLC0415
 
@@ -334,12 +381,15 @@ def _shown_dock(qtbot):
 
 @pytest.mark.gui
 @_needs_qt
-def test_per_trace_navigate_data_update_ceiling(qtbot) -> None:
+def test_per_trace_navigate_data_update_ceiling(qtbot, record_property) -> None:
     """The data update of a navigation step (``set_trace``, no paint) stays fast.
 
     ``set_trace`` only gives the plot items their new data; the paint happens later in
     the event loop. This times that update alone against the regression ceiling; the
     paint is timed in :func:`test_per_trace_render_navigate_budget`.
+
+    The time is converted to the speed of the baseline machine: it is multiplied by what
+    :func:`_reference_work` takes there and divided by what it takes here (#2544).
     """
     # A reference-length trace (~1700 frames, the UCKOPSB movie length).
     traces = _realistic_traces(4, n_frames=1740)
@@ -352,14 +402,32 @@ def test_per_trace_navigate_data_update_ceiling(qtbot) -> None:
         cursor["i"] = (cursor["i"] + 1) % len(traces)
         dock.set_trace(traces[cursor["i"]])
 
-    per_trace = min_runtime(navigate, repeats=12)
+    def reference_work() -> None:
+        _reference_work(traces[0])
+
+    # Turn by turn, so that a change in the speed or the load of the machine meets both.
+    per_trace = reference = float("inf")
+    for _ in range(40):
+        per_trace = min(per_trace, min_runtime(navigate, repeats=1))
+        reference = min(reference, min_runtime(reference_work, repeats=1))
+    converted = per_trace * _REFERENCE_BASELINE_S / reference
+    # The JUnit report of each CI leg keeps these, so a passing run shows how near it was.
+    record_property("set_trace_ms", round(per_trace * 1000, 3))
+    record_property("reference_ms", round(reference * 1000, 3))
+    record_property("set_trace_converted_ms", round(converted * 1000, 3))
+
     assert per_trace < PER_TRACE_LATENCY_BUDGET_S
-    ceiling = _SET_TRACE_BASELINE_S * _REGRESSION_FACTOR
-    assert per_trace <= ceiling, (
-        f"set_trace {per_trace * 1000:.2f} ms > regression ceiling {ceiling * 1000:.0f} ms "
-        f"({_REGRESSION_FACTOR:g} x the {_SET_TRACE_BASELINE_S * 1000:.0f} ms baseline)"
+    ceiling = _SET_TRACE_BASELINE_S * _SET_TRACE_FACTOR
+    assert converted <= ceiling, (
+        f"set_trace {converted * 1000:.2f} ms at the speed of the baseline machine > "
+        f"regression ceiling {ceiling * 1000:.0f} ms ({_SET_TRACE_FACTOR:g} x the "
+        f"{_SET_TRACE_BASELINE_S * 1000:.0f} ms baseline); measured here: set_trace "
+        f"{per_trace * 1000:.2f} ms, reference work {reference * 1000:.2f} ms"
     )
-    print(f"[latency] set_trace (data update) min={per_trace * 1000:.2f}ms")
+    print(
+        f"[latency] set_trace (data update) min={per_trace * 1000:.2f}ms "
+        f"reference={reference * 1000:.2f}ms converted={converted * 1000:.2f}ms"
+    )
 
 
 @pytest.mark.gui
