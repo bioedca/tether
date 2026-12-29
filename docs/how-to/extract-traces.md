@@ -687,7 +687,8 @@ the others.
    **Preview**.
 2. In the **Project** group, choose **Add to the open project** or **New project**.
 3. Above the results on the right, click **Queue**.
-4. Click **Add movies…** or **Add a folder…**.
+4. Click **Add movies…** or **Add a folder…**. **Add from Import** adds the movies of the
+   **Import** dock.
 5. Under **Registration over the gate**, choose **Keep the movie with a flag** or **Leave the
    movie out**. The queue asks no question about
    [such a movie](#when-the-registration-is-over-the-gate) while it runs.

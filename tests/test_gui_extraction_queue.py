@@ -536,7 +536,7 @@ def test_the_queue_is_saved_as_a_recipe_and_its_summary_as_text(
 
 
 def test_the_queue_makes_the_page_no_wider(make_page, qtbot) -> None:
-    page = make_page()
+    page = make_page(import_movies=list)  # with each button that the window shows
     page.widget.resize(1200, 800)
     page.widget.show()
     stages, review, queue = page._view_buttons.buttons()
@@ -554,3 +554,14 @@ def test_the_queue_makes_the_page_no_wider(make_page, qtbot) -> None:
     assert stages.y() == review.y() and queue.x() == stages.x()
     assert row.height() >= queue.geometry().bottom()
     assert review.width() >= review.sizeHint().width()
+
+
+def test_the_window_offers_the_movies_of_its_import_dock(section_shell, qtbot, tmp_path) -> None:
+    folder = batch_helpers._folder(tmp_path, 2)
+    shell = section_shell("prepare", project=False)
+    dock, queue = shell.import_page, shell.extraction.queue
+    assert queue.add_from_import() is False  # the dock is empty
+    dock.add_movies(sorted(folder.iterdir()))
+    qtbot.waitUntil(lambda: len(dock.entries) == 2, timeout=20_000)
+    assert queue.add_from_import() is True
+    assert _cells(shell.extraction, 0) == ["movie_000.tif", "movie_001.tif"]

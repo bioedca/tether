@@ -314,14 +314,12 @@ class ExtractionQueue:
         layout = QtWidgets.QVBoxLayout(self._widget)
         layout.addWidget(_wrapped(QUEUE_TEXT))
         grid = QtWidgets.QGridLayout()
-        adds = [("Add movies…", self._movies_dialog), ("Add a folder…", self._folder_dialog)]
+        actions = [("Add movies…", self._movies_dialog), ("Add a folder…", self._folder_dialog)]
         if self._import_movies is not None:
-            adds.append(("Add from Import", self.add_from_import))
-        for row, actions in enumerate(
-            (adds, (("Remove", self.remove_selected), ("Clear", self.clear)))
-        ):
-            for column, (text, slot) in enumerate(actions):
-                grid.addWidget(self._button(text, slot), row, column)
+            actions.append(("Add from Import", self.add_from_import))
+        actions += [("Remove", self.remove_selected), ("Clear", self.clear)]
+        for index, (text, slot) in enumerate(actions):
+            grid.addWidget(self._button(text, slot), *divmod(index, 2))
         layout.addLayout(grid)
         self._policy = QtWidgets.QComboBox()
         for value, text in _POLICIES:
