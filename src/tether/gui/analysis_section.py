@@ -1131,6 +1131,7 @@ def _notice_scroll() -> Any:
             kinds = QtCore.QEvent.Type
             if event.type() == kinds.LayoutRequest:  # a new text
                 self.verticalScrollBar().setValue(0)
+                self._allow_bar()  # the area can keep its height: then no resize follows
                 self.updateGeometry()
             elif event.type() == kinds.Show:  # Qt sends no request for a text of a hidden page
                 QtWidgets.QApplication.postEvent(self, QtCore.QEvent(kinds.LayoutRequest))
@@ -1138,7 +1139,19 @@ def _notice_scroll() -> Any:
                 self._line.setVisible(self.hasFocus())
             return super().event(event)
 
+        def _allow_bar(self) -> None:
+            """Allow the bar only where the text does not fit without it (#2600).
+
+            Beside the bar the text can need one more line, and Qt would then keep the bar.
+            """
+            fits = self.heightForWidth(self.width()) <= self.height()
+            policy = QtCore.Qt.ScrollBarPolicy
+            self.setVerticalScrollBarPolicy(
+                policy.ScrollBarAlwaysOff if fits else policy.ScrollBarAsNeeded
+            )
+
         def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            self._allow_bar()
             super().resizeEvent(event)
             self._line.setGeometry(self.viewport().geometry())  # beside the bar
 
