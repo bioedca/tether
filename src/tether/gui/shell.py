@@ -3053,6 +3053,10 @@ class TetherShell:
             open_mapping=lambda: self._channel_map.open_mapping(),
             # Add to the open project writes under the session lock (#352).
             publish=self.publish_extraction,
+            # The queue offers the single movies of the Import dock (#645).
+            import_movies=lambda: [
+                entry.donor.path for entry in self._import_page.entries if not entry.is_pair
+            ],
         )
         self._extraction.gate_destination(self.require)
         return self._extraction.widget
