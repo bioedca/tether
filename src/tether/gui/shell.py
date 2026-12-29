@@ -3036,6 +3036,7 @@ class TetherShell:
 
     def _build_extraction_page(self) -> Any:
         """Prepare's page: one movie, its options, the stage preview and a run (#350)."""
+        from tether.gui import theme
         from tether.gui.extraction import ExtractionSection
 
         self._extraction = ExtractionSection(
@@ -3059,6 +3060,7 @@ class TetherShell:
             ],
         )
         self._extraction.gate_destination(self.require)
+        theme.show_checked(self._extraction.widget)
         return self._extraction.widget
 
     def _sync_extraction_project(self) -> None:
@@ -3148,6 +3150,7 @@ class TetherShell:
         """Prepare's Import dock (#913): add movies, pair them, set the layout, repair."""
         from pyqtgraph.Qt import QtCore
 
+        from tether.gui import theme
         from tether.gui.import_page import ImportPage
 
         def use_movie(path: Path, layout_texts: dict[str, str], frame_time: float | None) -> None:
@@ -3172,6 +3175,7 @@ class TetherShell:
         # The frame-time table gives each movie's id at the Expert level (#1944, #2201).
         self._import_page.set_detail_level(self._detail.level)
         self._detail.changed.connect(self._import_page.set_detail_level)
+        theme.show_checked(self._import_page.widget)
         return self._import_page.widget
 
     def _refresh_frame_times(self) -> None:
