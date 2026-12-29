@@ -6,7 +6,7 @@ The tests check:
 
 * the files and the provenance of the command have the bytes that **Export figure…** of the
   Analyze section writes for the same composition, also with stale fits, with a finished
-  curation and with **Exclude rejected** off;
+  curation and with **Leave rejected molecules out of analysis** off;
 * the command imports no GUI module and needs no display;
 * stale fits are left out unless a series includes them, and a mix of frame times is refused;
 * one composition is drawn for another project: each series is its filter, run there. A series
