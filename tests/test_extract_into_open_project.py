@@ -14,6 +14,7 @@ real window, and reads the store after it:
   (#354);
 * a lock lost after the movie is in the project keeps the result, and the window shows the
   grown project;
+* the start gives one line in the messages, and a refused start gives its reason only (#2551);
 * a background task or a read-only project refuses the publish, with the reason that the
   window shows for its other writes;
 * a project whose molecules have no raw traces takes no movie, and the page says why;
@@ -375,6 +376,53 @@ def test_a_cancel_before_the_worker_starts_frees_the_path(shell, qtbot) -> None:
         "Extraction cancelled: experiment.tether is as it was"
     )
     assert shell.project_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("into", ["open project", "new project"])
+def test_the_start_of_an_extraction_gives_one_line(shell, qtbot, tmp_path, into) -> None:
+    """The window names its write at the start, so the page does not say it too (#2551)."""
+    page, movie = shell.extraction, _movie_b(tmp_path).name
+    opened = into == "open project"
+    go = threading.Event()
+    # Neither worker gets to the extraction, so every line is one of its start.
+    tasks = shell._tasks if opened else page._tasks
+    held = tasks._runner._executor.submit(go.wait, 20)
+    before = len(shell.messages.history)
+    try:
+        if opened:
+            page._extract_button.click()
+        else:
+            assert page.extract(tmp_path / "new.tether") is True
+        assert page.preview_busy.is_running()
+        assert page.preview_busy.task_name == f"Extracting {movie}…"
+        lines = [message.text for message in shell.messages.history[before:]]
+        assert page.cancel_extraction() is True
+        _wait(qtbot, shell)
+    finally:
+        go.set()
+    assert held.result(timeout=10)
+    if opened:
+        plan, *lines = lines
+        assert plan.startswith("Into experiment.tether from ")
+    assert lines == [f"Extraction of {movie}…" if opened else f"Extracting {movie}…"]
+
+
+def test_a_refused_start_gives_its_reason_and_no_line_of_a_start(shell, tmp_path) -> None:
+    path, page = shell.project_path, shell.extraction
+    # Another writer took the lock, and the page has not seen it yet.
+    theirs, _ = lock.steal_lock(
+        path, identity=lock.LockIdentity(user="other", host="elsewhere", pid=4242)
+    )
+    before = len(shell.messages.history)
+    try:
+        assert page.add_to_project() is False
+        movie = _movie_b(tmp_path).name
+        lines = [message.text for message in shell.messages.history[before:]]
+        assert lines[-1].startswith(f"Extraction of {movie} unavailable: project is read-only: ")
+        assert not {f"Extracting {movie}…", f"Extraction of {movie}…"} & set(lines)
+        assert not page.busy and not page.preview_busy.is_running()
+    finally:
+        lock.release(path, theirs)
 
 
 def test_nothing_is_added_while_a_fit_runs(shell, qtbot) -> None:
