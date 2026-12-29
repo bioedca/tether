@@ -71,6 +71,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine
+from matplotlib.patheffects import withStroke
 from matplotlib.text import Annotation, Text
 from matplotlib.transforms import ScaledTranslation
 
@@ -568,11 +569,16 @@ class _NoteText(_FooterText, Annotation):
         self.xyann = (shift * 72 / figure.dpi, _NOTE_GAP)
 
 
+#: Width in points of the outline of a text in two lines inside a panel: half lies outside it.
+_PANEL_TEXT_OUTLINE = 1.5
+
+
 class _PanelText(Annotation):
     """A text inside a panel: in two lines where the panel is narrow, else not drawn (#2586).
 
     It is white on the colors of the panel, so a part that lies outside cannot be seen, and
     "N = 64" then reads as "N = 6". Each draw chooses again, at the size that the panel has.
+    The second line can lie on a bright spot, so a text in two lines has a dark outline.
     """
 
     _second = ""  # the words that go to the second line
@@ -594,7 +600,8 @@ class _PanelText(Annotation):
             box = self.get_window_extent(renderer)
             if box.width <= 0.94 * panel.width and box.height <= height:
                 # In a low panel, a letter such as "p" would hang under the edge.
-                under = max(panel.y0 + 1 - box.y0, 0.0)
+                edge = _PANEL_TEXT_OUTLINE / 2 * self.get_figure(root=True).dpi / 72
+                under = max(panel.y0 + edge - box.y0, 0.0)
                 self.xyann = (self.xy[0], self.xy[1] + under / panel.height)
                 return True
         return False
@@ -602,6 +609,9 @@ class _PanelText(Annotation):
     def _set_lines(self, in_two: bool) -> None:
         self._in_two = in_two
         self.xyann = self.xy
+        outlined = in_two and self.get_color() == "white"  # on an empty panel it is black
+        stroke = withStroke(linewidth=_PANEL_TEXT_OUTLINE, foreground="black")
+        self.set_path_effects([stroke] if outlined else [])
 
     def draw(self, renderer: Any) -> None:
         if self._fits(renderer):

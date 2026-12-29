@@ -54,16 +54,20 @@ def writing(monkeypatch):
 
     Each text that was drawn must be whole, lie in its panel and be clear of the other one.
     """
+    from matplotlib.backend_bases import RendererBase
     from matplotlib.backends.backend_agg import RendererAgg
     from matplotlib.text import Text
 
     lines: list[str] = []
     drawn: dict[Text, tuple] = {}
-    draw, draw_text = Text.draw, RendererAgg.draw_text
+    draw = Text.draw
 
-    def record_line(self, gc, x, y, s, *args, **kwargs):
-        lines.append(s)
-        return draw_text(self, gc, x, y, s, *args, **kwargs)
+    def recorded(draw_text):
+        def record_line(self, gc, x, y, s, *args, **kwargs):
+            lines.append(s)
+            return draw_text(self, gc, x, y, s, *args, **kwargs)
+
+        return record_line
 
     def record(self, renderer):
         lines.clear()
@@ -71,7 +75,8 @@ def writing(monkeypatch):
         if self.axes is not None and self in self.axes.texts:
             drawn[self] = [*lines], self.get_window_extent(renderer), self.axes.bbox.frozen()
 
-    monkeypatch.setattr(RendererAgg, "draw_text", record_line)
+    for renderer in (RendererAgg, RendererBase):  # the second draws a text with an outline
+        monkeypatch.setattr(renderer, "draw_text", recorded(renderer.draw_text))
     monkeypatch.setattr(Text, "draw", record)
 
     def look(figure, draw_it=None) -> list[list[str]]:
@@ -81,6 +86,8 @@ def writing(monkeypatch):
         for ax in (ax for ax in figure.axes if ax.texts):
             mine = {text: drawn[text] for text in ax.texts if text in drawn}
             for text, (said, box, panel) in mine.items():
+                if text.get_path_effects():
+                    box = box.padded(0.75 * figure.dpi / 72)  # its outline is inside too
                 whole = text.get_text()  # the dot between two parts goes with the space
                 assert " ".join(said) == (whole if len(said) == 1 else whole.replace(" ·", ""))
                 assert box.x0 >= panel.x0 and box.x1 <= panel.x1, (said, box, panel)
@@ -187,6 +194,33 @@ def test_no_size_shows_a_part_of_a_text(store, writing, count) -> None:
     assert 0 in seen  # a panel that is too narrow has no text
     assert max(seen) > 2  # and in a wider one a text has two lines
     assert all(_whole(lines) and len(lines) == 2 for lines in writing(figure, draw))  # it came back
+
+
+@pytest.mark.usefixtures("larger_numbers")
+@pytest.mark.parametrize(("inches", "in_two"), [(2.8, True), (6.4, False)])
+def test_two_lines_have_an_outline_that_shows_them_on_a_bright_spot(store, inches, in_two) -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    from tether.services.plots import compose_plot
+
+    figure = compose_plot(store[0], TDP, _layers(store, 1), model_name="vbconhmm").figure
+    figure.set_dpi(100)
+    figure.set_size_inches(inches, 4.8)
+    for text in figure.axes[0].texts:
+        text.set_in_layout(False)  # as the preview of the page does
+    ax, canvas = figure.axes[0], FigureCanvasAgg(figure)
+    ax.set_facecolor("yellow")
+    ax.collections[0].set_alpha(0)  # the whole panel is one bright spot
+    for line in ax.lines:
+        line.set_visible(False)
+    canvas.draw()
+    image = np.asarray(canvas.buffer_rgba())[::-1, :, :3].astype(int)
+    for text in ax.texts:
+        box = text.get_window_extent()
+        middle = (box.y0 + box.y1) / 2
+        for low, high in ((box.y0, middle), (middle, box.y1)):  # each of the two lines
+            part = image[round(low) : round(high), round(box.x0) : round(box.x1)]
+            assert ((part.max(axis=2) < 90).mean() > 0.05) == in_two
 
 
 def test_a_low_panel_draws_no_text_over_another_or_over_its_edge(store, writing) -> None:
