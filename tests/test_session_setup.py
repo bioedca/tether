@@ -186,6 +186,99 @@ def test_5_a_pass_followed():
 """
 )
 
+#: For the checks of the widgets: ten times its length after the last pass, which is too early
+#: for a pass without a reason. So many objects were kept that the new ones never count.
+_WAITED = """
+import sys
+import time
+
+
+def _waited(times_its_length=10):
+    conftest._FullPass.took = 10.0
+    conftest._FullPass.ended = time.monotonic() - 10.0 * times_its_length
+    conftest._FullPass.kept, conftest._FullPass.left = 10**9, 0
+    SEEN.append(len(FULL_PASSES))
+"""
+
+_WIDGETS = (
+    _HEAD
+    + _WAITED
+    + """
+from PySide6 import QtWidgets
+
+APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+MANY = conftest._FULL_PASS_WIDGETS
+
+
+def _leave(count):
+    parent = QtWidgets.QWidget()
+    for _ in range(count - 1):
+        QtWidgets.QWidget(parent)
+    KEPT.append(parent)
+"""
+)
+
+_MANY_WIDGETS_LEFT = (
+    _WIDGETS
+    + """
+
+def test_1_leaves_many_widgets():
+    _waited()
+    _leave(MANY)
+
+
+def test_2_a_pass_followed_and_this_test_leaves_as_many_too_early():
+    assert len(FULL_PASSES) == SEEN[-1] + 1
+    _waited(3)
+    _leave(MANY)
+
+
+def test_3_no_pass_followed():
+    assert len(FULL_PASSES) == SEEN[-1]
+"""
+)
+
+_FEW_WIDGETS_LEFT = (
+    _WIDGETS
+    + """
+
+def test_1_leaves_few_widgets():
+    _waited()
+    _leave(MANY // 2)
+
+
+def test_2_no_pass_followed_and_together_they_leave_many():
+    assert len(FULL_PASSES) == SEEN[-1]
+    _waited()
+    _leave(MANY - MANY // 2)
+
+
+def test_3_a_pass_followed_and_this_test_leaves_few_beside_those():
+    assert len(FULL_PASSES) == SEEN[-1] + 1
+    _waited()
+    _leave(MANY // 2)
+
+
+def test_4_no_pass_followed():
+    assert len(FULL_PASSES) == SEEN[-1]
+"""
+)
+
+_NO_WIDGETS_IMPORTED = (
+    _HEAD
+    + _WAITED
+    + """
+
+def test_1_ends_when_only_widgets_could_make_a_pass_due():
+    _waited()
+
+
+def test_2_no_pass_followed_and_no_binding_was_imported():
+    assert len(FULL_PASSES) == SEEN[-1]
+    assert not {name.partition(".")[0] for name in sys.modules} & {"PySide6", "shiboken6"}
+"""
+)
+
 _A_MODAL_WINDOW_LEFT_OPEN = """
 import shiboken6
 from PySide6 import QtWidgets
@@ -345,12 +438,13 @@ def test_it(number):
 """
 
 
-def _run(tmp_path: Path, source: str) -> subprocess.CompletedProcess:
+def _run(tmp_path: Path, source: str, *options: str) -> subprocess.CompletedProcess:
     (tmp_path / "conftest.py").write_bytes(_CONFTEST.read_bytes())
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "test_inner.py").write_text(source, encoding="utf-8")
     cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", str(tmp_path)]
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    cmd += options
     return subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300)
 
 
@@ -373,6 +467,28 @@ def test_a_pass_waits_until_the_tests_have_left_enough_objects(tmp_path) -> None
     proc = _run(tmp_path, _WHEN_ENOUGH_IS_LEFT)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "5 passed" in proc.stdout
+
+
+@pytest.mark.gui
+def test_a_pass_follows_a_test_that_leaves_many_widgets(tmp_path) -> None:
+    """The parts of closed windows are few objects, and a theme change restyles each (#2506)."""
+    proc = _run(tmp_path, _MANY_WIDGETS_LEFT)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "3 passed" in proc.stdout
+
+
+@pytest.mark.gui
+def test_no_pass_follows_while_the_tests_have_left_few_widgets(tmp_path) -> None:
+    proc = _run(tmp_path, _FEW_WIDGETS_LEFT)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "4 passed" in proc.stdout
+
+
+def test_the_count_of_the_widgets_imports_no_qt_binding(tmp_path) -> None:
+    # Not the plugins that are installed: those of pytest-qt and napari import a binding.
+    proc = _run(tmp_path, _NO_WIDGETS_IMPORTED, "--disable-plugin-autoload")
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "2 passed" in proc.stdout
 
 
 @pytest.mark.gui

@@ -79,9 +79,9 @@ class FeatureCoverage:
     def describe(self) -> str:
         """Say in plain words which molecules lack values, for example for the docks."""
         if self.n_missing >= self.n_molecules:
-            return "the project has no feature values yet"
+            return "the project has no feature values"
         verb = "has" if self.n_missing == 1 else "have"
-        return f"{self.n_missing} of {self.n_molecules} molecules {verb} no feature values yet"
+        return f"{self.n_missing} of {self.n_molecules} molecules {verb} no feature values"
 
 
 @dataclass(frozen=True)

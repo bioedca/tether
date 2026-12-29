@@ -151,9 +151,8 @@ reason after `movie panel unavailable:`. Then skip the movie part of step 5.
 
 ## 5. Look at each trace
 
-1. Click `mol-0` in the list. The keys of this step then act on the list.
-2. Press the **Right arrow** (or **Down arrow**) to move to the next molecule.
-3. Press the **Left arrow** (or **Up arrow**) to go back.
+1. Press the **Right arrow** (or **Down arrow**) to move to the next molecule.
+2. Press the **Left arrow** (or **Up arrow**) to go back.
 
 You can also click a name in the list. The status bar names the molecule you are on, for
 example:
