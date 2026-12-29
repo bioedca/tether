@@ -377,6 +377,19 @@ def test_a_longer_notice_gets_its_scroll_bar_at_each_window_height(shell, tmp_pa
     assert just_full
 
 
+def test_a_name_wider_than_the_notice_keeps_the_scroll_bar(shell, tmp_path) -> None:
+    label, area, settle = _show_notice(shell, tmp_path)
+    bar, across = area.verticalScrollBar(), area.horizontalScrollBar()
+    wide = 0
+    for length in range(20, 120, 4):  # with no place to break the line
+        label.setText(f"Saved the composition to {('movie_day_two_' * 9)[:length]}.json.")
+        settle()
+        # The bar below takes height from the text: a hidden last line needs the bar beside it.
+        assert bar.isVisible() == (bar.maximum() > 0), length
+        wide += across.isVisible()
+    assert wide
+
+
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:
     project = _store(tmp_path)
     assert shell.load_project(project.path) is not None

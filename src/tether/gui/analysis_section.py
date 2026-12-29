@@ -1143,8 +1143,12 @@ def _notice_scroll() -> Any:
             """Allow the bar only where the text does not fit without it (#2600).
 
             Beside the bar the text can need one more line, and Qt would then keep the bar.
+            A word wider than the area brings a horizontal bar, which takes height from the text.
             """
-            fits = self.heightForWidth(self.width()) <= self.height()
+            text, width = self.widget(), self.width()
+            fits = text.minimumSizeHint().width() <= width and (
+                self.heightForWidth(width) <= self.height()
+            )
             policy = QtCore.Qt.ScrollBarPolicy
             self.setVerticalScrollBarPolicy(
                 policy.ScrollBarAlwaysOff if fits else policy.ScrollBarAsNeeded
