@@ -642,6 +642,53 @@ def test_dock_crosscorr_lag_axis_follows_time_mode(qtbot) -> None:
 
 @pytest.mark.gui
 @_needs_qt
+def test_dock_crosscorr_lag_in_frames_never_takes_an_si_prefix(qtbot) -> None:
+    # 50 lags of 2 ms are a tenth of a second, so the seconds axis reads "Lag (ms)". That
+    # prefix must not come along to the frames, neither from the toggle nor from clear().
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        axis = dock.crosscorr_plot.getAxis("bottom")
+        for to_frames in (lambda: dock.set_time_mode("frames"), dock.clear):
+            dock.set_time_mode("seconds")
+            dock.set_trace(_anticorrelated(200, frame_time=0.002))
+            assert "Lag (ms)" in axis.labelString()
+            to_frames()
+            assert "Lag (frames)" in axis.labelString()
+            dock.set_trace(_anticorrelated(200, frame_time=None))
+            assert "Lag (frames)" in axis.labelString()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_a_new_trace_lays_out_no_text_that_stays_the_same(qtbot) -> None:
+    # Text laid out anew with the same words took about a quarter of set_trace (#2579).
+    from tether.gui.trace_dock import TraceDock
+
+    with TraceDock() as dock:
+        qtbot.addWidget(dock.widget)
+        dock.set_trace(_anticorrelated(200))
+        texts = {
+            "E axis": dock.fret_plot.getAxis("left").label,
+            "time axis": dock.fret_plot.getAxis("bottom").label,
+            "lag axis": dock.crosscorr_plot.getAxis("bottom").label,
+            "FRET note": dock._fret_note.item,
+        }
+        laid_out: list[str] = []
+        for name, item in texts.items():
+            item.document().contentsChanged.connect(lambda name=name: laid_out.append(name))
+
+        dock.set_trace(_anticorrelated(200))
+        assert laid_out == []
+
+        # The count does see a text that changes: here the unit of both x-axes.
+        dock.set_time_mode("frames")
+        assert set(laid_out) == {"time axis", "lag axis"}
+
+
+@pytest.mark.gui
+@_needs_qt
 def test_dock_crosscorr_is_not_x_linked_to_the_time_series(qtbot) -> None:
     from tether.gui.trace_dock import TraceDock
 
