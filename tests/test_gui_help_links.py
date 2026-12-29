@@ -307,6 +307,89 @@ def test_the_float_button_floats_and_docks_again(shell, qtbot) -> None:
     assert not dock.isFloating()
 
 
+def line_contrast(button, without) -> float:
+    """The contrast of the outermost pixels of *button* with its ground, the least of four edges.
+
+    The ground is the pixel two inside each edge in *without*, a picture with no focus. A line
+    that marks the focus needs 3 (WCAG 2.2, 1.4.11). No color is pinned.
+    """
+    from tether.gui import theme
+
+    picture = button.grab().toImage()
+    assert picture.size() == without.size()
+    right, foot = picture.width() - 1, picture.height() - 1
+    x, y = right // 2, foot // 2
+    places = (
+        ((x, 0), (x, 2)),
+        ((x, foot), (x, foot - 2)),
+        ((0, y), (2, y)),
+        ((right, y), (right - 2, y)),
+    )
+    return min(
+        theme.contrast_ratio(picture.pixelColor(*edge).name(), without.pixelColor(*ground).name())
+        for edge, ground in places
+    )
+
+
+def test_the_tool_buttons_show_the_keyboard_focus_in_each_theme(
+    section_shell, qtbot, opened
+) -> None:
+    """The section bar, and **?**, **Float** and **Close** of a dock (#2534)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_gui_factor_review import _tab_round
+    from test_shell_basics import _activate
+    from tether.gui import theme
+
+    theme.install()
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    actions = (*shell._section_actions.values(), shell._act_next_step)
+    title_bar = shell.browser_dock.titleBarWidget()
+    help_control = shell.section_help_button("curate")
+    buttons = [
+        *(button for a in actions if (button := shell.section_bar.widgetForAction(a)).isVisible()),
+        help_control,
+        title_bar.help,
+        title_bar.float_button,
+        title_bar.close_button,
+    ]
+    assert len(buttons) >= len(shell._section_actions) + 4
+    start = shell.molecule_list
+    stops = _tab_round(shell, qtbot, start, "Key_Tab")
+    before = {button: stops[stops.index(button) - 1] for button in buttons}
+
+    plain = QtWidgets.QToolButton(title_bar)  # what Qt itself draws for a ? without the focus
+    plain.setText("?")
+    plain.setAutoRaise(True)
+    plain.setFixedSize(title_bar.help.size())
+    plain.hide()
+
+    for name in theme.THEME_NAMES:
+        # theme.set_mode would restyle each widget that earlier tests left: seconds a call.
+        for button in (*buttons, plain):
+            button.setPalette(theme._palette(theme.theme(name)))
+        start.setFocus()
+        sizes = [button.size() for button in buttons]
+        pictures = [button.grab().toImage() for button in buttons]
+        assert pictures[buttons.index(title_bar.help)] == plain.grab().toImage(), name
+        for button, without in zip(buttons, pictures, strict=True):
+            # Qt marks a focus only after a key moved it, so the test presses Tab.
+            before[button].setFocus()
+            qtbot.keyClick(before[button], QtCore.Qt.Key.Key_Tab)
+            assert button.hasFocus()
+            contrast = line_contrast(button, without)
+            assert contrast >= 3, (name, button.accessibleName() or button.text(), contrast)
+        start.setFocus()
+        assert [button.size() for button in buttons] == sizes
+        assert [button.grab().toImage() for button in buttons] == pictures, name
+
+    # A click gives these buttons no focus, so it shows no line.
+    qtbot.mouseClick(help_control, QtCore.Qt.MouseButton.LeftButton)
+    assert len(opened) == 1 and start.hasFocus()
+    assert help_control.grab().toImage() == pictures[buttons.index(help_control)]
+
+
 def _box_help(dialog):
     from pyqtgraph.Qt import QtWidgets
 

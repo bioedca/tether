@@ -1228,7 +1228,7 @@ def test_swapped_halves_are_a_warning_on_the_page(page, qtbot, tmp_path, monkeyp
 
     seen = []
 
-    def fake_run(request):
+    def fake_run(request, **_observers):
         seen.append(request)
         return ExtractResult(summary=_summary("swapped", output_path=tmp_path / "x.tether"))
 
@@ -2215,7 +2215,7 @@ def test_preview_and_extract_stay_in_view_before_and_after_a_run(
     monkeypatch.setattr(
         services,
         "run",
-        lambda _request: ExtractResult(
+        lambda _request, **_observers: ExtractResult(
             summary=_summary("swapped", output_path=tmp_path / "x.tether")
         ),
     )
@@ -2549,7 +2549,9 @@ def test_only_an_inconclusive_check_adds_the_next_check(
     from tether.services import ExtractResult
 
     summary = _summary(verdict, output_path=tmp_path / "x.tether")
-    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    monkeypatch.setattr(
+        services, "run", lambda _request, **_observers: ExtractResult(summary=summary)
+    )
     page.set_movie(tmp_path / "movie.tif")
     assert page.extract(tmp_path / "x.tether") is True
     _wait(qtbot, page)
@@ -2601,6 +2603,225 @@ def test_the_extraction_guide_quotes_the_halves_and_the_next_check() -> None:
     missing = [quoted for quoted in texts if quoted not in page]
     assert not missing, missing
     assert "### When the donor-side check cannot decide" in text  # the link's section
+
+
+# --- the stages and the cancel of an extraction (#354) ---------------------------------------
+
+
+def _held_core(monkeypatch, name: str):
+    """Hold the core's ``name`` after it returns; return when it is reached and the release."""
+    import threading
+
+    import tether.project.extract as core
+
+    real = getattr(core, name)
+    reached, release = threading.Event(), threading.Event()
+
+    def held(*args, **kwargs):
+        value = real(*args, **kwargs)
+        reached.set()
+        assert release.wait(30)
+        return value
+
+    monkeypatch.setattr(core, name, held)
+    return reached, release
+
+
+def _files(folder) -> list[str]:
+    return sorted(path.name for path in folder.iterdir())
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_running_extraction_shows_its_stage_and_leaves_the_page_live(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    reached, release = _held_core(monkeypatch, "colocalize")
+    movie = _write_movie(tmp_path / "movie.tif")
+    page.set_movie(movie)
+    assert page.stage_label.isHidden()
+    assert page.extract(tmp_path / "new.tether") is True
+    task = page._tasks.active
+    ticks = []
+    QtCore.QTimer.singleShot(0, lambda: ticks.append(True))
+    try:
+        qtbot.waitUntil(reached.is_set, timeout=60_000)
+        qtbot.waitUntil(lambda: "Choosing" in page.stage_label.text(), timeout=10_000)
+        assert page.stage_label.text() == "Choosing the molecules… 6 of 9 stages done"
+        assert not page.stage_label.isHidden() and page.stage_label.wordWrap()
+        assert task.progress_count == (6, 9)
+        assert ticks  # the window's events run while the extraction does
+        assert page.preview_busy.task_name == "Extracting movie.tif…"
+        assert page.preview_busy.cancel_button.isVisibleTo(page.widget)
+        assert not page.preview_button.isEnabled() and not page.extract_button.isEnabled()
+        assert page.preview() is False and page.cancel_preview() is False
+    finally:
+        release.set()
+    _wait(qtbot, page)
+    assert page.last_result.summary.n_molecules == 3
+    assert page.stage_label.isHidden() and not page.preview_busy.is_running()
+    assert page.preview_button.isEnabled() and page.extract_button.isEnabled()
+    assert page.cancel_extraction() is False  # nothing runs now
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("after", ["_hash_movie", "extract_molecules", "_persist"])
+def test_a_cancelled_extraction_writes_no_project_and_leaves_no_file(
+    page, qtbot, tmp_path, monkeypatch, after
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    reached, release = _held_core(monkeypatch, after)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    before = _files(tmp_path)
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    try:
+        qtbot.waitUntil(reached.is_set, timeout=60_000)
+        if after == "_persist":
+            assert list(tmp_path.glob("new.tether.*.tmp"))  # what the cancel has to remove
+        qtbot.mouseClick(page.preview_busy.cancel_button, QtCore.Qt.MouseButton.LeftButton)
+        assert page.stage_label.text() == ex._CANCELLING
+        assert page.busy  # until the work has ended, so the page says what happened
+    finally:
+        release.set()
+    _wait(qtbot, page)
+    assert _files(tmp_path) == before
+    assert page.result_label.text() == "Extraction cancelled: nothing was written"
+    assert page.messages[-1] == "Extraction cancelled: nothing was written"
+    assert page.last_result is None and page._open_button.isHidden()
+    assert page.extract(output) is True  # the page runs the next one
+    _wait(qtbot, page)
+    assert output.is_file()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_cancel_after_the_new_project_is_written_stops_its_feature_values(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    published, release = _held_core(monkeypatch, "publish_staged_project")
+    page.features_box.setChecked(True)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    output = tmp_path / "new.tether"
+    assert page.extract(output) is True
+    try:
+        qtbot.waitUntil(published.is_set, timeout=60_000)
+        assert page.cancel_extraction() is True
+    finally:
+        release.set()
+    _wait(qtbot, page)
+    assert output.is_file() and not _has_feature_table(output)
+    assert page.last_result.summary.n_molecules == 3
+    line = page.result_label.text()
+    assert line.startswith("Extracted 3 molecule(s) into new.tether. ")
+    assert line.endswith(
+        ". Feature values not computed: cancelled. Compute now in Curate and correct computes them"
+    )
+    assert page.messages[-1] == line
+    assert not page._open_button.isHidden()
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_failed_extraction_leaves_no_file(page, qtbot, tmp_path, monkeypatch) -> None:
+    import tether.project.extract as core
+
+    def fails(*_args, **_kwargs):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(core, "_record_generation_inputs", fails)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    before = _files(tmp_path)
+    assert page.extract(tmp_path / "new.tether") is True
+    _wait(qtbot, page)
+    assert page.result_label.text() == (
+        "Extraction failed: failed to write new.tether: the disk is full"
+    )
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.gui
+@needs_qt
+def test_closing_the_page_cancels_the_extraction_and_leaves_no_file(
+    qtbot, tmp_path, monkeypatch
+) -> None:
+    from tether.gui.tasks import TaskCancelled
+
+    persisted, release = _held_core(monkeypatch, "_persist")
+    section = ex.ExtractionSection(status=lambda _m: None)
+    qtbot.addWidget(section.widget)
+    section.set_condition("WT")
+    section.set_movie(_write_movie(tmp_path / "movie.tif"))
+    before = _files(tmp_path)
+    try:
+        assert section.extract(tmp_path / "new.tether") is True
+        future = section._tasks.future
+        qtbot.waitUntil(persisted.is_set, timeout=60_000)
+        section.close()
+    finally:
+        release.set()
+    with pytest.raises(TaskCancelled):
+        future.result(timeout=30)
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("run", ["preview", "extraction"])
+def test_a_run_after_a_cancelled_preview_says_that_it_waits(
+    page, qtbot, tmp_path, monkeypatch, run
+) -> None:
+    import threading
+
+    import tether.services as services
+
+    entered, release, _events = _waiting_stage(monkeypatch, "detect")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.preview() is True
+    # The second run waits too, until the page has shown its text: it can end within one poll.
+    shown = threading.Event()
+
+    def held(real):
+        return lambda *args, **kwargs: shown.wait(30) and real(*args, **kwargs)
+
+    monkeypatch.setattr(sp, "run_preview", held(sp.run_preview))
+    monkeypatch.setattr(services, "run", held(services.run))
+    text = {
+        "preview": "Previewing the extraction of movie.tif…",
+        "extraction": "Extracting movie.tif…",
+    }[run]
+    try:
+        qtbot.waitUntil(entered.is_set, timeout=60_000)
+        assert page.cancel_preview() is True
+        page.messages.clear()
+        started = page.preview() if run == "preview" else page.extract(tmp_path / "new.tether")
+        assert started is True
+        qtbot.wait(3 * ex._POLL_MS)
+        assert page.preview_busy.label.text() == "Waiting for the cancelled preview to stop…"
+        assert page.messages == ["Waiting for the cancelled preview to stop…"]
+        assert page.stage_label.isHidden()
+        release.set()
+        # Only once the worker is free for it.
+        qtbot.waitUntil(lambda: page.preview_busy.label.text() == text, timeout=30_000)
+        assert page.messages[1:] == [text]
+        assert page.stage_label.isHidden() is (run == "preview")
+    finally:
+        release.set()
+        shown.set()
+    _wait(qtbot, page)
+    assert page.last_preview.completed if run == "preview" else page.last_result is not None
+
+
+def test_every_stage_of_a_run_has_a_text() -> None:
+    from tether.project.extract import EXTRACTION_STAGES
+    from tether.services.extract import FEATURES_STAGE
+
+    assert tuple(ex.STAGE_TEXTS) == (*EXTRACTION_STAGES, FEATURES_STAGE)
+    assert ex.stage_text("extract", 7, 9) == "Reading the traces… 7 of 9 stages done"
 
 
 # --- the feature values after an extraction (#1967) ------------------------------------------
@@ -2886,10 +3107,10 @@ def test_the_result_panel_lists_each_item_and_an_inconclusive_check(
 
     real_run = services.run
 
-    def over_gate(request):
+    def over_gate(request, **observers):
         # The synthetic movie registers exactly, so its summary says what an over-gate
         # registration of the same run would: the tag on every molecule.
-        result = real_run(request)
+        result = real_run(request, **observers)
         summary = dataclasses.replace(
             result.summary,
             rms_residual=0.75,
@@ -2934,7 +3155,9 @@ def test_no_tag_reads_none(page, qtbot, tmp_path, monkeypatch) -> None:
     from tether.services import ExtractResult
 
     summary = _summary("consistent", output_path=tmp_path / "x.tether")
-    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    monkeypatch.setattr(
+        services, "run", lambda _request, **_observers: ExtractResult(summary=summary)
+    )
     page.set_movie(tmp_path / "movie.tif")
     assert page.extract(tmp_path / "x.tether") is True
     _wait(qtbot, page)
@@ -2989,7 +3212,9 @@ def test_open_in_curate_needs_no_open_project(qtbot, tmp_path, monkeypatch) -> N
     from tether.services import ExtractResult
 
     summary = _summary("consistent", output_path=tmp_path / "x.tether")
-    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    monkeypatch.setattr(
+        services, "run", lambda _request, **_observers: ExtractResult(summary=summary)
+    )
     curated: list[object] = []
     section = ex.ExtractionSection(
         status=lambda _m: None, open_in_curate=lambda p: curated.append(p) or p
@@ -3018,7 +3243,9 @@ def test_the_plan_line_stays_while_the_run_goes(qtbot, tmp_path, monkeypatch) ->
     from tether.services import ExtractResult
 
     summary = _summary("consistent", output_path=tmp_path / "x.tether")
-    monkeypatch.setattr(services, "run", lambda request: ExtractResult(summary=summary))
+    monkeypatch.setattr(
+        services, "run", lambda _request, **_observers: ExtractResult(summary=summary)
+    )
     monkeypatch.setattr(
         QtWidgets.QFileDialog,
         "getSaveFileName",

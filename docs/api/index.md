@@ -51,6 +51,12 @@ The command line has its own page, [Command line](../cli.md).
 
 ::: tether.cli_deposit
 
+::: tether.cli_forms
+
+::: tether.cli_results
+
+::: tether.cli_sets
+
 ::: tether.cli_scan
 
 ::: tether.extract_choices

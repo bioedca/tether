@@ -1977,7 +1977,7 @@ class TraceDock:
             elif not shown:
                 self._crosscorr, self._crosscorr_message = None, None
                 self._crosscorr_curve.setData([], [])
-                self._crosscorr_text.setVisible(False)
+                self._show_crosscorr_text(False)
         elif not shown:
             self._remove_bars(part)
         elif trace is not None:
@@ -2156,7 +2156,7 @@ class TraceDock:
         self._crosscorr = None
         self._crosscorr_message = None
         self._crosscorr_curve.setData([], [])
-        self._crosscorr_text.setVisible(False)
+        self._show_crosscorr_text(False)
         self._set_crosscorr_axis_label()
         self._render_efficiency()
         self._remove_bars()
@@ -2670,7 +2670,8 @@ class TraceDock:
 
         Lags are frames; the seconds axis multiplies them by the same per-frame step
         as the time-series panels ([`_axis_step`][]), so one unit reads across the
-        dock. With no curve the panel keeps its ``±max_lag`` axis and shows its note.
+        dock. With no curve the panel keeps its ``±max_lag`` axis and shows its note in
+        place of the reference lines.
         """
         self._set_crosscorr_axis_label()
         step = self._axis_step()
@@ -2678,12 +2679,18 @@ class TraceDock:
         if cc is None:
             self._crosscorr_curve.setData([], [])
             self._crosscorr_text.setText(self._crosscorr_message or "")
-            self._crosscorr_text.setVisible(self._crosscorr_message is not None)
+            self._show_crosscorr_text(self._crosscorr_message is not None)
             self._fit_crosscorr_text()
         else:
             self._crosscorr_curve.setData(cc.lags.astype(np.float64) * step, cc.values)
-            self._crosscorr_text.setVisible(False)
+            self._show_crosscorr_text(False)
         self._show_every_lag()
+
+    def _show_crosscorr_text(self, shown: bool) -> None:
+        """Show the reason for no curve, or else the reference lines, which would cross in it."""
+        self._crosscorr_text.setVisible(shown)
+        for line in (self._crosscorr_zero, self._crosscorr_lag0):
+            line.setVisible(not shown)
 
     def _fit_crosscorr_text(self) -> None:
         """Give the empty-state text as many lines as it needs in the width of the plot."""

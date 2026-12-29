@@ -733,10 +733,10 @@ def test_no_feature_values_says_why(qtbot, shell, tmp_path) -> None:
     what, why, todo = shell.similar_panel.header.splitlines()
     # No search was possible, so it does not say that there are no similar traces (#2142).
     assert what == "No search ran for mol-0."
-    assert why == "Why: the project has no feature values yet."
+    assert why == "Why: the project has no feature values."
     assert todo == "What to do: press Compute now to compute them."
     assert shell.status_message == (
-        f"Find similar: {what} The project has no feature values yet. "
+        f"Find similar: {what} The project has no feature values. "
         "Press Compute now to compute them."
     )
     # The function's name is in the details of the message, for the log.
@@ -789,7 +789,7 @@ def test_compute_now_fills_the_values_and_find_similar_then_returns_molecules(
     _open(qtbot, shell, path)
     ranker = shell.ranker_panel
     assert ranker.missing_text == (
-        "The project has no feature values yet. The ranker and Find similar traces read them."
+        "The project has no feature values. The ranker and Find similar traces read them."
     )
     assert ranker.button("compute").isVisibleTo(ranker.widget)
     assert "Compute now" in ranker.model_text
@@ -860,7 +860,7 @@ def test_missing_only_writes_nothing_when_every_molecule_has_values(tmp_path) ->
     from tether.services.feature_values import ComputeFeatureValuesRequest, feature_coverage
 
     project, _ = _store(tmp_path, features=False)
-    assert feature_coverage(project.path).describe() == "the project has no feature values yet"
+    assert feature_coverage(project.path).describe() == "the project has no feature values"
     request = ComputeFeatureValuesRequest(project=str(project.path), missing_only=True)
     first = run_service(request)
     assert first.written and first.n_computed == 20
@@ -1078,8 +1078,8 @@ def test_the_coverage_says_how_many_molecules_lack_values(tmp_path) -> None:
 
     from tether.services.feature_values import FeatureCoverage, feature_coverage
 
-    assert FeatureCoverage(5, 1).describe() == "1 of 5 molecules has no feature values yet"
-    assert FeatureCoverage(5, 2).describe() == "2 of 5 molecules have no feature values yet"
+    assert FeatureCoverage(5, 1).describe() == "1 of 5 molecules has no feature values"
+    assert FeatureCoverage(5, 2).describe() == "2 of 5 molecules have no feature values"
     empty = tmp_path / "empty.tether"
     h5py.File(empty, "w").close()
     assert feature_coverage(empty) == FeatureCoverage(0, 0)

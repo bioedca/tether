@@ -8,7 +8,8 @@
 * it sets the wait cursor and starts the busy indicator when a task starts;
 * a ``QTimer`` on the main thread polls the task, so no Qt object is touched from the worker;
 * while it runs, the indicator shows the task's progress when the task reports it, and a
-  **Cancel** button when the task can be cancelled (#627);
+  **Cancel** button when the task can be cancelled (#627). After a cancel from any place, such
+  as the **Jobs** panel, that button says that the task is being cancelled (#2535);
 * when the task finishes, it stops the timer, restores the cursor, stops the indicator and
   calls ``on_finished`` with the [`TaskOutcome`][tether.gui.tasks.TaskOutcome], on the main
   thread;
@@ -135,10 +136,11 @@ class TaskService:
         The busy indicator, an object with ``start(name)`` and ``stop()`` such as
         the busy indicator of [`tether.gui.indicators`][]. When it also has
         ``offer_cancel(callback)`` and ``set_progress(fraction)``, the service offers the
-        cancel of a cancellable task and shows the progress of a task that reports it. The
-        default is ``None``, no indicator. The indicator is this service's own: a second
-        service that drove it too would replace the name and the **Cancel** of a running task
-        and stop the indicator at its own end (#1463).
+        cancel of a cancellable task and shows the progress of a task that reports it. When it
+        has ``show_cancelling()``, each poll calls it while a task that was asked to stop
+        still runs. The default is ``None``, no indicator. The indicator is this service's own:
+        a second service that drove it too would replace the name and the **Cancel** of a
+        running task and stop the indicator at its own end (#1463).
     jobs : JobLog, optional
         The jobs of the session (#1926). A task started with a ``label`` is added to it as
         a job and ended there when its outcome is applied or it is abandoned. The default
@@ -283,6 +285,7 @@ class TaskService:
         outcome = self._runner.take_finished()
         if outcome is None:
             self._show_progress()
+            self._show_cancelling()
             return
         on_finished = self._on_finished
         job = self._job
@@ -320,6 +323,13 @@ class TaskService:
             fraction = task.progress
             if fraction is not None:
                 set_progress(fraction)
+
+    def _show_cancelling(self) -> None:
+        # The cancel can come from the Jobs panel or a page, which the indicator does not see.
+        task = self._runner.active
+        show_cancelling = getattr(self._indicator, "show_cancelling", None)
+        if self._shown and task is not None and task.cancel_requested and show_cancelling:
+            show_cancelling()
 
     def abandon(self) -> BackgroundTask | None:
         """Forget the active task without waiting for it, and restore the cursor.
