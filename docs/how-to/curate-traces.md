@@ -441,7 +441,8 @@ level α is in [Parameters](../reference/parameters.md).
   The check cannot run when a project of the other model is not on this computer. It also needs
   the feature values: when a project has none, select **Compute now** there and seed again.
   **Seed** stays off until you select **Use this seed anyway**. The model then records that you
-  chose to override the advisory.
+  chose to override the advisory. That box does not show when the open project has no feature
+  values, because the seed needs them too.
 
 When you select **Seed**, the other model scores each undecided molecule of the new condition.
 Each score above one half becomes a provisional accept, and each other score a provisional

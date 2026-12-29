@@ -674,6 +674,7 @@ def test_a_drift_check_with_no_values_names_compute_now_and_the_dock_shows_it(
     assert text.endswith("Cancel, press Compute now in the Ranker dock, and seed again.")
     assert "compute_features" not in text and "/features" not in text
     assert "Use this seed anyway" not in text and "source projects" not in text
+    assert dialog.override_box.isHidden() and not dialog.seed_button.isEnabled()
     assert panel.missing_text is not None and not panel.button("compute").isHidden()
     message = shell.messages.latest
     assert message.text.endswith("the drift check could not run")
