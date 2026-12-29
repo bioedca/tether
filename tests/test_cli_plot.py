@@ -13,6 +13,8 @@ The tests check:
   with no filter, and a series that a project cannot give, are errors;
 * a frozen version of an analysis set gives the series, and the project gets a result snapshot;
 * the files of an earlier figure of the same name stay, and the command names them;
+* a model that was fitted again after the save gives a warning, the one of the application and of
+  ``tether open-composition``, and none for another project (#2578);
 * the format, the files that exist, the exit codes and the escaping of the printed text.
 """
 
@@ -423,6 +425,112 @@ def test_a_figure_of_a_set_needs_the_lock_of_the_project(with_set, tmp_path) -> 
     finally:
         lock.release(with_set, holder)
     assert "fig.svg" not in _files(tmp_path / "out")
+
+
+# --- a model that was fitted again after the save (#2578) ---------------------------------------
+
+
+def _fit_again(project: Path, name: str = MODEL) -> None:
+    """Give the stored model the time of another fit."""
+    with h5py.File(project, "r+") as f:
+        f["idealization"][name].attrs["created_utc"] = "2026-12-02T08:05:00+00:00"
+
+
+def _warnings(capsys, *argv: str) -> list[str]:
+    """Run a command that ends with exit code 0, and return its lines about another fit."""
+    assert main(list(argv)) == 0
+    printed = capsys.readouterr()
+    assert "another fit" not in printed.out
+    return [line for line in printed.err.splitlines() if "another fit" in line]
+
+
+@pytest.mark.parametrize("options", [(), ("--set", "WT")])
+def test_both_commands_name_the_fit_of_the_file_after_a_new_fit(
+    with_set, tmp_path, capsys, options
+) -> None:
+    composition = _saved(with_set, STATES_PLOT)
+    fit = read_composition(composition).fit
+    plot = ("plot", composition, "-o", str(tmp_path / "fig.svg"), "--force", *options)
+    opened = ("open-composition", composition)
+    assert _warnings(capsys, *plot) == _warnings(capsys, *opened) == []  # the same fit
+    (tmp_path / "fig.svg").unlink()
+
+    _fit_again(with_set)
+    said = f"The file was saved with another fit of model {MODEL}: {fit.text()}."
+    assert _warnings(capsys, *plot) == _warnings(capsys, *opened) == [f"  warning: {said}"]
+    assert (tmp_path / "fig.svg").is_file()
+
+
+@needs_qt
+@pytest.mark.gui
+def test_the_window_and_both_commands_have_one_text_for_another_fit(
+    section, one, tmp_path, capsys
+) -> None:
+    composition = _saved(one, STATES_PLOT)
+    _fit_again(one)
+    section.set_project(one)
+    assert section.open_composition(composition) is not None
+    _opened, said = section.notice_text.splitlines()
+    (plotted,) = _warnings(capsys, "plot", composition, "-o", str(tmp_path / "fig.svg"))
+    (opened,) = _warnings(capsys, "open-composition", composition)
+    assert plotted == opened == f"  warning: {said}"
+
+
+@pytest.mark.parametrize(
+    ("version", "plot", "fields"),
+    [
+        (1, STATES_PLOT, {"model_name": MODEL}),
+        (7, STATES_PLOT, {"model_name": MODEL, "include_rejected": True}),
+        (1, E_PLOT, {}),  # reads no model
+    ],
+)
+def test_a_file_that_names_no_fit_gives_no_word_of_it(
+    one, tmp_path, capsys, version, plot, fields
+) -> None:
+    record = PlotComposition(plot, str(one), (PlotSeries(ALL_MOLECULES, None),), **fields)
+    assert record.to_dict()["version"] == version
+    path = tmp_path / "old.json"
+    path.write_text(record.to_text(), encoding="utf-8")
+    _fit_again(one)
+    assert _warnings(capsys, "plot", str(path), "-o", str(tmp_path / "fig.svg")) == []
+    assert _warnings(capsys, "open-composition", str(path)) == []
+
+
+def test_a_plot_of_another_project_gives_no_word_of_the_fit(one, tmp_path, capsys) -> None:
+    composition = _saved(one, STATES_PLOT)
+    _fit_again(one)  # the project of the file has another fit too
+    other = _store(tmp_path / "two", "two", "abb")
+    _fit_again(other)
+    argv = ("plot", composition, str(other), "-o", str(tmp_path / "fig.svg"))
+    assert _warnings(capsys, *argv) == []
+
+
+def test_a_set_of_another_project_gives_no_word_of_the_fit(with_set, tmp_path, capsys) -> None:
+    first = _store(tmp_path / "two", "two", "abb")
+    composition = _saved(first, STATES_PLOT)
+    _fit_again(with_set)
+    out = tmp_path / "out" / "fig.svg"
+    result = _plot(composition, out, project=str(with_set), analysis_set="WT")
+    assert result.composition.fit is None and result.refit is None
+    argv = ("plot", composition, str(with_set), "-o", str(out), "--set", "WT", "--force")
+    assert _warnings(capsys, *argv) == []
+
+
+def test_the_warning_of_another_fit_escapes_control_characters(one, tmp_path, capsys) -> None:
+    name = "vb\x1b[31m\nWrote nothing"
+    with h5py.File(one, "r+") as f:
+        f["idealization"].move(MODEL, name)
+    composition = _saved(one, STATES_PLOT, model=name)
+    _fit_again(one, name)
+    for argv in (
+        ("plot", composition, "-o", str(tmp_path / "fig.svg")),
+        ("open-composition", composition),
+    ):
+        assert main(list(argv)) == 0
+        err = capsys.readouterr().err
+        assert "\x1b" not in err
+        (said,) = [line for line in err.splitlines() if "another fit" in line]
+        assert "Wrote nothing: 2 states" in said
 
 
 # --- the files, the exit codes and the printed text ---------------------------------------------
