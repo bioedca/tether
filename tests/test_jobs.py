@@ -12,6 +12,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import h5py
@@ -300,33 +302,70 @@ def test_a_job_needs_the_writer_lock_and_stops_when_it_is_stolen(tmp_path: Path)
 
 
 _HOLD_OPEN = """
-import sys, time
+import sys
 from pathlib import Path
 import h5py
 with h5py.File(sys.argv[1], "r"):
     Path(sys.argv[2]).write_text("open")
-    time.sleep(float(sys.argv[3]))
+    sys.stdin.read()
 """
 
 
-def test_a_checkpoint_write_waits_out_a_reader_that_holds_the_file(
-    project: Project, tmp_path: Path
-) -> None:
-    job = jobs.submit_job(project, REQUEST, PARTS)
+@contextmanager
+def _reader_until_refused(
+    project: Project,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    then: Callable[[], object] = lambda: None,
+) -> Iterator[list[str]]:
+    """Hold the project file open in a second process until a writable open is refused.
+
+    The first refusal runs ``then``, ends the reader and goes on to the caller, so no timer
+    sets the order of these steps. The yielded list holds that refusal, and stays empty if no
+    writable open met the reader.
+    """
     ready = tmp_path / "ready"
+    refused: list[str] = []
+    real_file = h5py.File
     reader = subprocess.Popen(
-        [sys.executable, "-c", _HOLD_OPEN, str(project.path), str(ready), "0.5"], cwd=ROOT
+        [sys.executable, "-c", _HOLD_OPEN, str(project.path), str(ready)],
+        cwd=ROOT,
+        stdin=subprocess.PIPE,
     )
+
+    def open_file(name: object, mode: str = "r", *args: object, **kwargs: object) -> h5py.File:
+        try:
+            return real_file(name, mode, *args, **kwargs)
+        except OSError as exc:
+            if mode == "r+" and not refused:
+                refused.append(str(exc))
+                then()
+                reader.stdin.close()
+                reader.wait(timeout=60)
+            raise
+
     try:
-        for _ in range(400):
-            if ready.exists() or reader.poll() is not None:
-                break
+        limit = time.monotonic() + 60
+        while not ready.exists() and reader.poll() is None and time.monotonic() < limit:
             time.sleep(0.025)
         assert ready.exists()
-        # The reader holds the file while the job starts and writes its first checkpoint.
-        done = jobs.run_job(project, job.job_id, lambda *_: None)
+        with monkeypatch.context() as patch:
+            patch.setattr(h5py, "File", open_file)
+            yield refused
     finally:
+        reader.stdin.close()
+        reader.kill()
         reader.wait(timeout=60)
+
+
+def test_a_checkpoint_write_waits_out_a_reader_that_holds_the_file(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = jobs.submit_job(project, REQUEST, PARTS)
+    # The reader holds the file while the job starts and writes its first checkpoint.
+    with _reader_until_refused(project, tmp_path, monkeypatch) as refused:
+        done = jobs.run_job(project, job.job_id, lambda *_: None)
+    assert refused
     assert (done.state, done.completed, done.error) == (jobs.JobState.DONE, PARTS, "")
 
 
@@ -374,89 +413,56 @@ def test_two_starts_of_one_job_in_one_process_never_both_run(
 
 
 def test_a_steal_while_a_write_waits_for_the_file_stops_the_write(
-    project: Project, tmp_path: Path
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = jobs.submit_job(project, REQUEST, PARTS)
-    ready = tmp_path / "ready"
-    reader = subprocess.Popen(
-        [sys.executable, "-c", _HOLD_OPEN, str(project.path), str(ready), "0.6"], cwd=ROOT
-    )
     thief = Project(project.path, identity=LockIdentity("other-host", "someone", 4242))
-    try:
-        for _ in range(400):
-            if ready.exists() or reader.poll() is not None:
-                break
-            time.sleep(0.025)
-        assert ready.exists()
-        # The first write passes its lock check, then waits for the reader; the lock is
-        # taken over while it waits.
-        stealer = threading.Timer(0.2, thief.steal_lock)
-        stealer.start()
-        with pytest.raises(LockedError):
-            jobs.run_job(project, job.job_id, lambda *_: None)
-        stealer.join(30)
-    finally:
-        reader.wait(timeout=60)
+    # The first write passes its lock check, then waits for the reader; the lock is
+    # taken over while it waits.
+    with (
+        _reader_until_refused(project, tmp_path, monkeypatch, thief.steal_lock) as refused,
+        pytest.raises(LockedError),
+    ):
+        jobs.run_job(project, job.job_id, lambda *_: None)
+    assert refused
     seen = jobs.read_job(project.path, job.job_id)
     assert (seen.stored_state, seen.completed) == (jobs.JobState.QUEUED, ())
 
 
 def test_a_steal_while_a_reconcile_waits_for_the_file_stops_its_write(
-    project: Project, tmp_path: Path
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = jobs.submit_job(project, REQUEST, PARTS)
     owner = json.dumps({"nonce": project._held_lock.nonce, "pid": os.getpid()})
     jobs._write_job(project.path, job.job_id, state="running", owner=owner, started_utc="t0")
-    ready = tmp_path / "ready"
-    reader = subprocess.Popen(
-        [sys.executable, "-c", _HOLD_OPEN, str(project.path), str(ready), "0.6"], cwd=ROOT
-    )
     thief = Project(project.path, identity=LockIdentity("other-host", "someone", 4242))
-    try:
-        for _ in range(400):
-            if ready.exists() or reader.poll() is not None:
-                break
-            time.sleep(0.025)
-        assert ready.exists()
-        stealer = threading.Timer(0.2, thief.steal_lock)
-        stealer.start()
-        with pytest.raises(LockedError):
-            jobs.reconcile_jobs(project)
-        stealer.join(30)
-    finally:
-        reader.wait(timeout=60)
+    with (
+        _reader_until_refused(project, tmp_path, monkeypatch, thief.steal_lock) as refused,
+        pytest.raises(LockedError),
+    ):
+        jobs.reconcile_jobs(project)
+    assert refused
     assert jobs.read_job(project.path, job.job_id).stored_state is jobs.JobState.RUNNING
 
 
 def test_a_steal_and_release_while_a_reconcile_waits_for_the_file_stops_its_write(
-    project: Project, tmp_path: Path
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = jobs.submit_job(project, REQUEST, PARTS)
     owner = json.dumps({"nonce": project._held_lock.nonce, "pid": os.getpid()})
     jobs._write_job(project.path, job.job_id, state="running", owner=owner, started_utc="t0")
-    ready = tmp_path / "ready"
-    reader = subprocess.Popen(
-        [sys.executable, "-c", _HOLD_OPEN, str(project.path), str(ready), "0.6"], cwd=ROOT
-    )
     thief = Project(project.path, identity=LockIdentity("other-host", "someone", 4242))
 
     def steal_and_release() -> None:
         thief.steal_lock()
         thief.release_lock()
 
-    try:
-        for _ in range(400):
-            if ready.exists() or reader.poll() is not None:
-                break
-            time.sleep(0.025)
-        assert ready.exists()
-        stealer = threading.Timer(0.2, steal_and_release)
-        stealer.start()
-        with pytest.raises(LockedError):
-            jobs.reconcile_jobs(project)  # the lock is gone, not ours: no write
-        stealer.join(30)
-    finally:
-        reader.wait(timeout=60)
+    with (
+        _reader_until_refused(project, tmp_path, monkeypatch, steal_and_release) as refused,
+        pytest.raises(LockedError),
+    ):
+        jobs.reconcile_jobs(project)  # the lock is gone, not ours: no write
+    assert refused
     assert jobs.read_job(project.path, job.job_id).stored_state is jobs.JobState.RUNNING
 
 

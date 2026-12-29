@@ -2021,8 +2021,11 @@ class ExtractionSection:
         *,
         stage: _Stage | None = None,
         waits: bool = False,
+        says: bool = True,
     ) -> _Running:
         """Show the busy state of a run called ``text``; ``waits`` says that it waits first.
+
+        With ``says`` off, no message says that the run started: the window's own line does.
 
         The caller gives the returned record the task once it is submitted. While the run
         waits for a cancelled preview, the page says that, and ``text`` only once it starts.
@@ -2031,7 +2034,8 @@ class ExtractionSection:
         self._preview_button.setEnabled(False)
         self._extract_button.setEnabled(False)
         shown = _WAITING_FOR_PREVIEW if waits else text
-        self._status(shown)
+        if says:
+            self._status(shown)
         self._preview_busy.start(shown)
         self._preview_busy.offer_cancel(cancel)
         self._show_running()
@@ -2438,9 +2442,13 @@ class ExtractionSection:
         work = partial(_publish_work, publish_into_project, request, compute_features, stage)
         # Set first: the window reports the state of the project while the write starts.
         self._publishing = True
-        # The window's worker, not the page's: no cancelled preview keeps this waiting.
+        # The window's worker, not the page's: no cancelled preview keeps this waiting. The
+        # window names the write in the messages, or says why it refuses it (#2551).
         running = self._start_running(
-            f"Extracting {Path(inputs.movie).name}…", self.cancel_extraction, stage=stage
+            f"Extracting {Path(inputs.movie).name}…",
+            self.cancel_extraction,
+            stage=stage,
+            says=False,
         )
         try:
             running.task = self._publish(
