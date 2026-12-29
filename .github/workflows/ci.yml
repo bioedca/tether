@@ -310,15 +310,15 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() }}
     # Without a limit a hung run holds the merge queue for GitHub's default 6 hours (#1643).
-    # Successful legs took up to 49 minutes (macOS and Windows) on 2026-11-28/29, after rising
-    # from 8-17 minutes two weeks before, and 90 left room for that growth. pytest's
-    # faulthandler_timeout (pyproject.toml) prints a hung test's stack well before this stops it.
-    # Linux and Windows keep 90. macOS gets 150 (#2069): on main's push runs of 2026-12-14/15 its
-    # leg took 70.7-88.5 minutes in 10 of 15 runs (33.2-42.9 in 4), and one was cancelled at 90
-    # at 92 % with no failed test; PR legs were cancelled the same way at 93-99 %. A hung macOS
-    # run now holds a macOS runner and the merge queue for up to 150 minutes. The key takes the
-    # matrix context, not the runner context, so the expression reads matrix.os.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || 90 }}
+    # Each limit is twice the slowest of at least twenty green runs of its leg, rounded up to five
+    # minutes, and never higher than the limit before it (#2097). Measured on 2026-12-29, whole
+    # job, runs of pull requests and of the merge queue with #2506 in the tested tree:
+    # Windows 15 runs, slowest 43.5 minutes; Linux 12, slowest 39.0; macOS 15, slowest 37.4.
+    # The runner's processor decides most of the time, and these runs include the slowest type
+    # seen (AMD EPYC 7763 on Windows and Linux). pytest's faulthandler_timeout (pyproject.toml)
+    # prints a hung test's stack after ten minutes but does not end the run; this limit does. The
+    # key takes the matrix context, not the runner context, so the expression reads matrix.os.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 75 || matrix.os == 'ubuntu-latest' && 80 || 90 }}
     strategy:
       fail-fast: false
       matrix:
