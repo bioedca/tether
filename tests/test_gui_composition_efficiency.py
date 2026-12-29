@@ -11,6 +11,7 @@ on the page as well (#362). They check that:
   the window (#2388), while the state does not allow corrected E, and the page is left as it was;
 * the whole notice can be read at the smallest window size, by scrolling, and a long notice does
   not make the smallest window larger (#2388);
+* the line that shows the focus of the notice is whole at each window height (#1962);
 * a file saved before the choice was kept (version 1) opens in apparent E;
 * a plot that pools apparent E only leaves the choice as it is when opened.
 """
@@ -261,6 +262,34 @@ def test_a_line_shows_the_focus_of_a_notice_that_scrolls(shell, qtbot, tmp_path)
         assert (area.size(), label.size()) == sizes
         page.layers.setFocus()
         assert edge() != {ink}
+
+
+def test_the_line_of_the_focus_is_whole_at_each_window_height(shell, tmp_path) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    page, window = shell.analysis_section, shell.window
+    assert shell.load_project(_store(tmp_path).path) is not None  # its plot has settings
+    area = page.widget.findChild(QtWidgets.QScrollArea, "analysis-notice-scroll")
+    shell.set_section("analyze")
+    window.show()
+    window.activateWindow()
+    label = page.widget.findChild(QtWidgets.QLabel, "analysis-composition-notice")
+    label.setText(f"Exported the figure to {', '.join(['a-long-name.pdf'] * 12)}")
+    QtWidgets.QApplication.processEvents()
+    line = next(
+        frame
+        for frame in area.findChildren(QtWidgets.QFrame)
+        if frame.frameShape() == QtWidgets.QFrame.Shape.Box
+    )
+    smallest = window.minimumSizeHint().height()
+    # The rows of the panel can be 1 pixel too tall together at some heights (#1962). The panel can
+    # also change its height alone, with the notice as it was, so the window grows and shrinks.
+    for height in (*range(smallest, smallest + 9), *range(smallest + 8, smallest - 1, -1)):
+        window.resize(window.width(), height)
+        QtWidgets.QApplication.processEvents()
+        assert area.verticalScrollBar().maximum() > 0
+        area.setFocus()
+        assert line.visibleRegion().boundingRect() == line.rect(), height
 
 
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:

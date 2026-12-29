@@ -1581,19 +1581,9 @@ class TetherShell:
         self._threshold_button = QtWidgets.QPushButton("Threshold-reject…")
         self._threshold_button.setAccessibleName("Threshold-reject the movie's low scores")
         self._threshold_button.clicked.connect(lambda: self.show_threshold_reject())
-        # "Exclude rejected" (#643, PRD §7.5): on by default, it leaves the rejected
-        # molecules out of the Analyze histogram and of "Idealize project…".
+        # "Leave rejected molecules out of analysis" (#643, PRD §7.5): on by default. Its boxes
+        # are in the layer panel of Analyze and in "Idealize project…" (#1962).
         self._exclude_rejected = True
-        self._exclude_rejected_box = QtWidgets.QCheckBox("Exclude rejected")
-        self._exclude_rejected_box.setAccessibleName(
-            "Exclude rejected molecules from the Analyze plots and the project fit"
-        )
-        self._exclude_rejected_box.setToolTip(
-            "When on, rejected molecules are left out of the Analyze histogram and of "
-            "Idealize project. The molecule list and the labels do not change."
-        )
-        self._exclude_rejected_box.setChecked(True)
-        self._exclude_rejected_box.toggled.connect(self.set_exclude_rejected)
         # Its text names a path and a computer, which must not hold the window wide (#2144).
         self._read_only_banner = path_label()
         self._read_only_banner.setAccessibleName("Read-only project warning")
@@ -1699,7 +1689,7 @@ class TetherShell:
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
-        # An opened composition brings its own choice of rejected molecules (#1894).
+        # A click on the box of Analyze, or an opened composition (#1894), makes the choice.
         self._analysis_section.connect_include_rejected(
             lambda include: self.set_exclude_rejected(not include)
         )
@@ -1729,7 +1719,6 @@ class TetherShell:
         self._file_order_gate = self.require(
             self._file_order_box, "traces", rule=self._file_order_unavailable
         )
-        vbox.addWidget(self._exclude_rejected_box)
         vbox.addWidget(self._molecule_view.toolbar)
         self.require(self._molecule_view.go_to_field, "traces")
         # On only while a column sorts the table; its gate says why it is off (#1928).
@@ -3036,6 +3025,7 @@ class TetherShell:
 
     def _build_extraction_page(self) -> Any:
         """Prepare's page: one movie, its options, the stage preview and a run (#350)."""
+        from tether.gui import theme
         from tether.gui.extraction import ExtractionSection
 
         self._extraction = ExtractionSection(
@@ -3059,6 +3049,7 @@ class TetherShell:
             ],
         )
         self._extraction.gate_destination(self.require)
+        theme.show_checked(self._extraction.widget)
         return self._extraction.widget
 
     def _sync_extraction_project(self) -> None:
@@ -3148,6 +3139,7 @@ class TetherShell:
         """Prepare's Import dock (#913): add movies, pair them, set the layout, repair."""
         from pyqtgraph.Qt import QtCore
 
+        from tether.gui import theme
         from tether.gui.import_page import ImportPage
 
         def use_movie(path: Path, layout_texts: dict[str, str], frame_time: float | None) -> None:
@@ -3172,6 +3164,7 @@ class TetherShell:
         # The frame-time table gives each movie's id at the Expert level (#1944, #2201).
         self._import_page.set_detail_level(self._detail.level)
         self._detail.changed.connect(self._import_page.set_detail_level)
+        theme.show_checked(self._import_page.widget)
         return self._import_page.widget
 
     def _refresh_frame_times(self) -> None:
@@ -10992,7 +10985,7 @@ class TetherShell:
         else:
             panel.show_reason(snap.reason, snap.note, snap.value)
 
-    # --- the opt-in threshold reject and "Exclude rejected" (#643, PRD §7.5) --------
+    # --- the opt-in threshold reject and the rejected molecules in analysis (#643, PRD §7.5) --
 
     @property
     def threshold_reject_button(self) -> QtWidgets.QPushButton:
@@ -11005,11 +10998,6 @@ class TetherShell:
         return self._threshold_dialog
 
     @property
-    def exclude_rejected_box(self) -> QtWidgets.QCheckBox:
-        """The **Exclude rejected** box of the Molecules panel (#643); on by default."""
-        return self._exclude_rejected_box
-
-    @property
     def exclude_rejected(self) -> bool:
         """Whether rejected molecules are left out of the Analyze plots and the project fit."""
         return self._exclude_rejected
@@ -11017,15 +11005,13 @@ class TetherShell:
     def set_exclude_rejected(self, exclude: bool) -> None:
         """Leave the rejected molecules out of the Analyze plots and the project fit, or not (#643).
 
-        The **Exclude rejected** box calls it. It changes the molecules that the Analyze plot
-        and **Idealize project…** read, and nothing else: no label, no list row and no filter
-        changes. It is on when the window opens (PRD §7.5).
+        The two boxes **Leave rejected molecules out of analysis**, in the layer panel of
+        Analyze and in the **Idealize project** dialog, call it, and both follow it (#1962). It
+        changes the molecules that the Analyze plot and **Idealize project…** read, and nothing
+        else: no label, no list row and no filter changes. It is on when the window opens (PRD
+        §7.5).
         """
         exclude = bool(exclude)
-        box = self._exclude_rejected_box
-        if box.isChecked() != exclude:
-            box.setChecked(exclude)  # its toggled signal calls this again
-            return
         if exclude == self._exclude_rejected:
             return
         self._exclude_rejected = exclude
@@ -11033,11 +11019,9 @@ class TetherShell:
             self._idealize_dialog.set_exclude_rejected(exclude)
         self._analysis_section.set_include_rejected(not exclude)
         self._status(
-            "Exclude rejected: on. Rejected molecules are left out of the Analyze plots and the "
-            "project fit"
+            "Rejected molecules are left out of the Analyze plots and the project fit"
             if exclude
-            else "Exclude rejected: off. Rejected molecules are in the Analyze plots and the "
-            "project fit"
+            else "Rejected molecules are in the Analyze plots and the project fit"
         )
 
     def _threshold_reject_unavailable(self) -> str | None:
@@ -13193,6 +13177,7 @@ class TetherShell:
         dialog = IdealizeProjectDialog(
             facts,
             exclude_rejected=self._exclude_rejected,
+            on_exclude_rejected=self.set_exclude_rejected,
             rejected=rejected,
             undecided=undecided,
             origins=origins,
@@ -13299,7 +13284,7 @@ class TetherShell:
         if reason is not None:
             self._status(f"Idealize project unavailable: {reason}")
             return False
-        # The Exclude rejected box decides whether the rejected molecules join the fit (#643).
+        # The window's choice decides whether the rejected molecules join the fit (#643).
         fit = dataclasses.replace(
             fit, include_rejected=not fit.stale_only and not self._exclude_rejected
         )

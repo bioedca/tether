@@ -234,7 +234,7 @@ def test_a_finish_that_leaves_the_undecided_out_names_them_as_skipped(tmp_path, 
     skipped = skipped_molecules(project, fit, result, keys)
     assert skipped == {"rejected": 1, "left_out": 2}
     assert fit_summary(fit, result, skipped).endswith(
-        "Skipped: 1 rejected (Exclude rejected is on), 2 undecided and left out by a finished "
+        "Skipped: 1 rejected and left out of analysis, 2 undecided and left out by a finished "
         "curation."
     )
 
@@ -628,7 +628,7 @@ def test_the_i_key_opens_the_dialog_and_fits_the_project(shell, qtbot, tmp_path,
     assert dialog.state == "done"
     assert dialog.summary == (
         "Fitted 1 molecules with consensus VB-HMM. Model vbconhmm: 2 states (chosen by the "
-        "largest ELBO).\nSkipped: 1 rejected (Exclude rejected is on), 1 not accepted yet."
+        "largest ELBO).\nSkipped: 1 rejected and left out of analysis, 1 not accepted yet."
     )
     _assert_plain(dialog.texts())
     assert dialog.analyze_button.isEnabled() and not dialog.analyze_button.isHidden()
@@ -931,7 +931,8 @@ def test_a_fixed_state_count_from_the_dialog_is_the_count_stored(
     dialog = shell.show_idealize_dialog()
     radios = {b.text(): b for b in dialog.dialog.findChildren(QtWidgets.QRadioButton)}
     (spinbox,) = dialog.dialog.findChildren(QtWidgets.QSpinBox)
-    (stale_only,) = dialog.dialog.findChildren(QtWidgets.QCheckBox)
+    boxes = {b.text(): b for b in dialog.dialog.findChildren(QtWidgets.QCheckBox)}
+    stale_only = boxes["Refit stale only"]
     assert radios["Automatic (largest ELBO)"].isChecked()
     assert not spinbox.isEnabled()  # Automatic: the count is not the user's
     qtbot.mouseClick(radios["Fixed"], QtCore.Qt.MouseButton.LeftButton)

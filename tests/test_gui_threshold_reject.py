@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The opt-in threshold reject, the rejected bin and "Exclude rejected" (#643, PRD §7.5).
+"""The opt-in threshold reject, the rejected bin and the rejected in analysis (#643, PRD §7.5).
 
 PRD §7.5 ("Reject semantics", "never auto-drop"). The rules under test, one or more tests each:
 
@@ -14,9 +14,9 @@ PRD §7.5 ("Reject semantics", "never auto-drop"). The rules under test, one or 
    is a human label at the full weight (ADR-0104, PRD §7.5).
 5. One undo restores every molecule the action changed, and the log keeps both events.
 6. The rejected filter is a bin that states its count, and un-reject works from it.
-7. "Exclude rejected" is on by default and changes the molecule set of the Analyze
-   histogram and of the project fit, and nothing else. The plot service passes the choice
-   through (``compose_plot(include_rejected=...)``, desk answer a3-fence-643-plots), and an
+7. "Leave rejected molecules out of analysis" is on by default and changes the molecule set of
+   the Analyze histogram and of the project fit, and nothing else. The plot service passes the
+   choice through (``compose_plot(include_rejected=...)``, desk answer a3-fence-643-plots), and an
    export records it.
 
 The GUI tests run headless over real ``.tether`` stores (``ranked_store`` of
@@ -812,15 +812,16 @@ def test_the_rejected_bin_states_its_count_and_un_rejects_in_one_click(
 
 @pytest.mark.gui
 @_needs_qt
-def test_exclude_rejected_is_on_and_decides_the_project_fit(
+def test_the_rejected_are_left_out_by_default_and_the_box_decides_the_project_fit(
     qtbot, shell, tmp_path, monkeypatch
 ) -> None:
     from tether.gui.idealize_project import ProjectFit
 
     project, keys = ranked_store(tmp_path, movies=1)
     _open(qtbot, shell, project.path)
-    box = shell.exclude_rejected_box
-    assert box.isChecked() and shell.exclude_rejected and box.isVisibleTo(shell.window)
+    box = shell.analysis_section.rejected_box
+    assert box.isChecked() and shell.exclude_rejected
+    assert box.isVisibleTo(shell.analysis_section.widget)
     started = []
     monkeypatch.setattr(
         shell._tasks, "start", lambda _fn, fit, **_kw: started.append(fit) or object()
@@ -829,11 +830,11 @@ def test_exclude_rejected_is_on_and_decides_the_project_fit(
     states = shell.molecule_view.states
 
     dialog = shell.show_idealize_dialog()
-    assert dialog.rejected == "Rejected molecules are left out (Exclude rejected is on)."
+    assert dialog.rejected == "Rejected molecules are left out."
     assert dialog.choice().include_rejected is False
     box.setChecked(False)  # while the dialog is open, it follows the box
     assert not shell.exclude_rejected
-    assert dialog.rejected == "Rejected molecules are fitted too (Exclude rejected is off)."
+    assert dialog.rejected == "Rejected molecules are fitted too."
     assert dialog.choice().include_rejected is True
     dialog.dialog.reject()
 
@@ -933,7 +934,7 @@ def test_the_plot_service_passes_the_choice_to_the_stale_count_and_the_movies(
 
 @pytest.mark.gui
 @_needs_qt
-def test_exclude_rejected_decides_the_analyze_histogram(
+def test_the_rejected_box_decides_the_analyze_histogram(
     qtbot, shell, tmp_path, monkeypatch
 ) -> None:
     from tether.gui import analysis_section
@@ -950,10 +951,10 @@ def test_exclude_rejected_decides_the_analyze_histogram(
         return real(*args, **kwargs)
 
     monkeypatch.setattr(analysis_section, "compose_plot", compose)
-    shell.exclude_rejected_box.setChecked(False)
+    shell.analysis_section.rejected_box.setChecked(False)
     assert section.include_rejected is True
     assert calls and calls[-1] is True
-    shell.exclude_rejected_box.setChecked(True)
+    shell.analysis_section.rejected_box.setChecked(True)
     assert section.include_rejected is False
     assert calls[-1] is False
 
@@ -962,7 +963,7 @@ def test_a_fit_with_rejected_molecules_alone_starts_when_they_are_included(
     tmp_path, monkeypatch
 ) -> None:
     # Codex review of 44f46bc: with no accepted molecule, the fit must still take the
-    # rejected ones when Exclude rejected is off, and the dialog must allow it.
+    # rejected ones when their box is off, and the dialog must allow it.
     from tether.gui.idealize_project import ProjectFit, fit_project, fit_refusal
     from tether.services import idealize as service
     from tether.services.ranking_reject import rejected_counts
@@ -1046,9 +1047,9 @@ def test_the_fit_dialog_allows_rejected_molecules_alone_once_the_box_is_off(
     assert shell.load_project(project.path) is not None  # no ranker: no accepted molecule
     dialog = shell.show_idealize_dialog()
     assert dialog.reason == "No molecule is accepted. Accept molecules first."
-    shell.exclude_rejected_box.setChecked(False)
+    shell.analysis_section.rejected_box.setChecked(False)
     assert dialog.reason == ""
-    shell.exclude_rejected_box.setChecked(True)
+    shell.analysis_section.rejected_box.setChecked(True)
     assert dialog.reason == "No molecule is accepted. Accept molecules first."
     dialog.dialog.reject()
 
@@ -1066,7 +1067,7 @@ def test_the_fit_dialog_offers_no_run_for_a_rejected_molecule_of_another_conditi
     # Row 6 is undecided, in B, and has the key of row 1, which is rejected, in A (#2348).
     _set_conditions(project.path, ["A"] * 6 + ["B"] * 4, same_key=(1, 6))
     assert shell.load_project(project.path) is not None
-    shell.exclude_rejected_box.setChecked(False)
+    shell.analysis_section.rejected_box.setChecked(False)
     dialog = shell.show_idealize_dialog()
     dialog.set_choice(ProjectFit(condition="A"))
     assert dialog.ok_button.isEnabled()

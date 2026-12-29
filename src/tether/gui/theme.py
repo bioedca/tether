@@ -58,7 +58,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from pyqtgraph.Qt import QtGui, QtWidgets
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 __all__ = [
     "BRAND_ART",
@@ -92,6 +92,7 @@ __all__ = [
     "rgba",
     "set_mode",
     "set_trace_palette",
+    "show_checked",
     "show_focus",
     "style_graphics",
     "subscribe",
@@ -644,6 +645,45 @@ def _focus_line_class() -> type[QtWidgets.QWidget]:
                 _draw_focus(self, self.parentWidget().palette().buttonText())
 
     return FocusLine
+
+
+#: The height of the bar of a chosen button, then its distance from the bottom and the sides.
+_CHECKED_BAR = (2, 2, 5)
+
+
+def show_checked(page: QtWidgets.QWidget) -> None:
+    """Mark each push button of *page* that stays down while it is chosen (#2591).
+
+    Fusion shows a chosen push button only by a face that is a little darker, and in a dark
+    theme nobody can see that. So such a button also gets a bar in the text color, below its
+    text and inside the frame that shows the focus. Its size, its text and the mark of its
+    focus stay the same. A button that is made later gets no bar.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    for button in page.findChildren(QtWidgets.QPushButton):
+        if button.isCheckable():
+            button.installEventFilter(_checked_bar_class()(button))
+
+
+@cache
+def _checked_bar_class() -> type[QtCore.QObject]:
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    class CheckedBar(QtCore.QObject):
+        # Not a child widget as the line of the focus is: a screen reader would find it.
+        def eventFilter(self, button: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+            if event.type() != QtCore.QEvent.Type.Paint or not button.isChecked():
+                return False
+            button.event(event)  # the button draws itself first
+            height, below, side = _CHECKED_BAR
+            area = button.rect().adjusted(side, button.height() - below - height, -side, -below)
+            painter = QtGui.QPainter(button)
+            painter.fillRect(area, button.palette().buttonText())
+            painter.end()
+            return True
+
+    return CheckedBar
 
 
 # --- the heading font -------------------------------------------------------------

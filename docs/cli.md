@@ -2523,9 +2523,9 @@ Tether prints `rates: in s^-1` or `rates: per frame` for a file that states the 
 When the file states s⁻¹ and it is not available now, stderr says why, and the application refuses
 to open the file.
 
-Tether prints `rejected molecules: included` for a file that draws rejected molecules too, which
-is what the application saves while **Exclude rejected** is off. A file of format version 1 to 6
-keeps no such choice, so it opens with rejected molecules left out.
+Tether prints `rejected molecules: included` for a file that draws rejected molecules too. The
+application saves such a file while **Leave rejected molecules out of analysis** is off. A file of
+format version 1 to 6 keeps no such choice, so it opens with rejected molecules left out.
 
 A file of a model-derived plot names the fit that the plot was drawn with, from format version 8.
 When the project now holds another fit under that model name, Tether prints a warning on stderr
