@@ -461,7 +461,9 @@ A composition with a setting or a color you chose has format version 4. A compos
 the unit of its rates has format version 5. One with a footer that is not the default has format
 version 6. One that draws rejected molecules has format version 7. Each composition of a plot that
 reads an idealization model has format version 8. One with error bars over replicates has format
-version 9. An older Tether refuses a version that it does not know.
+version 9.
+
+An older Tether refuses a version that it does not know.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
