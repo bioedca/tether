@@ -589,11 +589,19 @@ class _PanelText(Annotation):
         panel = self.axes.bbox
         # The texts of a panel share its height, so the one at the top never meets the other.
         height = 0.92 * panel.height / sum(isinstance(t, _PanelText) for t in self.axes.texts)
-        for self._in_two in (False, True):
+        for in_two in (False, True):
+            self._set_lines(in_two)
             box = self.get_window_extent(renderer)
             if box.width <= 0.94 * panel.width and box.height <= height:
+                # In a low panel, a letter such as "p" would hang under the edge.
+                under = max(panel.y0 + 1 - box.y0, 0.0)
+                self.xyann = (self.xy[0], self.xy[1] + under / panel.height)
                 return True
         return False
+
+    def _set_lines(self, in_two: bool) -> None:
+        self._in_two = in_two
+        self.xyann = self.xy
 
     def draw(self, renderer: Any) -> None:
         if self._fits(renderer):
@@ -601,7 +609,7 @@ class _PanelText(Annotation):
 
     def get_tightbbox(self, renderer: Any = None) -> Any:
         """Give the layout the box of the whole line, so the panels do not move with it."""
-        self._in_two = False
+        self._set_lines(False)
         return super().get_tightbbox(renderer)
 
 

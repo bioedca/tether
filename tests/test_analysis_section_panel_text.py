@@ -189,19 +189,23 @@ def test_no_size_shows_a_part_of_a_text(store, writing, count) -> None:
     assert all(_whole(lines) and len(lines) == 2 for lines in writing(figure, draw))  # it came back
 
 
-@pytest.mark.parametrize(("smooth", "lines"), [(0, 1), (2, 0)])
-def test_a_low_panel_never_draws_one_text_over_the_other(store, writing, smooth, lines) -> None:
+def test_a_low_panel_draws_no_text_over_another_or_over_its_edge(store, writing) -> None:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
     from tether.services.plots import compose_plot
 
-    settings = {"smooth": smooth, "y_range": (0.45, 0.5)}
-    layers = _layers(store, 1)
-    figure = compose_plot(store[0], TDP, layers, model_name="vbconhmm", settings=settings).figure
-    figure.set_dpi(100)
-    (found,) = writing(figure, FigureCanvasAgg(figure).draw)
-    assert 11 < figure.axes[0].bbox.height < 22  # room for one line, not for two
-    assert len(found) == lines
+    found = {}
+    for smooth in (0, 2):
+        layers, settings = _layers(store, 1), {"smooth": smooth}
+        plot = compose_plot(store[0], TDP, layers, model_name="vbconhmm", settings=settings)
+        plot.figure.set_dpi(100)
+        for top in (0.45, 0.5, 0.55, 0.6, 0.7):  # panels of 13 to 76 pixels
+            plot.figure.axes[0].set_ylim(0.4, top)
+            (lines,) = writing(plot.figure, FigureCanvasAgg(plot.figure).draw)
+            found[smooth, top] = len(lines)
+    assert found[0, 0.45] == 1  # room for one line
+    assert found[2, 0.45] == 0  # and none for two
+    assert found[2, 0.5] == found[2, 0.55] == found[2, 0.7] == 2
 
 
 @pytest.mark.parametrize("count", range(1, 7))
