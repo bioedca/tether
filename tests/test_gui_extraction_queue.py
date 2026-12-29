@@ -439,8 +439,12 @@ def test_a_queue_into_the_open_project_takes_no_second_claim(
     monkeypatch.setattr(project_extract, "add_movie_to_project", add)
     monkeypatch.setattr(lock, "publish_lock", lambda *_: pytest.fail("a second writer claim"))
     queue.add([_movie_b(tmp_path)])
+    shown = len(shell.messages.history)
     queue.start_button.click()  # Add to the open project is chosen: no question
     _wait(qtbot, page)
+    lines = [message.text for message in shell.messages.history[shown:]]
+    assert "Extraction queue of 1 movie(s)…" in lines  # the window's line of the start
+    assert "Extracting 1 movie(s)…" not in lines  # and not one of the page too (#2551)
     qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=10_000)
 
     assert _states(page) == [DONE]

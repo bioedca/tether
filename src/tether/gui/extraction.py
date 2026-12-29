@@ -2440,29 +2440,14 @@ class ExtractionSection:
         stage = _Stage()
         compute_features = self._features_box.isChecked()
         work = partial(_publish_work, publish_into_project, request, compute_features, stage)
-        # Set first: the window reports the state of the project while the write starts.
-        self._publishing = True
-        # The window's worker, not the page's: no cancelled preview keeps this waiting. The
-        # window names the write in the messages, or says why it refuses it (#2551).
-        running = self._start_running(
+        started = self._write_through_window(
             f"Extracting {Path(inputs.movie).name}…",
-            self.cancel_extraction,
-            stage=stage,
-            says=False,
+            f"Extraction of {Path(inputs.movie).name}",
+            stage,
+            work,
+            partial(self._finish_publish, inputs, request),
         )
-        try:
-            running.task = self._publish(
-                f"Extraction of {Path(inputs.movie).name}",
-                work,
-                partial(self._finish_publish, inputs, request),
-            )
-        except BaseException:
-            self._publishing = False
-            self._end_running()
-            raise
-        started = self._publishing = running.task is not None
         if not started:
-            self._end_running()
             self._plan_label.setText("")
         return started
 
@@ -2797,11 +2782,15 @@ class ExtractionSection:
         work: Callable[..., Any],
         done: Callable[[TaskOutcome], str],
     ) -> bool:
-        """Start ``work`` as a write into the open project; return whether it started."""
+        """Start ``work`` as a write into the open project; return whether it started.
+
+        It runs on the window's worker, not on the page's: no cancelled preview keeps it
+        waiting. The window names the write in the messages, or says why it refuses it (#2551).
+        """
         assert self._publish is not None  # noqa: S101 - the caller checked it
         # Set first: the window reports the state of the project while the write starts.
         self._publishing = True
-        running = self._start_running(text, self.cancel_extraction, stage=stage)
+        running = self._start_running(text, self.cancel_extraction, stage=stage, says=False)
         try:
             running.task = self._publish(label, work, done)
         finally:
