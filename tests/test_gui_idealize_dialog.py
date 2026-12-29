@@ -198,7 +198,7 @@ def test_enter_starts_the_fit_once(qtbot, monkeypatch, chosen, kind) -> None:
     assert dialog.ok_button.isEnabled()
     assert dialog.locate_button.isVisible() is (chosen is not None)
     if kind is not None:
-        (field,) = dialog.dialog.findChildren(getattr(QtWidgets, kind))
+        field = dialog.dialog.findChildren(getattr(QtWidgets, kind))[0]
         field.setEnabled(True)  # the state count is off while it is automatic
         field.setFocus()
 

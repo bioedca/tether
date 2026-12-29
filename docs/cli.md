@@ -2523,9 +2523,9 @@ Tether prints `rates: in s^-1` or `rates: per frame` for a file that states the 
 When the file states s⁻¹ and it is not available now, stderr says why, and the application refuses
 to open the file.
 
-Tether prints `rejected molecules: included` for a file that draws rejected molecules too, which
-is what the application saves while **Exclude rejected** is off. A file of format version 1 to 6
-keeps no such choice, so it opens with rejected molecules left out.
+Tether prints `rejected molecules: included` for a file that draws rejected molecules too. The
+application saves such a file while **Leave rejected molecules out of analysis** is off. A file of
+format version 1 to 6 keeps no such choice, so it opens with rejected molecules left out.
 
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing

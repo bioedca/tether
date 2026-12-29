@@ -88,9 +88,13 @@ Point to a series in **Layers** to see its population line as a tooltip. The sta
 names the plot and the count of each series. If a plot cannot be drawn, the status bar says so,
 and the page gives the reason.
 
-Rejected molecules are left out, and the population line says how many. Choose
-**Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two plots
-over the same series. If the project has no fit yet, the section says so in place of the
+Rejected molecules are left out, and the population line says how many. To draw them too, clear
+**Leave rejected molecules out of analysis** under the layer list. The box is on when the window
+opens. The next project fit follows it too, and the
+[**Idealize project** dialog](idealize.md#fit-the-whole-project-in-the-application) has the same box.
+
+Choose **Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two
+plots over the same series. If the project has no fit yet, the section says so in place of the
 figure. To save the plot as a figure, [export it](#export-the-figure). **View → Section → Curate and correct** takes you back to the traces.
 
 ### The plots of the list
@@ -445,9 +449,9 @@ trace dock too. When the correction state does not allow corrected E, the file i
 and the section says why.
 
 The file also keeps whether the plot draws rejected molecules. When you open it, Tether sets
-[**Exclude rejected**](curate-traces.md) in **Curate and correct** to match. The section then says
-that the box changed. The next project fit follows the box too. A file from before Tether kept
-this choice opens with rejected molecules left out.
+**Leave rejected molecules out of analysis** to match. The section then says that the box
+changed. The next project fit follows the box too. A file from before Tether kept this choice
+opens with rejected molecules left out.
 
 The file keeps the number of states and the time of the fit too. After a new fit of the model, the
 plot uses the new fit. So it can differ from the plot that you saved. The section then
