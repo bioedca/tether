@@ -788,9 +788,9 @@ def test_compute_now_fills_the_values_and_find_similar_then_returns_molecules(
     path = _tutorial_project(tmp_path, monkeypatch)
     _open(qtbot, shell, path)
     ranker = shell.ranker_panel
-    assert ranker.missing_text == (
-        "The project has no feature values. The ranker and Find similar traces read them."
-    )
+    # The first text gives the reason, so the text above Compute now does not repeat it (#2571).
+    assert "Why: the project has no feature values." in ranker.model_text
+    assert ranker.missing_text == "The ranker and Find similar traces read the feature values."
     assert ranker.button("compute").isVisibleTo(ranker.widget)
     assert "Compute now" in ranker.model_text
     assert "compute_features" not in ranker.model_text
@@ -819,6 +819,47 @@ def test_compute_now_fills_the_values_and_find_similar_then_returns_molecules(
     assert not any("compute_features" in text for text in texts)
     # And F finds them from the list again.
     assert len(shell.find_similar().results) == 2
+
+
+def test_the_missing_values_show_while_the_first_text_gives_another_state(
+    qtbot, shell, tmp_path
+) -> None:
+    """After an edit the first text still names the fit, so the line below says the gap (#2571)."""
+    from test_services_ranking import ranked_store
+
+    project, _ = ranked_store(tmp_path)
+    _open(qtbot, shell, project.path)
+    ranker = shell.ranker_panel
+    assert ranker.missing_text is None
+    shell._nudge_window(1, -1)  # takes the values away; the retrain finds that out
+    assert shell.finish_movie()
+    assert not shell.retrain_model()
+    assert "no feature values" not in ranker.model_text
+    said = "The project has no feature values. The ranker and Find similar traces read them."
+    assert ranker.missing_text == said
+    assert not ranker.button("compute").isHidden()
+
+
+def test_the_missing_values_line_follows_the_first_text(qtbot) -> None:
+    from tether.gui.ranker_panel import RankerPanel, values_refusal
+
+    panel = RankerPanel()
+    qtbot.addWidget(panel.widget)
+    gap = "2 of 20 molecules have no feature values"
+    whole = f"{gap}. The ranker and Find similar traces read them."
+    short = "The ranker and Find similar traces read the feature values."
+    panel.set_missing(gap)
+    assert panel.missing_text == whole
+    panel.set_model(values_refusal("No model loaded", gap).text)
+    assert panel.missing_text == short
+    # An older count is not the same reason, also when its text ends the same way.
+    panel.set_model(values_refusal("No model loaded", f"1{gap}").text)
+    assert panel.missing_text == whole
+    panel.set_model("Fitting the ranker's model.")
+    assert panel.missing_text == whole and not panel.button("compute").isHidden()
+    panel.set_missing(None)
+    panel.set_model("Pre-sorted by a fit.")
+    assert panel.missing_text is None and panel.button("compute").isHidden()
 
 
 def test_the_values_are_those_of_a_direct_call(tmp_path) -> None:
@@ -924,7 +965,8 @@ def _partial_search(qtbot, shell, tmp_path):
     project, keys = _store(tmp_path, features=False)
     compute_features(project, molecule_keys=keys[:8])
     _open(qtbot, shell, project.path)
-    assert "12 of 20 molecules" in shell.ranker_panel.missing_text
+    assert "12 of 20 molecules" in shell.ranker_panel.model_text
+    assert "12 of 20 molecules" not in shell.ranker_panel.missing_text  # said once (#2571)
     shell.molecule_list.setCurrentRow(shell._list_row(0))
     result = shell.find_similar()
     assert result.reason is None and {h.row for h in result.results} == set(range(1, 8))
