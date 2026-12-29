@@ -1082,6 +1082,60 @@ def _figure_scroll() -> type:
     return FigureScroll
 
 
+def _notice_scroll() -> Any:
+    """Return the scroll area of the notice: it asks for the height of its text (#2388).
+
+    A window with less room than that scrolls the text, by the wheel or, after Tab, the keys. So
+    a long notice is not cut, and it does not make the smallest window larger. A line around the
+    text shows the keyboard focus, over its edge, so that nothing moves.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class NoticeScroll(QtWidgets.QScrollArea):
+        def __init__(self) -> None:
+            super().__init__()
+            self._line = QtWidgets.QFrame(self)  # plain: in the color of the text
+            self._line.setFrameShape(QtWidgets.QFrame.Shape.Box)
+            self._line.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._line.hide()
+
+        def heightForWidth(self, width: int) -> int:  # noqa: N802 (Qt override)
+            return max(self.widget().heightForWidth(width), self.minimumSizeHint().height())
+
+        def minimumSizeHint(self) -> Any:  # noqa: N802 (Qt override)
+            return QtCore.QSize(0, self.fontMetrics().height())
+
+        def event(self, event: Any) -> bool:
+            kinds = QtCore.QEvent.Type
+            if event.type() == kinds.LayoutRequest:  # a new text
+                self.verticalScrollBar().setValue(0)
+                self.updateGeometry()
+            elif event.type() == kinds.Show:  # Qt sends no request for a text of a hidden page
+                QtWidgets.QApplication.postEvent(self, QtCore.QEvent(kinds.LayoutRequest))
+            elif event.type() in (kinds.FocusIn, kinds.FocusOut):
+                self._line.setVisible(self.hasFocus())
+            return super().event(event)
+
+        def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().resizeEvent(event)
+            self._line.setGeometry(self.viewport().geometry())  # beside the bar
+
+        def keyPressEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            bar, keys = self.verticalScrollBar(), QtCore.Qt.Key
+            ends = {keys.Key_Home: bar.minimum(), keys.Key_End: bar.maximum()}
+            if event.key() in ends:  # Qt gives the area the arrow and page keys only
+                bar.setValue(ends[event.key()])
+            else:
+                super().keyPressEvent(event)
+
+        def follow(self, _low: int, high: int) -> None:
+            """Be a stop of Tab only while there is text to scroll."""
+            policy = QtCore.Qt.FocusPolicy
+            self.setFocusPolicy(policy.StrongFocus if high else policy.NoFocus)
+
+    return NoticeScroll
+
+
 class AnalysisSection:
     """The Analyze section's page: plot choice, layer list and one Matplotlib preview.
 
@@ -1302,7 +1356,18 @@ class AnalysisSection:
         self._notice = QtWidgets.QLabel()
         self._notice.setObjectName("analysis-composition-notice")
         self._notice.setWordWrap(True)
-        form.addWidget(self._notice)
+        self._notice_area = _notice_scroll()()
+        self._notice_area.setObjectName("analysis-notice-scroll")
+        self._notice_area.setAccessibleName("Message")
+        self._notice_area.setWidgetResizable(True)
+        self._notice_area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        policy = QtWidgets.QSizePolicy(*[QtWidgets.QSizePolicy.Policy.Preferred] * 2)
+        policy.setHeightForWidth(True)
+        self._notice_area.setSizePolicy(policy)
+        self._notice_area.follow(0, 0)
+        self._notice_area.verticalScrollBar().rangeChanged.connect(self._notice_area.follow)
+        self._notice_area.setWidget(self._notice)
+        form.addWidget(self._notice_area)
         row.addWidget(controls)
 
         figure_side = QtWidgets.QWidget()
@@ -2407,6 +2472,7 @@ class AnalysisSection:
         notice names that change, because the box decides the project fit too.
         Returns the result, or ``None`` when the file was refused.
         """
+        from tether.gui.corrected_review import refusal_words  # noqa: PLC0415
         from tether.services import run  # noqa: PLC0415
 
         try:
@@ -2437,8 +2503,9 @@ class AnalysisSection:
             return None
         # Drawing a corrected composition in apparent E would show another figure than the
         # one saved, so it is refused: by the state the command read, or the section's own.
-        # The same holds for one that states a rate in s⁻¹ (#941).
-        refusal = result.efficiency_refusal or result.rate_refusal
+        # The same holds for one that states a rate in s⁻¹ (#941). The command names the
+        # correction state; the window gives it in words (#2388).
+        refusal = refusal_words(result.efficiency_refusal) or result.rate_refusal
         if refusal is not None:
             self._notice.setText(f"{Path(path).name} was not opened: {refusal}")
             return None
