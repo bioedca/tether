@@ -350,14 +350,36 @@ def test_closing_the_project_removes_the_panel_and_its_readers(section_shell, tm
 
 @needs_napari
 @needs_gl
-def test_reopening_builds_one_new_panel(section_shell, tmp_path) -> None:
+def test_reopening_builds_one_new_panel(section_shell, tmp_path, monkeypatch) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    # Offscreen no menu bar is ever native, so `isNativeMenuBar` says nothing: record the calls,
+    # each with whether the bar's window was still a window of its own (#2590).
+    calls: list[tuple[object, bool, bool]] = []
+    set_native = QtWidgets.QMenuBar.setNativeMenuBar
+
+    def record(bar, native: bool) -> None:
+        calls.append((bar, native, bar.window() is bar.parentWidget()))
+        set_native(bar, native)
+
+    monkeypatch.setattr(QtWidgets.QMenuBar, "setNativeMenuBar", record)
+
+    def assert_only_tethers_menus() -> None:
+        bar = shell.movie_panel.qt_window.menuBar()
+        assert calls == [(bar, False, True)]
+        assert bar.isHidden()
+        assert not shell.window.menuBar().isHidden()
+
     path = _store(tmp_path)
     shell = _open(section_shell, path)
     first = shell.movie_panel
+    assert_only_tethers_menus()
+    calls.clear()
 
     assert shell.load_project(path) is not None, shell.status_message
 
     assert shell.movie_panel is not None and shell.movie_panel is not first
+    assert_only_tethers_menus()
     movie_docks = [d for d in shell.section_docks("curate") if d.objectName() == "curate-movie"]
     assert movie_docks == [shell.movie_dock]
     assert len(shell._movie_readers) == 1
