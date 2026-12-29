@@ -74,6 +74,7 @@ __all__ = [
     "AxisVerdict",
     "SeedAdvisory",
     "SeedSource",
+    "SeedValuesRefused",
     "SeedWeight",
     "SeedWrite",
     "advisory_text",
@@ -320,6 +321,21 @@ class SeedWrite:
         return self.n_accept + self.n_reject
 
 
+class SeedValuesRefused(RequestRefused):
+    """A seed is refused, and computing the feature values of the project (again) answers it.
+
+    The message says so in plain words, as the refusal of a retrain does (#2403). ``detail`` is
+    the technical cause, for a log.
+    """
+
+    def __init__(self, what: str, detail: str) -> None:
+        """Say ``what`` is wrong with the feature values, and name **Compute now**."""
+        from tether.services.ranking import _compute_first  # noqa: PLC0415
+
+        super().__init__(_compute_first(what, here=True))
+        self.detail = detail
+
+
 @contextmanager
 def seed_model_lock(session: ModelSession) -> Iterator[None]:
     """Hold the lock of the model that a seed will fit, around the write of the seed labels.
@@ -371,7 +387,9 @@ def write_seed_held(
     Refused with [`RequestRefused`][] before any write: the source is of the same condition
     (that is a load, not a seed), the advisory is of another pair of conditions, the advisory
     is flagged and ``override`` is false, the source model reads other feature columns than the
-    project stores, or no undecided molecule of the condition has feature values. A failed
+    project stores, or no undecided molecule of the condition has feature values. The refusal is
+    a [`SeedValuesRefused`][] when the project has no feature values, or when none of the
+    undecided molecules has them and the values do not match the molecules of the project. A failed
     write raises [`CommandFailed`][]; the labels are one write, so they are never half written,
     and a record whose labels were not written counts for no condition.
     """
@@ -388,9 +406,15 @@ def write_seed_held(
         default_labeler,
     )
     from tether.project.pending_seeds import add_pending_seed, holding_for_seed  # noqa: PLC0415
+    from tether.project.ranking import ranking_dataset  # noqa: PLC0415
     from tether.project.weighting import (  # noqa: PLC0415
         human_counts_by_condition,
         training_curation_codes,
+    )
+    from tether.services.ranking import (  # noqa: PLC0415
+        _NO_VALUES,
+        _VALUES_DO_NOT_MATCH,
+        _detail,
     )
 
     target = str(target_condition)
@@ -410,9 +434,14 @@ def write_seed_held(
     path = Path(project.path)
     try:
         project._assert_held_lock()
-        stored = feature_matrix(path)
+        try:
+            stored = feature_matrix(path)
+        except KeyError as exc:  # an edit, as of an analysis window, takes the values away
+            raise SeedValuesRefused(_NO_VALUES, _detail(exc)) from exc
         molecules = read_molecules(path)
         pending = pending_label_ids(path)
+    except SeedValuesRefused:
+        raise
     except (OSError, KeyError, ValueError) as exc:
         raise CommandFailed(f"cannot read {path.name}: {str(exc).strip(chr(39))}") from exc
     except Exception as exc:  # noqa: BLE001 - a lock the session lost refuses the write
@@ -447,6 +476,12 @@ def write_seed_held(
         keys.append(key)
         rows.append(i)
     if not keys:
+        undecided = (target, int(CurationLabel.UNCURATED))
+        if undecided in {(cond, label) for _, cond, label in by_id.values()}:
+            try:
+                ranking_dataset(path)
+            except ValueError as exc:
+                raise SeedValuesRefused(_VALUES_DO_NOT_MATCH, _detail(exc)) from exc
         raise RequestRefused(
             f"no undecided molecule of condition {target} has feature values to seed"
         )

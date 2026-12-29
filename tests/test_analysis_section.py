@@ -2674,6 +2674,72 @@ def test_tab_reaches_the_footer_button_with_the_settings_of_a_mac(
     assert section.label_edit in reached and section.footer_button in reached
 
 
+@pytest.fixture
+def mac_section(qapp, qtbot, section, dynamic_path):
+    """The section in sight, with the window's event filter and the Tab setting of a Mac."""
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui.app import install_wheel_guard
+
+    section.set_project(dynamic_path)
+    guard = install_wheel_guard(qapp)
+    with qtbot.waitActive(section.widget):
+        section.widget.show()
+        section.widget.activateWindow()
+    hints = qapp.styleHints()
+    before = hints.tabFocusBehavior()
+    hints.setTabFocusBehavior(QtCore.Qt.TabFocusBehavior(3))  # text controls and lists
+    yield section
+    hints.setTabFocusBehavior(before)
+    qapp.removeEventFilter(guard)
+    guard.setParent(None)
+    guard.deleteLater()
+
+
+def test_tab_reaches_add_selection_and_color_with_the_settings_of_a_mac(qtbot, mac_section) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    start = mac_section.label_edit
+    start.setFocus()
+    reached: list = []
+    # The line about apparent E takes two presses, so only the first control ends the round.
+    while start not in reached and len(reached) < 60:
+        qtbot.keyClick(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Tab)
+        reached.append(QtWidgets.QApplication.focusWidget())
+    assert {start, mac_section.add_button, mac_section.color_button} <= set(reached)
+
+
+@pytest.mark.parametrize("name", ["add_button", "color_button"])
+def test_a_click_on_add_selection_or_color_leaves_the_keys_where_they_were(
+    qtbot, mac_section, name
+) -> None:
+    """A layer name that was typed and not confirmed is kept, and the arrow keys choose a layer."""
+    from pyqtgraph.Qt import QtCore
+
+    section, button = mac_section, getattr(mac_section, name)
+    menu, opened = button.menu(), []
+    # The click returns when the menu closes.
+    menu.aboutToShow.connect(
+        lambda: QtCore.QTimer.singleShot(0, lambda: (opened.append(name), menu.close()))
+    )
+    section.add_series(PlotSeries("Second", section.series[0].selection))
+    section.layers.setCurrentRow(1)
+    section.label_edit.setFocus()
+    section.label_edit.selectAll()
+    qtbot.keyClicks(section.label_edit, "Typed name")
+    qtbot.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(opened) == 1)
+    assert section.series_labels == [ALL_MOLECULES, "Typed name"]
+    # The window may not be active again yet, so ask it, not the application, for the focus.
+    assert section.widget.focusWidget() is section.label_edit
+
+    section.layers.setFocus()
+    qtbot.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(opened) == 2)
+    qtbot.keyClick(section.widget.focusWidget(), QtCore.Qt.Key.Key_Up)
+    assert section.layers.currentRow() == 0
+
+
 @pytest.mark.parametrize("restore", ["menu", "dialog"])
 def test_a_restored_default_footer_forgets_the_hidden_text(
     section, dynamic_path, footer_dialog, restore

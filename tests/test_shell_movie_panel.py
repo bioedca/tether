@@ -1522,7 +1522,10 @@ def test_with_a_movie_open_tab_goes_through_the_movie_dock_and_leaves_it(
     from pyqtgraph.Qt import QtCore
 
     from test_gui_factor_review import _tab_round
+    from test_gui_help_links import line_contrast
+    from tether.gui import theme
 
+    theme.install()
     shell = _active_shell(section_shell, qtbot)
     # Each round fails at the first control that it reaches twice before the list (#2246).
     forward = _tab_round(shell, qtbot, shell.molecule_list, "Key_Tab")
@@ -1539,6 +1542,25 @@ def test_with_a_movie_open_tab_goes_through_the_movie_dock_and_leaves_it(
     canvas = panel.viewer.window._qt_viewer.canvas.native
     qtbot.mouseClick(canvas, QtCore.Qt.MouseButton.LeftButton)
     assert canvas.hasFocus()
+
+    # Each button of the bar shows that Tab came to it, in the style of napari's window (#2534).
+    shell.set_detail_level("expert")
+    fit, layers = panel.fit_button, panel.layer_controls_button
+    for name in theme.THEME_NAMES:
+        panel.apply_theme(theme.theme(name))
+        for button in (fit, layers):
+            button.setPalette(theme._palette(theme.theme(name)))
+        shell.molecule_list.setFocus()
+        pictures = [button.grab().toImage() for button in (fit, layers)]
+        panel.contrast_slider.setFocus()
+        for before, button, without in zip(
+            (panel.contrast_slider, fit), (fit, layers), pictures, strict=True
+        ):
+            qtbot.keyClick(before, QtCore.Qt.Key.Key_Tab)
+            assert button.hasFocus()
+            assert line_contrast(button, without) >= 3, (name, button.text())
+        shell.molecule_list.setFocus()
+        assert [button.grab().toImage() for button in (fit, layers)] == pictures, name
 
 
 @needs_napari

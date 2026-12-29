@@ -153,7 +153,7 @@ if TYPE_CHECKING:
     from tether.gui.generation_reconcile import GenerationReconcilePage
     from tether.gui.keymap_editor import KeymapEditor
     from tether.gui.reconcile import ReconcileDecision
-    from tether.gui.tasks import TaskOutcome
+    from tether.gui.tasks import BackgroundTask, TaskOutcome
     from tether.gui.trace_dock import TraceView
     from tether.project.core import Project
     from tether.project.generation_reconcile import ConfirmResult
@@ -2080,7 +2080,9 @@ class TetherShell:
         # Qt gives the buttons of a tool bar no focus: let Tab stop on them (#1937). A click
         # still leaves the focus where it was, so the curation keys act on after it.
         for action in (*self._section_actions.values(), self._act_next_step):
-            self._section_bar.widgetForAction(action).setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+            button = self._section_bar.widgetForAction(action)
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+            theme.show_focus(button)
         # The ? of each section (#1938): it shows while its section shows.
         from tether.gui import help_links
 
@@ -3051,24 +3053,26 @@ class TetherShell:
     def publish_extraction(
         self,
         label: str,
-        work: Callable[[Callable[[], None]], Any],
+        work: Callable[..., Any],
         done: Callable[[TaskOutcome], str],
-    ) -> bool:
-        """Run one write of the extraction page into the open project; return whether it started.
+    ) -> BackgroundTask | None:
+        """Run one write of the extraction page into the open project; return its task.
 
-        ``work(guard)`` runs on the background-task service (#343), so every other project
-        write is frozen until it ends, and ``guard`` asserts the exact nonce of the session
-        lock held now: a lock lost during the run refuses the publish (#352). ``done(outcome)``
+        ``work(guard, cancel=token, progress=report)`` runs on the background-task service
+        (#343) with **Cancel** and its progress (#354), so every other project write is frozen
+        until it ends, and ``guard`` asserts the exact nonce of the session lock held now: a
+        lock lost during the run refuses the publish (#352). ``done(outcome)``
         then shows the outcome on the page and returns its line. After a write that succeeded
         the project is read again, as [`load_project`][] reads it, so the molecule list and
         the plots show the grown project; a movie extracted again also opens the
-        reconciliation of its new generation (#923). A refusal is a status message.
+        reconciliation of its new generation (#923). A refusal is a status message, and
+        returns ``None``.
         """
         from tether.gui.tasks import TaskState
 
         writable = self._writable_project(label)
         if writable is None:
-            return False
+            return None
         project, nonce = writable
 
         def guard() -> None:
@@ -3092,9 +3096,15 @@ class TetherShell:
             if loaded is None:
                 self._messages.show_newest()  # why the project could not be read again
 
-        return self._start_replacing_write(
-            label, project, lambda: work(guard), finished, go_to=CURATE_SECTION
+        started = self._start_replacing_write(
+            label,
+            project,
+            lambda **observers: work(guard, **observers),
+            finished,
+            go_to=CURATE_SECTION,
+            cancellable=True,
         )
+        return self._tasks.active if started else None
 
     def open_in_curate(self, path: str | PathLike[str]) -> Project | None:
         """Open the ``.tether`` at ``path`` and show it in Curate, first molecule selected.
@@ -5313,12 +5323,17 @@ class TetherShell:
         idealization running, a flagged seed with no override, nothing to seed, or a model
         whose lock another session holds
         ([`seed_model_lock`][tether.services.ranking_seed.seed_model_lock]). A refused seed
-        writes no label. Returns whether the fit started.
+        writes no label. When the feature values are the cause, the dock offers **Compute now**
+        (#2403). Returns whether the fit started.
         """
         from tether.gui.messages import Level
         from tether.services import CommandFailed, RequestRefused
         from tether.services.ranking import fit_retrain, read_retrain
-        from tether.services.ranking_seed import seed_model_lock, write_seed_held
+        from tether.services.ranking_seed import (
+            SeedValuesRefused,
+            seed_model_lock,
+            write_seed_held,
+        )
 
         verb = "Seed"
         advisory = dialog.advisory
@@ -5346,7 +5361,11 @@ class TetherShell:
                     **({} if self._curator_name is None else {"by": self._curator_name}),
                 )
         except RequestRefused as exc:
-            self._status(f"{verb} refused: {exc}", Level.WARNING)
+            details = ()
+            if isinstance(exc, SeedValuesRefused):
+                self._show_feature_gap(project.path, True)
+                details = (exc.detail,)
+            self._messages.post(f"{verb} refused: {exc}", Level.WARNING, details=details)
             self._show_condition_model(self._molecule_list.currentRow())
             return False
         except CommandFailed as exc:
@@ -5363,7 +5382,10 @@ class TetherShell:
         )
         read = read_retrain(session, project, video_id=None)
         if read.reason is not None:
-            self._seed_unfitted(f"{done}, and the model was not fitted: {read.reason}")
+            if read.needs_values:
+                self._show_feature_gap(project.path, True)
+            text = f"{done}, and the model was not fitted: {read.reason}"
+            self._seed_unfitted(text, read.detail)
             return False
         started = self._rank_tasks.start(
             fit_retrain,
@@ -5384,18 +5406,20 @@ class TetherShell:
         self._show_condition_model(self._molecule_list.currentRow())
         return True
 
-    def _seed_unfitted(self, text: str) -> None:
+    def _seed_unfitted(self, text: str, detail: str | None = None) -> None:
         """Say that the seed labels are written and the model is not fitted yet (#644).
 
         The labels stay as provisional priors, and the project keeps the seed's record: the
         next **Retrain model** that finishes fits on them and records the seed (#1992).
+        ``detail`` is the technical cause, for the log.
         """
         from tether.gui.messages import Level
 
         text += ". Retrain model fits on them when it can, and records the seed."
         if self._ranker_panel is not None:
             self._ranker_panel.set_offer(text)
-        self._status(f"Ranker: {text}", Level.WARNING)
+        details = () if detail is None else (detail,)
+        self._messages.post(f"Ranker: {text}", Level.WARNING, details=details)
         self._show_condition_model(self._molecule_list.currentRow())
 
     def _movie_name(self, movie_id: str) -> str:
@@ -10453,24 +10477,26 @@ class TetherShell:
         self,
         label: str,
         project: Project,
-        work: Callable[[], Any],
+        work: Callable[..., Any],
         on_finished: Callable[[TaskOutcome], None],
         *,
         go_to: str | None = None,
+        cancellable: bool = False,
     ) -> bool:
         """Start ``work()``, whose publish replaces the open project's file; return if it started.
 
         The new file has no owner key until this window's claim moves to it, so the path is
         held from now until then, and no other window of the process can claim it in between.
-        ``on_finished`` gets the outcome once the write controls are on again.
+        ``on_finished`` gets the outcome once the write controls are on again. With
+        ``cancellable``, ``work`` takes the ``cancel`` token and the ``progress`` report too.
         """
         claimed = self._claimed_project_key
         token = self._project_owner_token
         publishing = _hold_publishing_path(project.path, token)
 
-        def task() -> Any:
+        def task(**observers: Any) -> Any:
             try:
-                return work()
+                return work(**observers)
             finally:
                 rebound = _rebind_gui_project(claimed, project.path, token)
                 if rebound != claimed:
@@ -10485,10 +10511,21 @@ class TetherShell:
 
         self._status(f"{label}…")
         started = self._tasks.start(
-            task, context=project.path, label=label, on_finished=finished, go_to=go_to
+            task,
+            context=project.path,
+            label=label,
+            on_finished=finished,
+            cancellable=cancellable,
+            reports_progress=cancellable,
+            go_to=go_to,
         )
         if started is None:
             _drop_publishing_path(publishing, token)
+        else:
+            # A cancel can take the task out of the queue, and then `task` never runs.
+            started.future.add_done_callback(
+                lambda done: done.cancelled() and _drop_publishing_path(publishing, token)
+            )
         self._sync_project_write_controls()
         return started is not None
 
@@ -13808,12 +13845,12 @@ def launch() -> None:  # pragma: no cover - interactive smoke entry point
     to exercise the focus contract by hand / with the computer-use MCP.
     """
     import numpy as np
-    from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.app import make_application
     from tether.gui.identity import apply_application_identity
     from tether.gui.trace_dock import TraceView
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app = make_application()
     app.setApplicationName(_APP_NAME)
     app.setOrganizationName("MondragonLab")
     apply_application_identity(app)

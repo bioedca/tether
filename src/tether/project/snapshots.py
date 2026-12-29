@@ -71,6 +71,7 @@ __all__ = [
     "read_drawn_fit",
     "read_result_snapshot",
     "read_result_snapshots",
+    "result_instances",
     "save_result_snapshot",
     "tables_to_leave_out",
 ]
@@ -354,6 +355,12 @@ def read_result_snapshot(path: str | Path, version: int) -> ResultSnapshot:
         if snapshot.version == version:
             return snapshot
     raise KeyError(f"the project has no result snapshot {version}")
+
+
+def result_instances(path: str | Path) -> tuple[str, ...]:
+    """Return the instance id of each result snapshot, oldest first, with no check (a read)."""
+    rows = _rows(path, _SNAPSHOTS, SNAPSHOTS_DTYPE)
+    return tuple(_instance(_text(r["snapshot_id"]), int(r["version"])) for r in rows)
 
 
 def tables_to_leave_out(f: h5py.File, molecule_ids: Collection[str]) -> frozenset[str]:

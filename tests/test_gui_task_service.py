@@ -154,6 +154,101 @@ def test_a_cancellable_task_is_cancelled_through_the_service(service, qtbot) -> 
     assert got[0].state is TaskState.CANCELLED and got[0].context == "c"
 
 
+# --- a cancel from any place shows in the status bar (#2535) ------------------------------
+
+
+@pytest.mark.parametrize("place", ["jobs panel", "page", "status bar"])
+def test_a_cancel_from_any_place_changes_the_button_of_the_status_bar(place, qtbot) -> None:
+    from tether.gui.indicators import BusyIndicator
+    from tether.gui.task_service import TaskService
+    from tether.gui.tasks import JobLog
+
+    busy, log = BusyIndicator(), JobLog()
+    qtbot.addWidget(busy)
+    service = TaskService(poll_ms=5, indicator=busy, jobs=log)
+    button = busy.cancel_button
+    started, stop = threading.Event(), threading.Event()
+    asked, got = [], []
+
+    def work(*, cancel):
+        started.set()
+        stop.wait(timeout=5)  # the work takes a while to answer the cancel
+        cancel.raise_if_cancelled()
+
+    def own_cancel():
+        asked.append(place)
+        return service.cancel()
+
+    try:
+        for _turn in range(2):  # the next task offers its own Cancel again
+            started.clear()
+            stop.clear()
+            asked.clear()
+            got.clear()
+            task = service.start(
+                work,
+                label="Fitting",
+                cancellable=True,
+                cancel=own_cancel,
+                on_finished=got.append,
+            )
+            # A task that is cancelled before its work starts ends at once.
+            assert started.wait(timeout=5)
+            service.poll()
+            assert (button.text(), button.isEnabled(), button.isHidden()) == ("Cancel", True, False)
+
+            if place == "jobs panel":
+                (job,) = log.running
+                assert job.cancel()
+            elif place == "page":
+                assert task.cancel()
+            else:
+                button.click()
+            service.poll()
+            service.poll()  # a later poll asks for nothing more
+            assert not task.done
+            assert (button.text(), button.isEnabled()) == ("Cancelling…", False)
+            assert not button.isHidden()
+            assert len(asked) == (0 if place == "page" else 1)
+
+            stop.set()
+            qtbot.waitUntil(lambda: bool(got), timeout=5000)
+            assert got[0].state is TaskState.CANCELLED
+            assert button.isHidden()
+    finally:
+        stop.set()
+        service.abandon()
+        service.shutdown()
+
+
+@pytest.mark.parametrize("with_indicator", [True, False])
+def test_a_cancel_needs_no_indicator_that_can_show_it(with_indicator, qapp, qtbot) -> None:
+    from tether.gui.task_service import TaskService
+
+    service = TaskService(poll_ms=5, indicator=_Indicator() if with_indicator else None)
+    started, stop = threading.Event(), threading.Event()
+    got = []
+
+    def work(*, cancel):
+        started.set()
+        stop.wait(timeout=5)
+        cancel.raise_if_cancelled()
+
+    try:
+        task = service.start(work, label="Fitting", cancellable=True, on_finished=got.append)
+        assert started.wait(timeout=5)
+        assert task.cancel()
+        service.poll()
+        assert service.busy
+        stop.set()
+        qtbot.waitUntil(lambda: bool(got), timeout=5000)
+        assert got[0].state is TaskState.CANCELLED
+    finally:
+        stop.set()
+        service.abandon()
+        service.shutdown()
+
+
 # --- the garbage collector stays on the main thread (#2489) -----------------------------
 
 

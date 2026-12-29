@@ -24,6 +24,7 @@ import importlib.util
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -305,6 +306,89 @@ def test_the_float_button_floats_and_docks_again(shell, qtbot) -> None:
     assert dock.isFloating()
     bar.float_button.click()
     assert not dock.isFloating()
+
+
+def line_contrast(button, without) -> float:
+    """The contrast of the outermost pixels of *button* with its ground, the least of four edges.
+
+    The ground is the pixel two inside each edge in *without*, a picture with no focus. A line
+    that marks the focus needs 3 (WCAG 2.2, 1.4.11). No color is pinned.
+    """
+    from tether.gui import theme
+
+    picture = button.grab().toImage()
+    assert picture.size() == without.size()
+    right, foot = picture.width() - 1, picture.height() - 1
+    x, y = right // 2, foot // 2
+    places = (
+        ((x, 0), (x, 2)),
+        ((x, foot), (x, foot - 2)),
+        ((0, y), (2, y)),
+        ((right, y), (right - 2, y)),
+    )
+    return min(
+        theme.contrast_ratio(picture.pixelColor(*edge).name(), without.pixelColor(*ground).name())
+        for edge, ground in places
+    )
+
+
+def test_the_tool_buttons_show_the_keyboard_focus_in_each_theme(
+    section_shell, qtbot, opened
+) -> None:
+    """The section bar, and **?**, **Float** and **Close** of a dock (#2534)."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    from test_gui_factor_review import _tab_round
+    from test_shell_basics import _activate
+    from tether.gui import theme
+
+    theme.install()
+    shell = section_shell("curate", movie=False)
+    _activate(shell, qtbot)
+    actions = (*shell._section_actions.values(), shell._act_next_step)
+    title_bar = shell.browser_dock.titleBarWidget()
+    help_control = shell.section_help_button("curate")
+    buttons = [
+        *(button for a in actions if (button := shell.section_bar.widgetForAction(a)).isVisible()),
+        help_control,
+        title_bar.help,
+        title_bar.float_button,
+        title_bar.close_button,
+    ]
+    assert len(buttons) >= len(shell._section_actions) + 4
+    start = shell.molecule_list
+    stops = _tab_round(shell, qtbot, start, "Key_Tab")
+    before = {button: stops[stops.index(button) - 1] for button in buttons}
+
+    plain = QtWidgets.QToolButton(title_bar)  # what Qt itself draws for a ? without the focus
+    plain.setText("?")
+    plain.setAutoRaise(True)
+    plain.setFixedSize(title_bar.help.size())
+    plain.hide()
+
+    for name in theme.THEME_NAMES:
+        # theme.set_mode would restyle each widget that earlier tests left: seconds a call.
+        for button in (*buttons, plain):
+            button.setPalette(theme._palette(theme.theme(name)))
+        start.setFocus()
+        sizes = [button.size() for button in buttons]
+        pictures = [button.grab().toImage() for button in buttons]
+        assert pictures[buttons.index(title_bar.help)] == plain.grab().toImage(), name
+        for button, without in zip(buttons, pictures, strict=True):
+            # Qt marks a focus only after a key moved it, so the test presses Tab.
+            before[button].setFocus()
+            qtbot.keyClick(before[button], QtCore.Qt.Key.Key_Tab)
+            assert button.hasFocus()
+            contrast = line_contrast(button, without)
+            assert contrast >= 3, (name, button.accessibleName() or button.text(), contrast)
+        start.setFocus()
+        assert [button.size() for button in buttons] == sizes
+        assert [button.grab().toImage() for button in buttons] == pictures, name
+
+    # A click gives these buttons no focus, so it shows no line.
+    qtbot.mouseClick(help_control, QtCore.Qt.MouseButton.LeftButton)
+    assert len(opened) == 1 and start.hasFocus()
+    assert help_control.grab().toImage() == pictures[buttons.index(help_control)]
 
 
 def _box_help(dialog):
@@ -781,40 +865,58 @@ def _edge_colors(card, page) -> dict[str, tuple[str, str, str]]:
 
 def _card_problems(card, page, active) -> list[str]:
     """Each edge of ``card`` that the theme ``active`` hides, or where the page shows through."""
+    from test_gui_theme import LINE_FLOOR
     from tether.gui.theme import contrast_ratio
 
-    floor = 1.4 if active.base == "dark" else 1.7
     problems = []
     for edge, (outside, on, inside) in _edge_colors(card, page).items():
-        if contrast_ratio(on, outside) < floor:
+        if contrast_ratio(on, outside) < LINE_FLOOR:
             problems.append(f"{active.name}: {edge} edge {on} on {outside}")
         if inside != active.color("window"):
             problems.append(f"{active.name}: {inside} inside the {edge} edge")
     return problems
 
 
-def test_the_edge_of_a_hint_shows_in_every_theme(hinted, qapp, qtbot, tmp_path) -> None:
+def test_the_edge_of_a_hint_shows_in_every_theme(
+    hinted, qapp, qtbot, tmp_path, monkeypatch
+) -> None:
     """#2360: the card has the color of the page, so its edge alone sets it apart.
 
     The theme changes while the card is open, so the edge and the background follow it too.
     """
+    from pyqtgraph.Qt import QtWidgets
+
     from test_shell_basics import _store
     from tether.gui import theme
 
     project = _store(tmp_path)
-    before = theme.mode()
     theme.install(qapp)
-    try:
-        shell = hinted()
-        _shown(shell, qtbot)
-        assert shell.load_project(project.path) is not None  # The plots are under the card.
-        card, page = shell.hint_card, shell.section_stack
-        problems = []
-        for name in theme.THEME_NAMES:
-            problems += _card_problems(card, page, theme.set_mode(name))
-        assert problems == []
-    finally:
-        theme.set_mode(before)
+    shell = hinted()
+    _shown(shell, qtbot)
+    assert shell.load_project(project.path) is not None  # The plots are under the card.
+    card, page = shell.hint_card, shell.section_stack
+    widgets, sheet = [page, *page.findChildren(QtWidgets.QWidget)], card.styleSheet()
+
+    def restyle(_sheet: str) -> None:
+        for widget in widgets:  # Not the card alone: a control can lie at its edge.
+            widget.setPalette(qapp.palette(widget))
+        card.setStyleSheet("")  # Qt ignores a sheet that is equal to the one in force.
+        card.setStyleSheet(sheet)
+
+    # A new style sheet of the application restyles each widget that earlier tests left: seconds
+    # a call (#2474). So the theme gets the palettes of the application, and this page alone.
+    page_only = SimpleNamespace(
+        setPalette=qapp.setPalette, setStyleSheet=restyle, allWidgets=lambda: widgets
+    )
+    before, problems = theme.mode(), []
+    with monkeypatch.context() as patch:
+        patch.setitem(theme._state, "app", page_only)
+        try:
+            for name in theme.THEME_NAMES:
+                problems += _card_problems(card, page, theme.set_mode(name))
+        finally:
+            theme.set_mode(before)
+    assert problems == []
 
 
 def test_show_hints_again_brings_every_hint_back(hinted, qtbot) -> None:

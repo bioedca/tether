@@ -1204,10 +1204,10 @@ def test_a_dry_run_matches_later_duplicates_after_an_unreadable_movie(
     duplicate.write_bytes(readable.read_bytes())
     real_hash = extraction._hash_movie
 
-    def hash_movie(path: Path) -> tuple[str, int, float]:
+    def hash_movie(path: Path, *args) -> tuple[str, int, float]:
         if path == unreadable:
             raise PermissionError("test movie cannot be read")
-        return real_hash(path)
+        return real_hash(path, *args)
 
     monkeypatch.setattr(extraction, "_hash_movie", hash_movie)
     project = tmp_path / "P.tether"
