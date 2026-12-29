@@ -926,6 +926,6 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
     except (OSError, ValueError, KeyError, LockError) as exc:
         raise CommandFailed(error_text(exc)) from exc
     written = [*result.files.paths.values(), *result.files.data_paths.values()]
-    # After the draw, so that a fit saved while the command runs is not drawn without a word.
+    # After the draw, so that no fit saved while the command runs is drawn without a word.
     refit = _refit(result.composition)
     return replace(result, left_behind=files_left_behind(stem, written), refit=refit)
