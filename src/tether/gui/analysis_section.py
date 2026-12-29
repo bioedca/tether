@@ -1133,17 +1133,7 @@ def _notice_scroll() -> Any:
 
         def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
             super().resizeEvent(event)
-            self._place_line()
-
-        def moveEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
-            super().moveEvent(event)
-            self._place_line()
-
-        def _place_line(self) -> None:
-            """Put the line beside the bar, inside the panel: Qt can round the area 1 px too low."""
-            box = self.viewport().geometry()
-            box.setBottom(min(box.bottom(), self.parentWidget().height() - 1 - self.y()))
-            self._line.setGeometry(box)
+            self._line.setGeometry(self.viewport().geometry())  # beside the bar
 
         def keyPressEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
             bar, keys = self.verticalScrollBar(), QtCore.Qt.Key
@@ -1264,7 +1254,9 @@ class AnalysisSection:
         controls = QtWidgets.QWidget()
         controls.setMaximumWidth(340)
         form = QtWidgets.QVBoxLayout(controls)
-        form.setContentsMargins(0, 0, 0, 0)
+        # In a small window, Qt can round the rows 1 px too tall together: the margin takes it, so
+        # the line of the focus around the notice stays whole (#1962).
+        form.setContentsMargins(0, 0, 0, 1)
 
         form.addWidget(QtWidgets.QLabel("Plot"))
         self._plot_combo = _plot_list(self._sync_plot_entries)

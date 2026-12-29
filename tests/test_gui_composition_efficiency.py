@@ -282,7 +282,9 @@ def test_the_line_of_the_focus_is_whole_at_each_window_height(shell, tmp_path) -
         if frame.frameShape() == QtWidgets.QFrame.Shape.Box
     )
     smallest = window.minimumSizeHint().height()
-    for height in range(smallest, smallest + 9):  # the layout ends 1 pixel too low at some (#1962)
+    # The rows of the panel can be 1 pixel too tall together at some heights (#1962). The panel can
+    # also change its height alone, with the notice as it was, so the window grows and shrinks.
+    for height in (*range(smallest, smallest + 9), *range(smallest + 8, smallest - 1, -1)):
         window.resize(window.width(), height)
         QtWidgets.QApplication.processEvents()
         assert area.verticalScrollBar().maximum() > 0
