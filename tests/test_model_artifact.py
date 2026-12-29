@@ -16,6 +16,7 @@ Needs scikit-learn (base lock) + h5py -> the base CI matrix.
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -361,6 +362,170 @@ def test_an_ousted_session_does_not_release_its_successors_lock(tmp_path) -> Non
     current = lock.read_lock(path)
     assert current is not None
     assert current.nonce == new.nonce
+
+
+# --- #2603: a save moves the lock's record to the new file ------------------------------------
+
+
+def _records() -> dict[str, str]:
+    """The nonce in each identity record of the per-user lock folder, by the record's name."""
+    found = {}
+    for path in lock.user_lock_dir().glob("*.identity.json"):
+        record = lock._read_identity_record(path)
+        assert record is not None
+        found[path.name] = record.info.nonce
+    return found
+
+
+def _record_name(path: Path) -> str:
+    identity = lock.file_identity(path)
+    assert identity is not None
+    return lock._identity_record_path(identity).name
+
+
+def _state(path: Path) -> tuple[object, ...]:
+    """What a save that does not go through must leave alone; ``path``'s folder included."""
+    return artifact_sha256(path), lock.read_lock(path), _records(), sorted(path.parent.iterdir())
+
+
+def test_a_save_leaves_one_lock_record_for_the_file_that_is_there_now(tmp_path) -> None:
+    path, second = tmp_path / "cond.tethermodel", tmp_path / "second.tethermodel"
+    _seed_model(path)
+    with model_writer(path) as writer:
+        for seed in (2, 3):
+            writer.save(_retrain(writer.load(), seed=seed, video_id=f"v{seed}"))
+            assert _records() == {_record_name(path): writer.held.nonce}
+        os.link(path, second)
+        with pytest.raises(LockedError), model_writer(second):
+            pytest.fail("a second name of the saved model must not open a second session")
+    assert _records() == {}
+
+
+def test_the_first_save_of_a_new_model_locks_its_second_name(tmp_path) -> None:
+    path, second = tmp_path / "cond.tethermodel", tmp_path / "second.tethermodel"
+    X, y = _xy(1)
+    with model_writer(path) as writer:
+        assert _records() == {}  # no file yet, so nothing to record
+        writer.save(train_portable_model(X, y, _FEATURES, condition_id="cond-x"))
+        assert _records() == {_record_name(path): writer.held.nonce}
+        os.link(path, second)
+        with pytest.raises(LockedError), model_writer(second):
+            pytest.fail("a second name of the new model must not open a second session")
+
+
+def test_a_new_file_that_gets_the_old_number_can_be_locked(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "cond.tethermodel"
+    model, project = tmp_path / "new.tethermodel", tmp_path / "new.tether"
+    _seed_model(path)
+    _seed_model(model)
+    create_project(project)
+    with model_writer(path) as writer:
+        old = lock.file_identity(path)
+        writer.save(_retrain(writer.load(), seed=2, video_id="v2"))
+        assert lock.file_identity(path) != old
+
+        # The file system can give the old number to the next new file. Which file gets it is
+        # the file system's choice, so the test gives it to each new file itself.
+        real = lock._stat_identity
+        for new in (model, project):
+            number = lock.file_identity(new)
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    lock,
+                    "_stat_identity",
+                    lambda st, number=number: old if real(st) == number else real(st),
+                )
+                assert lock.file_identity(new) == old
+                held = lock.acquire(new, allow_existing_owner=False)
+                assert lock.release(new, held)
+
+
+def test_a_save_that_cannot_replace_the_file_changes_nothing(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "cond.tethermodel"
+    _seed_model(path)
+    with model_writer(path) as writer:
+        model = _retrain(writer.load(), seed=2, video_id="v2")
+        before = _state(path)
+        real = os.replace
+
+        def refuse(source, target):
+            if Path(target) == path:
+                raise PermissionError("the model file is in use")
+            real(source, target)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", refuse)
+            with pytest.raises(PermissionError, match="in use"):
+                writer.save(model)
+        assert _state(path) == before
+        writer.save(model)  # the same session can save it later
+        assert _records() == {_record_name(path): writer.held.nonce}
+
+
+@pytest.mark.parametrize("change", ["stolen", "replaced"])
+def test_a_change_while_the_new_file_is_written_refuses_the_save(
+    tmp_path, monkeypatch, change
+) -> None:
+    """The lock and the version are checked after the slow write, just before the replace."""
+    path = tmp_path / "cond.tethermodel"
+    _seed_model(path)
+    after: list[tuple[object, ...]] = []
+
+    def save_and_change(model, target):
+        save_model(model, target)
+        stage = Path(target)
+        assert stage != path
+        if change == "stolen":
+            lock.steal_lock(path, identity=BOB)
+        else:
+            X, y = _xy(9)
+            save_model(train_portable_model(X, y, _FEATURES, condition_id="cond-x"), path)
+        sha, held, records, files = _state(path)
+        after.append((sha, held, records, [p for p in files if p != stage]))
+
+    with model_writer(path, identity=ALICE) as writer:
+        model = _retrain(writer.load(), seed=2, video_id="v2")
+        monkeypatch.setattr("tether.ml.persistence.save_model", save_and_change)
+        refusal = LockedError if change == "stolen" else ModelArtifactConflictError
+        with pytest.raises(refusal):
+            writer.save(model)
+        assert [_state(path)] == after
+
+
+def test_a_save_takes_the_two_lock_guards_in_the_order_of_a_claim(tmp_path, monkeypatch) -> None:
+    """A claim takes the guard of all locks first and the file's guard second.
+
+    A save that asked for the first while it holds the second could wait for such a claim,
+    which waits for the save.
+    """
+    path = tmp_path / "cond.tethermodel"
+    _seed_model(path)
+    everyone, own = lock.user_lock_dir() / lock._IDENTITY_GUARD_NAME, lock.lock_path(path)
+    held: list[Path] = []
+    replaced_under: list[list[Path]] = []
+    real_guard, real_replace = lock._lifecycle_guard, os.replace
+
+    @contextmanager
+    def guard(lp):
+        assert not (lp == everyone and own in held), "the guards were taken in the other order"
+        with real_guard(lp):
+            held.append(lp)
+            try:
+                yield
+            finally:
+                held.remove(lp)
+
+    def replace(source, target):
+        if Path(target) == path:
+            replaced_under.append(list(held))
+        real_replace(source, target)
+
+    with model_writer(path) as writer:
+        model = _retrain(writer.load(), seed=2, video_id="v2")
+        monkeypatch.setattr(lock, "_lifecycle_guard", guard)
+        monkeypatch.setattr(os, "replace", replace)
+        writer.save(model)
+    assert replaced_under == [[own]]
 
 
 # --- AC1: the /models reference ---------------------------------------------------------------

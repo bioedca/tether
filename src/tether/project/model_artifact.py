@@ -45,6 +45,7 @@ does not change, and the payload carries its own [`MODEL_REFERENCE_VERSION`][].
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
@@ -543,8 +544,11 @@ class ModelWriter:
         the version its last save wrote). When the file holds a model, ``model`` must also be a
         retrain of exactly that model — its ``parent_version`` is that model's
         [`model_version`][tether.ml.persistence.model_version] — unless ``replace`` is true.
-        Otherwise nothing is written. After the write the lock's timestamp is refreshed, so a
-        long curation session that keeps saving does not go stale.
+        Otherwise the file stays as it is. The new version is first written in full beside the
+        file and then put in its place, and the lock's record moves to it
+        ([`replacement_identity`][tether.project.lock.replacement_identity]). After that the
+        lock's timestamp is refreshed, so a long curation session that keeps saving does not go
+        stale.
 
         Parameters
         ----------
@@ -615,14 +619,23 @@ class ModelWriter:
             problem = _descent_problem(model, current)
             if problem is not None:
                 raise StaleModelError(self.path, problem)
-        with lock.holding(self.path, self.held):
-            found = artifact_sha256(self.path)
-            if found != self.base_sha256:
-                raise ModelArtifactConflictError(self.path, self.base_sha256, found)
-            save_model(model, self.path)
-            digest = _sha_or_raise(self.path)
-        self.base_sha256 = digest
-        self._current = model
+        # A claim takes the guard of all locks first and this file's guard second, so the lock's
+        # record moves to the new file outside `holding` (ADR-0112). The new file must be
+        # complete before that. Its name is short, because `save_model` adds to it.
+        stage = self.path.with_name(f".{self.held.nonce}.stage")
+        try:
+            save_model(model, stage)
+            digest = _sha_or_raise(stage)
+            with lock.replacement_identity(stage, self.path), lock.holding(self.path, self.held):
+                found = artifact_sha256(self.path)
+                if found != self.base_sha256:
+                    raise ModelArtifactConflictError(self.path, self.base_sha256, found)
+                os.replace(stage, self.path)
+                # The session moves on with the file, also when the old record cannot be removed.
+                self.base_sha256 = digest
+                self._current = model
+        finally:
+            stage.unlink(missing_ok=True)
         # The save is done. A steal that lands after the guard is released is seen by the
         # next save, so a refused refresh here is not an error of this one.
         with suppress(lock.LockedError):
