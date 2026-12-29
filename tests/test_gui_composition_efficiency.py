@@ -7,8 +7,10 @@ on the page as well (#362). They check that:
 
 * *Save composition…* of a histogram drawn in corrected E opens again in corrected E, with
   apparent E chosen in between, and the trace dock follows the page;
-* a composition saved in corrected E is refused, with the correction state named, while the
-  state does not allow corrected E, and the page is left as it was;
+* a composition saved in corrected E is refused, with the correction state in the words of
+  the window (#2388), while the state does not allow corrected E, and the page is left as it was;
+* the whole notice can be read at the smallest window size, by scrolling, and a long notice does
+  not make the smallest window larger (#2388);
 * a file saved before the choice was kept (version 1) opens in apparent E;
 * a plot that pools apparent E only leaves the choice as it is when opened.
 """
@@ -126,6 +128,7 @@ def test_a_composition_saved_in_corrected_e_opens_in_corrected_e(
 
 
 def test_corrected_e_is_refused_while_the_state_does_not_allow_it(shell, tmp_path) -> None:
+    from tether.gui.corrected_review import STATE_WORDS
     from tether.services.plots import ALL_MOLECULES, PlotSeries
 
     project = _store(tmp_path)
@@ -140,12 +143,124 @@ def test_corrected_e_is_refused_while_the_state_does_not_allow_it(shell, tmp_pat
     assert page.open_composition(out) is None
     assert page.notice_text.startswith("corrected.json was not opened: "), page.notice_text
     assert "cannot be drawn in corrected E" in page.notice_text
-    assert "GAMMA_REVIEW" in page.notice_text
+    assert (
+        "the correction state is “the γ evidence waits for your review”; apparent E stays available"
+    ) in page.notice_text
+    assert not [name for name in STATE_WORDS if name in page.notice_text]
     # Nothing of the file was taken: the plot, the layer list and the choice stay.
     assert page.plot_id == "population_raw_fret_cloud"
     assert page.series_labels == ["kept"]
     assert page.efficiency_preference == "apparent"
     assert ALL_MOLECULES not in page.series_labels
+
+
+@pytest.mark.parametrize(
+    "plot", [HISTOGRAM, "population_raw_fret_cloud", "population_state_number"]
+)
+def test_the_whole_notice_can_be_read_in_the_smallest_window(shell, qtbot, tmp_path, plot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    def settle() -> None:
+        for _ in range(5):
+            QtWidgets.QApplication.processEvents()
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None  # GAMMA_REVIEW, not approved
+    page, window = shell.analysis_section, shell.window
+    label = page.widget.findChild(QtWidgets.QLabel, "analysis-composition-notice")
+    area = page.widget.findChild(QtWidgets.QScrollArea, "analysis-notice-scroll")
+    page.set_plot(plot)
+    shell.set_section("analyze")
+    window.show()
+    settle()
+    smallest = window.minimumSizeHint().height()
+    assert area.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus  # no text, no stop of Tab
+
+    out = tmp_path / "corrected.json"
+    _write_composition(out, project.path, efficiency="corrected")
+    refusal = f"{out.name} was not opened: "
+    exported = "Exported the figure to " + ", ".join(f"a-long-name-{i}.pdf" for i in range(12))
+    bar = area.verticalScrollBar()
+    for start in (refusal, exported):
+        shell.set_section("prepare")  # a text can also come while another section is shown
+        if start is refusal:
+            assert page.open_composition(out) is None
+        else:
+            label.setText(exported)
+        assert page.notice_text.startswith(start)
+        shell.set_section("analyze")
+        settle()
+        assert window.minimumSizeHint().height() == smallest
+        window.resize(window.width(), smallest)
+        settle()
+        # The label has the height of its text, and the area shows it from the first line on.
+        assert label.height() >= label.heightForWidth(label.width()) > area.viewport().height()
+        assert bar.value() == 0
+        assert bar.maximum() == label.height() - area.viewport().height()
+        assert area.focusPolicy() == QtCore.Qt.FocusPolicy.StrongFocus
+        # Each key by itself, from the other end of the text.
+        keys = QtCore.Qt.Key
+        for key in (keys.Key_End, keys.Key_PageDown, keys.Key_Down):
+            bar.setValue(0)
+            qtbot.keyClick(area, key)
+            assert bar.value() > 0, key
+            assert key != keys.Key_End or bar.value() == bar.maximum()
+        for key in (keys.Key_Home, keys.Key_PageUp, keys.Key_Up):
+            bar.setValue(bar.maximum())
+            qtbot.keyClick(area, key)
+            assert bar.value() < bar.maximum(), key
+            assert key != keys.Key_Home or bar.value() == 0
+        # With more room, nothing is left to scroll.
+        window.resize(window.width(), smallest + 200)
+        settle()
+        assert bar.maximum() == 0 and area.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+
+
+def test_a_line_shows_the_focus_of_a_notice_that_scrolls(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    from tether.gui import theme
+
+    page = shell.analysis_section
+    label = page.widget.findChild(QtWidgets.QLabel, "analysis-composition-notice")
+    area = page.widget.findChild(QtWidgets.QScrollArea, "analysis-notice-scroll")
+
+    def edge() -> set[str]:
+        """The colors along the four edges of the part that shows the text."""
+        QtWidgets.QApplication.processEvents()
+        image = area.grab().toImage()
+        ratio, shown = image.devicePixelRatio(), area.viewport().geometry()
+        right, bottom = shown.width() - 1, shown.height() - 1
+        points = [(x, y) for x in (0, right) for y in range(bottom + 1)]
+        points += [(x, y) for y in (0, bottom) for x in range(right + 1)]
+        return {image.pixelColor(int(x * ratio), int(y * ratio)).name() for x, y in points}
+
+    shell.set_section("analyze")
+    shell.window.show()
+    shell.window.activateWindow()
+    label.setText(f"Exported the figure to {', '.join(['a-long-name.pdf'] * 12)}")
+    QtWidgets.QApplication.processEvents()
+    shell.window.resize(shell.window.width(), shell.window.minimumSizeHint().height())
+    for name in ("light", "dark"):
+        # The colors of the theme on the notice only: to change the theme of the application
+        # colors each widget of the process again, which took 20 s on macOS.
+        colors, palette = theme.theme(name), area.palette()
+        palette.setColor(QtGui.QPalette.ColorRole.WindowText, QtGui.QColor(colors.color("text")))
+        palette.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor(colors.color("window")))
+        for widget in (area, *area.findChildren(QtWidgets.QWidget)):
+            widget.setPalette(palette)
+        page.layers.setFocus()
+        ink = colors.color("text").lower()
+        assert edge() != {ink}
+        assert area.verticalScrollBar().maximum() > 0
+        sizes = area.size(), label.size()
+        area.setFocus()
+        qtbot.waitUntil(area.hasFocus)
+        assert edge() == {ink}
+        assert theme.contrast_ratio(ink, colors.color("window")) >= 3  # WCAG 2.1, 1.4.11
+        assert (area.size(), label.size()) == sizes
+        page.layers.setFocus()
+        assert edge() != {ink}
 
 
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:
