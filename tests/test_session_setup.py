@@ -4,8 +4,8 @@
 
 It lets the garbage collector read the session's heap only there, it hides a modal window that
 a test left open, it takes the keyboard focus from a hidden window, and it deletes what the
-test scheduled for deletion (#2095). It also runs the pytest-xdist workers of a session in
-shifts where the job asks, and it gives each numeric library one thread in those workers. All
+test scheduled for deletion (#2095). It also gives each numeric library one thread in the
+pytest-xdist workers of a session, and it leaves the scheduler of those workers as it is. All
 processes of a run have one folder for matplotlib (#2264).
 
 Each test here runs pytest on a small directory that holds a copy of that file, so the hook
@@ -394,47 +394,14 @@ def test_3_a_window_that_is_still_shown_has_kept_it():
     assert APP.focusWidget() is KEPT[1][1]
 """
 
-#: A plugin of the controller: it writes the name of each worker that it starts, and of each
-#: one that has ended.
-_WORKERS_THAT_ENDED = """
-from pathlib import Path
-
+#: One module of the session in workers.
+_A_MODULE_IN_WORKERS = """
 import pytest
-
-STARTED = Path(__file__).with_name("started.txt")
-ENDED = Path(__file__).with_name("ended.txt")
-
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_xdist_newgateway(gateway):
-    with STARTED.open("a", encoding="utf-8") as out:
-        out.write(gateway.id + "\\n")
-
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_testnodedown(node, error):
-    with ENDED.open("a", encoding="utf-8") as out:
-        out.write(node.gateway.id + "\\n")
-"""
-
-#: One module of the session in shifts. Each test writes its module and its worker.
-_A_MODULE_IN_SHIFTS = """
-import os
-from pathlib import Path
-
-import pytest
-
-HERE = Path(__file__).parent
-WORKER = os.environ["PYTEST_XDIST_WORKER"]
-SHIFTS = os.environ.get("TETHER_TEST_SHIFTS")
 
 
 @pytest.mark.parametrize("number", range(12))
 def test_it(number):
-    if SHIFTS and WORKER in ("gw2", "gw3"):  # the workers of the first shift have ended
-        assert {"gw0", "gw1"} <= set((HERE / "ended.txt").read_text("utf-8").split())
-    with (HERE / f"ran-{WORKER}.txt").open("a", encoding="utf-8") as out:
-        out.write(f"{Path(__file__).stem} {number}\\n")
+    pass
 """
 
 
@@ -519,108 +486,19 @@ def test_an_accessibility_object_that_a_test_kept_is_released(tmp_path) -> None:
     assert "2 passed" in proc.stdout
 
 
-def _ran(tmp_path: Path) -> dict[str, set[str]]:
-    """The workers that ran the tests of each inner module."""
-    ran: dict[str, set[str]] = {}
-    for path in tmp_path.glob("ran-*.txt"):
-        worker = path.stem.removeprefix("ran-")
-        for line in path.read_text(encoding="utf-8").splitlines():
-            ran.setdefault(line.split()[0], set()).add(worker)
-    return ran
-
-
-def _started(tmp_path: Path) -> list[str]:
-    """The workers that the controller of the inner session started."""
-    path = tmp_path / "started.txt"
-    return path.read_text(encoding="utf-8").split() if path.exists() else []
-
-
-#: The same for nine workers in three shifts: the second shift is gw3 to gw5 (#2122).
-_A_MODULE_IN_THREE_SHIFTS = _A_MODULE_IN_SHIFTS.replace(
-    '("gw2", "gw3")', '("gw3", "gw4", "gw5")'
-).replace('{"gw0", "gw1"}', '{"gw0", "gw1", "gw2"}')
-
-
-def _run_in_workers(
-    tmp_path: Path,
-    shifts: str,
-    workers: int = 4,
-    modules: str = "abcd",
-    source: str = "",
-    dist: str = "load",
-) -> subprocess.CompletedProcess:
+def test_without_the_variable_the_scheduler_is_the_one_of_pytest_xdist(tmp_path) -> None:
+    """``conftest.py`` adds no scheduler of its own; its shifts went with #2602."""
+    pytest.importorskip("xdist")
     (tmp_path / "conftest.py").write_bytes(_CONFTEST.read_bytes())
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-    (tmp_path / "ended_workers.py").write_text(_WORKERS_THAT_ENDED, encoding="utf-8")
-    for name in modules:
-        path = tmp_path / f"test_{name}.py"
-        path.write_text(source or _A_MODULE_IN_SHIFTS, encoding="utf-8")
-    cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "ended_workers", "-v"]
-    cmd += ["-n", str(workers), "--dist", dist, "--max-worker-restart", "0", str(tmp_path)]
-    env = {**os.environ, "TETHER_TEST_SHIFTS": shifts}
-    return subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
-
-
-def test_two_shifts_give_each_half_of_the_modules_to_its_own_workers(tmp_path) -> None:
-    pytest.importorskip("xdist")
-    proc = _run_in_workers(tmp_path, "2")
-    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
-    assert "48 passed" in proc.stdout
-    assert "scheduling tests via LoadInShifts" in proc.stdout
-    ran = _ran(tmp_path)
-    # The modules in the order pytest collects them: every second one is in the same shift.
-    assert ran["test_a"] | ran["test_c"] <= {"gw0", "gw1"}, ran
-    assert ran["test_b"] | ran["test_d"] <= {"gw2", "gw3"}, ran
-    lines = [
-        line
-        for path in tmp_path.glob("ran-*.txt")
-        for line in path.read_text(encoding="utf-8").splitlines()
-    ]
-    assert sorted(lines) == sorted(f"test_{name} {n}" for name in "abcd" for n in range(12))
-
-
-@pytest.mark.parametrize("modules", ["a", "ab"])
-def test_fewer_modules_than_shifts_make_no_shift_larger(tmp_path, modules) -> None:
-    """Nine workers in three shifts are three at a time, whatever the session collects (#2122)."""
-    pytest.importorskip("xdist")
-    assert '"gw5")' in _A_MODULE_IN_THREE_SHIFTS and '"gw2"}' in _A_MODULE_IN_THREE_SHIFTS
-    proc = _run_in_workers(tmp_path, "3", 9, modules, _A_MODULE_IN_THREE_SHIFTS)
-    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
-    assert f"{12 * len(modules)} passed" in proc.stdout
-    ran = _ran(tmp_path)
-    assert ran["test_a"] <= {"gw0", "gw1", "gw2"}, ran
-    assert ran.get("test_b", set()) <= {"gw3", "gw4", "gw5"}, ran
-    lines = [
-        line
-        for path in tmp_path.glob("ran-*.txt")
-        for line in path.read_text(encoding="utf-8").splitlines()
-    ]
-    assert sorted(lines) == sorted(f"test_{name} {n}" for name in modules for n in range(12))
-
-
-def test_without_the_variable_the_scheduler_is_the_one_of_pytest_xdist(tmp_path) -> None:
-    pytest.importorskip("xdist")
-    proc = _run_in_workers(tmp_path, "")
+    for name in "abcd":
+        (tmp_path / f"test_{name}.py").write_text(_A_MODULE_IN_WORKERS, encoding="utf-8")
+    cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-v", "-n", "4"]
+    cmd += ["--dist", "load", "--max-worker-restart", "0", str(tmp_path)]
+    proc = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, timeout=600)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "48 passed" in proc.stdout
     assert "scheduling tests via LoadScheduling" in proc.stdout
-
-
-def test_a_number_of_shifts_that_is_no_number_stops_the_session(tmp_path) -> None:
-    pytest.importorskip("xdist")
-    proc = _run_in_workers(tmp_path, "two")
-    assert proc.returncode != pytest.ExitCode.OK
-    assert "TETHER_TEST_SHIFTS must be a whole number of shifts" in proc.stdout + proc.stderr
-    # A worker that is interrupted while it imports Qt can leave a crash dump (#2231).
-    assert _started(tmp_path) == []
-
-
-def test_another_distribution_ignores_a_number_of_shifts_that_is_no_number(tmp_path) -> None:
-    pytest.importorskip("xdist")
-    proc = _run_in_workers(tmp_path, "two", workers=2, modules="a", dist="loadscope")
-    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
-    assert "12 passed" in proc.stdout
-    assert _started(tmp_path) == ["gw0", "gw1"]
 
 
 #: The variables that give each numeric library its number of threads.
@@ -687,7 +565,7 @@ def _thread_counts(tmp_path: Path, source: str, workers: int, **already_set: str
         for name, value in os.environ.items()
         if name not in _THREAD_COUNTS and not name.startswith("PYTEST_XDIST_")
     }
-    env |= {"TETHER_TEST_SHIFTS": "", **already_set}
+    env |= already_set
     proc = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "4 passed" in proc.stdout
@@ -701,9 +579,9 @@ def _thread_counts(tmp_path: Path, source: str, workers: int, **already_set: str
 def test_each_numeric_library_has_one_thread_in_a_worker(tmp_path) -> None:
     """A worker has the four variables from its start, and each thread pool has one thread.
 
-    The Windows leg runs three workers at a time on four cores. With one thread for each core
-    in each worker, a fit of twelve rows that takes 20 ms took seconds, and a wait for it can
-    end before the fit does.
+    The Windows leg runs four workers on four cores. With one thread for each core in each
+    worker, a fit of twelve rows that takes 20 ms took seconds, and a wait for it can end before
+    the fit does.
     """
     pytest.importorskip("xdist")
     seen = _thread_counts(tmp_path, _THE_THREAD_POOLS_OF_A_PROCESS, workers=2)
@@ -830,8 +708,7 @@ def _run_with_a_matplotlib_folder(
         for name, value in os.environ.items()
         if name != _MATPLOTLIB_FOLDER and not name.startswith("PYTEST_XDIST_")
     }
-    env |= {"TETHER_TEST_SHIFTS": "", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
-    env |= {"MPLCONFIGDIR": str(person)}
+    env |= {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "MPLCONFIGDIR": str(person)}
     env |= dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary)) | variables
     done = subprocess.run(cmd, cwd=inner, env=env, capture_output=True, text=True, timeout=600)
     return done, person, temporary

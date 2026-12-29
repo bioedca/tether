@@ -12,7 +12,7 @@ The numbers are from 2026-12-24, on `main` at `b7ee931a`. That commit frees each
 
 ## The parts
 
-A second counts in one part only. A part that runs inside a different part is taken out of it. On Windows three workers run at the same time, so a second of the leg holds about three seconds of this table.
+A second counts in one part only. A part that runs inside a different part is taken out of it. On Windows three workers ran at the same time, so a second of that leg holds about three seconds of this table.
 
 | Part | Linux | macOS | Windows |
 | --- | ---: | ---: | ---: |
@@ -38,7 +38,7 @@ A second counts in one part only. A part that runs inside a different part is ta
 
 ## The processes and the shifts
 
-The macOS runner has 3 processors and 7 GiB of memory. The other two have 4 processors and 16 GiB. In these runs, Linux and macOS ran six pytest processes one after the other, and Windows ran three shifts of three workers. Since [#2074](https://github.com/bioedca/tether/issues/2074) and [#2075](https://github.com/bioedca/tether/issues/2075), macOS and Linux run three workers for the whole leg. Their columns below show the earlier way.
+The macOS runner has 3 processors and 7 GiB of memory. The other two have 4 processors and 16 GiB. In these runs, Linux and macOS ran six pytest processes one after the other, and Windows ran three shifts of three workers. Since [#2074](https://github.com/bioedca/tether/issues/2074) and [#2075](https://github.com/bioedca/tether/issues/2075), macOS and Linux run three workers for the whole leg. Since [#2602](https://github.com/bioedca/tether/issues/2602), Windows runs four workers for the whole leg. The tables below show the earlier way.
 
 | Process | Linux: time | Linux: GUI and shell tests | Linux: peak memory | macOS: time | macOS: GUI and shell tests | macOS: peak memory |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

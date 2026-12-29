@@ -656,13 +656,13 @@ _MATRIX_WORKERS = r"-n ([1-9][0-9]*) --dist load --max-worker-restart 0"
 _WORKERS_ON_EACH_LEG = (
     rf"\$\{{\{{ runner\.os == 'Windows' && '{_MATRIX_WORKERS}' \|\| '{_MATRIX_WORKERS}' \}}\}}"
 )
-#: The worker processes work in shifts, one after the other (#2118, the amendment of ADR-0170):
-#: a worker ends when its shift is done, which gives back the memory its tests left. The step's
-#: ``TETHER_TEST_SHIFTS`` gives the number of shifts to ``tests/conftest.py``, on Windows alone,
-#: and the worker count is that many times the three workers that run at a time. The Linux and
-#: macOS legs have no shifts, so their worker count is those three.
-_SHIFTS_ON_WINDOWS = r"\$\{\{ runner\.os == 'Windows' && '([2-9])' \|\| '' \}\}"
-_WORKERS_AT_A_TIME = 3
+#: The workers of each leg: one for each core of the Windows runner (#2602), and three on Linux,
+#: where a fourth saved about one minute (#2547), and on macOS, whose runner has three cores.
+_WORKERS_ON_WINDOWS = 4
+_WORKERS_ON_LINUX_AND_MACOS = 3
+#: The variable that made the workers of the Windows leg work in shifts (#2118). Nothing reads it
+#: since #2602, so a leg that sets it asks for shifts that it does not get.
+_SHIFTS_VARIABLE = "TETHER_TEST_SHIFTS"
 #: The deselection of the modules that run on the Linux leg only (#1905, ADR-0172): one step,
 #: off on Linux, writes the options from ``tests/os_scope.toml`` and nothing else does, so the
 #: macOS and Windows legs can deselect no module that the list does not hold.
@@ -698,15 +698,10 @@ def _assert_the_required_matrix(path: Path) -> None:
         "TEST_WORKER_OPTIONS must give the worker options to the Windows leg, and to the Linux "
         f"and macOS legs: {options!r}"
     )
-    asked = str((step.get("env") or {}).get("TETHER_TEST_SHIFTS"))
-    shifts = re.fullmatch(_SHIFTS_ON_WINDOWS, asked)
-    assert shifts, f"TETHER_TEST_SHIFTS must give the shifts to the Windows leg alone: {asked!r}"
-    assert int(workers.group(1)) == _WORKERS_AT_A_TIME * int(shifts.group(1)), (
-        f"each shift must have {_WORKERS_AT_A_TIME} workers: {options!r} in {asked!r} shifts"
-    )
-    assert int(workers.group(2)) == _WORKERS_AT_A_TIME, (
-        f"the Linux and macOS legs must have {_WORKERS_AT_A_TIME} workers and no shifts: "
-        f"{options!r}"
+    counts = (int(workers.group(1)), int(workers.group(2)))
+    assert counts == (_WORKERS_ON_WINDOWS, _WORKERS_ON_LINUX_AND_MACOS), (
+        f"the Windows leg must have {_WORKERS_ON_WINDOWS} workers, and the Linux and macOS legs "
+        f"{_WORKERS_ON_LINUX_AND_MACOS}: {options!r}"
     )
     scope = str((step.get("env") or {}).get("TEST_OS_SCOPE_OPTIONS"))
     assert scope == _OS_SCOPE_OPTIONS, f"TEST_OS_SCOPE_OPTIONS must come from the list: {scope!r}"
@@ -715,9 +710,11 @@ def _assert_the_required_matrix(path: Path) -> None:
     assert scoped == [_OS_SCOPE_STEP], f"the os_scope step must be {_OS_SCOPE_STEP}: {scoped}"
     assert steps.index(scoped[0]) < steps.index(step), "the os_scope step must run before pytest"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert _PROCESSES_VARIABLE not in str([workflow.get("env"), job]), (
-        f"{_PROCESSES_VARIABLE} must not be set: each leg runs its tests in workers"
-    )
+    for variable, why in (
+        (_PROCESSES_VARIABLE, "each leg runs its tests in workers"),
+        (_SHIFTS_VARIABLE, "the workers of each leg run its whole tier"),
+    ):
+        assert variable not in str([workflow.get("env"), job]), f"{variable} must not be set: {why}"
     assert lines == [
         'if [ "${RUNNER_OS}" = "Linux" ]; then',
         f'xvfb-run -a coverage run -m pytest -v -m "{expression}"{report} $TEST_WORKER_OPTIONS',
@@ -755,12 +752,13 @@ def test_the_required_matrix_runs_every_test_but_the_tier_markers() -> None:
 
 
 _WORKERS_IN_CI = " $TEST_WORKER_OPTIONS"
-_OPTIONS_IN_CI = "'-n 9 --dist load --max-worker-restart 0'"
-_NO_SHIFTS_OPTIONS_IN_CI = "'-n 3 --dist load --max-worker-restart 0'"  # Linux and macOS
+_OPTIONS_IN_CI = "'-n 4 --dist load --max-worker-restart 0'"
+_OTHER_OPTIONS_IN_CI = "'-n 3 --dist load --max-worker-restart 0'"  # Linux and macOS
 _ON_WINDOWS_IN_CI = "runner.os == 'Windows' && " + _OPTIONS_IN_CI + " || "
-_ON_LINUX_IN_CI = "runner.os == 'Linux' && " + _NO_SHIFTS_OPTIONS_IN_CI
-_ON_MACOS_IN_CI = "runner.os == 'macOS' && " + _NO_SHIFTS_OPTIONS_IN_CI
-_SHIFTS_IN_CI = "TETHER_TEST_SHIFTS: ${{ runner.os == 'Windows' && '3' || '' }}"
+_ON_LINUX_IN_CI = "runner.os == 'Linux' && " + _OTHER_OPTIONS_IN_CI
+_ON_MACOS_IN_CI = "runner.os == 'macOS' && " + _OTHER_OPTIONS_IN_CI
+_JUST_BEFORE_IN_CI = "TEST_WORKER_OPTIONS: "
+_SHIFTS_ON_WINDOWS = "TETHER_TEST_SHIFTS: ${{ runner.os == 'Windows' && '3' || '' }}"
 _REPORT_IN_CI = ' --junitxml="$RUNNER_TEMP/pytest-junit.xml"'
 _PROCESSES_ON_LINUX = "TETHER_PYTEST_PROCESSES: ${{ runner.os == 'Linux' && '6' || '' }}"
 _JOB_ENV_IN_CI = 'TETHER_REQUIRE_WINDOW_ACTIVATION: "1"\n'
@@ -772,46 +770,46 @@ _JOB_ENV_IN_CI = 'TETHER_REQUIRE_WINDOW_ACTIVATION: "1"\n'
         # A worker run that only collects: every test "passes" and none runs.
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " --collect-only", -1),
         (_REPORT_IN_CI, _REPORT_IN_CI + " --collect-only", 1),
-        (_OPTIONS_IN_CI, "'--collect-only -n 9 --dist load --max-worker-restart 0'", 1),
+        (_OPTIONS_IN_CI, "'--collect-only -n 4 --dist load --max-worker-restart 0'", 1),
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " -k not_slow", -1),
         (_WORKERS_IN_CI, _WORKERS_IN_CI + " || true", -1),
         # The worker options themselves.
-        ("'-n 9 ", "'-n 0 ", -1),
-        ("'-n 9 ", "'-n auto ", -1),
+        ("'-n 4 ", "'-n 0 ", -1),
+        ("'-n 4 ", "'-n auto ", -1),
         ("--dist load", "--dist loadfile", -1),
         ("--max-worker-restart 0", "--max-worker-restart 2", -1),
         (_WORKERS_IN_CI, "", 1),
         (_OPTIONS_IN_CI, _OPTIONS_IN_CI + " -k not_slow", 1),
-        # The shifts: more or fewer than three workers at a time, one shift, none, every leg.
-        ("'-n 9 ", "'-n 3 ", -1),
-        ("'-n 9 ", "'-n 8 ", -1),
-        ("&& '3' || ''", "&& '2' || ''", 1),
-        ("&& '3' || ''", "&& '1' || ''", 1),
-        (_SHIFTS_IN_CI, "", 1),
-        (_SHIFTS_IN_CI, "TETHER_TEST_SHIFTS: '3'", 1),
-        (_SHIFTS_IN_CI, _SHIFTS_IN_CI.replace("== 'Windows'", "!= 'Linux'"), 1),
+        # Another number of workers on Windows, the nine of the shifts (#2118) among them, or the
+        # variable of the shifts: on Windows, on every leg, and for the whole job.
+        ("'-n 4 ", "'-n 3 ", -1),
+        ("'-n 4 ", "'-n 5 ", -1),
+        ("'-n 4 ", "'-n 9 ", -1),
+        (_JUST_BEFORE_IN_CI, _SHIFTS_ON_WINDOWS + "\n          " + _JUST_BEFORE_IN_CI, 1),
+        (_JUST_BEFORE_IN_CI, "TETHER_TEST_SHIFTS: '3'\n          " + _JUST_BEFORE_IN_CI, 1),
+        (_JOB_ENV_IN_CI, _JOB_ENV_IN_CI + "      TETHER_TEST_SHIFTS: '3'\n", 1),
         # The Linux command (#2075) with no worker options, or with others than the other legs.
         (_REPORT_IN_CI + _WORKERS_IN_CI + "\n", _REPORT_IN_CI + "\n", 1),
         (_REPORT_IN_CI + _WORKERS_IN_CI + "\n", _REPORT_IN_CI + " -n 3 --dist load\n", 1),
         # The Linux and macOS (#2074) legs: no workers on one of them or on both, one of the
         # options dropped or changed, another number of workers, or the workers of the Windows
-        # leg, which work in shifts.
-        (_NO_SHIFTS_OPTIONS_IN_CI, "''", 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, _ON_MACOS_IN_CI + " || ''", 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, _ON_LINUX_IN_CI + " || ''", 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, "'--dist load --max-worker-restart 0'", 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, "'-n 3 --max-worker-restart 0'", 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, "'-n 3 --dist load'", 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, _NO_SHIFTS_OPTIONS_IN_CI.replace("-n 3", "-n 0"), 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, _NO_SHIFTS_OPTIONS_IN_CI.replace("-n 3", "-n auto"), 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, _NO_SHIFTS_OPTIONS_IN_CI.replace("load", "loadfile"), 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, _NO_SHIFTS_OPTIONS_IN_CI.replace("restart 0", "restart 2"), 1),
-        (_NO_SHIFTS_OPTIONS_IN_CI, _OPTIONS_IN_CI, 1),
+        # leg.
+        (_OTHER_OPTIONS_IN_CI, "''", 1),
+        (_OTHER_OPTIONS_IN_CI, _ON_MACOS_IN_CI + " || ''", 1),
+        (_OTHER_OPTIONS_IN_CI, _ON_LINUX_IN_CI + " || ''", 1),
+        (_OTHER_OPTIONS_IN_CI, "'--dist load --max-worker-restart 0'", 1),
+        (_OTHER_OPTIONS_IN_CI, "'-n 3 --max-worker-restart 0'", 1),
+        (_OTHER_OPTIONS_IN_CI, "'-n 3 --dist load'", 1),
+        (_OTHER_OPTIONS_IN_CI, _OTHER_OPTIONS_IN_CI.replace("-n 3", "-n 0"), 1),
+        (_OTHER_OPTIONS_IN_CI, _OTHER_OPTIONS_IN_CI.replace("-n 3", "-n auto"), 1),
+        (_OTHER_OPTIONS_IN_CI, _OTHER_OPTIONS_IN_CI.replace("load", "loadfile"), 1),
+        (_OTHER_OPTIONS_IN_CI, _OTHER_OPTIONS_IN_CI.replace("restart 0", "restart 2"), 1),
+        (_OTHER_OPTIONS_IN_CI, _OPTIONS_IN_CI, 1),
         # The Windows leg with no workers, or with one of their options dropped.
         (_ON_WINDOWS_IN_CI, "", 1),
         (_OPTIONS_IN_CI, "'--dist load --max-worker-restart 0'", 1),
-        (_OPTIONS_IN_CI, "'-n 9 --max-worker-restart 0'", 1),
-        (_OPTIONS_IN_CI, "'-n 9 --dist load'", 1),
+        (_OPTIONS_IN_CI, "'-n 4 --max-worker-restart 0'", 1),
+        (_OPTIONS_IN_CI, "'-n 4 --dist load'", 1),
         # A module deselected that tests/os_scope.toml does not list, or the list on Linux.
         ("$TEST_OS_SCOPE_OPTIONS", "--deselect tests/test_cli.py::", 1),
         ("$TEST_OS_SCOPE_OPTIONS", "$TEST_OS_SCOPE_OPTIONS --deselect tests/test_cli.py::", 1),
@@ -825,8 +823,8 @@ _JOB_ENV_IN_CI = 'TETHER_REQUIRE_WINDOW_ACTIVATION: "1"\n'
         ("not sidecar", "not sidcar", -1),
         # The tests as pytest processes, one after another, beside the workers: on Linux, on
         # every leg, for the whole job, and one part of the tests in place of all of them.
-        (_SHIFTS_IN_CI, _SHIFTS_IN_CI + "\n          " + _PROCESSES_ON_LINUX, 1),
-        (_SHIFTS_IN_CI, _SHIFTS_IN_CI + "\n          TETHER_PYTEST_PROCESSES: '6'", 1),
+        (_JUST_BEFORE_IN_CI, _PROCESSES_ON_LINUX + "\n          " + _JUST_BEFORE_IN_CI, 1),
+        (_JUST_BEFORE_IN_CI, "TETHER_PYTEST_PROCESSES: '6'\n          " + _JUST_BEFORE_IN_CI, 1),
         (_JOB_ENV_IN_CI, _JOB_ENV_IN_CI + "      TETHER_PYTEST_PROCESSES: '6'\n", 1),
         (_REPORT_IN_CI, _REPORT_IN_CI + " --process-part=1/6", -1),
     ],

@@ -32,10 +32,8 @@ While a test runs, the garbage collector does not read the heap that earlier tes
 pass over the whole heap runs only between tests. A modal window that a test leaves open is
 hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below), and the widgets the
 test scheduled for deletion are deleted (#2095). The accessibility objects that a test asked Qt
-for are released when its body ends (#2359, at ``pytest_runtest_call`` below). Where the job
-asks, the pytest-xdist workers of a session work in shifts (``pytest_xdist_make_scheduler``
-below), and each numeric library has one thread in a worker (``pytest_xdist_setupnodes``
-below).
+for are released when its body ends (#2359, at ``pytest_runtest_call`` below). Each numeric
+library has one thread in a pytest-xdist worker (``pytest_xdist_setupnodes`` below).
 
 Every pytest run loads this file, the isolated sidecar and deep environments included, so it
 imports only the standard library and pytest, and it loads the runner module only when a
@@ -379,9 +377,8 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
     and a hidden window does not keep the focus (``_take_the_focus_from_a_hidden_window``).
     Then what the test scheduled for deletion is deleted (``_delete_what_the_test_scheduled``).
 
-    The first test of a process has such a pass before it. A pytest-xdist worker of a later
-    shift (``pytest_xdist_make_scheduler`` below) did nothing since it collected the tests, so
-    Windows moved its memory to the pagefile; the pass reads it back before the test starts.
+    The first test of a process has such a pass before it, so ``_a_full_pass_is_due`` knows
+    from the start how long a pass takes and how much the collection of the tests left.
     """
     if not _FullPass.ended:
         _read_the_whole_heap()
@@ -408,14 +405,14 @@ THREAD_COUNT_ENVS = (
 
 
 @pytest.hookimpl(optionalhook=True)  # a hook of pytest-xdist, where it is installed
-def pytest_xdist_setupnodes(config: pytest.Config, specs: object) -> None:
+def pytest_xdist_setupnodes() -> None:
     """Give each numeric library one thread in the pytest-xdist workers of a session.
 
     A numeric library starts one thread for each core of the machine, which suits one
-    process. The Windows leg runs three workers at a time on the four cores of its runner.
-    The threads of one worker then wait for cores that the other workers use, and a small
-    computation takes many times longer. The fit of the ranker's model on twelve rows,
-    measured on four cores under Linux:
+    process. The Windows leg runs four workers on the four cores of its runner. The threads of
+    one worker then wait for cores that the other workers use, and a small computation takes
+    many times longer. The fit of the ranker's model on twelve rows, measured on four cores
+    under Linux:
 
     * one thread: 20 ms, whatever else ran;
     * four threads, idle cores: 63 ms;
@@ -429,135 +426,9 @@ def pytest_xdist_setupnodes(config: pytest.Config, specs: object) -> None:
     with it the BLAS library, before this file loads there. The processes that a test starts
     inherit the variables too. A value that is already set stays. A session without workers
     sets nothing, because its one process has the cores to itself.
-
-    A wrong number of shifts (``pytest_xdist_make_scheduler`` below) stops the session here,
-    because pytest-xdist asks for the scheduler only after it has started the workers. A
-    session that ends then interrupts them, and a worker that is interrupted while it imports
-    Qt can leave a crash dump (#2231).
     """
-    asked = os.environ.get(SHIFTS_ENV, "")
-    wrong = asked and (not asked.isdecimal() or int(asked) < 1)
-    if wrong and config.getoption("dist", "no") == "load":
-        raise pytest.UsageError(f"{SHIFTS_ENV} must be a whole number of shifts: {asked!r}")
     for name in THREAD_COUNT_ENVS:
         os.environ.setdefault(name, "1")
-
-
-#: Set to ``3`` by the Windows leg of the ``test`` job (#2118, ADR-0170): the pytest-xdist
-#: workers of a session work in that many shifts, one after the other.
-SHIFTS_ENV = "TETHER_TEST_SHIFTS"
-
-
-@pytest.hookimpl(optionalhook=True, tryfirst=True)  # a hook of pytest-xdist, where it is installed
-def pytest_xdist_make_scheduler(config: pytest.Config, log: object):
-    """Run the pytest-xdist workers of a session in shifts where ``$TETHER_TEST_SHIFTS`` asks.
-
-    A worker kept much of what its tests made, because a closed shell was not freed (#2095).
-    Three workers that ran the whole Windows leg held 4 to 8 GiB each by its end, more than
-    the 16 GiB of the runner, and whatever then read memory that was in the pagefile stood
-    still: a test that takes 5 s to 18 s in most runs failed a ``qtbot`` wait of 60 s (#2118).
-    A worker gives its memory back only when its process ends.
-
-    With ``-n 9`` and three shifts, three workers run the tests of every third module and then
-    end. When the last of them has ended, the next three, which waited with nothing but the
-    collection in memory, run the tests of the modules after those, and then the last three
-    run the rest, so no more than three workers run tests at a time.
-    Each shift is the ``load`` distribution of pytest-xdist, unchanged. It is one
-    session with one report, and which tests run does not change. Other distributions, and a
-    session without the variable, keep the scheduler of pytest-xdist. A value that is no whole
-    number of shifts does not come this far (``pytest_xdist_setupnodes`` above).
-    """
-    asked = os.environ.get(SHIFTS_ENV, "")
-    if not asked or config.getoption("dist", "no") != "load":
-        return None
-    from xdist.scheduler import LoadScheduling
-
-    class LoadInShifts(LoadScheduling):
-        def __init__(self, config, log=None):
-            super().__init__(config, log)
-            self._waiting: set = set()  # workers whose shift has not begun
-            self._shifts: list = []  # (workers, tests) of each shift that has not begun
-
-        @property
-        def tests_finished(self):
-            return not self._shifts and super().tests_finished
-
-        @property
-        def has_pending(self):
-            return bool(self._shifts) or super().has_pending
-
-        def schedule(self):
-            first = self.collection is None
-            if first:
-                self._waiting = set(self.nodes)  # so the first hand-out below sends nothing
-            super().schedule()
-            if not first or not self.collection:
-                return
-            workers = sorted(self.nodes, key=lambda node: (len(node.gateway.id), node.gateway.id))
-            modules: dict = {}
-            for nodeid in self.collection:
-                modules.setdefault(nodeid.split("::")[0], len(modules))
-            count = min(int(asked), len(workers))
-            for shift in range(count):
-                crew = {
-                    worker
-                    for place, worker in enumerate(workers)
-                    if place * count // len(workers) == shift
-                }
-                tests = [
-                    index
-                    for index in self.pending
-                    if modules[self.collection[index].split("::")[0]] % count == shift
-                ]
-                if tests:
-                    self._shifts.append((crew, tests))
-                    continue
-                # Fewer modules than shifts (#2122): this crew has no tests, so it ends now and
-                # the crews that have tests are no larger than those of a full session.
-                for worker in crew:
-                    worker.shutdown()
-            del self.pending[:]
-            self._begin_the_next_shift()
-
-        def _begin_the_next_shift(self):
-            while self._shifts:
-                crew, tests = self._shifts.pop(0)
-                self.pending.extend(tests)
-                crew = [node for node in self.nodes if node in crew]  # those that are alive
-                self._waiting.difference_update(crew)
-                if crew:
-                    for node in crew:
-                        self.check_schedule(node)
-                    return
-                # No worker of that shift is left: its tests go to the shift after it.
-
-        def _end_the_shift_that_has_handed_out_its_tests(self):
-            if self.pending or not self._shifts:
-                return
-            at_work = [node for node in self.nodes if node not in self._waiting]
-            for node in at_work:
-                if not node.shutting_down:
-                    node.shutdown()  # run what you hold, then end
-            if not at_work:  # each of them has ended, and its memory is back
-                self._begin_the_next_shift()
-
-        def check_schedule(self, node, duration=0):
-            if node in self._waiting:
-                return
-            super().check_schedule(node, duration)
-            self._end_the_shift_that_has_handed_out_its_tests()
-
-        def remove_node(self, node):
-            crashitem = super().remove_node(node)
-            self._waiting.discard(node)
-            self._end_the_shift_that_has_handed_out_its_tests()
-            return crashitem
-
-        def _send_tests(self, node, num):
-            if node not in self._waiting:
-                super()._send_tests(node, num)
-
-    return LoadInShifts(config, log)
 
 
 @pytest.hookimpl(trylast=True)  # after every other plugin's unconfigure, pytest's GC pass included
