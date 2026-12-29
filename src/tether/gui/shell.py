@@ -1412,6 +1412,8 @@ class TetherShell:
             if preferences_file is None
             else preferences.detail_level(preferences_file)
         )
+        # The level at the start: the Extraction page takes its first size from it (#2260).
+        self._first_level = self._detail.level
         # The Curate movie viewer follows the level too (#1949).
         self._detail.changed.connect(self._level_movie_panel)
         # So do the plot list of Analyze, which shows each plot's code at the Expert level
@@ -3082,6 +3084,9 @@ class TetherShell:
         from tether.gui import theme
         from tether.gui.extraction import ExtractionSection
 
+        # The two columns of the page keep the widths that the first level gives them. So the
+        # page is made at the level the window started with, wherever the level is now (#2260).
+        detail = preferences.DetailLevel(self._first_level)
         self._extraction = ExtractionSection(
             status=self._status,
             open_project=self.load_project,
@@ -3090,7 +3095,7 @@ class TetherShell:
             section=PREPARE_SECTION,
             folders=self._folders,
             # The options form shows the Simple or the Expert level and follows it (#1946).
-            detail=self._detail,
+            detail=detail,
             # Open in Curate opens the new project in Curate (#1950).
             open_in_curate=self.open_in_curate,
             # The low-confidence dialog offers the mapping page (#351, #917).
@@ -3104,6 +3109,8 @@ class TetherShell:
         )
         self._extraction.gate_destination(self.require)
         theme.show_checked(self._extraction.widget)
+        self._detail.changed.connect(detail.set_level)
+        detail.set_level(self._detail.level)
         return self._extraction.widget
 
     def _sync_extraction_project(self) -> None:

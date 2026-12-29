@@ -1638,6 +1638,27 @@ def test_the_pages_of_prepare_know_the_project_that_was_open_before_them(
             lock.release(path, held)
 
 
+def test_prepare_first_shown_after_a_change_of_level_keeps_its_columns(shell) -> None:
+    """The columns get the widths of the level at the start, as in a window built whole."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    def hint(of) -> int:
+        columns = of.section_page("prepare").findChildren(QtWidgets.QSplitter)[0]
+        return columns.widget(0).sizeHint().width()
+
+    whole = TetherShell()
+    try:
+        assert whole.extraction.detail_level == "simple"  # it is built before the change
+        for each in (whole, shell):
+            each.set_detail_level("expert")
+        assert hint(shell) == hint(whole)
+        assert shell.extraction.shown_options() == whole.extraction.shown_options()
+    finally:
+        whole.close()
+
+
 def test_prepare_first_shown_during_a_task_reads_the_project_at_its_end(
     shell, tmp_path, qtbot, monkeypatch
 ) -> None:
