@@ -28,6 +28,9 @@ It also holds the ``section_shell`` fixture of the offscreen GUI harness (#344):
 on a named section over a temporary ``.tether``, closed and checked for leaks when the test ends.
 The harness itself is ``tests/_gui_harness.py``.
 
+Each test that uses the application of pytest-qt has the theme of Tether from its start (#2552,
+at ``qapp`` below), as each window of the running program has.
+
 While a test runs, the garbage collector does not read the heap that earlier tests left, and a
 pass over the whole heap runs only between tests. A modal window that a test leaves open is
 hidden when the test ends (#2118, at ``pytest_runtest_protocol`` below), and the widgets the
@@ -132,6 +135,30 @@ def _private_user_lock_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch
         # On macOS the store is under ~/Library/Application Support, which neither
         # variable above moves; Path.home() reads HOME (Codex review on PR #1186).
         monkeypatch.setenv("HOME", str(state))
+
+
+#: The tests that check that a new shell installs the theme. The fixture below does not do it for
+#: them, and ``tests/test_session_setup.py`` runs one alone, where nothing else has done it.
+_START_WITHOUT_THE_THEME = frozenset(
+    {"tests/test_gui_theme.py::test_the_application_starts_in_the_system_scheme"}
+)
+
+
+@pytest.fixture
+def qapp(qapp, request: pytest.FixtureRequest):
+    """The application of pytest-qt, with the theme of Tether installed (#2552).
+
+    ``theme.install`` sets the Fusion style, the palette, the style sheet and the heading font.
+    Only a new shell calls it, so a test that built one panel had the theme only if a test before
+    it on the same worker had installed it. Without it, Windows draws the panel in its own style,
+    whose sizes differ. ``qtbot`` asks for this fixture too. The first call in a process does the
+    work, and each later one returns at once.
+    """
+    if request.node.nodeid.partition("[")[0] not in _START_WITHOUT_THE_THEME:
+        from tether.gui import theme
+
+        theme.install(qapp)
+    return qapp
 
 
 @pytest.fixture

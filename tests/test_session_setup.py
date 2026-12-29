@@ -6,13 +6,14 @@ It lets the garbage collector read the session's heap only there, it hides a mod
 a test left open, it takes the keyboard focus from a hidden window, and it deletes what the
 test scheduled for deletion (#2095). It also runs the pytest-xdist workers of a session in
 shifts where the job asks, and it gives each numeric library one thread in those workers. All
-processes of a run have one folder for matplotlib (#2264).
+processes of a run have one folder for matplotlib (#2264). A test that uses the application of
+pytest-qt has the theme of Tether from its start (#2552).
 
 Each test here runs pytest on a small directory that holds a copy of that file, so the hook
-is the one every session loads, and the checks do not depend on what this session holds. In
-each inner module the tests run in the order written, in one process. The modules of the
-collector checks turn automatic collection off, so a pass is one that the hook or the test
-itself asked for.
+is the one every session loads, and the checks do not depend on what this session holds. One
+runs a test of this repository alone in place of that. In each inner module the tests run in the
+order written, in one process. The modules of the collector checks turn automatic collection off,
+so a pass is one that the hook or the test itself asked for.
 """
 
 from __future__ import annotations
@@ -394,6 +395,29 @@ def test_3_a_window_that_is_still_shown_has_kept_it():
     assert APP.focusWidget() is KEPT[1][1]
 """
 
+_A_WINDOW_TEST_ALONE = """
+from PySide6 import QtWidgets
+
+
+def test_the_theme_is_installed(FIXTURE):
+    from tether.gui import theme
+
+    app = QtWidgets.QApplication.instance()
+    assert app.styleSheet() == theme._style_sheet(theme.current())
+    assert [one.metaObject().className() for one in app.style().children()] == ["QFusionStyle"]
+"""
+
+_NO_THEME_BEFORE_THE_TEST = """
+import pytest
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_call(item):
+    from tether.gui import theme
+
+    assert theme._state["app"] is None
+"""
+
 #: A plugin of the controller: it writes the name of each worker that it starts, and of each
 #: one that has ended.
 _WORKERS_THAT_ENDED = """
@@ -517,6 +541,30 @@ def test_an_accessibility_object_that_a_test_kept_is_released(tmp_path) -> None:
     proc = _run(tmp_path, _AN_ACCESSIBILITY_OBJECT_LEFT_BEHIND)
     assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
     assert "2 passed" in proc.stdout
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("fixture", ["qapp", "qtbot"])
+def test_a_window_test_that_runs_alone_has_the_theme(tmp_path, fixture) -> None:
+    """Else Windows draws the panel of that test in its own style, with other sizes (#2552)."""
+    proc = _run(tmp_path, _A_WINDOW_TEST_ALONE.replace("FIXTURE", fixture))
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "1 passed" in proc.stdout
+
+
+@pytest.mark.gui
+def test_the_test_that_a_new_shell_installs_the_theme_starts_without_it(tmp_path) -> None:
+    """Else the shell of that test finds the theme installed, and the test checks nothing."""
+    (tmp_path / "no_theme_before.py").write_text(_NO_THEME_BEFORE_THE_TEST, encoding="utf-8")
+    name = "test_gui_theme.py::test_the_application_starts_in_the_system_scheme[dark]"
+    cmd = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no_theme_before", "-q"]
+    path = os.pathsep.join(filter(None, (str(tmp_path), os.environ.get("PYTHONPATH"))))
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": path}
+    cmd.append(str(_CONFTEST.with_name(name)))
+    root = _CONFTEST.parents[1]
+    proc = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert proc.returncode == pytest.ExitCode.OK, proc.stdout + proc.stderr
+    assert "1 passed" in proc.stdout
 
 
 def _ran(tmp_path: Path) -> dict[str, set[str]]:
