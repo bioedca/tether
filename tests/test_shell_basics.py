@@ -1685,6 +1685,8 @@ def test_prepare_first_shown_during_a_task_reads_the_project_at_its_end(
         choice = shell.extraction.add_choice
         assert not choice.isEnabled()
         assert "a background task is running" in choice.toolTip()
+        assert choice.isChecked()  # so the end of the task changes no choice
+        assert not shell.extraction.add_to_project()
         shell.set_section("curate")
         shell.set_section("prepare")
         assert reads == []
@@ -1694,6 +1696,37 @@ def test_prepare_first_shown_during_a_task_reads_the_project_at_its_end(
     assert reads == [False]
     assert shell.import_page.sources
     assert choice.isEnabled() and shell.extraction.adds_to_open_project
+
+
+@pytest.mark.parametrize("why", ["the user", "a lost lock"])
+def test_new_project_chosen_while_prepare_waits_for_a_task_stays(
+    shell, tmp_path, qtbot, monkeypatch, why
+) -> None:
+    """Else the movie would go into the open project, and not where the page said."""
+    assert shell.load_project(_store(tmp_path).path) is not None
+    release, ended = threading.Event(), []
+    try:
+        assert shell._start_replacing_write(
+            "Test write", shell.curation_project, lambda: release.wait(20), ended.append
+        )
+        shell.set_section("prepare")
+        assert shell.extraction.adds_to_open_project
+        if why == "the user":
+            shell.extraction.new_choice.click()
+        else:
+
+            def lost():
+                raise OSError("the drive is gone")
+
+            monkeypatch.setattr(shell.curation_project, "refresh_lock", lost)
+            shell._refresh_project_lock()
+            assert shell.curation_project is None
+        assert not shell.extraction.adds_to_open_project
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: bool(ended) and bool(shell.import_page.sources), timeout=5000)
+    assert shell.extraction.new_choice.isChecked()
+    assert shell.extraction.add_choice.isEnabled() is (why == "the user")
 
 
 def test_the_ways_into_prepare_from_another_section_build_its_pages(

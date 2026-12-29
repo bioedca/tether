@@ -3066,10 +3066,16 @@ class TetherShell:
         self._section_stack.insertWidget(self._section_stack.indexOf(empty), page)
         self._section_stack.removeWidget(empty)
         empty.deleteLater()
+        if self._project_path is None or not self._project_in_use():
+            self._show_project_in_prepare()
+            return
         self._prepare_waits = True
         self._sync_extraction_project()
-        if self._prepare_waits:
-            self._status(f"Prepare shows {self._project_path.name} once the running task ends")
+        if self._curation_project is not None:
+            # Chosen now and not at the end of the task: a change of the choice there would
+            # send the movie elsewhere than the page said.
+            self._extraction.add_choice.setChecked(True)
+        self._status(f"Prepare shows {self._project_path.name} once the running task ends")
 
     def _show_project_in_prepare(self) -> None:
         """Give the two pages of Prepare the open project, if they are built. Both read it."""
@@ -3121,7 +3127,10 @@ class TetherShell:
         if self._extraction is None:
             return
         if self._prepare_waits and (self._project_path is None or not self._project_in_use()):
+            new = self._extraction.new_choice.isChecked()
             self._show_project_in_prepare()
+            if new:  # chosen while the page waited, so it stays
+                self._extraction.new_choice.setChecked(True)
             return
         self._extraction.set_project(
             self._project_path,
@@ -8880,7 +8889,9 @@ class TetherShell:
             self._curation_project = None
             self._set_read_only_reason(lost)
             self._show_condition_model(self._molecule_list.currentRow())
-            if not self._prepare_waits:
+            if self._prepare_waits:
+                self._extraction.new_choice.setChecked(True)
+            else:
                 self._show_project_in_prepare()
             self._idealizer = None
             self._conditions = None
