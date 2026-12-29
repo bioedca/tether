@@ -1133,7 +1133,17 @@ def _notice_scroll() -> Any:
 
         def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
             super().resizeEvent(event)
-            self._line.setGeometry(self.viewport().geometry())  # beside the bar
+            self._place_line()
+
+        def moveEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().moveEvent(event)
+            self._place_line()
+
+        def _place_line(self) -> None:
+            """Put the line beside the bar, inside the panel: Qt can round the area 1 px too low."""
+            box = self.viewport().geometry()
+            box.setBottom(min(box.bottom(), self.parentWidget().height() - 1 - self.y()))
+            self._line.setGeometry(box)
 
         def keyPressEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
             bar, keys = self.verticalScrollBar(), QtCore.Qt.Key
