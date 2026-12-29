@@ -168,8 +168,9 @@ at the Simple level.
 
 The transition-density plot is smoothed when you open it, because a few hundred transitions fill
 only a few pixels. The plot says so, for example `Smoothed for display (σ = 2 bins)`. This is a
-display choice. The line under the figure still gives the number of transitions. Set
-**Smoothing (bins)** to **Off** to see the counts as they are.
+display choice. The line under the figure still gives the number of transitions. A panel that is
+too small for its text does not show the text. Set **Smoothing (bins)** to **Off** to see the
+counts as they are.
 
 When you open the heatmap, it leaves out the later frames, which fewer than half of the molecules
 reach. The plot says where it stops and how many traces continue, for example
