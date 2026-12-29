@@ -850,10 +850,28 @@ def test_the_contrast_slider_sets_the_white_point_and_follows_a_movie_switch(
 def test_fit_to_view_frames_the_whole_movie(qtbot) -> None:
     with open_movie(FIXTURE) as reader, NapariMoviePanel() as panel:
         panel.add_movie(reader)
-        fitted = tuple(panel.viewer.camera.center)
+        canvas = panel.viewer.window._qt_viewer.canvas
+
+        def give_size(width: int, height: int) -> None:
+            """Give the canvas a size, as the layout of a dock does."""
+            canvas.native.resize(width, height)
+            canvas.native.resizeGL(width, height)
+
+        def view() -> tuple[float, ...]:
+            """The middle of the view and its scale, as the canvas draws them."""
+            return (*canvas.camera.center[-2:], canvas.camera.zoom)
+
+        # A dock gets its size after the movie loads, and the movie follows it (#2145): its
+        # 64 px and napari's margin of 5 % fill the short side.
+        for size in ((400, 300), (400, 120), (300, 120), (150, 400)):
+            give_size(*size)
+            assert view() == pytest.approx((31.5, 31.5, 0.95 * min(size) / 64)), size
+        # A view that the user chose stays.
         panel.center_on(1.0, 1.0, zoom=7.0)
+        give_size(400, 300)
+        assert view()[:2] == (1.0, 1.0)
         panel.fit_button.click()
-        assert tuple(panel.viewer.camera.center) == fitted
+        assert view() == pytest.approx((31.5, 31.5, 0.95 * 300 / 64))
 
 
 @pytest.mark.gui
