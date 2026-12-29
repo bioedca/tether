@@ -691,6 +691,11 @@ class NapariMoviePanel:
         )
 
         window = self.qt_window
+        # On macOS, and on a Linux desktop with a global menu, a window that is docked with a
+        # native menu bar puts that bar in the place of Tether's, and the shortcuts of a native
+        # bar act also while it is hidden. So the bar stops being native before napari's window
+        # is docked. Qt shows a bar that stops being native: hide it after that (#2590).
+        window.menuBar().setNativeMenuBar(False)
         window.menuBar().hide()
         # napari's window takes the focus on a click on any part of it that does not. A click on
         # Fit to view must leave the focus where it was, as on each tool button (#1937, #2512);
