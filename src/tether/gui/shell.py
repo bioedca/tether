@@ -4007,10 +4007,7 @@ class TetherShell:
         """Show in the Ranker dock which molecules lack feature values, with Compute now."""
         gap = self._feature_gap = self._feature_gap_text(path, needs_values)
         if self._ranker_panel is not None:
-            text = None
-            if gap is not None:
-                text = f"{gap[0].upper()}{gap[1:]}. The ranker and Find similar traces read them."
-            self._ranker_panel.set_missing(text)
+            self._ranker_panel.set_missing(gap)
 
     @property
     def feature_values_busy(self) -> bool:
