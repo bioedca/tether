@@ -910,10 +910,8 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
             _refuse_existing(likely)  # before the draw; checked again when the files are placed
         named = Path(composition.project_path)
         same = named.exists() and os.path.samefile(project, named)
-        if same:
-            refit = _refit(composition)
-        else:  # a fit of one project says nothing about the fit of another one (#2149)
-            refit, composition = None, replace(composition, fit=None)
+        if not same:  # a fit of one project says nothing about the fit of another one (#2149)
+            composition = replace(composition, fit=None)
         if request.analysis_set is not None:
             actor = _actor(request.by, request.policy, "a result snapshot")
             result = _export_version(
@@ -928,4 +926,6 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
     except (OSError, ValueError, KeyError, LockError) as exc:
         raise CommandFailed(error_text(exc)) from exc
     written = [*result.files.paths.values(), *result.files.data_paths.values()]
+    # After the draw, so that a fit saved while the command runs is not drawn without a word.
+    refit = _refit(result.composition)
     return replace(result, left_behind=files_left_behind(stem, written), refit=refit)

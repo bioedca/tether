@@ -461,6 +461,24 @@ def test_both_commands_name_the_fit_of_the_file_after_a_new_fit(
     assert (tmp_path / "fig.svg").is_file()
 
 
+@pytest.mark.parametrize(
+    ("step", "options"), [("_export_composition", ()), ("_export_version", ("--set", "WT"))]
+)
+def test_a_fit_that_is_saved_while_the_command_runs_is_named_too(
+    with_set, tmp_path, capsys, monkeypatch, step, options
+) -> None:
+    composition = _saved(with_set, STATES_PLOT)
+    export = getattr(service, step)
+
+    def fitted_again_before_the_draw(*args):
+        _fit_again(with_set)
+        return export(*args)
+
+    monkeypatch.setattr(service, step, fitted_again_before_the_draw)
+    argv = ("plot", composition, "-o", str(tmp_path / "fig.svg"), *options)
+    assert len(_warnings(capsys, *argv)) == 1
+
+
 @needs_qt
 @pytest.mark.gui
 def test_the_window_and_both_commands_have_one_text_for_another_fit(
