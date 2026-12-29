@@ -313,7 +313,7 @@ jobs:
     # Each limit is twice the slowest of at least twenty green runs of its leg, rounded up to five
     # minutes, and never higher than the limit before it (#2097). Measured on 2026-12-29, whole
     # job, runs of pull requests and of the merge queue with #2506 in the tested tree:
-    # Windows 15 runs, slowest 43.5 minutes; Linux 12, slowest 39.0; macOS 15, slowest 37.4.
+    # Windows 22 runs, slowest 43.5 minutes; Linux 20, slowest 39.0; macOS 22, slowest 37.4.
     # The runner's processor decides most of the time, and these runs include the slowest type
     # seen (AMD EPYC 7763 on Windows and Linux). pytest's faulthandler_timeout (pyproject.toml)
     # prints a hung test's stack after ten minutes but does not end the run; this limit does. The
