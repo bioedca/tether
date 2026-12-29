@@ -4294,9 +4294,13 @@ class TetherShell:
 
     def _file_order_unavailable(self) -> str | None:
         """Why "File order" is off: the list has no scores, so it is in file order already."""
-        if self._presort_fit is not None:
+        if self._list_has_scores():
             return None
         return "Not available: the ranker has no scores for this list, so it is in file order."
+
+    def _list_has_scores(self) -> bool:
+        """Whether a trace of the list has a score: a model in use can give none (#2527)."""
+        return self._presort_fit is not None and bool(self._presort_fit.score_by_row)
 
     def _file_order(self) -> list[int]:
         return sorted(self._store_rows)
@@ -4340,7 +4344,7 @@ class TetherShell:
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
         self._traces = [by_store[row][0] for row in order]
-        ranked = self._presort_fit is not None and not self._file_order_box.isChecked()
+        ranked = self._list_has_scores() and not self._file_order_box.isChecked()
         view.set_stored_order_name("ranker order" if ranked else "file order")
         view.populate(
             [self._row_name(row, by_store[row][0]) for row in order],
@@ -4356,7 +4360,7 @@ class TetherShell:
 
     def _on_file_order_toggled(self, checked: bool) -> None:
         """Show the rows in file order, or in the ranker's order again; the scores stay."""
-        if self._presort_fit is None:
+        if not self._list_has_scores():
             return
         self._apply_list_order(self._file_order() if checked else None)
         self._status(
@@ -4701,7 +4705,7 @@ class TetherShell:
 
     def _recommend_unavailable(self) -> str | None:
         """Why **Go to recommended** is off: no model has scored the list (#642)."""
-        if self._presort_fit is not None:
+        if self._list_has_scores():
             return None
         return "Not available: no ranker model has scored this list, so nothing is recommended."
 
@@ -5093,11 +5097,8 @@ class TetherShell:
                     if (kind == "seed" or waiting) and outcome.value.seed is not None
                     else "retrained"
                 )
-                text = (
-                    f"Model of condition {cid} {done} and saved to {session.path}. The next "
-                    f"movies are sorted by it; the movie that is open keeps its order.{note}"
-                )
-                self._resort_by_model(cid)
+                order = self._resort_by_model(cid)
+                text = f"Model of condition {cid} {done} and saved to {session.path}. {order}{note}"
         waits = self._retrain_movie
         if waits is not None and not offered and self._condition_of_movie(waits) == cid:
             waits = None  # the offer that this retrain answered; Retrain model tries it again
@@ -5106,26 +5107,28 @@ class TetherShell:
         self._status(f"Ranker: {text}", level)
         self._show_condition_model(self._molecule_list.currentRow())
 
-    def _resort_by_model(self, cid: str) -> None:
+    def _resort_by_model(self, cid: str) -> str:
         """Score condition ``cid`` by its model and sort every movie but the open one again.
 
         Each score keeps the name of the model that gave it, for a threshold reject (#1920).
         The first text of the dock follows the scores; the status bar is for the caller's
-        result (#2440).
+        result (#2440). Returns the sentence of that result about the order: a model can give
+        no trace a score, for example when its only movie is open (#2527).
         """
         from tether.gui.messages import Level
         from tether.services.ranking import PresortFit, combined_fit, model_scores
         from tether.services.ranking_reject import condition_model_identity
 
+        no_score = "It has given no trace a score yet; the movie that is open keeps its order."
         read = self._presort_read
         session = self._model_sessions.get(cid)
         if read is None or session is None or session.model is None:
-            return
+            return no_score
         try:
             scores = model_scores(session.model, read)
         except ValueError as exc:
             self._status(f"Ranker: the model cannot score this project: {exc}", Level.WARNING)
-            return
+            return no_score
         # The open movie is the one the curator was last in, also when a filter has cleared
         # the selection since; every one of its rows keeps its place.
         movie = self._open_movie
@@ -5136,7 +5139,8 @@ class TetherShell:
         }
         old = self._presort_fit
         models = dict.fromkeys(scores, condition_model_identity(session.model))
-        fit = combined_fit(read, old, {r: v for r, v in scores.items() if r not in keep}, models)
+        new = {r: v for r, v in scores.items() if r not in keep}
+        fit = combined_fit(read, old, new, models)
         if old is not None:  # the open movie keeps its scores and its places
             rank = {r: k for r, k in fit.rank_by_row.items() if r not in keep}
             score = {r: v for r, v in fit.score_by_row.items() if r not in keep}
@@ -5156,6 +5160,9 @@ class TetherShell:
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
         if self._ranker_panel is not None:
             self._ranker_panel.set_model(self._ranking_text())
+        if not new:
+            return no_score
+        return "The next movies are sorted by it; the movie that is open keeps its order."
 
     def _load_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Ranker dock: pick another model file for the selected molecule's condition."""
@@ -5218,13 +5225,10 @@ class TetherShell:
                 remember_model(new, self._curation_project)
             except Exception as exc:  # noqa: BLE001 - the model is in use; only the record failed
                 note = f" The project does not record it: {exc}."
-        self._resort_by_model(cid)
+        order = self._resort_by_model(cid)
         if self._retrain_movie is not None:
             self._offer_retrain(self._retrain_movie)  # it can say that this file is not loaded
-        self._status(
-            f"Ranker: the model of condition {cid} is {new.path}. The next movies are sorted by "
-            f"it; the movie that is open keeps its order.{note}"
-        )
+        self._status(f"Ranker: the model of condition {cid} is {new.path}. {order}{note}")
         self._show_condition_model(self._molecule_list.currentRow())
         return True
 

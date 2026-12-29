@@ -28,6 +28,8 @@ The first text of the dock follows the scores too (#2440):
 
 8. After a load or a retrain it names each model that gave a score of the list, and the movie
    that kept its order. With no score it claims no sort. It goes to the dock only.
+   The status bar and the line of a retrain claim no sort either, and **File order** and **Go to
+   recommended** stay off while no trace has a score (#2527).
 
 The controls and the records follow the sessions (#1897):
 
@@ -635,6 +637,10 @@ def _new_model(qtbot, shell, how: str, path: Path) -> None:
     assert not any(text in message.text for message in shell.messages.history[since:])
 
 
+_SORTED = "The next movies are sorted by it; the movie that is open keeps its order."
+_NO_SCORE = "It has given no trace a score yet; the movie that is open keeps its order."
+
+
 def _loaded(shell) -> str:
     (cid,) = [cid for cid, s in shell.model_sessions.items() if s.model is not None]
     return cid
@@ -660,6 +666,7 @@ def test_the_first_scores_replace_no_model_loaded(qtbot, shell, tmp_path, how) -
         "keeps its earlier order. In each movie with scores, the traces are in the ranker's "
         "order, best first, for this pass."
     )
+    assert _SORTED in shell.status_message and shell.file_order_box.isEnabled()
 
     # The text stays true in the next movie. The same model, loaded there, sorts the first one.
     _select(shell, movies.index(second))
@@ -744,6 +751,40 @@ def test_a_load_that_gives_no_score_claims_no_sort(qtbot, shell, tmp_path) -> No
     _new_model(qtbot, shell, "retrain", path)
     text = shell.ranker_panel.model_text
     assert text.startswith(f"Pre-sorted by an earlier model. {none} {kept}")
+    assert _NO_SCORE in shell.status_message and _SORTED not in shell.status_message
+    assert shell.file_order_box.isEnabled()  # the earlier scores still sort the list
+
+
+def _order_controls(shell) -> tuple[object, ...]:
+    """What the window says about the order of the list and about the recommended rows."""
+    box, action = shell.file_order_box, shell._act_go_recommended
+    return (
+        (box.isEnabled(), box.toolTip()),
+        (action.isEnabled(), action.toolTip()),
+        shell.molecule_view.order_text(),
+    )
+
+
+@pytest.mark.parametrize("how", ["load", "retrain"])
+def test_a_model_that_gives_no_score_leaves_the_order_controls_off(
+    qtbot, shell, tmp_path, how
+) -> None:
+    project, keys = ranked_store(tmp_path, movies=1, one_class=True)
+    path = _model_file(tmp_path)
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    before = _order_controls(shell)
+    assert before[2] == "in file order" and not shell.file_order_box.isEnabled()
+    if how == "retrain":
+        shell._curation_project.reject(keys[9])
+
+    _new_model(qtbot, shell, how, path)
+
+    # The only movie is the open one, so the model gave no trace a score.
+    assert _NO_SCORE in shell.status_message and _SORTED not in shell.status_message
+    assert _order_controls(shell) == before
+    assert shell.select_next_recommended() is None
+    assert "no ranker model has scored this list" in shell.status_message
 
 
 # --- 9. the controls follow the other writers and the lock (#1897) --------------------------
