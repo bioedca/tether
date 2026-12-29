@@ -341,6 +341,9 @@ class NapariMoviePanel:
         self._frame_callbacks: list[Callable[[int], object]] = []
         self._told: tuple[int, int] | None = None
         self._swapping = False
+        # The part in view as `fit_to_view` left it: while it is the same, nobody has moved the
+        # camera, and a canvas of another size gets the whole movie again (#2145).
+        self._fitted: tuple[float, ...] | None = None
         self._viewer.dims.events.current_step.connect(self._on_dims_step)
         self._expert = bool(expert)
         # The layers whose editable state the Simple level holds (#1949); weak, so a movie
@@ -612,7 +615,7 @@ class NapariMoviePanel:
                 self._switcher.blockSignals(False)
             if shape_changed:
                 # Re-fit the camera so a differently-sized movie is fully framed.
-                self._viewer.reset_view()
+                self.fit_to_view()
             if frame >= 0:
                 self._viewer.dims.set_current_step(0, min(frame, self.n_frames - 1))
         finally:
@@ -727,7 +730,7 @@ class NapariMoviePanel:
         fit.setText(FIT_LABEL)
         fit.setAccessibleName(FIT_LABEL)
         fit.setToolTip("Show the whole movie")
-        fit.clicked.connect(self._viewer.reset_view)
+        fit.clicked.connect(self.fit_to_view)
         row.addWidget(fit)
         layers = QToolButton()
         layers.setText(LAYER_CONTROLS_LABEL)
@@ -770,6 +773,11 @@ class NapariMoviePanel:
                 # widget, so the dock and the Tether window still get it.
                 event.ignore()
                 return True
+
+        # Last, so after napari has read the new size of the canvas.
+        qt_viewer.canvas._scene_canvas.events.resize.connect(
+            self._on_canvas_resize, position="last"
+        )
 
         self._key_filter = _CanvasKeys(window)
         # The canvas, the viewer and napari's main window each hand a key to napari's keymap.
@@ -1000,6 +1008,38 @@ class NapariMoviePanel:
         visual = self._qt_viewer.canvas.layer_to_visual[layer]
         _hide_idle_marker(layer, visual.node.selection_markers)
         return layer
+
+    # --- the whole movie in view (#2145) ----------------------------------------
+
+    def fit_to_view(self, _checked: bool = False) -> None:
+        """Show the whole movie, in the middle of the canvas and as large as it fits.
+
+        It stays so while the canvas changes its size, until the user, [`center_on`][] or
+        napari moves the camera.
+        """
+        self._viewer.reset_view()
+        # napari passes on only a zoom that differs from its last one, which the canvas had at
+        # another size. So the zoom goes to the canvas in any case.
+        self._qt_viewer.canvas.camera._on_zoom_change()
+        self._fitted = self._part_in_view()
+
+    def _part_in_view(self) -> tuple[float, ...]:
+        """Return the part of the movie that the camera shows: its left, bottom, width and height.
+
+        A pan or a zoom changes it, and a new size of the canvas does not.
+        """
+        rect = self._qt_viewer.canvas.view.camera.rect
+        return (rect.left, rect.bottom, rect.width, rect.height)
+
+    def _on_canvas_resize(self, _event: object = None) -> None:
+        """Fit the movie to the new size, if the camera is where the last fit left it.
+
+        A dock gets its height after its movie loads, and napari does not fit the movie again.
+        """
+        if self._fitted is None or min(self._viewer._canvas_size) < 1:
+            return
+        if np.allclose(self._part_in_view(), self._fitted):
+            self.fit_to_view()
 
     # --- round-trip navigation (#357, PRD §7.3, §5.2) ------------------------
 

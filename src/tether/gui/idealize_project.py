@@ -989,6 +989,7 @@ class _ConditionChoices:
             "idealize-project-conditions",
             "The conditions to fit",
         )
+        self.table.setItemDelegateForColumn(0, _check_box_delegate(self.table))
         for column, tip in enumerate(
             (
                 "Only a checked condition is fitted.",
@@ -1276,6 +1277,29 @@ def _table(columns: Sequence[str], name: str, accessible: str) -> QtWidgets.QTab
     header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(len(columns) - 1, QtWidgets.QHeaderView.ResizeMode.Stretch)
     return table
+
+
+def _check_box_delegate(table: QtWidgets.QTableWidget) -> QtWidgets.QStyledItemDelegate:
+    """Return a delegate that gives each box in a cell of *table* the frame of a check box.
+
+    Qt draws a box in a cell with the palette of the table, not with that of ``QCheckBox``, in
+    which the theme sets the color of the frame (#2500, #2520). Fusion makes the frame from
+    ``Window``, and nothing else that it draws in a cell has that color.
+    """
+    from pyqtgraph.Qt import QtGui, QtWidgets
+
+    group, window = QtGui.QPalette.ColorGroup, QtGui.QPalette.ColorRole.Window
+
+    class _CheckBoxFrames(QtWidgets.QStyledItemDelegate):
+        def initStyleOption(self, option: Any, index: Any) -> None:  # noqa: N802 (Qt override)
+            super().initStyleOption(option, index)
+            on = bool(option.state & QtWidgets.QStyle.StateFlag.State_Enabled)
+            boxes = QtWidgets.QApplication.palette("QCheckBox")
+            palette = QtGui.QPalette(option.palette)
+            palette.setColor(window, boxes.color(group.Active if on else group.Disabled, window))
+            option.palette = palette
+
+    return _CheckBoxFrames(table)
 
 
 def _fit_rows_in(table: QtWidgets.QTableWidget, most: int) -> None:

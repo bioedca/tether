@@ -14,6 +14,8 @@ Qt-free. The rules under test:
 6. ``default_model_path`` names a file beside the project that a file system can hold.
 7. A reference names the version that the session loaded, a save is refused when the project's lock
    changed hands since the training rows were read, and a failed release is tried again (#1897).
+8. A load of the file that the user chose first releases a lock that this window left on it. When
+   that fails again, the reason names no other session (#2529).
 """
 
 from __future__ import annotations
@@ -938,6 +940,48 @@ def test_a_release_that_cannot_read_the_lock_file_is_tried_again(
     sidecar.write_bytes(record)  # the share is back
     session.close()
     assert not session.release_pending and lock.read_lock(path) is None
+
+
+@pytest.mark.parametrize("state", ["back", "refused", "unreadable"])
+def test_a_load_first_releases_the_lock_that_the_old_session_left(
+    tmp_path, monkeypatch, state
+) -> None:
+    from tether.project import lock
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away")
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    old = ranking.ModelSession.open(cid, path, trust_file=True)
+    record = lock.lock_path(path).read_bytes()
+    with monkeypatch.context() as away:
+        away.setattr(lock, "release", refused)
+        old.close()
+        if state == "refused":
+            new, problem = ranking.load_chosen_model(old, cid, path, None, writable=True)
+    if state != "refused":
+        if state == "unreadable":
+            lock.lock_path(path).write_bytes(b"")
+        new, problem = ranking.load_chosen_model(old, cid, path, None, writable=True)
+    try:
+        assert problem is None and new.model is not None
+        assert new.owner is (state == "back")
+        if state == "back":
+            assert new.unavailable is None
+        else:
+            assert new.unavailable.startswith("Tether itself still has the model's lock")
+            new.unavailable = "the project's lock was lost"  # a later reason stays
+            lock.lock_path(path).write_bytes(record)
+            old.close()
+            assert not new.follow_release()
+            assert not new.owner and new.unavailable == "the project's lock was lost"
+    finally:
+        new.close()
+        old.close()
+    assert lock.read_lock(path) is None
 
 
 def test_a_lock_that_another_session_took_is_not_released_again(tmp_path) -> None:
