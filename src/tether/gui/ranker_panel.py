@@ -221,6 +221,7 @@ class RankerPanel:
         self._offer.setAccessibleName("Ranker retrain")
         self._outcome = ""
         self._standing: str | None = None
+        self._gap: str | None = None
         for label in (self._model, self._condition_model, self._offer, self._score, self._flags):
             label.setWordWrap(True)
             label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -306,12 +307,25 @@ class RankerPanel:
         """The line on the molecules that lack feature values, or ``None`` when it is hidden."""
         return self._missing.text
 
-    def set_missing(self, text: str | None) -> None:
-        """Show ``text`` and **Compute now**, or hide both (``None``), #1967."""
-        if text is None:
+    def set_missing(self, gap: str | None) -> None:
+        """Show that ``gap`` keeps values away and **Compute now**, or hide both (``None``), #1967.
+
+        ``gap`` is a clause such as "2 of 20 molecules have no feature values". The line leaves
+        it out while the model line above gives it as its reason (#2571).
+        """
+        self._gap = gap
+        self._show_missing()
+
+    def _show_missing(self) -> None:
+        """Show the line on the missing values as the model line above it needs it now."""
+        gap = self._gap
+        if gap is None:
             self._missing.hide()
+        elif f"Why: {gap}." in self.model_text:  # as values_refusal() gives it
+            self._missing.show("The ranker and Find similar traces read the feature values.")
         else:
-            self._missing.show(text)
+            said = f"{gap[0].upper()}{gap[1:]}"
+            self._missing.show(f"{said}. The ranker and Find similar traces read them.")
 
     def button(self, key: str) -> Any:
         """Return the ``QPushButton`` of an action.
@@ -363,6 +377,7 @@ class RankerPanel:
     def set_model(self, text: str) -> None:
         """Show ``text`` as the state of the ranker."""
         self._model.setText(_breakable(text))
+        self._show_missing()
 
     def show_molecule(self, score: float | None, values: Sequence[FeatureValue] | None) -> None:
         """Show one molecule: its score, its flags and its feature values.

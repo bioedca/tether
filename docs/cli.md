@@ -2452,7 +2452,7 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 | `--project PROJECT` | required | The `.tether` project that the plot reads. |
 | `--plot PLOT` | required | The plot: the name of a population function, such as `population_dwell_times`. |
 | `--series SPEC` | required | A series. Give it once for each series, in drawing order (note 1). |
-| `--model MODEL` | none | The idealization model that a model-derived plot reads. |
+| `--model MODEL` | none | The idealization model that a model-derived plot reads. The file also keeps the number of states and the time of its fit. |
 | `--state NAME=K` | none | A state option of the plot: `state`, `init_state` or `final_state`. Give it once for each option. |
 | `--efficiency {apparent,corrected}` | `apparent` | The FRET efficiency that a FRET-efficiency histogram is drawn in (note 3). |
 | `--rate-unit {s,frame}` | s⁻¹ where the frame time is verified, else per frame | The unit of the rates of `population_dwell_times` (note 4). |
@@ -2584,8 +2584,8 @@ The command follows the rules of the Analyze section:
   different frame times.
 - After [`tether finish-curation`](#tether-finish-curation), a series follows its choice for the
   undecided molecules.
-- The rejected molecules are drawn only when the composition was saved with *Exclude rejected*
-  off.
+- The rejected molecules are drawn only when the composition was saved with *Leave rejected
+  molecules out of analysis* off.
 
 There is one difference. When a project cannot give a series, the application leaves the series
 out and says so. The command writes no figure.

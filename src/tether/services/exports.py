@@ -729,7 +729,8 @@ def _in_project(composition: PlotComposition, project: Path) -> PlotComposition:
                 entry, selection=SavedSelection(chosen.name, str(project), keys, chosen.filter)
             )
         series.append(entry)
-    return replace(composition, project_path=str(project), series=tuple(series))
+    # The fit of the first project says nothing about the fit of this one (#2149).
+    return replace(composition, project_path=str(project), series=tuple(series), fit=None)
 
 
 def _set_version(project: Path, name: str, number: int | None) -> AnalysisSetVersion:

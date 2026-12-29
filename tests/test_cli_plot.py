@@ -286,6 +286,16 @@ def test_one_composition_is_drawn_for_other_projects(one, tmp_path, capsys) -> N
     assert not (tmp_path / "four.svg").exists()
 
 
+def test_a_plot_of_another_project_does_not_carry_the_fit_of_the_first(one, tmp_path) -> None:
+    composition = _saved(one, STATES_PLOT)
+    fit = read_composition(composition).fit
+    assert fit is not None  # the file names the fit of its own project (#2149)
+    assert _plot(composition, tmp_path / "same" / "fig.svg").composition.fit == fit
+    other = _store(tmp_path / "two", "two", "abb")
+    result = _plot(composition, tmp_path / "other" / "fig.svg", project=str(other))
+    assert result.composition.model_name == MODEL and result.composition.fit is None
+
+
 def test_the_project_of_the_composition_keeps_the_molecules_of_the_file(one, tmp_path) -> None:
     picked = PlotSeries("picked", SavedSelection("picked", str(one), ("one-0", "one-2")))
     composition = _saved(one, series=(series_text(picked),))

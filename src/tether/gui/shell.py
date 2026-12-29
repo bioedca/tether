@@ -1337,6 +1337,9 @@ class TetherShell:
         # panel's index of that movie; a movie that cannot be shown has no entry.
         self._movie_panel: Any | None = None
         self._movie_dock_widget: Any | None = None
+        # The /molecules row the project opened on, until the user goes to another row or to its
+        # spot: its movie shows whole, and a sort of the list leaves the view as it is (#2145).
+        self._opened_on: int | None = None
         self._movie_readers: list[Any] = []
         # The reader of each shown movie by ``movie_id``, with the place it was opened from,
         # so a rebuild of the panel keeps the readers of the movies whose place did not
@@ -1783,6 +1786,10 @@ class TetherShell:
         # dock area, which the sections share, so a section that shows again gets its own back,
         # on the next launch too (#2289).
         self._section_widths: dict[str, dict[Any, int]] = {}
+        # The height of each dock of a side area that several docks share, by object name, as
+        # the section last showed it. Qt divides the height anew each time docks come back
+        # (#2145).
+        self._section_heights: dict[str, dict[str, int]] = {}
         # The sections that have their widths now, and those whose widths a stored layout
         # gave: a dock built later leaves these as the user had them.
         self._fitted_sections: set[str] = set()
@@ -2475,7 +2482,7 @@ class TetherShell:
         The show/hide item of each other section's dock is hidden too, so the window's dock
         menu (a right click on the menu bar) cannot show a dock outside its section.
         """
-        self._keep_side_widths()
+        self._keep_dock_sizes()
         for other, docks in self._section_docks.items():
             if other == section_id:
                 continue
@@ -2557,7 +2564,7 @@ class TetherShell:
         default_area = getattr(QtCore.Qt.DockWidgetArea, area.qt_name)
         self._dock_default_area[dock_widget] = default_area
         if section_id == self._section:
-            self._keep_side_widths()
+            self._keep_dock_sizes()
         # A dock built after the stored layout was restored takes its stored place (#628);
         # a dock the layout does not know goes to its default area. Restore first:
         # addDockWidget drops the stored placeholder of a dock with the same name.
@@ -3046,6 +3053,10 @@ class TetherShell:
             open_mapping=lambda: self._channel_map.open_mapping(),
             # Add to the open project writes under the session lock (#352).
             publish=self.publish_extraction,
+            # The queue offers the single movies of the Import dock (#645).
+            import_movies=lambda: [
+                entry.donor.path for entry in self._import_page.entries if not entry.is_pair
+            ],
         )
         self._extraction.gate_destination(self.require)
         return self._extraction.widget
@@ -3802,6 +3813,7 @@ class TetherShell:
         from tether.gui.molecule_list import FILTER_ALL
 
         self._traces = list(traces)
+        self._opened_on = None
         self._store_rows = list(range(len(self._traces)))
         self._reset_presort()
         self._forget_similar()
@@ -4007,10 +4019,7 @@ class TetherShell:
         """Show in the Ranker dock which molecules lack feature values, with Compute now."""
         gap = self._feature_gap = self._feature_gap_text(path, needs_values)
         if self._ranker_panel is not None:
-            text = None
-            if gap is not None:
-                text = f"{gap[0].upper()}{gap[1:]}. The ranker and Find similar traces read them."
-            self._ranker_panel.set_missing(text)
+            self._ranker_panel.set_missing(gap)
 
     @property
     def feature_values_busy(self) -> bool:
@@ -4285,9 +4294,13 @@ class TetherShell:
 
     def _file_order_unavailable(self) -> str | None:
         """Why "File order" is off: the list has no scores, so it is in file order already."""
-        if self._presort_fit is not None:
+        if self._list_has_scores():
             return None
         return "Not available: the ranker has no scores for this list, so it is in file order."
+
+    def _list_has_scores(self) -> bool:
+        """Whether a trace of the list has a score: a model in use can give none (#2527)."""
+        return self._presort_fit is not None and bool(self._presort_fit.score_by_row)
 
     def _file_order(self) -> list[int]:
         return sorted(self._store_rows)
@@ -4331,7 +4344,7 @@ class TetherShell:
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
         self._traces = [by_store[row][0] for row in order]
-        ranked = self._presort_fit is not None and not self._file_order_box.isChecked()
+        ranked = self._list_has_scores() and not self._file_order_box.isChecked()
         view.set_stored_order_name("ranker order" if ranked else "file order")
         view.populate(
             [self._row_name(row, by_store[row][0]) for row in order],
@@ -4347,7 +4360,7 @@ class TetherShell:
 
     def _on_file_order_toggled(self, checked: bool) -> None:
         """Show the rows in file order, or in the ranker's order again; the scores stay."""
-        if self._presort_fit is None:
+        if not self._list_has_scores():
             return
         self._apply_list_order(self._file_order() if checked else None)
         self._status(
@@ -4498,10 +4511,17 @@ class TetherShell:
             self._lock_release_timer.start()
 
     def _retry_model_releases(self) -> bool:
-        """Release the model locks whose release failed; return whether none is left."""
+        """Release the model locks whose release failed; return whether none is left.
+
+        A session in use that waited for such a lock then takes it (#2529).
+        """
         waiting, self._unreleased_models = self._unreleased_models, []
         for session in waiting:
             self._close_model_session(session)
+        followed = [session.follow_release() for session in self._model_sessions.values()]
+        if any(followed):
+            self._show_condition_model(self._molecule_list.currentRow())
+            self._sync_ranker_controls()
         return not self._unreleased_models
 
     def _condition_of_row(self, row: int) -> str | None:
@@ -4685,7 +4705,7 @@ class TetherShell:
 
     def _recommend_unavailable(self) -> str | None:
         """Why **Go to recommended** is off: no model has scored the list (#642)."""
-        if self._presort_fit is not None:
+        if self._list_has_scores():
             return None
         return "Not available: no ranker model has scored this list, so nothing is recommended."
 
@@ -5077,11 +5097,8 @@ class TetherShell:
                     if (kind == "seed" or waiting) and outcome.value.seed is not None
                     else "retrained"
                 )
-                text = (
-                    f"Model of condition {cid} {done} and saved to {session.path}. The next "
-                    f"movies are sorted by it; the movie that is open keeps its order.{note}"
-                )
-                self._resort_by_model(cid)
+                order = self._resort_by_model(cid)
+                text = f"Model of condition {cid} {done} and saved to {session.path}. {order}{note}"
         waits = self._retrain_movie
         if waits is not None and not offered and self._condition_of_movie(waits) == cid:
             waits = None  # the offer that this retrain answered; Retrain model tries it again
@@ -5090,26 +5107,28 @@ class TetherShell:
         self._status(f"Ranker: {text}", level)
         self._show_condition_model(self._molecule_list.currentRow())
 
-    def _resort_by_model(self, cid: str) -> None:
+    def _resort_by_model(self, cid: str) -> str:
         """Score condition ``cid`` by its model and sort every movie but the open one again.
 
         Each score keeps the name of the model that gave it, for a threshold reject (#1920).
         The first text of the dock follows the scores; the status bar is for the caller's
-        result (#2440).
+        result (#2440). Returns the sentence of that result about the order: a model can give
+        no trace a score, for example when its only movie is open (#2527).
         """
         from tether.gui.messages import Level
         from tether.services.ranking import PresortFit, combined_fit, model_scores
         from tether.services.ranking_reject import condition_model_identity
 
+        no_score = "It has given no trace a score yet; the movie that is open keeps its order."
         read = self._presort_read
         session = self._model_sessions.get(cid)
         if read is None or session is None or session.model is None:
-            return
+            return no_score
         try:
             scores = model_scores(session.model, read)
         except ValueError as exc:
             self._status(f"Ranker: the model cannot score this project: {exc}", Level.WARNING)
-            return
+            return no_score
         # The open movie is the one the curator was last in, also when a filter has cleared
         # the selection since; every one of its rows keeps its place.
         movie = self._open_movie
@@ -5120,7 +5139,8 @@ class TetherShell:
         }
         old = self._presort_fit
         models = dict.fromkeys(scores, condition_model_identity(session.model))
-        fit = combined_fit(read, old, {r: v for r, v in scores.items() if r not in keep}, models)
+        new = {r: v for r, v in scores.items() if r not in keep}
+        fit = combined_fit(read, old, new, models)
         if old is not None:  # the open movie keeps its scores and its places
             rank = {r: k for r, k in fit.rank_by_row.items() if r not in keep}
             score = {r: v for r, v in fit.score_by_row.items() if r not in keep}
@@ -5140,6 +5160,9 @@ class TetherShell:
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
         if self._ranker_panel is not None:
             self._ranker_panel.set_model(self._ranking_text())
+        if not new:
+            return no_score
+        return "The next movies are sorted by it; the movie that is open keeps its order."
 
     def _load_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Ranker dock: pick another model file for the selected molecule's condition."""
@@ -5184,6 +5207,7 @@ class TetherShell:
             writable=writable,
             read_only_reason=self._curation_read_only_reason,
             trusted=self._trusted_models,
+            waiting=self._unreleased_models,
         )
         if new is None:  # the model in use stays, with its lock (#1897)
             self._status(f"Load model refused: {problem}", Level.WARNING)
@@ -5192,6 +5216,7 @@ class TetherShell:
         self._model_sessions[cid] = new
         if old is not None:
             self._close_model_session(old)
+            new.follow_release()  # that close can have released the lock
         if new.sha256 is not None:
             self._trusted_models.add(new.sha256)
         note = ""
@@ -5200,13 +5225,10 @@ class TetherShell:
                 remember_model(new, self._curation_project)
             except Exception as exc:  # noqa: BLE001 - the model is in use; only the record failed
                 note = f" The project does not record it: {exc}."
-        self._resort_by_model(cid)
+        order = self._resort_by_model(cid)
         if self._retrain_movie is not None:
             self._offer_retrain(self._retrain_movie)  # it can say that this file is not loaded
-        self._status(
-            f"Ranker: the model of condition {cid} is {new.path}. The next movies are sorted by "
-            f"it; the movie that is open keeps its order.{note}"
-        )
+        self._status(f"Ranker: the model of condition {cid} is {new.path}. {order}{note}")
         self._show_condition_model(self._molecule_list.currentRow())
         return True
 
@@ -5318,8 +5340,11 @@ class TetherShell:
             if advisory.report is None
             else "the drift check found no drift"
         )
-        self._status(
-            f"Ranker: seed of condition {cid} from condition {source.condition_id}: {verdict}"
+        if advisory.needs_values:  # the advisory names Compute now, so the dock shows it
+            self._show_feature_gap(self._project_path, True)
+        self._messages.post(
+            f"Ranker: seed of condition {cid} from condition {source.condition_id}: {verdict}",
+            details=() if advisory.detail is None else (advisory.detail,),
         )
         return dialog
 
@@ -6732,10 +6757,12 @@ class TetherShell:
         self._roundtrip_site_of_row = {row: site for site, row in enumerate(rows)}
         self._wire_frame_link(panel)
 
-    def _focus_movie(self, row: int) -> bool:
+    def _focus_movie(self, row: int, *, opened: bool = False) -> bool:
         """Show list row ``row``'s molecule in the movie panel; ``False`` if it has no spot.
 
-        With no panel, the movie switcher names the molecule's movie instead (#2346).
+        The row that the project opens on (``opened``) shows in the whole movie (#2145), any
+        other one with its spot in the middle. With no panel, the movie switcher names the
+        molecule's movie instead (#2346).
         """
         if self._movie_panel is None:
             listed = self._movie_switcher.findData(self._traces[row].movie_id)
@@ -6743,12 +6770,29 @@ class TetherShell:
                 self._movie_switcher.blockSignals(True)
                 self._movie_switcher.setCurrentIndex(listed)
                 self._movie_switcher.blockSignals(False)
+        # By the /molecules row: a molecule key can name two rows (§7.10).
+        store_row = self._store_row(row)
+        if opened:
+            self._opened_on = store_row
+        elif self._opened_on != store_row:
+            self._opened_on = None
         navigator = self._roundtrip
         site = self._roundtrip_site_of_row.get(row)
         if navigator is None or site is None:
             return False
+        panel = self._movie_panel
         try:
+            if (
+                self._opened_on is not None
+                and not opened
+                and navigator.movie_ids[panel.active_index] == navigator.index.site(site).movie_id
+            ):
+                # The list was sorted or the movies were read again: nobody chose a row, so a
+                # view that the user has moved stays.
+                return True
             navigator.focus_molecule(site)
+            if self._opened_on is not None:
+                panel.fit_to_view()
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, report the cause
             self._status(f"Movie jump failed: {exc}")
             return False
@@ -6768,6 +6812,7 @@ class TetherShell:
         if row not in self._roundtrip_site_of_row:
             self._unavailable(feature, f"{label} has no spot in a movie shown here")
             return
+        self._opened_on = None
         if not self._focus_movie(row):
             return
         if self._movie_dock_widget is not None:
@@ -6795,6 +6840,7 @@ class TetherShell:
         A spot of a molecule the filter hides shows every molecule first (#630), so the
         selected molecule is always one the list shows and no key acts on a hidden row.
         """
+        self._opened_on = None
         self._selecting_from_movie = True
         try:
             self._select_shown(self._roundtrip_rows[site])
@@ -7256,7 +7302,7 @@ class TetherShell:
         hidden = self._section_hidden_docks()
         # A dock not built in this session keeps its stored place in Qt's state.
         docks = self._window_dock_names() | self._stored_docks
-        self._keep_side_widths()
+        self._keep_dock_sizes()
         sides = {area: side.value for side, area in self._side_areas().items()}
         widths = {
             section: {sides[area]: width for area, width in areas.items()}
@@ -7270,6 +7316,7 @@ class TetherShell:
                 section_hidden=hidden,
                 docks=docks,
                 side_widths=widths,
+                dock_heights=self._section_heights,
             )
         )
 
@@ -7324,6 +7371,9 @@ class TetherShell:
         self._section_widths = {
             section: {areas[side]: sides[side] for side in areas if side in sides}
             for section, sides in widths.items()
+        }
+        self._section_heights = {
+            section: dict(docks) for section, docks in stored.dock_heights.items()
         }
         self._stored_sections = set(self._section_widths)
         self._stored_section_hidden = set(stored.section_hidden)
@@ -7416,6 +7466,7 @@ class TetherShell:
         )
         every_dock = {dock.objectName() for docks in self._section_docks.values() for dock in docks}
         self._section_widths = {}
+        self._section_heights = {}
         self._fitted_sections = set()
         self._stored_sections = set()
         self._enforce_sections(shown_by_section=every_dock)
@@ -7427,16 +7478,17 @@ class TetherShell:
         self._fit_section_docks(self._section)
 
     def _fit_section_docks(self, section_id: str) -> None:
-        """Give the docks of ``section_id`` the widths they had, or the room they need (#1933).
+        """Give the docks of ``section_id`` the sizes they had, or the room they need (#1933).
 
         It runs each time the section shows in a shown window: before that, Qt has no sizes
         for the docks. A section that has shown before, in this session or in the one of the
-        stored layout, gets its widths back (#2289). For any other, each side dock area takes
-        its widest dock's need, as far as the window has the room: the window keeps its size,
-        which `_first_size` chose for these docks (#2144). The docks stacked in one area share
-        its height as their controls ask. A dock the user floated keeps its size. In Curate the
-        page holds the traces, so it also keeps at least half of the window (#1954). A section
-        whose docks wait for a project is fitted once they show (#1931).
+        stored layout, gets its widths (#2289) and heights (#2145) back. For any other, each
+        side dock area takes its widest dock's need, as far as the window has the room: the
+        window keeps its size, which `_first_size` chose for these docks (#2144). The docks
+        stacked in one area share its height as their controls ask. A dock the user floated
+        keeps its size. In Curate the page holds the traces, so it also keeps at least half of
+        the window (#1954). A section whose docks wait for a project is fitted once they show
+        (#1931).
         """
         from pyqtgraph.Qt import QtCore
 
@@ -7449,6 +7501,7 @@ class TetherShell:
             self._section_widths[CURATE_SECTION] = self._side_widths(section_id)
         if section_id in self._section_widths:
             self._set_side_widths(section_id, self._section_widths[section_id])
+            self._set_dock_heights(section_id)
             return
         stacks = self._side_stacks(section_id)
         widths = {
@@ -7585,12 +7638,12 @@ class TetherShell:
             for area, stack in self._side_stacks(section_id).items()
         }
 
-    def _keep_side_widths(self) -> None:
-        """Keep the widths the current section shows with, the user's own included (#1933).
+    def _keep_dock_sizes(self) -> None:
+        """Keep the sizes the current section's docks show with, the user's own too (#1933).
 
         Read as the section is left, as a dock joins it, as a project closes, before its docks
         go (#1931), and as the layout is stored. A side whose docks are all closed keeps the
-        width it had.
+        width it had, and a dock alone in its area the height it had beside others (#2145).
         """
         if (
             self._section in self._fitted_sections
@@ -7601,6 +7654,53 @@ class TetherShell:
                 **self._section_widths.get(self._section, {}),
                 **self._side_widths(self._section),
             }
+            self._keep_dock_heights()
+
+    def _keep_dock_heights(self) -> None:
+        """Keep the heights of the docks of the current section that share a side area (#2145).
+
+        While a dock is missing, for example Movie in a project without a movie, the others
+        have its room too. They keep only what they have beside it, so that it fits again.
+        """
+        kept = self._section_heights.setdefault(self._section, {})
+        stacks = [s for s in self._side_stacks(self._section).values() if len(s) > 1]
+        # The front dock of a tab group stands for all of them.
+        groups = {
+            dock: [d.objectName() for d in (dock, *self._window.tabifiedDockWidgets(dock))]
+            for stack in stacks
+            for dock in stack
+        }
+        missing = kept.keys() - {name for names in groups.values() for name in names}
+        for stack in stacks:
+            heights = [self._stacked_height(dock) for dock in stack]
+            before = [kept.get(dock.objectName(), 0) for dock in stack]
+            if missing and all(before):
+                heights = [round(height * sum(before) / sum(heights)) for height in heights]
+            for dock, height in zip(stack, heights, strict=True):
+                kept.update(dict.fromkeys(groups[dock], height))
+
+    def _stacked_height(self, dock: Any) -> int:
+        """Return the height Qt counts for ``dock`` in its area: its own and its tabs'."""
+        return dock.height() + sum(bar.height() for bar in self._tab_bars(dock))
+
+    def _set_dock_heights(self, section_id: str) -> None:
+        """Give the docks that share a side area their heights back, as shares of it (#2145).
+
+        An area with a dock that never showed beside others keeps the heights Qt gave it.
+        """
+        from pyqtgraph.Qt import QtCore
+
+        kept = self._section_heights.get(section_id, {})
+        for stack in self._side_stacks(section_id).values():
+            if len(stack) < 2 or any(dock.objectName() not in kept for dock in stack):
+                continue
+            wanted = [kept[dock.objectName()] for dock in stack]
+            room = sum(self._stacked_height(dock) for dock in stack)
+            self._window.resizeDocks(
+                stack,
+                [height * room // sum(wanted) for height in wanted],
+                QtCore.Qt.Orientation.Vertical,
+            )
 
     def _set_side_widths(self, section_id: str, widths: dict[Any, int]) -> None:
         """Give each side dock area of ``section_id`` its width in ``widths``."""
@@ -8193,6 +8293,10 @@ class TetherShell:
         # Then the molecule selected when this project was last closed here, and the
         # project goes to the top of File -> Open recent (#628).
         self._resume_position()
+        # Nobody has chosen a molecule yet, so the movie shows whole (#2145).
+        row = self._molecule_list.currentRow()
+        if 0 <= row < len(self._traces):
+            self._focus_movie(row, opened=True)
         # The ranker scores the molecules on a worker; the list stays in file order until the
         # scores arrive, then sorts once (#639).
         self._start_presort(Path(proj_path))
@@ -8822,7 +8926,7 @@ class TetherShell:
         self._readiness_refresh_timer.stop()
         self._held_reads.clear()
         self._stop_movie_job()
-        self._keep_side_widths()
+        self._keep_dock_sizes()
         self._reset_movie_panel()
         for dock_attr, widget_attr in (
             ("_overlap_dock", "_overlap_dock_widget"),
