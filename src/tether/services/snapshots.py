@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
     from tether.analysis.plot_export import PlotExportResult
     from tether.services.compositions import PlotComposition
+    from tether.services.plots import PlotOutcome
 
 __all__ = [
     "ExportedResult",
@@ -61,10 +62,11 @@ __all__ = [
 
 @dataclass(frozen=True)
 class ExportedResult:
-    """What [`export_result`][] wrote: the files and the snapshot."""
+    """What [`export_result`][] wrote: the files and the snapshot, and what it drew."""
 
     files: PlotExportResult
     snapshot: ResultSnapshot
+    outcome: PlotOutcome
 
 
 def _version_of(project: Project, composition: PlotComposition) -> AnalysisSetVersion:
@@ -133,6 +135,7 @@ def export_result(
     *,
     formats: tuple[str, ...] | None = None,
     dpi: int | None = None,
+    overwrite: bool = True,
     created_utc: str | None = None,
     write_guard: Callable[[], None] | None = None,
 ) -> ExportedResult:
@@ -143,7 +146,7 @@ def export_result(
     frame times come from the version. ``formats``, ``dpi`` and ``created_utc`` are those of
     [`export_figure`][tether.analysis.plot_export.export_figure]. The data tables are always
     written. Files with the same names are replaced, and they are put back when the snapshot
-    cannot be stored.
+    cannot be stored. Without ``overwrite``, such a file is refused.
 
     Raises
     ------
@@ -155,6 +158,8 @@ def export_result(
     CommandFailed
         The plot cannot be drawn, for example because the data changed since the freeze, or
         the drawn project changed while the figure was drawn. Nothing is written.
+    FileExistsError
+        Without ``overwrite``, a file with one of the names exists. Nothing is written.
     TimeoutError
         Another export to the same names did not end in time. Nothing is written.
     tether.project.lock.LockedError
@@ -169,6 +174,7 @@ def export_result(
         _destination_guard,
         _drop,
         _place,
+        _refuse_existing,
         _undo,
     )
 
@@ -256,7 +262,10 @@ def export_result(
         # One export at a time uses these names, until its snapshot is stored or its files are
         # put back: a snapshot never describes the files of another export.
         with _destination_guard(stem):
-            kept, placed = _place([(p, stem.with_name(p.name)) for p in written], staged.stem)
+            targets = [stem.with_name(p.name) for p in written]
+            if not overwrite:
+                _refuse_existing(targets)
+            kept, placed = _place(list(zip(written, targets, strict=True)), staged.stem)
             try:
                 snapshot = save_result_snapshot(
                     project,
@@ -278,4 +287,4 @@ def export_result(
                 _undo(kept, placed)
                 raise
             _drop(kept)
-    return ExportedResult(files, snapshot)
+    return ExportedResult(files, snapshot, outcome)

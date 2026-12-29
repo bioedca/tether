@@ -403,6 +403,9 @@ The better fix is to [fit the stale molecules again](idealize.md#after-you-chang
    the folder of the project, or of your last figure.
 3. If files with that name exist, Tether names them all and asks before it replaces them. On
    macOS, the save dialog also asks if the name that you give has an ending.
+4. Give each figure its own name. Tether deletes nothing, so the CSV files of an earlier figure
+   with the same name stay. The new provenance file does not describe them. Tether names these
+   files in the question and after the export.
 
 A name such as `movie-dwell-time-survival` gives four files:
 
@@ -466,6 +469,21 @@ not know.
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
 [`tether open-composition`](../cli.md#tether-open-composition).
+
+### Draw a saved composition from the command line
+
+[`tether plot`](../cli.md#tether-plot) draws a composition file without the application. It writes
+the figure that **Export figure…** writes, with the same provenance file. For example,
+`tether plot dwell.json -o dwell.pdf` writes `dwell.pdf` and `dwell.provenance.json`.
+
+To make the same figure for another project, name that project before the output:
+`tether plot dwell.json day2.tether -o day2.pdf`. Each selection is then its filter, run in that
+project. A selection that is only a list of molecules, such as a selected part of a plot, has no
+filter. Tether refuses to draw it for another project.
+
+To draw a frozen version of an analysis set, add `--set` and the name of the set. Tether also
+stores a [result snapshot](../reference/exports.md#a-figure-with-its-result-snapshot) in the
+project.
 
 ## 2. Make and save all three plots
 

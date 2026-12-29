@@ -213,7 +213,14 @@ from tether.services.compositions import (
     fit_text,
     series_text,
 )
-from tether.services.exports import error_text, export_plot, figure_files, figure_stem
+from tether.services.exports import (
+    error_text,
+    export_plot,
+    figure_files,
+    figure_stem,
+    files_left_behind,
+    left_behind_text,
+)
 from tether.services.notices import APPARENT_E_GUIDE, apparent_e_warning
 from tether.services.plots import (
     ALL_MOLECULES,
@@ -2629,7 +2636,8 @@ class AnalysisSection:
         ``path`` is the stem of the files; the ending of one of them is taken off
         ([`figure_stem`][tether.services.exports.figure_stem]). ``created_utc`` fixes the time
         of the stamp. Returns the result, or ``None`` when nothing was written; the notice
-        under the buttons says which files, or why.
+        under the buttons says which files, or why. It also names the files of an earlier figure
+        that stay ([`files_left_behind`][tether.services.exports.files_left_behind]).
         """
         if self._project is None or self._figure_copy is None:
             self._notice.setText(f"No figure was exported: {self._outcome.missing}")
@@ -2643,10 +2651,13 @@ class AnalysisSection:
         self._export_folder = result.stem.absolute().parent
         self._folder_button.setToolTip(str(self._export_folder))
         self._folder_button.setVisible(True)
-        self._notice.setText(
+        exported = (
             f"Exported the figure to {', '.join(p.name for p in result.paths.values())}, "
             f"with {result.provenance_path.name}."
         )
+        written = [*result.paths.values(), *result.data_paths.values()]
+        left = files_left_behind(result.stem, written)
+        self._notice.setText(f"{exported} {left_behind_text(result.stem, left)}".rstrip())
         return result
 
     def _ask_export(self) -> None:
@@ -2668,13 +2679,15 @@ class AnalysisSection:
         )
         if not path:
             return
-        taken = [p.name for p in figure_files(figure_stem(path)) if p.exists()]
+        stem = figure_stem(path)
+        taken = [p.name for p in figure_files(stem) if p.exists()]
         if taken:
+            left = left_behind_text(stem, files_left_behind(stem, figure_files(stem)))
             buttons = QtWidgets.QMessageBox.StandardButton
             answer = QtWidgets.QMessageBox.question(
                 self._widget,
                 EXPORT_FIGURE_TITLE,
-                f"Replace {', '.join(taken)} in {figure_stem(path).parent}?",
+                f"Replace {', '.join(taken)} in {stem.parent}?" + (f"\n\n{left}" if left else ""),
                 buttons.Yes | buttons.No,
                 buttons.No,
             )

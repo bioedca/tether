@@ -28,6 +28,7 @@ from tether.services import (
     curation_finish,
     deeplasi,
     deposit,
+    exports,
     extract,
     feature_values,
     handoff,
@@ -348,6 +349,13 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=compositions.OpenCompositionResult,
         run=compositions.run_open,
         summary="open a saved plot composition and name each series that cannot be found",
+    ),
+    ServiceCommand(
+        name="plot",
+        request_type=exports.PlotRequest,
+        result_type=exports.PlotResult,
+        run=exports.run_plot,
+        summary="draw a saved plot composition and write it as a PDF, SVG or PNG file",
     ),
     ServiceCommand(
         name="hand-off",
