@@ -2913,6 +2913,7 @@ def reextract_movie(
                 registration_map=extracted.reg_map,
                 settings=settings,
                 match_px=match_px,
+                halves_exchanged=exchange_halves_of is not None,
             )
             _record_generation_inputs(
                 stage,

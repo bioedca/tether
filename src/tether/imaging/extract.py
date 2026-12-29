@@ -1017,6 +1017,7 @@ def write_generation(
     registration_map: RegistrationMap | None = None,
     settings: Mapping[str, Any] | None = None,
     match_px: float | None = None,
+    halves_exchanged: bool = False,
 ) -> tuple[Generation, list[str]]:
     """Write a new generation of a movie the project already holds (#921, ADR-0136).
 
@@ -1040,7 +1041,9 @@ def write_generation(
     When the donor half and the acceptor half of the frame are exchanged between the two
     generations (#1953), the same molecule has its new donor position in the half where its
     acceptor was. A new donor position is then compared with the previous acceptor position,
-    and ``match_px`` defaults to `EXCHANGED_MATCH_PX`.
+    and ``match_px`` defaults to `EXCHANGED_MATCH_PX`. ``halves_exchanged`` says that the
+    caller made that exchange. Without it, the two halves are compared by where they lie, and
+    two halves of which one holds the other are then no exchange.
 
     Corrections, bleach frames and the ML class start again from their not-computed
     sentinels (ADR-0016). A feature cache with a row for a previous molecule is dropped.
@@ -1116,7 +1119,7 @@ def write_generation(
             "movie_pair" in profile
             for profile in (previous.inputs.get("options") or {}, settings or {})
         )
-        exchanged = not pair and _halves_exchanged(stored_movie, movie_row[0])
+        exchanged = halves_exchanged or (not pair and _halves_exchanged(stored_movie, movie_row[0]))
         if match_px is None:
             match_px = EXCHANGED_MATCH_PX if exchanged else GENERATION_MATCH_PX
         match_px = float(match_px)

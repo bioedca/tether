@@ -28,7 +28,11 @@ import numpy as np  # noqa: E402
 import tifffile  # noqa: E402
 
 from tether.gui.tasks import CancelToken, TaskCancelled  # noqa: E402
-from tether.imaging.calibrate import read_calibration  # noqa: E402
+from tether.imaging.calibrate import (  # noqa: E402
+    fit_registration_map,
+    read_calibration,
+    save_map,
+)
 from tether.imaging.extract import (  # noqa: E402
     EXCHANGED_MATCH_PX,
     read_molecules,
@@ -37,6 +41,7 @@ from tether.imaging.extract import (  # noqa: E402
 from tether.imaging.layout import ChannelLayout, read_layout_record  # noqa: E402
 from tether.imaging.map_asset import load_map_asset, save_project_map  # noqa: E402
 from tether.imaging.recipe import ChannelRecipe  # noqa: E402
+from tether.imaging.split import ChannelGeometry  # noqa: E402
 from tether.io.generations import (  # noqa: E402
     GENERATION_MATCH_PX,
     active_generation,
@@ -271,6 +276,40 @@ def test_a_map_file_is_used_again_from_the_project(tmp_path: Path) -> None:
     back = read_calibration(project, _exchange(project, movie).extraction.calibration_id)
     assert "halves_exchanged" not in back.provenance
     assert back.reference_geometry == used.reference_geometry
+
+
+@pytest.mark.parametrize("wide", ["acceptor", "donor"])
+def test_a_channel_that_holds_the_other_one_is_exchanged(tmp_path: Path, wide: str) -> None:
+    """A map can cut a channel that holds all of the other one, so where they lie says nothing."""
+    whole = ChannelGeometry(crop=(1, 1, *_SHAPE))
+    sides = {"donor": (1, 1, 124, 64), "acceptor": (1, 65, 124, 128)}
+    parts = {name: ChannelGeometry(crop=crop) for name, crop in sides.items()} | {wide: whole}
+    corner = {name: np.array(part.crop[1::-1]) - 1.0 for name, part in parts.items()}
+    save_map(
+        fit_registration_map(
+            _DONOR - corner["donor"],
+            _DONOR + _OFFSET + [_HALF, 0] - corner["acceptor"],
+            reference_channel=1,
+            moving_channel=2,
+            reference_geometry=parts["donor"],
+            moving_geometry=parts["acceptor"],
+        ),
+        tmp_path / "map.npz",
+    )
+    movie, project = _movie(tmp_path), tmp_path / "experiment.tether"
+    extract_movie(movie, project, options=_options(), map_path=tmp_path / "map.npz")
+    keys, regions = _keys(project), _regions(project)
+    before = read_molecules(project)
+    assert len(keys) == len(_DONOR)
+
+    summary = _exchange(project, movie)
+
+    assert _regions(project) == regions[::-1]
+    assert (summary.n_carried, summary.generation.match_px) == (len(keys), EXCHANGED_MATCH_PX)
+    after = {_text(row["molecule_key"]): row for row in read_molecules(project)}
+    for row in before:  # each key is on the spot that was its acceptor
+        new = after[_text(row["molecule_key"])]
+        np.testing.assert_allclose(new["donor_xy"], row["acceptor_xy"], atol=2.0)
 
 
 def test_the_saved_file_of_an_exchanged_map_names_that_map_only(tmp_path: Path) -> None:
