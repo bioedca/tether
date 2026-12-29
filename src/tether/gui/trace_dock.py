@@ -2675,9 +2675,11 @@ class TraceDock:
         if axis.labelUnits == units:
             return  # the label says that already, and would be laid out anew
         # A lag in frames is a count: no SI prefix ("kframes", or "mframes" from a short axis
-        # in seconds). pyqtgraph works a prefix out also while it is off, so no range takes one.
-        axis.setLabel("Lag", units=units, siPrefixEnableRanges=None if seconds else ())
+        # in seconds). pyqtgraph works a prefix out even as it turns them off, except for a
+        # label that is hidden; setLabel shows it again.
+        axis.showLabel(False)
         axis.enableAutoSIPrefix(seconds)
+        axis.setLabel("Lag", units=units)
 
     def _render_crosscorr(self) -> None:
         """Draw the cross-correlation on the lag axis of the current time mode.
