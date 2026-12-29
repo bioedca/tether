@@ -176,19 +176,33 @@ comment.
 ### Run the tests
 
 `pytest` is **not** in the base lock. CI installs it explicitly, so a freshly restored
-environment needs the same step before it can run the tests. The install line below also names
+environment needs the same step before it can run the tests. The same is true of `pytest-xdist`,
+which runs the tests in parallel workers. The install line below also names
 `markdown-it-py`. That is the dev-only CommonMark parser with which the agent scripts under
 `.agents/bin/` read issue bodies (ADR-0066). The lock already carries that exact version, so on a
-restored environment the install changes nothing.
+restored environment that part of the install changes nothing.
 
 Run the **small-fixture** test suite locally. The GUI tests run headless with
 `QT_QPA_PLATFORM=offscreen`.
 
 ```bash
-python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0"
+python -m pip install "pytest==9.1.1" "pytest-qt==4.5.0" "markdown-it-py==4.2.0" "pytest-xdist==3.9.0"
 
-# exactly what the required `test` matrix runs (see Test tiers below)
-QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
+# the tests that the required `test` matrix runs (see Test tiers below)
+QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n 3 --dist load --max-worker-restart 0
+```
+
+The options from `-n 3` to the end of the line run the tests in three `pytest-xdist` workers. The
+Linux and macOS jobs of CI do the same. The Windows job starts nine workers, and three of them
+work at a time. A worker can use about 3 GB of memory. If your computer has less than 16 GB, use a
+smaller number, for example `-n 2`. The order of the tests is different in each run.
+
+To debug a test, run the tests in one process. For that, change `-n 3` to `-n 0`, or leave out
+the options from `-n 3` to the end of the line. The debugger option `--pdb` and the output option
+`-s` need one process. For one module, give its path in place of the `-m` option:
+
+```bash
+QT_QPA_PLATFORM=offscreen pytest tests/test_gui_theme.py --pdb
 ```
 
 The large and gated fixtures run only in the scheduled `large-fixtures.yml` tier. The required
@@ -214,16 +228,16 @@ Four of those tiers have their own workflow. The fifth runs in no CI job at all.
 | `workstation` | private laboratory data (`$TETHER_PRIVATE_DATA`) | no CI job — `scripts/workstation/run_private_checks.py` on the maintainer's workstation ([ADR-0071](docs/adr/0071-private-data-checks-run-from-a-workstation-task.md)) |
 
 ```bash
-# The required matrix, verbatim — ci.yml runs this on all three OSes
+# The required matrix — ci.yml runs this on Linux and macOS, and with nine workers on Windows
 # (Linux wraps it in `xvfb-run -a`; QT_QPA_PLATFORM=offscreen is the local equivalent).
-QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
+QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n 3 --dist load --max-worker-restart 0
 
 QT_QPA_PLATFORM=offscreen pytest -m gui    # just the GUI tier
 
 # Skip Qt. The optional tiers must be excluded here too — `not gui` on its own still
 # selects deep/sidecar/large/reference_download, and the deep tests import torch, which
 # the base lock does not carry.
-pytest -m "not gui and not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
+pytest -m "not gui and not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n 3 --dist load --max-worker-restart 0
 ```
 
 The keyboard-shortcut tests of the shell in `tests/test_shell_basics.py` need a window that the
@@ -329,7 +343,7 @@ see the numbers locally, run these commands:
 
 ```bash
 python -m pip install "coverage==7.17.2"
-QT_QPA_PLATFORM=offscreen coverage run -m pytest -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"
+QT_QPA_PLATFORM=offscreen coverage run -m pytest -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n 3 --dist load --max-worker-restart 0
 coverage json -o coverage.json && python scripts/check_coverage_floors.py coverage.json
 ```
 
