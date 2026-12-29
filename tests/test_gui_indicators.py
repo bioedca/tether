@@ -262,6 +262,96 @@ def test_a_cancel_asked_elsewhere_shows_on_the_button_and_calls_nothing(qapp, qt
     busy.stop()
 
 
+def test_a_running_task_leaves_the_rest_of_the_status_bar_to_the_message(
+    qapp, qtbot, monkeypatch
+) -> None:
+    # The indicator took half of the free width, so a message that fits was cut (#2569).
+    from tether.gui.shell import TetherShell
+
+    monkeypatch.setattr(indicators, "prefers_reduced_motion", lambda: True)
+
+    def settle() -> None:
+        for _ in range(6):  # the layout, then the message that is fitted to it
+            qapp.processEvents()
+
+    def assert_as_wide_as_needed(busy, name: str, button_text: str) -> None:
+        button = busy.cancel_button
+        assert busy.isVisible() and button.isVisible() and button.text() == button_text
+        assert busy.width() == busy.sizeHint().width()
+        assert button.width() == button.sizeHint().width()
+        assert busy.label.text() == name
+        assert busy.label.width() >= busy.label.sizeHint().width()
+
+    with TetherShell() as shell:
+        qtbot.addWidget(shell.window)
+        shell.show()
+        settle()
+        shell.window.resize(1500, 900)
+        settle()
+        assert shell.window.width() == 1500
+        free = shell.messages.message_width()
+        metrics = shell.window.statusBar().fontMetrics()
+        fit, movie, ranker = shell.busy_indicator, shell.movie_indicator, shell._rank_indicator
+        names = {fit: "Fitting", movie: "Locating", ranker: "Training"}
+        for running in ((fit,), (movie,), (ranker,), (fit, movie), (fit, ranker)):
+            for fraction in (None, 0.4):
+                for busy in running:
+                    busy.start(names[busy])
+                    busy.offer_cancel(lambda: None)
+                    if fraction is not None:
+                        busy.set_progress(fraction)
+                for button_text in ("Cancel", "Cancelling…"):
+                    settle()
+                    for busy in running:
+                        assert_as_wide_as_needed(busy, names[busy], button_text)
+                        assert busy.progress_row.isVisible() is (fraction is not None)
+                    # A message as long as the room beside them, with 12 px each for spacing.
+                    room = free - sum(busy.sizeHint().width() + 12 for busy in running)
+                    message = "i" * (room // metrics.horizontalAdvance("i"))
+                    while metrics.horizontalAdvance(message) > room:
+                        message = message[:-1]
+                    shell.messages.post(message)
+                    settle()
+                    assert shell.messages.shown_text == message
+                    for busy in running:
+                        busy.cancel_button.click()
+                for busy in running:
+                    busy.stop()
+
+
+def test_the_indicator_of_a_page_keeps_its_width_and_its_place(qapp, qtbot) -> None:
+    from tether.gui.mapping_page import MappingPage
+    from tether.gui.shell import TetherShell
+
+    def assert_beside(button, busy) -> None:
+        for fraction in (None, 0.4):
+            busy.start("Working")
+            busy.offer_cancel(lambda: None)
+            if fraction is not None:
+                busy.set_progress(fraction)
+            for _ in range(6):
+                qapp.processEvents()
+            assert busy.isVisible() and busy.width() == busy.sizeHint().width()
+            assert 0 < busy.geometry().left() - button.geometry().right() <= 20
+            busy.stop()
+
+    with TetherShell() as shell:
+        qtbot.addWidget(shell.window)
+        shell.show()
+        shell.set_section("prepare")
+        shell.window.resize(1500, 900)
+        assert_beside(shell.extraction.extract_button, shell.extraction.preview_busy)
+        page = MappingPage(
+            fit=lambda _request: False,
+            choose_output=lambda _source: None,
+            status=lambda _message: None,
+            window=shell.window,
+        )
+        page.show()
+        assert_beside(page.fit_button, page._busy)
+        page.close()
+
+
 # --- the progress row --------------------------------------------------------------
 
 

@@ -534,7 +534,10 @@ def test_the_dock_says_why_a_new_model_file_refused_and_loads_it(
     assert shell.load_model_file(model_b)
     assert "unavailable" not in panel.offer_text, panel.offer_text  # it is on now
     assert f"the model of condition {cond_b} on the labels" in panel.offer_text
-    assert "the next movies are sorted" in shell.window.statusBar().currentMessage().lower()
+    # The only movie of the condition is open, so the load gave no trace a score (#2527).
+    message = shell.window.statusBar().currentMessage()
+    assert str(model_b) in message and "It has given no trace a score yet" in message, message
+    assert "sorted by it" not in message, message
     assert f"Model loaded from {model_b}" in panel.condition_model_text
     assert panel.button("retrain").isEnabled(), panel.button("retrain").toolTip()
     assert "has a model" in panel.button("seed").toolTip()
@@ -598,6 +601,11 @@ def test_an_unflagged_seed_is_used_without_a_warning(qtbot, shell, tmp_path) -> 
     text = shell.ranker_panel.condition_model_text
     assert f"Seeded from condition {cond_a}" in text, text
     assert not shell.ranker_panel.button("seed").isEnabled()  # B has a model now
+    # The only movie of B is open, so its model gave no trace a score (#2527).
+    offer = shell.ranker_panel.offer_text.splitlines()[0]  # a standing offer can follow
+    assert f"seeded from condition {cond_a} and saved" in offer, offer
+    assert "It has given no trace a score yet" in offer and "sorted by it" not in offer, offer
+    assert shell.window.statusBar().currentMessage() == f"Ranker: {offer}"
 
 
 # --- a seed that needs the feature values computed again (#2403) ----------------------------
@@ -656,6 +664,39 @@ def test_a_seed_with_no_usable_values_offers_compute_now(qtbot, shell, tmp_path,
     _seed(qtbot, shell, shell.seed_from_file(model_path))
     assert len(_seed_rows(path, cond_b)) == 60
     assert default_model_path(path, cond_b).exists()
+
+
+def test_a_drift_check_with_no_values_names_compute_now_and_the_dock_shows_it(
+    qtbot, shell, tmp_path
+) -> None:
+    """The values are gone before the dialog opens; its advice leads to the seed (#2559)."""
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    shell._nudge_window(1, -1)  # the end of the analysis window, by one frame
+    panel = shell.ranker_panel
+    assert panel.button("compute").isHidden()
+    dialog = shell.seed_from_file(model_path)
+    text = dialog.advisory_label.text()
+    assert "could not run: the project has no feature values. " in text
+    assert text.endswith("Cancel, press Compute now in the Ranker dock, and seed again.")
+    assert "compute_features" not in text and "/features" not in text
+    assert "Use this seed anyway" not in text and "source projects" not in text
+    assert dialog.override_box.isHidden() and not dialog.seed_button.isEnabled()
+    assert panel.missing_text is not None and not panel.button("compute").isHidden()
+    message = shell.messages.latest
+    assert message.text.endswith("the drift check could not run")
+    assert "no /features/table" in message.details[0]
+    assert message.details[0] in shell.messages.log_file.read_text(encoding="utf-8")
+
+    dialog.dialog.reject()
+    _compute_now(qtbot, shell)
+    _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    assert dialog.advisory.report is not None
+    assert shell.messages.latest.details == ()
+    _seed(qtbot, shell, dialog)
+    assert len(_seed_rows(path, cond_b)) == 60
 
 
 def test_a_seed_whose_fit_needs_the_values_again_offers_compute_now(qtbot, shell, tmp_path) -> None:

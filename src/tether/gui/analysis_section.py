@@ -91,6 +91,13 @@ a series with stale members is drawn with a warning above the figure: its curves
 model's own fit, stale molecules included. A composition file keeps each series' choice
 (version 2, #1482); a version-1 file opens with every series leaving its stale fits out.
 
+**The model of the plot** (#2149). A line above the figure names the model that the plot reads,
+its number of states and the time of its fit ([`AnalysisSection.model_text`][]), so the choice
+that the page made after a restart shows too. When a new fit under the same name changed the
+plot, the line also gives the states and the time of the fit before. A composition file keeps
+the fit it was drawn with (version 8), and *Open composition…* says when the project has
+another one now.
+
 **Rejected molecules** (#643). The plots leave them out while the shell's **Exclude rejected**
 box is on. A composition file keeps the choice (version 7, #1894): *Open composition…* draws
 the population the file was saved with, the box follows
@@ -203,6 +210,7 @@ from tether.services.compositions import (
     OpenCompositionResult,
     SaveCompositionRequest,
     SaveCompositionResult,
+    fit_text,
     series_text,
 )
 from tether.services.exports import error_text, export_plot, figure_files, figure_stem
@@ -217,6 +225,7 @@ from tether.services.plots import (
     PRESET_TITLES,
     REGION_PLOTS,
     SETTING_LIMITS,
+    ModelFit,
     PlotOutcome,
     PlotSeries,
     PopulationRow,
@@ -226,6 +235,7 @@ from tether.services.plots import (
     footer_height,
     idealization_models,
     is_replaced_active_fit,
+    model_fit,
     new_active_fit,
     plot_region,
     plot_spec,
@@ -1082,6 +1092,60 @@ def _figure_scroll() -> type:
     return FigureScroll
 
 
+def _notice_scroll() -> Any:
+    """Return the scroll area of the notice: it asks for the height of its text (#2388).
+
+    A window with less room than that scrolls the text, by the wheel or, after Tab, the keys. So
+    a long notice is not cut, and it does not make the smallest window larger. A line around the
+    text shows the keyboard focus, over its edge, so that nothing moves.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class NoticeScroll(QtWidgets.QScrollArea):
+        def __init__(self) -> None:
+            super().__init__()
+            self._line = QtWidgets.QFrame(self)  # plain: in the color of the text
+            self._line.setFrameShape(QtWidgets.QFrame.Shape.Box)
+            self._line.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._line.hide()
+
+        def heightForWidth(self, width: int) -> int:  # noqa: N802 (Qt override)
+            return max(self.widget().heightForWidth(width), self.minimumSizeHint().height())
+
+        def minimumSizeHint(self) -> Any:  # noqa: N802 (Qt override)
+            return QtCore.QSize(0, self.fontMetrics().height())
+
+        def event(self, event: Any) -> bool:
+            kinds = QtCore.QEvent.Type
+            if event.type() == kinds.LayoutRequest:  # a new text
+                self.verticalScrollBar().setValue(0)
+                self.updateGeometry()
+            elif event.type() == kinds.Show:  # Qt sends no request for a text of a hidden page
+                QtWidgets.QApplication.postEvent(self, QtCore.QEvent(kinds.LayoutRequest))
+            elif event.type() in (kinds.FocusIn, kinds.FocusOut):
+                self._line.setVisible(self.hasFocus())
+            return super().event(event)
+
+        def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().resizeEvent(event)
+            self._line.setGeometry(self.viewport().geometry())  # beside the bar
+
+        def keyPressEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            bar, keys = self.verticalScrollBar(), QtCore.Qt.Key
+            ends = {keys.Key_Home: bar.minimum(), keys.Key_End: bar.maximum()}
+            if event.key() in ends:  # Qt gives the area the arrow and page keys only
+                bar.setValue(ends[event.key()])
+            else:
+                super().keyPressEvent(event)
+
+        def follow(self, _low: int, high: int) -> None:
+            """Be a stop of Tab only while there is text to scroll."""
+            policy = QtCore.Qt.FocusPolicy
+            self.setFocusPolicy(policy.StrongFocus if high else policy.NoFocus)
+
+    return NoticeScroll
+
+
 class AnalysisSection:
     """The Analyze section's page: plot choice, layer list and one Matplotlib preview.
 
@@ -1124,6 +1188,12 @@ class AnalysisSection:
         self._unfitted: dict[str, int] = {}
         # The model an **Idealize now…** fit changed the plot to, and the one before (#1978).
         self._model_change: tuple[str, str] | None = None
+        # The fit that the last draw of a model's plot read, its model, the fit that each model
+        # had then, and a model that has another fit since, with the one before (#2149).
+        self._fit: ModelFit | None = None
+        self._fit_model: str | None = None
+        self._fits_read: dict[str, ModelFit] = {}
+        self._refit: tuple[str, ModelFit] | None = None
         # For the states that a plot reads: the model and its number of states at the last draw
         # (``None``: not read). Then the states that a change of the model reset (#2410).
         self._states_read: dict[tuple[str, ...], tuple[str | None, int | None]] = {}
@@ -1302,7 +1372,18 @@ class AnalysisSection:
         self._notice = QtWidgets.QLabel()
         self._notice.setObjectName("analysis-composition-notice")
         self._notice.setWordWrap(True)
-        form.addWidget(self._notice)
+        self._notice_area = _notice_scroll()()
+        self._notice_area.setObjectName("analysis-notice-scroll")
+        self._notice_area.setAccessibleName("Message")
+        self._notice_area.setWidgetResizable(True)
+        self._notice_area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        policy = QtWidgets.QSizePolicy(*[QtWidgets.QSizePolicy.Policy.Preferred] * 2)
+        policy.setHeightForWidth(True)
+        self._notice_area.setSizePolicy(policy)
+        self._notice_area.follow(0, 0)
+        self._notice_area.verticalScrollBar().rangeChanged.connect(self._notice_area.follow)
+        self._notice_area.setWidget(self._notice)
+        form.addWidget(self._notice_area)
         row.addWidget(controls)
 
         figure_side = QtWidgets.QWidget()
@@ -1337,6 +1418,13 @@ class AnalysisSection:
         self._go_to_button.setVisible(go_to_corrections is not None)
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
+        # The model of the plot, and whether it was fitted again (#2149).
+        self._model_line = QtWidgets.QLabel()
+        self._model_line.setObjectName("analysis-model-line")
+        self._model_line.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._model_line.setWordWrap(True)
+        self._model_line.setVisible(False)
+        figure_column.addWidget(self._model_line)
         # The model the plot changed to when a fit it asked for ended (#1978).
         self._model_change_label = QtWidgets.QLabel()
         self._model_change_label.setObjectName("analysis-model-change")
@@ -1798,6 +1886,11 @@ class AnalysisSection:
     def unfitted_text(self) -> str | None:
         """The line that counts each layer's molecules with no fit, or ``None`` (#1978)."""
         return None if self._unfitted_row.isHidden() else self._unfitted_label.text()
+
+    @property
+    def model_text(self) -> str | None:
+        """The line that names the plot's model and its fit, or ``None`` with no model (#2149)."""
+        return None if self._model_line.isHidden() else self._model_line.text()
 
     @property
     def model_change_text(self) -> str | None:
@@ -2285,7 +2378,8 @@ class AnalysisSection:
         """Choose ``model_name``, the model that a fit from **Idealize now…** wrote (#1978).
 
         When it replaces another model, the next draw names both above the figure, until
-        another model is chosen. The caller queues that draw. Raises `KeyError` as
+        another model is chosen. When it is a new fit of the same model, the next draw says that
+        (#2149). The caller queues that draw. Raises `KeyError` as
         [`set_model`][] does.
         """
         previous = self.model_name
@@ -2370,6 +2464,8 @@ class AnalysisSection:
             self._notice.setText("Add a selection to the layer list to save a composition.")
             return None
         spec = plot_spec(self.plot_id)
+        # The draw of a newly chosen model can still be queued: then the command reads its fit.
+        drawn = self._fit if spec.needs_model and self._fit_model == self.model_name else None
         request = SaveCompositionRequest(
             path=str(path),
             project=str(self._project),
@@ -2381,6 +2477,7 @@ class AnalysisSection:
             efficiency=self.efficiency,
             settings=tuple(f"{k}={json.dumps(v)}" for k, v in self.settings.items()),
             include_rejected=self._include_rejected,
+            fit=None if drawn is None else fit_text(drawn),
         )
         try:
             result: SaveCompositionResult = run(request)
@@ -2405,8 +2502,11 @@ class AnalysisSection:
         Rejected molecules are drawn or left out as the file says (#1894), and the callbacks of
         [`connect_include_rejected`][] are told, so the **Exclude rejected** box follows. The
         notice names that change, because the box decides the project fit too.
+        When the model was fitted again since the file was saved, the plot reads the fit that the
+        project has now, and the notice names the one of the file (#2149).
         Returns the result, or ``None`` when the file was refused.
         """
+        from tether.gui.corrected_review import refusal_words  # noqa: PLC0415
         from tether.services import run  # noqa: PLC0415
 
         try:
@@ -2437,8 +2537,9 @@ class AnalysisSection:
             return None
         # Drawing a corrected composition in apparent E would show another figure than the
         # one saved, so it is refused: by the state the command read, or the section's own.
-        # The same holds for one that states a rate in s⁻¹ (#941).
-        refusal = result.efficiency_refusal or result.rate_refusal
+        # The same holds for one that states a rate in s⁻¹ (#941). The command names the
+        # correction state; the window gives it in words (#2388).
+        refusal = refusal_words(result.efficiency_refusal) or result.rate_refusal
         if refusal is not None:
             self._notice.setText(f"{Path(path).name} was not opened: {refusal}")
             return None
@@ -2450,6 +2551,8 @@ class AnalysisSection:
             return None
         lines = [f"Opened {Path(path).name}."]
         lines.extend(f"Left out {label}: {reason}" for label, reason in result.missing)
+        if result.refit is not None:
+            lines.append(result.refit)
         spec = plot_spec(composition.plot)
         blocked = [self._plot_combo, self._model_combo, *self._state_boxes.values()]
         previous = [w.blockSignals(True) for w in blocked]
@@ -2614,6 +2717,8 @@ class AnalysisSection:
         self._reset_missing_states(spec.state_defaults())
         states = {name: box.value() for name, box in self._state_boxes.items()}
         self._rule_words, self._rule_left_out = {}, {}
+        if spec.needs_model:
+            self._read_fit()  # before the draw, so a fit saved during it counts as a new one
         try:
             series, self._rule_words, self._rule_left_out = undecided_rule_series(
                 self._project, self._series, include_rejected=self._include_rejected
@@ -2644,6 +2749,23 @@ class AnalysisSection:
         self._first_fit_button.setVisible(first_fit)
         self._show(outcome, announce=announce)
         return outcome
+
+    def _read_fit(self) -> None:
+        """Read which fit of the chosen model the plot is drawn with, and note a new one (#2149)."""
+        self._fit = None
+        name = self.model_name
+        if self._project is None or name is None:
+            return
+        try:
+            fit = model_fit(self._project, name)
+        except Exception:  # noqa: BLE001 - the plot says why the model cannot be read
+            return
+        before = self._fits_read.get(name)
+        if before is not None and before != fit:
+            self._refit = (name, before)
+            if self._fit_model == name:
+                self._model_change = None  # it told of the fit before this one
+        self._fit, self._fit_model, self._fits_read[name] = fit, name, fit
 
     def _needs_first_fit(self, needs_model: bool) -> bool:
         """Whether the plot waits for the project's first fit, which the page can offer (#1978)."""
@@ -2693,6 +2815,7 @@ class AnalysisSection:
         self._hover.setVisible(outcome.drawn)
         self._sync_settings()
         self._apparent_warning.setVisible(self._shows_apparent_e())
+        self._sync_model_line()
         self._sync_model_change()
         self._stale_warning.setText("\n".join(outcome.warnings))
         self._stale_warning.setVisible(bool(outcome.warnings))
@@ -2833,6 +2956,22 @@ class AnalysisSection:
         """Do what **Idealize now…** does: the action the page was given, if any."""
         if self._idealize_now is not None:
             self._idealize_now()
+
+    def _sync_model_line(self) -> None:
+        """Name the model and the fit of the plot, and say when that model was fitted again.
+
+        The second sentence stays until another model is chosen, or a project or a composition is
+        opened.
+        """
+        name, fit = self.model_name, self._fit
+        if self._refit is not None and self._refit[0] != name:
+            self._refit = None
+        shown = plot_spec(self.plot_id).needs_model and fit is not None
+        text = f"Model {name}: {fit.text()}." if shown else ""
+        if shown and self._refit is not None:
+            text += f" It was fitted again. Before: {self._refit[1].text()}."
+        self._model_line.setText(text)
+        self._model_line.setVisible(shown)
 
     def _sync_model_change(self) -> None:
         """Say which model the plot changed to and which states it reset, while both hold."""
@@ -3164,6 +3303,8 @@ class AnalysisSection:
             return
         self._states_read.clear()
         self._state_resets.clear()
+        self._fits_read.clear()
+        self._refit = None
         for name, value in {"state": 0, "init_state": 0, "final_state": 1}.items():
             box = self._state_boxes[name]
             blocker = box.blockSignals(True)

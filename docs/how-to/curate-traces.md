@@ -407,6 +407,10 @@ lock when it loads the model. When another session holds the lock, **Retrain mod
 The dock and its tooltip name that session and say when it last renewed the lock. The model
 still sorts the list.
 
+The application can also fail to release its own lock, for example when a network folder is
+away. If you load the same model file again then, the dock says that Tether itself still has the
+lock. The application tries the release again by itself, and **Retrain model** turns on after it.
+
 A project that is open read-only cannot retrain either. When another session takes the lock of
 the project during a retrain, the application does not save the model.
 
@@ -438,9 +442,11 @@ level α is in [Parameters](../reference/parameters.md).
 
 - With no drift, the dialog says so, and **Seed** is on. There is no warning.
 - With drift, or with no check, the dialog says what happened, why it matters, and what you can do.
-  The check cannot run when a project of the other model is not on this computer. **Seed** stays
-  off until you select **Use this seed anyway**. The model then records that you chose to
-  override the advisory.
+  The check cannot run when a project of the other model is not on this computer. It also needs
+  the feature values: when a project has none, select **Compute now** there and seed again.
+  **Seed** stays off until you select **Use this seed anyway**. The model then records that you
+  chose to override the advisory. That box does not show when the open project has no feature
+  values, because the seed needs them too.
 
 When you select **Seed**, the other model scores each undecided molecule of the new condition.
 Each score above one half becomes a provisional accept, and each other score a provisional
@@ -589,7 +595,8 @@ why.
 
 ### Go from a trace to its spot
 
-The **Movie** panel follows the list. When you select a molecule, the panel shows the
+When you open a project, the **Movie** panel shows the whole movie of the selected molecule.
+Then the panel follows the list. When you select another molecule, the panel shows the
 molecule's own movie and puts its donor spot in the center. If the molecule is in another
 movie, the panel changes to that movie, and the **Movie** box names it.
 
@@ -1374,7 +1381,7 @@ why. To start on the start page, clear **File → Reopen last project at start**
 you name at start, or open from your file manager, opens in place of the last project.
 
 Tether keeps the size of the window and the positions of its panels for the next start. Each
-section keeps its own panel widths.
+section keeps its own panel widths and heights.
 
 **View → Reset layout** puts the window and its panels back in their first positions and sizes.
 A maximized window gets its first size again. It also forgets the saved positions.

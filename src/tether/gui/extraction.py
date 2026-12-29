@@ -60,6 +60,9 @@ Deep-LASI ``.tmap``), sets the extraction options, and then:
   ([`ApertureSection`][tether.gui.apertures.ApertureSection], #922) draws the signal aperture
   and the background ring of every spot, marks the spots at an edge and the overlapping ones,
   and shows the preview traces of the molecules the user selects, before the run.
+* The **Queue** view ([`ExtractionQueue`][tether.gui.extraction_queue.ExtractionQueue], #645)
+  runs many movies into one project with the registration and the options of the page, one
+  after another, and shows the state of each on its row.
 * While a preview or an extraction runs, the action bar shows a busy mark with **Cancel**, and
   **Preview** and **Extract…** are disabled, so a second click starts no second run (#1948).
   **Cancel** of a preview frees the page at once and nothing of that preview is shown. Its
@@ -112,8 +115,9 @@ The module imports no Qt at import time; the class imports it when it is built.
 
 from __future__ import annotations
 
+import os
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, partial
 from os import PathLike
@@ -136,11 +140,13 @@ from tether.gui.registration_dialog import (
 from tether.services import preview as preview_service
 
 if TYPE_CHECKING:
+    from tether.gui.extraction_queue import ExtractionQueue, QueueWatch
     from tether.gui.movie_panel import MovieOverlay
     from tether.gui.tasks import BackgroundTask, CancelToken, JobLog, ProgressReport, TaskOutcome
     from tether.project.extract import ExtractionSummary, ExtractOptions
     from tether.project.preview import ExtractionPreview
     from tether.services import ExtractRequest, ExtractResult
+    from tether.services.batch import BatchRequest
     from tether.services.extract import OverGateRefused, PublishResult
     from tether.services.movie_import import MovieDescription
     from tether.services.movies import ProjectMovie
@@ -207,7 +213,8 @@ _TETHER_FILTER = "Tether project (*.tether)"
 _POLL_MS = 50
 #: What the page says of each stage of a running extraction (#354): the stages of
 #: [`EXTRACTION_STAGES`][tether.project.extract.EXTRACTION_STAGES], then
-#: [`FEATURES_STAGE`][tether.services.extract.FEATURES_STAGE].
+#: [`FEATURES_STAGE`][tether.services.extract.FEATURES_STAGE], then the two stages of the
+#: project after the last movie of a queue (#645).
 STAGE_TEXTS: Mapping[str, str] = {
     "read": "Reading the movie",
     "split": "Splitting the two channels",
@@ -219,6 +226,8 @@ STAGE_TEXTS: Mapping[str, str] = {
     "extract": "Reading the traces",
     "write": "Writing the project",
     "features": "Computing the feature values",
+    "correct": "Correcting the project",
+    "idealize": "Idealizing the project",
 }
 _CANCELLING = "Cancelling… The stage that runs now goes to its end first."
 _CANCELLING_FEATURES = "Cancelling… The movie is in the project. Only its feature values stop."
@@ -904,6 +913,7 @@ class ExtractionSection:
     write did not start. Without it the
     page makes new projects only. ``open_mapping`` opens the mapping
     page: with it, the dialog of an over-gate registration offers that page too (#917).
+    ``import_movies`` returns the movies of the Import dock, for the [`queue`][] (#645).
     Create this on the main thread, after the ``QApplication``. The page is [`widget`][].
     """
 
@@ -927,6 +937,7 @@ class ExtractionSection:
         open_in_curate: Callable[[Path], object] | None = None,
         publish: Callable[..., BackgroundTask | None] | None = None,
         open_mapping: Callable[[], object] | None = None,
+        import_movies: Callable[[], Sequence[Path]] | None = None,
     ) -> None:
         from tether.gui.task_service import TaskService
 
@@ -951,6 +962,7 @@ class ExtractionSection:
         self._no_movie_reason: str | None = None
         self._destination_gate: Any = None
         self._open_mapping = open_mapping
+        self._import_movies = import_movies
         # The dialog that waits for the answer on an over-gate registration (#351), or None.
         self._over_gate_dialog: OverGateDialog | None = None
         self._window = window
@@ -1182,28 +1194,42 @@ class ExtractionSection:
         self._apertures = ApertureSection(
             status=self._status, inputs=self.review_inputs, window=self._window
         )
-        # Two views on the right, chosen by two exclusive buttons over a stack. A tab
+        # The Queue view (#645) extracts many movies with the options of this page.
+        from tether.gui.extraction_queue import ExtractionQueue
+
+        self._queue = ExtractionQueue(
+            status=self._status,
+            settings=self._queue_settings,
+            destination=self._queue_destination,
+            run=self._run_queue,
+            import_movies=self._import_movies,
+            open_project=self._opener(),
+            folders=self._folders,
+            window=self._window,
+        )
+        # The views on the right, chosen by exclusive buttons over a stack. A tab
         # widget would add tab-bar scroll buttons that are disabled with no requirement.
         views = QtWidgets.QWidget()
         views_layout = QtWidgets.QVBoxLayout(views)
         views_layout.setContentsMargins(0, 0, 0, 0)
-        switcher = QtWidgets.QHBoxLayout()
         self._views = QtWidgets.QStackedWidget()
         self._views.setAccessibleName("Prepare views")
         self._view_buttons = QtWidgets.QButtonGroup(views)
         self._view_buttons.setExclusive(True)
         for index, (text, view) in enumerate(
-            (("&Stages", right), ("&Apertures and background", self._apertures.widget))
+            (
+                ("&Stages", right),
+                ("&Apertures and background", self._apertures.widget),
+                ("&Queue", self._queue.widget),
+            )
         ):
             button = QtWidgets.QPushButton(text)
             button.setCheckable(True)
             button.setChecked(index == 0)
             self._view_buttons.addButton(button, index)
-            switcher.addWidget(button)
             self._views.addWidget(view)
-        switcher.addStretch(1)
         self._view_buttons.idClicked.connect(self._views.setCurrentIndex)
-        views_layout.addLayout(switcher)
+        views_layout.addWidget(_form_widgets().Buttons(*self._view_buttons.buttons()))
         views_layout.addWidget(self._views, 1)
         splitter.addWidget(views)
         # The movie and the map file change by typing or by their file pickers, which set
@@ -1555,8 +1581,13 @@ class ExtractionSection:
 
     @property
     def views(self) -> Any:
-        """The ``QStackedWidget`` of the views: Stages, and Apertures and background."""
+        """The ``QStackedWidget`` of the views: Stages, Apertures and background, and Queue."""
         return self._views
+
+    @property
+    def queue(self) -> ExtractionQueue:
+        """The Queue view, which extracts many movies one after another (#645)."""
+        return self._queue
 
     def show_view(self, index: int) -> None:
         """Show view ``index`` of [`view_names`][], as its button does."""
@@ -1904,11 +1935,14 @@ class ExtractionSection:
             for name, widget in self._fields.items()
         }
 
-    def _read_inputs(self) -> _Inputs | None:
-        """Return the checked inputs, or ``None`` after showing why they are refused."""
+    def _read_inputs(self, movie: str | None = None) -> _Inputs | None:
+        """Return the checked inputs, or ``None`` after showing why they are refused.
+
+        ``movie`` stands for the movie of the form, for a run of other movies (#645).
+        """
         from tether.services import RequestError
 
-        movie = self._movie_field.text().strip()
+        movie = self._movie_field.text().strip() if movie is None else movie
         source = self._source_combo.currentData()
         source_path = self._source_field.text().strip() or None
         try:
@@ -2416,29 +2450,14 @@ class ExtractionSection:
         stage = _Stage()
         compute_features = self._features_box.isChecked()
         work = partial(_publish_work, publish_into_project, request, compute_features, stage)
-        # Set first: the window reports the state of the project while the write starts.
-        self._publishing = True
-        # The window's worker, not the page's: no cancelled preview keeps this waiting. The
-        # window names the write in the messages, or says why it refuses it (#2551).
-        running = self._start_running(
+        started = self._write_through_window(
             f"Extracting {Path(inputs.movie).name}…",
-            self.cancel_extraction,
-            stage=stage,
-            says=False,
+            f"Extraction of {Path(inputs.movie).name}",
+            stage,
+            work,
+            partial(self._finish_publish, inputs, request),
         )
-        try:
-            running.task = self._publish(
-                f"Extraction of {Path(inputs.movie).name}",
-                work,
-                partial(self._finish_publish, inputs, request),
-            )
-        except BaseException:
-            self._publishing = False
-            self._end_running()
-            raise
-        started = self._publishing = running.task is not None
         if not started:
-            self._end_running()
             self._plan_label.setText("")
         return started
 
@@ -2678,6 +2697,126 @@ class ExtractionSection:
         into = self._open_path.name if self.adds_to_open_project and self._open_path else None
         return plan_text(inputs.movie, inputs.source, inputs.source_path, options, into=into)
 
+    # --- the queue ------------------------------------------------------------------
+
+    def _queue_settings(self, movie: str) -> dict[str, Any] | None:
+        """Return the ``batch`` fields of the form, or ``None`` after saying why not (#645)."""
+        inputs = self._read_inputs(movie)
+        if inputs is not None and inputs.source != "map-file":
+            return {
+                "tmap": _source_kwargs(inputs)["tmap"],
+                **inputs.profile.extraction_values(),
+            }
+        why = self._error_label.text().removeprefix("Not started: ")
+        if inputs is not None:
+            why = "it takes no channel map file (.npz). Choose another source of the registration"
+        self._status(f"Extraction queue not started: {why}")
+        return None
+
+    def _queue_destination(self) -> Path | None:
+        """Return the project for the movies of the queue: the open one, or one the user names.
+
+        A project that exists is a valid answer: the queue adds its movies to it.
+        """
+        from pyqtgraph.Qt import QtWidgets
+
+        if self.adds_to_open_project:
+            return self._open_path
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self._window,
+            "Project for the movies of the queue",
+            self._folders.suggest("project", "experiment.tether"),
+            _TETHER_FILTER,
+            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not path:
+            return None
+        if not path.lower().endswith(".tether"):
+            path += ".tether"
+        self._folders.remember("project", path)
+        return Path(path)
+
+    def _run_queue(
+        self, request: BatchRequest, watch: QueueWatch, done: Callable[[TaskOutcome], str]
+    ) -> bool:
+        """Start a run of the queue; return whether it started (#645).
+
+        One into the open project runs on the window's worker, under the session lock that
+        the window holds: no second claim is taken. Any other project takes its own claim for
+        each write, on the page's worker.
+        """
+        from tether.gui.extraction_queue import run_queue
+
+        if self._refuse_while_busy("Extraction queue"):
+            return False
+        into = Path(str(request.into))
+        opened = self._open_path
+        is_open = opened is not None and os.path.realpath(opened) == os.path.realpath(into)
+        if is_open and (self._publish is None or self._open_refusal is not None):
+            why = self._open_refusal or "this window adds no movie to a project"
+            self._status(f"Extraction queue not started: {why}")
+            return False
+        stage = _Stage()
+        watch.on_stage = partial(stage.report, None)
+        text = f"Extracting {len(request.movies)} movie(s)…"
+        label = f"Extraction queue of {len(request.movies)} movie(s)"
+        finish = partial(self._finish_queue, done)
+        if is_open:
+            return self._write_through_window(
+                text, label, stage, partial(run_queue, request, watch), finish
+            )
+        opener = self._opener()
+        running = self._start_running(
+            text, self.cancel_extraction, stage=stage, waits=self._preview_ending()
+        )
+        running.task = self._tasks.start(
+            run_queue,
+            request,
+            watch,
+            label=label,
+            on_finished=finish,
+            cancellable=True,
+            reports_progress=True,
+            cancel=self.cancel_extraction,
+            go_to=None if opener is None else partial(opener, into),
+        )
+        if running.task is None:  # pragma: no cover - the busy check refused before
+            self._end_running()
+        return running.task is not None
+
+    def _write_through_window(
+        self,
+        text: str,
+        label: str,
+        stage: _Stage,
+        work: Callable[..., Any],
+        done: Callable[[TaskOutcome], str],
+    ) -> bool:
+        """Start ``work`` as a write into the open project; return whether it started.
+
+        It runs on the window's worker, not on the page's: no cancelled preview keeps it
+        waiting. The window names the write in the messages, or says why it refuses it (#2551).
+        """
+        assert self._publish is not None  # noqa: S101 - the caller checked it
+        # Set first: the window reports the state of the project while the write starts.
+        self._publishing = True
+        running = self._start_running(text, self.cancel_extraction, stage=stage, says=False)
+        try:
+            running.task = self._publish(label, work, done)
+        finally:
+            self._publishing = running.task is not None
+            if not self._publishing:
+                self._end_running()
+        return self._publishing
+
+    def _finish_queue(self, done: Callable[[TaskOutcome], str], outcome: TaskOutcome) -> str:
+        """Show the end of a run of the queue, and return its line."""
+        self._publishing = False
+        self._end_running()
+        line = done(outcome)
+        self._status(line)
+        return line
+
     # --- lifecycle ----------------------------------------------------------------
 
     def _refuse_while_busy(self, feature: str) -> bool:
@@ -2717,6 +2856,7 @@ class ExtractionSection:
         self._summary_tasks.abandon()
         self._summary_tasks.shutdown()
         self._apertures.close()
+        self._queue.close()
         self._clear_preview()
         if self._panel is not None:
             self._panel.close()
@@ -3041,7 +3181,8 @@ def _form_widgets() -> Any:
     """Return the widgets that show the texts and fields of the page whole.
 
     ``Form``, ``Label`` and ``Field`` are for the left column (#2479); ``Column`` is the right
-    one, whose **Preview result** is a ``Form`` too (#2318).
+    one, whose **Preview result** is a ``Form`` too (#2318). ``Buttons`` is a row of buttons
+    that takes a second line rather than make the page wider (#645).
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -3132,7 +3273,55 @@ def _form_widgets() -> Any:
                 self.setMinimumHeight(height)
             return done
 
-    return SimpleNamespace(Form=Form, Label=Label, Field=Field, Column=Column)
+    class Buttons(QtWidgets.QWidget):
+        """Buttons side by side, or two on a line where the row has no room for all of them."""
+
+        def __init__(self, *buttons: QtWidgets.QAbstractButton) -> None:
+            super().__init__()
+            self._buttons = buttons
+            for button in buttons:  # one with no parent counts as hidden
+                button.setParent(self)
+            self._placed: tuple[int, list[QtWidgets.QAbstractButton]] = (0, [])
+            self._grid = QtWidgets.QGridLayout(self)
+            self._grid.setContentsMargins(0, 0, 0, 0)
+            self._grid.setColumnStretch(len(buttons), 1)
+            self._place()
+
+        def _shown(self) -> list[QtWidgets.QAbstractButton]:
+            return [button for button in self._buttons if not button.isHidden()]
+
+        def _needs(self, columns: int) -> int:
+            """Return the width of the row with ``columns`` buttons on a line."""
+            widths = [button.sizeHint().width() for button in self._shown()]
+            used = [max(widths[column::columns]) for column in range(min(columns, len(widths)))]
+            return sum(used) + max(self._grid.horizontalSpacing(), 0) * (len(used) - 1)
+
+        def _place(self) -> None:
+            shown = self._shown()
+            fits = (n for n in range(len(shown), 2, -1) if self._needs(n) <= self.width())
+            columns = next(fits, 2)
+            if (columns, shown) == self._placed:
+                return
+            self._placed = (columns, shown)
+            for button in self._buttons:
+                self._grid.removeWidget(button)
+            for index, button in enumerate(shown):
+                self._grid.addWidget(button, *divmod(index, columns))
+            self.updateGeometry()
+
+        def event(self, event: QtCore.QEvent) -> bool:
+            done = super().event(event)
+            if event.type() in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.LayoutRequest):
+                self._place()
+            return done
+
+        def sizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return QtCore.QSize(self._needs(len(self._buttons)), super().sizeHint().height())
+
+        def minimumSizeHint(self) -> QtCore.QSize:  # noqa: N802 - the Qt name
+            return QtCore.QSize(self._needs(2), super().minimumSizeHint().height())
+
+    return SimpleNamespace(Form=Form, Label=Label, Field=Field, Column=Column, Buttons=Buttons)
 
 
 def _viewer_area(viewer: Any) -> Any:

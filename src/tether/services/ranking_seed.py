@@ -188,12 +188,23 @@ class SeedAdvisory:
         not be computed.
     problem:
         Why the drift could not be computed, else ``None``.
+    needs_values:
+        Whether the open project has no feature values. The seed reads them too, so the override
+        does not help, and **Compute now** in the open project does (#2559).
+    without_values:
+        The project of the source model whose missing feature values stopped the check, else
+        ``None``.
+    detail:
+        The technical cause of missing feature values, for a log, else ``None``.
     """
 
     source_condition: str
     target_condition: str
     report: DriftReport | None
     problem: str | None = None
+    needs_values: bool = False
+    without_values: Path | None = None
+    detail: str | None = None
 
     @property
     def flagged(self) -> bool:
@@ -220,6 +231,23 @@ def _identity(path: str | Path) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
+def _no_values_cause(path: str | Path) -> str | None:
+    """Return the technical cause when the project at ``path`` has no feature values.
+
+    ``None`` for a project that has them, and for one that cannot be read: that is another fault.
+    """
+    from tether.project.features import feature_matrix  # noqa: PLC0415
+    from tether.services.ranking import _detail  # noqa: PLC0415
+
+    try:
+        feature_matrix(path)
+    except KeyError as exc:
+        return _detail(exc)
+    except Exception:  # noqa: BLE001 - only names the project; the check gives its own cause
+        return None
+    return None
+
+
 def seed_advisory(
     model: PortableRankerModel,
     project_path: str | Path,
@@ -234,17 +262,31 @@ def seed_advisory(
     project at ``project_path``. Read-only. A drift that cannot be computed is not an
     exception: the advisory then carries ``problem``, and [`SeedAdvisory.flagged`][] is true,
     so the seed needs the override. A recorded project that is missing or offline is never
-    opened (PRD §5.4).
+    opened (PRD §5.4). When the open project has no feature values, that is the ``problem``,
+    whatever else stopped the check, because the seed cannot go ahead without them (#2559).
     """
     from tether.project.condition_model import (  # noqa: PLC0415
         SourceProjectUnavailableError,
         _check_available,
     )
     from tether.project.drift import cross_project_drift  # noqa: PLC0415
+    from tether.services.ranking import _NO_VALUES, _detail  # noqa: PLC0415
 
     source, target = model.condition_id, str(target_condition)
+    paths = [Path(src.path) for src in model.source_projects]
 
-    def failed(problem: str) -> SeedAdvisory:
+    def failed(problem: str, cause: Exception | None = None) -> SeedAdvisory:
+        detail = _no_values_cause(project_path)
+        if detail is not None:
+            return SeedAdvisory(source, target, None, _NO_VALUES, needs_values=True, detail=detail)
+        if isinstance(cause, KeyError):
+            for path in paths:
+                detail = _no_values_cause(path)
+                if detail == _detail(cause):  # this project stopped the check
+                    problem = f"{path.name} has no feature values"
+                    return SeedAdvisory(
+                        source, target, None, problem, without_values=path, detail=detail
+                    )
         return SeedAdvisory(source, target, None, problem)
 
     if not model.source_projects:
@@ -252,7 +294,6 @@ def seed_advisory(
             "the source model records no project file, so the features of its condition "
             "cannot be read"
         )
-    paths = [Path(src.path) for src in model.source_projects]
     try:
         for path in paths:
             _check_available(path)
@@ -260,7 +301,7 @@ def seed_advisory(
     except SourceProjectUnavailableError as exc:
         return failed(f"the source project {exc.path} is {exc.reason}")
     except (KeyError, ValueError, OSError) as exc:
-        return failed(str(exc).strip("'\""))
+        return failed(str(exc).strip("'\""), exc)
     return SeedAdvisory(source, target, report)
 
 
@@ -268,12 +309,21 @@ def advisory_text(advisory: SeedAdvisory) -> str:
     """Return the advisory in three parts: what happened, why, and what to do."""
     source, target = advisory.source_condition, advisory.target_condition
     if advisory.report is None:
+        override = "select “Use this seed anyway”: the model then records the override."
+        if advisory.needs_values:
+            todo = "Cancel, press Compute now in the Ranker dock, and seed again."
+        elif advisory.without_values is not None:
+            todo = (
+                f"Open {advisory.without_values.name}, press Compute now there, then open this "
+                f"project and seed again, or {override}"
+            )
+        else:
+            todo = f"Make the source projects available and seed again, or {override}"
         return (
             f"The drift check could not run: {advisory.problem}. "
             f"Without it, Tether cannot tell whether condition {source} and condition "
             f"{target} are alike, and a model can give wrong verdicts on traces unlike its "
-            "own. Make the source projects available and seed again, or select "
-            "“Use this seed anyway”: the model then records the override."
+            f"own. {todo}"
         )
     report = advisory.report
     if report.drifted:

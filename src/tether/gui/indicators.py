@@ -245,6 +245,9 @@ def _widget_classes() -> dict[str, type]:
             layout.addWidget(self._label)
             layout.addWidget(self._cancel)
             self._task: str | None = None
+            # No wider than what it shows: the rest of the status bar is for the message (#2569).
+            policy = QtWidgets.QSizePolicy.Policy
+            self.setSizePolicy(policy.Maximum, policy.Preferred)
             self.setVisible(False)
 
         @property
