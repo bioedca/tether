@@ -37,7 +37,10 @@ The controls and the records follow the sessions (#1897):
 11. An offer that is made during a retrain stands after it.
 12. A refused **Load model…** leaves the model in use as it is, with its lock.
 13. A takeover of the project's lock during the fit refuses the save.
-14. A model lock that cannot be released is tried again, and the window still closes.
+14. A model lock that cannot be released is tried again, and the window still closes. **Load
+    model…** of that file tries it too, so **Retrain model** is on after the first load that can
+    release the lock. Before that, the dock says that Tether itself still has the lock, until the
+    retry of the window releases it and the model in use takes it (#2529).
 
 All tests run headless over real ``.tether`` stores and the real Conditions window.
 """
@@ -1083,3 +1086,138 @@ def test_a_model_lock_that_cannot_be_released_is_tried_again(
         shell._retry_session_release()
     assert lock.read_lock(session.path) is None
     assert not shell.lock_release_pending
+
+
+@pytest.fixture
+def share(shell, monkeypatch):
+    """Switch the release of each lock off with ``share["away"]``; the retry timer never runs."""
+    from tether.project import lock
+
+    state = {"away": False}
+    real = lock.release
+
+    def release(path, info):
+        if state["away"]:
+            raise OSError("the share is away")
+        return real(path, info)
+
+    monkeypatch.setattr(lock, "release", release)
+    shell._lock_release_timer.setInterval(10**8)
+    yield state
+    state["away"] = False
+    shell._retry_session_release()
+
+
+def _leave_a_lock(qtbot, shell, tmp_path, share, monkeypatch, how: str) -> tuple[str, Path]:
+    """Retrain, then fail to release the lock of that model file; return its condition and path.
+
+    The session that failed is the one in use (``lost``), or one that the load of a copy of the
+    model closed (``closed``).
+    """
+    from tether.project.model_artifact import ModelWriter
+
+    project, _ = ranked_store(tmp_path)
+    (cid,) = set(_column(project.path, "condition_id"))
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    _retrain(qtbot, shell)
+    path = Path(shell.model_sessions[cid].path)
+    share["away"] = True
+    if how == "lost":
+
+        def refresh(self):
+            raise OSError("the share is away")
+
+        with monkeypatch.context() as lost:
+            lost.setattr(ModelWriter, "refresh", refresh)
+            shell._refresh_project_lock()
+        assert shell.model_sessions[cid].release_pending
+    else:
+        copy = tmp_path / "copy.tethermodel"
+        copy.write_bytes(path.read_bytes())
+        assert shell.load_model_file(copy)
+    assert shell.lock_release_pending
+    return cid, path
+
+
+@pytest.mark.parametrize("how", ["lost", "closed"])
+def test_the_first_load_after_a_failed_release_can_retrain(
+    qtbot, shell, tmp_path, share, monkeypatch, how
+) -> None:
+    from tether.project import lock
+
+    cid, path = _leave_a_lock(qtbot, shell, tmp_path, share, monkeypatch, how)
+    share["away"] = False
+
+    assert shell.load_model_file(path)  # before the timer tries the release again
+    session = shell.model_sessions[cid]
+    assert session.owner and session.unavailable is None
+    _assert_model_buttons(shell, None, "retrain")
+
+    shell._retry_session_release()  # the timer's slot: it leaves the new session its lock
+    assert not shell.lock_release_pending
+    assert session.owner and lock.read_lock(path) is not None
+    _retrain(qtbot, shell)
+
+
+@pytest.mark.parametrize("how", ["lost", "closed"])
+def test_a_load_while_the_release_still_fails_names_no_other_session(
+    qtbot, shell, tmp_path, share, monkeypatch, how
+) -> None:
+
+    cid, path = _leave_a_lock(qtbot, shell, tmp_path, share, monkeypatch, how)
+
+    assert shell.load_model_file(path)
+    session = shell.model_sessions[cid]
+    assert session.model is not None and not session.owner
+    assert "sorted by it" in shell.status_message
+    assert session.unavailable.startswith("Tether itself still has the model's lock")
+    assert session.unavailable in shell.ranker_panel.condition_model_text
+    _assert_model_buttons(shell, session.unavailable, "retrain")
+
+    shell._retry_session_release()  # the timer's slot, while the share is still away
+    assert session.unavailable.startswith("Tether itself still has the model's lock")
+
+    model = path.read_bytes()
+    path.write_bytes(b"not a model")
+    assert not shell.load_model_file(path)
+    assert shell.model_sessions[cid] is session  # a refused load changes nothing
+    path.write_bytes(model)
+
+    share["away"] = False
+    shell._retry_session_release()  # the share is back: the model in use takes the lock
+    assert session.owner and session.unavailable is None
+    assert "Retrain unavailable" not in shell.ranker_panel.condition_model_text
+    _assert_model_buttons(shell, None, "retrain")
+    assert not shell.lock_release_pending
+    path.write_bytes(b"not a model")
+    assert not shell.load_model_file(path)
+    assert shell.model_sessions[cid] is session and session.owner
+    path.write_bytes(model)
+    _retrain(qtbot, shell)
+
+
+@pytest.mark.parametrize("found_by", ["load", "retry"])
+def test_another_session_that_took_the_waiting_lock_is_named(
+    qtbot, shell, tmp_path, share, monkeypatch, found_by
+) -> None:
+    from tether.project import lock
+
+    cid, path = _leave_a_lock(qtbot, shell, tmp_path, share, monkeypatch, "lost")
+    assert shell.load_model_file(path)
+    waits = shell.model_sessions[cid].unavailable
+    kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+    taken, _ = lock.steal_lock(path, identity=kim)
+    try:
+        if found_by == "load":
+            assert shell.load_model_file(path)
+        else:
+            shell._retry_session_release()
+        session = shell.model_sessions[cid]
+        assert waits.startswith("Tether itself still has the model's lock")
+        assert session.unavailable.startswith("kim@lab-2 holds the model's lock")
+        assert session.unavailable in shell.ranker_panel.condition_model_text
+        _assert_model_buttons(shell, session.unavailable, "retrain")
+    finally:
+        share["away"] = False
+        assert lock.release(path, taken)

@@ -4498,10 +4498,17 @@ class TetherShell:
             self._lock_release_timer.start()
 
     def _retry_model_releases(self) -> bool:
-        """Release the model locks whose release failed; return whether none is left."""
+        """Release the model locks whose release failed; return whether none is left.
+
+        A session in use that waited for such a lock then takes it (#2529).
+        """
         waiting, self._unreleased_models = self._unreleased_models, []
         for session in waiting:
             self._close_model_session(session)
+        followed = [session.follow_release() for session in self._model_sessions.values()]
+        if any(followed):
+            self._show_condition_model(self._molecule_list.currentRow())
+            self._sync_ranker_controls()
         return not self._unreleased_models
 
     def _condition_of_row(self, row: int) -> str | None:
@@ -5184,6 +5191,7 @@ class TetherShell:
             writable=writable,
             read_only_reason=self._curation_read_only_reason,
             trusted=self._trusted_models,
+            waiting=self._unreleased_models,
         )
         if new is None:  # the model in use stays, with its lock (#1897)
             self._status(f"Load model refused: {problem}", Level.WARNING)
@@ -5192,6 +5200,7 @@ class TetherShell:
         self._model_sessions[cid] = new
         if old is not None:
             self._close_model_session(old)
+            new.follow_release()  # that close can have released the lock
         if new.sha256 is not None:
             self._trusted_models.add(new.sha256)
         note = ""
