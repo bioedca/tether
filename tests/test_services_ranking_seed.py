@@ -370,6 +370,75 @@ def test_an_advisory_that_cannot_run_needs_the_override(tmp_path) -> None:
     assert untested.flagged
 
 
+def _drop_values(path: Path) -> None:
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        del f["features"]["table"]
+
+
+def test_an_advisory_names_the_project_with_no_feature_values(tmp_path) -> None:
+    """Plain words and the project to open; the technical cause is apart (#2559)."""
+    import dataclasses
+    import shutil
+
+    from tether.services.ranking_seed import advisory_text, read_seed_source, seed_advisory
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    model = read_seed_source(model_path).model
+    seeded = tmp_path / "seeded.tether"
+    shutil.copy(path, seeded)
+    _drop_values(path)
+
+    # The project of the source model has none: the seed itself can go ahead without them.
+    other = seed_advisory(model, seeded, cond_b)
+    assert other.flagged and not other.needs_values
+    text = advisory_text(other)
+    assert f"could not run: {path.name} has no feature values. " in text
+    assert f"Open {path.name}, press Compute now there" in text
+    assert "Use this seed anyway" in text
+    assert "compute_features" not in text and "/features" not in text
+    assert f"no /features/table in {path.name}" in other.detail
+
+    # The open project has none: the seed needs them, whatever else stops the check.
+    _drop_values(seeded)
+    gone = dataclasses.replace(model.source_projects[0], path=str(tmp_path / "gone.tether"))
+    for sources in (model.source_projects, (gone,), ()):
+        here = seed_advisory(dataclasses.replace(model, source_projects=sources), seeded, cond_b)
+        assert here.flagged and here.needs_values
+        assert here.problem == "the project has no feature values"
+        assert "Use this seed anyway" not in advisory_text(here)
+        assert f"no /features/table in {seeded.name}" in here.detail
+
+
+def test_an_advisory_keeps_a_cause_that_is_not_the_missing_values(tmp_path, monkeypatch) -> None:
+    """A second project with no values does not hide what stopped the check (#2559)."""
+    import dataclasses
+    import shutil
+
+    from tether.project import drift
+    from tether.services.ranking_seed import advisory_text, read_seed_source, seed_advisory
+
+    project, _, cond_b, model_path = _store(tmp_path)
+    path = Path(project.path)
+    model = read_seed_source(model_path).model
+    second = tmp_path / "second.tether"
+    shutil.copy(path, second)
+    _drop_values(second)
+    recorded = model.source_projects[0]
+    sources = (recorded, dataclasses.replace(recorded, path=str(second)))
+
+    def stopped(*args, **kwargs):
+        raise ValueError("the columns differ")
+
+    monkeypatch.setattr(drift, "cross_project_drift", stopped)
+    advisory = seed_advisory(dataclasses.replace(model, source_projects=sources), path, cond_b)
+    assert advisory.problem == "the columns differ"
+    assert not advisory.needs_values and advisory.detail is None
+    assert "Make the source projects available and seed again, or select" in advisory_text(advisory)
+
+
 def test_a_part_with_no_tested_feature_is_not_tested() -> None:
     from tether.ml.drift import DriftReport, FeatureDrift
     from tether.services.ranking_seed import SeedAdvisory

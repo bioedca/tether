@@ -2820,7 +2820,7 @@ def test_every_stage_of_a_run_has_a_text() -> None:
     from tether.project.extract import EXTRACTION_STAGES
     from tether.services.extract import FEATURES_STAGE
 
-    assert tuple(ex.STAGE_TEXTS) == (*EXTRACTION_STAGES, FEATURES_STAGE)
+    assert tuple(ex.STAGE_TEXTS) == (*EXTRACTION_STAGES, FEATURES_STAGE, "correct", "idealize")
     assert ex.stage_text("extract", 7, 9) == "Reading the traces… 7 of 9 stages done"
 
 

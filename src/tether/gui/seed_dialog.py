@@ -16,7 +16,8 @@ raises an advisory, overridable flag. Before a seed is used, [`SeedDialog`][] sh
 
 The advisory is never a block. When the check flags the seed, or cannot run, **Seed** stays off
 until the curator selects **Use this seed anyway**; the model then records the override. When
-the check finds no drift, **Seed** is on and there is no warning.
+the check finds no drift, **Seed** is on and there is no warning. With no feature values in the
+open project there is nothing to seed from, so the override does not show (#2559).
 
 Like the other ``tether.gui`` dialogs, the dialog holds a ``QDialog`` and imports Qt in
 ``__init__``, so the text functions here need no Qt.
@@ -156,9 +157,11 @@ class SeedDialog:
 
         self._override = QtWidgets.QCheckBox(OVERRIDE_TEXT)
         self._override.setAccessibleName("Use this seed anyway")
-        self._override.setEnabled(advisory.flagged)
+        # With no feature values in the open project the seed is refused with the override too.
+        usable = advisory.flagged and not advisory.needs_values
+        self._override.setEnabled(usable)
         column.addWidget(self._override)
-        self._override.setVisible(advisory.flagged)
+        self._override.setVisible(usable)
 
         buttons = QtWidgets.QDialogButtonBox()
         self._seed_button = buttons.addButton(
@@ -190,7 +193,7 @@ class SeedDialog:
 
     @property
     def override_box(self) -> Any:
-        """**Use this seed anyway**: shown only when the advisory flags the seed."""
+        """**Use this seed anyway**: shown only when the advisory flags a seed that can go ahead."""
         return self._override
 
     @property

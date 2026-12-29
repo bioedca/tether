@@ -311,17 +311,18 @@ def test_the_command_line_keeps_per_second_with_a_verified_interval(
     out = tmp_path / "dwell.json"
     assert main(_argv(out, path, "--rate-unit", "s")) == 0
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == 5
+    assert data["version"] == 8  # the file names the fit of its model (#2149)
     assert data["parameters"]["settings"] == {"rate_unit": "s"}
     assert main(["open-composition", str(out)]) == 0
     assert "  rates: in s^-1" in capsys.readouterr().out
-    # An older version has no such setting, and a file that states no unit stays version 1.
+    # An older version has no such setting, and a file that states no unit has none either.
     data["version"] = 4
+    del data["parameters"]["include_rejected"], data["parameters"]["fit"]
     out.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(RequestRefused, match="version 4 composition has no setting 'rate_unit'"):
         run(OpenCompositionRequest(path=str(out)))
     assert main(_argv(out, path)) == 0
-    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 1
+    assert json.loads(out.read_text(encoding="utf-8"))["parameters"]["settings"] == {}
 
 
 def test_a_plot_with_no_rate_takes_no_unit(two_movies, tmp_path) -> None:

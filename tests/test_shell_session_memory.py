@@ -1729,6 +1729,107 @@ def test_a_dock_built_later_keeps_the_widths_of_a_restored_layout(
     assert (second.browser_dock.width(), second._overlap_dock_widget.width()) == (browser, right)
 
 
+@pytest.mark.parametrize("comes_back", ["reopened", "after-prepare", "restarted"])
+def test_the_movie_and_overlap_docks_keep_their_heights(
+    launch, restart, tmp_path, qapp, desktop_screen, comes_back
+) -> None:
+    """Qt divides a side area anew when its docks come back: 213 and 213 px became 318 and 108
+    (#2145)."""
+    from pyqtgraph.Qt import QtCore
+
+    project = _store(tmp_path)
+    shell = launch()
+    shell.show()
+    _settle(qapp)
+
+    def heights() -> list[int]:
+        docks = (shell._movie_dock_widget, shell._overlap_dock_widget, shell._ranker_dock)
+        return [dock.height() for dock in docks]
+
+    assert shell.load_project(project) is not None
+    _attach_wide_movie_dock(shell)
+    _settle(qapp)
+    images = [shell._movie_dock_widget, shell._overlap_dock_widget]
+    shell.window.resizeDocks(images, [150, 260], QtCore.Qt.Orientation.Vertical)
+    _settle(qapp)
+    before = heights()
+    assert before[0] < before[1]
+
+    if comes_back == "after-prepare":
+        shell.set_section("prepare")
+        _settle(qapp)
+        shell.set_section("curate")
+    elif comes_back == "reopened":
+        assert shell.close_project()
+        _settle(qapp)
+        assert shell.load_project(project) is not None
+        _attach_wide_movie_dock(shell)
+    else:
+        shell = restart(shell, project)
+        _attach_wide_movie_dock(shell)
+    _settle(qapp)
+    # A pixel is lost where the docks came back one after another.
+    assert heights() == pytest.approx(before, abs=2)
+
+
+def test_a_broken_height_a_floating_dock_and_reset_layout_do_no_harm(
+    launch, restart, prefs, tmp_path, qapp, desktop_screen
+) -> None:
+    import json
+
+    project = _store(tmp_path)
+    first = launch()
+    first.show()
+    _settle(qapp)
+    assert first.load_project(project) is not None
+    _attach_wide_movie_dock(first)
+    _settle(qapp)
+    first._save_layout()
+    kept = dict(first._section_heights["curate"])
+    right = {"curate-movie", "curate-overlap", "curate-ranker"}
+    assert right <= set(kept)
+    # The floating dock keeps the height it had in the window, and the others their shares.
+    movie = first._movie_dock_widget
+    movie.setFloating(True)
+    movie.resize(300, 77)
+    _settle(qapp)
+    first._save_layout()
+    stored = json.loads(prefs.read_text(encoding="utf-8"))["layout"]["dock_heights"]["curate"]
+    assert stored["curate-movie"] == kept["curate-movie"]
+    assert abs(sum(stored[name] - kept[name] for name in right)) <= 2
+
+    def edit_then_restart(shell, heights: object):
+        """Close ``shell`` and start again from a layout that stores ``heights``."""
+        from tether.gui.shell import TetherShell
+
+        save = TetherShell._save_layout
+
+        def save_edited(shell) -> None:
+            save(shell)
+            data = json.loads(prefs.read_text(encoding="utf-8"))
+            data["layout"]["dock_heights"] = heights
+            prefs.write_text(json.dumps(data), encoding="utf-8")
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(TetherShell, "_save_layout", save_edited)
+            return restart(shell, project)
+
+    def right_docks(shell) -> list:
+        return [shell._overlap_dock_widget, shell._ranker_dock]
+
+    # Heights far above the screen's are shares too: the docks stay in the window.
+    shell = edit_then_restart(first, {"curate": {"curate-overlap": 10**6, "curate-ranker": 10**6}})
+    overlap, ranker = right_docks(shell)
+    assert abs(overlap.height() - ranker.height()) <= 2
+    assert ranker.geometry().bottom() <= shell.window.height()
+    # With a broken value the docks show at the heights that Qt gives.
+    shell = edit_then_restart(shell, {"curate": {"curate-overlap": "213", "curate-ranker": -5}})
+    assert all(dock.height() >= dock.minimumSizeHint().height() for dock in right_docks(shell))
+
+    shell.reset_layout_action.trigger()
+    assert shell._section_heights == {}
+
+
 # --- curator name -----------------------------------------------------------------------------
 
 

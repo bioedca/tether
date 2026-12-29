@@ -676,6 +676,68 @@ prints. These parts of it answer the questions of this page:
 
 ## Many movies at once
 
+The queue of the application and `tether batch` extract many movies while nobody is at the
+computer. Both make the same project from the same options. One movie that fails does not stop
+the others.
+
+### Extract a queue of movies in the application
+
+1. Open the **Prepare** section. Choose the registration and the options as in
+   [Extract in the application](#extract-in-the-application). Check them on one movie with
+   **Preview**.
+2. In the **Project** group, choose **Add to the open project** or **New project**.
+3. Above the results on the right, click **Queue**.
+4. Click **Add movies…** or **Add a folder…**. **Add from Import** adds the movies of the
+   **Import** dock.
+5. Under **Registration over the gate**, choose **Keep the movie with a flag** or **Leave the
+   movie out**. The queue asks no question about
+   [such a movie](#when-the-registration-is-over-the-gate) while it runs.
+6. Click **Start the queue**. With **New project**, the window asks for the project. If you name
+   a project that exists, the queue adds its movies to it. The queue keeps its project until you
+   click **Clear**.
+
+Every movie of the queue gets the same registration and the same options. The **Condition** and
+the **Frame time (s)** of the page do not count here. Each movie gets the provisional condition
+parsed from its filename, and the frame time that its file records. A channel map file (`.npz`)
+is not possible in the queue. Use a `.tmap` or a native fit.
+
+The queue skips a movie that the project holds already. To extract such a movie again, use
+**Extract…**.
+
+The table shows each movie with its state:
+
+- `waiting`: its turn comes later.
+- `running`: the row names the stage of the extraction.
+- `done`: the movie is in the project, and the row gives its molecules.
+- `flagged`: the movie is in the project, but look at it first. Its registration is over the
+  gate, or its halves look swapped.
+- `failed`: the row gives the reason. Point at it to read the whole text.
+
+After the last movie, Tether corrects the whole project. With **Idealize the corrected project**
+on, it then idealizes the project too. The queue does not calculate the feature values. Click
+**Compute now** in the **Ranker** panel of Curate to calculate them.
+
+The idealization needs the [sidecar](../glossary.md#sidecar). If it is not available, each row
+says `Idealize deferred: the sidecar is not available`, and the queue does not wait for it. When
+you have the sidecar, open the project in Curate and [fit it there](idealize.md).
+
+The **Queue summary** gives the result of every movie. **Save summary…** writes it to a text
+file. **Save as recipe…** writes the queue to a file that `tether run` runs.
+
+**Retry failed** runs only the movies that failed. **Start the queue** runs the movies and the
+project stages that are not complete. If nothing stopped the queue, you can change
+the registration or the options first. The movies that failed then get the new ones.
+
+**Cancel** stops the queue between two stages. The movies that are done stay in the project. The
+next start goes on after them, with the registration and the options that they had. To use other
+ones, click **Clear** first.
+
+If you close the application, the queue stops in the same way.
+**Queue** shows the movies that are left when you open the application again. They keep their
+registration and their options. Click **Start the queue** to go on, or **Clear** to drop them.
+
+### Extract a folder from the command line
+
 `tether batch` extracts a whole folder of movies, either into one project each or all into
 one project. Then it corrects and idealizes them. Give it the folder:
 

@@ -47,6 +47,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.extraction
 
+::: tether.gui.extraction_queue
+
 ::: tether.gui.factor_review
 
 ::: tether.gui.file_type

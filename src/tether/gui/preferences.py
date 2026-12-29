@@ -63,8 +63,10 @@ that runs Tether from a shared account can use it to give each person their own 
 **The format.** One JSON object: ``schema`` (the integer 1), ``recent_projects`` (a list of
 absolute paths), ``resume`` (an object from a project identity to a ``molecule_key``),
 ``layout`` (an object with base64 ``geometry`` and ``state``, the
-``section_hidden`` and ``docks`` names, and ``side_widths``, an object from a section id
-to an object from a side to an integer width in pixels), ``curator_name`` (a string),
+``section_hidden`` and ``docks`` names, ``side_widths``, an object from a section id
+to an object from a side to an integer width in pixels, and ``dock_heights``, an object
+from a section id to an object from the name of a dock to an integer height in pixels),
+``curator_name`` (a string),
 ``reopen_last_project`` (a boolean), ``theme`` (one of [`THEME_MODES`][]),
 ``advance_after_curation`` (a boolean), ``detail_level`` (``simple`` or ``expert``),
 ``movie_locations`` (an object from a lower-case SHA-256 to an object with an
@@ -597,6 +599,12 @@ class StoredLayout(NamedTuple):
     Qt's state holds one width for each area, which the sections share. A section that is not
     here was never shown with its docks. ``None`` in a layout stored before it.
     """
+    dock_heights: dict[str, dict[str, int]] = {}
+    """The height of each dock that shared its side area, by section id and by object name.
+
+    Qt gives other heights to docks built later than the restore of its state (#2145). Empty
+    in a layout stored before it.
+    """
 
 
 def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
@@ -612,26 +620,27 @@ def stored_layout(preferences_file: Path | None = None) -> StoredLayout | None:
         state,
         _names(value.get("section_hidden")),
         _names(value.get("docks")),
-        _side_widths(value.get("side_widths")),
+        _dock_sizes(value.get("side_widths")),
+        _dock_sizes(value.get("dock_heights")) or {},
     )
 
 
-#: The widest stored side dock area, in pixels: the largest width that Qt gives a widget.
-_SIDE_MAX_WIDTH = 16777215
+#: The largest stored width or height, in pixels: the largest that Qt gives a widget.
+_DOCK_MAX_SIZE = 16777215
 
 
-def _side_widths(value: object) -> dict[str, dict[str, int]] | None:
-    """Return the widths of ``value`` from 1 to `_SIDE_MAX_WIDTH`, or ``None`` for no object."""
+def _dock_sizes(value: object) -> dict[str, dict[str, int]] | None:
+    """Return the sizes of ``value`` from 1 to `_DOCK_MAX_SIZE`, or ``None`` for no object."""
     if not isinstance(value, dict):
         return None
     return {
         section: {
-            side: width
-            for side, width in sides.items()
-            if type(width) is int and 0 < width <= _SIDE_MAX_WIDTH
+            name: size
+            for name, size in sizes.items()
+            if type(size) is int and 0 < size <= _DOCK_MAX_SIZE
         }
-        for section, sides in value.items()
-        if isinstance(sides, dict)
+        for section, sizes in value.items()
+        if isinstance(sizes, dict)
     }
 
 
@@ -647,13 +656,15 @@ def record_layout(
     section_hidden: Iterable[str] = (),
     docks: Iterable[str] = (),
     side_widths: Mapping[str, Mapping[str, int]] | None = None,
+    dock_heights: Mapping[str, Mapping[str, int]] | None = None,
 ) -> Path:
     """Store the main window's ``saveGeometry`` and ``saveState`` bytes.
 
     ``section_hidden`` names the docks hidden only because their section was not current
     ([`StoredLayout.section_hidden`][]), ``docks`` every dock the state places
-    ([`StoredLayout.docks`][]), and ``side_widths`` the width of each side dock area in each
-    section ([`StoredLayout.side_widths`][]).
+    ([`StoredLayout.docks`][]), ``side_widths`` the width of each side dock area in each
+    section ([`StoredLayout.side_widths`][]), and ``dock_heights`` the height of each dock that
+    shared its area ([`StoredLayout.dock_heights`][]).
     """
     encoded: dict[str, Any] = {
         "geometry": base64.b64encode(bytes(geometry)).decode("ascii"),
@@ -663,6 +674,8 @@ def record_layout(
     }
     if side_widths is not None:
         encoded["side_widths"] = {section: dict(sides) for section, sides in side_widths.items()}
+    if dock_heights is not None:
+        encoded["dock_heights"] = {section: dict(docks) for section, docks in dock_heights.items()}
 
     def mutate(data: dict[str, Any]) -> None:
         data[_LAYOUT] = encoded
