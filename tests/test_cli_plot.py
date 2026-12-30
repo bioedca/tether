@@ -42,7 +42,7 @@ from tether.project.correction_states import Actor, AnalysisMode
 from tether.services import CommandFailed, PlotRequest, RequestRefused, SaveCompositionRequest, run
 from tether.services import exports as service
 from tether.services.compositions import PlotComposition, read_composition, series_text
-from tether.services.plots import ALL_MOLECULES, PlotSeries
+from tether.services.plots import ALL_MOLECULES, LayerModel, PlotSeries, selection_presets
 
 pytest.importorskip("matplotlib")
 
@@ -786,3 +786,26 @@ def test_a_composition_of_every_version_is_read_through_the_one_reader(one, tmp_
     assert result.composition == record
     parameters = json.loads((tmp_path / "out" / "fig.provenance.json").read_bytes())["parameters"]
     assert parameters["footer"]["shown"] == "Mine."
+
+
+def test_a_set_with_a_model_for_each_series_stores_each_fit_in_the_snapshot(
+    with_set, tmp_path
+) -> None:
+    with h5py.File(with_set, "r+") as f:
+        f.copy(f["idealization"][MODEL], f["idealization"], name="other")
+    presets = {s.name: s for s in selection_presets(with_set)["condition"]}
+    series = tuple(
+        series_text(PlotSeries(name, presets[name], model=LayerModel(model, (("state", state),))))
+        for name, model, state in (("a", MODEL, 0), ("b", "other", 1))
+    )
+    composition = _saved(with_set, DWELL, series, model=None)
+    out = tmp_path / "out" / "fig.svg"
+    result = _plot(composition, out, analysis_set="WT", by="A. Curator")
+    assert [fit.model_name for fit in result.outcome.fits] == [MODEL, "other"]
+    (saved,) = snap.read_result_snapshots(with_set)
+    assert [fit.model_name for fit in saved.fits] == [MODEL, "other"]
+    assert [entry["model"] for entry in saved.recipe["series"]] == [
+        {"name": MODEL, "states": {"state": 0}},
+        {"name": "other", "states": {"state": 1}},
+    ]
+    assert saved.stale is None

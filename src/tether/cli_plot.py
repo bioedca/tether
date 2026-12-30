@@ -120,9 +120,10 @@ def _report(result: PlotResult) -> list[str]:
         entry.label: "in frames" if entry.dt is None else f"{entry.dt:g} s per frame"
         for entry in outcome.frame_times
     }
+    models = {fit.label: f"model {fit.text()}" for fit in outcome.fits}
     for entry in outcome.molecules:
         parts = [f"{len(entry.molecule_ids)} molecule(s) read", badges.get(entry.label)]
-        parts += [units.get(entry.label), result.rules.get(entry.label)]
+        parts += [units.get(entry.label), result.rules.get(entry.label), models.get(entry.label)]
         lines.append(f"  series {entry.label}: {', '.join(p for p in parts if p)}")
     if (saved := result.snapshot) is not None:
         lines.append(

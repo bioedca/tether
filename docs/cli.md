@@ -2537,6 +2537,9 @@ When the project now holds another fit under that model name, Tether prints a wa
 that names the fit of the file. A plot of the file can then differ from the one that was saved.
 The application says the same when it opens the file. The exit code does not change.
 
+A file of format version 10 has a model for each series. Tether then prints the model and the
+state beside each series, and the warning names the series.
+
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
@@ -2601,7 +2604,8 @@ There is one difference. When a project cannot give a series, the application le
 out and says so. The command writes no figure.
 
 Tether prints each file that it wrote, and one line for each series. That line has the number of
-molecules read, the stale fits and the frame time. Warnings go to stderr. All the files are
+molecules read, the stale fits and the frame time. When each series has its own model, it also has
+the model, its states and the molecules that have no fit in it. Warnings go to stderr. All the files are
 written, or none.
 
 When the project now holds another fit of the model than the file names, a warning names the fit

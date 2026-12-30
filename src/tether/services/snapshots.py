@@ -117,6 +117,12 @@ def _recipe(composition: PlotComposition, ref: str) -> dict[str, Any]:
                 "of": s.selection.label if isinstance(s.selection, VersionSeries) else None,
                 "include_stale": s.include_stale,
                 "color": s.color,
+                # Only when each series has its own (#2225): the fit is in the snapshot's fits.
+                **(
+                    {}
+                    if s.model is None
+                    else {"model": {"name": s.model.name, "states": dict(s.model.states)}}
+                ),
             }
             for s in composition.series
         ],
@@ -192,10 +198,13 @@ def export_result(
         )
 
     def fits() -> list[Any]:
-        if not spec.needs_model or composition.model_name is None:
+        names = [s.model.name for s in composition.series if s.model is not None]
+        if composition.model_name is not None:
+            names = [composition.model_name]
+        if not spec.needs_model:
             return []
         try:
-            return [read_drawn_fit(drawn, composition.model_name, project=ref)]
+            return [read_drawn_fit(drawn, name, project=ref) for name in dict.fromkeys(names)]
         except KeyError:  # compose_plot names the models that the project has
             return []
 
