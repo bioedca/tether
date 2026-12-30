@@ -1347,7 +1347,9 @@ def test_the_menus_have_the_entries_that_the_remedy_names(section_shell) -> None
     shell._act_make_map.trigger()
     mapping = shell._channel_map.mapping_page
     rows = [label.text() for label in mapping.dialog.findChildren(QtWidgets.QLabel)]
-    assert "C&hannels" in rows and f" in Channels of {ex.MAKE_MAP_MENU}" in remedy
+    # The Import dock has controls of the same names, so the window comes first.
+    assert "C&hannels" in rows
+    assert f"choose {ex.MAKE_MAP_MENU}; in that window, set Channels to the other order" in remedy
     assert f"click {mapping.use_button.text().replace('&', '')}. " in remedy
 
 

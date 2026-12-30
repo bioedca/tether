@@ -2971,11 +2971,13 @@ def swapped_remedy(
     layout = summary.channel_layout
     if summary.registration_source != "native":
         wrong = "check the channel order of the .tmap"
-        if map_file is not None:  # A new fit alone leaves the old file in Map file.
+        if map_file is not None:
+            # A new fit alone leaves the old file in Map file. The Import dock has controls of
+            # the same two names, so the window is named first.
             wrong = (
                 f"check the channel order of the channel map {map_file}. If it is wrong, choose "
-                f"the other order in Channels of {MAKE_MAP_MENU}, fit again and click Use in "
-                "extraction"
+                f"{MAKE_MAP_MENU}; in that window, set Channels to the other order, fit again and "
+                "click Use in extraction"
             )
         change = (
             f"{wrong}. Or choose {_SOURCE_LABELS['native']} in Registration and set "
