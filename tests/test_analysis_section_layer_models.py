@@ -467,6 +467,56 @@ def test_a_save_needs_a_model_for_each_layer(page, tmp_path) -> None:
     assert page.save_composition(path) is not None
 
 
+def test_the_words_about_a_missing_model_go_when_they_are_no_longer_true(page, tmp_path) -> None:
+    def refuse(*models) -> None:
+        page.set_plot(DWELL)
+        page.use_layer_models(models)
+        assert page.save_composition(tmp_path / "own.json") is None
+        assert page.notice_text.startswith("Choose a model for ")
+
+    refuse(None, None)
+    _select(page, 0)
+    _choose(page, "of-mut")
+    assert page.notice_text.startswith("Choose a model for Mutant to save")
+    _select(page, 1)
+    _choose(page, "second")
+    assert page.notice_text == ""
+    refuse("of-mut", None)
+    page.set_plot(E_PLOT)
+    assert page.notice_text == ""
+    refuse("of-mut", None)
+    page.set_label(1, "M2")
+    assert page.notice_text.startswith("Choose a model for M2 to save")
+    page.layer_models_box.click()
+    assert page.notice_text == ""
+    refuse("of-mut", None)
+    page.remove_series(1)
+    assert page.notice_text == ""
+    # Other words in that place stay.
+    page.use_layer_models([None])
+    assert page.save_composition(tmp_path / "own.json") is None
+    page._notice.setText("Saved.")
+    page.use_layer_models(["of-mut"])
+    assert page.notice_text == "Saved."
+
+
+def test_a_save_asks_for_the_models_before_it_asks_for_a_file(page, tmp_path, monkeypatch) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    out, asked = tmp_path / "own.json", []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getSaveFileName",
+        lambda *a, **k: asked.append(a) or (str(out), ""),
+    )
+    page.use_layer_models(["of-mut", None])
+    page.save_button.click()
+    assert not asked and page.notice_text.startswith("Choose a model for Mutant to save")
+    page.use_layer_models(["of-mut", "second"])
+    page.save_button.click()
+    assert len(asked) == 1 and out.exists()
+
+
 def test_a_state_that_the_page_cannot_show_is_refused(page, tmp_path) -> None:
     page.layer_models_box.click()
     path = tmp_path / "own.json"

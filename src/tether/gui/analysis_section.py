@@ -1315,6 +1315,7 @@ class AnalysisSection:
         # states, the states that the message is about, and the message.
         self._own_models: dict[str, LayerModel] = {}
         self._given: tuple[str, str, str] | None = None
+        self._unsaved = ""  # the notice that a save needs a model for a layer
         self._layer_resets: list[tuple[str, LayerModel, tuple[str, ...], str]] = []
         # For the states that a plot reads: the model and its number of states at the last draw
         # (``None``: not read). Then the states that a change of the model reset (#2410).
@@ -2842,16 +2843,11 @@ class AnalysisSection:
         if not self._series:
             self._notice.setText("Add a selection to the layer list to save a composition.")
             return None
+        if self._refuse_without_models():
+            return None
         spec = plot_spec(self.plot_id)
         # The draw of a newly chosen model can still be queued: then the command reads its fit.
         own = self._per_layer and spec.needs_model
-        lacking = [s.label for s in self._series if s.model is None] if own else []
-        if lacking:  # the file would open with one model for all layers
-            self._notice.setText(
-                f"Choose a model for {', '.join(lacking)} to save a composition with one model for "
-                "each layer."
-            )
-            return None
         name = self.model_name if spec.needs_model and not own else None
         drawn = None if name is None else self._drawn_fits.get(name)
         request = SaveCompositionRequest(
@@ -2877,6 +2873,22 @@ class AnalysisSection:
             return None
         self._notice.setText(f"Saved the composition to {result.path.name}.")
         return result
+
+    def _without_models(self) -> str:
+        """Return which layers need a model before a save, in a sentence; empty for none."""
+        if not self._per_layer or not plot_spec(self.plot_id).needs_model:
+            return ""
+        lacking = ", ".join(s.label for s in self._series if s.model is None)
+        if not lacking:
+            return ""
+        return f"Choose a model for {lacking} to save a composition with one model for each layer."
+
+    def _refuse_without_models(self) -> bool:
+        """Say which layers need a model; without it the file would have one model for all."""
+        self._unsaved = self._without_models()
+        if self._unsaved:
+            self._notice.setText(self._unsaved)
+        return bool(self._unsaved)
 
     def _saved_model(self, model: LayerModel | None, options: Sequence[str]) -> LayerModel | None:
         """Return a layer's model as a file keeps it: the states the plot reads, and the fit."""
@@ -3032,6 +3044,8 @@ class AnalysisSection:
     def _ask_save(self) -> None:
         from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
 
+        if self._refuse_without_models():  # before the person chooses a file
+            return
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
             self._widget, SAVE_COMPOSITION_TITLE, "", _COMPOSITION_FILTER
         )
@@ -3151,6 +3165,10 @@ class AnalysisSection:
                 self._notice.clear()  # the layer has another name or model now, or is gone
             self._given = None
         self._reload_models(reset_states=False)
+        if self._unsaved and self._unsaved != (needed := self._without_models()):
+            if self._notice.text() == self._unsaved:
+                self._notice.setText(needed)  # the layers that still need a model, or nothing
+            self._unsaved = needed
         self._sync_plot_tip()
         spec = plot_spec(self.plot_id)
         if not self._per_layer:

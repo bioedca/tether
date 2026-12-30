@@ -382,6 +382,10 @@ def test_a_layer_that_curation_leaves_empty_stops_the_plot(tmp_path, plot) -> No
     assert not outcome.drawn
     assert "Layer 'WT' has no molecule that the plot can draw after curation." in outcome.missing
     assert compose_plot(project.path, plot, layers(project, keys), include_rejected=True).drawn
+    # The layer that stops the plot comes before what another layer only lacks.
+    add_model(project.path, "part", [3, 4], (0.2, 0.7))
+    said = compose_plot(project.path, plot, layers(project, keys, "of-mut", "part")).missing
+    assert said.index("Layer 'WT'") < said.index("Layer 'Mutant'")
 
 
 def test_a_layer_with_no_molecule_in_its_model_is_not_drawn(store) -> None:

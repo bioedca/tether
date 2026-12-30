@@ -2420,12 +2420,12 @@ def compose_plot(
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
         lacking = [fit.warning() for fit in fits if fit.n_without_fit]
         if any(fit.n_without_fit == fit.n_molecules for fit in fits):
-            lacking += [
+            empty = [
                 f"Layer {fit.label!r} has no molecule that the plot can draw after curation."
                 for fit in fits
                 if not fit.n_molecules
             ]
-            missing = f"{spec.title} cannot be drawn. {' '.join(lacking)}"
+            missing = f"{spec.title} cannot be drawn. {' '.join(empty + lacking)}"
             return PlotOutcome(plot_id, missing=missing, staleness=staleness)
         warnings = tuple(lacking)
         if spec.id == "population_model_gaussian_overlay":
