@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from tether._verifier import install_prefix
+from tether.services.updater import update_site
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -83,13 +83,9 @@ class PlacedSample:
         return self.path.name != SAMPLE_NAME
 
 
-def bundled_sample(prefix: str | PathLike[str] | None = None) -> Path | None:
-    """Return the movie that the installer put on this computer, or ``None`` when it has none.
-
-    ``prefix`` is the app env (default `sys.prefix`), as for
-    ``tether._verifier.bundled_gh``.
-    """
-    candidate = install_prefix(prefix) / SAMPLE_DIR / SAMPLE_NAME
+def bundled_sample() -> Path | None:
+    """Return the movie that the installer put on this computer, or ``None`` when it has none."""
+    candidate = update_site().install_prefix / SAMPLE_DIR / SAMPLE_NAME
     return candidate if candidate.is_file() else None
 
 
