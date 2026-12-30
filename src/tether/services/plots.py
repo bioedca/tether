@@ -396,6 +396,8 @@ class SeriesMolecules:
     in this plot, such as one with no transition in a transition-density plot, is one of them,
     so the count can be above the ``N`` on the figure. Two series with the same cohort can
     therefore differ in the molecules that add to the plot, and in the data drawn.
+    ``elsewhere`` is how many molecules of a series of an analysis set are in projects that the
+    figure does not read, and ``None`` for a series of no analysis set (#2623).
     ``uncorrected_ids`` are the molecules that a histogram of corrected E left out for want of
     a valid correction, and ``None`` for any other plot. ``fingerprint`` is a hash of the data
     that was read of them (#662). It tells whether the project still gives the plot, and an
@@ -406,13 +408,16 @@ class SeriesMolecules:
     molecule_ids: tuple[str, ...]
     uncorrected_ids: tuple[str, ...] | None = None
     fingerprint: str | None = None
+    elsewhere: int | None = None
 
     def record(self) -> dict[str, Any]:
-        """Return the provenance record: the identity of each of the two sets."""
+        """Return the provenance record: the identity of each of the two sets, and the count."""
         identity = _plot_export().molecule_identity
         out: dict[str, Any] = {"molecule_identity": identity(self.molecule_ids)}
         if self.uncorrected_ids is not None:
             out["uncorrected_identity"] = identity(self.uncorrected_ids)
+        if self.elsewhere is not None:
+            out["molecules_in_other_projects"] = self.elsewhere
         return out
 
 
@@ -426,8 +431,9 @@ class PlotOutcome:
     plot reads a model, and is empty otherwise; it is kept when the population function or
     the renderer refuses after the counts were made, so each series still shows what it left
     out (#1485). ``warnings`` holds what the section shows with the figure: the
-    model-Gaussian overlay drawn over a cohort with stale members, and a time plot drawn in
-    frames for want of a verified frame time. ``frame_times`` holds one [`SeriesFrameTime`][]
+    model-Gaussian overlay drawn over a cohort with stale members, a time plot drawn in frames
+    for want of a verified frame time, and a series that leaves out the molecules of an analysis
+    set that are in other projects. ``frame_times`` holds one [`SeriesFrameTime`][]
     per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
     otherwise. ``molecules`` holds one [`SeriesMolecules`][] per series, in the same order,
     when a figure was drawn. ``settings`` holds the display settings the figure was drawn
@@ -1987,8 +1993,34 @@ def _set_version(entry: PlotSeries) -> AnalysisSetVersion | None:
     return version if isinstance(version, AnalysisSetVersion) else None
 
 
+def _elsewhere(project: str | PathLike[str], entry: PlotSeries) -> int | None:
+    """Return how many molecules of a series are in projects that the figure does not read (#2623).
+
+    ``None`` for a series of no analysis set. Raises ``ValueError`` with the reason when the
+    project has none of its molecules: the figure would be empty.
+    """
+    version = _set_version(entry)
+    if version is None:
+        return None
+    from tether.project.core import Project  # noqa: PLC0415
+
+    here, molecules = Project.open(project), entry.selection.molecules
+    n = version.n_elsewhere(here, molecules)
+    if n == len(molecules):
+        entry.selection.molecule_keys_in(here)  # a linked project that moved has its own reason
+        raise ValueError(
+            f"its molecules are in other projects, not in {here.path.name}, and a figure reads "
+            "one project"
+        )
+    return n
+
+
 def _series_replicates(
-    assigned: ReplicateAssignment, entry: PlotSeries, result: Any, cohort: ReadCohort
+    assigned: ReplicateAssignment,
+    entry: PlotSeries,
+    result: Any,
+    cohort: ReadCohort,
+    elsewhere: int | None,
 ) -> SeriesReplicates:
     """Return the replicates of one series, from the molecules that were read for it (#946)."""
     from tether.analysis.footer import SeriesReplicates  # noqa: PLC0415
@@ -1999,7 +2031,7 @@ def _series_replicates(
     counted = result[0] if isinstance(result, tuple) else result  # the histogram of the overlay
     drawn = getattr(counted, "n_molecules", None)
     return SeriesReplicates(
-        entry.label, movies, assigned.biological, drawn, named, assigned.technical
+        entry.label, movies, assigned.biological, drawn, named, assigned.technical, elsewhere or 0
     )
 
 
@@ -2305,9 +2337,11 @@ def compose_plot(
     the first missing prerequisite — an open project, a series, an idealization model, or a
     ``ValueError`` or ``KeyError`` that the population function or the renderer refused with —
     rather than a figure; a refusal after the stale counts were made still carries them in
-    ``staleness``. Raises `KeyError` for a ``plot_id`` that is not in [`PLOTS`][], and
-    `ValueError` for an ``efficiency`` that is not one of [`EFFICIENCIES`][], a setting
-    that [`check_settings`][] refuses, or a ``model_name`` beside series with their own.
+    ``staleness``. A series of an analysis set with no molecule in ``project`` is refused too, and
+    one with some in other projects is drawn with a warning (#2623). Raises `KeyError` for a
+    ``plot_id`` that is not in [`PLOTS`][], and `ValueError` for an ``efficiency`` that is not
+    one of [`EFFICIENCIES`][], a setting that [`check_settings`][] refuses, or a ``model_name``
+    beside series with their own.
 
     A plot that reads a model reads ``model_name`` with ``states`` for each series, or the
     ``model`` that each series names (#2225). A series with a molecule that its model does not
@@ -2343,6 +2377,13 @@ def compose_plot(
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
     fits: tuple[LayerFit, ...] = ()
+    elsewhere: list[int | None] = []
+    for entry in series:
+        try:
+            elsewhere.append(_elsewhere(project, entry))
+        except ValueError as exc:
+            missing = f"{spec.title} cannot be drawn for {entry.label!r}: {exc}"
+            return PlotOutcome(plot_id, missing=missing)
     if spec.needs_model:
         refused = _refused_models(spec, series) if own else None
         if refused is not None:
@@ -2443,7 +2484,7 @@ def compose_plot(
     molecules: list[SeriesMolecules] = []
     assigned: list[ReplicateAssignment] = []
     counted: list[SeriesReplicates] = []
-    for entry, reads in zip(series, model_options, strict=True):
+    for entry, reads, n_elsewhere in zip(series, model_options, elsewhere, strict=True):
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
         extra.update(reads)
         if own and spec.id == _OVERLAY:
@@ -2465,9 +2506,11 @@ def compose_plot(
         results.append((entry.label, result))
         left_out = tuple(sorted(cohort.uncorrected_ids)) if efficiency == "corrected" else None
         ids = tuple(sorted(cohort.molecule_ids))
-        molecules.append(SeriesMolecules(entry.label, ids, left_out, cohort.fingerprint))
+        molecules.append(
+            SeriesMolecules(entry.label, ids, left_out, cohort.fingerprint, n_elsewhere)
+        )
         assigned.append(_assigned_replicates(Project.open(project), entry, replicates))
-        counted.append(_series_replicates(assigned[-1], entry, result, cohort))
+        counted.append(_series_replicates(assigned[-1], entry, result, cohort, n_elsewhere))
     banded = spec.id == _MOLECULE_BAND
     found: list[tuple[ReplicateInterval, ...]] = []
     if spec.id in INTERVAL_PLOTS and (
@@ -2541,6 +2584,7 @@ def compose_plot(
         interval = template.replicate_interval_sentences(list(zip(labels, found, strict=True)))
     else:
         interval = template.interval_sentence(*(result for _, result in results))
+    warnings += tuple(template.elsewhere_text(s.label, s.elsewhere) for s in counted if s.elsewhere)
     footer = _default_footer(
         spec,
         project,

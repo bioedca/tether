@@ -6,7 +6,8 @@ Locks the acceptance criteria of #943: an export writes a snapshot with its fiel
 ids, the windows, the correction version and the fit are found from it; a snapshot does not
 change and a new export makes a new version; a new version of the set marks it stale and it
 stays readable; the files and the snapshot are written together or not at all. #2323 adds the
-mark of a fit that is made again under the same name. The stores come from the shared
+mark of a fit that is made again under the same name. #2623 adds the number of molecules that
+a figure leaves out because they are in another project. The stores come from the shared
 test-only builders; nothing here is a scientific oracle.
 """
 
@@ -36,6 +37,7 @@ from test_analysis_sets import (  # noqa: E402, PLC2701
 )
 from test_review_snapshots import corrected_review_project  # noqa: E402, PLC2701
 from tether.analysis.saved_selection import SavedSelection  # noqa: E402
+from tether.cli import main  # noqa: E402
 from tether.io.schema import SCHEMA_VERSION, TABLE  # noqa: E402
 from tether.project import Project, jobs, lock  # noqa: E402
 from tether.project import analysis_sets as sets  # noqa: E402
@@ -49,7 +51,7 @@ from tether.project.review_snapshots import finish_review  # noqa: E402
 from tether.services import snapshots as service  # noqa: E402
 from tether.services.base import CommandFailed, RequestRefused  # noqa: E402
 from tether.services.compositions import PlotComposition  # noqa: E402
-from tether.services.plots import PlotSeries  # noqa: E402
+from tether.services.plots import PlotSeries, compose_plot  # noqa: E402
 
 OWNER = sets.OWNER
 E_PLOT = "population_apparent_e_histogram"
@@ -247,6 +249,142 @@ def test_a_figure_of_a_linked_project_names_its_project(owner, tmp_path) -> None
     assert other.path.read_bytes() == before
     mine = replace(composition, project_path=str(project.path))
     assert _export(project, mine, tmp_path / "out").snapshot.snapshot_id != saved.snapshot_id
+
+
+# --- the molecules in other projects (#2623) ----------------------------------------------------
+
+
+def _linked(project: Project, keys: list[str], folder: Path, **changes):
+    """Freeze a set with 4 molecules of ``project`` and 4 of a linked one."""
+    other, theirs = _store(folder / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    members = {OWNER: tuple(keys), ref: tuple(theirs)}
+    return other, _frozen(project, _definition(keys, members=members, **changes))
+
+
+def _provenance(folder: Path) -> list[dict]:
+    text = (folder / "fig.provenance.json").read_bytes()
+    return json.loads(text)["parameters"]["series"]
+
+
+def test_a_figure_says_how_many_molecules_are_in_other_projects(owner, tmp_path) -> None:
+    project, keys = owner
+    _edit(project.path, "molecules", condition_id=["a", "a", "a", "b"], analysis_window=[(1, 7)])
+    other, version = _linked(project, keys, tmp_path)
+    b = next(s for s in version.series() if s.label.startswith("b"))
+    composition = _composition(project, version, b, plot=TDP, model_name=MODEL)
+    out = _export(project, composition, tmp_path / "out")
+
+    # The fit of the first molecule is stale. It is left out too, but the number is not of it.
+    assert [len(m.molecule_ids) for m in out.outcome.molecules] == [3, 1]
+    assert [m.elsewhere for m in out.outcome.molecules] == [4, 0]
+    assert [r["molecules_in_other_projects"] for r in _provenance(tmp_path / "out")] == [4, 0]
+    assert "in other projects are not drawn (s0: 4 molecules)." in out.outcome.footer
+    said = (
+        "The series 's0' leaves out 4 molecules of the analysis set, because they are in other "
+        "projects and a figure reads one project."
+    )
+    assert out.outcome.warnings == (said,)
+    assert out.snapshot.footer == out.outcome.footer
+    assert out.snapshot.elsewhere() == (4, 0)
+
+    theirs = _export(project, _composition(other, version), tmp_path / "theirs")
+    assert "4 molecules of the analysis set are in other projects" in theirs.snapshot.footer
+    assert theirs.snapshot.elsewhere() == (4,)
+
+
+def test_a_group_of_two_projects_counts_the_molecules_of_the_other_one(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    with h5py.File(project.path, "r") as f:
+        condition = f["molecules"][TABLE]["condition_id"][0].decode()
+    definition = _definition(
+        keys,
+        members={OWNER: tuple(keys), ref: tuple(theirs[:2])},
+        groups={"both": ((OWNER, condition), (ref, condition))},
+    )
+    (both,) = _frozen(project, definition).series()
+    saved = _export(project, _composition(project, both), tmp_path / "out").snapshot
+    assert saved.recipe["series"][0]["of"] == "both"
+    assert (len(saved.series[0].molecule_ids), saved.elsewhere()) == (4, (2,))
+    assert "2 molecules of the analysis set are in other projects" in saved.footer
+
+
+def test_two_series_with_one_label_have_their_own_numbers(owner, tmp_path, capsys) -> None:
+    project, keys = owner
+    _edit(project.path, "molecules", condition_id=["a", "a", "b", "b"])
+    other, theirs = _store(tmp_path / "day2", "two")
+    _edit(other.path, "molecules", condition_id=["b"] * 4)
+    ref = sets.link_project(project, other.path)
+    # The group has the label that the condition ``a`` of the owner has with no group.
+    definition = _definition(
+        keys,
+        members={OWNER: tuple(keys), ref: tuple(theirs)},
+        groups={f"a / {OWNER}": ((OWNER, "b"), (ref, "b"))},
+    )
+    condition, group = _frozen(project, definition).series()
+    assert condition.label == group.label
+    for series, counts in (((condition, group), (0, 4)), ((group, condition), (4, 0))):
+        out = _export(project, _composition(project, *series), tmp_path / "out")
+        assert tuple(m.elsewhere for m in out.outcome.molecules) == counts
+        assert out.snapshot.elsewhere() == counts
+
+    # With each fit stale, the figure reads no molecule that tells which of the two it was.
+    _edit(project.path, "molecules", analysis_window=[(1, 7)] * 4)
+    again = sets.freeze_analysis_set(project, group.version.set_id, ME)
+    for series, count in zip(again.series(), (0, 4), strict=True):
+        composition = _composition(project, series, plot=TDP, model_name=MODEL)
+        out = _export(project, composition, tmp_path / "out")
+        assert out.outcome.molecules[0].molecule_ids == ()
+        assert out.outcome.molecules[0].elsewhere == count
+        assert out.snapshot.elsewhere() == (None,)
+    shown = [str(project.path), str(out.snapshot.version)]
+    assert main(["results", "show", *shown]) == 0
+    said = "The number of molecules of the series 's0' in other projects is not known, because two"
+    assert said in capsys.readouterr().out
+    assert main(["results", "show", *shown, "--json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["molecules_in_other_projects"] == [{"series": "s0", "count": None}]
+
+
+def test_a_figure_of_a_set_in_one_project_has_the_footer_it_had(owner, tmp_path) -> None:
+    project, keys = owner
+    reject(project.path, keys[0])
+    out = _export(
+        project, _composition(project, _frozen(project, _definition(keys))), tmp_path / "out"
+    )
+    assert out.outcome.footer == (
+        "The plot shows apparent E. Technical replicates only: 1 movie, 3 molecules. No error "
+        "bars or intervals are drawn. Analysis set: WT, version 1. "
+        f"Tether {out.snapshot.app_version}."
+    )
+    assert out.outcome.warnings == ()
+    assert _provenance(tmp_path / "out")[0]["molecules_in_other_projects"] == 0
+    assert out.snapshot.elsewhere() == (0,)
+    plain = compose_plot(project.path, E_PLOT, [PlotSeries("s0", None)])
+    assert plain.molecules[0].elsewhere is None
+    assert "molecules_in_other_projects" not in plain.export_parameters()["series"][0]
+
+
+def test_a_series_with_no_molecule_in_the_project_is_refused(owner, tmp_path) -> None:
+    project, keys = owner
+    other, version = _linked(project, keys, tmp_path)
+    mine, theirs = version.series()
+    # The other series is whole, and a plot of times would else name the frame times.
+    for plot in (E_PLOT, "population_dwell_times"):
+        composition = _composition(project, mine, theirs, plot=plot, model_name=MODEL)
+        said = r"cannot be drawn for 's1': its molecules are in other projects, not in one\.tether"
+        with pytest.raises(CommandFailed, match=said):
+            _export(project, composition, tmp_path / "out")
+    assert _files(tmp_path / "out") == {}
+    assert snap.read_result_snapshots(project.path) == []
+
+    moved = tmp_path / "moved.tether"
+    other.path.rename(moved)
+    outcome = compose_plot(moved, E_PLOT, [PlotSeries("s1", theirs)])
+    assert outcome.figure is None
+    assert "link the project again" in outcome.missing
 
 
 # --- versions and the stale mark ----------------------------------------------------------------

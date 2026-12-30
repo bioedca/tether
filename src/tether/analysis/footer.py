@@ -39,6 +39,7 @@ __all__ = [
     "FigureFacts",
     "LayerFit",
     "SeriesReplicates",
+    "elsewhere_text",
     "figure_footer",
     "interval_sentence",
     "replicate_interval_sentences",
@@ -89,6 +90,9 @@ class SeriesReplicates:
         The technical replicate of a movie that is not one of its own. Two movies with one
         ``technical`` id count as one movie: the same file, twice in the project. The level
         still needs a biological replicate for each of the two, as it does for the intervals.
+    elsewhere
+        How many molecules of the series are in projects that the figure does not read
+        (#2623). Only a series of an analysis set can have some.
     """
 
     label: str
@@ -97,6 +101,7 @@ class SeriesReplicates:
     drawn: int | None = None
     analysis_set: str | None = None
     technical: Mapping[str, str] = field(default_factory=dict)
+    elsewhere: int = 0
 
     @property
     def nested(self) -> bool:
@@ -356,6 +361,7 @@ No error bars or intervals are drawn. Tether 1.0.0.
         *([] if facts.rate_unit is None else [RATE_SENTENCES[facts.rate_unit]]),
         *_model(facts),
         *_analysis_sets(facts.series),
+        *_elsewhere(facts.series),
         f"Tether {facts.app_version}.",
     ]
     # One line, so that it is one comment line of a data table: a label can hold a line break.
@@ -374,6 +380,15 @@ def _efficiency(facts: FigureFacts) -> str:
 
 def _count(n: int, one: str, many: str | None = None) -> str:
     return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def elsewhere_text(label: str, n: int) -> str:
+    """Return the words of a command for a series that leaves out ``n`` molecules (#2623)."""
+    they = "it is in another project" if n == 1 else "they are in other projects"
+    return (
+        f"The series {label!r} leaves out {_count(n, 'molecule')} of the analysis set, because "
+        f"{they} and a figure reads one project."
+    )
 
 
 def _replicates(series: Sequence[SeriesReplicates]) -> list[str]:
@@ -463,6 +478,25 @@ def _model(facts: FigureFacts) -> list[str]:
     if facts.model_type is None:
         return []
     return [f"State model: {named(facts.model_type, _states(facts.n_states))}."]
+
+
+def _elsewhere(series: Sequence[SeriesReplicates]) -> list[str]:
+    """Return the sentence about the molecules in projects that the figure does not read.
+
+    It is absent when there is no such molecule. With several series it counts them for each
+    series that has some, however many the series are: a total would hide which one is not whole.
+    """
+    some = [s for s in series if s.elsewhere]
+    if not some:
+        return []
+    if len(series) == 1:
+        n = some[0].elsewhere
+        are, where = ("is", "another project") if n == 1 else ("are", "other projects")
+        what = f"{_count(n, 'molecule')} of the analysis set {are} in {where} and {are} not drawn"
+    else:
+        counts = ", ".join(f"{s.label}: {_count(s.elsewhere, 'molecule')}" for s in some)
+        what = f"molecules that an analysis set has in other projects are not drawn ({counts})"
+    return [f"A figure reads one project: {what}."]
 
 
 def _analysis_sets(series: Sequence[SeriesReplicates]) -> list[str]:

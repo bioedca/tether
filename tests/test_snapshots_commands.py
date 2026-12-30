@@ -13,9 +13,12 @@ import pytest
 pytest.importorskip("h5py")
 pytest.importorskip("matplotlib")
 
+import h5py  # noqa: E402
+
 from test_analysis_sets import _definition, _frozen, _store  # noqa: E402, PLC2701
 from test_scan import _bytes, _locked  # noqa: E402, PLC2701
-from test_snapshots import ME, _composition, _export, _files  # noqa: E402, PLC2701
+from test_snapshots import ME, _composition, _export, _files, _linked  # noqa: E402, PLC2701
+from tether.analysis import footer  # noqa: E402
 from tether.cli import main  # noqa: E402
 from tether.project import Project  # noqa: E402
 from tether.project import analysis_sets as sets  # noqa: E402
@@ -57,6 +60,7 @@ def test_list_and_show_read_each_result_also_a_stale_one(exported, capsys) -> No
     assert f"  figure svg: fig.svg, {stored.figures['svg'].size} bytes" in out
     assert f"sha256 {stored.tables['data'].sha256}" in out
     assert "  series s0: 4 molecules" in out
+    assert "leaves out" not in out
     assert _bytes(path) == before
 
     _freeze_fewer(path, keys)
@@ -68,6 +72,39 @@ def test_list_and_show_read_each_result_also_a_stale_one(exported, capsys) -> No
     assert document["record"] == json.loads(stored.document)
     assert main(["results", "show", str(path), "7"]) == 2
     assert "tether results show: one.tether has no result 7" in capsys.readouterr().err
+
+
+def test_show_counts_the_molecules_of_other_projects_also_for_an_old_result(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    project, keys = _store(tmp_path / "day1", "one")
+    with _locked(project), monkeypatch.context() as before_2623:
+        _, version = _linked(project, keys, tmp_path)
+        before_2623.setattr(footer, "_elsewhere", lambda _: [])
+        _export(project, _composition(project, version), tmp_path / "out")
+    path = project.path
+    (stored,) = snap.read_result_snapshots(path)
+    assert "other projects" not in stored.footer
+    before = _bytes(path)
+    assert main(["results", "show", str(path), "1"]) == 0
+    assert (
+        "  series s0: 4 molecules\n  The series 's0' leaves out 4 molecules of the analysis set, "
+        "because they are in other projects and a figure reads one project.\n"
+    ) in capsys.readouterr().out
+    assert main(["results", "show", str(path), "1", "--json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["molecules_in_other_projects"] == [{"series": "s0", "count": 4}]
+    assert document["record"] == json.loads(stored.document)
+    assert _bytes(path) == before
+
+    with h5py.File(path, "r+") as f:  # a version that was changed by hand gives no number
+        rows = f["settings/analysis_set_versions"]
+        row = rows[0]
+        row["document_sha256"] = b"0" * 64
+        rows[0] = row
+    assert main(["results", "show", str(path), "1"]) == 1
+    err = capsys.readouterr().err
+    assert "cannot read the analysis set of result 1: version 1 of the analysis set 'WT'" in err
 
 
 def test_a_project_with_no_result_has_an_empty_list(tmp_path, capsys) -> None:

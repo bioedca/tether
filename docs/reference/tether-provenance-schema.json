@@ -350,6 +350,11 @@
                     "uncorrected_identity": {
                       "$ref": "#/$defs/molecule_identity",
                       "description": "The molecules that a histogram of corrected E left out, because they carry no valid correction. Present only for such a histogram."
+                    },
+                    "molecules_in_other_projects": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "How many molecules of the series are in projects that the figure does not read. Present only for a series of an analysis set, and absent in a file made before Tether recorded it."
                     }
                   }
                 }

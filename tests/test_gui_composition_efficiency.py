@@ -13,6 +13,7 @@ on the page as well (#362). They check that:
   not make the smallest window larger (#2388);
 * the line that shows the focus of the notice is whole at each window height (#1962);
 * a notice that has room shows whole with no scroll bar, and one that has not gets its bar (#2600);
+* a file name that is wider than the notice breaks, and is read out as it is (#2618);
 * a file saved before the choice was kept (version 1) opens in apparent E;
 * a plot that pools apparent E only leaves the choice as it is when opened.
 """
@@ -377,17 +378,138 @@ def test_a_longer_notice_gets_its_scroll_bar_at_each_window_height(shell, tmp_pa
     assert just_full
 
 
-def test_a_name_wider_than_the_notice_keeps_the_scroll_bar(shell, tmp_path) -> None:
+def _saved(label, area, length: int) -> str:
+    """The notice of a file whose name of ``length`` characters or more is wider than a line."""
+    name = ("movie_day_two_buffer_" * 12)[:length]
+    while label.fontMetrics().horizontalAdvance(name) <= area.width():
+        name += "_buffer"
+    return f"Saved the composition to {name}.json."
+
+
+def _ink_of_lines(label) -> list[int]:
+    """The last column with ink, for each line of text that ``label`` draws."""
+    image = label.grab().toImage()
+    ratio, paper = image.devicePixelRatio(), image.pixelColor(image.width() - 1, 0)
+    ends = [-1] * round(label.height() / label.fontMetrics().lineSpacing())
+    line = image.height() / len(ends)
+    for y in range(image.height()):
+        row = min(int(y / line), len(ends) - 1)
+        for x in range(image.width() - 1, int(ends[row] * ratio), -1):
+            if image.pixelColor(x, y) != paper:
+                ends[row] = int(x / ratio)
+                break
+    return ends
+
+
+def test_a_name_wider_than_the_notice_shows_whole(shell, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    label, area, settle = _show_notice(shell, tmp_path)
+    page, bar, across = shell.analysis_section, area.verticalScrollBar(), area.horizontalScrollBar()
+    width = area.width()
+    for length in (60, 200):
+        text = _saved(label, area, length)
+        for before in ("", "Saved the composition to a.json."):  # and back to it
+            label.setText(before)
+            settle()
+            before_height = area.height()
+            label.setText(text)
+            settle()
+            assert (bar.isVisible(), across.isVisible()) == (False, False), length
+            assert (bar.maximum(), across.maximum()) == (0, 0), length
+            assert area.width() == label.width() == width, length  # the panel is not wider
+            assert area.viewport().height() >= label.height() >= label.heightForWidth(width)
+            assert area.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+            # Each line of the name is drawn, and only the last one ends before the edge.
+            ends = _ink_of_lines(label)
+            assert len(ends) >= 3 and min(ends) >= 0, ends
+            assert min(ends[1:-1]) > width - 2 * label.fontMetrics().horizontalAdvance("m"), ends
+            # A screen reader and the page give the name of the file, with nothing added.
+            interface = QtGui.QAccessible.queryAccessibleInterface(label)
+            assert interface.text(QtGui.QAccessible.Text.Name) == text == page.notice_text
+            label.setText(before)
+            settle()
+            assert area.height() == before_height
+
+
+def test_a_long_name_scrolls_up_and_down_only_in_a_small_window(shell, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
     label, area, settle = _show_notice(shell, tmp_path)
     bar, across = area.verticalScrollBar(), area.horizontalScrollBar()
-    wide = 0
-    for length in range(20, 120, 4):  # with no place to break the line
-        label.setText(f"Saved the composition to {('movie_day_two_' * 9)[:length]}.json.")
-        settle()
-        # The bar below takes height from the text: a hidden last line needs the bar beside it.
-        assert bar.isVisible() == (bar.maximum() > 0), length
-        wide += across.isVisible()
-    assert wide
+    smallest = shell.window.minimumSizeHint().height()
+    text = _saved(label, area, 200)
+    label.setText(text)
+    settle()
+    assert shell.window.minimumSizeHint().height() == smallest
+
+    def wheel(delta: int) -> None:
+        middle = QtCore.QPointF(area.viewport().rect().center())
+        event = QtGui.QWheelEvent(
+            middle,
+            QtCore.QPointF(area.viewport().mapToGlobal(middle)),
+            QtCore.QPoint(),
+            QtCore.QPoint(0, delta),
+            QtCore.Qt.MouseButton.NoButton,
+            QtCore.Qt.KeyboardModifier.NoModifier,
+            QtCore.Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QtWidgets.QApplication.sendEvent(area.viewport(), event)
+
+    settle(smallest)
+    assert bar.isVisible() and bar.maximum() == label.height() - area.viewport().height() > 0
+    assert label.height() >= label.heightForWidth(label.width())
+    for _ in range(40):
+        wheel(-120)
+    assert bar.value() == bar.maximum()
+    for _ in range(40):
+        wheel(120)
+    assert bar.value() == 0
+    qtbot.keyClick(area, QtCore.Qt.Key.Key_End)
+    assert bar.value() == bar.maximum()
+    qtbot.keyClick(area, QtCore.Qt.Key.Key_Home)
+    assert bar.value() == 0
+    qtbot.keyClick(area, QtCore.Qt.Key.Key_Down)
+    assert bar.value() > 0
+
+    # One pixel at a time, taller and then lower, with a short text and the long one again at each.
+    heights = range(smallest, smallest + 8 * area.fontMetrics().height())
+    seen = set()
+    for height in (*heights, *reversed(heights)):
+        settle(height)
+        for shown in (text, "Saved the composition to a.json.", text):
+            label.setText(shown)
+            settle()
+            scrolls = label.heightForWidth(area.width()) > area.height()
+            assert (bar.isVisible(), bar.maximum() > 0) == (scrolls, scrolls), (height, shown)
+            assert (across.isVisible(), across.maximum()) == (False, 0), (height, shown)
+            assert label.width() == area.viewport().width(), (height, shown)
+        seen.add(scrolls)
+    assert seen == {True, False}
+
+
+def test_a_notice_with_no_long_name_breaks_its_lines_as_a_label_does(shell, tmp_path) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    label, area, _settle = _show_notice(shell, tmp_path)
+    plain = QtWidgets.QLabel(label.parentWidget())  # the notice was a QLabel before #2618
+    plain.setWordWrap(True)
+    plain.setFont(label.font())
+    for text in (
+        "Saved the composition to movie_day_two_buffer.json.",
+        f"Exported the figure to {', '.join(['a-long-name.pdf'] * 12)}",
+        "Opened a.json.\nLeft out condition B: it is not in the project.\n\nThe end.",
+        "a.json was not opened: a rate in s⁻¹ needs a frame time; choose  Per frame  (α, γ).",
+    ):
+        label.setText(text)
+        plain.setText(text)
+        # The height changes at the widths at which a line breaks at another place. The two round
+        # a height that is not whole in their own way, as for the second font of an α.
+        widest = max(area.width() // 2, plain.minimumSizeHint().width())
+        for width in range(widest, area.width() + 100):
+            taller = label.heightForWidth(width) - plain.heightForWidth(width)
+            assert abs(taller) < label.fontMetrics().height() / 2, (width, text)
 
 
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:
