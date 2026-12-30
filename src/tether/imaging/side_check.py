@@ -295,6 +295,32 @@ class DonorSideCheck:
         names = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in record.items() if k in names})  # type: ignore[arg-type]
 
+    def finding(self) -> str:
+        """What the bleach events show, in words, with no remedy for swapped halves.
+
+        [`describe`][] is this text and, for swapped halves, the options of the command line
+        that correct them. The application names its own controls instead (#2503).
+        """
+        if self.verdict == VERDICT_NOT_RUN:
+            return f"the donor-side check did not run ({self.reason})"
+        if self.verdict == VERDICT_INSUFFICIENT:
+            return (
+                f"not enough bleach events to check the donor side "
+                f"({self.n_events} found, {self.min_events} needed)"
+            )
+        evidence = f"{self.n_swapped} of {self.n_events} bleach events"
+        if self.verdict == VERDICT_SWAPPED:
+            return f"{evidence} are consistent with swapped donor and acceptor halves"
+        if self.verdict == VERDICT_MIXED:
+            return (
+                f"{evidence} are consistent with swapped halves, which is not a clear "
+                "majority either way; check one acceptor-bleach trace by eye"
+            )
+        return (
+            f"{self.n_consistent} of {self.n_events} bleach events agree with the donor side "
+            "as extracted"
+        )
+
     def describe(
         self,
         *,
@@ -306,6 +332,8 @@ class DonorSideCheck:
         acceptor_recipe: ChannelRecipe | None = None,
     ) -> str:
         """One plain sentence for the operator, with the evidence and the remedy.
+
+        The remedy is in the options of the command line; [`finding`][] is the evidence alone.
 
         ``donor_side`` is the side the movie was extracted with; ``imported_map`` says
         the split came from an imported ``.tmap``, where ``--donor-side`` does not apply.
@@ -324,49 +352,33 @@ class DonorSideCheck:
         ([`exchanged_recipe_flags`][], #1730). With no recipe, or the empty one, on either
         channel the remedy is unchanged.
         """
-        if self.verdict == VERDICT_NOT_RUN:
-            return f"the donor-side check did not run ({self.reason})"
-        if self.verdict == VERDICT_INSUFFICIENT:
-            return (
-                f"not enough bleach events to check the donor side "
-                f"({self.n_events} found, {self.min_events} needed)"
+        if self.verdict != VERDICT_SWAPPED:
+            return self.finding()
+        # Each remedy reruns the extraction with the other half as the donor, whichever
+        # alternative is taken, so the recipe flags follow it (#1730).
+        joint = ", and with "
+        if map_file is not None:
+            remedy = (
+                f"check the channel order of the map file {map_file} (make it again "
+                "with tether map create and the right --donor-side), or extract again "
+                "without --map and with the right --donor-side"
             )
-        evidence = f"{self.n_swapped} of {self.n_events} bleach events"
-        if self.verdict == VERDICT_SWAPPED:
-            # Each remedy reruns the extraction with the other half as the donor, whichever
-            # alternative is taken, so the recipe flags follow it (#1730).
-            joint = ", and with "
-            if map_file is not None:
-                remedy = (
-                    f"check the channel order of the map file {map_file} (make it again "
-                    "with tether map create and the right --donor-side), or extract again "
-                    "without --map and with the right --donor-side"
-                )
-                joint = "; either way, extract again with "
-            elif imported_map:
-                remedy = (
-                    "check the channel order of the .tmap, or extract again without --tmap "
-                    "and with the right --donor-side"
-                )
-                joint = "; either way, extract again with "
-            elif channel_layout is not None:
-                remedy = _layout_remedy(channel_layout)
-            else:
-                other = "right" if donor_side == "left" else "left"
-                remedy = f"extract this movie again with --donor-side {other}"
-            flags = exchanged_recipe_flags(donor_recipe, acceptor_recipe)
-            if flags:
-                remedy = f"{remedy}{joint}{flags}"
-            return f"{evidence} are consistent with swapped donor and acceptor halves; {remedy}"
-        if self.verdict == VERDICT_MIXED:
-            return (
-                f"{evidence} are consistent with swapped halves, which is not a clear "
-                "majority either way; check one acceptor-bleach trace by eye"
+            joint = "; either way, extract again with "
+        elif imported_map:
+            remedy = (
+                "check the channel order of the .tmap, or extract again without --tmap "
+                "and with the right --donor-side"
             )
-        return (
-            f"{self.n_consistent} of {self.n_events} bleach events agree with the donor side "
-            "as extracted"
-        )
+            joint = "; either way, extract again with "
+        elif channel_layout is not None:
+            remedy = _layout_remedy(channel_layout)
+        else:
+            other = "right" if donor_side == "left" else "left"
+            remedy = f"extract this movie again with --donor-side {other}"
+        flags = exchanged_recipe_flags(donor_recipe, acceptor_recipe)
+        if flags:
+            remedy = f"{remedy}{joint}{flags}"
+        return f"{self.finding()}; {remedy}"
 
 
 def _layout_remedy(layout: ChannelLayout) -> str:

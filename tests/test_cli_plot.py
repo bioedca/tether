@@ -44,7 +44,7 @@ from tether.project.correction_states import Actor, AnalysisMode
 from tether.services import CommandFailed, PlotRequest, RequestRefused, SaveCompositionRequest, run
 from tether.services import exports as service
 from tether.services.compositions import PlotComposition, read_composition, series_text
-from tether.services.plots import ALL_MOLECULES, PlotSeries
+from tether.services.plots import ALL_MOLECULES, LayerModel, PlotSeries, selection_presets
 
 pytest.importorskip("matplotlib")
 
@@ -874,3 +874,57 @@ def test_a_composition_of_every_version_is_read_through_the_one_reader(one, tmp_
     assert result.composition == record
     parameters = json.loads((tmp_path / "out" / "fig.provenance.json").read_bytes())["parameters"]
     assert parameters["footer"]["shown"] == "Mine."
+
+
+def test_a_set_with_a_model_for_each_series_stores_each_fit_in_the_snapshot(
+    with_set, tmp_path
+) -> None:
+    with h5py.File(with_set, "r+") as f:
+        f.copy(f["idealization"][MODEL], f["idealization"], name="other")
+    presets = {s.name: s for s in selection_presets(with_set)["condition"]}
+    series = tuple(
+        series_text(PlotSeries(name, presets[name], model=LayerModel(model, (("state", state),))))
+        for name, model, state in (("a", MODEL, 0), ("b", "other", 1))
+    )
+    composition = _saved(with_set, DWELL, series, model=None)
+    out = tmp_path / "out" / "fig.svg"
+    result = _plot(composition, out, analysis_set="WT", by="A. Curator")
+    assert [fit.model_name for fit in result.outcome.fits] == [MODEL, "other"]
+    (saved,) = snap.read_result_snapshots(with_set)
+    assert [fit.model_name for fit in saved.fits] == [MODEL, "other"]
+    assert [entry["model"] for entry in saved.recipe["series"]] == [
+        {"name": MODEL, "states": {"state": 0}},
+        {"name": "other", "states": {"state": 1}},
+    ]
+    assert saved.stale is None
+
+
+def test_a_series_can_lack_fits_and_have_molecules_in_other_projects(
+    with_linked_set, tmp_path, capsys
+) -> None:
+    with h5py.File(with_linked_set, "r+") as f:  # "fewer" has no fit of the last molecule
+        fewer = f.create_group("idealization/fewer")
+        fewer.attrs.update(f["idealization"][MODEL].attrs)
+        for name, stored in f["idealization"][MODEL].items():
+            rows = stored[:5] if stored.shape[:1] == (6,) else stored[()]
+            fewer.create_dataset(name, data=rows, dtype=stored.dtype).attrs.update(stored.attrs)
+    preset = next(s for s in selection_presets(with_linked_set)["condition"] if s.name == "a")
+    series = tuple(
+        series_text(PlotSeries(label, chosen, model=LayerModel(model, (("state", 0),))))
+        for label, chosen, model in (("a", preset, "fewer"), (ALL_MOLECULES, None, MODEL))
+    )
+    composition = _saved(with_linked_set, DWELL, series, model=None)
+    argv = ["plot", composition, "-o", str(tmp_path / "fig.svg"), "--set", "WT"]
+    assert main(argv) == 0
+    err = capsys.readouterr().err
+    # The set has six molecules "a": two are in the other project, and one of the four has no fit.
+    lacks = "Layer 'a': 1 of its 4 molecule(s) have no fit in its model 'fewer'."
+    away = "The series 'a' leaves out 2 molecules of the analysis set, because they are in other"
+    assert err.count(lacks) == 1 and err.count(away) == 1
+    assert f"Layer '{ALL_MOLECULES}'" not in err
+    (saved,) = snap.read_result_snapshots(with_linked_set)
+    assert "1 of 4 molecules have no fit in it" in saved.footer
+    assert "in other projects are not drawn (a: 2 molecules, " in saved.footer
+    record = json.loads((tmp_path / "fig.provenance.json").read_bytes())["parameters"]
+    assert [s["molecules_in_other_projects"] for s in record["series"]] == [2, 3]
+    assert [s["model"]["molecules_without_fit"] for s in record["series"]] == [1, 0]

@@ -161,6 +161,7 @@ __all__ = [
     "HALF_TEXTS",
     "HALVES_NOTE",
     "INCONCLUSIVE_VERDICTS",
+    "MAKE_MAP_MENU",
     "NEXT_CHECK_TEXT",
     "NOT_RUN_YET",
     "NO_PREVIEW_TEXT",
@@ -173,6 +174,7 @@ __all__ = [
     "RULE_TEXTS",
     "STAGE_TEXTS",
     "SWAPPED_HALVES",
+    "SWAPPED_HALVES_MENU",
     "SWAPPED_HALVES_QUESTION",
     "TAG_TEXTS",
     "VIEW_NAMES",
@@ -193,6 +195,7 @@ __all__ = [
     "registration_text",
     "stage_text",
     "swapped_halves_question",
+    "swapped_remedy",
     "tag_lines",
     "unused_options",
     "unused_text",
@@ -207,6 +210,8 @@ _SOURCE_LABELS = {
     "map-file": "Channel map file (.npz)",
     "tmap": "Deep-LASI .tmap",
 }
+#: The menu entry that makes a channel map, as a text of the page names it (#2503).
+MAKE_MAP_MENU = "Calibration → Make channel map…"
 _SOURCE_FILTERS = {"map-file": "Channel map (*.npz)", "tmap": "Deep-LASI map (*.tmap)"}
 _TETHER_FILTER = "Tether project (*.tether)"
 #: The interval of the main-thread poll of a running preview or extraction, in ms.
@@ -1000,7 +1005,7 @@ class ExtractionSection:
         # of the window: a small screen still shows the other sections whole.
         page_layout = QtWidgets.QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
-        page_scroll = QtWidgets.QScrollArea()
+        page_scroll = self._page_scroll = QtWidgets.QScrollArea()
         page_scroll.setWidgetResizable(True)
         page_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         page_layout.addWidget(page_scroll, 1)
@@ -1797,6 +1802,19 @@ class ExtractionSection:
         self._movie_field.setText(str(path))
         self.refresh_summary()
 
+    def show_movie_choice(self) -> None:
+        """Scroll the page up, so the movie chooser and the project choice are in view (#665).
+
+        On a page too low for both from the top, the page goes down to the project choice, and
+        the movie chooser stays in view.
+        """
+        scroll = self._page_scroll
+        scroll.widget().layout().activate()
+        scroll.horizontalScrollBar().setValue(0)
+        scroll.verticalScrollBar().setValue(0)
+        scroll.ensureWidgetVisible(self._new_choice)
+        scroll.ensureWidgetVisible(self._movie_field)
+
     def given_frame_time(self) -> float | None:
         """Return the frame time typed for the movie the chooser holds, or ``None`` (#1944)."""
         given = self._given_frame_time
@@ -2591,14 +2609,20 @@ class ExtractionSection:
         self._tags_label.setText(
             "\n".join(("Tags applied to every molecule:", *lines)) if lines else _NO_TAGS
         )
-        map_file = Path(inputs.source_path).name if inputs.source == "map-file" else None
-        note = preview_service.donor_side_note(
-            summary, donor_side=inputs.profile.donor_side, map_file=map_file
-        )
+        note = preview_service.donor_side_note(summary)
         if note is None:
             self._donor_side_label.setText("")
         else:
             level, sentence = note
+            if level == "warning":
+                map_file = Path(inputs.source_path).name if inputs.source == "map-file" else None
+                remedy = swapped_remedy(
+                    summary,
+                    donor_side=inputs.profile.donor_side,
+                    map_file=map_file,
+                    added=inputs.into is not None,
+                )
+                sentence = f"{sentence}; {remedy}"
             self._show_donor_side(f"{_donor_side_prefix(level, summary)}{sentence}.", summary)
         self._open_button.setHidden(self._opener() is None)
         self._status(text)
@@ -2942,11 +2966,65 @@ def _donor_side_prefix(level: str, summary: ExtractionSummary) -> str:
     return "Donor side: "
 
 
+def swapped_remedy(
+    summary: ExtractionSummary,
+    *,
+    donor_side: str,
+    map_file: str | None = None,
+    added: bool = False,
+) -> str:
+    """Return how to correct swapped halves, in the names of the page's controls (#2503).
+
+    ``tether extract`` prints the same remedies with its own options
+    ([`describe`][tether.imaging.side_check.DonorSideCheck.describe]). ``donor_side`` is the
+    **Donor half** of the run and ``map_file`` the name of its channel map file. ``added``
+    says that the movie is in the open project: **Curation → The halves are swapped…** then
+    corrects it with its labels kept (#1953), and the controls are for the next movie.
+    """
+    layout = summary.channel_layout
+    if summary.registration_source != "native":
+        wrong = "check the channel order of the .tmap"
+        if map_file is not None:
+            # A new fit alone leaves the old file in Map file. The Import dock has controls of
+            # the same two names, so the window is named first.
+            wrong = (
+                f"check the channel order of the channel map {map_file}. If it is wrong, choose "
+                f"{MAKE_MAP_MENU}; in that window, set Channels to the other order, fit again and "
+                "click Use in extraction"
+            )
+        change = (
+            f"{wrong}. Or choose {_SOURCE_LABELS['native']} in Registration and set "
+            f"{OPTION_TEXTS['donor_side'].label}"
+        )
+    elif layout is None:
+        other = "right" if donor_side == "left" else "left"
+        change = f"set {OPTION_TEXTS['donor_side'].label} to {other}"
+    elif layout.donor_rect is not None and layout.acceptor_rect is not None:
+        donor, acceptor = (
+            ", ".join(str(v) for v in rect) for rect in (layout.acceptor_rect, layout.donor_rect)
+        )
+        change = (
+            f"exchange the two rectangles: set {OPTION_TEXTS['channel_layout_donor_rect'].label} "
+            f"to {donor} and {OPTION_TEXTS['channel_layout_acceptor_rect'].label} to {acceptor}"
+        )
+    else:
+        change = f"set {OPTION_TEXTS['channel_layout_donor'].label} to {layout.acceptor}"
+    if added:
+        return (
+            f"in Curate, select a molecule of this movie and choose {SWAPPED_HALVES_MENU} to "
+            f"exchange them. Before the next movie, {change}"
+        )
+    return f"{change}. Then extract this movie again"
+
+
 def _project_note(summary: ExtractionSummary) -> str:
     """Return the sentence of the result line on the condition and the frame time (#1951).
 
     The frame time is named with its origin; without one, the sentence says what is not
-    available until a frame time is given.
+    available until a frame time is given. That is a normal result, and the window holds a line
+    as a warning when "not" comes before its first ": " (`tether.gui.messages.classify`), so
+    the sentence has no ": " (#2503). A reason after it, such as that of feature values that
+    were not computed, then still counts.
     """
     if summary.frame_time_origin == "file":
         time = f"frame time {summary.frame_time:g} s, from the file"
@@ -2954,7 +3032,7 @@ def _project_note(summary: ExtractionSummary) -> str:
         time = f"frame time {summary.frame_time:g} s, from you, not verified"
     else:
         time = (
-            "frame time not given: the time axis is in frames and rates in s⁻¹ are not "
+            "frame time not given, so the time axis is in frames and rates in s⁻¹ are not "
             "available until one is given in the Import dock's Open project group"
         )
     name = summary.condition_name or summary.condition_id
@@ -3031,6 +3109,8 @@ def _publish_work(
 #: The title of the question on a movie whose two halves were exchanged, and what a refusal of
 #: its menu entry calls it (#1953).
 SWAPPED_HALVES = "The halves are swapped"
+#: That entry, as a text of the page names it (#2503).
+SWAPPED_HALVES_MENU = f"Curation → {SWAPPED_HALVES}…"
 #: What that question says under its first line: what is made, what is kept, what is stale.
 SWAPPED_HALVES_QUESTION = (
     "The half that is the acceptor now becomes the donor, and the donor half becomes the "

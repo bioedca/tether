@@ -47,7 +47,8 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 
   An [active fit](../reference/tether-format.md#active-fits) of an analysis set is first in the
   list of models. Its name there starts with `scan_candidates/`. The active fit of one condition
-  is not in the list. A stale active fit is last, and the plot leaves out its molecules.
+  is in the list only when [each layer has its own model](#a-model-for-each-layer). A stale active
+  fit is last, and the plot leaves out its molecules.
 
   When you select another active fit, an open plot changes to it. A composition that you opened
   keeps the fit that it was saved with. When that fit is not the active one, a line above the
@@ -326,6 +327,41 @@ A figure that you saved before the fit shows the earlier model. The counts of th
 be equal. Look at the model before you compare them. Both messages stay until you choose another
 model in **Idealization model**. A fit from a menu does not change the model of the plot.
 
+### A model for each layer
+
+You can [fit each condition separately](idealize.md#fit-each-condition-separately). Each layer can
+then read the fit of its own condition.
+
+1. Add one layer for each condition.
+2. Check **One for each layer**, beside **Idealization model**. A question shows the model that
+   Tether proposes for each layer. Tether finds the fit by the condition that it records, never by
+   its name. The active fit of the condition is first, then the newest fit.
+3. Choose **OK** to use these models. **Cancel** changes nothing.
+4. To change the model or the state of one layer, select the layer. **Model of the layer** and the
+   states then show the choices of that layer. A new model starts with its first states.
+
+A layer has no proposal when its molecules are of two conditions or more. It also has none when its
+condition has no fit of its own. The plot then names that layer, and draws after you choose a
+model for it. A layer that you add later gets the fit of its condition in the same way.
+
+The line above the figure names the model of each layer. The figure gives the number of states of
+each fit and their levels under the title. Layers with the same fit share a line there. A long
+model name is shortened in it. The footer and the provenance file give each name in full.
+
+A model can lack some molecules of its layer. The plot leaves these out, and gives their number
+beside the model. It never reads another model for them.
+
+A state of one fit is not the same state of another fit, also when the levels are equal. So use
+one model for all layers when a comparison needs common states. **State-number distribution**
+needs them, so Tether does not draw it for layers with different models. Clear **One for each
+layer** to go back to the model that all layers read before. Check it again, and Tether proposes
+the models that you chose before.
+
+A new fit does not change the model of a layer. **Show in Analyze** gives a fit of one condition to
+the layers of that condition. For another layer, select the layer and choose the new model. If you
+fit a model again and it has fewer states, its layers return to its first states. A line then
+names each layer.
+
 ### The states of the dwell-time plot
 
 **Dwell-time survival** draws one state of the fit. **State** lists each state by its E
@@ -438,7 +474,8 @@ A *composition* is the plot, its idealization model and states, its settings, an
 list. Save it to come back to the same plot later.
 
 - **Save composition…** writes the composition to a `.json` file. The file names the project
-  and the plot. It names each series with its molecules, and the model and the states. It
+  and the plot. It names each series with its molecules, and the model and the states, also when
+  each layer has its own. It
   holds no trace data. A later change of the project does not change it.
 - **Open composition…** reads a file back. The plot, the model, the states and the settings are as
   you saved them. The layer list has the same series in the same order. Each series keeps its
@@ -467,9 +504,10 @@ with a message.
 
 A composition with a setting or a color you chose has format version 4. A composition that states
 the unit of its rates has format version 5. One with a footer that is not the default has format
-version 6. One that draws rejected molecules has format version 7. Each composition of a plot that
-reads an idealization model has format version 8. One with error bars over replicates has format
-version 9.
+version 6. One that draws rejected molecules has format version 7.
+
+Each composition of a plot that reads an idealization model has format version 8. One with error
+bars over replicates has format version 9. One with a model for each layer has format version 10.
 
 An older Tether refuses a version that it does not know.
 

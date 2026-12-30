@@ -2637,6 +2637,9 @@ def _run_open_composition(args: argparse.Namespace) -> int:
         )
         if series.include_stale:
             n += ", stale fits included"
+        if series.model is not None:
+            states = "".join(f", {name} {value}" for name, value in series.model.states)
+            n += f", model {series.model.name}{states}"
         note = f"  (missing: {gone[series.label]})" if series.label in gone else ""
         print(f"  series {series.label}: {n}{note}")
     _print_result_warnings(request, result)

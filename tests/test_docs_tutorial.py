@@ -56,7 +56,8 @@ _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not instal
 SUMMARY_LINE = "tutorial_movie.tif: 24 frames, 80 × 40 px, 16-bit, frame time not given"
 PREVIEW_LINE = "Preview of tutorial_movie.tif completed"
 RESULT_START = (
-    "Extracted 3 molecule(s) into tutorial.tether. Condition Tutorial; frame time not given:"
+    "Extracted 3 molecule(s) into tutorial.tether. Condition Tutorial; frame time not given, "
+    "so the time axis is in frames"
 )
 REGISTRATION_LINE = (
     "Registration: a native fit from the movie's own spots, with a residual of 0.000 px, "
@@ -146,6 +147,19 @@ def test_page_builds_the_project_from_the_movie() -> None:
     assert page.index("tutorial.tether") > extract
 
 
+def test_step_2_gives_the_menu_action_first_and_then_the_download() -> None:
+    """The installed copy needs no network; the download is for a source checkout (#665)."""
+    from tether.gui import sample_data
+
+    step = _step(_page(), 2)
+    action = step.index("1. Choose **Help → Open sample data**.")
+    assert action < step.index("\n### ") < step.index("(tutorial/data/tutorial_movie.tif)")
+    assert "Click **Copy and open**." in step
+    assert f"`{sample_data.SAMPLE_FOLDER}` in your documents" in " ".join(step.split())
+    assert "Click **Choose…** beside **Movie**" in step
+    assert "SHA" not in step  # the application checks the movie; the reader does not
+
+
 def test_no_step_needs_a_terminal() -> None:
     """The page has no command to type and no shell fence: it is done in the application (#603)."""
     page = _page()
@@ -186,7 +200,7 @@ def _keep_the_viewers_from_drawing(monkeypatch) -> None:
 
 
 def _dismiss_as_the_page_says(qtbot, shell, *, warned: bool) -> None:
-    """Click **Dismiss** when the status bar holds a warning, as step 4 tells (#1312)."""
+    """Click **Dismiss** for a missing movie panel, the one warning of step 4 (#1312, #2503)."""
     from pyqtgraph.Qt import QtCore
 
     # The window is never shown headless, so "shown" is read as "not hidden".
@@ -267,6 +281,7 @@ def _extract_in_the_application(qtbot, shell, folder: Path, monkeypatch) -> None
     for line in (PREVIEW_LINE, RESULT_START, REGISTRATION_LINE, DONOR_SIDE_LINE):
         assert f"```text\n{line}\n```" in step, line
     assert (folder / "tutorial.tether").is_file()
+    assert shell.messages.sticky is None  # no frame time is a normal result (#2503)
 
 
 def test_step_4_tells_what_to_do_with_the_warnings() -> None:
@@ -329,7 +344,7 @@ def test_the_first_key_of_step_5_goes_to_the_next_molecule(
         status = shell.window.statusBar()
         qtbot.waitUntil(lambda: status.currentMessage().startswith(RANKER_START), timeout=30_000)
 
-        if shell.messages.sticky is None:  # the extraction held no warning
+        if shell.messages.sticky is None:  # the window has a movie panel
             shell.messages.post("a warning that this test holds", Level.WARNING)
         button = shell.messages.dismiss_button
         assert button.isVisible()
@@ -463,8 +478,8 @@ def test_shell_steps_print_the_lines_the_page_quotes(qtbot, tmp_path, monkeypatc
         # The ranker's line replaces the opening line, as the page says.
         qtbot.waitUntil(lambda: status.currentMessage().startswith(RANKER_START), timeout=30_000)
         assert "the ranker has no model" in _step(page, 4)
-        # The missing frame time is held as a warning until **Dismiss** (#1274).
-        _dismiss_as_the_page_says(qtbot, shell, warned=True)
+        # The missing frame time is no warning (#2503); a missing movie panel is one.
+        _dismiss_as_the_page_says(qtbot, shell, warned=bool(no_panel))
         # Each row names the molecule, then its state (#630), as the page says.
         lst = shell.molecule_list
         assert [lst.item(i).text() for i in range(lst.count())] == [

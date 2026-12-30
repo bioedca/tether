@@ -86,7 +86,7 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
-from tether.gui import preferences
+from tether.gui import preferences, sample_data
 from tether.gui.curation import (
     CATEGORY_SLOTS,
     CURATION_SCOPE,
@@ -1515,8 +1515,9 @@ class TetherShell:
         # and while an open has set the new project but not yet its traces. Only traces on
         # the "corrected" layer take factors or draw corrected E (#362).
         self._traces_layer: str | None = None
-        # Every way in (#1929). Open sample data joins once its action exists (#665): until
-        # then the page is given none, so it shows no dead control.
+        # Every way in (#1929). Only an installed copy has the sample movie (#665): any other
+        # gives the page no such action, so it shows no dead control.
+        has_sample = sample_data.bundled_sample() is not None
         self._start_page = StartPage(
             on_open=lambda: self._open_project_dialog(),
             on_tutorial=self.open_tutorial,
@@ -1524,6 +1525,7 @@ class TetherShell:
             on_import=lambda: self.import_deeplasi_bundle(),
             on_open_recent=lambda path: self.load_project(path),
             recent_projects=lambda: self.recent_projects(),
+            on_sample_data=(lambda: self.open_sample_data()) if has_sample else None,
         )
         # The page of the Curate and correct section: the start page while nothing is
         # loaded, else the trace dock. The section stack itself is built further down.
@@ -2149,6 +2151,9 @@ class TetherShell:
         self._act_page_help.triggered.connect(self.open_page_help)
         self._act_documentation = self._help_menu.addAction("&Documentation")
         self._act_documentation.triggered.connect(self.open_documentation)
+        if has_sample:
+            self._act_sample_data = self._help_menu.addAction("Open sa&mple data")
+            self._act_sample_data.triggered.connect(lambda _checked=False: self.open_sample_data())
         self._act_shortcuts = self._help_menu.addAction("Keyboard &shortcuts…")
         self._act_shortcuts.triggered.connect(self.show_cheatsheet)
         self._act_edit_shortcuts = self._help_menu.addAction("&Edit keyboard shortcuts…")
@@ -9330,6 +9335,14 @@ class TetherShell:
         opened = about.open_external(url)
         self._status(f"Opened {url}" if opened else f"Could not open {url}")
         return opened
+
+    def open_sample_data(self, folder: str | Path | None = None) -> bool:
+        """**Help → Open sample data**: copy the tutorial movie and open it in Prepare (#665).
+
+        See [`open_sample_data`][tether.gui.sample_data.open_sample_data]; ``folder`` stands in
+        for the question to the user.
+        """
+        return sample_data.open_sample_data(self, folder)
 
     # --- help of each page, dock and dialog, and the first-use hints (#1938) --------------
 

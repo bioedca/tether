@@ -12,6 +12,7 @@ import json
 import math
 import os
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,7 @@ from tether.analysis.score_context import (  # noqa: E402
     rank_fits,
     unranked_reason,
 )
+from tether.imaging.extract import read_molecules  # noqa: E402
 from tether.project import Project, approvals, jobs, lock  # noqa: E402
 from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project import idealize as core  # noqa: E402
@@ -834,6 +836,48 @@ def test_the_active_fit_of_a_condition_or_with_no_shared_states_is_not_a_model(
     compare.select(_select(path, "all_vbfret_K2"))
     assert len(active.read_active_fits(path)) == 2
     assert plots.idealization_models(path) == [MODEL]
+
+
+def test_a_layer_can_read_the_active_fit_of_its_condition(tmp_path, sidecar) -> None:  # noqa: F811
+    path = _two_conditions(tmp_path, shared=False)
+    _freeze(path)
+    service.run(_request(path, scope="condition"))
+    kinds = ("A-construct", "B-construct")
+    for name in kinds:
+        compare.select(_select(path, f"{name}_vbconhmm_K2", condition=name))
+    names = [store._instance(f"{name}_vbconhmm_K2") for name in kinds]
+    # The model of a whole plot is no fit of one condition; the one of a layer can be (#2225).
+    assert plots.idealization_models(path) == [MODEL]
+    assert plots.idealization_models(path, conditions=True) == [*reversed(names), MODEL]
+    keys = [m["molecule_key"].decode() for m in read_molecules(path)]
+    parts = (keys[:3], keys[3:])
+    layers = [plots.PlotSeries(n, tuple(part)) for n, part in zip(kinds, parts, strict=True)]
+    assert [p.model for p in plots.layer_proposals(path, layers)] == names
+
+    def drawn():
+        own = [replace(s, model=plots.LayerModel(n)) for s, n in zip(layers, names, strict=True)]
+        return plots.compose_plot(path, "population_dwell_times", own)
+
+    first = drawn()
+    assert first.drawn, first.missing
+    assert [fit.model_name for fit in first.fits] == names
+    assert not any("not the active fit" in text for text in first.warnings)
+    # Another selection takes the place of one: the layer still reads the fit that it names.
+    compare.select(_select(path, "A-construct_vbconhmm_K3", condition="A-construct"))
+    again = drawn()
+    assert again.drawn and [fit.model_name for fit in again.fits] == names
+    assert [text for text in again.warnings if "not the active fit" in text] == [
+        f"{names[0]!r} is not the active fit: another fit was selected after it."
+    ]
+    # A whole plot cannot read it: it holds the molecules of one condition only.
+    whole = plots.compose_plot(path, "population_dwell_times", layers, model_name=names[0])
+    assert not whole.drawn and "which this project does not have" in whole.missing
+    assert [plots.is_replaced_active_fit(path, names[0], conditions=c) for c in (0, 1)] == [0, 1]
+    newest = store._instance("A-construct_vbconhmm_K3")
+    assert plots.layer_proposals(path, layers)[0].model == newest
+    # A change of the data makes them stale: they are proposed after a fit that is not.
+    _edit(path, "molecules", analysis_window=[(0, 6)])
+    assert active.active_condition_fits(path)[1]
 
 
 def test_a_plot_reads_only_the_molecules_of_its_project(tmp_path, sidecar) -> None:  # noqa: F811
