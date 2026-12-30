@@ -310,6 +310,26 @@ def test_a_group_of_two_projects_counts_the_molecules_of_the_other_one(owner, tm
     assert "2 molecules of the analysis set are in other projects" in saved.footer
 
 
+def test_two_series_with_one_label_have_their_own_numbers(owner, tmp_path) -> None:
+    project, keys = owner
+    _edit(project.path, "molecules", condition_id=["a", "a", "b", "b"])
+    other, theirs = _store(tmp_path / "day2", "two")
+    _edit(other.path, "molecules", condition_id=["b"] * 4)
+    ref = sets.link_project(project, other.path)
+    # The group has the label that the condition ``a`` of the owner has with no group.
+    definition = _definition(
+        keys,
+        members={OWNER: tuple(keys), ref: tuple(theirs)},
+        groups={f"a / {OWNER}": ((OWNER, "b"), (ref, "b"))},
+    )
+    condition, group = _frozen(project, definition).series()
+    assert condition.label == group.label
+    for series, counts in (((condition, group), (0, 4)), ((group, condition), (4, 0))):
+        out = _export(project, _composition(project, *series), tmp_path / "out")
+        assert tuple(m.elsewhere for m in out.outcome.molecules) == counts
+        assert out.snapshot.elsewhere() == counts
+
+
 def test_a_figure_of_a_set_in_one_project_has_the_footer_it_had(owner, tmp_path) -> None:
     project, keys = owner
     reject(project.path, keys[0])

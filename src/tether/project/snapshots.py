@@ -211,14 +211,18 @@ class ResultSnapshot:
         a snapshot that was stored before Tether said this has them too.
         """
         version = self.analysis_set()
-        parts = {part.label: part.molecules for part in version.series()}
-        return tuple(
-            sum(
-                m.project != self.recipe["project"]
-                for m in (version.molecules if s["of"] is None else parts[s["of"]])
-            )
-            for s in self.recipe["series"]
-        )
+        counts = []
+        for drawn, series in zip(self.recipe["series"], self.series, strict=True):
+            molecules = version.molecules
+            if drawn["of"] is not None:
+                # A group can have the label of a condition: take the one that was read.
+                read = set(series.molecule_ids)
+                molecules = max(
+                    (part.molecules for part in version.series() if part.label == drawn["of"]),
+                    key=lambda rows: len(read.intersection(m.molecule_id for m in rows)),
+                )
+            counts.append(sum(m.project != self.recipe["project"] for m in molecules))
+        return tuple(counts)
 
     def table(self, name: str) -> str:
         """Return the content of the data table ``name``, as the CSV file has it (a read).
