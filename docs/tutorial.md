@@ -90,11 +90,11 @@ It finishes in a few seconds. The **Extraction result** panel then shows below t
 **Preview result** panel. Scroll down to it. Its first line starts with:
 
 ```text
-Extracted 3 molecule(s) into tutorial.tether. Condition Tutorial; frame time not given:
+Extracted 3 molecule(s) into tutorial.tether. Condition Tutorial; frame time not given, so the time axis is in frames
 ```
 
-The rest of the line says what a missing frame time means. The next line says how well the two
-halves of the movie line up:
+The rest of the line says what else needs a frame time, and where to give one. The next line
+says how well the two halves of the movie line up:
 
 ```text
 Registration: a native fit from the movie's own spots, with a residual of 0.000 px, within the 0.5 px gate. The two halves line up.
@@ -118,10 +118,8 @@ To do this step from a terminal or a script, see the
 
 ## 4. Open the project
 
-1. In the **Extraction result** panel, click **Open in Curate**. Tether opens the project in the
-   section **Curate and correct**.
-2. If **Dismiss** shows at the right end of the status bar, click it. It clears a reminder that
-   the movie has no frame time.
+In the **Extraction result** panel, click **Open in Curate**. Tether opens the project in the
+section **Curate and correct**.
 
 The status bar then says that the ranker has no model. That is expected. This tutorial does not
 use the ranker.
@@ -147,7 +145,8 @@ To give the whole window another light or dark theme, use **Edit → Preferences
 
 On some systems, Tether cannot show the movie panel, for example where OpenGL is not
 available. Then the window has no **Movie** panel on the right. **View → Messages** gives the
-reason after `movie panel unavailable:`. Then skip the movie part of step 5.
+reason after `movie panel unavailable:`. Click **Dismiss** at the right end of the status bar to
+clear the warning. Then skip the movie part of step 5.
 
 ## 5. Look at each trace
 

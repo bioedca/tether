@@ -221,12 +221,11 @@ When the extraction ends, the **Extraction result** panel shows. Check four thin
     - `Donor side:` with `bleach events agree with the donor side as extracted`. The side is
       right. Go on.
     - `Warning:` with `consistent with swapped donor and acceptor halves`. The halves are
-      swapped. The line ends with what to change, in the words of the command line. On this page,
-      `--donor-side right` is `right` in **Donor half**. Make the change and extract the movie
-      again. With a channel map, check the channel order of the map.
-      In place of these steps, you can also
-      [exchange the halves from Curate](#correct-a-movie-whose-halves-are-swapped). That keeps
-      your settings and your labels, with a channel map too.
+      swapped. The rest of the line names the controls to change. For a new project, make the
+      change and extract the movie again under another project name. In place of that, you can
+      [exchange the halves from Curate](#correct-a-movie-whose-halves-are-swapped). For a movie
+      of the open project, the line tells you to do so. That keeps your settings and your
+      labels, with a channel map too. Then change the control before the next movie.
     - `Donor side, inconclusive:`. The check cannot decide, which is usual with low FRET, with no
       acceptor or with few molecules. Do
       [the check on a few traces](#when-the-donor-side-check-cannot-decide).
