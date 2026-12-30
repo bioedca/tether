@@ -423,8 +423,8 @@ keep your labels, and you set no extraction option again.
    stale.
 3. Click **Extract again**. You cannot change the project until the extraction ends. To stop it,
    click **Cancel** in the status bar. The project then stays as it was, as when you
-   [cancel another extraction](#cancel-an-extraction). If you close the window during this
-   extraction, Tether does not cancel it. The project then holds the exchanged halves.
+   [cancel another extraction](#cancel-an-extraction). If you close the window, Tether cancels
+   the extraction too.
 4. The **Reconcile trace generations** window opens. Confirm the labels that Tether carried
    ([how](curate-traces.md#after-a-movie-is-extracted-again)). They are proposed matches. In a
    dense field, a label can be on a neighbor of its molecule. Confirm them one by one there.
