@@ -48,6 +48,10 @@ so ([`OpenCompositionResult.refit`][]) and the composition opens. A file of an o
 does not name its fit, so nothing is said.
 Version 9 (#2459) adds the setting ``intervals``, the error bars over replicates; a save writes
 it only for a composition that draws them, and a file of an older version reads as without them.
+Version 10 (#2225) keeps one model for each series: ``model`` of a series entry
+([`LayerModel`][tether.services.plots.LayerModel]) names the model that this series reads, the
+states it draws of it and its fit. The parameters then name no model, no state and no fit. A save
+writes it only for such a composition, and a file of an older version has one model for all series.
 ``open-composition`` says why a composition drawn in corrected E cannot be drawn so now
 ([`OpenCompositionResult.efficiency_refusal`][]), and why one that states a rate in s⁻¹ cannot
 ([`OpenCompositionResult.rate_refusal`][]), and the application refuses to open it.
@@ -66,6 +70,7 @@ import os
 import secrets
 import stat
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -73,8 +78,10 @@ from tether.services.base import CommandFailed, Request, RequestRefused
 from tether.services.plots import (
     ALL_MOLECULES,
     EFFICIENCIES,
+    LayerModel,
     ModelFit,
     PlotSeries,
+    PlotSpec,
     check_settings,
     model_fit,
     plot_spec,
@@ -108,12 +115,13 @@ COMPOSITION_FORMAT = "tether-plot-composition"
 #: adds each series' ``include_stale``, version 3 (#1765) the parameter ``efficiency``,
 #: version 4 (#1975) the parameter ``settings`` and each series' ``color``, version 5 (#941)
 #: the setting ``rate_unit``, version 6 (#946) the setting ``footer``, version 7 (#1894) the
-#: parameter ``include_rejected``, version 8 (#2149) the parameter ``fit``, and version 9 (#2459)
-#: the setting ``intervals``; [`PlotComposition.from_dict`][] reads 1 to 9. A save writes the
-#: lowest version that holds the composition (#1649).
-COMPOSITION_VERSION = 9
+#: parameter ``include_rejected``, version 8 (#2149) the parameter ``fit``, version 9 (#2459)
+#: the setting ``intervals``, and version 10 (#2225) each series' ``model``;
+#: [`PlotComposition.from_dict`][] reads 1 to 10. A save writes the lowest version that holds the
+#: composition (#1649).
+COMPOSITION_VERSION = 10
 #: The format versions this Tether reads.
-_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+_READ_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 #: The first format version that has each setting newer than version 4.
 _SETTING_VERSIONS = {"rate_unit": 5, "footer": 6, "intervals": 9}
 #: The keys of one series entry, by format version.
@@ -127,6 +135,7 @@ _SERIES_KEYS = {
     7: frozenset({"label", "selection", "include_stale", "color"}),
     8: frozenset({"label", "selection", "include_stale", "color"}),
     9: frozenset({"label", "selection", "include_stale", "color"}),
+    10: frozenset({"label", "selection", "include_stale", "color", "model"}),
 }
 
 _TOP_KEYS = frozenset({"format", "version", "plot", "project_path", "series", "parameters"})
@@ -141,8 +150,10 @@ _PARAMETER_KEYS = {
     7: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected"}),
     8: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
     9: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
+    10: frozenset({"model_name", "states", "efficiency", "settings", "include_rejected", "fit"}),
 }
 _FIT_KEYS = frozenset({"n_states", "created_utc"})
+_MODEL_KEYS = frozenset({"name", "states", "fit"})
 _PRESET_BYS = ("condition", "movie", "source_file")
 #: The prefix of a preset series that includes its stale fits (``stale:all``, #1482).
 _STALE_PREFIX = "stale:"
@@ -170,7 +181,8 @@ class PlotComposition:
     function, leaves them out. ``fit`` says which fit of ``model_name`` the plot was drawn with
     (#2149), and is ``None`` when that is not known. It is of ``project_path``: leave it out of a
     composition that is taken to another project. Series labels are distinct, as the section
-    keeps them.
+    keeps them. When each series has a ``model`` of its own (#2225), ``model_name``, ``states`` and
+    ``fit`` are empty.
     """
 
     plot: str
@@ -197,23 +209,25 @@ class PlotComposition:
             raise ValueError(f"{spec.title} pools apparent E only; it is not drawn in corrected E")
         if self.fit is not None and self.model_name is None:
             raise ValueError("a composition that names no model has no fit")
+        own = [s.model for s in self.series if s.model is not None]
+        if own and (len(own) < len(self.series) or self.model_name is not None or self.states):
+            raise ValueError("a composition has one model for all series, or one for each series")
+        if own and not spec.needs_model:
+            raise ValueError(f"{spec.title} reads no model")
         labels = [s.label for s in self.series]
         repeated = sorted({label for label in labels if labels.count(label) > 1})
         if repeated:
             raise ValueError(f"a composition names each series once; repeated: {repeated}")
-        unknown = sorted(name for name, _ in self.states if name not in spec.states)
-        if unknown:
-            raise ValueError(f"{spec.title} takes no state option {unknown}")
-        names = [name for name, _ in self.states]
-        twice = sorted({name for name in names if names.count(name) > 1})
-        if twice:
-            raise ValueError(f"each state option is given once; repeated: {twice}")
-        negative = sorted(name for name, value in self.states if int(value) < 0)
-        if negative:
-            raise ValueError(f"a state is 0 or more; {negative} is not")
+        states = _checked_states(spec, self.states)
+        series = tuple(
+            s
+            if s.model is None
+            else replace(s, model=replace(s.model, states=_checked_states(spec, s.model.states)))
+            for s in self.series
+        )
         object.__setattr__(self, "project_path", _resolved(self.project_path))
-        object.__setattr__(self, "series", tuple(self.series))
-        object.__setattr__(self, "states", tuple(sorted((str(k), int(v)) for k, v in self.states)))
+        object.__setattr__(self, "series", series)
+        object.__setattr__(self, "states", states)
         settings = check_settings(self.plot, dict(self.settings))
         if settings.get("intervals") is False:
             del settings["intervals"]  # the default, which an older format version cannot state
@@ -222,8 +236,9 @@ class PlotComposition:
     def to_dict(self) -> dict[str, Any]:
         """Return the JSON-ready form; [`from_dict`][] reads it back to an equal record.
 
-        The form is of the lowest format version that holds the record (#1649): version 9 when it
-        draws error bars over replicates (#2459); otherwise version 8, with the parameter
+        The form is of the lowest format version that holds the record (#1649): version 10 when
+        each series has its own model (#2225); otherwise version 9 when it draws error bars
+        over replicates (#2459); otherwise version 8, with the parameter
         ``fit``, when it names the fit of its model (#2149); otherwise version 7,
         with ``include_rejected``, when it draws rejected molecules (#1894); otherwise
         version 6 when the footer is not the default one (#946); otherwise version 5 when it
@@ -234,7 +249,9 @@ class PlotComposition:
         no ``include_stale`` in any series entry, when none does.
         """
         settings = dict(self.settings)
-        if "intervals" in settings:
+        if any(s.model is not None for s in self.series):
+            version = 10
+        elif "intervals" in settings:
             version = 9
         elif self.fit is not None:
             version = 8
@@ -318,9 +335,7 @@ class PlotComposition:
             if type(include_rejected) is not bool:
                 raise ValueError("the parameter 'include_rejected' must be true or false")
             fit = _fit_from(parameters["fit"]) if version >= 8 else None
-            states = parameters.get("states") or {}
-            if not isinstance(states, Mapping) or not all(type(v) is int for v in states.values()):
-                raise ValueError("the parameter 'states' must map each option to an integer")
+            states = _states_from(parameters.get("states") or {})
             model = parameters.get("model_name")
             if model is not None and not isinstance(model, str):
                 raise ValueError("the parameter 'model_name' must be a string or null")
@@ -334,7 +349,7 @@ class PlotComposition:
                 project_path=project_path,
                 series=tuple(_series_from(entry, version) for entry in series),
                 model_name=model,
-                states=tuple(states.items()),
+                states=states,
                 efficiency=efficiency,
                 settings=tuple(settings.items()),
                 include_rejected=include_rejected,
@@ -351,6 +366,41 @@ class PlotComposition:
         except json.JSONDecodeError as exc:
             raise ValueError(f"the file is not valid JSON: {exc}") from None
         return cls.from_dict(data)
+
+
+def _checked_states(
+    spec: PlotSpec, states: Sequence[tuple[str, int]]
+) -> tuple[tuple[str, int], ...]:
+    """Return the state options of ``spec`` in order; refuse a wrong, repeated or negative one."""
+    names = [name for name, _ in states]
+    unknown = sorted(name for name in names if name not in spec.states)
+    if unknown:
+        raise ValueError(f"{spec.title} takes no state option {unknown}")
+    twice = sorted({name for name in names if names.count(name) > 1})
+    if twice:
+        raise ValueError(f"each state option is given once; repeated: {twice}")
+    negative = sorted(name for name, value in states if int(value) < 0)
+    if negative:
+        raise ValueError(f"a state is 0 or more; {negative} is not")
+    return tuple(sorted((str(k), int(v)) for k, v in states))
+
+
+def _states_from(states: Any) -> tuple[tuple[str, int], ...]:
+    """Read ``states`` of a file: an object that maps each option to an integer."""
+    if not isinstance(states, Mapping) or not all(type(v) is int for v in states.values()):
+        raise ValueError("'states' must map each option to an integer")
+    return tuple(states.items())
+
+
+def _model_from(entry: Any) -> LayerModel | None:
+    """Read ``model`` of a series entry: an object with the keys of a model, or null (#2225)."""
+    if entry is None:
+        return None
+    if not isinstance(entry, Mapping) or set(entry) != _MODEL_KEYS:
+        raise ValueError("its 'model' must be null, or an object with 'name', 'states' and 'fit'")
+    if not isinstance(entry["name"], str) or not entry["name"]:
+        raise ValueError("the 'name' of its model must be a text")
+    return LayerModel(entry["name"], _states_from(entry["states"]), _fit_from(entry["fit"]))
 
 
 def _fit_from(entry: Any) -> ModelFit | None:
@@ -399,6 +449,9 @@ def _series_dict(series: PlotSeries, version: int = COMPOSITION_VERSION) -> dict
         entry["include_stale"] = bool(series.include_stale)
     if version >= 4:
         entry["color"] = series.color
+    if version >= 10:
+        model = series.model
+        entry["model"] = model and {**dataclasses.asdict(model), "states": dict(model.states)}
     return entry
 
 
@@ -408,7 +461,7 @@ def _series_from(entry: Any, version: int = COMPOSITION_VERSION) -> PlotSeries:
 
     keys = _SERIES_KEYS[version]
     if not isinstance(entry, Mapping) or set(entry) != keys:
-        names = sorted(keys, key=["label", "selection", "include_stale", "color"].index)
+        names = sorted(keys, key=["label", "selection", "include_stale", "color", "model"].index)
         listed = f"{', '.join(map(repr, names[:-1]))} and {names[-1]!r}"
         raise ValueError(f"each series must be an object with {listed} only")
     include_stale = entry.get("include_stale", False)
@@ -423,7 +476,13 @@ def _series_from(entry: Any, version: int = COMPOSITION_VERSION) -> PlotSeries:
         raise ValueError(
             f"series {entry['label']!r}: its selection cannot be read: {exc}"
         ) from None
-    return PlotSeries(entry["label"], saved, include_stale=include_stale, color=entry.get("color"))
+    try:
+        model = _model_from(entry.get("model"))
+    except ValueError as exc:
+        raise ValueError(f"series {entry['label']!r}: {exc}") from None
+    return PlotSeries(
+        entry["label"], saved, include_stale=include_stale, color=entry.get("color"), model=model
+    )
 
 
 def series_text(series: PlotSeries) -> str:
@@ -453,6 +512,8 @@ class SaveCompositionRequest(Request):
     ``fit`` is the JSON text of the fit that the plot was drawn with ([`fit_text`][]), which the
     application sends (#2149). Without it, the command records the fit that the project holds
     under ``model`` when it runs.
+    With a model for each series (#2225), the text of each series names its model, ``model`` and
+    ``states`` are left out, and a model with no ``fit`` gets the one that the project holds.
     An existing ``path`` is replaced only with ``overwrite``, including one that appears
     while the command runs (#1470).
     """
@@ -837,10 +898,22 @@ def run_save(request: SaveCompositionRequest) -> SaveCompositionResult:
             if item.lstrip().startswith("{"):
                 entry = json.loads(item)
                 # An item without 'include_stale' is the version-1 shape: stale fits left out.
-                # One with 'color' is the version-4 shape (#1975).
+                # One with 'color' is the version-4 shape (#1975), one with 'model' that of 10.
                 keys = set(entry) if isinstance(entry, Mapping) else set()
-                shape = 4 if "color" in keys else 2 if "include_stale" in keys else 1
-                series.append(_series_from(entry, shape))
+                shape = (
+                    10
+                    if "model" in keys
+                    else 4
+                    if "color" in keys
+                    else 2
+                    if "include_stale" in keys
+                    else 1
+                )
+                one = _series_from(entry, shape)
+                if one.model is not None and one.model.fit is None:
+                    fit = _fit_now(request.project, request.plot, one.model.name)
+                    one = replace(one, model=replace(one.model, fit=fit))
+                series.append(one)
             else:
                 series.append(_preset(request.project, item))
         composition = PlotComposition(
@@ -908,7 +981,8 @@ class OpenCompositionResult:
     ``None`` for one drawn in apparent E or one that can be drawn as it was saved.
     ``rate_refusal`` is the same for one that states a rate in s⁻¹ (#941). ``refit`` says that
     the project holds another fit of the model than the one the composition was drawn with, and
-    names the one of the file (#2149). It is ``None`` when the fit is the same, when the project
+    names the one of the file (#2149), and the layer when each has its own model (#2225). It is
+    ``None`` when the fit is the same, when the project
     does not have the model, and for a file that does not name its fit.
     """
 
@@ -1021,11 +1095,18 @@ def read_composition(path: str | os.PathLike[str]) -> PlotComposition:
 
 def _refit(composition: PlotComposition) -> str | None:
     """Say that the project holds another fit than ``composition`` was drawn with (#2149)."""
-    drawn = composition.fit
-    now = _fit_now(composition.project_path, composition.plot, composition.model_name)
-    if drawn is None or now is None or now == drawn:
-        return None
-    return f"The file was saved with another fit of model {composition.model_name}: {drawn.text()}."
+    own = [(f" of layer {s.label!r}", s.model) for s in composition.series if s.model is not None]
+    shared = LayerModel(composition.model_name or "", fit=composition.fit)
+    said = []
+    for of_layer, model in own or [("", shared)]:
+        drawn = model.fit
+        now = _fit_now(composition.project_path, composition.plot, model.name or None)
+        if drawn is not None and now is not None and now != drawn:
+            said.append(
+                f"The file was saved with another fit of model {model.name}{of_layer}: "
+                f"{drawn.text()}."
+            )
+    return " ".join(said) or None
 
 
 def run_open(request: OpenCompositionRequest) -> OpenCompositionResult:
