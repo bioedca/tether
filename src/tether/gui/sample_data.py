@@ -124,16 +124,15 @@ def _holds(path: Path, data: bytes) -> bool:
 def _write_new(path: Path, data: bytes) -> bool:
     """Write ``data`` as the new file ``path``; return ``False`` when the name is taken."""
     try:
-        with path.open("xb") as stream:
-            try:
-                stream.write(data)
-                stream.flush()
-            except OSError:
-                stream.close()
-                path.unlink(missing_ok=True)  # this call made it, and it is not whole
-                raise
+        stream = path.open("xb")
     except FileExistsError:
         return False
+    try:
+        with stream:  # its end writes what is still in the buffer, so it can fail too
+            stream.write(data)
+    except OSError:
+        path.unlink(missing_ok=True)  # this call made it, and it is not whole
+        raise
     return True
 
 
@@ -167,14 +166,19 @@ def place_sample(
         raise SampleDataError(
             "this copy of Tether has no sample movie. The tutorial has it as a download"
         )
-    target = Path(folder)
+    # The path is last, since a narrow status bar cuts the end of a line.
+    next_step = f"Install Tether again, or download the movie from the tutorial ({movie})"
     try:
         data = movie.read_bytes()
-        if hashlib.sha256(data).hexdigest() != SAMPLE_SHA256:
-            raise SampleDataError(
-                f"the sample movie of this installation is damaged ({movie}). "
-                "Install Tether again, or download the movie from the tutorial"
-            )
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        raise SampleDataError(
+            f"the sample movie of this installation cannot be read ({reason}). {next_step}"
+        ) from exc
+    if hashlib.sha256(data).hexdigest() != SAMPLE_SHA256:
+        raise SampleDataError(f"the sample movie of this installation is damaged. {next_step}")
+    target = Path(folder)
+    try:
         target = target.expanduser().resolve()
         if _is_inside(target, movie.parent.parent):
             raise SampleDataError(

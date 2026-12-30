@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import os
 import re
 import shutil
@@ -175,32 +176,29 @@ def test_a_file_made_meanwhile_is_not_replaced(installed, tmp_path, monkeypatch)
 
 
 def test_a_write_that_fails_leaves_no_part_of_the_movie(installed, tmp_path, monkeypatch) -> None:
+    """The disk is full at the last bytes, so the close, which writes them again, fails too."""
     real = Path.open
 
-    def full_disk(self, mode="r", *args, **kwargs):
-        stream = real(self, mode, *args, **kwargs)
-        if mode != "xb":
-            return stream
-
-        class Full:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                stream.close()
-
-            def write(self, data):
-                stream.write(data[:100])
+    class FullDisk(io.FileIO):
+        def write(self, data):
+            if self.tell() > 0:
                 raise OSError(28, "No space left on device")
+            return super().write(bytes(data)[:100])
 
-            close = staticmethod(stream.close)
-
-        return Full()
+    def full_disk(self, mode="r", *args, **kwargs):
+        if mode != "xb":
+            return real(self, mode, *args, **kwargs)
+        # The movie fits into the buffer, so its bytes go to the disk with the flush.
+        return io.BufferedWriter(FullDisk(self, "xb"), buffer_size=1 << 20)
 
     monkeypatch.setattr(Path, "open", full_disk)
+    user = tmp_path / "user"
     with pytest.raises(SampleDataError, match="No space left on device"):
-        place_sample(tmp_path / "user")
-    assert list((tmp_path / "user").iterdir()) == []
+        place_sample(user)
+    assert list(user.iterdir()) == []
+    # With room again, the copy has the movie's own name.
+    monkeypatch.undo()
+    assert place_sample(user, installed / "sample" / SAMPLE_NAME).path.name == SAMPLE_NAME
 
 
 @pytest.mark.parametrize("inside", ["", "sample", "envs/tether/new/folder"])
@@ -222,12 +220,36 @@ def test_a_link_into_the_installation_folder_is_refused_too(installed, tmp_path)
         place_sample(link / "user")
 
 
+_NEXT_STEP = "Install Tether again, or download the movie from the tutorial"
+
+
 def test_a_damaged_movie_is_not_copied(installed, tmp_path) -> None:
-    (installed / "sample" / SAMPLE_NAME).write_bytes(b"damaged")
-    with pytest.raises(
-        SampleDataError, match=r"damaged \(.*\)\. Install Tether again, or download"
-    ):
+    movie = installed / "sample" / SAMPLE_NAME
+    movie.write_bytes(b"damaged")
+    with pytest.raises(SampleDataError) as caught:
         place_sample(tmp_path / "user")
+    # The path is last: a narrow status bar cuts the end of a line.
+    assert str(caught.value) == (
+        f"the sample movie of this installation is damaged. {_NEXT_STEP} ({movie})"
+    )
+    assert not (tmp_path / "user").exists()
+
+
+def test_a_movie_that_cannot_be_read_is_not_blamed_on_the_folder(
+    installed, tmp_path, monkeypatch
+) -> None:
+    movie = installed / "sample" / SAMPLE_NAME
+
+    def refused(self):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_bytes", refused)
+    with pytest.raises(SampleDataError) as caught:
+        place_sample(tmp_path / "user")
+    assert str(caught.value) == (
+        "the sample movie of this installation cannot be read (Permission denied). "
+        f"{_NEXT_STEP} ({movie})"
+    )
     assert not (tmp_path / "user").exists()
 
 
