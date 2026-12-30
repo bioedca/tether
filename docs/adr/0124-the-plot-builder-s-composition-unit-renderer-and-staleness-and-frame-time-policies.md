@@ -207,7 +207,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1` to `8`), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `1` to `9`), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -280,6 +280,14 @@ above does not fix. It is this:
   When the project holds another fit under the name, the composition opens and draws that fit,
   and the application names the fit of the file beside the one it draws. The fit is a fact about
   one project: a composition that is taken to another project leaves it out.
+- **Version 9 (amended 2026-12-29, #2459)** keeps the error bars over replicates of
+  [ADR-0180](0180-an-interval-resamples-whole-replicates-and-uses-student-s-t.md): `settings` gains
+  `intervals`, `true` or `false`, for the plots that have such an interval. It says only that the
+  intervals are drawn. The level is not in the file, because the data decides it at each draw. A save
+  writes version 9 only for a composition with the setting on, and the lower version as above
+  otherwise. Version 9 has the parameters of version 8, so it states `include_rejected`, and `fit` as
+  an object or as `null` when the fit is not known. A file of version 1 to 8 reads as off, and one
+  with the setting is refused. The command line has no option for it.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a

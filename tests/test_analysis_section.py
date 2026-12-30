@@ -2309,6 +2309,7 @@ def test_an_export_records_the_settings_the_color_and_the_name(
         "density": True,
         "x_range": [0.0, 1.0],
         "y_range": None,
+        "intervals": False,
         "footer": None,
     }
     (series,) = record["series"]
@@ -2650,30 +2651,6 @@ def test_the_footer_dialog_shows_the_whole_text(section, dynamic_path, footer_di
     assert looked and len(footer_dialog.opened[0]) > 100
 
 
-def test_tab_reaches_the_footer_button_with_the_settings_of_a_mac(
-    qtbot, section, dynamic_path
-) -> None:
-    """By default, Tab on a Mac stops at text fields and lists, and at each strong focus."""
-    from pyqtgraph.Qt import QtCore, QtWidgets
-
-    section.set_project(dynamic_path)
-    hints = QtWidgets.QApplication.styleHints()
-    before = hints.tabFocusBehavior()
-    hints.setTabFocusBehavior(QtCore.Qt.TabFocusBehavior(3))  # text controls and lists
-    try:
-        with qtbot.waitActive(section.widget):
-            section.widget.show()
-            section.widget.activateWindow()
-        section.label_edit.setFocus()
-        reached = []
-        while (at := QtWidgets.QApplication.focusWidget()) not in reached:
-            reached.append(at)
-            qtbot.keyClick(at, QtCore.Qt.Key.Key_Tab)
-    finally:
-        hints.setTabFocusBehavior(before)
-    assert section.label_edit in reached and section.footer_button in reached
-
-
 @pytest.fixture
 def mac_section(qapp, qtbot, section, dynamic_path):
     """The section in sight, with the window's event filter and the Tab setting of a Mac."""
@@ -2706,10 +2683,11 @@ def test_tab_reaches_add_selection_and_color_with_the_settings_of_a_mac(qtbot, m
     while start not in reached and len(reached) < 60:
         qtbot.keyClick(QtWidgets.QApplication.focusWidget(), QtCore.Qt.Key.Key_Tab)
         reached.append(QtWidgets.QApplication.focusWidget())
-    assert {start, mac_section.add_button, mac_section.color_button} <= set(reached)
+    buttons = {mac_section.add_button, mac_section.color_button, mac_section.footer_button}
+    assert {start} | buttons <= set(reached)
 
 
-@pytest.mark.parametrize("name", ["add_button", "color_button"])
+@pytest.mark.parametrize("name", ["add_button", "color_button", "footer_button"])
 def test_a_click_on_add_selection_or_color_leaves_the_keys_where_they_were(
     qtbot, mac_section, name
 ) -> None:
@@ -3287,7 +3265,7 @@ def test_the_plot_reads_the_new_model_only_when_it_asked_for_the_fit(
 def test_a_change_of_the_bins_moves_no_other_setting(section, dynamic_path) -> None:
     section.set_project(dynamic_path)
     rows = section.shown_settings
-    assert rows == ["bins", "x_range", "y_range"]
+    assert rows == ["bins", "x_range", "y_range", "intervals"]
     section.setting_fields["bins"].setValue(40)
     assert section.settings == {"bins": 40}
     assert section.shown_settings == rows

@@ -80,6 +80,14 @@ the default back. The edited text is the plot's setting ``footer``, so *Reset pl
 and a composition (version 6) treat it as they treat the others. An export's provenance file
 and its data tables keep the default text too.
 
+**Error bars over replicates** (#2459, ADR-0180). A plot of
+[`INTERVAL_PLOTS`][tether.services.plots.INTERVAL_PLOTS] has this check box among its settings.
+On, the plot shows the interval of each value and the value of each replicate. The data decides
+the level: the biological replicates of an analysis-set version, else the movies. The line under
+the title names it. With too few replicates the plot is drawn without intervals, and the figure
+and the status line give the reason. It is the plot's setting ``intervals``, so *Reset plot
+settings* turns it off and a composition keeps it (version 9).
+
 **Stale fits** (#375, ADR-0124). A plot that reads an idealization model leaves out each
 series' molecules whose fit is stale — whose inputs changed since the fit — by default. Each
 row of the layer list then carries a badge beside the series' name, *"2 stale excluded
@@ -488,6 +496,7 @@ _SETTING_LABELS = {
     "density": "Density",
     "smooth": "Smoothing (bins)",
     "rate_unit": "Rates",
+    "intervals": "",
 }
 
 #: The words of each plot setting that is a check box.
@@ -495,6 +504,7 @@ _CHECK_WORDS = {
     "density": "Draw a density",
     "full_length": "Full length",
     "rate_unit": "Rates in s⁻¹",
+    "intervals": "Error bars over replicates",
 }
 
 #: What each row of the plot settings does: its tooltip (#1975).
@@ -511,6 +521,9 @@ _SETTING_TIPS = {
     "an exported data table are not smoothed.",
     "rate_unit": "Draw the rates in s⁻¹ and the times in seconds. When it is off, the rates "
     "are per frame and the times are in frames.",
+    "intervals": "Draw a 95% confidence interval for each value, and the value of each replicate. "
+    "The replicates are the biological ones of an analysis set, else the movies. When there are "
+    "too few of them, the plot says so.",
 }
 
 #: What the *Footer* menu does: its tooltip (#946).
@@ -873,18 +886,25 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     """Return the status line after a draw: the plot, then each series with its N if known.
 
     A series that left out stale fits, or drew them, says so beside its N (#375), and a
-    series of a time plot names its frame time, or that it is in frames (#376).
+    series of a time plot names its frame time, or that it is in frames (#376). A series whose
+    error bars were asked for and not drawn gives the reason (#2459).
     """
     badges = {entry.label: entry.badge() for entry in outcome.staleness}
     units = {
         entry.label: "in frames" if entry.dt is None else f"{entry.dt:g} s per frame"
         for entry in outcome.frame_times
     }
+    unbarred = {
+        entry.label: "; ".join(
+            dict.fromkeys(f"no error bars: {i.reason}" for i in given if not i.drawn)
+        )
+        for entry, given in zip(outcome.series, outcome.intervals, strict=False)
+    }
     parts = []
     for label, result in outcome.results:
         n = _n_molecules(result)
         part = label if n is None else f"{label}: {n} molecule(s)"
-        for extra in (badges.get(label), units.get(label)):
+        for extra in (badges.get(label), units.get(label), unbarred.get(label) or None):
             if extra is not None:
                 part = f"{part}, {extra}"
         parts.append(part)
@@ -1646,19 +1666,19 @@ class AnalysisSection:
         self._settings_form.addRow("Footer", self._build_footer_menu())
         self._settings_form.addRow(self._reset_button)
         self._settings_area.setWidget(inner)
+        # A click on Footer would give this area the focus.
+        self._settings_area.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
         return self._settings_area
 
     def _build_footer_menu(self) -> QtWidgets.QToolButton:
         """Build the menu that edits the figure's footer, hides it or restores it (#946)."""
-        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
 
         self._footer_button = QtWidgets.QToolButton()
         self._footer_button.setObjectName("analysis-footer")
         self._footer_button.setAccessibleName("Footer")
         self._footer_button.setToolTip(_FOOTER_TIP)
         self._footer_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        # With the default settings of a Mac, Tab passes over a tool button of Qt's own policy.
-        self._footer_button.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         menu = QtWidgets.QMenu(self._footer_button)
         menu.addAction("Edit footer…").triggered.connect(lambda _c=False: self.edit_footer())
         self._show_footer = menu.addAction("Show footer")
@@ -2096,7 +2116,7 @@ class AnalysisSection:
                 kept if box.value() == round(kept, box.decimals()) else box.value()
                 for box, kept in zip(field, limits, strict=True)
             )
-        elif name == "density":
+        elif name in ("density", "intervals"):
             value = field.isChecked()
         elif name == "rate_unit":
             value = "s" if field.isChecked() else "frame"
@@ -2151,7 +2171,7 @@ class AnalysisSection:
             shown = self._drawn_limits(name) if len(boxes) == 2 else (values[name],)
             for box, value in zip(boxes, shown, strict=True):
                 blocker = box.blockSignals(True)
-                if name in ("density", "full_length"):
+                if name in ("density", "full_length", "intervals"):
                     box.setChecked(value)
                 elif name == "rate_unit":
                     box.setChecked(value == "s" and self._outcome.rate_refusal is None)
