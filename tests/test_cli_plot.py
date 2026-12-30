@@ -604,6 +604,41 @@ def test_the_warning_of_another_fit_escapes_control_characters(one, tmp_path, ca
         assert "Wrote nothing: 2 states" in said
 
 
+def test_a_recipe_prints_the_warnings_of_both_commands(with_linked_set, tmp_path, capsys) -> None:
+    # #2561: another fit (#2578), molecules in other projects (#2623) and the files that stay.
+    composition = _saved(with_linked_set, STATES_PLOT)
+    _fit_again(with_linked_set)
+    out = tmp_path / "out"
+    out.mkdir()
+    assert main(["plot", composition, "-o", str(out / "fig.pdf")]) == 0
+    capsys.readouterr()
+    argv = ["plot", composition, str(with_linked_set), "-o", str(out / "fig.svg"), "--set", "WT"]
+    assert main([*argv, "--force"]) == 0
+    assert main(["open-composition", composition]) == 0
+    alone = [line for line in capsys.readouterr().err.splitlines() if "warning: " in line]
+    parts = ("another fit", "in other projects", LEFT.format("fig.pdf"), "another fit")
+    assert len(alone) == 4 and all(p in line for p, line in zip(parts, alone, strict=True))
+
+    drawn = {
+        "composition": composition,
+        "output": str(out / "fig.svg"),
+        "project": str(with_linked_set),
+        "analysis_set": "WT",
+        "policy": "plot each version",
+        "overwrite": True,
+    }
+    steps = [("plot", drawn), ("open-composition", {"path": composition})]
+    data = [{"command": name, "version": 1, "fields": fields} for name, fields in steps]
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(
+        json.dumps({"format": "tether-recipe", "version": 1, "steps": data}), encoding="utf-8"
+    )
+    assert main(["run", str(recipe)]) == 0
+    printed = capsys.readouterr()
+    assert printed.out == "step 1/2 plot: done\nstep 2/2 open-composition: done\n"
+    assert printed.err.splitlines() == alone
+
+
 # --- the files, the exit codes and the printed text ---------------------------------------------
 
 

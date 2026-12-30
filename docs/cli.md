@@ -1776,6 +1776,33 @@ conditions was not saved. The models that it saved stay in the project, so `--re
 names in use. Give the step `"on_existing": "replace"`. It then fits each condition again and
 replaces only its own earlier fits.
 
+**The warnings of a step.** A command can warn about its result, for example that the donor and
+acceptor halves of a movie look swapped. After the line of the step, `tether run` prints on stderr
+the warnings that the command prints alone, in the same words:
+
+```text
+step 1/1 import: done
+warning: a.tif: registration RMS 0.812 px exceeds the 0.5 px gate (3 control points); molecules tagged 'low-confidence-registration'.
+```
+
+These steps have such warnings:
+
+- `extract` and `import`: the registration is over its gate, or the halves look swapped.
+- `batch`: the halves of a movie look swapped. `tether batch` alone says it in its report on
+  stdout.
+- `deeplasi-import`: the warnings of each acquisition. The command alone says them in its report on
+  stdout.
+- `idealize --each-condition`: the movies of a condition have different frame times.
+- `map`: the map is over its gate, or a removed pair is no pair of the fit.
+- `map check`: the optics differ.
+- `plot` and `open-composition`: the model was fitted again after the plot was saved. A `plot` step
+  also gives the warnings of its figure, and names the files of an earlier figure that stay.
+
+A warning does not change stdout or the exit code. A step that ends as `failed` prints its warnings
+too, when its command gave a result. A skipped step prints none, and `--dry-run` prints none. If
+stderr cannot take a line, the recipe goes on. The
+[apparent-E warning](#the-apparent-e-warning) comes once in a run.
+
 **Refused recipes.** Tether refuses a recipe before anything runs when it is not valid. These
 make a recipe not valid:
 

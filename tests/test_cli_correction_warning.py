@@ -155,7 +155,13 @@ def _step(number: int, command: str):
 
 def _outcome(number: int, command: str, state: str = "done", *, fitted: bool = False):
     return SimpleNamespace(
-        number=number, command=command, state=state, deferred=False, message="", fitted=fitted
+        number=number,
+        command=command,
+        state=state,
+        deferred=False,
+        message="",
+        fitted=fitted,
+        result=None,
     )
 
 

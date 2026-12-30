@@ -23,7 +23,7 @@ from tether.services import run as run_service
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tether.services import PlotResult
 
-__all__ = ["PLOT_FORMATS", "add_plot_parser", "plot_request", "run_plot"]
+__all__ = ["PLOT_FORMATS", "add_plot_parser", "plot_request", "plot_warnings", "run_plot"]
 
 #: The formats of ``--format``. A literal here, so that building the parser imports no
 #: Matplotlib; a test compares it with
@@ -132,26 +132,33 @@ def _report(result: PlotResult) -> list[str]:
     return lines
 
 
+def plot_warnings(_request: PlotRequest, result: PlotResult) -> list[str]:
+    """Return the ``warning:`` lines of a ``plot`` command, for it and for a recipe (#2561)."""
+    from tether.services.exports import left_behind_text  # noqa: PLC0415
+
+    left = left_behind_text(result.files.stem, result.left_behind)
+    warnings = [result.refit, *result.outcome.warnings, left]
+    return [f"  warning: {w}" for w in warnings if w]
+
+
 def run_plot(args: argparse.Namespace) -> int:
     """Handle ``tether plot``; exit 2 on a refused request, 1 on a plot that failed."""
     from tether.cli import (  # noqa: PLC0415, PLC2701 - one escaping rule
+        _print_result_warnings,
         _printable_lines,
         _warn_apparent_e,
         _warn_conflict_copies,
     )
-    from tether.services.exports import left_behind_text  # noqa: PLC0415
     from tether.services.plots import APPARENT_E_PLOTS  # noqa: PLC0415
 
+    request = plot_request(args)
     try:
-        result: PlotResult = run_service(plot_request(args))
+        result: PlotResult = run_service(request)
     except (RequestRefused, CommandFailed) as exc:
         print(*_printable_lines([f"tether plot: {exc}"]), file=sys.stderr)
         return 2 if isinstance(exc, RequestRefused) else 1
     print("\n".join(_printable_lines(_report(result))))
-    left = left_behind_text(result.files.stem, result.left_behind)
-    warnings = [result.refit, *result.outcome.warnings, left]
-    for line in _printable_lines([f"  warning: {w}" for w in warnings if w]):
-        print(line, file=sys.stderr)
+    _print_result_warnings(request, result)
     _warn_conflict_copies(result.composition.project_path)
     if result.outcome.plot_id in APPARENT_E_PLOTS and result.composition.efficiency != "corrected":
         _warn_apparent_e()

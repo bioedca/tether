@@ -478,6 +478,22 @@ def test_no_residual_decides_a_map_without_a_residual(tmp_path, no_residual, acc
         assert recorded == [asset.map_id]
 
 
+def test_a_recipe_step_prints_the_warnings_of_the_map(tmp_path, capsys) -> None:
+    # #2561: the lines that the command prints alone, with a real fit.
+    _create(tmp_path, "--rms-gate", "1e-30", "--remove-pair", "1,1")
+    alone = capsys.readouterr().err
+    assert "--remove-pair 1,1 is no matched pair" in alone and "1e-30 px gate" in alone
+    fields = {"source": "beads.tif", "output": "again.npz", "rms_gate": 1e-30}
+    fields["removed_pairs"] = ["1,1"]
+    step = {"command": "map", "version": 1, "fields": fields}
+    path = tmp_path / "recipe.json"
+    path.write_text(
+        json.dumps({"format": "tether-recipe", "version": 1, "steps": [step]}), encoding="utf-8"
+    )
+    assert main(["run", str(path)]) == 0
+    assert capsys.readouterr() == ("step 1/1 map: done\n", alone)
+
+
 def test_a_map_over_its_gate_is_written_with_a_warning(tmp_path, capsys) -> None:
     _create(tmp_path, "--rms-gate", "1e-30")
     assert "flagged low-confidence" in capsys.readouterr().err

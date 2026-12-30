@@ -29,7 +29,12 @@ from tether.services.deeplasi import (
     ImportedAcquisition,
 )
 
-__all__ = ["add_deeplasi_import_parser", "deeplasi_import_request", "run_deeplasi_import"]
+__all__ = [
+    "add_deeplasi_import_parser",
+    "deeplasi_import_request",
+    "deeplasi_import_warnings",
+    "run_deeplasi_import",
+]
 
 
 def add_deeplasi_import_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
@@ -87,6 +92,17 @@ def _line(entry: ImportedAcquisition) -> str:
     return (
         f"{entry.key}: imported analysis-only into {entry.output}, {entry.n_molecules} molecule(s)"
     )
+
+
+def deeplasi_import_warnings(
+    _request: DeepLasiImportRequest, result: DeepLasiImportResult
+) -> list[str]:
+    """Return the ``warning:`` lines that a recipe step prints on stderr (#2561).
+
+    The command alone prints the same texts in its report on stdout, each below the line of its
+    acquisition. A recipe prints no report, so each line names the acquisition.
+    """
+    return [f"  warning: {a.key}: {text}" for a in result.acquisitions for text in a.warnings]
 
 
 def _format(result: DeepLasiImportResult) -> list[str]:
