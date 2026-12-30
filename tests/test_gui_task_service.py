@@ -263,15 +263,22 @@ class _Collections:
             self.threads.add(threading.current_thread())
 
 
+def _collector_is_free() -> bool:
+    """No work holds the collector: its timer has stopped, and the setting is back."""
+    from tether.gui import task_service
+
+    return task_service._collector._timer is None and gc.isenabled()
+
+
 @pytest.fixture
 def collections(qtbot):
     """What collects from here on, with no earlier work left that holds the collector."""
-    qtbot.waitUntil(gc.isenabled, timeout=5000)
+    qtbot.waitUntil(_collector_is_free, timeout=5000)
     seen = _Collections()
     gc.callbacks.append(seen)
     yield seen
     gc.callbacks.remove(seen)
-    qtbot.waitUntil(gc.isenabled, timeout=5000)
+    qtbot.waitUntil(_collector_is_free, timeout=5000)
 
 
 def _make_garbage(stop: threading.Event) -> None:
