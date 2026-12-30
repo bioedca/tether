@@ -255,9 +255,30 @@ def make_shell(qapp, qtbot):
         shell.close()
 
 
+def _help_action(shell):
+    found = [
+        a for a in shell.help_menu.actions() if a.text().replace("&", "") == "Open sample data"
+    ]
+    return found[0] if found else None
+
+
 @pytest.mark.gui
 @_needs_qt
-def test_the_action_ends_with_the_movie_ready_to_extract(
+def test_the_window_offers_the_action_only_where_there_is_a_sample(
+    installed, make_shell, monkeypatch, tmp_path
+) -> None:
+    with_sample = make_shell()
+    assert _help_action(with_sample) is not None
+    assert with_sample.start_page.sample_button is not None
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    without = make_shell()
+    assert _help_action(without) is None
+    assert without.start_page.sample_button is None
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_help_open_sample_data_ends_with_the_movie_ready_to_extract(
     installed, make_shell, tmp_path, monkeypatch, qtbot
 ) -> None:
     before = _tree(installed)
@@ -266,7 +287,7 @@ def test_the_action_ends_with_the_movie_ready_to_extract(
     monkeypatch.setattr(sample_data, "_ask_folder", lambda _w, docs: asked.append(docs) or folder)
     monkeypatch.setattr("tether.gui.shell._documents_folder", lambda: tmp_path / "Documents")
     shell = make_shell()
-    assert sample_data.open_sample_data(shell) is True
+    _help_action(shell).trigger()
 
     movie = folder.resolve() / SAMPLE_NAME
     page = shell.extraction
@@ -282,9 +303,9 @@ def test_the_action_ends_with_the_movie_ready_to_extract(
     assert _tree(folder) == {SAMPLE_NAME: MOVIE.read_bytes()}
     assert _tree(installed) == before
 
-    # The movie is there now, so the next time it does not ask.
+    # The start page's entry is the same action. The movie is there now, so it does not ask.
     shell.set_section("curate")
-    assert sample_data.open_sample_data(shell) is True
+    shell.start_page.sample_button.click()
     assert len(asked) == 1
     assert shell.section == "prepare"
     assert shell.status_message == f"Open sample data: opened {movie}, which was there already"
@@ -300,17 +321,17 @@ def test_each_refusal_says_why_and_changes_nothing(
     shell = make_shell()
     monkeypatch.setattr("tether.gui.shell._documents_folder", lambda: tmp_path / "Documents")
     monkeypatch.setattr(sample_data, "_ask_folder", lambda *_args: None)
-    assert sample_data.open_sample_data(shell) is False
+    assert shell.open_sample_data() is False
     assert shell.status_message == "Open sample data: no folder chosen"
 
-    assert sample_data.open_sample_data(shell, installed / "user") is False
+    assert shell.open_sample_data(installed / "user") is False
     assert shell.messages.sticky.level is Level.ERROR
     assert "is in the installation folder of Tether" in shell.messages.sticky.text
     assert shell.section == "curate"
 
     with monkeypatch.context() as patched:
         patched.setattr(type(shell.extraction), "busy", property(lambda _self: True))
-        assert sample_data.open_sample_data(shell, tmp_path / "user") is False
+        assert shell.open_sample_data(tmp_path / "user") is False
     assert "wait for the running preview or extraction" in shell.messages.sticky.text
     assert not (tmp_path / "user").exists()
 
@@ -322,7 +343,7 @@ def test_a_numbered_copy_is_named_in_the_status_bar(installed, make_shell, tmp_p
     user.mkdir()
     (user / SAMPLE_NAME).write_bytes(b"mine")
     shell = make_shell()
-    assert sample_data.open_sample_data(shell, user) is True
+    assert shell.open_sample_data(user) is True
     copy = user.resolve() / "tutorial_movie (2).tif"
     assert shell.status_message == (
         f"Open sample data: another {SAMPLE_NAME} is in that folder, so the copy is {copy}"

@@ -24,6 +24,7 @@ systems. A maintainer starts it by hand. The workflow also **install-smokes** ea
    driver and does not merely import the package, because that is where an environment problem
    actually surfaces.
 4. It runs the bundled `gh` update verifier from the installed prefix and checks its version.
+5. It checks that the installed sample movie is the one of the tutorial, byte for byte.
 
 Before `constructor` runs, both workflows stage that `gh` with `packaging/scripts/stage_gh.py`.
 The script refuses an archive whose SHA-256 is not the one in `packaging/gh-verifier.toml`. To move

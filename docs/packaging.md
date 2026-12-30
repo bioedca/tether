@@ -51,6 +51,9 @@ network access.
   folder also holds the `gh` license and the license notices of the software `gh` contains.
   Tether does not put this folder on your `PATH`, so it does not replace a `gh` that you
   installed yourself. Its version and checksums are pinned in `packaging/gh-verifier.toml`.
+- The **sample movie** of the [tutorial](tutorial.md) in the `sample` folder of the install root,
+  with a text file that states its license and origin. **Help → Open sample data** copies it into
+  a folder of yours, so you can try Tether on a computer with no network.
 
 The optional deep-learning GPU add-on is **not** part of the installer. It is a separate,
 documented install for users with a supported NVIDIA GPU.
