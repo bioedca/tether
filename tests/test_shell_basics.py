@@ -17,6 +17,7 @@ import functools
 import importlib.util
 import subprocess
 import sys
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -1534,3 +1535,237 @@ def test_a_jump_to_the_movie_names_a_molecule_as_a_reordered_list_does(
         assert shell.status_message == (
             f"Jump to movie spot unavailable: {names[3]} has no spot in a movie shown here"
         )
+
+
+# --- the pages of Prepare are built when they are first needed (#2260) --------
+
+
+@pytest.fixture
+def built(monkeypatch):
+    """Record each page of Prepare that a window builds, by the name of its class."""
+    from tether.gui import extraction, import_page
+
+    names: list[str] = []
+    for module, name in ((extraction, "ExtractionSection"), (import_page, "ImportPage")):
+
+        class Recorded(getattr(module, name)):
+            _name = name
+
+            def __init__(self, **kwargs) -> None:
+                names.append(self._name)
+                super().__init__(**kwargs)
+
+        monkeypatch.setattr(module, name, Recorded)
+    return names
+
+
+def test_a_new_window_builds_the_pages_of_prepare_at_the_first_switch(
+    built, shell, tmp_path
+) -> None:
+    (dock,) = shell.section_docks("prepare")
+    assert dock.objectName() == "prepare-import"  # a stored layout can place it
+    first, second = (_store(tmp_path, name=name) for name in ("a.tether", "b.tether"))
+    assert shell.load_project(first.path) is not None
+    assert shell.load_project(second.path) is not None
+    shell.set_section("analyze")
+    shell.set_section("curate")
+    assert shell.close_project()
+    assert built == []
+
+    shell.set_section("prepare")
+    assert built == ["ExtractionSection", "ImportPage"]
+    page = shell.section_stack.currentWidget()
+    assert page is shell.section_page("prepare") is shell.extraction.widget
+    assert shell.section_docks("prepare") == [dock]
+    assert dock.widget() is shell.import_page.widget
+    shell.set_section("curate")
+    shell.set_section("prepare")
+    assert len(built) == 2
+    assert shell.section_stack.count() == len(shell.sections.visible_ids)
+
+
+def test_a_window_that_never_shows_prepare_closes_without_its_pages(built, qtbot) -> None:
+    from tether.gui.shell import TetherShell
+
+    shell = TetherShell()
+    qtbot.addWidget(shell.window)
+    shell.close()
+    assert built == []
+
+
+@pytest.mark.parametrize("read", ["extraction", "import_page", "section_stack", "section_page"])
+def test_code_that_reads_a_page_of_prepare_gets_the_real_one(built, shell, read) -> None:
+    from tether.gui.extraction import ExtractionSection
+    from tether.gui.import_page import ImportPage
+
+    got = getattr(shell, read)
+    if read == "section_page":
+        assert got("prepare") is shell.extraction.widget
+    elif read == "section_stack":
+        assert got.widget(0) is shell.extraction.widget
+    else:
+        assert isinstance(got, {"extraction": ExtractionSection, "import_page": ImportPage}[read])
+    assert len(built) == 2
+    assert shell.section == "curate"
+
+
+@pytest.mark.parametrize("writable", [True, False])
+def test_the_pages_of_prepare_know_the_project_that_was_open_before_them(
+    shell, tmp_path, writable
+) -> None:
+    from tether.project import lock
+    from tether.project.lock import LockIdentity
+
+    path = _store(tmp_path).path
+    other = LockIdentity(host="OTHER", user="other", pid=999)
+    held = None if writable else lock.acquire(path, identity=other)
+    try:
+        assert shell.load_project(path) is not None
+        assert (shell.curation_project is not None) is writable
+        shell.detail.set_level("expert")
+        shell.set_section("prepare")
+        assert shell.import_page.sources
+        assert (shell.import_page._project is not None) is writable
+        assert shell.extraction.add_choice.isEnabled() is writable
+        assert shell.extraction.adds_to_open_project is writable
+        assert shell.extraction.detail_level == "expert"
+        times = shell.import_page.time_table
+        assert "Movie id: " in times.item(0, 0).toolTip()
+        shell.detail.set_level("simple")
+        assert "Movie id: " not in times.item(0, 0).toolTip()
+    finally:
+        if held is not None:
+            lock.release(path, held)
+
+
+def test_prepare_first_shown_after_a_change_of_level_keeps_its_columns(shell) -> None:
+    """The columns get the widths of the level at the start, as in a window built whole."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.shell import TetherShell
+
+    def hint(of) -> int:
+        columns = of.section_page("prepare").findChildren(QtWidgets.QSplitter)[0]
+        return columns.widget(0).sizeHint().width()
+
+    whole = TetherShell()
+    try:
+        assert whole.extraction.detail_level == "simple"  # it is built before the change
+        for each in (whole, shell):
+            each.set_detail_level("expert")
+        assert hint(shell) == hint(whole)
+        assert shell.extraction.shown_options() == whole.extraction.shown_options()
+    finally:
+        whole.close()
+
+
+def test_prepare_first_shown_during_a_task_reads_the_project_at_its_end(
+    shell, tmp_path, qtbot, monkeypatch
+) -> None:
+    """The task can have the file open to write, so the window must not open it to read."""
+    from tether.gui import import_page
+
+    project = _store(tmp_path)
+    assert shell.load_project(project.path) is not None
+    reads: list[bool] = []
+    read = import_page.mi.read_project_sources
+
+    def recorded(path):
+        reads.append(shell.is_idealizing)
+        return read(path)
+
+    monkeypatch.setattr(import_page.mi, "read_project_sources", recorded)
+    release, ended = threading.Event(), []
+    try:
+        assert shell._start_replacing_write(
+            "Test write", shell.curation_project, lambda: release.wait(20), ended.append
+        )
+        shell.set_section("prepare")
+        assert shell.status_message == "Prepare shows basics.tether once the running task ends"
+        choice = shell.extraction.add_choice
+        assert not choice.isEnabled()
+        assert "a background task is running" in choice.toolTip()
+        assert choice.isChecked()  # so the end of the task changes no choice
+        assert not shell.extraction.add_to_project()
+        shell.set_section("curate")
+        shell.set_section("prepare")
+        assert reads == []
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: bool(ended), timeout=5000)
+    assert reads == [False]
+    assert shell.import_page.sources
+    assert choice.isEnabled() and shell.extraction.adds_to_open_project
+
+
+@pytest.mark.parametrize("why", ["the user", "a lost lock"])
+def test_new_project_chosen_while_prepare_waits_for_a_task_stays(
+    shell, tmp_path, qtbot, monkeypatch, why
+) -> None:
+    """Else the movie would go into the open project, and not where the page said."""
+    assert shell.load_project(_store(tmp_path).path) is not None
+    release, ended = threading.Event(), []
+    try:
+        assert shell._start_replacing_write(
+            "Test write", shell.curation_project, lambda: release.wait(20), ended.append
+        )
+        shell.set_section("prepare")
+        assert shell.extraction.adds_to_open_project
+        if why == "the user":
+            shell.extraction.new_choice.click()
+        else:
+
+            def lost():
+                raise OSError("the drive is gone")
+
+            monkeypatch.setattr(shell.curation_project, "refresh_lock", lost)
+            shell._refresh_project_lock()
+            assert shell.curation_project is None
+        assert not shell.extraction.adds_to_open_project
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: bool(ended) and bool(shell.import_page.sources), timeout=5000)
+    assert shell.extraction.new_choice.isChecked()
+    assert shell.extraction.add_choice.isEnabled() is (why == "the user")
+
+
+def test_the_ways_into_prepare_from_another_section_build_its_pages(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from tether.gui.import_page import ImportPage
+
+    added: list[tuple[str, list[Path]]] = []
+    monkeypatch.setattr(
+        ImportPage, "add_movies", lambda _self, paths: added.append((shell.section, paths)) or True
+    )
+    movie = tmp_path / "s_Cy3_only_001.tif"
+    assert shell.load_donor_only_sample([movie])
+    assert added == [("prepare", [movie])]
+
+
+def test_tab_goes_through_prepare_in_the_order_of_the_window(shell, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    app = QtWidgets.QApplication
+    shell.set_section("prepare")
+    _activate(shell, qtbot)
+    for table in shell.window.findChildren(QtWidgets.QTableWidget):
+        table.setTabKeyNavigation(False)  # so that Tab leaves each of them
+    (dock,) = shell.section_docks("prepare")
+    parts = {
+        "page": shell.section_page("prepare"),
+        "bar": shell.section_bar,
+        "import": dock.widget(),
+        "title": dock.titleBarWidget(),
+    }
+    shell.import_page._add_button.setFocus()
+    start, order = app.focusWidget(), ["import"]
+    for _ in range(200):
+        qtbot.keyClick(app.focusWidget(), QtCore.Qt.Key.Key_Tab)
+        now = app.focusWidget()
+        part = next((name for name, widget in parts.items() if widget.isAncestorOf(now)), None)
+        if part is not None and part != order[-1]:
+            order.append(part)
+        if now is start:
+            break
+    assert order == ["import", "title", "page", "bar", "import"]

@@ -71,6 +71,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine
+from matplotlib.patheffects import withStroke
 from matplotlib.text import Annotation, Text
 from matplotlib.transforms import ScaledTranslation
 
@@ -566,6 +567,78 @@ class _NoteText(_FooterText, Annotation):
         margin = _FOOTER_MARGIN * figure.bbox.width
         shift = max(margin - box.x0, 0.0) or min(figure.bbox.width - margin - box.x1, 0.0)
         self.xyann = (shift * 72 / figure.dpi, _NOTE_GAP)
+
+
+#: Width in points of the outline of a text in two lines inside a panel: half lies outside it.
+_PANEL_TEXT_OUTLINE = 1.5
+
+
+class _PanelText(Annotation):
+    """A text inside a panel: in two lines where the panel is narrow, else not drawn (#2586).
+
+    It is white on the colors of the panel, so a part that lies outside cannot be seen, and
+    "N = 64" then reads as "N = 6". Each draw chooses again, at the size that the panel has.
+    The second line can lie on a bright spot, so a text in two lines has a dark outline.
+    """
+
+    _second = ""  # the words that go to the second line
+    _in_two = False
+
+    def _get_wrapped_text(self) -> str:
+        text: str = self.get_text()
+        if self._in_two:
+            return f"{text.removesuffix(self._second).rstrip(' ·')}\n{self._second}"
+        return text
+
+    def _fits(self, renderer: Any) -> bool:
+        """Take one line or two, and say whether the text has room in its panel."""
+        panel = self.axes.bbox
+        # The texts of a panel share its height, so the one at the top never meets the other.
+        height = 0.92 * panel.height / sum(isinstance(t, _PanelText) for t in self.axes.texts)
+        for in_two in (False, True):
+            self._set_lines(in_two)
+            box = self.get_window_extent(renderer)
+            if box.width <= 0.94 * panel.width and box.height <= height:
+                # In a low panel, a letter such as "p" would hang under the edge.
+                edge = _PANEL_TEXT_OUTLINE / 2 * self.get_figure(root=True).dpi / 72
+                under = max(panel.y0 + edge - box.y0, 0.0)
+                self.xyann = (self.xy[0], self.xy[1] + under / panel.height)
+                return True
+        return False
+
+    def _set_lines(self, in_two: bool) -> None:
+        self._in_two = in_two
+        self.xyann = self.xy
+        outlined = in_two and self.get_color() == "white"  # on an empty panel it is black
+        stroke = withStroke(linewidth=_PANEL_TEXT_OUTLINE, foreground="black")
+        self.set_path_effects([stroke] if outlined else [])
+
+    def draw(self, renderer: Any) -> None:
+        if self._fits(renderer):
+            super().draw(renderer)
+
+    def get_tightbbox(self, renderer: Any = None) -> Any:
+        """Give the layout the box of the whole line, so the panels do not move with it."""
+        self._set_lines(False)
+        return super().get_tightbbox(renderer)
+
+
+def _write_in_panel(ax: Any, first: str, second: str, *, top: bool, fontsize: float) -> None:
+    """Write ``first second`` in white at the left of a panel, at its top or its bottom.
+
+    Where the panel is too narrow for one line, ``second`` is the second line (`_PanelText`).
+    """
+    text = ax.annotate(
+        f"{first} {second}",
+        xy=(0.03, 0.95 if top else 0.03),
+        xycoords="axes fraction",
+        ha="left",
+        va="top" if top else "baseline",
+        color="white",
+        fontsize=fontsize,
+    )
+    text.__class__ = _PanelText
+    text._second = second
 
 
 def _notes_under_titles(figure: Figure) -> list[_NoteText]:
@@ -2083,15 +2156,8 @@ def render_transition_density(
         ax.set_ylabel("Final apparent $E$")
         ax.set_aspect("equal")
         ax.set_title(_drawn(label))
-        ax.annotate(
-            f"{d.n_transitions} transitions · N = {d.n_molecules}",
-            xy=(0.03, 0.95),
-            xycoords="axes fraction",
-            ha="left",
-            va="top",
-            color="white",
-            fontsize=8,
-        )
+        counted = f"{d.n_transitions} transitions ·"
+        _write_in_panel(ax, counted, f"N = {d.n_molecules}", top=True, fontsize=8)
     fig.colorbar(mesh, ax=axes, label="Density" if series[0][1].density else "Counts")
     fig.suptitle(title)
     _set_display(fig, color_scale=color_scale)
@@ -2170,15 +2236,8 @@ def _one_transition_density(
     ax.set_ylabel("Final apparent $E$")
     ax.set_aspect("equal")
     ax.set_title(title)
-    ax.annotate(
-        f"{counts_tdp.n_transitions} transitions · N = {counts_tdp.n_molecules}",
-        xy=(0.03, 0.95),
-        xycoords="axes fraction",
-        ha="left",
-        va="top",
-        color="white",
-        fontsize=8,
-    )
+    counted = f"{counts_tdp.n_transitions} transitions ·"
+    _write_in_panel(ax, counted, f"N = {counts_tdp.n_molecules}", top=True, fontsize=8)
     return fig
 
 

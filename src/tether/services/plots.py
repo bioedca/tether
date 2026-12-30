@@ -1578,13 +1578,8 @@ def _smooth_tdp(figure: Figure, results: Sequence[tuple[str, Any]], width: float
             mesh.colorbar.set_label(
                 "Smoothed density" if results[0][1].density else "Smoothed counts"
             )
-        ax.annotate(
-            f"Smoothed for display (σ = {width:g} bins)",
-            xy=(0.03, 0.03),
-            xycoords="axes fraction",
-            color="white",
-            fontsize=7,
-        )
+        bins = f"(σ = {width:g} bins)"
+        export._write_in_panel(ax, "Smoothed for display", bins, top=False, fontsize=7)
     export._set_display(
         figure, smoothing={"smooth": list(smooth), "interp_res": 0, "normalized": False}
     )
