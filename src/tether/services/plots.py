@@ -152,6 +152,7 @@ __all__ = [
     "TDP_SMOOTH_BINS",
     "TIME_PLOTS",
     "LayerModel",
+    "LayerProposal",
     "ModelFit",
     "PlotOutcome",
     "PlotSeries",
@@ -166,13 +167,13 @@ __all__ = [
     "condition_fits",
     "footer_height",
     "idealization_models",
+    "layer_proposals",
     "is_replaced_active_fit",
     "model_fit",
     "new_active_fit",
     "plot_region",
     "plot_spec",
     "population_rows",
-    "proposed_models",
     "rate_refusal",
     "region_layer",
     "region_molecules",
@@ -959,8 +960,6 @@ _HEATMAP = "population_time_signal_histogram2d"
 _HEATMAPS = frozenset({_HEATMAP, "population_transition_sync_histogram2d"})
 _TDP = "population_transition_density"
 _OVERLAY = "population_model_gaussian_overlay"
-# The plots that read a model and give each of several series its own panel.
-_MODEL_PANELS = frozenset({_TDP, "population_transition_sync_histogram2d"})
 _MOLECULE_BAND = "population_apparent_e_histogram_ci"
 
 # The color that the figure of one series draws it in, for each plot that draws a series in
@@ -1216,26 +1215,42 @@ def condition_fits(project: str | PathLike[str]) -> dict[str, list[str]]:
     return found
 
 
-def proposed_models(
-    project: str | PathLike[str], series: Sequence[PlotSeries]
-) -> tuple[str | None, ...]:
-    """Return the model to propose for each series: the first of its condition (#2225).
+@dataclass(frozen=True)
+class LayerProposal:
+    """The model to propose for a series, and the condition that decides it (#2225).
 
-    It is ``None`` for a series whose molecules are not all of one condition, and for one whose
-    condition has no fit of its own ([`condition_fits`][]). The name of a model decides nothing.
+    ``condition_id`` is the one condition of the molecules, and ``condition`` its readable label.
+    Both are ``None`` for a series with molecules of ``n_conditions`` other than one. ``model`` is
+    the first of [`condition_fits`][], or ``None`` when the condition has no fit of its own.
     """
-    from tether.imaging.extract import read_molecules  # noqa: PLC0415
 
-    fits = condition_fits(project)
+    n_conditions: int
+    condition_id: str | None = None
+    condition: str | None = None
+    model: str | None = None
+
+
+def layer_proposals(
+    project: str | PathLike[str], series: Sequence[PlotSeries]
+) -> tuple[LayerProposal, ...]:
+    """Return what to propose for each series; the name of a model decides nothing (#2225)."""
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.conditions import condition_labels  # noqa: PLC0415
+
+    fits, labels = condition_fits(project), condition_labels(project)
     molecules = read_molecules(project)
     rows = [
         (_text(key), _text(condition))
         for key, condition in zip(molecules["molecule_key"], molecules["condition_id"], strict=True)
     ]
-    out: list[str | None] = []
+    out: list[LayerProposal] = []
     for wanted in selected_keys(project, [entry.selection for entry in series]):
         of = {condition for key, condition in rows if wanted is None or key in wanted}
-        out.append(fits.get(of.pop(), [None])[0] if len(of) == 1 else None)
+        if len(of) != 1:
+            out.append(LayerProposal(len(of)))
+            continue
+        [one] = of
+        out.append(LayerProposal(1, one, labels.get(one, one), fits.get(one, [None])[0]))
     return tuple(out)
 
 
@@ -2357,12 +2372,7 @@ def compose_plot(
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
-        lacking = [
-            f"Layer {fit.label!r}: {fit.n_without_fit} of its {fit.n_molecules} molecule(s) have "
-            f"no fit in its model {fit.model_name!r}. No other model is used for them."
-            for fit in fits
-            if fit.n_without_fit
-        ]
+        lacking = [fit.warning() for fit in fits if fit.n_without_fit]
         if any(fit.n_without_fit and fit.n_without_fit == fit.n_molecules for fit in fits):
             missing = f"{spec.title} cannot be drawn. {' '.join(lacking)}"
             return PlotOutcome(plot_id, missing=missing, staleness=staleness)
@@ -2504,8 +2514,7 @@ def compose_plot(
             _say_empty(figure, results)
         _name_and_color(figure, plot_id, series, results)
         if fits:
-            panels = spec.id in _MODEL_PANELS
-            _plot_export()._note_fits(_panel_axes(figure), fits, panels=panels)
+            _plot_export()._note_fits(figure, _panel_axes(figure)[0], fits)
         if found:
             from tether.analysis.interval_plot import draw_intervals  # noqa: PLC0415
 

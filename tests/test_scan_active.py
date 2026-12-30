@@ -852,7 +852,7 @@ def test_a_layer_can_read_the_active_fit_of_its_condition(tmp_path, sidecar) -> 
     keys = [m["molecule_key"].decode() for m in read_molecules(path)]
     parts = (keys[:3], keys[3:])
     layers = [plots.PlotSeries(n, tuple(part)) for n, part in zip(kinds, parts, strict=True)]
-    assert plots.proposed_models(path, layers) == tuple(names)
+    assert [p.model for p in plots.layer_proposals(path, layers)] == names
 
     def drawn():
         own = [replace(s, model=plots.LayerModel(n)) for s, n in zip(layers, names, strict=True)]
@@ -869,7 +869,8 @@ def test_a_layer_can_read_the_active_fit_of_its_condition(tmp_path, sidecar) -> 
     assert [text for text in again.warnings if "not the active fit" in text] == [
         f"{names[0]!r} is not the active fit: another fit was selected after it."
     ]
-    assert plots.proposed_models(path, layers)[0] == store._instance("A-construct_vbconhmm_K3")
+    newest = store._instance("A-construct_vbconhmm_K3")
+    assert plots.layer_proposals(path, layers)[0].model == newest
     # A change of the data makes them stale: they are proposed after a fit that is not.
     _edit(path, "molecules", analysis_window=[(0, 6)])
     assert active.active_condition_fits(path)[1]

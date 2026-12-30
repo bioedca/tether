@@ -18,7 +18,7 @@ the other.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -140,16 +140,24 @@ class LayerFit:
     n_molecules: int = 0
     n_without_fit: int = 0
 
-    def text(self) -> str:
-        """Return the model, its number of states, the level of each, and what it lacks."""
-        lacking = self.lacking_text()
-        return f"{self.model_name}, {self.states_text()}" + (f"; {lacking}" if lacking else "")
+    def text(self, name: str | None = None) -> str:
+        """Return the model, or ``name`` for it, with its states, their levels and what it lacks."""
+        return f"{name or self.model_name}, {self.states_text()}{self.lacking_text()}"
 
-    def lacking_text(self) -> str:
-        """Return how many molecules have no fit in the model, or ``""`` when each has one."""
+    def warning(self) -> str:
+        """Return the sentences of a command on the molecules with no fit, or ``""`` for none."""
         if not self.n_without_fit:
             return ""
-        return f"{self.n_without_fit} of {_count(self.n_molecules, 'molecule')} have no fit in it"
+        return (
+            f"Layer {self.label!r}: {self.n_without_fit} of its {self.n_molecules} molecule(s) "
+            f"have no fit in its model {self.model_name!r}. No other model is used for them."
+        )
+
+    def lacking_text(self) -> str:
+        """Return the words on the molecules with no fit in the model, or ``""`` for none."""
+        if not self.n_without_fit:
+            return ""
+        return f"; {self.n_without_fit} of {_count(self.n_molecules, 'molecule')} have no fit in it"
 
     def states_text(self) -> str:
         """Return the number of states and their levels, in the order of the state index."""
@@ -171,6 +179,35 @@ class LayerFit:
             "molecules": self.n_molecules,
             "molecules_without_fit": self.n_without_fit,
         }
+
+
+#: The most characters of a model name in the small lines of a figure.
+_NAME_LENGTH = 36
+
+
+def fit_lines(fits: Sequence[LayerFit]) -> list[str]:
+    """Return the small lines of a figure about ``fits``: the model, its states and their levels.
+
+    The series that read the same model share a line. A long name is cut in its middle, unless
+    two names would then be the same; the footer and the provenance file have it whole.
+    """
+    names = {fit.model_name: fit.model_name for fit in fits}
+    if len({_shortened(name) for name in names}) == len(names):
+        names = {name: _shortened(name) for name in names}
+    return _by_series((fit, fit.text(names[fit.model_name])) for fit in fits)
+
+
+def _shortened(name: str) -> str:
+    half = _NAME_LENGTH // 2
+    return name if len(name) <= _NAME_LENGTH else f"{name[:half]}…{name[-half + 1 :]}"
+
+
+def _by_series(said: Iterable[tuple[LayerFit, str]]) -> list[str]:
+    """Return one line for all the series of which the same is said, in their order."""
+    labels: dict[str, list[str]] = {}
+    for fit, text in said:
+        labels.setdefault(text, []).append(fit.label)
+    return [f"{', '.join(names)}: {text}" for text, names in labels.items()]
 
 
 def _known(level: float | None) -> bool:
@@ -412,11 +449,13 @@ def _model(facts: FigureFacts) -> list[str]:
         return f"{title} ({states}{mark})"
 
     if facts.fits:
-        each = [
-            f"{fit.label}: {fit.model_name}, {named(fit.model_type, fit.states_text())}"
-            + (f"; {fit.lacking_text()}" if fit.n_without_fit else "")
+        each = _by_series(
+            (
+                fit,
+                f"{fit.model_name}, {named(fit.model_type, fit.states_text())}{fit.lacking_text()}",
+            )
             for fit in facts.fits
-        ]
+        )
         sentences = [f"State model of each series. {'. '.join(each)}."]
         if len({fit.model_name for fit in facts.fits}) > 1:
             sentences.append("States of different fits are not the same states.")

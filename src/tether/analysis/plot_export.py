@@ -61,7 +61,6 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -74,14 +73,14 @@ from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine
 from matplotlib.patheffects import withStroke
 from matplotlib.text import Annotation, Text
-from matplotlib.transforms import ScaledTranslation
+from matplotlib.transforms import Bbox, ScaledTranslation
 
 from tether.analysis.anticorrelation import PopulationAnticorrelation
 from tether.analysis.capabilities import parity_statement
 from tether.analysis.cloud import AlphaShape, RawFretCloud, StateNumberElbow
 from tether.analysis.crosscorr import CrossCorrelation
 from tether.analysis.dwell import DwellTimeAnalysis
-from tether.analysis.footer import LayerFit
+from tether.analysis.footer import LayerFit, fit_lines
 from tether.analysis.histogram import (
     Histogram1D,
     Histogram2D,
@@ -543,21 +542,13 @@ class _FooterText(Text):
 
 
 class _NoteText(_FooterText, Annotation):
-    """The lines under a title, wrapped at the width of the figure (#2321).
+    """The lines under a title, wrapped at the width of the figure (#2321)."""
 
-    Those of a panel's fit wrap at the part of the width that one panel has (#2225): that of the
-    last layout, or an equal part of the figure when ``room`` is ``None``.
-    """
-
-    fit_lines = 0  # the lines that name fits, which the page gives the plot height for
-    room: float | None = None
+    fit_lines = 0  # the lines that name fits, which the page gives the plot height for (#2225)
 
     def _get_wrap_line_width(self) -> float:
         width: float = self.get_figure(root=True).bbox.width
-        columns = self.axes.get_subplotspec().get_gridspec().ncols if self.fit_lines else 1
-        # Of several panels, the color bar and the labels take a part of the width.
-        whole = width * (1 - 2 * _FOOTER_MARGIN) * (0.85 / columns if columns > 1 else 1)
-        return whole if self.room is None else min(whole, self.room)
+        return width * (1 - 2 * _FOOTER_MARGIN)
 
     def added_lines(self) -> int:
         """Return how many lines the wrapping adds at the present width of the figure."""
@@ -663,20 +654,27 @@ def _notes_under_titles(figure: Figure) -> list[_NoteText]:
     return [text for ax in figure.axes for text in ax.texts if isinstance(text, _NoteText)]
 
 
-def _room_beside(notes: Sequence[_NoteText]) -> float | None:
-    """Return the width of the lines that stay clear of the ones of the next panel (#2225).
+class _FitText(_FooterText):
+    """The lines about the fits of several panels, under the title of the figure (#2225)."""
 
-    They are centered on their panel, so the edges of the figure limit them too. It is ``None``
-    when no two panels with such lines are side by side.
-    """
-    notes = [note for note in notes if note.fit_lines]
-    boxes = [note.axes.get_position() for note in notes]
-    rows = [note.axes.get_subplotspec().rowspan.start for note in notes]
-    centers = sorted((row, (box.x0 + box.x1) / 2) for row, box in zip(rows, boxes, strict=True))
-    gaps = [b - a for (one, a), (two, b) in pairwise(centers) if one == two]
-    width: float = notes[0].get_figure(root=True).bbox.width if notes else 0.0
-    sides = [2 * (min(x, 1 - x) - _FOOTER_MARGIN) for _, x in centers]
-    return min(0.95 * min(gaps), *sides) * width if gaps else None
+    def draw(self, renderer: Any) -> None:
+        """Draw the lines in the color of the title."""
+        self.set_color(self.get_figure(root=True)._suptitle.get_color())
+        super().draw(renderer)
+
+
+class _TitleOverFits(Text):
+    """The title of several panels, which takes the lines about the fits along (#2225)."""
+
+    fits: _FitText
+
+    def get_tightbbox(self, renderer: Any = None) -> Any:
+        """Put the lines under the title, and give the layout the box of both."""
+        box = super().get_tightbbox(renderer)
+        figure = self.get_figure(root=True)
+        top = box.y0 - _NOTE_GAP * figure.dpi / 72
+        self.fits.set_position((0.5, top / figure.bbox.height))
+        return Bbox.union([box, self.fits.get_window_extent(renderer)])
 
 
 class _FigureLayout(ConstrainedLayoutEngine):
@@ -685,18 +683,9 @@ class _FigureLayout(ConstrainedLayoutEngine):
     def execute(self, fig: Figure) -> Any:
         """Lay the figure out, with the lines under each title inside it at the first draw."""
         notes = _notes_under_titles(fig)
-        room = None
-        for _ in range(3):  # more lines make the panels smaller, which can take a line more
-            for note in notes:
-                note.room = room
-                note.lift_title()
-            result = self._above_the_footer(fig)
-            lines = [note.added_lines() for note in notes]
-            room = _room_beside(notes)
-            for note in notes:
-                note.room = room
-            if lines == [note.added_lines() for note in notes]:
-                break
+        for note in notes:
+            note.lift_title()
+        result = self._above_the_footer(fig)
         for note in notes:
             note.move_inside()
         return result
@@ -806,17 +795,15 @@ def _footer_height(figure: Figure) -> float:
 def _wrapped_height(figure: Figure) -> float:
     """Return the height that wrapping adds to the lines under the titles, in pixels (#2321).
 
-    The lines that name fits count whole, so that they take nothing from the panels (#2225). The
-    count follows the width of the figure only: the page gives the figure this height more, and
-    a count that follows the height of the panels could then change at each draw.
+    The lines that name fits count whole, so that they take nothing from the panels (#2225).
     """
-    added: dict[int, int] = {}
-    for note in _notes_under_titles(figure):
-        row = note.axes.get_subplotspec().rowspan.start
-        room, note.room = note.room, None
-        added[row] = max(added.get(row, 0), note.added_lines() + note.fit_lines)
-        note.room = room
-    return sum(added.values()) * _NOTE_LINE * figure.dpi / 72
+    notes = _notes_under_titles(figure)
+    added = max((note.added_lines() + note.fit_lines for note in notes), default=0)
+    height = added * _NOTE_LINE * figure.dpi / 72
+    title = figure._suptitle  # type: ignore[attr-defined]
+    if isinstance(title, _TitleOverFits):
+        height += title.fits.get_window_extent(figure._get_renderer()).height  # type: ignore[attr-defined]
+    return height
 
 
 @contextmanager
@@ -1812,15 +1799,24 @@ def _note_under_title(ax: Any, lines: Iterable[str]) -> None:
     ax.set_title(ax.get_title(), pad=6.0 + _NOTE_LINE * len(lines))
 
 
-def _note_fits(axes: Sequence[Any], fits: Sequence[LayerFit], *, panels: bool) -> None:
-    """Name the fit of each series under the title, or under that of its own panel (#2225)."""
-    several = panels and len(fits) > 1
-    groups = [[fit] for fit in fits] if several else [list(fits)]
-    for ax, group in zip(axes, groups, strict=False):
-        lines = [fit.text() if several else f"{fit.label}: {fit.text()}" for fit in group]
-        _note_under_title(ax, [_drawn(line) for line in lines])
+def _note_fits(figure: Figure, ax: Any, fits: Sequence[LayerFit]) -> None:
+    """Name the fit of each series under the title of ``ax``, or of the figure of several panels.
+
+    A panel is too narrow for the lines, and those of two panels would touch (#2225).
+    """
+    lines = [_drawn(line) for line in fit_lines(fits)]
+    title = figure._suptitle  # type: ignore[attr-defined]
+    if title is None:
+        _note_under_title(ax, lines)
         note = next(t for t in ax.texts if isinstance(t, _NoteText))
         note.fit_lines = len(lines)
+        return
+    text = figure.text(0.5, 1, "\n".join(lines), ha="center", va="top", wrap=True)
+    text.set_fontsize(_NOTE_SIZE)
+    text.__class__ = _FitText
+    title.__class__ = _TitleOverFits
+    title.fits = text
+    _use_own_layout(figure)
 
 
 def _note_molecule_bands(ax: Any, hists: Iterable[Histogram1D | HistogramBootstrapCI]) -> None:

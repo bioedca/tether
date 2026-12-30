@@ -342,19 +342,25 @@ then read the fit of its own condition.
 
 A layer has no proposal when its molecules are of two conditions or more. It also has none when its
 condition has no fit of its own. The plot then names that layer, and draws after you choose a
-model for it.
+model for it. A layer that you add later gets the fit of its condition in the same way.
 
 The line above the figure names the model of each layer. The figure gives the number of states of
-each fit and their levels under the title. The footer and the provenance file give them too. A
-model can lack some molecules of its layer. The plot leaves these out, and gives their number
+each fit and their levels under the title. Layers with the same fit share a line there. A long
+model name is shortened in it. The footer and the provenance file give each name in full.
+
+A model can lack some molecules of its layer. The plot leaves these out, and gives their number
 beside the model. It never reads another model for them.
 
 A state of one fit is not the same state of another fit, also when the levels are equal. So use
 one model for all layers when a comparison needs common states. **State-number distribution**
 needs them, so Tether does not draw it for layers with different models. Clear **One for each
-layer** to go back to the model that all layers read before.
+layer** to go back to the model that all layers read before. Check it again, and Tether proposes
+the models that you chose before.
 
-A new fit does not change the model of a layer. Select the layer and choose the new model.
+A new fit does not change the model of a layer. **Show in Analyze** gives a fit of one condition to
+the layers of that condition. For another layer, select the layer and choose the new model. If you
+fit a model again and it has fewer states, its layers return to its first states. A line then
+names each layer.
 
 ### The states of the dwell-time plot
 

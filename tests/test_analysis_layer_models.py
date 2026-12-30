@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import h5py
@@ -51,6 +52,8 @@ from tether.services.plots import (
 )
 
 pytest.importorskip("matplotlib")
+
+from tether.analysis.plot_export import _FitText, _NoteText  # noqa: E402
 
 DWELL = "population_dwell_times"
 TDP = "population_transition_density"
@@ -143,7 +146,10 @@ def layers(project, keys, *models, states=((), ())):
 
 
 def _texts(figure) -> str:
-    return "\n".join(t.get_text() for ax in figure.axes for t in ax.texts)
+    """The words under the title of each panel, and under that of the figure."""
+    texts = [t for ax in figure.axes for t in ax.texts]
+    texts += [t for t in figure.texts if isinstance(t, _FitText)]
+    return "\n".join(t.get_text() for t in texts)
 
 
 # --- the numbers of each layer -------------------------------------------------------------------
@@ -175,35 +181,55 @@ def test_each_panel_of_a_transition_density_plot_is_drawn_from_its_own_fit(store
     ):
         own = population_transition_density(project, name, molecule_keys=part)
         np.testing.assert_array_equal(drawn.counts, own.counts)
-    # Each panel names its own fit under its title.
-    notes = [
-        text for ax in outcome.figure.axes if (text := "\n".join(t.get_text() for t in ax.texts))
+    # The lines under the title of the figure give the fit of each panel.
+    said = _texts(outcome.figure).replace("\n", " ")
+    assert "WT: of-mut, 3 states at apparent E 0.15, 0.50, 0.85" in said
+    assert "Mutant: second, 2 states at apparent E 0.30, 0.70" in said
+
+
+def _four(project, keys, *models):
+    """Four layers, two of each condition, with their models."""
+    pairs = layers(project, keys) + layers(project, keys)
+    return [
+        replace(entry, label=f"{entry.label} {n}", model=LayerModel(name))
+        for n, (entry, name) in enumerate(zip(pairs, models, strict=True))
     ]
-    assert "of-mut, 3 states at apparent E 0.15, 0.50, 0.85" in notes[0].replace("\n", " ")
-    assert "second, 2 states at apparent E 0.30, 0.70" in notes[1].replace("\n", " ")
-    assert "second" not in notes[0]
 
 
-@pytest.mark.parametrize("size", [(4.6, 3.6), (5.3, 3.3), (6.4, 4.8), (12.0, 3.0), (12.0, 6.5)])
-def test_the_lines_of_two_panels_stay_apart_at_each_size(store, size) -> None:
+@pytest.mark.parametrize("plot", [TDP, DWELL])
+@pytest.mark.parametrize("size", [(5.6, 5.2), (6.4, 4.8), (12.0, 6.5)])
+def test_the_lines_of_four_layers_touch_nothing_and_leave_the_plot_its_height(
+    store, plot, size
+) -> None:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-
-    from tether.analysis.plot_export import _NoteText
+    from matplotlib.text import Text
 
     project, keys = store
-    figure = compose_plot(project.path, TDP, layers(project, keys)).figure
-    canvas = FigureCanvasAgg(figure)
-    figure.set_size_inches(size)
-    for _ in range(3):  # a window draws the same figure many times
+
+    def drawn(chosen, **options):
+        figure = compose_plot(project.path, plot, chosen, **options).figure
+        canvas = FigureCanvasAgg(figure)
+        figure.set_size_inches(size)
         canvas.draw()
-        first, second = (
-            note.get_window_extent()
-            for ax in figure.axes
-            for note in ax.texts
-            if isinstance(note, _NoteText)
-        )
-        assert first.x0 >= 0 and first.x1 < second.x0 and second.x1 <= figure.bbox.width
-        assert first.y0 >= figure.axes[0].bbox.y1
+        # The page gives the plot the height of the footer and of the lines besides its own.
+        more = service.footer_height(figure) / figure.dpi
+        figure.set_size_inches(size[0], size[1] + more)
+        for _ in range(3):  # a window draws the same figure many times
+            canvas.draw()
+        return figure, figure.axes[0].bbox.height
+
+    plain = [replace(entry, model=None) for entry in _four(project, keys, *["every"] * 4)]
+    _, shared = drawn(plain, model_name="every")
+    figure, height = drawn(_four(project, keys, "of-mut", "second", "of-mut", "second"))
+    assert height > 0.9 * shared
+    notes = [t for ax in figure.axes for t in ax.texts if isinstance(t, _NoteText)]
+    [lines] = [t for t in figure.texts if isinstance(t, _FitText)] or notes
+    box = lines.get_window_extent()
+    assert box.x0 >= 0 and box.x1 <= figure.bbox.width and box.y0 >= figure.axes[0].bbox.y1
+    titles = [ax.title for ax in figure.axes] + [figure._suptitle or lines]
+    for other in {*titles, *notes} - {lines}:
+        if other.get_text():
+            assert not box.overlaps(Text.get_window_extent(other)), other.get_text()
 
 
 def test_a_transition_plot_takes_the_pair_of_states_of_each_fit(store) -> None:
@@ -416,6 +442,24 @@ def test_a_fit_with_states_of_each_trace_or_no_level_is_put_in_words() -> None:
     assert part.text() == ("m, 2 states at apparent E 0.20, ?; 1 of 1 molecule have no fit in it")
 
 
+def test_layers_with_one_fit_share_a_line_and_a_long_name_is_cut_in_it() -> None:
+    from tether.analysis.footer import LayerFit, fit_lines
+
+    long = "a-construct-with-a-very-long-name-" + "x" * 60 + "_vbconhmm_K3"
+    fits = [LayerFit(label, "m", "vbconhmm", 2, (0.2, 0.8)) for label in ("WT", "WT 2", "WT 3")]
+    other = LayerFit("Mutant", long, "vbconhmm", 1, (0.4,))
+    first, second = fit_lines([*fits, other])
+    assert first == "WT, WT 2, WT 3: m, 2 states at apparent E 0.20, 0.80"
+    assert second.startswith("Mutant: a-construct") and "_K3, 1 state at" in second
+    assert "…" in second and len(second) < 80
+    # Two names that would look the same stay whole, and a layer that lacks fits has its own line.
+    lines = fit_lines(
+        [other, replace(other, label="B", model_name=long.replace("name-x", "name-y"))]
+    )
+    assert long in lines[0] and "name-y" in lines[1]
+    assert len(fit_lines([fits[0], replace(fits[1], n_molecules=3, n_without_fit=1)])) == 2
+
+
 # --- which fit is a layer's own ------------------------------------------------------------------
 
 
@@ -425,14 +469,17 @@ def test_the_proposed_fit_is_the_one_that_records_the_condition(tmp_path) -> Non
     assert service.condition_fits(path) == {"wt": ["of-mut"], "mut": ["second"]}
     both = [*layers(project, keys, None, None), PlotSeries("all", None)]
     # A layer of two conditions has no fit of its condition.
-    assert service.proposed_models(path, both) == ("of-mut", "second", None)
+    proposed = service.layer_proposals(path, both)
+    assert [p.model for p in proposed] == ["of-mut", "second", None]
+    assert [p.condition_id for p in proposed] == ["wt", "mut", None]
+    assert [p.n_conditions for p in proposed] == [1, 1, 2]
     # The newest fit of a condition is proposed; one with the name of a condition is not.
     add_model(path, "wt", range(6), (0.2, 0.8), when="2026-02-01")
     add_model(path, "newer", range(3), (0.2, 0.8), condition="wt", when="2026-01-09")
-    assert service.proposed_models(path, both) == ("newer", "second", None)
+    assert [p.model for p in service.layer_proposals(path, both)] == ["newer", "second", None]
     with h5py.File(path, "r+") as f:
         del f["idealization/second"]
-    assert service.proposed_models(path, both) == ("newer", None, None)
+    assert [p.model for p in service.layer_proposals(path, both)] == ["newer", None, None]
 
 
 def test_a_layer_of_a_part_of_the_plot_keeps_the_model_of_its_source(store) -> None:

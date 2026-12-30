@@ -53,7 +53,7 @@ def page(qtbot, store):
     qtbot.addWidget(section.widget)
     section.asked = []
     section.answer = True
-    section._ask_layer_models = lambda text: section.asked.append(text) or section.answer
+    section._ask_layer_models = lambda *words: section.asked.append(words) or section.answer
     section.set_project(project.path)
     section.set_plot(DWELL)
     section.set_model("every")
@@ -72,11 +72,22 @@ def _select(section, row: int) -> None:
     section.layers.setCurrentRow(row)
 
 
+def _choose(section, model: str) -> None:
+    """Choose ``model`` in the list, as a person does for the selected layer."""
+    section.model_combo.setCurrentText(model)
+
+
 def test_the_page_proposes_and_the_person_confirms(page) -> None:
     before = page.outcome.export_parameters()
     page.answer = False
     page.layer_models_box.click()
-    assert page.asked == ["WT: of-mut\nMutant: second"]
+    assert page.asked == [
+        (
+            "Use the fit of each condition for its layer?",
+            "WT: of-mut\nMutant: second\n\nState 0 of one fit is not state 0 of another.",
+            "OK",
+        )
+    ]
     assert not page.layer_models_box.isChecked()
     assert _models(page) == [None, None]
     assert page.outcome.export_parameters() == before
@@ -111,7 +122,7 @@ def test_the_choices_are_those_of_the_selected_layer(page) -> None:
     assert page.state_choice.currentData() == 0
     # Another model for the layer starts with its first state, and the other layer keeps its own.
     page.state_choice.setCurrentIndex(1)
-    page.set_model("every")
+    _choose(page, "every")
     assert _models(page) == ["of-mut", "every"]
     assert [r.state for _, r in page.outcome.results] == [2, 0]
     _select(page, -1)
@@ -126,7 +137,9 @@ def test_the_page_says_what_each_layer_reads_and_lacks(page) -> None:
     first, second = page.model_text.splitlines()
     assert first.startswith("Layer WT: model of-mut: 3 states, fit of ")
     assert second.startswith("Layer Mutant: model second: 2 states, fit of ")
-    assert "Layer 'Mutant': 1 of its 3 molecule(s) have no fit" in page.stale_warning_text
+    # The line of the button says it once, and a figure of its own has it as a warning.
+    assert "have no fit" not in (page.stale_warning_text or "")
+    assert "Layer 'Mutant': 1 of its 3 molecule(s) have no fit" in page.outcome.warnings[0]
     assert page.unfitted_text == "No fit in the model of the layer — Mutant: 1 molecule(s)."
     assert page.populations[0].left_out == ()
     assert page.populations[1].left_out == ((1, "have no fit in the model 'second'"),)
@@ -150,30 +163,94 @@ def test_a_plot_of_common_states_is_refused_and_the_form_stays(page) -> None:
     assert page.outcome.drawn
 
 
-def test_a_new_layer_has_no_model_until_one_is_chosen(page, store) -> None:
+def test_a_new_layer_takes_the_fit_of_its_condition(page, store) -> None:
     project, keys = store
     page.layer_models_box.click()
-    chosen = SavedSelection("part", str(project.path), tuple(keys[:2]))
+    page.add_series(PlotSeries("part", SavedSelection("p", str(project.path), tuple(keys[:2]))))
+    assert _models(page) == ["of-mut", "second", "of-mut"] and page.outcome.drawn
+    assert page.notice_text == "Layer part reads model of-mut, the fit of its condition."
+    assert page.model_text.splitlines()[0].startswith("Layers WT, part: model of-mut: 3 states")
+    assert len(page.model_text.splitlines()) == 2
+
+
+def test_a_new_layer_of_two_conditions_has_no_model_until_one_is_chosen(page, store) -> None:
+    project, keys = store
+    page.layer_models_box.click()
+    chosen = SavedSelection("part", str(project.path), tuple(keys[2:4]))
     page.add_series(PlotSeries("part", chosen))
     assert _models(page) == ["of-mut", "second", None]
     assert "'part' has none" in page.empty_text
     assert page.plot_needs(DWELL) == "Needs an idealization model, and none is chosen"
     assert page.layers.item(2).text() == "part — no model"
     assert page.model_text.splitlines()[2] == "Layer part: no model is chosen."
-    page.set_model("of-mut")
+    _choose(page, "of-mut")
     assert page.outcome.drawn and _models(page)[2] == "of-mut"
     page.remove_series(2)
     assert _models(page) == ["of-mut", "second"]
     assert page.model_name == "second"  # the row that Qt selects now
 
 
-def test_a_layer_with_no_fit_of_its_condition_is_named_in_the_question(page) -> None:
+def test_the_question_says_why_a_layer_has_no_proposal(page, store) -> None:
+    import h5py
+
+    project, _ = store
+    with h5py.File(project.path, "r+") as f:
+        del f["idealization/second"]
     page.add_series(PlotSeries("both", None))
     page.layer_models_box.click()
-    assert page.asked[0].splitlines()[2] == (
-        "both: no fit of its condition alone. Choose a model for it."
-    )
-    assert _models(page) == ["of-mut", "second", None]
+    assert page.asked[0][1].splitlines()[:3] == [
+        "WT: of-mut",
+        "Mutant: no fit of its condition alone. Choose a model for it.",
+        "both: it holds more than one condition. Choose a model for it.",
+    ]
+    assert _models(page) == ["of-mut", None, None]
+
+
+def test_with_nothing_to_propose_the_question_offers_the_choice(page) -> None:
+    for _ in range(2):
+        page.remove_series(0)
+    page.add_series(PlotSeries("All molecules", None))
+    page.layer_models_box.click()
+    [(question, _, accept)] = page.asked
+    assert question == "Tether has no model to propose. Choose a model for each layer yourself?"
+    assert accept == "Choose models"
+    assert page.layer_models_box.isChecked() and _models(page) == [None]
+
+
+def test_the_question_names_the_condition_of_a_layer_with_another_name(page) -> None:
+    page.set_label(0, "cond-5737d5e582e0")
+    page.layer_models_box.click()
+    assert page.asked[0][1].splitlines()[:2] == [
+        "cond-5737d5e582e0 (wt): of-mut",
+        "Mutant: second",
+    ]
+
+
+def test_the_models_chosen_by_hand_come_back_with_the_box(page, store) -> None:
+    project, _ = store
+    page.layer_models_box.click()
+    _select(page, 1)
+    _choose(page, "every")
+    page.state_choice.setCurrentIndex(1)
+    page.layer_models_box.click()
+    page.set_label(1, "Changed")
+    page.layer_models_box.click()
+    question, lines, accept = page.asked[1]
+    assert (question, accept) == ("Use these models for the layers?", "OK")
+    assert lines.splitlines()[1] == "Changed (mut): every, as you chose it before"
+    assert _models(page) == ["of-mut", "every"]
+    assert dict(page.series[1].model.states)["state"] == 1
+    # A fit that has fewer states since then starts the layer again.
+    page.layer_models_box.click()
+    add_model(project.path, "every", range(6), (0.4,), when="2026-04-01")
+    page.layer_models_box.click()
+    assert page.outcome.drawn, page.empty_text
+    assert dict(page.series[1].model.states)["state"] == 0
+    assert "Layer Changed: model every does not have state 1." in page.model_change_text
+    # Another project brings nothing back.
+    page.layer_models_box.click()
+    page.set_project(None)
+    assert page._own_models == {}
 
 
 def test_with_no_layer_or_no_answer_from_the_project_the_box_stays_clear(page, monkeypatch) -> None:
@@ -182,7 +259,7 @@ def test_with_no_layer_or_no_answer_from_the_project_the_box_stays_clear(page, m
     def unreadable(*_a):
         raise OSError("no such file")
 
-    monkeypatch.setattr(analysis_section, "proposed_models", unreadable)
+    monkeypatch.setattr(analysis_section, "layer_proposals", unreadable)
     page.layer_models_box.click()
     assert page.notice_text == "Tether cannot read the fits of the conditions: no such file"
     for _ in range(2):
@@ -190,6 +267,8 @@ def test_with_no_layer_or_no_answer_from_the_project_the_box_stays_clear(page, m
     page.layer_models_box.click()
     assert page.notice_text.startswith("Add a selection to the layer list")
     assert page.asked == [] and not page.layer_models_box.isChecked()
+    page.add_series(PlotSeries("All molecules", None))
+    assert not page.notice_text
 
 
 def test_a_new_fit_changes_no_layer_and_a_fit_again_names_the_layer(page, store) -> None:
@@ -204,7 +283,7 @@ def test_a_new_fit_changes_no_layer_and_a_fit_again_names_the_layer(page, store)
     assert page.model_change_text is None
     page.layer_models_box.click()
     _select(page, 1)
-    page.set_model("fresh")
+    _choose(page, "fresh")
     assert page.model_change_text is None
     with pytest.raises(KeyError, match="gone"):
         page.read_new_fit("gone")
@@ -214,6 +293,52 @@ def test_a_new_fit_changes_no_layer_and_a_fit_again_names_the_layer(page, store)
     assert "Layer WT: model of-mut: 2 states" in first
     assert "It was fitted again. Before: 3 states" in first
     assert "fitted again" not in second
+
+
+def test_a_fit_of_one_condition_shown_in_analyze_goes_to_its_layers(page, store) -> None:
+    project, keys = store
+    page.layer_models_box.click()
+    _select(page, 0)
+    add_model(project.path, "new-mut", range(3, 6), (0.2, 0.8), condition="mut", when="2026-04-01")
+    page.set_model("new-mut")  # what Show in Analyze does
+    assert _models(page) == ["of-mut", "new-mut"] and page.model_name == "of-mut"
+    assert page.model_change_text is None and page.outcome.drawn
+    page.remove_series(1)
+    page.set_model("second")
+    assert _models(page) == ["of-mut"]
+    assert page.model_change_text == "The project has a new fit, model second. No layer uses it."
+    add_model(project.path, "of-wt", range(3), (0.2, 0.8), condition="wt", when="2026-04-02")
+    page.set_model("of-wt")
+    assert _models(page) == ["of-wt"] and page.model_name == "of-wt"  # the selected layer
+    page.set_model("of-mut")
+    page.set_model("every")  # a fit of all molecules records no condition
+    assert _models(page) == ["of-mut"]
+    with pytest.raises(KeyError, match="gone"):
+        page.set_model("gone")
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_a_fit_with_fewer_states_starts_the_layer_again_and_says_so(
+    page, store, tmp_path, opened
+) -> None:
+    project, _ = store
+    page.layer_models_box.click()
+    _select(page, 0)
+    page.state_choice.setCurrentIndex(2)
+    path = tmp_path / "own.json"
+    assert page.save_composition(path) is not None
+    add_model(project.path, "of-mut", range(3), (0.2, 0.8), condition="wt", when="2026-04-02")
+    if opened:
+        assert page.open_composition(path) is not None
+    else:
+        page.refresh()
+    assert page.outcome.drawn, page.empty_text
+    assert dict(page.series[0].model.states)["state"] == 0
+    assert page.state_choice.count() == 2 and page.state_choice.currentData() == 0
+    words = "Layer WT: model of-mut does not have state 2. The plot now uses: State 0."
+    assert words in page.model_change_text
+    page.state_choice.setCurrentIndex(1)  # another state is chosen, so the words go
+    assert page.model_change_text is None
 
 
 def test_a_composition_keeps_the_form_and_the_command_writes_the_same_files(
@@ -317,28 +442,27 @@ def test_a_dark_theme_draws_the_lines_of_a_heatmap_in_the_color_of_its_title(pag
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.colors import to_hex
 
-    from tether.analysis.plot_export import _NoteText
+    from tether.analysis.plot_export import _FitText
     from tether.gui import theme
 
     page.layer_models_box.click()
     page.set_plot(TDP)
     figure = page.figure
-    notes = [t for ax in figure.axes for t in ax.texts if isinstance(t, _NoteText)]
-    assert len(notes) == 2
+    [lines] = [t for t in figure.texts if isinstance(t, _FitText)]
     canvas = FigureCanvasAgg(figure)
     with theme.figure_colors(figure, theme.theme("dark")):
         canvas.draw()
-        ink = to_hex(figure.axes[0].title.get_color())
-        assert {to_hex(note.get_color()) for note in notes} == {ink} != {"#000000"}
+        ink = to_hex(figure._suptitle.get_color())
+        assert to_hex(lines.get_color()) == ink != "#000000"
     canvas.draw()  # as an export does
-    assert {to_hex(note.get_color()) for note in notes} == {"#000000"}
+    assert to_hex(lines.get_color()) == "#000000"
 
 
 def test_what_is_reset_with_the_form(page, store) -> None:
     project, _ = store
     page.layer_models_box.click()
     _select(page, -1)
-    page.set_model("every")  # no layer is selected, so none changes
+    _choose(page, "every")  # no layer is selected, so none changes
     assert _models(page) == ["of-mut", "second"] and page.model_name is None
     page.state_boxes["final_state"].setValue(2)
     assert dict(page.series[0].model.states)["final_state"] == 1
@@ -362,15 +486,17 @@ def test_the_question_shows_plain_text_and_ok_takes_the_models(page, monkeypatch
     shown = []
 
     def answer(box):
-        shown.append((box.text(), box.informativeText(), box.textFormat()))
-        return QtWidgets.QMessageBox.StandardButton.Ok
+        ok = QtWidgets.QMessageBox.StandardButton.Ok
+        shown.append((box.text(), box.informativeText(), box.textFormat(), box.button(ok).text()))
+        return ok
 
     monkeypatch.setattr(QtWidgets.QMessageBox, "exec", answer)
-    assert AnalysisSection._ask_layer_models(page, "WT: <b>m</b>")
+    assert AnalysisSection._ask_layer_models(page, "Use them?", "WT: <b>m</b>", "Choose")
     assert shown == [
         (
-            "Use these models for the layers?",
+            "Use them?",
             "WT: <b>m</b>",
             QtCore.Qt.TextFormat.PlainText,
+            "Choose",
         )
     ]
