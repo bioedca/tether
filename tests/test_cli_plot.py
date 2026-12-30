@@ -12,6 +12,8 @@ The tests check:
 * one composition is drawn for another project: each series is its filter, run there. A series
   with no filter, and a series that a project cannot give, are errors;
 * a frozen version of an analysis set gives the series, and the project gets a result snapshot;
+* the command says how many molecules of the set are in other projects, whatever the footer is, and
+  refuses a series that has none in the drawn project (#2623);
 * the files of an earlier figure of the same name stay, and the command names them;
 * a model that was fitted again after the save gives a warning, the one of the application and of
   ``tether open-composition``, and none for another project (#2578);
@@ -374,6 +376,57 @@ def test_a_version_of_a_set_gives_the_series_and_a_result_snapshot(
     composition = _saved(with_set, series=("condition=a", "condition=b"))
     split = _plot(composition, tmp_path / "out" / "split.svg", analysis_set="WT")
     assert [(e.label, len(e.molecule_ids)) for e in split.outcome.molecules] == [("a", 2), ("b", 2)]
+
+
+@pytest.fixture
+def with_linked_set(one) -> Path:
+    """``one`` with the set ``WT``: its six molecules, and the three of the linked ``two``."""
+    two = _store(one.parent.parent / "two", "two", "aac")
+    owner = Project.open(one)
+    me = Actor.person("A. Curator")
+    with owner.write_lock():
+        ref = sets.link_project(owner, two)
+        members = {sets.OWNER: tuple(f"one-{i}" for i in range(6))}
+        members[ref] = tuple(f"two-{i}" for i in range(3))
+        groups = {"a": ((sets.OWNER, "a"), (ref, "a")), "c": ((ref, "c"),)}
+        made = sets.AnalysisSetDefinition("WT", AnalysisMode.APPARENT, members, groups=groups)
+        sets.freeze_analysis_set(owner, sets.save_analysis_set(owner, made, me).set_id, me)
+    return one
+
+
+@pytest.mark.parametrize("footer", [None, "", "Wild type at 25 °C."])
+def test_a_figure_of_a_set_says_how_many_molecules_are_in_other_projects(
+    with_linked_set, tmp_path, capsys, footer
+) -> None:
+    # The default footer, a hidden one, and a text of the user.
+    settings = () if footer is None else (f"footer={json.dumps(footer)}",)
+    composition = _saved(with_linked_set, series=("all", "condition=a"), settings=settings)
+    argv = ["plot", composition, "-o", str(tmp_path / "fig.svg"), "--set", "WT"]
+    assert main(argv) == 0
+    printed = capsys.readouterr()
+    assert "series All molecules: 6 molecule(s) read" in printed.out
+    for label, n in (("All molecules", 3), ("a", 2)):
+        assert (
+            f"  warning: The series '{label}' leaves out {n} molecules of the analysis set, "
+            "because they are in other projects and a figure reads one project."
+        ) in printed.err.splitlines()
+    record = json.loads((tmp_path / "fig.provenance.json").read_bytes())["parameters"]
+    assert [s["molecules_in_other_projects"] for s in record["series"]] == [3, 2]
+    drawn = record["footer"]["default"] if footer is None else footer or None
+    assert record["footer"]["shown"] == drawn
+
+
+def test_a_series_that_is_only_in_another_project_is_an_error(
+    with_linked_set, tmp_path, capsys
+) -> None:
+    before = with_linked_set.read_bytes()
+    picked = series_text(PlotSeries("c", SavedSelection("c", str(with_linked_set), ("one-0",))))
+    composition = _saved(with_linked_set, series=("all", picked))
+    argv = ["plot", composition, "-o", str(tmp_path / "out.svg"), "--set", "WT"]
+    assert main(argv) == 1
+    assert "its molecules are in other projects, not in one.tether" in capsys.readouterr().err
+    assert not list(tmp_path.glob("out*"))
+    assert with_linked_set.read_bytes() == before
 
 
 def test_a_plot_without_a_set_writes_nothing_to_the_project(with_set, tmp_path) -> None:

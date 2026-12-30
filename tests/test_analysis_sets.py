@@ -562,6 +562,35 @@ def test_a_project_at_the_old_path_of_another_one_is_read_as_itself(owner, tmp_p
     assert version.molecule_keys_in(Project.open(other.path)) == tuple(others)
 
 
+def test_a_version_counts_the_molecules_of_the_other_projects(owner, tmp_path, monkeypatch) -> None:
+    from tether.project import condition_model
+
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    third, others = _store(tmp_path / "day3", "three")
+    first, second = (sets.link_project(project, p.path) for p in (other, third))
+    members = {OWNER: tuple(keys), first: tuple(theirs[:2]), second: tuple(others[:1])}
+    version = _frozen(project, _definition(keys, members=members))
+    counts = [version.n_elsewhere(p, version.molecules) for p in (project, other, third)]
+    assert counts == [3, 5, 6]
+    (mine,) = [s for s in version.series() if s.molecules[0].project == OWNER]
+    assert version.n_elsewhere(project, mine.molecules) == 0
+    assert version.n_elsewhere(other, mine.molecules) == 4
+
+    # A project at the old path of another one is counted as itself.
+    shutil.move(other.path, tmp_path / "two.tether")
+    shutil.move(third.path, other.path)
+    sets.relink_project(project, second, other.path)
+    assert version.n_elsewhere(Project.open(other.path), version.molecules) == 6
+
+    def offline(path: Path) -> None:
+        raise condition_model.SourceProjectUnavailableError(path, "offline")
+
+    monkeypatch.setattr(condition_model, "_check_available", offline)
+    monkeypatch.setattr(sets, "_identity_rows", lambda *_: pytest.fail("the file was opened"))
+    assert version.n_elsewhere(other, version.molecules) == 4
+
+
 def test_a_linked_project_that_is_missing_or_offline_is_not_linked_again(
     owner, tmp_path, monkeypatch
 ) -> None:

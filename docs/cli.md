@@ -2571,7 +2571,7 @@ tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--se
 | `-o FILE`, `--output FILE` | required | The figure file to write. Its ending, `.pdf`, `.svg` or `.png`, is the format. |
 | `--format {pdf,svg,png}` | the ending of the output | A format to write, for an output name with no such ending. Give it once for each format. |
 | `--data-csv` | off | Also write the [numbers behind the figure](reference/exports.md#the-numbers-behind-a-figure) as CSV files. `--set` always writes them. |
-| `--set SET` | none | Draw a frozen version of this analysis set of the project, given by its name or its id (note 2). |
+| `--set SET` | none | Draw a frozen version of this analysis set of the project, given by its name or its id (notes 2 and 3). |
 | `--set-version N` | the latest | With `--set`: the version of the set. |
 | `--by NAME` | your login name | With `--set`: the name of the person who saves the result. The default is the operating-system login name, as for `tether approve`. |
 | `--force` | off | Replace files that exist. |
@@ -2586,6 +2586,10 @@ tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--se
    there is none, it becomes the one that has its own name. The project must own the set. The command also stores a
    [result snapshot](reference/exports.md#a-figure-with-its-result-snapshot) in the project, so it
    needs the writer lock. Without `--set`, the command writes nothing to the project.
+3. **A set with molecules of several projects.** A figure
+   [reads one project](reference/exports.md#a-figure-of-a-set-reads-one-project), so the molecules
+   of the other projects are not in it. For each series that leaves some out, a warning gives their
+   number. A series with no molecule in the drawn project is an error, and Tether writes nothing.
 
 The command follows the rules of the Analyze section:
 
@@ -4110,8 +4114,14 @@ tether results show [-h] [--json] project result
 | `result` | *(required)* | The number of the result. |
 | `--json` | off | Print one JSON document in place of the text. |
 
+A figure [reads one project](reference/exports.md#a-figure-of-a-set-reads-one-project). When the
+analysis set has molecules in other projects, a line for each series that leaves some out gives
+their number. It does so for each stored result, whatever version of Tether made it.
+
 With `--json`, the key `record` holds the stored record with all its keys
-([result snapshots](reference/tether-format.md#result-snapshots)).
+([result snapshots](reference/tether-format.md#result-snapshots)). The key
+`molecules_in_other_projects` has the label and the number of each series. The number is `null`
+when it is [not known](reference/exports.md#a-figure-of-a-set-reads-one-project).
 
 ### Example — one result
 
