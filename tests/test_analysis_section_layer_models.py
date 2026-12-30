@@ -236,6 +236,7 @@ def test_a_composition_keeps_the_form_and_the_command_writes_the_same_files(
     page.set_project(project.path)  # the page starts again, with one model
     assert not page.layer_models_box.isChecked() and page.model_combo.isEnabled()
     chosen = page.model_name
+    page.state_boxes["state"].setValue(1)
     assert page.open_composition(path) is not None
     assert page.notice_text == "Opened own.json."
     assert page.layer_models_box.isChecked() and page.layers.currentRow() == 0
@@ -243,6 +244,7 @@ def test_a_composition_keeps_the_form_and_the_command_writes_the_same_files(
     assert page.outcome.export_parameters() == drawn
     page.layer_models_box.click()
     assert page.model_name == chosen and page.outcome.drawn
+    assert page.state_boxes["state"].value() == 1  # the state of the plot before, too
 
     request = PlotRequest(
         composition=str(path), output=str(command / "fig"), formats=("pdf", "svg", "png")

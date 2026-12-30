@@ -655,6 +655,22 @@ def _without_stale(project: Any, model_name: str, selection: Any) -> Any:
     return [k for k in keys if k not in stale]
 
 
+def _with_fit(project: Any, model_name: str, selection: Any) -> list[str]:
+    """Return the keys of ``selection`` whose molecules all have a fit in ``model_name``.
+
+    For the FRET histogram of a layer that reads its own model (#2225): like each other plot of
+    such a layer, it leaves out the molecules that the model does not hold.
+    """
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+
+    molecules = read_molecules(project)
+    keys = [_text(k) for k in molecules["molecule_key"]]
+    fitted = _fitted_rows(project, model_name, molecules)
+    without = {key for key, has in zip(keys, fitted, strict=True) if not has}
+    [wanted] = selected_keys(project, [selection])
+    return [k for k in (keys if wanted is None else sorted(wanted)) if k not in without]
+
+
 def _text(value: object) -> str:
     return value.decode() if isinstance(value, bytes) else str(value)
 
@@ -666,13 +682,15 @@ def _gaussian_overlay(
     model_name: str,
     include_stale: bool,
     include_rejected: bool = False,
+    only_fitted: bool = False,
     keywords: Mapping[str, Any] | None = None,
     **_: Any,
 ) -> Any:
     from tether.analysis._store import record_reads  # noqa: PLC0415
 
     analysis = _analysis()
-    keys = selection if include_stale else _without_stale(project, model_name, selection)
+    keys = _with_fit(project, model_name, selection) if only_fitted else selection
+    keys = keys if include_stale else _without_stale(project, model_name, keys)
     histogram = analysis.population_apparent_e_histogram(
         project, molecule_keys=keys, include_rejected=include_rejected, **(keywords or {})
     )
@@ -1456,13 +1474,16 @@ def _fitted_rows(project: Any, model_name: str, molecules: Any) -> Any:
 
 
 def _layer_fits(
-    spec: PlotSpec,
     project: str | PathLike[str],
     series: Sequence[PlotSeries],
+    states: Mapping[str, int],
     *,
     include_rejected: bool,
 ) -> tuple[LayerFit, ...]:
-    """Describe the fit of each series, for a plot in which each reads its own (#2225)."""
+    """Describe the fit of each series, for a plot in which each reads its own (#2225).
+
+    ``states`` are the state options of the plot, for a series that does not name its own.
+    """
     from tether.analysis._store import stored_model_type  # noqa: PLC0415
     from tether.analysis.footer import LayerFit  # noqa: PLC0415
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
@@ -1492,7 +1513,7 @@ def _layer_fits(
                 stored_model_type(project, name),
                 fit.n_states,
                 tuple(state_levels(project, name)),
-                tuple((k, int(chosen.get(k, v))) for k, v in spec.state_defaults().items()),
+                tuple((k, int(chosen.get(k, v))) for k, v in states.items()),
                 fit.created_utc,
                 len(own),
                 own.count(False),
@@ -2295,7 +2316,8 @@ def compose_plot(
         try:
             staleness = _staleness(project, model_name, series, include_rejected=include_rejected)
             if own:
-                fits = _layer_fits(spec, project, series, include_rejected=include_rejected)
+                of_plot = {k: options[k] for k in spec.states}
+                fits = _layer_fits(project, series, of_plot, include_rejected=include_rejected)
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
@@ -2378,6 +2400,8 @@ def compose_plot(
     for entry, reads in zip(series, model_options, strict=True):
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
         extra.update(reads)
+        if own and spec.id == _OVERLAY:
+            extra["only_fitted"] = True
         if dt is not None:
             extra["dt"] = dt
         if include_rejected:

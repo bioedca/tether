@@ -226,6 +226,8 @@ def test_every_plot_of_a_model_reads_one_for_each_layer_or_says_why_not(store, p
     if plot not in COMMON_STATE_PLOTS:
         assert outcome.drawn, outcome.missing
         assert [fit.model_name for fit in outcome.fits] == ["of-mut", "second"]
+        # ``second`` holds two of the three molecules of its layer, and the plot draws those.
+        assert [len(entry.molecule_ids) for entry in outcome.molecules] == [3, 2]
         assert "WT" in _texts(outcome.figure) or plot in (TDP, SYNC)
         return
     assert not outcome.drawn and outcome.fits == ()
@@ -274,6 +276,23 @@ def test_a_molecule_with_no_fit_in_the_model_of_its_layer_is_counted(store) -> N
     assert dict(outcome.results)["Mutant"].n_molecules == 2
 
 
+def test_the_histogram_of_a_layer_holds_the_molecules_of_its_model(store) -> None:
+    from tether.analysis import population_apparent_e_histogram
+
+    project, keys = store
+    outcome = compose_plot(project.path, OVERLAY, layers(project, keys))
+    histogram, _ = dict(outcome.results)["Mutant"]
+    own = population_apparent_e_histogram(project, molecule_keys=keys[3:5])
+    np.testing.assert_array_equal(histogram.counts, own.counts)
+    # A layer of every molecule, and one model for the whole plot, which draws as before.
+    every = compose_plot(project.path, OVERLAY, [PlotSeries("All", model=LayerModel("second"))])
+    assert every.results[0][1][0].n_molecules == 2
+    shared = compose_plot(
+        project.path, OVERLAY, layers(project, keys, None, None)[1:], model_name="second"
+    )
+    assert shared.results[0][1][0].n_molecules == 3
+
+
 def test_a_layer_with_no_molecule_in_its_model_is_not_drawn(store) -> None:
     project, keys = store
     outcome = compose_plot(project.path, DWELL, layers(project, keys, "second", "second"))
@@ -300,6 +319,14 @@ def test_one_model_for_the_plot_and_one_for_each_layer_are_not_mixed(store) -> N
     project, keys = store
     with pytest.raises(ValueError, match="one model for all its series, or one for each"):
         compose_plot(project.path, DWELL, layers(project, keys), model_name="every")
+
+
+def test_a_state_of_the_plot_is_recorded_for_a_layer_that_names_none(store) -> None:
+    project, keys = store
+    chosen = layers(project, keys, states=((("state", 2),), ()))
+    outcome = compose_plot(project.path, DWELL, chosen, states={"state": 1})
+    assert [result.state for _, result in outcome.results] == [2, 1]
+    assert [dict(fit.states) for fit in outcome.fits] == [{"state": 2}, {"state": 1}]
 
 
 # --- the words and the records -------------------------------------------------------------------

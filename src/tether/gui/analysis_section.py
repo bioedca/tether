@@ -2541,7 +2541,7 @@ class AnalysisSection:
         self._series = [replace(s, model=m) for s, m in zip(self._series, chosen, strict=True)]
         self._default_layer = False
         if not self._per_layer:
-            self._shared = (self.model_name, {n: b.value() for n, b in self._state_boxes.items()})
+            self._keep_shared()
         self._set_per_layer(True)
         if self._layers.currentRow() < 0:
             self._layers.setCurrentRow(0)
@@ -2552,6 +2552,10 @@ class AnalysisSection:
         self._series = [replace(series, model=None) for series in self._series]
         self._set_per_layer(False)
         return self.refresh()
+
+    def _keep_shared(self) -> None:
+        """Keep the model and the states of the whole plot, to go back to."""
+        self._shared = (self.model_name, {n: b.value() for n, b in self._state_boxes.items()})
 
     def _set_per_layer(self, per_layer: bool) -> None:
         """Take one form or the other; the shared model and its states come back with theirs."""
@@ -2826,7 +2830,7 @@ class AnalysisSection:
         spec = plot_spec(composition.plot)
         per_layer = any(s.model is not None for s in composition.series)
         if per_layer and not self._per_layer:
-            self._shared = (self.model_name, dict(_FIRST_STATES))
+            self._keep_shared()
         self._set_per_layer(per_layer)
         # The fit of the file is told of above: the layer reads the one that the project has.
         self._series = []
