@@ -1787,7 +1787,7 @@ def test_a_composition_of_a_model_saves_the_fit_and_names_a_later_one(modelled, 
     out = tmp_path / "fit.json"
     saved = _save(out, project, ["all"], model=MODEL).composition
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["version"] == 8 == COMPOSITION_VERSION
+    assert data["version"] == 8 < COMPOSITION_VERSION
     fit = data["parameters"]["fit"]
     assert fit == {"n_states": 2, "created_utc": saved.fit.created_utc} and fit["created_utc"]
     opened = run(OpenCompositionRequest(path=str(out)))
@@ -1838,6 +1838,7 @@ def test_a_file_of_an_older_version_opens_with_no_word_of_its_fit(
     out.write_text(older.to_text(), encoding="utf-8")
     opened = run(OpenCompositionRequest(path=str(out)))
     assert opened.composition == older and opened.composition.fit is None
+    assert "intervals" not in dict(opened.composition.settings)  # off (#2459)
     assert opened.refit is None and opened.missing == ()
 
 
@@ -1885,3 +1886,41 @@ def test_a_bad_fit_is_refused(modelled, tmp_path) -> None:
         PlotComposition.from_dict(data)
     with pytest.raises(RequestRefused, match="must be null, or an object"):
         _save(tmp_path / "bad.json", project, ["all"], model=MODEL, fit="{}")
+
+
+# --- error bars over replicates (#2459, format version 9) --------------------------------
+
+
+@pytest.mark.parametrize("plot", [HISTOGRAM, "population_state_number"])
+def test_a_composition_with_error_bars_saves_as_version_9_with_its_fit(
+    modelled, tmp_path, plot
+) -> None:
+    project, _keys = modelled
+    out = tmp_path / "bars.json"
+    saved = _save(out, project, ["all"], plot=plot, model=MODEL, settings=("intervals=true",))
+    data = json.loads(out.read_text(encoding="utf-8"))
+    parameters = data["parameters"]
+    assert data["version"] == 9 <= COMPOSITION_VERSION
+    assert parameters["settings"] == {"intervals": True}
+    assert parameters["include_rejected"] is False
+    # The histogram reads no model, so it has no fit to name.
+    assert (parameters["fit"] is None) is (plot == HISTOGRAM)
+    opened = run(OpenCompositionRequest(path=str(out)))
+    assert opened.composition == saved.composition and opened.refit is None
+    assert dict(opened.composition.settings) == {"intervals": True}
+
+    with pytest.raises(ValueError, match="version 8 composition has no setting 'intervals'"):
+        PlotComposition.from_dict({**data, "version": 8})
+    del parameters["fit"]
+    with pytest.raises(ValueError, match="the composition is missing 'fit'"):
+        PlotComposition.from_dict(data)
+
+
+def test_a_composition_with_no_error_bars_keeps_its_lower_version(modelled, tmp_path) -> None:
+    project, _keys = modelled
+    out = tmp_path / "plain.json"
+    settings = ("intervals=false", "bins=20")
+    saved = _save(out, project, ["all"], plot=HISTOGRAM, settings=settings).composition
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert (data["version"], data["parameters"]["settings"]) == (4, {"bins": 20})
+    assert run(OpenCompositionRequest(path=str(out))).composition == saved

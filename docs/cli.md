@@ -2532,6 +2532,11 @@ Tether prints `rejected molecules: included` for a file that draws rejected mole
 application saves such a file while **Leave rejected molecules out of analysis** is off. A file of
 format version 1 to 6 keeps no such choice, so it opens with rejected molecules left out.
 
+A file of a model-derived plot names the fit that the plot was drawn with, from format version 8.
+When the project now holds another fit under that model name, Tether prints a warning on stderr
+that names the fit of the file. A plot of the file can then differ from the one that was saved.
+The application says the same when it opens the file. The exit code does not change.
+
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
@@ -2598,6 +2603,11 @@ out and says so. The command writes no figure.
 Tether prints each file that it wrote, and one line for each series. That line has the number of
 molecules read, the stale fits and the frame time. Warnings go to stderr. All the files are
 written, or none.
+
+When the project now holds another fit of the model than the file names, a warning names the fit
+of the file, as [`tether open-composition`](#tether-open-composition) does. The figure can then
+differ from the one that was saved. The exit code does not change. There is no such warning when
+you draw another project, because a fit of one project says nothing about another.
 
 **Use a new name for each figure.** With `--force`, the command replaces only the files that it
 writes, and one of them is always the provenance file. It deletes nothing. A figure in another

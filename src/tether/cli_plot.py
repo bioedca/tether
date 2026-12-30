@@ -149,8 +149,8 @@ def run_plot(args: argparse.Namespace) -> int:
         return 2 if isinstance(exc, RequestRefused) else 1
     print("\n".join(_printable_lines(_report(result))))
     left = left_behind_text(result.files.stem, result.left_behind)
-    warnings = [*result.outcome.warnings, *([left] if left else [])]
-    for line in _printable_lines([f"  warning: {w}" for w in warnings]):
+    warnings = [result.refit, *result.outcome.warnings, left]
+    for line in _printable_lines([f"  warning: {w}" for w in warnings if w]):
         print(line, file=sys.stderr)
     _warn_conflict_copies(result.composition.project_path)
     if result.outcome.plot_id in APPARENT_E_PLOTS and result.composition.efficiency != "corrected":
