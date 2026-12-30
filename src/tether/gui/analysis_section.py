@@ -2719,6 +2719,12 @@ class AnalysisSection:
         try:
             proposals = layer_proposals(self._project, self._series)
             known = idealization_models(self._project, conditions=True)
+            known += [  # a layer keeps an active fit that another one replaced (#939)
+                model.name
+                for model in self._own_models.values()
+                if model.name not in known
+                and is_replaced_active_fit(self._project, model.name, conditions=True)
+            ]
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
             self._notice.setText(f"Tether cannot read the fits of the conditions: {exc}")
             return

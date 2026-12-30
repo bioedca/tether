@@ -659,6 +659,45 @@ def test_the_shared_model_comes_back_when_another_fit_took_its_place(
     assert section.model_name == third
 
 
+def test_the_model_chosen_for_a_layer_comes_back_when_another_fit_took_its_place(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+
+    def select(nstates: int) -> str:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+        return f"scan_candidates/{name}"
+
+    first = select(3)
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    section.use_layer_models([None])
+    section.layers.setCurrentRow(0)
+    section.model_combo.setCurrentText(first)
+    section.state_boxes["state"].setValue(1)
+    chosen = section.series[0].model
+    assert (chosen.name, dict(chosen.states)["state"]) == (first, 1)
+    section.use_one_model()
+    select(2)
+    asked = []
+    monkeypatch.setattr(section, "_ask_layer_models", lambda *words: asked.append(words) or True)
+    section.layer_models_box.click()
+    assert f"{first}, as before" in asked[0][1]
+    assert section.series[0].model == chosen
+    assert section.outcome.drawn, section.outcome.missing
+    assert "is not the active fit" in section.stale_warning_text
+
+
 def test_a_project_opened_after_another_draws_a_plot_that_reads_its_model(
     section, modelled, tmp_path
 ) -> None:
