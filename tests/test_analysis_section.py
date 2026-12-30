@@ -611,6 +611,54 @@ def test_a_replaced_fit_leaves_the_list_when_another_model_is_chosen(
     assert "is not the active fit" not in (section.stale_warning_text or "")
 
 
+def test_the_shared_model_comes_back_when_another_fit_took_its_place(
+    section,
+    frozen,  # noqa: F811
+    scan_sidecar,  # noqa: F811
+    tmp_path,
+) -> None:
+    from tether.services import scan
+    from tether.services import scan_compare as compare
+
+    path, _ = frozen
+    scan.run(_scan_request(path))
+
+    def select(nstates: int) -> str:
+        name = f"all_vbconhmm_K{nstates}"
+        given = {"project": str(path), "analysis_set": "WT", "candidate": name, "by": "A"}
+        compare.select(compare.SelectFitRequest(report=str(tmp_path / "fits.json"), **given))
+        return f"scan_candidates/{name}"
+
+    first = select(3)
+    section.set_project(path)
+    section.set_plot("population_dwell_times")
+    assert section.model_name == first
+    stored = section.model_combo.itemText(1)
+    saved = tmp_path / "saved.json"
+    assert section.save_composition(saved) is not None
+    # Another fit is selected while each layer has its own model.
+    section.use_layer_models([stored])
+    second = select(2)
+    assert section.use_one_model().drawn
+    assert section.model_name == first
+    assert "is not the active fit" in section.stale_warning_text
+    # The model that a composition pinned comes back too, and stays at the next selection.
+    section.open_composition(saved)
+    section.use_layer_models([second])
+    assert section.use_one_model().drawn and section.model_name == first
+    select(1)
+    section.refresh()
+    assert section.model_name == first
+    # A model that is still the active one follows the next selection, as before.
+    section.set_model(stored)
+    section.use_layer_models([stored])
+    section.use_one_model()
+    assert section.model_name == stored
+    third = select(3)
+    section.refresh()
+    assert section.model_name == third
+
+
 def test_a_project_opened_after_another_draws_a_plot_that_reads_its_model(
     section, modelled, tmp_path
 ) -> None:

@@ -201,6 +201,7 @@ canvas on the first draw, so importing this module costs neither. Constructing a
 
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import math
@@ -1259,9 +1260,10 @@ class AnalysisSection:
         self._fits_read: dict[str, ModelFit] = {}
         self._refits: dict[str, ModelFit] = {}
         # Whether each layer reads a model of its own, and the model and the states of the whole
-        # plot to go back to (#2225).
+        # plot to go back to, with the model that a composition pinned (#2225).
         self._per_layer = False
-        self._shared: tuple[str | None, dict[str, int]] = (None, dict(_FIRST_STATES))
+        self._shared: tuple[str | None, dict[str, int], tuple[str | None] | None]
+        self._shared = (None, dict(_FIRST_STATES), None)
         # For the states that a plot reads: the model and its number of states at the last draw
         # (``None``: not read). Then the states that a change of the model reset (#2410).
         self._states_read: dict[tuple[str, ...], tuple[str | None, int | None]] = {}
@@ -2555,7 +2557,8 @@ class AnalysisSection:
 
     def _keep_shared(self) -> None:
         """Keep the model and the states of the whole plot, to go back to."""
-        self._shared = (self.model_name, {n: b.value() for n, b in self._state_boxes.items()})
+        states = {n: b.value() for n, b in self._state_boxes.items()}
+        self._shared = (self.model_name, states, self._pinned_model)
 
     def _set_per_layer(self, per_layer: bool) -> None:
         """Take one form or the other; the shared model and its states come back with theirs."""
@@ -2567,7 +2570,12 @@ class AnalysisSection:
             self._model_change = None  # its words are those of the form before
         if per_layer or not was:
             return
-        name, states = self._shared
+        name, states, self._pinned_model = self._shared
+        if self._pinned_model is None and name is not None and self._project is not None:
+            # Another active fit can have taken its place in the meantime.
+            with contextlib.suppress(Exception):  # an unreadable project lists no model
+                if is_replaced_active_fit(self._project, name):
+                    self._pinned_model = (name,)
         self._reload_models(reset_states=False)
         self._show_model(name, states)
         for control in (self._model_combo, self._state_choice, *self._state_boxes.values()):

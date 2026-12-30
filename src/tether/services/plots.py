@@ -655,20 +655,45 @@ def _without_stale(project: Any, model_name: str, selection: Any) -> Any:
     return [k for k in keys if k not in stale]
 
 
-def _with_fit(project: Any, model_name: str, selection: Any) -> list[str]:
-    """Return the keys of ``selection`` whose molecules all have a fit in ``model_name``.
+def _overlay_keys(
+    project: Any,
+    model_name: str,
+    selection: Any,
+    *,
+    include_stale: bool,
+    include_rejected: bool,
+    only_fitted: bool,
+) -> Any:
+    """Return the keys that the FRET histogram under the model Gaussians reads.
 
-    For the FRET histogram of a layer that reads its own model (#2225): like each other plot of
-    such a layer, it leaves out the molecules that the model does not hold.
+    Each reader of that histogram takes them from here: the plot, its error bars and the
+    molecules behind a part of it. With ``only_fitted``, for a layer that reads its own model
+    (#2225), the molecules that the model does not hold are left out, as in each other plot of
+    such a layer.
+
+    A key is not unique (§7.10), and the histogram reads each molecule of a key. So this raises
+    ``ValueError`` when the model holds only some of the molecules of a key.
     """
-    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    if only_fitted:
+        from tether.imaging.extract import read_molecules  # noqa: PLC0415
+        from tether.project.labels import curation_filter_mask  # noqa: PLC0415
 
-    molecules = read_molecules(project)
-    keys = [_text(k) for k in molecules["molecule_key"]]
-    fitted = _fitted_rows(project, model_name, molecules)
-    without = {key for key, has in zip(keys, fitted, strict=True) if not has}
-    [wanted] = selected_keys(project, [selection])
-    return [k for k in (keys if wanted is None else sorted(wanted)) if k not in without]
+        molecules = read_molecules(project)
+        keep = curation_filter_mask(molecules, include_rejected=include_rejected)
+        fitted = _fitted_rows(project, model_name, molecules)
+        [wanted] = selected_keys(project, [selection])
+        having: dict[bool, set[str]] = {True: set(), False: set()}
+        for key, kept, has in zip(molecules["molecule_key"], keep, fitted, strict=True):
+            if kept and (wanted is None or _text(key) in wanted):
+                having[bool(has)].add(_text(key))
+        shared = having[True] & having[False]
+        if shared:
+            raise ValueError(
+                f"{len(shared)} of its molecules share a key with a molecule that has no fit in "
+                f"the model {model_name!r}, which the histogram would count too"
+            )
+        selection = sorted(having[True])
+    return selection if include_stale else _without_stale(project, model_name, selection)
 
 
 def _text(value: object) -> str:
@@ -689,8 +714,14 @@ def _gaussian_overlay(
     from tether.analysis._store import record_reads  # noqa: PLC0415
 
     analysis = _analysis()
-    keys = _with_fit(project, model_name, selection) if only_fitted else selection
-    keys = keys if include_stale else _without_stale(project, model_name, keys)
+    keys = _overlay_keys(
+        project,
+        model_name,
+        selection,
+        include_stale=include_stale,
+        include_rejected=include_rejected,
+        only_fitted=only_fitted,
+    )
     histogram = analysis.population_apparent_e_histogram(
         project, molecule_keys=keys, include_rejected=include_rejected, **(keywords or {})
     )
@@ -988,9 +1019,14 @@ def _replicate_intervals(
     if not isinstance(result, tuple):
         return population_intervals(project, result, **of_model)
     histogram, overlay = result
-    keys = entry.selection
-    if not entry.include_stale:
-        keys = _without_stale(project, str(model_name), keys)
+    keys = _overlay_keys(
+        project,
+        str(model_name),
+        entry.selection,
+        include_stale=entry.include_stale,
+        include_rejected=include_rejected,
+        only_fitted=entry.model is not None,
+    )
     return (
         *population_intervals(project, histogram, molecule_keys=keys, **made_with),
         *population_intervals(project, overlay, **of_model),
@@ -2577,7 +2613,14 @@ def region_molecules(
         model_name = outcome.staleness[index].model_name
         if outcome.plot_id == _OVERLAY:  # its histogram reads no model
             result = result[0]
-            keys = keys if entry.include_stale else _without_stale(project, model_name, keys)
+            keys = _overlay_keys(
+                project,
+                model_name,
+                keys,
+                include_stale=entry.include_stale,
+                include_rejected=outcome.include_rejected,
+                only_fitted=entry.model is not None,
+            )
         else:
             options = {"model_name": model_name, "include_stale": entry.include_stale}
     try:

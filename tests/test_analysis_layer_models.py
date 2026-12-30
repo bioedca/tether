@@ -30,6 +30,7 @@ import pytest
 from tether.analysis.saved_selection import SavedSelection
 from tether.cli import main
 from tether.project.idealize import FitCondition, write_idealization_model
+from tether.project.labels import CurationLabel
 from tether.services import PlotRequest, RequestRefused, SaveCompositionRequest, run
 from tether.services import plots as service
 from tether.services.compositions import (
@@ -45,6 +46,8 @@ from tether.services.plots import (
     LayerModel,
     PlotSeries,
     compose_plot,
+    plot_region,
+    region_molecules,
 )
 
 pytest.importorskip("matplotlib")
@@ -291,6 +294,38 @@ def test_the_histogram_of_a_layer_holds_the_molecules_of_its_model(store) -> Non
         project.path, OVERLAY, layers(project, keys, None, None)[1:], model_name="second"
     )
     assert shared.results[0][1][0].n_molecules == 3
+
+
+def test_the_error_bars_and_the_part_of_a_histogram_read_the_same_molecules(store) -> None:
+    project, keys = store
+    outcome = compose_plot(project.path, OVERLAY, layers(project, keys), intervals=True)
+    assert outcome.drawn, outcome.missing
+    assert len(outcome.intervals) == 2
+    for index, n in enumerate((3, 2)):
+        found = region_molecules(project.path, outcome, index, plot_region((-1e3, 1e3)))
+        listed = {m.molecule_id for m in found.molecules} | {i for i, _ in found.others}
+        assert listed == set(outcome.molecules[index].molecule_ids) and len(listed) == n
+
+
+def test_a_key_with_and_without_a_fit_gives_no_histogram(tmp_path) -> None:
+    project, keys = build(tmp_path)
+    with h5py.File(project.path, "r+") as f:  # the last molecule, with no fit, takes the key
+        table = f["molecules/table"][:]
+        table["molecule_key"][5] = table["molecule_key"][4]
+        f["molecules/table"][:] = table
+    mutant = layers(project, keys[:5] + keys[4:5])[1:]
+    outcome = compose_plot(project.path, OVERLAY, mutant)
+    assert not outcome.drawn
+    assert "1 of its molecules share a key with a molecule that has no fit" in outcome.missing
+    # Dwell times join the fit by the molecule, so they need no key of its own.
+    assert compose_plot(project.path, DWELL, mutant).results[0][1].n_molecules == 2
+    # A rejected molecule is not in the histogram, so it is no obstacle.
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules/table"][:]
+        table["curation_label"][5] = int(CurationLabel.REJECT)
+        f["molecules/table"][:] = table
+    outcome = compose_plot(project.path, OVERLAY, mutant)
+    assert outcome.results[0][1][0].n_molecules == 2
 
 
 def test_a_layer_with_no_molecule_in_its_model_is_not_drawn(store) -> None:
