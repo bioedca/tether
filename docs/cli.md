@@ -4120,7 +4120,8 @@ their number. It does so for each stored result, whatever version of Tether made
 
 With `--json`, the key `record` holds the stored record with all its keys
 ([result snapshots](reference/tether-format.md#result-snapshots)). The key
-`molecules_in_other_projects` has the label and the number of each series.
+`molecules_in_other_projects` has the label and the number of each series. The number is `null`
+when it is [not known](reference/exports.md#a-figure-of-a-set-reads-one-project).
 
 ### Example — one result
 

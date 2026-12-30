@@ -1387,6 +1387,11 @@ The number counts only molecules of other projects. A molecule that is left out 
 such as a stale fit, is not in it. A series with no molecule in the project is refused, because the
 figure would be empty.
 
+One number of a stored result can be unknown. A result names a series by its label, and a condition
+group can have the label of a condition. When the figure read no molecule, for example because each
+fit is stale, the result does not tell which of the two it was. `tether results show` then says that
+the number is not known, and `snapshot.elsewhere()` gives `None`.
+
 <a id="provenance-sidecar"></a>
 
 ## Provenance file

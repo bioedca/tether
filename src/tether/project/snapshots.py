@@ -203,27 +203,30 @@ class ResultSnapshot:
             if m.project == self.recipe["project"] and m.molecule_id in read
         )
 
-    def elsewhere(self) -> tuple[int, ...]:
+    def elsewhere(self) -> tuple[int | None, ...]:
         """Return how many molecules of each series the figure left out for their project (a read).
 
         A figure reads one project, and an analysis set can have molecules in others (#2623). The
         numbers come from the version of the set, in the order of [`ResultSnapshot.series`][], so
         a snapshot that was stored before Tether said this has them too.
+
+        A snapshot names a series of the version by its label, and a group can have the label of a
+        condition. The molecules that were read tell which of the two it was. When none was read
+        and the two have different numbers, the number is not known, and it is ``None``.
         """
         version = self.analysis_set()
-        counts = []
+        counts: list[int | None] = []
         for drawn, series in zip(self.recipe["series"], self.series, strict=True):
-            molecules = version.molecules
+            named = [version.molecules]
             if drawn["of"] is not None:
-                # A group can have the label of a condition: take the one that was read. When
-                # nothing was read, it is the last one, which ``tether plot --set`` draws.
-                read = set(series.molecule_ids)
                 named = [part.molecules for part in version.series() if part.label == drawn["of"]]
-                molecules = max(
-                    reversed(named),
-                    key=lambda rows: len(read.intersection(m.molecule_id for m in rows)),
-                )
-            counts.append(sum(m.project != self.recipe["project"] for m in molecules))
+            read = set(series.molecule_ids)
+            matches = []
+            for rows in named:
+                here = [m.molecule_id for m in rows if m.project == self.recipe["project"]]
+                matches.append((len(read.intersection(here)), len(rows) - len(here)))
+            best = {n for n_read, n in matches if n_read == max(matches)[0]}
+            counts.append(best.pop() if len(best) == 1 else None)
         return tuple(counts)
 
     def table(self, name: str) -> str:

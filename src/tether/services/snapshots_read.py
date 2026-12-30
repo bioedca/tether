@@ -83,14 +83,14 @@ class ResultsListResult:
     """The snapshots, oldest first, or the one asked for; and the name of each set by its id.
 
     ``elsewhere`` is only for the one asked for: how many molecules each of its series left out,
-    because they are in projects that the figure does not read
-    ([`ResultSnapshot.elsewhere`][tether.project.snapshots.ResultSnapshot.elsewhere]).
+    because they are in projects that the figure does not read. It is ``None`` where the result
+    does not tell ([`ResultSnapshot.elsewhere`][tether.project.snapshots.ResultSnapshot.elsewhere]).
     """
 
     project: Path
     results: tuple[ResultSnapshot, ...]
     set_names: dict[str, str]
-    elsewhere: tuple[int, ...] = ()
+    elsewhere: tuple[int | None, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)

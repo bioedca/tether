@@ -37,6 +37,7 @@ from test_analysis_sets import (  # noqa: E402, PLC2701
 )
 from test_review_snapshots import corrected_review_project  # noqa: E402, PLC2701
 from tether.analysis.saved_selection import SavedSelection  # noqa: E402
+from tether.cli import main  # noqa: E402
 from tether.io.schema import SCHEMA_VERSION, TABLE  # noqa: E402
 from tether.project import Project, jobs, lock  # noqa: E402
 from tether.project import analysis_sets as sets  # noqa: E402
@@ -310,7 +311,7 @@ def test_a_group_of_two_projects_counts_the_molecules_of_the_other_one(owner, tm
     assert "2 molecules of the analysis set are in other projects" in saved.footer
 
 
-def test_two_series_with_one_label_have_their_own_numbers(owner, tmp_path) -> None:
+def test_two_series_with_one_label_have_their_own_numbers(owner, tmp_path, capsys) -> None:
     project, keys = owner
     _edit(project.path, "molecules", condition_id=["a", "a", "b", "b"])
     other, theirs = _store(tmp_path / "day2", "two")
@@ -332,10 +333,19 @@ def test_two_series_with_one_label_have_their_own_numbers(owner, tmp_path) -> No
     # With each fit stale, the figure reads no molecule that tells which of the two it was.
     _edit(project.path, "molecules", analysis_window=[(1, 7)] * 4)
     again = sets.freeze_analysis_set(project, group.version.set_id, ME)
-    composition = _composition(project, again.series()[1], plot=TDP, model_name=MODEL)
-    out = _export(project, composition, tmp_path / "out")
-    assert out.outcome.molecules[0].molecule_ids == ()
-    assert out.snapshot.elsewhere() == (out.outcome.molecules[0].elsewhere,) == (4,)
+    for series, count in zip(again.series(), (0, 4), strict=True):
+        composition = _composition(project, series, plot=TDP, model_name=MODEL)
+        out = _export(project, composition, tmp_path / "out")
+        assert out.outcome.molecules[0].molecule_ids == ()
+        assert out.outcome.molecules[0].elsewhere == count
+        assert out.snapshot.elsewhere() == (None,)
+    shown = [str(project.path), str(out.snapshot.version)]
+    assert main(["results", "show", *shown]) == 0
+    said = "The number of molecules of the series 's0' in other projects is not known, because two"
+    assert said in capsys.readouterr().out
+    assert main(["results", "show", *shown, "--json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["molecules_in_other_projects"] == [{"series": "s0", "count": None}]
 
 
 def test_a_figure_of_a_set_in_one_project_has_the_footer_it_had(owner, tmp_path) -> None:
