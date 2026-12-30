@@ -3112,13 +3112,15 @@ def test_a_movie_added_to_the_open_project_holds_nothing(section_shell, qtbot, t
     second = tmp_path / "second.tif"  # another content: a movie is known by its bytes
     tifffile.imwrite(second, _movie_array()[:-1], photometric="minisblack", byteorder=">")
     page.set_movie(second)
-    held = shell.messages.held
     assert page.add_to_project() is True
     qtbot.waitUntil(lambda: not page.busy and not shell.is_idealizing, timeout=60_000)
     line = page.result_label.text()
     assert line.startswith("Added second.tif to experiment.tether: 3 molecule(s). Condition WT; ")
     assert "frame time not given" in line
-    assert shell.messages.held == held
+    assert line in [message.text for message in shell.messages.history]
+    # Where there is no OpenGL, the window warns that it opened the project with no movie panel.
+    held = [message.text for message in shell.messages.held]
+    assert not [text for text in held if not text.startswith("Opened experiment.tether")]
 
 
 @pytest.mark.gui
