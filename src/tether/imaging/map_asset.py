@@ -68,6 +68,7 @@ from typing import Any
 import numpy as np
 
 from tether.imaging.calibrate import (
+    HALVES_EXCHANGED,
     MapFileError,
     RegistrationMap,
     _map_arrays,
@@ -649,7 +650,8 @@ def save_project_map(
 
     The project is only read. A map that came from a map file keeps that file's id and,
     unless the call gives another value, its channel layout, optics text and pixel size,
-    so the saved file is checked as the original was. Any other map gets a new id, and
+    so the saved file is checked as the original was. Any other map gets a new id, one
+    whose donor and acceptor were exchanged after its file was read (#1953) included, and
     the fields the call leaves out are not known. ``output`` must end in ``.npz`` and must
     not exist: the file is created exclusively, so an existing file is never replaced.
 
@@ -685,6 +687,8 @@ def save_project_map(
     map_id = recorded.get("map_id") or (
         f"sha256:{recorded['sha256']}" if recorded.get("sha256") else None
     )
+    if reg_map.provenance.get(HALVES_EXCHANGED):
+        map_id = None  # its donor and acceptor are exchanged, so it is not that file's map
     asset = MapAsset.from_registration_map(
         reg_map,
         map_id=map_id,

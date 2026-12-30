@@ -120,7 +120,7 @@ import os
 import warnings
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -137,6 +137,7 @@ from tether.extract_choices import (
     PREALIGN_MODES,
 )
 from tether.imaging.calibrate import (
+    HALVES_EXCHANGED,
     NewerMapFileError,
     OverGateRegistrationWarning,
     RegistrationMap,
@@ -159,6 +160,7 @@ from tether.imaging.layout import (
     LAYOUT_SIDE_BY_SIDE,
     ChannelLayout,
     ChannelLayoutError,
+    read_layout_record,
 )
 from tether.imaging.map_asset import (
     MapFacts,
@@ -1050,6 +1052,7 @@ def _map_file_registration_map(map_path: str | os.PathLike[str]) -> Registration
     # The file's own default frame steps are the map's default (#1435); a key inherited in
     # the provenance (a calibration saved with save_project_map) is not.
     provenance.pop(_MAP_FRAME_STEPS, None)
+    provenance.pop(HALVES_EXCHANGED, None)  # it is this file's map, however the file was made
     if asset.frame_steps is not None:
         provenance[_MAP_FRAME_STEPS] = str(asset.frame_steps)
     return replace(reg_map, provenance=provenance)
@@ -2704,6 +2707,7 @@ def reextract_movie(
     map_frame_steps: ChannelRecipe | None = None,
     donor_recipe: ChannelRecipe | None = None,
     acceptor_recipe: ChannelRecipe | None = None,
+    exchange_halves_of: str | None = None,
     cancel: Any = None,
     on_stage: Callable[[str, int, int], None] | None = None,
 ) -> GenerationSummary:
@@ -2744,7 +2748,9 @@ def reextract_movie(
         **Required.** The check yielded by
         [`publish_lock`][tether.project.lock.publish_lock] held on ``project_path``.
     match_px:
-        The "did not move" distance in pixels; ``None`` is ``GENERATION_MATCH_PX``.
+        The "did not move" distance in pixels; ``None`` is ``GENERATION_MATCH_PX``, or
+        [`EXCHANGED_MATCH_PX`][tether.imaging.extract.EXCHANGED_MATCH_PX] when the two halves
+        were exchanged.
     acceptor_movie:
         The acceptor movie when the project holds ``movie_path`` as the donor of a movie
         pair (#909); the pair is found by its checksum, as one movie is.
@@ -2772,6 +2778,14 @@ def reextract_movie(
         place of the native fit, whose geometry may already hold the recipe), or one that
         cuts that channel elsewhere, refuses it, naming both, rather than turn the channel
         wrongly. A movie with no record has none.
+    exchange_halves_of:
+        The ``movie_id`` of the movie, to extract it with every setting that the project
+        records for it, the donor half and the acceptor half exchanged (#1953). A native fit
+        is made again on the exchanged halves; a map that the movie was extracted with is read
+        from ``/calibration`` with its two directions exchanged, so its file is not needed.
+        The channel recipes go with their halves. No other setting may be given beside it. A
+        movie pair, a movie with no recorded settings, and a file that holds another movie are
+        refused.
     cancel, on_stage:
         As for [`extract_movie`][] (#354). A cancelled run leaves the project as it was.
 
@@ -2786,6 +2800,13 @@ def reextract_movie(
         Every failure [`add_movie_to_project`][] reports, and a movie whose content is
         not in the project (append it instead).
     """
+    given = (options, tmap, tdat, map_path, acceptor_movie, map_optics, frame_steps)
+    others = (map_frame_steps, donor_recipe, acceptor_recipe, confirm_optics or None)
+    if exchange_halves_of is not None and any(v is not None for v in (*given, *others)):
+        raise ExtractionError(
+            "exchange_halves_of uses the settings that the project records for the movie; give "
+            "no other extraction setting beside it"
+        )
     options = options or ExtractOptions()
     project_path = Path(project_path)
     movie_path = Path(movie_path)
@@ -2805,14 +2826,22 @@ def reextract_movie(
             "(hold tether.project.lock.publish_lock and pass its check as publish_guard)"
         )
 
-    options, imported_map = _resolve_sources(
-        options,
-        tmap,
-        tdat,
-        map_path,
-        pair=acceptor_path is not None,
-        map_frame_steps=map_frame_steps,
-    )
+    if exchange_halves_of is None:
+        options, imported_map = _resolve_sources(
+            options,
+            tmap,
+            tdat,
+            map_path,
+            pair=acceptor_path is not None,
+            map_frame_steps=map_frame_steps,
+        )
+    else:
+        recorded = recorded_extraction(project_path, exchange_halves_of).exchanged()
+        options, imported_map = recorded.options, recorded.reg_map
+        donor_recipe, acceptor_recipe = recorded.donor_recipe, recorded.acceptor_recipe
+        map_optics, confirm_optics = recorded.map_optics, recorded.confirm_optics
+        # Only the names of these files are recorded, and none of them is read again.
+        tmap, tdat, map_path = recorded.tmap_name, recorded.tdat_name, recorded.map_name
     watch = _Watch(cancel, on_stage, imported=imported_map is not None)
     try:
         watch.start("read")
@@ -2821,13 +2850,22 @@ def reextract_movie(
         if exc is watch.stopped:
             raise
         raise ExtractionError(f"could not extract from {movie_path.name}: {exc}") from exc
-    movie_id = _held_movie_id(project_path, _row_sha256(identity), movie_path)
+    content = _row_sha256(identity)
+    held = _movie_ids_with_sha256(project_path, content)
+    if exchange_halves_of is not None and exchange_halves_of not in held:
+        raise ExtractionError(
+            f"{movie_path.name} is not the file that {exchange_halves_of} was extracted from: "
+            "its content differs"
+        )
+    movie_id = _held_movie_id(project_path, content, movie_path)
     frame_steps, steps_source = _reextract_frame_steps(
         project_path, movie_id, frame_steps, imported_map
     )
-    donor_recipe, acceptor_recipe, recorded_binding = _reextract_channel_recipes(
-        project_path, movie_id, donor_recipe, acceptor_recipe
-    )
+    recorded_binding: dict[str, str] = {}
+    if exchange_halves_of is None:  # else they are the recorded ones, and so is the split
+        donor_recipe, acceptor_recipe, recorded_binding = _reextract_channel_recipes(
+            project_path, movie_id, donor_recipe, acceptor_recipe
+        )
 
     extracted = _run_pipeline(
         movie_path,
@@ -2875,6 +2913,7 @@ def reextract_movie(
                 registration_map=extracted.reg_map,
                 settings=settings,
                 match_px=match_px,
+                halves_exchanged=exchange_halves_of is not None,
             )
             _record_generation_inputs(
                 stage,
@@ -2893,7 +2932,9 @@ def reextract_movie(
             # The corrections were read from the traces this generation replaces, so
             # corrected analysis waits for a new approval (#1284).
             mark_traces_replaced_in(stage, movie_id=movie_id, generation_id=record.generation_id)
-            _write_roles_origin(stage, movie_id, roles_from_file=_roles_from_file(tmap, map_path))
+            # After an exchange the user, and no file, says which half is the donor.
+            from_file = exchange_halves_of is None and _roles_from_file(tmap, map_path)
+            _write_roles_origin(stage, movie_id, roles_from_file=from_file)
             watch.check()  # the last one: the publish follows (#354)
     except ExtractionError:
         raise
@@ -2908,6 +2949,112 @@ def reextract_movie(
         project_path, extracted, movie_id, calibration_id, molecule_ids, map_path=map_path
     )
     return GenerationSummary(extraction=summary, generation=record)
+
+
+@dataclass(frozen=True)
+class RecordedExtraction:
+    """The settings that a project records for the active extraction of one movie (#1953).
+
+    ``reg_map`` is the map that the movie was split and registered with, or ``None`` for a
+    native fit, which a new extraction makes again. ``low_confidence`` says that the
+    registration was over its gate. ``tmap_name``, ``map_name`` and ``tdat_name`` are the
+    names of the files that the extraction read, for the record only.
+    """
+
+    options: ExtractOptions
+    reg_map: RegistrationMap | None = None
+    donor_recipe: ChannelRecipe | None = None
+    acceptor_recipe: ChannelRecipe | None = None
+    low_confidence: bool = False
+    map_optics: str | None = None
+    confirm_optics: bool = False
+    tmap_name: str | None = None
+    map_name: str | None = None
+    tdat_name: str | None = None
+
+    def exchanged(self) -> RecordedExtraction:
+        """Return the same settings with the donor half and the acceptor half exchanged."""
+        options = self.options
+        if self.reg_map is None:  # a map holds the split itself; the options do not name it
+            layout = options.channel_layout
+            options = (
+                replace(options, donor_side="right" if options.donor_side == "left" else "left")
+                if layout is None
+                else replace(options, channel_layout=layout.exchanged())
+            )
+        return replace(
+            self,
+            options=options,
+            reg_map=None if self.reg_map is None else self.reg_map.exchanged(),
+            donor_recipe=self.acceptor_recipe,
+            acceptor_recipe=self.donor_recipe,
+        )
+
+
+def recorded_extraction(project_path: str | os.PathLike[str], movie_id: str) -> RecordedExtraction:
+    """Return the settings of the movie's active extraction, as the project records them (#1953).
+
+    Raises [`ExtractionError`][] when they cannot give the same extraction again: the movie is
+    a movie pair, whose two files name the channels, or Tether did not extract it, or a
+    setting is missing from its record or does not read.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.imaging.calibrate import read_calibration  # noqa: PLC0415
+    from tether.io.generations import generation_inputs  # noqa: PLC0415
+
+    with h5py.File(project_path, "r") as f:
+        inputs = generation_inputs(f, movie_id)
+    profile = inputs["options"]
+    if "movie_pair" in profile:
+        raise ExtractionError(
+            "a movie pair has two files, not two halves; extract the pair again with the two "
+            "files exchanged"
+        )
+    if profile.get("pipeline") != "native":
+        raise ExtractionError(
+            "the project holds no extraction settings for this movie, so Tether cannot extract "
+            "it again as it was"
+        )
+    # Two settings came after the first projects, and their absence has one meaning.
+    values = {"channel_layout": None, "colocalization": inputs["colocalization"], **profile}
+    names = [f.name for f in fields(ExtractOptions)]
+    missing = [name for name in names if name not in values]
+    if missing:
+        raise ExtractionError(
+            f"the project does not record {', '.join(missing)} for this movie, so Tether cannot "
+            "extract it again as it was"
+        )
+    try:
+        values = {name: values[name] for name in names}
+        if values["channel_layout"] is not None:
+            # The record of the split, whose recipes are text; the profile's are not.
+            values["channel_layout"] = read_layout_record(project_path, movie_id)
+        recipes = profile.get(_CHANNEL_RECIPES) or {}
+        donor, acceptor = (
+            None if recipes.get(name) is None else ChannelRecipe.parse(str(recipes[name]))
+            for name in ("donor", "acceptor")
+        )
+        options = ExtractOptions(**values)
+        reg_map = read_calibration(project_path, inputs["map"]["calibration_id"])
+    except (ChannelLayoutError, ChannelRecipeError, KeyError, TypeError, ValueError) as exc:
+        raise ExtractionError(
+            f"the extraction settings recorded for this movie do not read: {exc}"
+        ) from exc
+    used = reg_map.provenance.get("map_file")
+    used = used if isinstance(used, dict) else {}
+    return RecordedExtraction(
+        options=options,
+        reg_map=None if profile.get("registration_source") == "native" else reg_map,
+        donor_recipe=donor,
+        acceptor_recipe=acceptor,
+        low_confidence=reg_map.low_confidence,
+        map_optics=used.get("movie_optics") or None,
+        confirm_optics=bool((used.get("reuse") or {}).get("optics_confirmed")),
+        tmap_name=profile.get("tmap_source"),
+        map_name=profile.get("map_source"),
+        tdat_name=profile.get("tdat_source"),
+    )
 
 
 def _reextract_frame_steps(

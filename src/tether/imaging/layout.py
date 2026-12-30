@@ -322,6 +322,21 @@ class ChannelLayout:
             )
         return donor_geom, acceptor_geom
 
+    def exchanged(self) -> ChannelLayout:
+        """Return the same split with the donor and the acceptor exchanged (#1953).
+
+        A recipe belongs to its part of the frame, so it goes with it.
+        """
+        half = self.kind != LAYOUT_RECTANGLES
+        return ChannelLayout(
+            kind=self.kind,
+            donor=self.acceptor if half else None,
+            donor_rect=self.acceptor_rect,
+            acceptor_rect=self.donor_rect,
+            donor_recipe=self.acceptor_recipe,
+            acceptor_recipe=self.donor_recipe,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Return the record as a JSON-ready dict (rectangles as lists, ``None`` when unused)."""
         return {

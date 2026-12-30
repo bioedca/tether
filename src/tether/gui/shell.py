@@ -3441,6 +3441,10 @@ class TetherShell:
         self.require(self._act_reopen_curation, "traces")
         self._act_reconcile_generation = menu.addAction("Reconcile trace &generations…")
         self._act_reconcile_generation.triggered.connect(self.show_generation_reconcile)
+        # The donor half and the acceptor half of a movie were exchanged (#1953).
+        self._act_swapped_halves = menu.addAction("The halves are swapped…")
+        self._act_swapped_halves.triggered.connect(lambda: self.correct_swapped_halves())
+        self.require(self._act_swapped_halves, "traces")
         # The entries above that keep their own slot show the key of their command too.
         self._key_actions += [
             (self._act_next_undecided, Command(CurationAction.NEXT_UNDECIDED)),
@@ -11598,6 +11602,29 @@ class TetherShell:
         if self._generation_page is not None:
             self._generation_page.dialog.close()
             self._generation_page = None
+
+    def correct_swapped_halves(self) -> bool:
+        """Extract the selected molecule's movie again with its halves exchanged (#1953).
+
+        Curation → The halves are swapped…. The question and the run are of
+        [`correct_swapped_halves`][tether.gui.extraction.correct_swapped_halves]. Refused, with
+        a status message, in a read-only project and while a task runs. Returns whether the
+        extraction started.
+        """
+        from tether.gui.extraction import SWAPPED_HALVES, correct_swapped_halves
+
+        writable = self._writable_project(SWAPPED_HALVES)
+        movie_id = None if writable is None else self._threshold_movie(None)
+        movie = None if movie_id is None else self._movie_by_id(SWAPPED_HALVES, movie_id)
+        if writable is None or movie is None:
+            return False
+        return correct_swapped_halves(
+            writable[0].path,
+            movie,
+            publish=self.publish_extraction,
+            status=self._status,
+            parent=self._window,
+        )
 
     def _confirm_carried(self, keys: list[str]) -> ConfirmResult | None:
         """Confirm carried molecules under the session's writer lock; ``None`` if refused."""

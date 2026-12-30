@@ -224,6 +224,9 @@ When the extraction ends, the **Extraction result** panel shows. Check four thin
       swapped. The line ends with what to change, in the words of the command line. On this page,
       `--donor-side right` is `right` in **Donor half**. Make the change and extract the movie
       again. With a channel map, check the channel order of the map.
+      In place of these steps, you can also
+      [exchange the halves from Curate](#correct-a-movie-whose-halves-are-swapped). That keeps
+      your settings and your labels, with a channel map too.
     - `Donor side, inconclusive:`. The check cannot decide, which is usual with low FRET, with no
       acceptor or with few molecules. Do
       [the check on a few traces](#when-the-donor-side-check-cannot-decide).
@@ -401,14 +404,55 @@ When the donor bleaches first, both traces fall together.`
    other trace falls later.
 3. Look at the first step. One trace falls to background and stays there. The other trace
    rises at the same frame, and falls to background later. Then the trace that fell first is
-   the acceptor. If that trace is the one marked donor, the halves are swapped. Extract again
-   with the other half as the donor.
+   the acceptor. If that trace is the one marked donor, the halves are swapped.
+   [Correct them](#correct-a-movie-whose-halves-are-swapped).
 4. Some molecules cannot tell the halves apart. Look at another one when:
     - Both traces fall together. The donor bleached first.
     - A trace falls but does not stay at background. That can be a change of FRET state.
     - The other trace never reaches background. That can be a change of FRET state too.
 
 A conclusive result does not add the next check.
+
+### Correct a movie whose halves are swapped
+
+Do this when a project already holds a movie whose donor half and acceptor half are swapped. You
+keep your labels, and you set no extraction option again.
+
+1. Open the project in Curate, and select a molecule of the movie.
+2. Choose **Curation → The halves are swapped…**. The question names the movie and what becomes
+   stale.
+3. Click **Extract again**. You cannot change the project until the extraction ends. To stop it,
+   click **Cancel** in the status bar. The project then stays as it was, as when you
+   [cancel another extraction](#cancel-an-extraction). If you close the window during this
+   extraction, Tether does not cancel it. The project then holds the exchanged halves.
+4. The **Reconcile trace generations** window opens. Confirm the labels that Tether carried
+   ([how](curate-traces.md#after-a-movie-is-extracted-again)). They are proposed matches. In a
+   dense field, a label can be on a neighbor of its molecule. Confirm them one by one there.
+5. Correct and idealize the movie again. Its corrections and its idealizations are stale.
+
+Tether uses the settings that the project records for the movie, and exchanges only the two
+halves. A native map is fitted again. An imported map is read from the project, so you do not need
+its file. The movie file must be there, and its content must be the same. The extraction that you
+had stays in the project as an earlier
+[trace generation](../glossary.md#trace-generation).
+
+The donor spots are now in the other half of the frame. So Tether compares each new donor position
+with the acceptor position that the molecule had. It takes the two as one molecule when they are
+2 px apart or less. A molecule with no such partner is new and has no label.
+
+The number of a molecule can change, for example from `mol-0` to `mol-16`. Its label moves with
+it. The number is the place of the molecule in the project. Tether sorts the molecules of a movie
+by their brightness in the donor channel. Each new extraction of a movie can change the numbers,
+also those of the movies after it.
+
+The status bar gives the reason when Tether refuses the action:
+
+- The project is read-only, or a background task runs.
+- The movie file is missing. If it moved, choose **Curation → Locate movie…**. If it moved while
+  the project was open, open the project again first.
+- The movie is a movie pair. Extract the pair again with the two files exchanged.
+- The project holds no extraction settings for the movie, as for some imported projects.
+- The new native map is over the registration gate, and the earlier one was not.
 
 ### Make a channel map in the application
 

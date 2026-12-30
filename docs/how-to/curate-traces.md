@@ -1248,6 +1248,10 @@ A new map, channel geometry or extraction option can make you extract a movie ag
 that did not move keeps its key. Its label, category, analysis window and your tags move to it
 with the mark **carried**. Every fit and correction of the movie becomes stale.
 
+If only the donor half and the acceptor half are swapped, choose
+**Curation → The halves are swapped…**. Tether then extracts the movie again for you
+([steps](extract-traces.md#correct-a-movie-whose-halves-are-swapped)).
+
 To see what moved, open the project and choose **Curation → Reconcile trace generations…**.
 The page lists each movie extracted again, in three groups:
 
@@ -1261,9 +1265,14 @@ Check **Show only the carried molecules** to hide the other two groups. To see t
 carried or new molecule, double-click it. You can also select it and click **Open in trace
 view**.
 
+A carried label is a proposed match, not a verified molecule. Tether matches the molecules by the
+positions of their spots. Where spots are close together, a label can be on the wrong molecule.
+So in a dense field, open the molecules and confirm them one by one.
+
 Click **Confirm selected** for the molecules you selected. Click **Confirm all carried** for
-every molecule that waits. A confirmation removes the mark and records your curator name and
-the time. The label does not change.
+every molecule that waits. Tether then says again that the matches are not verified, and asks you
+first. A confirmation removes the mark and records your curator name and the time. The label does
+not change.
 
 A carried label does not train the quality ranker until you confirm it. An accept or a reject
 of the molecule confirms it too. `tether status` prints the counts of the three groups.

@@ -5,7 +5,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # 0136 — A new extraction of a movie is a new trace generation, and the previous one is archived unchanged
 
-- **Status:** accepted; amended 2026-11-23 by #1284 (item 10: the refit membership, the condition across an empty generation, corrected analysis after a generation) and 2026-12-25 by #2221 (item 11: a refit with a shared key)
+- **Status:** accepted; amended 2026-11-23 by #1284 (item 10: the refit membership, the condition across an empty generation, corrected analysis after a generation), 2026-12-25 by #2221 (item 11: a refit with a shared key) and 2026-12-27 by #1953 (item 12: an exchange of the donor half and the acceptor half)
 - **Date:** 2026-11-19
 - **Deciders:** bioedca (issue #921 approved 2026-11-19; cards C5 option A and A1 option B, 2026-11-14)
 - **PRD anchor:** §5 (data model), §9.1 (additive-only schema), §7.1, §7.5 (FR-ML), §11.2
@@ -173,6 +173,29 @@ when a project is copied without its siblings, as ADR-0126 found for jobs.
     member was fitted on. The stored `input_hash` of the member shows this: it covers the trace, the
     window and the applied corrections. Otherwise the member counts as moved: the refit leaves it
     out and names its key, as in item 10. With no shared key, nothing changes.
+12. **Amendment (#1953, 2026-12-27): an exchange of the donor half and the acceptor half.** When a
+    movie is extracted again because its halves were swapped, its new donor half is the previous
+    acceptor half. A new `donor_xy` is then never near a previous `donor_xy` in the camera frame,
+    and item 4 would carry no label. `write_generation` finds the exchange from the two `/movies`
+    rows: the part of the frame of each new channel shares more pixels with the other previous
+    channel than with its own. The action that exchanges the halves tells `write_generation` that
+    it did, so a map that cuts one channel so wide that it holds the other one is covered too.
+    A movie pair is never an exchange: its channels are two files, whose
+    order is in the content hash. After an exchange, a new `donor_xy` is compared with the previous
+    `acceptor_xy`, each mapped to the camera frame by its own channel geometry. All the other rules
+    of item 4 hold. Only the default distance is different: 2 px (`EXCHANGED_MATCH_PX`), not 0.5 px.
+    The previous position is where the map put the acceptor, and the new one is the spot that was
+    detected there, so the two differ by the residual of the registration. The distance was chosen
+    from simulated extractions with a known truth. In eight of them (73 to 151 molecules, RMS 0.55
+    to 0.7 px, 915 molecules together), 0.5 px matched 410 molecules, 1 px 863, 2 px 914, and 3 px
+    all 915. A wider distance gives more labels to a wrong neighbor. In those fields, 2 px gave none
+    and 3 px gave 1. In denser fields (spots at least 6 px apart, 906 molecules), 2 px matched 871
+    with 5 wrong, and 3 px matched 906 with 6 wrong. Where spots are as close as 4 px (608
+    molecules), 2 px matched 551 with 11 wrong, and 3 px matched 608 with 27 wrong. So the
+    maintainer chose 2 px: it keeps almost every label of a usual field, and in a very dense one a
+    person labels some molecules again. Every carried label waits for a person to confirm it
+    (item 7). `match_px` still replaces the default, and the value used is stored. Nothing changes
+    for another extraction.
 
 ### Consequences
 
@@ -192,7 +215,8 @@ when a project is copied without its siblings, as ADR-0126 found for jobs.
   (#354) and the extraction queue (#645) call `reextract_movie` for a movie the project holds.
 - Tests: `tests/test_trace_generations.py`, the backup-and-migrate test of oracle (f) among them; `scripts/dump_schema.py --check` with the regenerated
   golden; `tests/test_generation_follow_ups.py` for the amendment of item 10;
-  `tests/test_project_idealize.py` for the amendment of item 11.
+  `tests/test_project_idealize.py` for the amendment of item 11;
+  `tests/test_generation_exchange.py` for the amendment of item 12.
 
 ## More information
 

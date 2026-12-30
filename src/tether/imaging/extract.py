@@ -93,6 +93,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ACCEPTOR_DETECTED_NOT_RECORDED",
+    "EXCHANGED_MATCH_PX",
     "MOLECULE_KEY_QUANTUM_PX",
     "MovieMetadata",
     "MoleculeTraces",
@@ -115,6 +116,12 @@ __all__ = [
 #: distinct molecules of one movie, yet absorbs float-repr jitter so the same
 #: molecule re-extracted (or carried into a split/subset file) hashes identically.
 MOLECULE_KEY_QUANTUM_PX = 0.1
+
+#: The ``match_px`` of [`write_generation`][] when the donor half and the acceptor half were
+#: exchanged (#1953; ADR-0136, registered in PRD §11.2). The previous position is where the map
+#: put the acceptor, not a detected spot, so ``GENERATION_MATCH_PX`` is too small. In simulated
+#: movies, 2 px found almost every molecule, and 3 px gave more labels to a wrong neighbor.
+EXCHANGED_MATCH_PX = 2.0
 
 #: The float storage dtype for cached traces + patches (the raw/corrected/background
 #: arrays are deliberately redundant, PRD §5.1; ``float32`` halves the store and is
@@ -832,17 +839,46 @@ def _remove_molecule_block(f: Any, rows: slice) -> None:
             _remove_rows(dataset, rows)
 
 
-def _frame_xy(donor_xy: np.ndarray, movie_row: Any) -> np.ndarray:
-    """Return donor positions in the raw camera frame, by the movie row's donor geometry."""
+def _frame_xy(xy: np.ndarray, movie_row: Any, channel: str = "donor") -> np.ndarray:
+    """Return a channel's positions in the raw camera frame, by the movie row's geometry."""
     from tether.imaging.split import channel_xy_to_frame  # noqa: PLC0415
 
     return channel_xy_to_frame(
-        donor_xy,
+        xy,
         frame_shape=(int(movie_row["height"]), int(movie_row["width"])),
-        crop=np.asarray(movie_row["donor_crop"]),
-        rotation_deg=int(movie_row["donor_rotation_deg"]),
-        flip=np.asarray(movie_row["donor_flip"]),
+        crop=np.asarray(movie_row[f"{channel}_crop"]),
+        rotation_deg=int(movie_row[f"{channel}_rotation_deg"]),
+        flip=np.asarray(movie_row[f"{channel}_flip"]),
     )
+
+
+def _halves_exchanged(previous_movie: Any, new_movie: Any) -> bool:
+    """Whether the new donor half is the previous acceptor half, and the other way round.
+
+    Each channel's part of the raw camera frame is read from the two ``/movies`` rows
+    (#1953). The halves are exchanged when each new part shares more pixels with the other
+    previous part than with its own. This is for a movie with both channels in each frame: the
+    parts of a movie pair are of two files, so where they lie says nothing.
+    """
+
+    def part(row: Any, channel: str) -> tuple[np.ndarray, np.ndarray]:
+        crop = np.asarray(row[f"{channel}_crop"], dtype=np.int64)
+        if not crop.any():  # the stored form of the whole frame, before any rotation
+            size = np.array([float(row["width"]), float(row["height"])])
+            return np.zeros(2), size - 1.0
+        y1, x1, y2, x2 = crop
+        corners = _frame_xy(np.array([[0.0, 0.0], [x2 - x1, y2 - y1]]), row, channel)
+        return corners.min(axis=0), corners.max(axis=0)
+
+    def shared(new_channel: str, previous_channel: str) -> float:
+        low, high = part(new_movie, new_channel)
+        other_low, other_high = part(previous_movie, previous_channel)
+        sides = np.minimum(high, other_high) - np.maximum(low, other_low) + 1.0
+        return float(np.prod(np.clip(sides, 0.0, None)))
+
+    return shared("donor", "acceptor") > shared("donor", "donor") and shared(
+        "acceptor", "donor"
+    ) > shared("acceptor", "acceptor")
 
 
 def _carry_from_previous(
@@ -853,6 +889,7 @@ def _carry_from_previous(
     *,
     previous_movie: Any,
     new_movie: Any,
+    exchanged: bool = False,
     earlier_conditions: set[str] | None = None,
 ) -> tuple[list[str], np.ndarray]:
     """Give each molecule of ``rows`` that did not move its previous key and curation.
@@ -866,6 +903,8 @@ def _carry_from_previous(
     its own donor sub-image, so it is first mapped back through that generation's donor
     crop, rotation and flip (``previous_movie`` and ``new_movie`` are the two
     ``/movies`` rows), and a changed geometry does not pair two different molecules.
+    With ``exchanged`` (see ``_halves_exchanged``) the new donor half is the previous acceptor
+    half, so a new donor position is compared with the previous ``acceptor_xy`` (#1953).
     When every previous molecule of the movie has one ``condition_id`` (a validated
     condition, a re-keyed one included), the new molecules take it too: the condition is
     a property of the movie, not an input of the extraction. A previous generation with no
@@ -885,8 +924,9 @@ def _carry_from_previous(
         if earlier_conditions is not None and len(earlier_conditions) == 1:
             rows["condition_id"] = next(iter(earlier_conditions))
         return carried, matched
+    channel = "acceptor" if exchanged else "donor"
     pairs = match_previous(
-        _frame_xy(previous["donor_xy"], previous_movie),
+        _frame_xy(previous[f"{channel}_xy"], previous_movie, channel),
         _frame_xy(rows["donor_xy"], new_movie),
         match_px=match_px,
     )
@@ -977,6 +1017,7 @@ def write_generation(
     registration_map: RegistrationMap | None = None,
     settings: Mapping[str, Any] | None = None,
     match_px: float | None = None,
+    halves_exchanged: bool = False,
 ) -> tuple[Generation, list[str]]:
     """Write a new generation of a movie the project already holds (#921, ADR-0136).
 
@@ -996,6 +1037,14 @@ def write_generation(
     (ADR-0165), and its key is recorded as carried. An unmatched molecule gets a
     camera-position key. If an earlier generation already held that key, the new key also
     names its generation.
+
+    When the donor half and the acceptor half of the frame are exchanged between the two
+    generations (#1953), the same molecule has its new donor position in the half where its
+    acceptor was. A new donor position is then compared with the previous acceptor position,
+    and ``match_px`` defaults to `EXCHANGED_MATCH_PX`. ``halves_exchanged`` says that the
+    caller made that exchange. Without it, the two halves are compared by where they lie, and
+    two halves of which one holds the other are then no exchange.
+
     Corrections, bleach frames and the ML class start again from their not-computed
     sentinels (ADR-0016). A feature cache with a row for a previous molecule is dropped.
 
@@ -1037,8 +1086,7 @@ def write_generation(
     )
     from tether.io.schema import TABLE, assert_is_compatible_project  # noqa: PLC0415
 
-    match_px = GENERATION_MATCH_PX if match_px is None else float(match_px)
-    if not np.isfinite(match_px) or match_px < 0:
+    if match_px is not None and (not np.isfinite(match_px) or match_px < 0):
         raise ValueError(f"match_px must be a finite distance >= 0, got {match_px!r}")
     project_path = Path(project_path)
     _refuse_unstaged_migration(project_path, assert_is_compatible_project(project_path))
@@ -1066,6 +1114,15 @@ def write_generation(
         previous_molecules = f["molecules"][TABLE][old_rows]
         movie_row = _build_movie_row(movie)
         movie_row["frame_time"] = stored_movie["frame_time"]
+        # The content hash of a pair names its two files in order, so they never change places.
+        pair = any(
+            "movie_pair" in profile
+            for profile in (previous.inputs.get("options") or {}, settings or {})
+        )
+        exchanged = halves_exchanged or (not pair and _halves_exchanged(stored_movie, movie_row[0]))
+        if match_px is None:
+            match_px = EXCHANGED_MATCH_PX if exchanged else GENERATION_MATCH_PX
+        match_px = float(match_px)
         rows, mol_ids = _build_molecule_rows(movie, molecules, parsed, tags, traces.n_frames)
         carried, matched = _carry_from_previous(
             previous_molecules,
@@ -1074,6 +1131,7 @@ def write_generation(
             match_px,
             previous_movie=stored_movie,
             new_movie=movie_row[0],
+            exchanged=exchanged,
             earlier_conditions=(
                 None if previous_molecules.shape[0] else _archived_conditions(f, movie.movie_id)
             ),
