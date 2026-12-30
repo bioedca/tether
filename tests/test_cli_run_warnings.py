@@ -54,6 +54,7 @@ from tether.services.import_movies import (  # noqa: E402
 )
 from tether.services.maps import MapCheckResult, MapCreateResult  # noqa: E402
 from tether.services.notices import apparent_e_warning  # noqa: E402
+from tether.services.plots import PlotOutcome  # noqa: E402
 
 APPARENT_E = f"  warning: {apparent_e_warning()}."
 SWAPPED = DonorSideCheck("swapped", n_molecules=12, n_consistent=1, n_swapped=9)
@@ -172,12 +173,9 @@ def _plotted(refit: str | None, *warnings: str, left: tuple[Path, ...] = ()) -> 
     files = SimpleNamespace(
         stem=Path("fig"), paths={}, data_paths={}, provenance_path=Path("fig.provenance.json")
     )
-    outcome = SimpleNamespace(
-        plot_id="p", staleness=(), frame_times=(), molecules=(), warnings=warnings
-    )
     return SimpleNamespace(
         files=files,
-        outcome=outcome,
+        outcome=PlotOutcome("p", warnings=warnings),
         composition=SimpleNamespace(project_path="one.tether", efficiency="corrected"),
         rules={},
         snapshot=None,
