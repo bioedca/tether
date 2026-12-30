@@ -355,8 +355,8 @@ def run_map_check(args: argparse.Namespace) -> int:
     """Handle ``tether map check``: ``0`` usable, ``1`` not usable, ``2`` not readable."""
     from tether.cli import _print_result_warnings  # noqa: PLC0415, PLC2701 - one rule (#2561)
 
-    request = map_check_request(args)
     try:
+        request = map_check_request(args)
         result: MapCheckResult = run_service(request)
     except CommandFailed as exc:
         print(f"tether map check: {exc}", file=sys.stderr)

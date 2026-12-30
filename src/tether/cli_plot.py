@@ -151,8 +151,8 @@ def run_plot(args: argparse.Namespace) -> int:
     )
     from tether.services.plots import APPARENT_E_PLOTS  # noqa: PLC0415
 
-    request = plot_request(args)
     try:
+        request = plot_request(args)
         result: PlotResult = run_service(request)
     except (RequestRefused, CommandFailed) as exc:
         print(*_printable_lines([f"tether plot: {exc}"]), file=sys.stderr)

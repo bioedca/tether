@@ -335,8 +335,10 @@ def _result_warnings(request: Request, result: object) -> list[str]:
     cannot differ: ``warnings`` of the command's [`_Route`][] makes the lines. A command with
     no such rule, and a step with no result, have none.
     """
-    rule = _ROUTES[request.COMMAND].warnings
-    return [] if rule is None or result is None else _printable_lines(rule(request, result))
+    route = _ROUTES.get(request.COMMAND)
+    if route is None or route.warnings is None or result is None:
+        return []
+    return _printable_lines(route.warnings(request, result))
 
 
 def _print_result_warnings(request: Request, result: object) -> None:
@@ -1849,8 +1851,8 @@ def _run_each_condition(args: argparse.Namespace) -> int:
 
     ``1`` when a condition that has molecules was not saved. The saved models stay.
     """
-    request = _each_condition_request(args)
     try:
+        request = _each_condition_request(args)
         result: ConditionFitsResult = run_service(request)
     except (RequestRefused, SidecarUnavailable, CommandFailed) as exc:
         print(f"tether idealize: {exc}", file=sys.stderr)
@@ -2607,8 +2609,8 @@ def _open_composition_warnings(
 
 def _run_open_composition(args: argparse.Namespace) -> int:
     """Handle ``tether open-composition``; exit 1 when a series cannot be drawn."""
-    request = _open_composition_request(args)
     try:
+        request = _open_composition_request(args)
         result: OpenCompositionResult = run_service(request)
     except RequestRefused as exc:
         print(f"tether open-composition: {exc}", file=sys.stderr)
