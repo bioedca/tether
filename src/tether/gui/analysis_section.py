@@ -2559,6 +2559,8 @@ class AnalysisSection:
         self._layer_models_box.setChecked(per_layer)
         self._model_label.setText(_MODEL_LABELS[per_layer])
         self._pinned_model = None
+        if per_layer != was:
+            self._model_change = None  # its words are those of the form before
         if per_layer or not was:
             return
         name, states = self._shared
@@ -3182,7 +3184,7 @@ class AnalysisSection:
         assert self._project is not None
         spec = plot_spec(outcome.plot_id)
         names = {s.label: s.model.name if s.model else None for s in self._series}
-        if not self._per_layer:
+        if not self._per_layer or not spec.needs_model:
             names = dict.fromkeys(names, self.model_name)
         fitted = outcome.drawn and spec.id in _FITTED_ONLY and None not in names.values()
         rows_of = {

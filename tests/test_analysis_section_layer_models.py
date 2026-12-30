@@ -200,6 +200,9 @@ def test_a_new_fit_changes_no_layer_and_a_fit_again_names_the_layer(page, store)
     page.refresh()
     assert _models(page) == ["of-mut", "second"]
     assert page.model_change_text == "The project has a new fit, model fresh. No layer uses it."
+    page.layer_models_box.click()  # the words are of the other form, so they go
+    assert page.model_change_text is None
+    page.layer_models_box.click()
     _select(page, 1)
     page.set_model("fresh")
     assert page.model_change_text is None
