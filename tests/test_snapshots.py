@@ -329,6 +329,14 @@ def test_two_series_with_one_label_have_their_own_numbers(owner, tmp_path) -> No
         assert tuple(m.elsewhere for m in out.outcome.molecules) == counts
         assert out.snapshot.elsewhere() == counts
 
+    # With each fit stale, the figure reads no molecule that tells which of the two it was.
+    _edit(project.path, "molecules", analysis_window=[(1, 7)] * 4)
+    again = sets.freeze_analysis_set(project, group.version.set_id, ME)
+    composition = _composition(project, again.series()[1], plot=TDP, model_name=MODEL)
+    out = _export(project, composition, tmp_path / "out")
+    assert out.outcome.molecules[0].molecule_ids == ()
+    assert out.snapshot.elsewhere() == (out.outcome.molecules[0].elsewhere,) == (4,)
+
 
 def test_a_figure_of_a_set_in_one_project_has_the_footer_it_had(owner, tmp_path) -> None:
     project, keys = owner

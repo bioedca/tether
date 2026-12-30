@@ -215,10 +215,12 @@ class ResultSnapshot:
         for drawn, series in zip(self.recipe["series"], self.series, strict=True):
             molecules = version.molecules
             if drawn["of"] is not None:
-                # A group can have the label of a condition: take the one that was read.
+                # A group can have the label of a condition: take the one that was read. When
+                # nothing was read, it is the last one, which ``tether plot --set`` draws.
                 read = set(series.molecule_ids)
+                named = [part.molecules for part in version.series() if part.label == drawn["of"]]
                 molecules = max(
-                    (part.molecules for part in version.series() if part.label == drawn["of"]),
+                    reversed(named),
                     key=lambda rows: len(read.intersection(m.molecule_id for m in rows)),
                 )
             counts.append(sum(m.project != self.recipe["project"] for m in molecules))
