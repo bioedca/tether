@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from tether.gui.jobs_panel import elapsed_text, indicator_text
-from tether.gui.tasks import JobLog, TaskOutcome, TaskRunner, TaskState
+from tether.gui.tasks import JobLog, TaskCancelled, TaskOutcome, TaskRunner, TaskState
 
 
 class _Clock:
@@ -621,6 +621,83 @@ def test_the_window_lists_a_project_fit_and_its_cancel_stops_it(
         assert panel.rows()[0][3] == job.result_line
     finally:
         shell.close()
+
+
+@pytest.mark.gui
+def test_a_closed_window_cancels_an_extraction_but_no_other_job(
+    qapp, qtbot, tmp_path, monkeypatch
+) -> None:
+    """#2585: whichever action started the extraction. One that ended is left as it is.
+
+    The project fit goes to its end, also when an extraction ran before it in the window.
+    """
+    from types import SimpleNamespace
+
+    pytest.importorskip("h5py")
+    from test_shell_idealize_project import _Sidecar, _store
+    from tether.gui.idealize_project import ProjectFit
+    from tether.gui.shell import TetherShell
+    from tether.idealize.supervisor import ProbeResult
+    from tether.project import lock
+    from tether.services import idealize as idealize_service
+
+    sidecar = _Sidecar()
+    gate = sidecar.gate = threading.Event()
+    monkeypatch.setattr(idealize_service, "_runner", sidecar)
+    monkeypatch.setattr(idealize_service, "_probe", lambda _s: ProbeResult(True, "fake"))
+    monkeypatch.setattr(idealize_service, "sidecar_problem", lambda *_args: None)
+    project, _keys = _store(tmp_path)
+    added = SimpleNamespace(reconciliation=None)
+    tokens: list = []
+
+    def extraction(_guard, *, cancel, progress):  # the write itself is a stand-in
+        tokens.append(cancel)
+        started.set()
+        assert gate.wait(timeout=20)
+        cancel.raise_if_cancelled()
+        return added
+
+    def open_window():
+        shell = TetherShell()
+        qtbot.addWidget(shell.window)
+        assert shell.load_project(project.path) is not None
+        return shell
+
+    def released() -> bool:
+        return lock.read_lock(project.path) is None
+
+    # A window that closes during the extraction.
+    started = threading.Event()
+    shell = open_window()
+    try:
+        task = shell.publish_extraction("Extraction", extraction, lambda _end: "ended")
+        assert started.wait(timeout=20)
+        shell.close()
+        assert task.cancel_requested and not task.done and not released()
+    finally:
+        gate.set()
+        shell.close()
+    with pytest.raises(TaskCancelled):
+        task.future.result(timeout=20)
+    qtbot.waitUntil(released, timeout=10_000)
+
+    # A window that closes during a project fit, after an extraction that ended.
+    shell = open_window()
+    try:
+        ended = shell.publish_extraction("Extraction", extraction, lambda _end: "ended")
+        qtbot.waitUntil(lambda: not shell.is_idealizing, timeout=20_000)
+        gate.clear()
+        assert shell.idealize_project(ProjectFit())
+        fit = shell._idealize_future
+        assert sidecar.started.wait(timeout=20)
+        shell.close()
+        assert not fit.done() and not released()
+    finally:
+        gate.set()
+        shell.close()
+    fit.result(timeout=20)  # no TaskCancelled
+    assert ended.future.result() is added and not tokens[1].cancelled
+    qtbot.waitUntil(released, timeout=10_000)
 
 
 @pytest.mark.gui

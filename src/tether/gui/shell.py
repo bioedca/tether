@@ -1293,6 +1293,8 @@ class TetherShell:
         self._jobs = JobLog(project=lambda: self._project_path, identity=_file_identity)
         # The open "Idealize project…" dialog, retained while it shows, or None.
         self._idealize_dialog: Any | None = None
+        # The extraction into the open project that runs now: closing the window cancels it.
+        self._extraction_write: BackgroundTask | None = None
         # Whether Analyze's **Idealize now…** opened it: its plot then reads the new model.
         self._idealize_for_plot = False
         # The open "Threshold-reject…" dialog (#643), retained while it shows, or None.
@@ -3168,6 +3170,7 @@ class TetherShell:
             project._assert_held_lock(expected_nonce=nonce)
 
         def finished(outcome: TaskOutcome) -> None:
+            self._extraction_write = None
             line = done(outcome)
             # A lost lock turns the window read-only here. After a write that succeeded, the
             # project is then opened anew below, so the window still shows the grown file.
@@ -3193,7 +3196,9 @@ class TetherShell:
             go_to=CURATE_SECTION,
             cancellable=True,
         )
-        return self._tasks.active if started else None
+        if started:
+            self._extraction_write = self._tasks.active
+        return self._extraction_write if started else None
 
     def open_in_curate(self, path: str | PathLike[str]) -> Project | None:
         """Open the ``.tether`` at ``path`` and show it in Curate, first molecule selected.
@@ -13647,6 +13652,11 @@ class TetherShell:
         self._curation_project = None
         self._set_read_only_reason(None)
         self._set_conflict_copy_warning(None)
+        # An extraction into the project is cancelled, whichever action started it: it stops
+        # after the stage it is in, and the project stays as it was (#354, #2585).
+        if self._extraction_write is not None:
+            self._extraction_write.cancel()
+            self._extraction_write = None
         # A running fit is abandoned (its result is discarded): the service stops its
         # poll timer and restores the wait cursor it set, so it never leaks past close.
         self._tasks.abandon()

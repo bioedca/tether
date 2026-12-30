@@ -251,23 +251,29 @@ def test_a_cancel_from_the_status_bar_leaves_the_project_as_it_was(
     assert read_generation(shell.project_path, movie_id).generation.generation == 2
 
 
-def test_a_window_that_closes_during_the_run_lets_it_end(
+def test_a_window_that_closes_during_the_run_cancels_it(
     section_shell, qtbot, tmp_path, asked, monkeypatch
 ) -> None:
+    """The project is as it was, and stays locked until the work has ended (#2585)."""
+    from tether.gui.tasks import TaskCancelled
+
     shell = section_shell("curate", project=_project_with_a(tmp_path))
-    path, movie_id = shell.project_path, _movie_id(shell.project_path)
+    path = shell.project_path
+    before = path.read_bytes()
     extracted, go = _hold_after(monkeypatch, "_run_pipeline")
     assert _start(shell) is True
     future = shell._idealize_future
     try:
         qtbot.waitUntil(extracted.is_set, timeout=20_000)
         shell.close()
+        assert not future.done()
         assert lock.read_lock(path) is not None  # held until the work has ended
     finally:
         go.set()
-    assert future.result(timeout=20).appended is False
+    with pytest.raises(TaskCancelled):
+        future.result(timeout=20)
     qtbot.waitUntil(lambda: lock.read_lock(path) is None, timeout=10_000)
-    assert read_generation(path, movie_id).generation.generation == 2
+    assert path.read_bytes() == before
     _no_stage_left(path)
 
 
