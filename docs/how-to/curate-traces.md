@@ -303,9 +303,10 @@ The entry for rejected molecules is the rejected bin. It gives their number, for
 **Rejected bin (3)**. A reject is never a deletion. To get a molecule
 back from the bin, select it and click **Un-reject selected**.
 
-**Exclude rejected** under the box is on when the window opens. When it is on, the Analyze
-plots and **Idealize project…** leave the rejected molecules out. Clear it to include
-them. The box changes only those. It changes no label, no row of the list and no filter.
+The Analyze plots and **Idealize project…** leave the rejected molecules out. To include them,
+clear **Leave rejected molecules out of analysis** in the
+[**Analyze** section](analyze.md) or in the
+[**Idealize project** dialog](idealize.md#fit-the-whole-project-in-the-application).
 
 When no molecule is undecided, the status bar reads `No undecided molecule is left`. When the box hides the undecided molecules, the status bar says how many it hides.
 

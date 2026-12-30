@@ -15,7 +15,9 @@ these:
 - A smaller project to send a collaborator.
 
 To save a plot as a figure, use [**Export figure…**](analyze.md#export-the-figure) in the
-**Analyze** section.
+**Analyze** section. The command
+[`tether plot`](analyze.md#draw-a-saved-composition-from-the-command-line) writes the same figure
+from a saved composition.
 
 ## Before you start
 

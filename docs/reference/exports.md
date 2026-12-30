@@ -71,11 +71,14 @@ The first three also have a command. `tether export table`, `tether export trace
 `export_subset_tether`, with one flag for each parameter ([`tether export`](../cli.md#tether-export)).
 The file is the same.
 
-`export_figure` has no command. In the application, **File → Export** calls the first three
-functions, and [**Export figure…**](../how-to/analyze.md#export-the-figure) in **Analyze** calls
-`export_figure` through `tether.services.exports.export_plot`. Its kind string is `plot:` and the
-id of the plot, for example `plot:population_dwell_times`. Each snippet on this page is the Python call. The
-[how-to page](../how-to/export-results.md) gives the commands first.
+[`tether plot`](../cli.md#tether-plot) calls `export_figure` for a saved plot composition. In the
+application, **File → Export** calls the first three functions, and
+[**Export figure…**](../how-to/analyze.md#export-the-figure) in **Analyze** calls `export_figure`.
+The command and the application both call it through `tether.services.exports.export_plot`. Its
+kind string is `plot:` and the id of the plot, for example `plot:population_dwell_times`.
+
+Each snippet on this page is the Python call. The [how-to page](../how-to/export-results.md) gives
+the commands first.
 
 The tMAVEN hand-off (`tether.project.handoff.hand_off_to_tmaven`, which the GUI can start) also
 writes a file, an SMD-HDF5. It is an *interchange* step with a return path, not an export. It does
@@ -1312,6 +1315,7 @@ The next section says which export also stores a result snapshot.
 It calls `export_figure` with `data_csv=True`, and it stores a **result snapshot** in the project
 that owns the set ([#943](https://github.com/bioedca/tether/issues/943)). The files and the
 snapshot are written together, or not at all. The caller holds the writer lock of that project.
+[`tether plot`](../cli.md#tether-plot) calls it when you give `--set`.
 
 `composition` is a `tether.services.compositions.PlotComposition`. The selection of each of its
 series is a frozen version, or one series of it. `actor` is a

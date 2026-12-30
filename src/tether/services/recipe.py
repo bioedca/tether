@@ -60,6 +60,7 @@ from tether.services.deposit import (
     DepositStatusResult,
     DepositUploadResult,
 )
+from tether.services.exports import PlotRequest
 from tether.services.package import PackageCheckResult, PackageVerifyResult
 from tether.services.scan import (
     ScanFitRequest,
@@ -115,6 +116,7 @@ _POLICY_ACTOR = {
     "finish-review": "finish a review",
     "finish-curation": "finish curation",
     "reopen-curation": "reopen curation",
+    "plot": "save a result snapshot",
     "set create": "make an analysis set",
     "set add": "change an analysis set",
     "set remove": "change an analysis set",
@@ -408,12 +410,20 @@ def _check_step(number: int, data: Any, folder: Path, policy_source: str | None)
         request = request_from_mapping(request_data, entry.request_type)
     except RequestError as exc:
         raise RecipeError(f"{where}: {exc}") from exc
-    if name in _POLICY_ACTOR and getattr(request, "policy", None) is None:
+    if name in _POLICY_ACTOR and request.writes_project() and request.policy is None:
         # ADR-0102 §4: a recipe records its rule, never a person who did not finish (#931);
-        # a finished or reopened curation is recorded the same way (#1927, ADR-0171).
+        # a finished or reopened curation is recorded the same way (#1927, ADR-0171), and so
+        # is the result snapshot of a plot of an analysis set (#659).
         raise RecipeError(
             f"{where}: a recipe cannot {_POLICY_ACTOR[name]} for a person; give the step's "
             "'policy' field the text of the rule it follows"
+        )
+    if isinstance(request, PlotRequest) and request.writes_project() and not request.project:
+        # The composition names the project, but an earlier step can write that file. The run
+        # stores the job of the step in the project, so the recipe must name it (#659).
+        raise RecipeError(
+            f"{where}: a plot of an analysis set writes its project; give the step's 'project' "
+            "field the path of the project"
         )
     policy = None
     if "policy" in data:

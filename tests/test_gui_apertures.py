@@ -76,7 +76,7 @@ def _wait(qtbot, tab) -> None:
 @pytest.mark.gui
 @needs_qt
 def test_the_view_is_part_of_the_prepare_page(page) -> None:
-    assert page.view_names == ["&Stages", "&Apertures and background"]
+    assert page.view_names == ["&Stages", "&Apertures and background", "&Queue"]
     assert page.views.currentIndex() == 0
     page.show_view(1)
     assert page.views.currentWidget() is page.apertures.widget

@@ -37,7 +37,8 @@ one layer, *All molecules*, so the first plot is drawn with no further action; c
 molecules* from *Add selection* while that untouched default is the only layer keeps it
 rather than adding a copy. Until a project records a curation rule (#1927) the default is the
 population every plot reads today, and the page names it in words: the accepted and
-undecided molecules, the rejected ones left out while *Exclude rejected* is on. Under the
+undecided molecules, the rejected ones left out while
+*Leave rejected molecules out of analysis* is on. Under the
 figure, the **population line** says for each layer how many molecules it holds, which rule
 made it, and how many of them the plot draws; when the plot draws fewer, it gives each count
 left out with its reason — a rejected decision, no fit in the model, a stale fit, no valid
@@ -91,11 +92,19 @@ a series with stale members is drawn with a warning above the figure: its curves
 model's own fit, stale molecules included. A composition file keeps each series' choice
 (version 2, #1482); a version-1 file opens with every series leaving its stale fits out.
 
-**Rejected molecules** (#643). The plots leave them out while the shell's **Exclude rejected**
-box is on. A composition file keeps the choice (version 7, #1894): *Open composition…* draws
-the population the file was saved with, the box follows
-([`AnalysisSection.connect_include_rejected`][]), and the notice names the change. An older file
-opens with rejected molecules left out.
+**The model of the plot** (#2149). A line above the figure names the model that the plot reads,
+its number of states and the time of its fit ([`AnalysisSection.model_text`][]), so the choice
+that the page made after a restart shows too. When a new fit under the same name changed the
+plot, the line also gives the states and the time of the fit before. A composition file keeps
+the fit it was drawn with (version 8), and *Open composition…* says when the project has
+another one now.
+
+**Rejected molecules** (#643, #1962). The plots leave them out while the box **Leave rejected
+molecules out of analysis** under the layer list is on ([`AnalysisSection.rejected_box`][]). The
+**Idealize project** dialog has the same box, and the shell keeps the two on one choice
+([`AnalysisSection.connect_include_rejected`][]). A composition file keeps the choice (version 7,
+#1894): *Open composition…* draws the population the file was saved with, both boxes follow, and
+the notice names the change. An older file opens with rejected molecules left out.
 
 **Frame time** (#376, ADR-0124). A plot with a time axis or a rate takes each series' ``dt``
 from the verified frame times of its movies, read with the shell's ``_movie_frame_times``
@@ -203,9 +212,17 @@ from tether.services.compositions import (
     OpenCompositionResult,
     SaveCompositionRequest,
     SaveCompositionResult,
+    fit_text,
     series_text,
 )
-from tether.services.exports import error_text, export_plot, figure_files, figure_stem
+from tether.services.exports import (
+    error_text,
+    export_plot,
+    figure_files,
+    figure_stem,
+    files_left_behind,
+    left_behind_text,
+)
 from tether.services.notices import APPARENT_E_GUIDE, apparent_e_warning
 from tether.services.plots import (
     ALL_MOLECULES,
@@ -217,6 +234,7 @@ from tether.services.plots import (
     PRESET_TITLES,
     REGION_PLOTS,
     SETTING_LIMITS,
+    ModelFit,
     PlotOutcome,
     PlotSeries,
     PopulationRow,
@@ -226,6 +244,7 @@ from tether.services.plots import (
     footer_height,
     idealization_models,
     is_replaced_active_fit,
+    model_fit,
     new_active_fit,
     plot_region,
     plot_spec,
@@ -503,13 +522,21 @@ _FOOTER_TIP = (
 #: The width, in pixels, that the dialog of *Edit footer…* opens with (#946).
 _FOOTER_DIALOG_WIDTH = 560
 
-#: What the notice says when an opened composition changed the **Exclude rejected** box, by
-#: whether the file draws the rejected molecules (#1894).
+#: The box that decides whether the plots and the project fit read the rejected molecules (#643).
+#: The layer list and the **Idealize project** dialog each show it, on one choice (#1962).
+REJECTED_BOX_TEXT = "Leave rejected molecules out of analysis"
+
+#: The tooltip of that box.
+REJECTED_BOX_TIP = (
+    "When this is on, the Analyze plots and Idealize project leave out the molecules that you "
+    "rejected."
+)
+
+#: What the notice says when an opened composition changed that box, by whether the file draws
+#: the rejected molecules (#1894).
 _BOX_NOTICES = {
-    True: "Exclude rejected (in Curate and correct) is now off: this file draws rejected "
-    "molecules too.",
-    False: "Exclude rejected (in Curate and correct) is now on: this file leaves rejected "
-    "molecules out.",
+    True: f'"{REJECTED_BOX_TEXT}" is now off: this file draws rejected molecules too.',
+    False: f'"{REJECTED_BOX_TEXT}" is now on: this file leaves rejected molecules out.',
 }
 
 #: What the notice says when a layer control is used with no layer selected (#1975).
@@ -771,14 +798,15 @@ def undecided_rule_series(
     molecules a finish leaves out of each.
 
     **Finish curation** (#1927, ADR-0171) records, for each movie, whether its undecided
-    molecules are left out of plots or kept. Like the **Exclude rejected** filter, the rule
+    molecules are left out of plots or kept. Like the choice on rejected molecules, the rule
     applies when a layer is drawn: a series that holds undecided molecules a finish leaves
     out is drawn without them, and its layer row states the rule, for example "accepted
     only; 25 undecided left out". With no finish in force that leaves out or keeps an
     undecided molecule, the series come back as they are and no row says anything. The
     stored layers never change, so a saved composition keeps the molecules it names.
-    ``include_rejected`` is the opposite of **Exclude rejected**: the words then name the
-    rejected molecules the layer draws as well, for example "accepted and rejected".
+    ``include_rejected`` is the opposite of **Leave rejected molecules out of analysis**: the
+    words then name the rejected molecules the layer draws as well, for example "accepted and
+    rejected".
     """
     from tether.services.curation_finish import layer_rules  # noqa: PLC0415
 
@@ -940,16 +968,10 @@ class SeriesPopulation:
             else ""
         )
         if self.include_rejected:
-            return (
-                f"{self.label}: {self.n} molecule(s) of every decision "
-                f"(Exclude rejected is off in Curate and correct){finished}"
-            )
+            return f"{self.label}: {self.n} molecule(s) of every decision, rejected too{finished}"
         text = f"{self.label}: {self.n} molecule(s), accepted and undecided"
         if self.rejected:
-            text += (
-                f"; {self.rejected} rejected left out "
-                "(Exclude rejected is on in Curate and correct)"
-            )
+            text += f"; {self.rejected} rejected left out"
         return text + finished
 
     def plot_text(self) -> str | None:
@@ -1178,6 +1200,12 @@ class AnalysisSection:
         self._unfitted: dict[str, int] = {}
         # The model an **Idealize now…** fit changed the plot to, and the one before (#1978).
         self._model_change: tuple[str, str] | None = None
+        # The fit that the last draw of a model's plot read, its model, the fit that each model
+        # had then, and a model that has another fit since, with the one before (#2149).
+        self._fit: ModelFit | None = None
+        self._fit_model: str | None = None
+        self._fits_read: dict[str, ModelFit] = {}
+        self._refit: tuple[str, ModelFit] | None = None
         # For the states that a plot reads: the model and its number of states at the last draw
         # (``None``: not read). Then the states that a change of the model reset (#2410).
         self._states_read: dict[tuple[str, ...], tuple[str | None, int | None]] = {}
@@ -1208,7 +1236,7 @@ class AnalysisSection:
         self._corrected_refusal: str | None = _UNREAD_STATE_TEXT
         self._efficiency_callbacks: list[Callable[[str], object]] = []
         self._efficiency_gate: Any | None = None
-        # The Curate section's Exclude rejected toggle turned off (#643): draw rejected too.
+        # Whether to draw the rejected molecules too: the opposite of the box (#643, #1962).
         self._include_rejected = False
         self._include_rejected_callbacks: list[Callable[[bool], object]] = []
         # The default layer a project opened with (#1973) is the only layer and untouched.
@@ -1233,7 +1261,9 @@ class AnalysisSection:
         controls = QtWidgets.QWidget()
         controls.setMaximumWidth(340)
         form = QtWidgets.QVBoxLayout(controls)
-        form.setContentsMargins(0, 0, 0, 0)
+        # In a small window, Qt can round the rows 1 px too tall together: the margin takes it, so
+        # the line of the focus around the notice stays whole (#1962).
+        form.setContentsMargins(0, 0, 0, 1)
 
         form.addWidget(QtWidgets.QLabel("Plot"))
         self._plot_combo = _plot_list(self._sync_plot_entries)
@@ -1321,6 +1351,12 @@ class AnalysisSection:
         self._remove_button = QtWidgets.QPushButton("Remove")
         buttons.addWidget(self._remove_button)
         form.addLayout(buttons)
+        # For all layers, so above the controls of the selected one (#1962).
+        self._rejected_box = QtWidgets.QCheckBox(REJECTED_BOX_TEXT)
+        self._rejected_box.setObjectName("analysis-leave-rejected-out")
+        self._rejected_box.setToolTip(REJECTED_BOX_TIP)
+        self._rejected_box.setChecked(True)
+        form.addWidget(self._rejected_box)
         self._stale_box = QtWidgets.QCheckBox("Include stale fits in the selected series")
         self._stale_box.setObjectName("analysis-include-stale")
         self._stale_box.setToolTip(
@@ -1402,6 +1438,13 @@ class AnalysisSection:
         self._go_to_button.setVisible(go_to_corrections is not None)
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
+        # The model of the plot, and whether it was fitted again (#2149).
+        self._model_line = QtWidgets.QLabel()
+        self._model_line.setObjectName("analysis-model-line")
+        self._model_line.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._model_line.setWordWrap(True)
+        self._model_line.setVisible(False)
+        figure_column.addWidget(self._model_line)
         # The model the plot changed to when a fit it asked for ended (#1978).
         self._model_change_label = QtWidgets.QLabel()
         self._model_change_label.setObjectName("analysis-model-change")
@@ -1490,6 +1533,7 @@ class AnalysisSection:
         self._folder_button.clicked.connect(lambda _c=False: self._open_export_folder())
         self._layers.currentRowChanged.connect(lambda _r: self._sync_buttons())
         self._layers.currentRowChanged.connect(lambda _r: self._drill.on_layer_selected())
+        self._rejected_box.toggled.connect(self._on_rejected_toggled)
         self._stale_box.clicked.connect(self._on_stale_clicked)
         self._efficiency_box.toggled.connect(self._on_efficiency_toggled)
         self._add_menu.aboutToShow.connect(self._rebuild_add_menu)
@@ -1709,6 +1753,15 @@ class AnalysisSection:
         return self._remove_button
 
     @property
+    def rejected_box(self) -> QtWidgets.QCheckBox:
+        """**Leave rejected molecules out of analysis**: on by default (#643, #1962).
+
+        It is about all layers and about the project fit. The **Idealize project** dialog has
+        the same box, and the shell keeps the two on one choice.
+        """
+        return self._rejected_box
+
+    @property
     def stale_box(self) -> QtWidgets.QCheckBox:
         """*Include stale fits in the selected series*: the per-series opt-out (#375).
 
@@ -1863,6 +1916,11 @@ class AnalysisSection:
     def unfitted_text(self) -> str | None:
         """The line that counts each layer's molecules with no fit, or ``None`` (#1978)."""
         return None if self._unfitted_row.isHidden() else self._unfitted_label.text()
+
+    @property
+    def model_text(self) -> str | None:
+        """The line that names the plot's model and its fit, or ``None`` with no model (#2149)."""
+        return None if self._model_line.isHidden() else self._model_line.text()
 
     @property
     def model_change_text(self) -> str | None:
@@ -2215,25 +2273,40 @@ class AnalysisSection:
     def set_include_rejected(self, include: bool) -> None:
         """Draw the rejected molecules too, or leave them out, and draw again (#643).
 
-        The shell's **Exclude rejected** box calls it with the opposite of its state. Off
-        (``False``) is the default of every population function (PRD §7.5). What the notice
-        said about the box after an open is no longer true then, so it goes away (#1894).
+        A call, not a click: [`rejected_box`][] follows, and the callbacks of
+        [`connect_include_rejected`][] are not told. ``False`` is the default of every
+        population function (PRD §7.5). What the notice said about the box after an open is no
+        longer true then, so it goes away (#1894).
         """
         include = bool(include)
         if include == self._include_rejected:
             return
         self._include_rejected = include
+        self._sync_rejected_box()
         for sentence in _BOX_NOTICES.values():
             self._notice.setText(self._notice.text().replace(f"\n{sentence}", ""))
         self.refresh(announce=False)
 
     def connect_include_rejected(self, callback: Callable[[bool], object]) -> None:
-        """Call ``callback(include)`` each time an opened composition changes the choice (#1894).
+        """Call ``callback(include)`` each time this page changes the choice (#1894, #1962).
 
-        [`set_include_rejected`][] calls nothing, so the shell can keep its **Exclude rejected**
-        box on the same choice without a loop.
+        A click on [`rejected_box`][] and an opened composition change it here.
+        [`set_include_rejected`][] calls nothing, so the shell can keep the box of the
+        **Idealize project** dialog on the same choice without a loop.
         """
         self._include_rejected_callbacks.append(callback)
+
+    def _on_rejected_toggled(self, checked: bool) -> None:
+        include = not checked
+        self.set_include_rejected(include)
+        for callback in list(self._include_rejected_callbacks):
+            callback(include)
+
+    def _sync_rejected_box(self) -> None:
+        """Check the box while the rejected molecules are left out."""
+        blocker = self._rejected_box.blockSignals(True)
+        self._rejected_box.setChecked(not self._include_rejected)
+        self._rejected_box.blockSignals(blocker)
 
     def set_corrected_refusal(self, refusal: str | None) -> None:
         """Say whether the correction state allows the corrected view (#362).
@@ -2350,7 +2423,8 @@ class AnalysisSection:
         """Choose ``model_name``, the model that a fit from **Idealize now…** wrote (#1978).
 
         When it replaces another model, the next draw names both above the figure, until
-        another model is chosen. The caller queues that draw. Raises `KeyError` as
+        another model is chosen. When it is a new fit of the same model, the next draw says that
+        (#2149). The caller queues that draw. Raises `KeyError` as
         [`set_model`][] does.
         """
         previous = self.model_name
@@ -2435,6 +2509,8 @@ class AnalysisSection:
             self._notice.setText("Add a selection to the layer list to save a composition.")
             return None
         spec = plot_spec(self.plot_id)
+        # The draw of a newly chosen model can still be queued: then the command reads its fit.
+        drawn = self._fit if spec.needs_model and self._fit_model == self.model_name else None
         request = SaveCompositionRequest(
             path=str(path),
             project=str(self._project),
@@ -2446,6 +2522,7 @@ class AnalysisSection:
             efficiency=self.efficiency,
             settings=tuple(f"{k}={json.dumps(v)}" for k, v in self.settings.items()),
             include_rejected=self._include_rejected,
+            fit=None if drawn is None else fit_text(drawn),
         )
         try:
             result: SaveCompositionResult = run(request)
@@ -2467,9 +2544,12 @@ class AnalysisSection:
         ([`corrected_refusal`][], or the correction state the command read), as is one that
         states a rate in s⁻¹ while that is not available (#941). A plot that
         pools apparent E only leaves the choice as it is.
-        Rejected molecules are drawn or left out as the file says (#1894), and the callbacks of
-        [`connect_include_rejected`][] are told, so the **Exclude rejected** box follows. The
-        notice names that change, because the box decides the project fit too.
+        Rejected molecules are drawn or left out as the file says (#1894): [`rejected_box`][]
+        follows, and the callbacks of [`connect_include_rejected`][] are told, so the box of the
+        **Idealize project** dialog does too. The notice names that change, because the box
+        decides the project fit too.
+        When the model was fitted again since the file was saved, the plot reads the fit that the
+        project has now, and the notice names the one of the file (#2149).
         Returns the result, or ``None`` when the file was refused.
         """
         from tether.gui.corrected_review import refusal_words  # noqa: PLC0415
@@ -2517,6 +2597,8 @@ class AnalysisSection:
             return None
         lines = [f"Opened {Path(path).name}."]
         lines.extend(f"Left out {label}: {reason}" for label, reason in result.missing)
+        if result.refit is not None:
+            lines.append(result.refit)
         spec = plot_spec(composition.plot)
         blocked = [self._plot_combo, self._model_combo, *self._state_boxes.values()]
         previous = [w.blockSignals(True) for w in blocked]
@@ -2554,6 +2636,7 @@ class AnalysisSection:
         rejected = composition.include_rejected
         toggled = rejected != self._include_rejected
         self._include_rejected = rejected
+        self._sync_rejected_box()
         self.refresh()
         if changed:
             for callback in list(self._efficiency_callbacks):
@@ -2593,7 +2676,8 @@ class AnalysisSection:
         ``path`` is the stem of the files; the ending of one of them is taken off
         ([`figure_stem`][tether.services.exports.figure_stem]). ``created_utc`` fixes the time
         of the stamp. Returns the result, or ``None`` when nothing was written; the notice
-        under the buttons says which files, or why.
+        under the buttons says which files, or why. It also names the files of an earlier figure
+        that stay ([`files_left_behind`][tether.services.exports.files_left_behind]).
         """
         if self._project is None or self._figure_copy is None:
             self._notice.setText(f"No figure was exported: {self._outcome.missing}")
@@ -2607,10 +2691,13 @@ class AnalysisSection:
         self._export_folder = result.stem.absolute().parent
         self._folder_button.setToolTip(str(self._export_folder))
         self._folder_button.setVisible(True)
-        self._notice.setText(
+        exported = (
             f"Exported the figure to {', '.join(p.name for p in result.paths.values())}, "
             f"with {result.provenance_path.name}."
         )
+        written = [*result.paths.values(), *result.data_paths.values()]
+        left = files_left_behind(result.stem, written)
+        self._notice.setText(f"{exported} {left_behind_text(result.stem, left)}".rstrip())
         return result
 
     def _ask_export(self) -> None:
@@ -2632,13 +2719,15 @@ class AnalysisSection:
         )
         if not path:
             return
-        taken = [p.name for p in figure_files(figure_stem(path)) if p.exists()]
+        stem = figure_stem(path)
+        taken = [p.name for p in figure_files(stem) if p.exists()]
         if taken:
+            left = left_behind_text(stem, files_left_behind(stem, figure_files(stem)))
             buttons = QtWidgets.QMessageBox.StandardButton
             answer = QtWidgets.QMessageBox.question(
                 self._widget,
                 EXPORT_FIGURE_TITLE,
-                f"Replace {', '.join(taken)} in {figure_stem(path).parent}?",
+                f"Replace {', '.join(taken)} in {stem.parent}?" + (f"\n\n{left}" if left else ""),
                 buttons.Yes | buttons.No,
                 buttons.No,
             )
@@ -2681,6 +2770,8 @@ class AnalysisSection:
         self._reset_missing_states(spec.state_defaults())
         states = {name: box.value() for name, box in self._state_boxes.items()}
         self._rule_words, self._rule_left_out = {}, {}
+        if spec.needs_model:
+            self._read_fit()  # before the draw, so a fit saved during it counts as a new one
         try:
             series, self._rule_words, self._rule_left_out = undecided_rule_series(
                 self._project, self._series, include_rejected=self._include_rejected
@@ -2711,6 +2802,23 @@ class AnalysisSection:
         self._first_fit_button.setVisible(first_fit)
         self._show(outcome, announce=announce)
         return outcome
+
+    def _read_fit(self) -> None:
+        """Read which fit of the chosen model the plot is drawn with, and note a new one (#2149)."""
+        self._fit = None
+        name = self.model_name
+        if self._project is None or name is None:
+            return
+        try:
+            fit = model_fit(self._project, name)
+        except Exception:  # noqa: BLE001 - the plot says why the model cannot be read
+            return
+        before = self._fits_read.get(name)
+        if before is not None and before != fit:
+            self._refit = (name, before)
+            if self._fit_model == name:
+                self._model_change = None  # it told of the fit before this one
+        self._fit, self._fit_model, self._fits_read[name] = fit, name, fit
 
     def _needs_first_fit(self, needs_model: bool) -> bool:
         """Whether the plot waits for the project's first fit, which the page can offer (#1978)."""
@@ -2760,6 +2868,7 @@ class AnalysisSection:
         self._hover.setVisible(outcome.drawn)
         self._sync_settings()
         self._apparent_warning.setVisible(self._shows_apparent_e())
+        self._sync_model_line()
         self._sync_model_change()
         self._stale_warning.setText("\n".join(outcome.warnings))
         self._stale_warning.setVisible(bool(outcome.warnings))
@@ -2900,6 +3009,22 @@ class AnalysisSection:
         """Do what **Idealize now…** does: the action the page was given, if any."""
         if self._idealize_now is not None:
             self._idealize_now()
+
+    def _sync_model_line(self) -> None:
+        """Name the model and the fit of the plot, and say when that model was fitted again.
+
+        The second sentence stays until another model is chosen, or a project or a composition is
+        opened.
+        """
+        name, fit = self.model_name, self._fit
+        if self._refit is not None and self._refit[0] != name:
+            self._refit = None
+        shown = plot_spec(self.plot_id).needs_model and fit is not None
+        text = f"Model {name}: {fit.text()}." if shown else ""
+        if shown and self._refit is not None:
+            text += f" It was fitted again. Before: {self._refit[1].text()}."
+        self._model_line.setText(text)
+        self._model_line.setVisible(shown)
 
     def _sync_model_change(self) -> None:
         """Say which model the plot changed to and which states it reset, while both hold."""
@@ -3231,6 +3356,8 @@ class AnalysisSection:
             return
         self._states_read.clear()
         self._state_resets.clear()
+        self._fits_read.clear()
+        self._refit = None
         for name, value in {"state": 0, "init_state": 0, "final_state": 1}.items():
             box = self._state_boxes[name]
             blocker = box.blockSignals(True)

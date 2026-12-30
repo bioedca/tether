@@ -207,7 +207,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1` to `7`), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `1` to `8`), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -267,6 +267,19 @@ above does not fix. It is this:
   and the application sets **Exclude rejected** to match and says so. The box is one choice for
   the plots and the project fit, so the next fit follows it too. `save-composition` has no
   option for the choice on the command line, and `open-composition` prints it.
+- **Version 8 (amended 2026-12-28, #2149)** keeps which fit of its model the plot was drawn with,
+  because a new fit under the same name replaces the one before: `parameters` gains `fit`, an
+  object with `n_states` and `created_utc`, or `null` when the fit is not known. `n_states` is the
+  number of states that the molecules share, or `null` when each trace has its own states
+  ([ADR-0110](0110-idealization-parity-gaps-per-trace-transition-matrix-refreeze-and-bound-lock.md)).
+  `created_utc` is the time that the project stores with the model. A save writes version 8 for
+  each composition of a plot that reads a model the project has, so a Tether that reads only
+  version 1 to 7 refuses those files. The lower version stays for every other composition, as
+  above. A file of version 1 to 7 has no such field: it opens as before, and nothing is said about
+  its fit. A file of version 1 to 7 with the field, or a version-8 file without it, is refused.
+  When the project holds another fit under the name, the composition opens and draws that fit,
+  and the application names the fit of the file beside the one it draws. The fit is a fact about
+  one project: a composition that is taken to another project leaves it out.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a

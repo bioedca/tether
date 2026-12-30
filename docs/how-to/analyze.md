@@ -88,9 +88,13 @@ Point to a series in **Layers** to see its population line as a tooltip. The sta
 names the plot and the count of each series. If a plot cannot be drawn, the status bar says so,
 and the page gives the reason.
 
-Rejected molecules are left out, and the population line says how many. Choose
-**Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two plots
-over the same series. If the project has no fit yet, the section says so in place of the
+Rejected molecules are left out, and the population line says how many. To draw them too, clear
+**Leave rejected molecules out of analysis** under the layer list. The box is on when the window
+opens. The next project fit follows it too, and the
+[**Idealize project** dialog](idealize.md#fit-the-whole-project-in-the-application) has the same box.
+
+Choose **Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two
+plots over the same series. If the project has no fit yet, the section says so in place of the
 figure. To save the plot as a figure, [export it](#export-the-figure). **View → Section → Curate and correct** takes you back to the traces.
 
 ### The plots of the list
@@ -308,8 +312,17 @@ above the figure names both, for example:
 Plot now uses model ebhmm (previously vbconhmm).
 ```
 
+Above it, another line always names the model of the plot. It gives the number of states and the
+local time of the fit. So you can also see which model Tether chose when you opened the project.
+For a model that you imported, it is the time of the import. A new fit under the same name
+replaces the one before. The line then says so and gives the earlier fit, for example:
+
+```text
+Model vbconhmm: 2 states, fit of 2026-12-02 09:05 CET. It was fitted again. Before: 3 states, fit of 2026-12-01 11:15 CET.
+```
+
 A figure that you saved before the fit shows the earlier model. The counts of the two figures can
-be equal. Look at the model before you compare them. The line stays until you choose another
+be equal. Look at the model before you compare them. Both messages stay until you choose another
 model in **Idealization model**. A fit from a menu does not change the model of the plot.
 
 ### The states of the dwell-time plot
@@ -394,6 +407,9 @@ The better fix is to [fit the stale molecules again](idealize.md#after-you-chang
    the folder of the project, or of your last figure.
 3. If files with that name exist, Tether names them all and asks before it replaces them. On
    macOS, the save dialog also asks if the name that you give has an ending.
+4. Give each figure its own name. Tether deletes nothing, so the CSV files of an earlier figure
+   with the same name stay. The new provenance file does not describe them. Tether names these
+   files in the question and after the export.
 
 A name such as `movie-dwell-time-survival` gives four files:
 
@@ -433,9 +449,14 @@ trace dock too. When the correction state does not allow corrected E, the file i
 and the section says why.
 
 The file also keeps whether the plot draws rejected molecules. When you open it, Tether sets
-[**Exclude rejected**](curate-traces.md) in **Curate and correct** to match. The section then says
-that the box changed. The next project fit follows the box too. A file from before Tether kept
-this choice opens with rejected molecules left out.
+**Leave rejected molecules out of analysis** to match. The section then says that the box
+changed. The next project fit follows the box too. A file from before Tether kept this choice
+opens with rejected molecules left out.
+
+The file keeps the number of states and the time of the fit too. After a new fit of the model, the
+plot uses the new fit. So it can differ from the plot that you saved. The section then
+names the fit of the file under the buttons. The line above the figure names the new one. A file
+from before Tether kept the fit opens with no such message.
 
 Open the project of the composition first. When the file reads another project, the section
 says so and changes nothing. A series can name molecules that are no longer in the project.
@@ -445,12 +466,28 @@ with a message.
 
 A composition with a setting or a color you chose has format version 4. A composition that states
 the unit of its rates has format version 5. One with a footer that is not the default has format
-version 6. One that draws rejected molecules has format version 7. An older Tether refuses a
-version that it does not know.
+version 6. One that draws rejected molecules has format version 7. Each composition of a plot that
+reads an idealization model has format version 8. An older Tether refuses a version that it does
+not know.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
 [`tether open-composition`](../cli.md#tether-open-composition).
+
+### Draw a saved composition from the command line
+
+[`tether plot`](../cli.md#tether-plot) draws a composition file without the application. It writes
+the figure that **Export figure…** writes, with the same provenance file. For example,
+`tether plot dwell.json -o dwell.pdf` writes `dwell.pdf` and `dwell.provenance.json`.
+
+To make the same figure for another project, name that project before the output:
+`tether plot dwell.json day2.tether -o day2.pdf`. Each selection is then its filter, run in that
+project. A selection that is only a list of molecules, such as a selected part of a plot, has no
+filter. Tether refuses to draw it for another project.
+
+To draw a frozen version of an analysis set, add `--set` and the name of the set. Tether also
+stores a [result snapshot](../reference/exports.md#a-figure-with-its-result-snapshot) in the
+project.
 
 ## 2. Make and save all three plots
 

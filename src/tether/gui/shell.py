@@ -1581,19 +1581,9 @@ class TetherShell:
         self._threshold_button = QtWidgets.QPushButton("Threshold-reject…")
         self._threshold_button.setAccessibleName("Threshold-reject the movie's low scores")
         self._threshold_button.clicked.connect(lambda: self.show_threshold_reject())
-        # "Exclude rejected" (#643, PRD §7.5): on by default, it leaves the rejected
-        # molecules out of the Analyze histogram and of "Idealize project…".
+        # "Leave rejected molecules out of analysis" (#643, PRD §7.5): on by default. Its boxes
+        # are in the layer panel of Analyze and in "Idealize project…" (#1962).
         self._exclude_rejected = True
-        self._exclude_rejected_box = QtWidgets.QCheckBox("Exclude rejected")
-        self._exclude_rejected_box.setAccessibleName(
-            "Exclude rejected molecules from the Analyze plots and the project fit"
-        )
-        self._exclude_rejected_box.setToolTip(
-            "When on, rejected molecules are left out of the Analyze histogram and of "
-            "Idealize project. The molecule list and the labels do not change."
-        )
-        self._exclude_rejected_box.setChecked(True)
-        self._exclude_rejected_box.toggled.connect(self.set_exclude_rejected)
         # Its text names a path and a computer, which must not hold the window wide (#2144).
         self._read_only_banner = path_label()
         self._read_only_banner.setAccessibleName("Read-only project warning")
@@ -1699,7 +1689,7 @@ class TetherShell:
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
-        # An opened composition brings its own choice of rejected molecules (#1894).
+        # A click on the box of Analyze, or an opened composition (#1894), makes the choice.
         self._analysis_section.connect_include_rejected(
             lambda include: self.set_exclude_rejected(not include)
         )
@@ -1729,7 +1719,6 @@ class TetherShell:
         self._file_order_gate = self.require(
             self._file_order_box, "traces", rule=self._file_order_unavailable
         )
-        vbox.addWidget(self._exclude_rejected_box)
         vbox.addWidget(self._molecule_view.toolbar)
         self.require(self._molecule_view.go_to_field, "traces")
         # On only while a column sorts the table; its gate says why it is off (#1928).
@@ -3036,6 +3025,7 @@ class TetherShell:
 
     def _build_extraction_page(self) -> Any:
         """Prepare's page: one movie, its options, the stage preview and a run (#350)."""
+        from tether.gui import theme
         from tether.gui.extraction import ExtractionSection
 
         self._extraction = ExtractionSection(
@@ -3053,8 +3043,13 @@ class TetherShell:
             open_mapping=lambda: self._channel_map.open_mapping(),
             # Add to the open project writes under the session lock (#352).
             publish=self.publish_extraction,
+            # The queue offers the single movies of the Import dock (#645).
+            import_movies=lambda: [
+                entry.donor.path for entry in self._import_page.entries if not entry.is_pair
+            ],
         )
         self._extraction.gate_destination(self.require)
+        theme.show_checked(self._extraction.widget)
         return self._extraction.widget
 
     def _sync_extraction_project(self) -> None:
@@ -3144,6 +3139,7 @@ class TetherShell:
         """Prepare's Import dock (#913): add movies, pair them, set the layout, repair."""
         from pyqtgraph.Qt import QtCore
 
+        from tether.gui import theme
         from tether.gui.import_page import ImportPage
 
         def use_movie(path: Path, layout_texts: dict[str, str], frame_time: float | None) -> None:
@@ -3168,6 +3164,7 @@ class TetherShell:
         # The frame-time table gives each movie's id at the Expert level (#1944, #2201).
         self._import_page.set_detail_level(self._detail.level)
         self._detail.changed.connect(self._import_page.set_detail_level)
+        theme.show_checked(self._import_page.widget)
         return self._import_page.widget
 
     def _refresh_frame_times(self) -> None:
@@ -4290,9 +4287,13 @@ class TetherShell:
 
     def _file_order_unavailable(self) -> str | None:
         """Why "File order" is off: the list has no scores, so it is in file order already."""
-        if self._presort_fit is not None:
+        if self._list_has_scores():
             return None
         return "Not available: the ranker has no scores for this list, so it is in file order."
+
+    def _list_has_scores(self) -> bool:
+        """Whether a trace of the list has a score: a model in use can give none (#2527)."""
+        return self._presort_fit is not None and bool(self._presort_fit.score_by_row)
 
     def _file_order(self) -> list[int]:
         return sorted(self._store_rows)
@@ -4336,7 +4337,7 @@ class TetherShell:
         scores = {} if self._presort_fit is None else self._presort_fit.score_by_row
         self._store_rows = list(order)
         self._traces = [by_store[row][0] for row in order]
-        ranked = self._presort_fit is not None and not self._file_order_box.isChecked()
+        ranked = self._list_has_scores() and not self._file_order_box.isChecked()
         view.set_stored_order_name("ranker order" if ranked else "file order")
         view.populate(
             [self._row_name(row, by_store[row][0]) for row in order],
@@ -4352,7 +4353,7 @@ class TetherShell:
 
     def _on_file_order_toggled(self, checked: bool) -> None:
         """Show the rows in file order, or in the ranker's order again; the scores stay."""
-        if self._presort_fit is None:
+        if not self._list_has_scores():
             return
         self._apply_list_order(self._file_order() if checked else None)
         self._status(
@@ -4697,7 +4698,7 @@ class TetherShell:
 
     def _recommend_unavailable(self) -> str | None:
         """Why **Go to recommended** is off: no model has scored the list (#642)."""
-        if self._presort_fit is not None:
+        if self._list_has_scores():
             return None
         return "Not available: no ranker model has scored this list, so nothing is recommended."
 
@@ -5089,11 +5090,8 @@ class TetherShell:
                     if (kind == "seed" or waiting) and outcome.value.seed is not None
                     else "retrained"
                 )
-                text = (
-                    f"Model of condition {cid} {done} and saved to {session.path}. The next "
-                    f"movies are sorted by it; the movie that is open keeps its order.{note}"
-                )
-                self._resort_by_model(cid)
+                order = self._resort_by_model(cid)
+                text = f"Model of condition {cid} {done} and saved to {session.path}. {order}{note}"
         waits = self._retrain_movie
         if waits is not None and not offered and self._condition_of_movie(waits) == cid:
             waits = None  # the offer that this retrain answered; Retrain model tries it again
@@ -5102,26 +5100,28 @@ class TetherShell:
         self._status(f"Ranker: {text}", level)
         self._show_condition_model(self._molecule_list.currentRow())
 
-    def _resort_by_model(self, cid: str) -> None:
+    def _resort_by_model(self, cid: str) -> str:
         """Score condition ``cid`` by its model and sort every movie but the open one again.
 
         Each score keeps the name of the model that gave it, for a threshold reject (#1920).
         The first text of the dock follows the scores; the status bar is for the caller's
-        result (#2440).
+        result (#2440). Returns the sentence of that result about the order: a model can give
+        no trace a score, for example when its only movie is open (#2527).
         """
         from tether.gui.messages import Level
         from tether.services.ranking import PresortFit, combined_fit, model_scores
         from tether.services.ranking_reject import condition_model_identity
 
+        no_score = "It has given no trace a score yet; the movie that is open keeps its order."
         read = self._presort_read
         session = self._model_sessions.get(cid)
         if read is None or session is None or session.model is None:
-            return
+            return no_score
         try:
             scores = model_scores(session.model, read)
         except ValueError as exc:
             self._status(f"Ranker: the model cannot score this project: {exc}", Level.WARNING)
-            return
+            return no_score
         # The open movie is the one the curator was last in, also when a filter has cleared
         # the selection since; every one of its rows keeps its place.
         movie = self._open_movie
@@ -5132,7 +5132,8 @@ class TetherShell:
         }
         old = self._presort_fit
         models = dict.fromkeys(scores, condition_model_identity(session.model))
-        fit = combined_fit(read, old, {r: v for r, v in scores.items() if r not in keep}, models)
+        new = {r: v for r, v in scores.items() if r not in keep}
+        fit = combined_fit(read, old, new, models)
         if old is not None:  # the open movie keeps its scores and its places
             rank = {r: k for r, k in fit.rank_by_row.items() if r not in keep}
             score = {r: v for r, v in fit.score_by_row.items() if r not in keep}
@@ -5152,6 +5153,9 @@ class TetherShell:
         self._apply_list_order(self._file_order() if self._file_order_box.isChecked() else None)
         if self._ranker_panel is not None:
             self._ranker_panel.set_model(self._ranking_text())
+        if not new:
+            return no_score
+        return "The next movies are sorted by it; the movie that is open keeps its order."
 
     def _load_model_dialog(self) -> None:  # pragma: no cover - interactive file dialog
         """Ranker dock: pick another model file for the selected molecule's condition."""
@@ -5214,13 +5218,10 @@ class TetherShell:
                 remember_model(new, self._curation_project)
             except Exception as exc:  # noqa: BLE001 - the model is in use; only the record failed
                 note = f" The project does not record it: {exc}."
-        self._resort_by_model(cid)
+        order = self._resort_by_model(cid)
         if self._retrain_movie is not None:
             self._offer_retrain(self._retrain_movie)  # it can say that this file is not loaded
-        self._status(
-            f"Ranker: the model of condition {cid} is {new.path}. The next movies are sorted by "
-            f"it; the movie that is open keeps its order.{note}"
-        )
+        self._status(f"Ranker: the model of condition {cid} is {new.path}. {order}{note}")
         self._show_condition_model(self._molecule_list.currentRow())
         return True
 
@@ -10984,7 +10985,7 @@ class TetherShell:
         else:
             panel.show_reason(snap.reason, snap.note, snap.value)
 
-    # --- the opt-in threshold reject and "Exclude rejected" (#643, PRD §7.5) --------
+    # --- the opt-in threshold reject and the rejected molecules in analysis (#643, PRD §7.5) --
 
     @property
     def threshold_reject_button(self) -> QtWidgets.QPushButton:
@@ -10997,11 +10998,6 @@ class TetherShell:
         return self._threshold_dialog
 
     @property
-    def exclude_rejected_box(self) -> QtWidgets.QCheckBox:
-        """The **Exclude rejected** box of the Molecules panel (#643); on by default."""
-        return self._exclude_rejected_box
-
-    @property
     def exclude_rejected(self) -> bool:
         """Whether rejected molecules are left out of the Analyze plots and the project fit."""
         return self._exclude_rejected
@@ -11009,15 +11005,13 @@ class TetherShell:
     def set_exclude_rejected(self, exclude: bool) -> None:
         """Leave the rejected molecules out of the Analyze plots and the project fit, or not (#643).
 
-        The **Exclude rejected** box calls it. It changes the molecules that the Analyze plot
-        and **Idealize project…** read, and nothing else: no label, no list row and no filter
-        changes. It is on when the window opens (PRD §7.5).
+        The two boxes **Leave rejected molecules out of analysis**, in the layer panel of
+        Analyze and in the **Idealize project** dialog, call it, and both follow it (#1962). It
+        changes the molecules that the Analyze plot and **Idealize project…** read, and nothing
+        else: no label, no list row and no filter changes. It is on when the window opens (PRD
+        §7.5).
         """
         exclude = bool(exclude)
-        box = self._exclude_rejected_box
-        if box.isChecked() != exclude:
-            box.setChecked(exclude)  # its toggled signal calls this again
-            return
         if exclude == self._exclude_rejected:
             return
         self._exclude_rejected = exclude
@@ -11025,11 +11019,9 @@ class TetherShell:
             self._idealize_dialog.set_exclude_rejected(exclude)
         self._analysis_section.set_include_rejected(not exclude)
         self._status(
-            "Exclude rejected: on. Rejected molecules are left out of the Analyze plots and the "
-            "project fit"
+            "Rejected molecules are left out of the Analyze plots and the project fit"
             if exclude
-            else "Exclude rejected: off. Rejected molecules are in the Analyze plots and the "
-            "project fit"
+            else "Rejected molecules are in the Analyze plots and the project fit"
         )
 
     def _threshold_reject_unavailable(self) -> str | None:
@@ -13185,6 +13177,7 @@ class TetherShell:
         dialog = IdealizeProjectDialog(
             facts,
             exclude_rejected=self._exclude_rejected,
+            on_exclude_rejected=self.set_exclude_rejected,
             rejected=rejected,
             undecided=undecided,
             origins=origins,
@@ -13291,7 +13284,7 @@ class TetherShell:
         if reason is not None:
             self._status(f"Idealize project unavailable: {reason}")
             return False
-        # The Exclude rejected box decides whether the rejected molecules join the fit (#643).
+        # The window's choice decides whether the rejected molecules join the fit (#643).
         fit = dataclasses.replace(
             fit, include_rejected=not fit.stale_only and not self._exclude_rejected
         )
