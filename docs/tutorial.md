@@ -29,7 +29,7 @@ application on each system.
 
 ## 2. Open the sample movie
 
-1. Choose **Help → Open sample data**. The first page of the window has the same action.
+1. Choose **Help → Open sample data**. The start page has the same action.
 2. Tether asks where to put the movie. It proposes the folder `Tether sample` in your documents
    folder. Click **Copy and open**.
 
