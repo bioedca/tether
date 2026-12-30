@@ -29,9 +29,11 @@ the maintainer's answers to the desk cards `c1-place-followups`, `c1-place-follo
 charter #1917 to the pool, and C1's six follow-ups outside its charter joined C2. Changed on
 2026-12-24 on the maintainer's answers to the desk cards `next-sprints-lineup` (version 2) and
 `d1-place-followups` (#2156): D1 was marked done and its follow-ups were placed, A4, B4, C2 and the
-new sprint D2 were set to run in parallel in wave 4, and A5 moved to lane B of wave 5. Fences are
-checked file by file, so a row is a starting point: each wave's coordinators propose the final
-charters, and A3, A5 and B4 may each split once.
+new sprint D2 were set to run in parallel in wave 4, and A5 moved to lane B of wave 5. Changed on
+2026-12-30 on the maintainer's answer to the desk card `d2-sprint-map` (#2635): D2 was marked done,
+its ten follow-ups outside its charter and #2158 were placed in A5 or outside the waves, and A5 was
+set to hold `shell.py` next. Fences are checked file by file, so a row is a starting point: each
+wave's coordinators propose the final charters, and A3, A5 and B4 may each split once.
 
 ## Hot spots
 
@@ -40,11 +42,15 @@ exception: lanes A, B and D share it file by file.
 
 - **H1**: `src/tether/gui/shell.py` and the rest of `src/tether/gui/**`. Lanes A, B and D share it
   file by file, and lane B is admitted to hold `src/tether/gui/analysis_section.py` and
-  `src/tether/gui/exports.py` only. Each charter names the GUI modules and the GUI test modules it
-  holds. None of these charters lists a glob over `src/tether/gui/**`, `tests/test_gui_*.py` or
-  `tests/test_shell*.py` while another of them is open. `src/tether/gui/shell.py` has one holder at
-  a time: Sprint D1 until PRs #2113 and #2136 have merged or left the queue, and then Sprint D2.
-  Other sprints ask for lines in it as exact patches on the desk.
+  `src/tether/gui/exports.py` only, until Sprint A5 opens. From A5 on, lane B may also hold
+  `src/tether/gui/shell.py` and the other GUI modules that A5's charter names. A5 is the only sprint
+  of wave 5 that edits GUI modules, and lane D has no next sprint. Each charter names the GUI
+  modules and the GUI test modules it holds. None of these charters lists a glob over
+  `src/tether/gui/**`, `tests/test_gui_*.py` or `tests/test_shell*.py` while another of them is
+  open. `src/tether/gui/shell.py` has one holder at a time: Sprint D2 until charter #2179 closes,
+  and then Sprint A5 from the day its charter opens. Between the two it has no holder, and a sprint
+  of wave 4 that still needs lines there asks for them on the desk, as before. Other sprints ask for
+  lines in it as exact patches on the desk.
 - **H2**: `src/tether/cli.py`, `cli_*.py`, `docs/cli.md`.
 - **H3**: `mkdocs.yml`, `docs/maintainers/writing-style.md`, the docs workflows,
   `scripts/brand/**`.
@@ -59,8 +65,8 @@ exception: lanes A, B and D share it file by file.
 | 1 | **A1 GUI ready fixes and service routing**, done on 2026-12-06 when charter #1702 closed, all 11 of its issues merged: #1504 first, then #1656 #1463 #1505 #1668 #1669 #1670. Also the Sprint 0 follow-ups, in agent-layer and CI files that no other sprint touches: #1694 first, then #1695 (merged on 2026-12-04) #1697 #1688 #1686 | **B1 Import and geometry** (held H2), done on 2026-12-06 when charter #1703 closed, all six of its issues merged: #1662 #1619 #1609 #1436 #1671 #1667. Not in its charter: #1417, which closed on 2026-12-05 before it, and #1501 #1502 and the umbrella #914, which now have their own places below | — | — |
 | 2 | **A2 Corrections in the app** (held H2 for #1496's CLI route), done on 2026-12-10 when charter #1739 closed, all 47 of its issues merged: #361 #362 #364 #365 #930 #931 #933 #926 #929 #1496 #604 #619 (sign-off). Also the wave 1 follow-ups that need H2: #1704 #1730 #1727, then #1729 after #1730. Also the 31 follow-ups the charter added in versions 3 to 10: #1755 #1757 #1758 #1761 #1765 #1768 #1769 #1770 #1771 #1772 #1773 #1774 #1775 #1776 #1777 #1778 #1784 #1785 #1786 #1787 #1788 #1791 #1795 #1796 #1803 #1804 #1809 #1820 #1822 #1828 #1840. Not in its charter: #1800, the Greptile budget variables, merged under its own desk cards, and #1807, closed as won't-fix on the desk | **B2 Docs site build** (held H3), done on 2026-12-09 when charter #1740 closed, all ten of its issues merged: #1545 #1546 #1547 #1548 #186 #1561. Also the wave 1 follow-ups in files that no other sprint of the wave touches: #1720 #1722 #1723 #1731 | — | — |
 | 3 | **A3 Ranker curation**, done on 2026-12-13 when charter #1850 closed, all 12 of its issues settled and 11 of them merged: #634 #637 #639 #640 #641 #642 #643 #644. Also the A2 follow-ups, macOS test flakes in H1: #1833 #1825. Also the A2 follow-up that edits the files of #634, moved here from B3 by the maintainer: #1763. Also the B2 follow-up in agent-layer files that no other sprint touches, #1767, closed on the desk as done by the budget variables of #1800 | **B3 Deposit core** (held H2), done on 2026-12-14 when charter #1851 closed, all 20 of its issues merged: #951 #952 #953 #954 #955 #957 (schema, desk approval) #958 #959 #1516 #1666 #656. Also the wave 1 follow-ups that need H2 or a decision of the maintainer: #1721 #1725 #1726. Also the B2 follow-ups in files that no sprint of wave 3 holds: #1744 first, then #1759 #1762, and #1834. Also #1862 and #1868, which the charter added in its versions 2 and 3 | **C1 CI and test speed**, done on 2026-12-23 when charter #1917 closed, all 21 of its issues settled and 20 of them merged: #1901 #1910 #1902 #1906 #1907 #1903 #1904 #1905 #1908 #1909. Also the eleven follow-ups the charter added in versions 4 to 10: #1997 #2069 #2009 #2027 #2008 #2007 #2076 #2085 #2118 #2122 merged, and #2074 returned to the pool with a note and has its place in C2. Not in its charter: #1900, the lane C rules, merged under its own desk card; and two lone items in its files, merged on 2026-12-23: PR #2123, the macOS and Linux legs as six pytest processes in turn (ADR-0176), and #2125, a keyboard-focus leak between GUI tests | **D1 GUI usability**, done on 2026-12-24 when charter #1982 closed, all 62 of its issues settled and 58 of them merged: #1923 to #1940, #1942 to #1952, #1954 to #1960 and #1963 to #1980. Also the follow-ups the charter added: #2063 #2132 #2133 #2135 merged. Returned to the pool with a note, each with its own place below: #1941 #1953 #1962, and the added follow-up #2134 |
-| 4 | **A4 Prepare and extraction**: #351 #352 #354 #645 #917 #1437 #603. Also the A3 follow-up in the extraction code: #1869. Also the D1 follow-ups in the extraction page and the Import dock: #1953 (after #352) #2022 #2041 #2054 #2055 #2151. Also #1913 (from C2, after #1911) and #665 | **B4 Analyze, fits, project and deposit core** (holds H2): #934 #937 #938 #939 #941 #943 #944 #946 #947 #659. Also #377 and #662, from A5. Also the B3 follow-ups in the package, the deposit modules and H2: #1853 (after #934 and #943) #1899; #1921 first, then #1922 #1996 #2006; #1993; #1878 #1879 #1882. Also the A3 and B3 follow-ups in project files, from A4: #1871 #1872 #1891 #1874 #1881 #1989 #1995. Also the A3 follow-up in Analyze, from A5: #1894, and then #1962, returned from D1. Also the D1 follow-ups in Analyze and its code: #2064 #2081 #2121 #2149 #2150 | **C2 GUI test speed and the time budget**, the charter that #2098 proposed, with #2154 added: #2095 #2096 #1886 #2037; #2094 #2089 #1911 #1914 after #2095; #1912 beside #2089; #2074 after #2089; #2075 after #2037, then #1916; #2097 after #2074 and #2075; #1915 last. Its charter names exact GUI test files that the other sprints of its wave do not hold | **D2 Curate and window fixes** (holds `shell.py` after D1): the A3 follow-ups in GUI modules, from A5: #1870 #1883 #1884 #1885 #1892 #1893 #1895 #1897 #1898 #1920 #1992 #1994. Also the D1 follow-ups: #2134, returned from D1; #2020 #2038 #2039 #2059 #2061 #2068 #2084 #2090 #2092 #2108 #2130; #2139 (after PR #2137) #2152; #2140 #2141 #2142 #2143 #2144 #2145 #2146 #2147 #2148; #2153; #2155 (after #2132 and #2133) |
-| 5 | **B5 Docs site design** (holds H3), in the first lane that frees, whichever it is; it is written in this column only because lane A has no other sprint in this wave: #1553 to #1560, #1567 to #1572, #1602 #591 #608. Also the B2 follow-ups in the docs build, page front matter and H3: #1766 #1831 #1835 | **A5 Analysis and deposit GUI**, the next lane B sprint, after B4: #935 #940 #942 #945 #1313 #956 #605. Also the B3 follow-up that waits for #956: #1854 | — | — |
+| 4 | **A4 Prepare and extraction**: #351 #352 #354 #645 #917 #1437 #603. Also the A3 follow-up in the extraction code: #1869. Also the D1 follow-ups in the extraction page and the Import dock: #1953 (after #352) #2022 #2041 #2054 #2055 #2151. Also #1913 (from C2, after #1911) and #665 | **B4 Analyze, fits, project and deposit core** (holds H2): #934 #937 #938 #939 #941 #943 #944 #946 #947 #659. Also #377 and #662, from A5. Also the B3 follow-ups in the package, the deposit modules and H2: #1853 (after #934 and #943) #1899; #1921 first, then #1922 #1996 #2006; #1993; #1878 #1879 #1882. Also the A3 and B3 follow-ups in project files, from A4: #1871 #1872 #1891 #1874 #1881 #1989 #1995. Also the A3 follow-up in Analyze, from A5: #1894, and then #1962, returned from D1. Also the D1 follow-ups in Analyze and its code: #2064 #2081 #2121 #2149 #2150 | **C2 GUI test speed and the time budget**, the charter that #2098 proposed, with #2154 added: #2095 #2096 #1886 #2037; #2094 #2089 #1911 #1914 after #2095; #1912 beside #2089; #2074 after #2089; #2075 after #2037, then #1916; #2097 after #2074 and #2075; #1915 last. Its charter names exact GUI test files that the other sprints of its wave do not hold | **D2 Curate and window fixes** (held `shell.py` after D1), done on 2026-12-30 when charter #2179 closed, all 133 of its issues merged: the A3 follow-ups in GUI modules, from A5: #1870 #1883 #1884 #1885 #1892 #1893 #1895 #1897 #1898 #1920 #1992 #1994. Also the D1 follow-ups: #2134, returned from D1; #2020 #2038 #2039 #2059 #2061 #2068 #2084 #2090 #2092 #2108 #2130; #2139 (after PR #2137) #2152; #2140 #2141 #2142 #2143 #2144 #2145 #2146 #2147 #2148; #2153; #2155 (after #2132 and #2133). Also the 96 follow-ups that the charter took: #2159 #2187 #2188 #2189 #2190 #2194 #2196 #2197 #2201 #2207 #2211 #2223 #2224 #2227 #2246 #2258 #2260 #2263 #2265 #2267 #2271 #2272 #2273 #2277 #2278 #2288 #2289 #2290 #2299 #2305 #2313 #2320 #2325 #2328 #2332 #2335 #2340 #2345 #2346 #2347 #2348 #2360 #2364 #2368 #2372 #2374 #2379 #2382 #2386 #2389 #2391 #2398 #2399 #2403 #2409 #2413 #2416 #2422 #2426 #2439 #2440 #2449 #2452 #2463 #2469 #2471 #2472 #2474 #2475 #2478 #2489 #2500 #2504 #2510 #2512 #2513 #2514 #2520 #2524 #2527 #2529 #2534 #2535 #2541 #2556 #2559 #2560 #2569 #2571 #2574 #2579 #2585 #2590 #2591 #2603 #2610 |
+| 5 | **B5 Docs site design** (holds H3), in the first lane that frees, whichever it is; it is written in this column only because lane A has no other sprint in this wave: #1553 to #1560, #1567 to #1572, #1602 #591 #608. Also the B2 follow-ups in the docs build, page front matter and H3: #1766 #1831 #1835 | **A5 Analysis and deposit GUI** (holds `shell.py` after D2), the next lane B sprint, after B4: #935 #940 #942 #945 #1313 #956 #605. Also the B3 follow-up that waits for #956: #1854. Also the D2 follow-ups: #2430 #2438 #2455 #2589 #2634; and in `src/tether/services/ranking.py`, one after the other, #2580, then #2633, then #2464. Also #2158, which may edit the same file and which no sprint had placed, not beside those three | — | — |
 | 6 | **A6 Demo videos** (needs the GUI stable): #1576 to #1597 | **B6 tMAVEN modelers parity**: #936 #948 #949 #950 (scientific, sign-off). Also #1502 (holds H2), after #1437 | — | — |
 | 7 | **R Release acceptance** (solo, maintainer in the loop): #170 #180 #197 #538 #665 #900 #1440 #1441 #1443 #1100 #1244 #1433 #1114 | — | — | — |
 
@@ -76,6 +82,11 @@ exception: lanes A, B and D share it file by file.
 - Waiting for a decision of the maintainer on its rules, and in no sprint until then: #1961.
 - Returned from D1 and parked on #1502, the convert step, which is in B6: #1941. It joins a lane A
   sprint once #1502 merges.
+- After `v1.0.0`, from D2: #2451. Its tooltip hides HTML tags in the name of an unknown feature, and
+  no feature that Tether writes has such a name.
+- Parked on #245, the conda-forge package, from D2: #2597. `environment.yml` allows versions of
+  pyqtgraph with which the Trace dock does not open, but only the lock is used today. A change of
+  the base lock before #245 can take it along.
 - Closed by Sprint 0 as superseded: #1672 and #1673.
 
 ## Why this order
@@ -227,5 +238,30 @@ exception: lanes A, B and D share it file by file.
   `src/tether/services/idealize.py` and `tests/test_shell_basics.py`, go to D2 when D1 closes.
 - #1941 is outside the waves because it waits for #1502, which is in B6. Lane B can't hold
   `import_page.py`, so it joins a lane A sprint once #1502 merges.
+- A5 holds `shell.py` after D2 because the D2 follow-ups that need it are in A5, and A5 is the only
+  sprint of wave 5 that edits GUI modules. Lane D has no next sprint.
+- #2430 sits in A5 because a movie viewer that closes keeps memory, and its fix is in
+  `movie_panel.py` and `shell.py`, which goes to A5.
+- #2438 sits in A5 because its fix is in `keymap_editor.py`, `conditions.py`, `idealize_project.py`
+  and `shell.py`, which D2 holds, and in `exports.py`, which B4 holds. A5 is the first sprint that
+  can hold them all.
+- #2455 sits in A5 because the Ranker dock keeps the scores of a model that it dropped, and the fix
+  needs `shell.py`.
+- #2580 sits in A5, first of the three in `services/ranking.py`, because the retry of a failed
+  release of a model's lock also needs `shell.py`.
+- #2633 sits in A5 after #2580 because it changes the same functions, so that the window can take
+  back the lock of a model after a crash.
+- #2464 sits in A5 after #2633 because it shares `services/ranking.py` with the two before it. Its
+  risk is high, and it may need a change of ADR-0182.
+- #2158 sits in A5, not beside those three, because it may edit `services/ranking.py` too. It is not
+  a follow-up of D2, but it was on no row, and its risk is high.
+- #2634 sits in A5 because its four tables that keep the Tab key are in `extraction.py`,
+  `deeplasi_wizard_ui.py` and `reconcile.py`. A4 holds the page of Prepare and ends with wave 4.
+- #2589 sits in A5 because it changes tests only, in `tests/test_gui_theme_controls.py` and
+  `tests/test_gui_idealize_dialog.py`, and A5 can hold both modules.
+- #2451 is outside the waves, after `v1.0.0`, because no feature that Tether writes has a name with
+  HTML tags.
+- #2597 is outside the waves because the lower limits in `environment.yml` first count when the
+  conda-forge package of #245 lets others solve the versions.
 - #1961 is outside the waves because it adds rules that classify molecules, a scientific choice
   that the maintainer has not made yet.
