@@ -1163,12 +1163,8 @@ def _notice_scroll() -> Any:
             """Allow the bar only where the text does not fit without it (#2600).
 
             Beside the bar the text can need one more line, and Qt would then keep the bar.
-            A word wider than the area brings a horizontal bar, which takes height from the text.
             """
-            text, width = self.widget(), self.width()
-            fits = text.minimumSizeHint().width() <= width and (
-                self.heightForWidth(width) <= self.height()
-            )
+            fits = self.heightForWidth(self.width()) <= self.height()
             policy = QtCore.Qt.ScrollBarPolicy
             self.setVerticalScrollBarPolicy(
                 policy.ScrollBarAlwaysOff if fits else policy.ScrollBarAsNeeded
@@ -1193,6 +1189,45 @@ def _notice_scroll() -> Any:
             self.setFocusPolicy(policy.StrongFocus if high else policy.NoFocus)
 
     return NoticeScroll
+
+
+def _notice_label() -> Any:
+    """Return the label of the notice: it breaks a word that is wider than a line (#2618).
+
+    ``QLabel`` breaks a line between words only, so a long file name with no space was wider than
+    the notice. This label lays its text out itself. Each other line breaks where ``QLabel`` breaks
+    it, and the text gets no added character: a screen reader reads the name of the file.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets  # noqa: PLC0415
+
+    class NoticeLabel(QtWidgets.QLabel):
+        def _laid_out(self, width: int) -> Any:
+            # Qt takes a line feed in a static text as a space, but not a line separator.
+            text = QtGui.QStaticText(self.text().replace("\n", "\u2028"))
+            text.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+            option = QtGui.QTextOption()
+            option.setWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+            text.setTextOption(option)
+            text.setTextWidth(width)
+            text.prepare(QtGui.QTransform(), self.font())
+            return text
+
+        def heightForWidth(self, width: int) -> int:  # noqa: N802 (Qt override)
+            return math.ceil(self._laid_out(width).size().height())
+
+        def minimumSizeHint(self) -> Any:  # noqa: N802 (Qt override)
+            hint = super().minimumSizeHint()
+            hint.setWidth(0)  # not the width of the longest word
+            return hint
+
+        def paintEvent(self, _event: Any) -> None:  # noqa: N802 (Qt override)
+            text = self._laid_out(self.width())
+            spare = self.height() - math.ceil(text.size().height())
+            painter = QtGui.QPainter(self)
+            painter.drawStaticText(0, (spare + 1) // 2, text)  # in the middle, as QLabel does
+            painter.end()
+
+    return NoticeLabel
 
 
 class AnalysisSection:
@@ -1426,8 +1461,9 @@ class AnalysisSection:
         self._folder_button.setVisible(False)
         figure_files_row.addWidget(self._folder_button)
         form.addLayout(figure_files_row)
-        self._notice = QtWidgets.QLabel()
+        self._notice = _notice_label()()
         self._notice.setObjectName("analysis-composition-notice")
+        self._notice.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._notice.setWordWrap(True)
         self._notice_area = _notice_scroll()()
         self._notice_area.setObjectName("analysis-notice-scroll")
