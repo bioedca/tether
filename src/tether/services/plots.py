@@ -959,6 +959,8 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
       ([`TDP_SMOOTH_BINS`][]); ``0`` draws the counts;
     * ``rate_unit`` — ``"s"``, a rate in s⁻¹ and its times in seconds, or ``"frame"``, both
       in frames (#941). The default is in s⁻¹ where that is available, else per frame;
+    * ``intervals`` — error bars over the replicates of each series (ADR-0180), for a plot of
+      [`INTERVAL_PLOTS`][]. It is off by default (#2459). The data decides the level;
     * ``footer`` — the text under the plot (#946): ``None`` is the default footer and ``""``
       hides it.
     """
@@ -975,6 +977,8 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
         defaults["smooth"] = TDP_SMOOTH_BINS
     if plot_id in RATE_PLOTS:
         defaults["rate_unit"] = "s"
+    if plot_id in INTERVAL_PLOTS:
+        defaults["intervals"] = False
     defaults["footer"] = None
     return defaults
 
@@ -1026,9 +1030,9 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
             ):
                 raise ValueError(f"the setting {name!r} is a low and a higher limit, not {value!r}")
             value = (float(value[0]), float(value[1]))
-        elif name == "density":
+        elif name in ("density", "intervals"):
             if type(value) is not bool:
-                raise ValueError(f"the setting 'density' is true or false, not {value!r}")
+                raise ValueError(f"the setting {name!r} is true or false, not {value!r}")
         elif name == "rate_unit":
             if value not in RATE_UNITS:
                 raise ValueError(f"the setting 'rate_unit' is 's' or 'frame', not {value!r}")
@@ -2009,8 +2013,10 @@ def compose_plot(
     never ``results``.
 
     ``intervals`` draws the interval of each plotted value over whole replicates, and the
-    value of each replicate, on a plot of [`INTERVAL_PLOTS`][] (ADR-0180). ``replicates``
-    names the replicates of the movies. With a biological replicate assigned, the interval is
+    value of each replicate, on a plot of [`INTERVAL_PLOTS`][] (ADR-0180). The setting
+    ``intervals`` asks for the same, so that a saved composition can (#2459). ``replicates``
+    names the replicates of the movies. Without it, a series that is a version of an analysis
+    set has the replicates of that version. With a biological replicate assigned, the interval is
     nested. Without one, each movie is a technical replicate, and the figure says so. The
     bootstrap band of ``population_apparent_e_histogram_ci`` resamples molecules, so it is not
     drawn on data with biological replicates: that plot then has the nested interval, also
@@ -2127,6 +2133,7 @@ def compose_plot(
         if given.get("rate_unit") == "frame":
             resolved = tuple(replace(entry, dt=None, per_frame=True) for entry in resolved)
     dt = resolved[0].dt if resolved else None
+    intervals = intervals or given.get("intervals", False)
     lengths: list[list[int]] = []
     if spec.id == _HEATMAP:
         # An unreadable series is refused below, where the refusal names it.
@@ -2136,6 +2143,8 @@ def compose_plot(
     drawn_with = {**setting_defaults(plot_id), **given}
     if "rate_unit" in drawn_with:
         drawn_with["rate_unit"] = "frame" if dt is None else "s"
+    if "intervals" in drawn_with:
+        drawn_with["intervals"] = intervals
     words = {"bins": _BIN_KEYWORDS.get(plot_id, ("",))[0]}
     options["keywords"] = {
         words.get(name, name): value

@@ -12,6 +12,7 @@ on the page as well (#362). They check that:
 * the whole notice can be read at the smallest window size, by scrolling, and a long notice does
   not make the smallest window larger (#2388);
 * the line that shows the focus of the notice is whole at each window height (#1962);
+* a notice that has room shows whole with no scroll bar, and one that has not gets its bar (#2600);
 * a file saved before the choice was kept (version 1) opens in apparent E;
 * a plot that pools apparent E only leaves the choice as it is when opened.
 """
@@ -290,6 +291,103 @@ def test_the_line_of_the_focus_is_whole_at_each_window_height(shell, tmp_path) -
         assert area.verticalScrollBar().maximum() > 0
         area.setFocus()
         assert line.visibleRegion().boundingRect() == line.rect(), height
+
+
+def _show_notice(shell, tmp_path):
+    """Show Analyze at 1000 x 900; return its notice, the area of it, and a function to settle."""
+    from pyqtgraph.Qt import QtWidgets
+
+    assert shell.load_project(_store(tmp_path).path) is not None
+    page, window = shell.analysis_section, shell.window
+    page.set_plot("population_state_number")  # with no model, no figure is drawn: faster
+    shell.set_section("analyze")
+    window.show()
+
+    def settle(height: int | None = None) -> None:
+        if height is not None:
+            window.resize(1000, height)
+        for _ in range(3):
+            QtWidgets.QApplication.processEvents()
+
+    settle(900)
+    label = page.widget.findChild(QtWidgets.QLabel, "analysis-composition-notice")
+    return label, page.widget.findChild(QtWidgets.QScrollArea, "analysis-notice-scroll"), settle
+
+
+@pytest.mark.parametrize("before", ["empty", "small window", "another notice"])
+def test_a_notice_that_has_room_shows_whole_with_no_scroll_bar(shell, tmp_path, before) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    label, area, settle = _show_notice(shell, tmp_path)
+    bar, width = area.verticalScrollBar(), area.width()
+    beside_bar = width - bar.sizeHint().width()
+    # The texts that need one more line beside a scroll bar: they kept the bar (#2600).
+    texts = []
+    for length in range(10, 250):
+        text = f"Saved the composition to {('movie day two buffer ' * 12)[:length]}.json."
+        label.setText(text)
+        if label.heightForWidth(beside_bar) > label.heightForWidth(width):
+            texts.append(text)
+    assert texts
+    for text in texts:
+        label.setText("Saved the composition to a.json." if before == "another notice" else "")
+        settle(900)
+        label.setText(text)
+        settle()
+        if before == "small window":
+            settle(shell.window.minimumSizeHint().height())
+            settle(900)
+        assert (bar.isVisible(), bar.maximum()) == (False, 0), text
+        assert area.viewport().height() >= label.heightForWidth(width), text
+        assert area.focusPolicy() == QtCore.Qt.FocusPolicy.NoFocus
+
+
+def test_a_longer_notice_gets_its_scroll_bar_at_each_window_height(shell, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    label, area, settle = _show_notice(shell, tmp_path)
+    bar, focus = area.verticalScrollBar(), QtCore.Qt.FocusPolicy
+
+    def show(text: str) -> None:
+        label.setText(text)
+        settle()
+        scrolls = label.heightForWidth(area.width()) > area.height()
+        assert (bar.isVisible(), bar.maximum() > 0) == (scrolls, scrolls), (height, text)
+        assert area.focusPolicy() == (focus.StrongFocus if scrolls else focus.NoFocus)
+
+    texts = [f"Exported the figure to {', '.join(['a-name.pdf'] * n)}" for n in range(1, 40)]
+    by_height = {}  # one text of each height
+    for text in texts:
+        label.setText(text)
+        by_height.setdefault(label.heightForWidth(area.width()), text)
+    smallest = shell.window.minimumSizeHint().height()
+    heights = range(smallest, smallest + 4 * area.fontMetrics().height())
+    just_full = 0
+    for height in (*heights, *reversed(heights)):
+        settle(height)
+        show(texts[-1])
+        room = area.height()
+        assert bar.isVisible(), height
+        if room in by_height:
+            show(by_height[room])  # it fills the room, with no bar
+            assert not bar.isVisible() and area.height() == room, height
+            show(texts[-1])  # the area keeps its height: only the text can bring the bar
+            assert bar.isVisible() and area.height() == room, height
+            just_full += 1
+    assert just_full
+
+
+def test_a_name_wider_than_the_notice_keeps_the_scroll_bar(shell, tmp_path) -> None:
+    label, area, settle = _show_notice(shell, tmp_path)
+    bar, across = area.verticalScrollBar(), area.horizontalScrollBar()
+    wide = 0
+    for length in range(20, 120, 4):  # with no place to break the line
+        label.setText(f"Saved the composition to {('movie_day_two_' * 9)[:length]}.json.")
+        settle()
+        # The bar below takes height from the text: a hidden last line needs the bar beside it.
+        assert bar.isVisible() == (bar.maximum() > 0), length
+        wide += across.isVisible()
+    assert wide
 
 
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:
