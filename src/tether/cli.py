@@ -51,7 +51,7 @@ import re
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from tether import __version__
 from tether.cli_apertures import add_apertures_parser, run_apertures
@@ -84,6 +84,7 @@ from tether.cli_correct import (
 from tether.cli_deeplasi import (
     add_deeplasi_import_parser,
     deeplasi_import_request,
+    deeplasi_import_warnings,
     run_deeplasi_import,
 )
 from tether.cli_deposit import (
@@ -131,13 +132,15 @@ from tether.cli_maps import (
     add_map_create_parser,
     add_map_show_parser,
     map_check_request,
+    map_check_warnings,
     map_create_request,
+    map_create_warnings,
     map_show_request,
     run_map_check,
     run_map_create,
     run_map_show,
 )
-from tether.cli_plot import add_plot_parser, plot_request, run_plot
+from tether.cli_plot import add_plot_parser, plot_request, plot_warnings, run_plot
 from tether.cli_results import (
     add_results_export_parser,
     add_results_list_parser,
@@ -323,6 +326,25 @@ def _warn_apparent_e() -> None:
     from tether.services.notices import apparent_e_warning
 
     print(f"  warning: {apparent_e_warning()}.", file=sys.stderr)
+
+
+def _result_warnings(request: Request, result: object) -> list[str]:
+    """The warning lines about the result of a command, each escaped where not printable (#2561).
+
+    The one rule for the command alone and for a step of ``tether run``, so the two texts
+    cannot differ: ``warnings`` of the command's [`_Route`][] makes the lines. A command with
+    no such rule, and a step with no result, have none.
+    """
+    route = _ROUTES.get(request.COMMAND)
+    if route is None or route.warnings is None or result is None:
+        return []
+    return _printable_lines(route.warnings(request, result))
+
+
+def _print_result_warnings(request: Request, result: object) -> None:
+    """Print the warning lines of a command that runs alone, on stderr."""
+    for line in _result_warnings(request, result):
+        print(line, file=sys.stderr)
 
 
 #: The ``--frame-steps`` help text of ``extract``, ``reextract`` and ``batch`` (#1435).
@@ -797,6 +819,55 @@ def _describe_rule_counts(chosen: str, counts: Mapping[str, int]) -> str:
     return f"{chosen} kept {counts.get(chosen, 0)}" + (f" ({others})" if others else "")
 
 
+def _donor_side_note(request: ExtractRequest, summary: ExtractionSummary) -> str:
+    """The sentence of the donor-side check of an extraction, with its remedy (#646, ADR-0070)."""
+    check = summary.donor_side_check
+    assert check is not None  # the callers ask only for a run that made the check
+    if check.swapped and request.acceptor_movie is not None:
+        from tether.imaging.side_check import exchanged_recipe_flags  # noqa: PLC0415
+
+        # A pair takes no --donor-side and no layout: its channels are its two files,
+        # so the remedy is to exchange them (#914), and each file's recipe with it.
+        note = (
+            f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
+            "swapped donor and acceptor files; extract the pair again with the two files "
+            f"exchanged ({os.path.basename(request.acceptor_movie)} as the movie and "
+            f"{os.path.basename(request.movie)} as --acceptor-movie)"
+        )
+        flags = exchanged_recipe_flags(summary.donor_recipe, summary.acceptor_recipe)
+        return f"{note}, and with {flags}" if flags else note
+    return check.describe(
+        donor_side=request.donor_side,
+        # A .tmap or a map file sets the channel split, not --donor-side.
+        imported_map=summary.registration_source != "native",
+        # A --map run names its map file, never the .tmap it did not use.
+        map_file=None if request.map_path is None else os.path.basename(request.map_path),
+        channel_layout=summary.channel_layout,
+        # A recipe follows its channel, so the remedy exchanges the flags too (#1730).
+        donor_recipe=summary.donor_recipe,
+        acceptor_recipe=summary.acceptor_recipe,
+    )
+
+
+def _extract_warnings(request: ExtractRequest, result: ExtractResult) -> list[str]:
+    """The ``warning:`` lines of an ``extract``: its registration, and halves that look swapped."""
+    summary = result.summary
+    if summary is None:  # --count-only writes nothing
+        return []
+    lines = []
+    if summary.low_confidence_registration:
+        # A map file is judged against its own gate, not --rms-gate (#353).
+        gate = request.rms_gate if summary.rms_gate is None else summary.rms_gate
+        lines.append(
+            f"  warning: registration RMS {summary.rms_residual:.3f} px exceeds the "
+            f"{gate:g} px gate ({summary.n_control_points} control points); "
+            "molecules tagged 'low-confidence-registration'."
+        )
+    if summary.donor_side_check is not None and summary.donor_side_check.swapped:
+        lines.append(f"  warning: {_donor_side_note(request, summary)}.")
+    return lines
+
+
 def _run_extract(args: argparse.Namespace) -> int:
     """Handle ``tether extract``; a failed extraction or an unusable profile is exit code 1."""
     try:
@@ -845,48 +916,10 @@ def _run_extract(args: argparse.Namespace) -> int:
             for recipe in (summary.donor_recipe, summary.acceptor_recipe)
         )
         print(f"  channel recipes: donor {donor}, acceptor {acceptor}")
-    if summary.low_confidence_registration:
-        # A map file is judged against its own gate, not --rms-gate (#353).
-        gate = request.rms_gate if summary.rms_gate is None else summary.rms_gate
-        print(
-            f"  warning: registration RMS {summary.rms_residual:.3f} px exceeds the "
-            f"{gate:g} px gate ({summary.n_control_points} control points); "
-            "molecules tagged 'low-confidence-registration'.",
-            file=sys.stderr,
-        )
-    # The advisory donor-side check (#646, ADR-0070): a warning on stderr when the halves
-    # look swapped, otherwise one informational line. It never changes the exit code.
-    check = summary.donor_side_check
-    if check is not None:
-        note = check.describe(
-            donor_side=request.donor_side,
-            # A .tmap or a map file sets the channel split, not --donor-side.
-            imported_map=summary.registration_source != "native",
-            # A --map run names its map file, never the .tmap it did not use.
-            map_file=None if request.map_path is None else os.path.basename(request.map_path),
-            channel_layout=summary.channel_layout,
-            # A recipe follows its channel, so the remedy exchanges the flags too (#1730).
-            donor_recipe=summary.donor_recipe,
-            acceptor_recipe=summary.acceptor_recipe,
-        )
-        if check.swapped and request.acceptor_movie is not None:
-            from tether.imaging.side_check import exchanged_recipe_flags  # noqa: PLC0415
-
-            # A pair takes no --donor-side and no layout: its channels are its two files,
-            # so the remedy is to exchange them (#914), and each file's recipe with it.
-            note = (
-                f"{check.n_swapped} of {check.n_events} bleach events are consistent with "
-                "swapped donor and acceptor files; extract the pair again with the two files "
-                f"exchanged ({os.path.basename(request.acceptor_movie)} as the movie and "
-                f"{os.path.basename(request.movie)} as --acceptor-movie)"
-            )
-            flags = exchanged_recipe_flags(summary.donor_recipe, summary.acceptor_recipe)
-            if flags:
-                note = f"{note}, and with {flags}"
-        if check.swapped:
-            print(f"  warning: {note}.", file=sys.stderr)
-        else:
-            print(f"  donor side: {note}.")
+    _print_result_warnings(request, result)
+    # A donor-side check that does not warn is one informational line (#646, ADR-0070).
+    if summary.donor_side_check is not None and not summary.donor_side_check.swapped:
+        print(f"  donor side: {_donor_side_note(request, summary)}.")
     _warn_conflict_copies(summary.output_path)
     return 0
 
@@ -1282,6 +1315,19 @@ def _idealized_any(summary: BatchSummary) -> bool:
     )
 
 
+def _batch_warnings(_request: BatchRequest, result: BatchResult) -> list[str]:
+    """The ``warning:`` lines of a ``batch`` step of a recipe: the movies that look swapped (#646).
+
+    ``tether batch`` alone prints the same sentences in its report on stdout, under one heading.
+    """
+    from tether.project.batch import _describe_donor_side  # noqa: PLC0415, PLC2701 - one text
+
+    return [
+        f"  warning: {r.job.label}: {_describe_donor_side(r.donor_side, r.job)}."
+        for r in result.summary.donor_side_flagged
+    ]
+
+
 def _run_batch(args: argparse.Namespace) -> int:
     """Handle ``tether batch``; exit 2 if it refused to start, 1 if it or a stage failed.
 
@@ -1469,13 +1515,13 @@ def _check_json(movie: ImportedMovie) -> dict[str, object] | None:
 
 
 def _printable_lines(lines: list[str]) -> list[str]:
-    """The lines of the ``tether import`` report or warnings, each escaped where not printable.
+    """The lines of a report or of warnings, each escaped where it is not printable.
 
-    A file name reaches these lines in many places: the movie, a source's name and path, a
-    failure's error, the remedy for a swapped pair (which names both files) and the project.
-    A name may hold a line break or a terminal control sequence, which would split a line
-    in two or act on the terminal, so every line is escaped here, from one place, as
-    ``tether batch`` escapes a recorded movie name (#1616). A printable line is unchanged
+    A file name reaches the lines of ``tether import`` in many places: the movie, a source's
+    name and path, a failure's error, the remedy for a swapped pair (which names both files)
+    and the project. A name may hold a line break or a terminal control sequence, which would
+    split a line in two or act on the terminal, so every line is escaped here, from one place,
+    as ``tether batch`` escapes a recorded movie name (#1616). A printable line is unchanged
     (#1671). The warnings come here in both modes; the ``--json`` document does not, since
     ``json.dumps`` escapes its names already.
     """
@@ -1484,13 +1530,11 @@ def _printable_lines(lines: list[str]) -> list[str]:
     return [_printable(line) for line in lines]
 
 
-def _import_warnings(result: ImportResult) -> list[str]:
+def _import_warnings(_request: ImportRequest, result: ImportResult) -> list[str]:
     """The ``warning:`` lines of ``tether import`` for stderr (#1631).
 
     One for each appended movie whose donor-side check reads swapped, and one for each
-    whose registration is over its gate, worded as ``tether extract`` words them. Each
-    line is escaped where it is not printable (``_printable_lines``, #1671), with
-    ``--json`` too.
+    whose registration is over its gate, worded as ``tether extract`` words them.
     """
     lines = []
     for movie in result.imported:
@@ -1506,7 +1550,7 @@ def _import_warnings(result: ImportResult) -> list[str]:
             )
         if movie.donor_side_swapped:
             lines.append(f"warning: {name}: {movie.donor_side_note}.")
-    return _printable_lines(lines)
+    return lines
 
 
 def _import_json(result: ImportResult) -> dict[str, object]:
@@ -1583,7 +1627,8 @@ def _format_import(result: ImportResult) -> str:
 def _run_import(args: argparse.Namespace) -> int:
     """Handle ``tether import``; exit 2 if it refused to start, 1 if a movie failed."""
     try:
-        result: ImportResult = run_service(_import_request(args))
+        request = _import_request(args)
+        result: ImportResult = run_service(request)
     except (RequestRefused, _ProfileRefused) as exc:
         print(f"tether import: {exc}", file=sys.stderr)
         return 2
@@ -1597,8 +1642,7 @@ def _run_import(args: argparse.Namespace) -> int:
     else:
         print(_format_import(result))
     # On stderr in both modes, so stdout stays one JSON document with --json.
-    for line in _import_warnings(result):
-        print(line, file=sys.stderr)
+    _print_result_warnings(request, result)
     if result.imported:
         _warn_conflict_copies(result.project)
     return 0 if result.ok else 1
@@ -1795,21 +1839,28 @@ def _format_each_condition(result: ConditionFitsResult) -> str:
     return "\n".join(lines)
 
 
+def _each_condition_warnings(
+    _request: ConditionFitsRequest, result: ConditionFitsResult
+) -> list[str]:
+    """The ``warning:`` lines of an ``idealize --each-condition``: mixed frame times."""
+    return [f"  warning: {warning}." for warning in result.warnings]
+
+
 def _run_each_condition(args: argparse.Namespace) -> int:
     """Handle ``tether idealize --each-condition``: the exit codes of ``tether idealize``.
 
     ``1`` when a condition that has molecules was not saved. The saved models stay.
     """
     try:
-        result: ConditionFitsResult = run_service(_each_condition_request(args))
+        request = _each_condition_request(args)
+        result: ConditionFitsResult = run_service(request)
     except (RequestRefused, SidecarUnavailable, CommandFailed) as exc:
         print(f"tether idealize: {exc}", file=sys.stderr)
         if isinstance(exc, RequestRefused):
             return 2
         return EXIT_SIDECAR_UNAVAILABLE if isinstance(exc, SidecarUnavailable) else 1
     print(_format_each_condition(result))
-    for warning in result.warnings:
-        print(f"  warning: {warning}.", file=sys.stderr)
+    _print_result_warnings(request, result)
     for c in result.conditions:
         if c.reason:
             print(f"tether idealize: {c.label} {c.state}: {c.reason}", file=sys.stderr)
@@ -2549,10 +2600,18 @@ def _open_composition_request(args: argparse.Namespace) -> OpenCompositionReques
     return OpenCompositionRequest(path=args.path)
 
 
+def _open_composition_warnings(
+    _request: OpenCompositionRequest, result: OpenCompositionResult
+) -> list[str]:
+    """The ``warning:`` line of an ``open-composition``: the model was fitted again (#2578)."""
+    return [] if result.refit is None else [f"  warning: {result.refit}"]
+
+
 def _run_open_composition(args: argparse.Namespace) -> int:
     """Handle ``tether open-composition``; exit 1 when a series cannot be drawn."""
     try:
-        result: OpenCompositionResult = run_service(_open_composition_request(args))
+        request = _open_composition_request(args)
+        result: OpenCompositionResult = run_service(request)
     except RequestRefused as exc:
         print(f"tether open-composition: {exc}", file=sys.stderr)
         return 2
@@ -2583,8 +2642,7 @@ def _run_open_composition(args: argparse.Namespace) -> int:
             n += f", model {series.model.name}{states}"
         note = f"  (missing: {gone[series.label]})" if series.label in gone else ""
         print(f"  series {series.label}: {n}{note}")
-    if result.refit is not None:
-        print(*_printable_lines([f"  warning: {result.refit}"]), file=sys.stderr)
+    _print_result_warnings(request, result)
     failed = False
     if result.missing:
         print(f"tether open-composition: {result.message()}", file=sys.stderr)
@@ -2772,6 +2830,23 @@ def _warn_apparent_e_advisory() -> None:
         _warn_apparent_e()
 
 
+def _print_step_warnings(request: Request, outcome: StepOutcome) -> None:
+    """Print the warnings of the command of a step on stderr, best-effort (#2561).
+
+    They are the lines that the command prints alone, also for a step that ended as failed
+    after its command gave a result. The line of the step is flushed first, so that a log
+    that takes both streams keeps the order. As with the apparent-E warning, a stderr that
+    cannot take a line does not stop the recipe.
+    """
+    lines = _result_warnings(request, outcome.result)
+    if lines:
+        with contextlib.suppress(OSError, ValueError):
+            print(end="", flush=True)
+    for line in lines:
+        with contextlib.suppress(OSError, ValueError):
+            print(line, file=sys.stderr)
+
+
 def _step_message(request: Request, message: str) -> str:
     """Return the message of a recipe step as one line of text that cannot act on the terminal.
 
@@ -2805,8 +2880,10 @@ def _run_recipe(args: argparse.Namespace) -> int:
         def report(outcome: StepOutcome) -> None:
             nonlocal warned
             text = f"step {outcome.number}/{total} {outcome.command}: {outcome.state}"
-            message = _step_message(recipe.steps[outcome.number - 1].request, outcome.message)
+            request = recipe.steps[outcome.number - 1].request
+            message = _step_message(request, outcome.message)
             print(text + (f": {message}" if message else ""))
+            _print_step_warnings(request, outcome)
             # Once a run, as soon as a step idealized: a run stopped later still warned.
             if not warned and _step_idealized(outcome):
                 warned = True
@@ -2828,21 +2905,29 @@ def _run_recipe(args: argparse.Namespace) -> int:
 
 @dataclasses.dataclass(frozen=True)
 class _Route:
-    """The command-line route of one service command."""
+    """The command-line route of one service command.
+
+    ``warnings`` makes the warning lines about the result of the command, for the command
+    alone and for a step of ``tether run`` (#2561). ``None``: the command has none.
+    """
 
     add_parser: Callable[[argparse._SubParsersAction, str], None]
     to_request: Callable[[argparse.Namespace], Request]
     invoke: Callable[[argparse.Namespace], int]
+    warnings: Callable[[Any, Any], list[str]] | None = None
 
 
 _ROUTES: dict[str, _Route] = {
-    "extract": _Route(_add_extract_parser, _extract_request, _run_extract),
+    "extract": _Route(_add_extract_parser, _extract_request, _run_extract, _extract_warnings),
     "reextract": _Route(_add_reextract_parser, _reextract_request, _run_reextract),
-    "batch": _Route(_add_batch_parser, _batch_request, _run_batch),
-    "import": _Route(_add_import_parser, _import_request, _run_import),
+    "batch": _Route(_add_batch_parser, _batch_request, _run_batch, _batch_warnings),
+    "import": _Route(_add_import_parser, _import_request, _run_import, _import_warnings),
     "idealize": _Route(_add_idealize_parser, _idealize_request, _run_idealize),
     ConditionFitsRequest.COMMAND: _Route(
-        _add_each_condition_options, _each_condition_request, _run_each_condition
+        _add_each_condition_options,
+        _each_condition_request,
+        _run_each_condition,
+        _each_condition_warnings,
     ),
     "set create": _Route(add_set_create_parser, build_request, run_set_change),
     "set add": _Route(add_set_add_parser, build_request, run_set_change),
@@ -2864,8 +2949,8 @@ _ROUTES: dict[str, _Route] = {
         _compute_feature_values_request,
         _run_compute_feature_values,
     ),
-    "map": _Route(add_map_create_parser, map_create_request, run_map_create),
-    "map check": _Route(add_map_check_parser, map_check_request, run_map_check),
+    "map": _Route(add_map_create_parser, map_create_request, run_map_create, map_create_warnings),
+    "map check": _Route(add_map_check_parser, map_check_request, run_map_check, map_check_warnings),
     "map show": _Route(add_map_show_parser, map_show_request, run_map_show),
     "approve": _Route(_add_approve_parser, _approve_request, _run_approve),
     "finish-review": _Route(_add_finish_review_parser, _finish_review_request, _run_finish_review),
@@ -2894,13 +2979,19 @@ _ROUTES: dict[str, _Route] = {
         _add_save_composition_parser, _save_composition_request, _run_save_composition
     ),
     "open-composition": _Route(
-        _add_open_composition_parser, _open_composition_request, _run_open_composition
+        _add_open_composition_parser,
+        _open_composition_request,
+        _run_open_composition,
+        _open_composition_warnings,
     ),
-    "plot": _Route(add_plot_parser, plot_request, run_plot),
+    "plot": _Route(add_plot_parser, plot_request, run_plot, plot_warnings),
     "hand-off": _Route(add_hand_off_parser, hand_off_request, run_hand_off),
     "return-leg": _Route(add_return_leg_parser, return_leg_request, run_return_leg),
     "deeplasi-import": _Route(
-        add_deeplasi_import_parser, deeplasi_import_request, run_deeplasi_import
+        add_deeplasi_import_parser,
+        deeplasi_import_request,
+        run_deeplasi_import,
+        deeplasi_import_warnings,
     ),
     "label reject": _Route(_add_label_reject_parser, _label_reject_request, _run_label_reject),
     "mark-photobleach": _Route(

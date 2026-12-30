@@ -531,6 +531,26 @@ def test_a_movie_whose_halves_look_swapped_is_a_warning(
     assert "extract this movie again with --donor-side left" in line
 
 
+def test_a_recipe_step_prints_the_warnings_of_the_import(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    # #2561: the step said "done" and nothing else. The other cases: tests/test_cli_run_warnings.py.
+    _with_verdicts(monkeypatch)
+    movie = _movie(tmp_path / "a.tif")
+    assert _import(str(movie), "--into", str(tmp_path / "one.tether")) == 0
+    alone = capsys.readouterr().err
+    assert "registration RMS 0.812 px" in alone and "consistent with swapped" in alone
+
+    fields = {"movies": ["a.tif"], "into": "two.tether"}
+    steps = [{"command": "import", "version": 1, "fields": fields}]
+    recipe = tmp_path / "r.json"
+    recipe.write_text(
+        json.dumps({"format": "tether-recipe", "version": 1, "steps": steps}), encoding="utf-8"
+    )
+    assert cli.main(["run", str(recipe)]) == 0
+    assert capsys.readouterr() == ("step 1/1 import: done\n", alone)
+
+
 def test_a_swapped_movie_pair_names_the_pair_remedy(tmp_path: Path, capsys, monkeypatch) -> None:
     _with_verdicts(monkeypatch, low_confidence=False)
     donor, acceptor = _pair(tmp_path)

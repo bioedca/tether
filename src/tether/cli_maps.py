@@ -43,7 +43,9 @@ __all__ = [
     "add_map_create_parser",
     "add_map_show_parser",
     "map_check_request",
+    "map_check_warnings",
     "map_create_request",
+    "map_create_warnings",
     "map_show_request",
     "run_map_check",
     "run_map_create",
@@ -241,6 +243,21 @@ def _pairs_not_found(request: MapCreateRequest, result: MapCreateResult) -> tupl
     return current_names(result.evidence, names)[1]
 
 
+def map_create_warnings(request: MapCreateRequest, result: MapCreateResult) -> list[str]:
+    """Return the ``warning:`` lines of a ``map`` command, for it and for a recipe (#2561)."""
+    lines = [
+        f"  warning: --remove-pair {name} is no matched pair of this fit, so it changed nothing."
+        for name in _pairs_not_found(request, result)
+    ]
+    if result.low_confidence:
+        lines.append(
+            f"  warning: the RMS residual exceeds the {request.rms_gate} px gate; the map is "
+            "flagged low-confidence and its molecules will be tagged "
+            "'low-confidence-registration'."
+        )
+    return lines
+
+
 def run_map_create(args: argparse.Namespace) -> int:
     """Handle ``tether map create``; a failed or refused map is exit code 1."""
     if args.by is not None and args.project is None:
@@ -272,19 +289,9 @@ def run_map_create(args: argparse.Namespace) -> int:
     print(f"  report: {result.report} and {result.report_png}")
     if result.accepted_by:
         print(f"  accepted in {request.project} (map.accept, subject {result.map_id})")
-    for name in _pairs_not_found(request, result):
-        print(
-            f"  warning: --remove-pair {name} is no matched pair of this fit, so it changed "
-            "nothing.",
-            file=sys.stderr,
-        )
-    if result.low_confidence:
-        print(
-            f"  warning: the RMS residual exceeds the {request.rms_gate} px gate; the map is "
-            "flagged low-confidence and its molecules will be tagged "
-            "'low-confidence-registration'.",
-            file=sys.stderr,
-        )
+    from tether.cli import _print_result_warnings  # noqa: PLC0415, PLC2701 - one rule (#2561)
+
+    _print_result_warnings(request, result)
     return 0
 
 
@@ -338,16 +345,23 @@ def map_check_request(args: argparse.Namespace) -> MapCheckRequest:
     )
 
 
+def map_check_warnings(_request: MapCheckRequest, result: MapCheckResult) -> list[str]:
+    """Return the ``warning:`` lines of a ``map check``, for it and for a recipe (#2561)."""
+    state = "confirmed" if result.optics_confirmed else "not confirmed (--confirm-optics)"
+    return [f"  warning: {warning}; {state}" for warning in result.warnings]
+
+
 def run_map_check(args: argparse.Namespace) -> int:
     """Handle ``tether map check``: ``0`` usable, ``1`` not usable, ``2`` not readable."""
+    from tether.cli import _print_result_warnings  # noqa: PLC0415, PLC2701 - one rule (#2561)
+
     try:
-        result: MapCheckResult = run_service(map_check_request(args))
+        request = map_check_request(args)
+        result: MapCheckResult = run_service(request)
     except CommandFailed as exc:
         print(f"tether map check: {exc}", file=sys.stderr)
         return 2
-    for warning in result.warnings:
-        state = "confirmed" if result.optics_confirmed else "not confirmed (--confirm-optics)"
-        print(f"  warning: {warning}; {state}", file=sys.stderr)
+    _print_result_warnings(request, result)
     if result.not_compared:
         print(f"  not compared: {', '.join(result.not_compared)}")
     if not result.usable:

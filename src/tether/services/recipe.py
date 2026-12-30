@@ -1019,6 +1019,13 @@ class StepOutcome:
     true when storing the step's job or advancing the checkpoint fails afterwards and makes
     the step ``failed``. It is false for a step skipped as done before, and for a step
     whose command failed, since that leaves no result to read.
+
+    ``result`` is what the command returned, so that ``tether run`` can print the warnings
+    that the command prints alone (#2561). It follows the command, not ``state``: a step whose
+    result names a problem, or whose job could not be stored, is ``failed`` and has one. It is
+    ``None`` for a step that was skipped and for a command that raised. A result can hold a
+    figure or the images of a fit, so only ``progress`` of [`run_recipe`][] gets it, and the
+    steps of a [`RecipeRun`][] do not.
     """
 
     number: int
@@ -1027,6 +1034,7 @@ class StepOutcome:
     message: str = ""
     deferred: bool = False
     fitted: bool = False
+    result: Any = dataclasses.field(default=None, repr=False, compare=False)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1138,6 +1146,7 @@ def _run_step(
         # Keep what an earlier attempt of the step imported, import the rest (#1778).
         observers["resume"] = True
     stop: ApprovalStop | None = None
+    result: Any = None
     deferred = fitted = False
     try:
         if isinstance(request, BatchRequest) and step.batch_movies is not None:
@@ -1165,7 +1174,8 @@ def _run_step(
             # The command ran; without its job a later --resume would run it again.
             state, stop = "failed", None
             message = f"the step ran, but its job could not be stored in {project}: {exc}"
-    return StepOutcome(step.number, request.COMMAND, state, message, deferred, fitted), stop
+    outcome = StepOutcome(step.number, request.COMMAND, state, message, deferred, fitted, result)
+    return outcome, stop
 
 
 #: What opening, locking or writing a project's job table can raise (``LockError`` and
@@ -1187,7 +1197,7 @@ def run_recipe(
     all following steps run again; a ``deeplasi-import`` that is the first unfinished step
     keeps the acquisitions its earlier attempt imported and imports only the others (#1778).
     Without ``resume``, the new run starts with an empty checkpoint. ``progress`` is called
-    with the outcome of each step.
+    with the outcome of each step, and only there the outcome has the ``result`` of the command.
     """
     from tether.project.lock import _lifecycle_guard  # noqa: PLC0415, PLC2701
 
@@ -1252,7 +1262,7 @@ def _run_from_checkpoint(
                     outcome = dataclasses.replace(
                         outcome, state="failed", message=f"cannot record recipe progress: {exc}"
                     )
-        outcomes.append(outcome)
+        outcomes.append(dataclasses.replace(outcome, result=None))
         if progress is not None:
             progress(outcome)
         if outcome.state in ("failed", "stopped") or outcome.deferred:
