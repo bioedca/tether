@@ -61,6 +61,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,7 @@ from tether.analysis.capabilities import parity_statement
 from tether.analysis.cloud import AlphaShape, RawFretCloud, StateNumberElbow
 from tether.analysis.crosscorr import CrossCorrelation
 from tether.analysis.dwell import DwellTimeAnalysis
+from tether.analysis.footer import LayerFit
 from tether.analysis.histogram import (
     Histogram1D,
     Histogram2D,
@@ -541,16 +543,32 @@ class _FooterText(Text):
 
 
 class _NoteText(_FooterText, Annotation):
-    """The lines under a title, wrapped at the width of the figure (#2321)."""
+    """The lines under a title, wrapped at the width of the figure (#2321).
+
+    Those of a panel's fit wrap at the part of the width that one panel has (#2225): that of the
+    last layout, or an equal part of the figure when ``room`` is ``None``.
+    """
+
+    fit_lines = 0  # the lines that name fits, which the page gives the plot height for
+    room: float | None = None
 
     def _get_wrap_line_width(self) -> float:
         width: float = self.get_figure(root=True).bbox.width
-        return width * (1 - 2 * _FOOTER_MARGIN)
+        columns = self.axes.get_subplotspec().get_gridspec().ncols if self.fit_lines else 1
+        # Of several panels, the color bar and the labels take a part of the width.
+        whole = width * (1 - 2 * _FOOTER_MARGIN) * (0.85 / columns if columns > 1 else 1)
+        return whole if self.room is None else min(whole, self.room)
 
     def added_lines(self) -> int:
         """Return how many lines the wrapping adds at the present width of the figure."""
         self.get_window_extent(self.get_figure(root=True)._get_renderer())
         return self._get_wrapped_text().count("\n") - self.get_text().count("\n")
+
+    def draw(self, renderer: Any) -> None:
+        """Draw the lines in the color of the title: a window theme leaves the text of a heatmap."""
+        if self.get_color() != (color := self.axes.title.get_color()):
+            self.set_color(color)
+        super().draw(renderer)
 
     def lift_title(self) -> None:
         """Put the title above the lines. It changes nothing else that a caller set on it."""
@@ -645,15 +663,40 @@ def _notes_under_titles(figure: Figure) -> list[_NoteText]:
     return [text for ax in figure.axes for text in ax.texts if isinstance(text, _NoteText)]
 
 
+def _room_beside(notes: Sequence[_NoteText]) -> float | None:
+    """Return the width of the lines that stay clear of the ones of the next panel (#2225).
+
+    They are centered on their panel, so the edges of the figure limit them too. It is ``None``
+    when no two panels with such lines are side by side.
+    """
+    notes = [note for note in notes if note.fit_lines]
+    boxes = [note.axes.get_position() for note in notes]
+    rows = [note.axes.get_subplotspec().rowspan.start for note in notes]
+    centers = sorted((row, (box.x0 + box.x1) / 2) for row, box in zip(rows, boxes, strict=True))
+    gaps = [b - a for (one, a), (two, b) in pairwise(centers) if one == two]
+    width: float = notes[0].get_figure(root=True).bbox.width if notes else 0.0
+    sides = [2 * (min(x, 1 - x) - _FOOTER_MARGIN) for _, x in centers]
+    return min(0.95 * min(gaps), *sides) * width if gaps else None
+
+
 class _FigureLayout(ConstrainedLayoutEngine):
     """The constrained layout, with room for the footer (#946) and the lines under a title."""
 
     def execute(self, fig: Figure) -> Any:
         """Lay the figure out, with the lines under each title inside it at the first draw."""
         notes = _notes_under_titles(fig)
-        for note in notes:
-            note.lift_title()
-        result = self._above_the_footer(fig)
+        room = None
+        for _ in range(3):  # more lines make the panels smaller, which can take a line more
+            for note in notes:
+                note.room = room
+                note.lift_title()
+            result = self._above_the_footer(fig)
+            lines = [note.added_lines() for note in notes]
+            room = _room_beside(notes)
+            for note in notes:
+                note.room = room
+            if lines == [note.added_lines() for note in notes]:
+                break
         for note in notes:
             note.move_inside()
         return result
@@ -761,9 +804,19 @@ def _footer_height(figure: Figure) -> float:
 
 
 def _wrapped_height(figure: Figure) -> float:
-    """Return the height that wrapping adds to the lines under the titles, in pixels (#2321)."""
-    added = max((note.added_lines() for note in _notes_under_titles(figure)), default=0)
-    return added * _NOTE_LINE * figure.dpi / 72
+    """Return the height that wrapping adds to the lines under the titles, in pixels (#2321).
+
+    The lines that name fits count whole, so that they take nothing from the panels (#2225). The
+    count follows the width of the figure only: the page gives the figure this height more, and
+    a count that follows the height of the panels could then change at each draw.
+    """
+    added: dict[int, int] = {}
+    for note in _notes_under_titles(figure):
+        row = note.axes.get_subplotspec().rowspan.start
+        room, note.room = note.room, None
+        added[row] = max(added.get(row, 0), note.added_lines() + note.fit_lines)
+        note.room = room
+    return sum(added.values()) * _NOTE_LINE * figure.dpi / 72
 
 
 @contextmanager
@@ -1180,8 +1233,9 @@ def _write_figure_data(
     ]
     for k, record in enumerate(series or []):
         entry = {"label": record["label"]}
-        if "selection" in record:
-            entry["selection"] = record["selection"]
+        for name in ("selection", "model"):
+            if name in record:
+                entry[name] = record[name]
         header.append((f"series {k + 1}", entry))
     if "parity_evidence" in parameters:
         header.append(("parity_evidence", parameters["parity_evidence"]))
@@ -1756,6 +1810,17 @@ def _note_under_title(ax: Any, lines: Iterable[str]) -> None:
         lines = [*note.get_text().split("\n"), *lines]
     note.set_text("\n".join(lines))
     ax.set_title(ax.get_title(), pad=6.0 + _NOTE_LINE * len(lines))
+
+
+def _note_fits(axes: Sequence[Any], fits: Sequence[LayerFit], *, panels: bool) -> None:
+    """Name the fit of each series under the title, or under that of its own panel (#2225)."""
+    several = panels and len(fits) > 1
+    groups = [[fit] for fit in fits] if several else [list(fits)]
+    for ax, group in zip(axes, groups, strict=False):
+        lines = [fit.text() if several else f"{fit.label}: {fit.text()}" for fit in group]
+        _note_under_title(ax, [_drawn(line) for line in lines])
+        note = next(t for t in ax.texts if isinstance(t, _NoteText))
+        note.fit_lines = len(lines)
 
 
 def _note_molecule_bands(ax: Any, hists: Iterable[Histogram1D | HistogramBootstrapCI]) -> None:
@@ -2484,6 +2549,7 @@ def render_transition_prob(
     *,
     title: str | None = None,
     figsize: tuple[float, float] | None = None,
+    own_states: bool = False,
 ) -> Figure:
     """Render the B3 transition-probability histogram of one ``init → final`` pair.
 
@@ -2493,7 +2559,7 @@ def render_transition_prob(
     **Several series** are overlaid on one axis as unfilled step outlines in their
     [`series_style`][], each labeled with its label and ``N``, and the KDE of a series
     is drawn in its color. The series must be histograms of the same pair, because the
-    axis names one.
+    axis names one. With ``own_states``, the legend names the pair of each series instead.
 
     Parameters
     ----------
@@ -2510,6 +2576,9 @@ def render_transition_prob(
     figsize : tuple of float or None, optional
         The figure size ``(width, height)``, in inches. The default ``None`` uses
         [`DEFAULT_FIGSIZE`][] (6.4 by 4.8 inches).
+    own_states : bool, optional
+        Whether each of several series reads a fit of its own, so that its pair is one of
+        that fit. The default is `False`.
 
     Returns
     -------
@@ -2521,8 +2590,8 @@ def render_transition_prob(
     ------
     ValueError
         If ``hist`` is an empty sequence, or a series label is empty or used twice, or if
-        two series differ in their bin edges, probability range, density normalization or
-        ``init → final`` pair.
+        two series differ in their bin edges, probability range, density normalization or,
+        without ``own_states``, ``init → final`` pair.
     TypeError
         If ``hist`` is neither a histogram nor an ordered sequence of ``(label, histogram)``
         pairs.
@@ -2546,17 +2615,16 @@ def render_transition_prob(
         if series is not None:
             _record_series(fig, series)
         return fig
-    _require_shared_grid(
-        series,
-        (
-            ("bin edges", lambda h: h.edges),
-            ("probability range", lambda h: _range(h.prob_range)),
-            ("density normalization", lambda h: h.density),
-            ("init → final pair", lambda h: (int(h.init_state), int(h.final_state))),
-        ),
-    )
+    keys: list[_GridKey] = [
+        ("bin edges", lambda h: h.edges),
+        ("probability range", lambda h: _range(h.prob_range)),
+        ("density normalization", lambda h: h.density),
+    ]
+    if not own_states:
+        keys.append(("init → final pair", lambda h: (int(h.init_state), int(h.final_state))))
+    _require_shared_grid(series, keys)
     first = series[0][1]
-    pair = f"$P({first.init_state}\\to{first.final_state})$"
+    pair = "$P$" if own_states else f"$P({first.init_state}\\to{first.final_state})$"
     fig = _new_figure(figsize)
     ax = fig.add_subplot()
     handles: list[Any] = []
@@ -2569,7 +2637,9 @@ def render_transition_prob(
             color=style.color,
             linestyle=style.linestyle,
             lw=1.5,
-            label=_labelled(label, h.n_molecules),
+            label=_labelled(f"{label} · {h.init_state} → {h.final_state}", h.n_molecules)
+            if own_states
+            else _labelled(label, h.n_molecules),
         )
         handles.append(handle)
         if h.kde_x is not None and h.kde_y is not None:

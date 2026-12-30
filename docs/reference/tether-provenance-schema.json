@@ -339,6 +339,10 @@
                 "description": "One record for each drawn series, in figure order. A record holds what the figure drew and what the caller added.",
                 "items": {
                   "properties": {
+                    "model": {
+                      "$ref": "#/$defs/series_model",
+                      "description": "The fit that the series was drawn from. Present only when each series has its own; the parameters then have no model_name."
+                    },
                     "molecule_identity": {
                       "$ref": "#/$defs/molecule_identity",
                       "description": "The read cohort of the series: the molecules that Tether read for it. Absent in a file made before Tether recorded them, and in a figure whose caller did not give them."
@@ -401,6 +405,68 @@
     }
   ],
   "$defs": {
+    "series_model": {
+      "type": "object",
+      "description": "A stored model that one series read. A state of one model is not the same state of another.",
+      "required": [
+        "name",
+        "type",
+        "n_states",
+        "state_levels",
+        "states",
+        "created_utc",
+        "molecules",
+        "molecules_without_fit"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the model in the project."
+        },
+        "type": {
+          "type": "string",
+          "description": "The stored type of the fit."
+        },
+        "n_states": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The number of states. null when each trace has its own states."
+        },
+        "state_levels": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "description": "The apparent-E level of each state, by state index. null where the model stores none."
+        },
+        "states": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "The states that the series draws, by option name."
+        },
+        "created_utc": {
+          "type": "string",
+          "description": "When the project got the model."
+        },
+        "molecules": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The molecules of the series, less those that curation leaves out."
+        },
+        "molecules_without_fit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of them have no fit in the model. The figure does not draw them."
+        }
+      }
+    },
     "molecule_identity": {
       "type": "object",
       "description": "A set of molecules. Equal sha256 values identify the same read cohort, not necessarily the same event contributors or figure data. molecule_ids is present for at most 1000 molecules; that limit is a constant of this file format.",

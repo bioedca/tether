@@ -1112,6 +1112,13 @@ the `parameters` of `export_figure`. Each record of `parameters.series` then has
   `molecule_identity`. A figure that you export from a script has it only when you add it. Pass
   `molecule_identity(ids)` from `tether.analysis.plot_export` in `parameters["series"]`.
 
+#### The model of each series
+
+When each series reads its own model, its record has the key `model`. It gives the name and the type
+of the model, and the number of its states with their levels. It also gives the states that the plot
+drew, and how many molecules of the series have no fit in the model. The parameters then have no `model_name`. A state of one
+model is not the same state of another. The figure of one model for all series is as before.
+
 #### Keys that you add
 
 You can add your own keys to a series, such as the selection and its version. Pass

@@ -17,6 +17,7 @@ the other.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -36,6 +37,7 @@ __all__ = [
     "SERIES_LISTED",
     "TECHNICAL_ONLY",
     "FigureFacts",
+    "LayerFit",
     "SeriesReplicates",
     "figure_footer",
     "interval_sentence",
@@ -103,6 +105,79 @@ class SeriesReplicates:
 
 
 @dataclass(frozen=True)
+class LayerFit:
+    """The fit that one series of a figure reads, when each series has its own (#2225).
+
+    Attributes
+    ----------
+    label
+        The name of the series.
+    model_name
+        The name of the model.
+    model_type
+        The stored type of the fit.
+    n_states
+        The number of states that the molecules share, or ``None`` when each trace has its own.
+    levels
+        The apparent-E level of each state, by state index, or ``None`` where none is stored.
+    states
+        The states of this fit that the series draws, by option name.
+    created_utc
+        The time that the project stores with the model.
+    n_molecules
+        How many molecules the series selects, less the ones that curation leaves out.
+    n_without_fit
+        How many of them have no fit in the model, so the figure does not draw them.
+    """
+
+    label: str
+    model_name: str
+    model_type: str
+    n_states: int | None
+    levels: tuple[float | None, ...] = ()
+    states: tuple[tuple[str, int], ...] = ()
+    created_utc: str = ""
+    n_molecules: int = 0
+    n_without_fit: int = 0
+
+    def text(self) -> str:
+        """Return the model, its number of states, the level of each, and what it lacks."""
+        lacking = self.lacking_text()
+        return f"{self.model_name}, {self.states_text()}" + (f"; {lacking}" if lacking else "")
+
+    def lacking_text(self) -> str:
+        """Return how many molecules have no fit in the model, or ``""`` when each has one."""
+        if not self.n_without_fit:
+            return ""
+        return f"{self.n_without_fit} of {_count(self.n_molecules, 'molecule')} have no fit in it"
+
+    def states_text(self) -> str:
+        """Return the number of states and their levels, in the order of the state index."""
+        text = _states(self.n_states)
+        if self.n_states is None or not any(map(_known, self.levels)):
+            return text
+        levels = ", ".join(f"{level:.2f}" if _known(level) else "?" for level in self.levels)
+        return f"{text} at apparent E {levels}"
+
+    def record(self) -> dict[str, object]:
+        """Return the provenance record of the fit."""
+        return {
+            "name": self.model_name,
+            "type": self.model_type,
+            "n_states": self.n_states,
+            "state_levels": [level if _known(level) else None for level in self.levels],
+            "states": dict(self.states),
+            "created_utc": self.created_utc,
+            "molecules": self.n_molecules,
+            "molecules_without_fit": self.n_without_fit,
+        }
+
+
+def _known(level: float | None) -> bool:
+    return level is not None and math.isfinite(level)
+
+
+@dataclass(frozen=True)
 class FigureFacts:
     """What a figure draws, as [`figure_footer`][] states it.
 
@@ -127,6 +202,8 @@ class FigureFacts:
     n_states
         The number of states that all molecules of the fit share, or ``None`` when each
         trace has its own.
+    fits
+        The fit of each series, when each has its own. ``model_type`` is ``None`` then.
     """
 
     efficiency: str | None
@@ -137,6 +214,7 @@ class FigureFacts:
     rate_unit: str | None = None
     model_type: str | None = None
     n_states: int | None = None
+    fits: Sequence[LayerFit] = ()
 
 
 def interval_sentence(*results: object) -> str:
@@ -320,17 +398,32 @@ def _level(series: SeriesReplicates) -> str:
     return f"{level}: {', '.join(counts)}" + (f" ({'; '.join(notes)})" if notes else "")
 
 
+def _states(n_states: int | None) -> str:
+    return "each trace has its own states" if n_states is None else _count(n_states, "state")
+
+
 def _model(facts: FigureFacts) -> list[str]:
-    """Return the sentence about the fit, or nothing for a figure that draws none."""
+    """Return the sentences about the fit or the fits, or nothing for a figure that draws none."""
+
+    def named(model_type: str, states: str) -> str:
+        family = model_family(model_type)
+        title = model_type if family is None else family.title
+        mark = f"; {NO_PARITY_EVIDENCE}" if parity_mark(model_type) else ""
+        return f"{title} ({states}{mark})"
+
+    if facts.fits:
+        each = [
+            f"{fit.label}: {fit.model_name}, {named(fit.model_type, fit.states_text())}"
+            + (f"; {fit.lacking_text()}" if fit.n_without_fit else "")
+            for fit in facts.fits
+        ]
+        sentences = [f"State model of each series. {'. '.join(each)}."]
+        if len({fit.model_name for fit in facts.fits}) > 1:
+            sentences.append("States of different fits are not the same states.")
+        return sentences
     if facts.model_type is None:
         return []
-    family = model_family(facts.model_type)
-    title = facts.model_type if family is None else family.title
-    states = "each trace has its own states"
-    if facts.n_states is not None:
-        states = _count(facts.n_states, "state")
-    mark = f"; {NO_PARITY_EVIDENCE}" if parity_mark(facts.model_type) else ""
-    return [f"State model: {title} ({states}{mark})."]
+    return [f"State model: {named(facts.model_type, _states(facts.n_states))}."]
 
 
 def _analysis_sets(series: Sequence[SeriesReplicates]) -> list[str]:
