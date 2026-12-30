@@ -443,13 +443,13 @@ def test_a_long_name_scrolls_up_and_down_only_in_a_small_window(shell, qtbot, tm
     settle()
     assert shell.window.minimumSizeHint().height() == smallest
 
-    def wheel(steps: int) -> None:
+    def wheel(delta: int) -> None:
         middle = QtCore.QPointF(area.viewport().rect().center())
         event = QtGui.QWheelEvent(
             middle,
             QtCore.QPointF(area.viewport().mapToGlobal(middle)),
             QtCore.QPoint(),
-            QtCore.QPoint(0, 120 * steps),
+            QtCore.QPoint(0, delta),
             QtCore.Qt.MouseButton.NoButton,
             QtCore.Qt.KeyboardModifier.NoModifier,
             QtCore.Qt.ScrollPhase.NoScrollPhase,
@@ -460,9 +460,11 @@ def test_a_long_name_scrolls_up_and_down_only_in_a_small_window(shell, qtbot, tm
     settle(smallest)
     assert bar.isVisible() and bar.maximum() == label.height() - area.viewport().height() > 0
     assert label.height() >= label.heightForWidth(label.width())
-    wheel(-20)
+    for _ in range(40):
+        wheel(-120)
     assert bar.value() == bar.maximum()
-    wheel(20)
+    for _ in range(40):
+        wheel(120)
     assert bar.value() == 0
     qtbot.keyClick(area, QtCore.Qt.Key.Key_End)
     assert bar.value() == bar.maximum()
@@ -502,10 +504,12 @@ def test_a_notice_with_no_long_name_breaks_its_lines_as_a_label_does(shell, tmp_
     ):
         label.setText(text)
         plain.setText(text)
-        # The height changes at the widths at which a line breaks at another place.
+        # The height changes at the widths at which a line breaks at another place. The two round
+        # a height that is not whole in their own way, as for the second font of an α.
         widest = max(area.width() // 2, plain.minimumSizeHint().width())
         for width in range(widest, area.width() + 100):
-            assert label.heightForWidth(width) == plain.heightForWidth(width), (width, text)
+            taller = label.heightForWidth(width) - plain.heightForWidth(width)
+            assert abs(taller) < label.fontMetrics().height() / 2, (width, text)
 
 
 def test_a_file_without_the_choice_opens_in_apparent_e(shell, tmp_path) -> None:
