@@ -161,6 +161,11 @@ def load_budget(path: Path) -> Budget:
         raise BudgetError(f"no time budget at {path}") from exc
 
 
+def _over(value: float) -> str:
+    """*value* rounded up to one decimal, so that a time over its limit never reads as the limit."""
+    return f"{math.ceil(round(value * 10, 6)) / 10:.1f}"
+
+
 def check(report: Report, budget: Budget, job: str) -> tuple[list[str], list[str]]:
     """(errors, notices) for *report* against the budget of *job*; any error fails the job."""
     if job not in budget.jobs:
@@ -171,7 +176,7 @@ def check(report: Report, budget: Budget, job: str) -> tuple[list[str], list[str
     leg = budget.jobs[job]
     if report.minutes > leg.most:
         errors.append(
-            f"the tests of {job} took {report.minutes:.1f} min; the budget allows "
+            f"the tests of {job} took {_over(report.minutes)} min; the budget allows "
             f"{leg.most:g} min. {fix} (CONTRIBUTING.md, Time budget)."
         )
     elif report.minutes < leg.fastest:
@@ -183,14 +188,16 @@ def check(report: Report, budget: Budget, job: str) -> tuple[list[str], list[str
         limit = budget.tests.get((test, job), budget.ceiling)
         if seconds > limit.most:
             errors.append(
-                f"{test} took {seconds:.1f} s; its ceiling is {limit.most:g} s. {fix}, in a "
+                f"{test} took {_over(seconds)} s; its ceiling is {limit.most:g} s. {fix}, in a "
                 "[[test]] entry (CONTRIBUTING.md, Time budget)."
             )
-    slowest = max(report.tests.values(), default=0.0)
-    if report.tests and slowest < budget.ceiling.fastest:
+    # A test with an entry is not held to the ceiling, so its time says nothing about it.
+    held = [seconds for test, seconds in report.tests.items() if (test, job) not in budget.tests]
+    if held and max(held) < budget.ceiling.fastest:
         notices.append(
-            f"the slowest test took {slowest:.1f} s, less than in any run that [test_ceiling] "
-            f"({budget.ceiling.most:g} s) was set from: it can probably be lowered."
+            f"the slowest test with no [[test]] entry took {max(held):.1f} s, less than in any run "
+            f"that [test_ceiling] ({budget.ceiling.most:g} s) was set from: it can "
+            "probably be lowered."
         )
     notices += [
         f"{test} has a [[test]] entry for {name} and is not in its report: remove the entry."

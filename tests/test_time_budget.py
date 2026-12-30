@@ -134,8 +134,24 @@ def test_a_faster_run_than_any_measured_prints_a_notice(tmp_path: Path, capsys) 
     notices = [line for line in out.splitlines() if line.startswith("notice: ")]
     assert len(notices) == 3
     assert "took 3.9 min" in notices[0] and "can probably be lowered" in notices[0]
-    assert "the slowest test took 4.9 s" in notices[1]
+    assert "the slowest test with no [[test]] entry took 4.9 s" in notices[1]
     assert f"{SLOW} has a [[test]] entry for leg and is not in its report" in notices[2]
+
+
+def test_a_test_with_an_entry_does_not_hide_the_notice_of_the_ceiling(
+    tmp_path: Path, capsys
+) -> None:
+    cases = _case("test_slow[a-1]", 40) + _case("test_b", 4.9)
+    code, out = _run(tmp_path, capsys, cases)
+    assert code == 0
+    assert "notice: the slowest test with no [[test]] entry took 4.9 s" in out
+
+
+def test_a_time_just_over_its_limit_does_not_read_as_the_limit(tmp_path: Path, capsys) -> None:
+    code, out = _run(tmp_path, capsys, _case("test_b", 30.001), minutes=10.004)
+    assert code == 1
+    assert "took 10.1 min; the budget allows 10 min." in out
+    assert "test_b took 30.1 s; its ceiling is 30 s." in out
 
 
 def test_in_ci_an_error_is_one_annotation_line(tmp_path: Path, capsys, monkeypatch) -> None:
