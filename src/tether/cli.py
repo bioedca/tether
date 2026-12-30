@@ -2580,6 +2580,8 @@ def _run_open_composition(args: argparse.Namespace) -> int:
             n += ", stale fits included"
         note = f"  (missing: {gone[series.label]})" if series.label in gone else ""
         print(f"  series {series.label}: {n}{note}")
+    if result.refit is not None:
+        print(*_printable_lines([f"  warning: {result.refit}"]), file=sys.stderr)
     failed = False
     if result.missing:
         print(f"tether open-composition: {result.message()}", file=sys.stderr)

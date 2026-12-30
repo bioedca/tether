@@ -172,8 +172,9 @@ at the Simple level.
 
 The transition-density plot is smoothed when you open it, because a few hundred transitions fill
 only a few pixels. The plot says so, for example `Smoothed for display (σ = 2 bins)`. This is a
-display choice. The line under the figure still gives the number of transitions. Set
-**Smoothing (bins)** to **Off** to see the counts as they are.
+display choice. The line under the figure still gives the number of transitions. A panel that is
+too small for its text does not show the text. Set **Smoothing (bins)** to **Off** to see the
+counts as they are.
 
 When you open the heatmap, it leaves out the later frames, which fewer than half of the molecules
 reach. The plot says where it stops and how many traces continue, for example
@@ -467,8 +468,10 @@ with a message.
 A composition with a setting or a color you chose has format version 4. A composition that states
 the unit of its rates has format version 5. One with a footer that is not the default has format
 version 6. One that draws rejected molecules has format version 7. Each composition of a plot that
-reads an idealization model has format version 8. An older Tether refuses a version that it does
-not know.
+reads an idealization model has format version 8. One with error bars over replicates has format
+version 9.
+
+An older Tether refuses a version that it does not know.
 
 The command line has the same two actions:
 [`tether save-composition`](../cli.md#tether-save-composition) and
@@ -685,9 +688,29 @@ Molecules of one movie are not independent samples. An error bar for a publicati
 the biological replicates. A movie is a technical replicate. A biological replicate is a group of
 movies that you name, for example the movies of one preparation.
 
-The application window has no control for these error bars yet, so this step is a script.
+### In the application
 
-Add these lines to the end of `plots.py`, and run it. It prints the `movie_id` of each movie:
+1. In **Analyze**, choose one of these plots: a FRET-efficiency histogram, dwell-time survival, the
+   transition-probability histogram or the state-number distribution. The histogram can have the
+   bootstrap band or the model Gaussians too. The other plots have no error bars.
+2. In the settings of the plot, select **Error bars over replicates**.
+3. Read the line under the title. It names the level of the intervals, or says why there are none.
+   [Read the error bars](#read-the-error-bars) explains it.
+
+The data decides the level. A layer that is a version of an analysis set uses the biological
+replicates of that version. In every other layer, each movie is a technical replicate.
+
+An interval needs at least 3 replicates. With fewer, Tether draws the plot without intervals. The
+status line at the bottom of the window then gives the reason too.
+
+The box belongs to the plot, and it is off by default. **Reset plot settings** turns it off again.
+A [composition](#save-the-composition-and-open-it-again) keeps it, and **Export figure…** writes the
+figure with its error bars.
+
+### In a script
+
+A script can name the biological replicates itself, with no analysis set. Add these lines to the end
+of `plots.py`, and run it. It prints the `movie_id` of each movie:
 
 ```python
 from tether.services.movies import read_movie_names
@@ -724,10 +747,17 @@ export_figure(
 )
 ```
 
-The figure has a band around the plotted values, which is a pointwise 95% confidence interval.
-Each value has its own interval, so the band is not a statement about all values together. One thin
-line for each replicate shows how the replicates differ. A line under the title says what the
-interval is:
+You can also give `population_intervals` a FRET-efficiency histogram, a state-number distribution or
+a transition-probability histogram. From the model Gaussians it gives the share of the frames and
+the mean E of each state. Pass the same `molecule_keys` that made the result.
+
+### Read the error bars
+
+The figure has a band around the plotted values, which is a pointwise 95% confidence interval. On a
+state-number distribution, each bar has an error bar in place of the band. Each value has its own
+interval, so the band is not a statement about all values together. One thin line for each
+replicate, or one point beside an error bar, shows how the replicates differ. A line under the title
+says what the interval is:
 
 - `Pointwise 95% CI, 3 biological replicates (nested)`: The interval counts the biological replicates.
 - `Pointwise 95% CI, 6 movies (technical variation only)`: No movie has a biological replicate, so the
@@ -736,10 +766,6 @@ interval is:
   interval.
 - `No error bars: 1 movie with no biological replicate`: Give that movie a replicate too, or leave
   its molecules out.
-
-You can also give `population_intervals` a FRET-efficiency histogram, a state-number distribution or
-a transition-probability histogram. From the model Gaussians it gives the share of the frames and
-the mean E of each state. Pass the same `molecule_keys` that made the result.
 
 Each interval resamples whole replicates, not molecules. Read an interval with these limits:
 

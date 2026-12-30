@@ -1412,6 +1412,8 @@ class TetherShell:
             if preferences_file is None
             else preferences.detail_level(preferences_file)
         )
+        # The level at the start: the Extraction page takes its first size from it (#2260).
+        self._first_level = self._detail.level
         # The Curate movie viewer follows the level too (#1949).
         self._detail.changed.connect(self._level_movie_panel)
         # So do the plot list of Analyze, which shows each plot's code at the Expert level
@@ -1487,6 +1489,11 @@ class TetherShell:
         self._readiness: Any | None = None
         # The controls that declare a stage as their requirement (#898), in the order made.
         self._requirement_gates: list[RequirementGate] = []
+        # Prepare's page and its Import dock's page, both None until `_build_prepare`; and
+        # whether they still wait to read the open project, as a task has its file (#2260).
+        self._extraction: Any | None = None
+        self._import_page: Any | None = None
+        self._prepare_waits = False
         # The corrected review page of Curate and correct and the gate of its Finish review
         # (#931), made when the section's docks are built.
         self._review_page: Any | None = None
@@ -1796,12 +1803,16 @@ class TetherShell:
         self._first_use_hints = bool(first_use_hints)
         dock_widgets: dict[tuple[str, str], Any] = {}
         for spec in self._shown_sections:
-            page = spec.central(self)
+            # Prepare starts empty: its docks take their places in the layout now, and
+            # `_build_prepare` fills them and the page when they are first needed (#2260).
+            later = spec.id == PREPARE_SECTION
+            page = QtWidgets.QWidget() if later else spec.central(self)
             self._section_stack.addWidget(page)
             self._section_pages[spec.id] = page
             for dock in spec.docks:
+                content = QtWidgets.QWidget() if later else dock.factory(self)
                 dock_widgets[spec.id, dock.id] = self._attach_section_dock(
-                    spec.id, dock.title, dock.factory(self), dock.area
+                    spec.id, dock.title, content, dock.area
                 )
         self._window.setCentralWidget(self._section_stack)
         # The section bar (#897): the sections for the mouse, then the guided next step.
@@ -2267,7 +2278,11 @@ class TetherShell:
 
     @property
     def section_stack(self) -> QtWidgets.QStackedWidget:
-        """The central widget of the window: one page per registered section, in order."""
+        """The central widget of the window: one page per registered section, in order.
+
+        Reading it builds the page of Prepare, if no switch has yet (#2260).
+        """
+        self._build_prepare()
         return self._section_stack
 
     @property
@@ -2283,6 +2298,8 @@ class TetherShell:
     def section_page(self, section_id: str) -> QtWidgets.QWidget:
         """The page of ``section_id`` in [`section_stack`][]; raise `KeyError` if unknown."""
         self._visible_section(section_id)
+        if section_id == PREPARE_SECTION:
+            self._build_prepare()
         return self._section_pages[section_id]
 
     def section_docks(self, section_id: str) -> list[QtWidgets.QDockWidget]:
@@ -2471,6 +2488,8 @@ class TetherShell:
         The show/hide item of each other section's dock is hidden too, so the window's dock
         menu (a right click on the menu bar) cannot show a dock outside its section.
         """
+        if section_id == PREPARE_SECTION:
+            self._build_prepare()
         self._keep_dock_sizes()
         for other, docks in self._section_docks.items():
             if other == section_id:
@@ -3023,11 +3042,57 @@ class TetherShell:
         )
         return True
 
+    def _build_prepare(self) -> None:
+        """Fill the page and the Import dock of Prepare, unless they are filled (#2260).
+
+        The window opens in Curate and correct, so it starts without them. The first switch
+        to Prepare builds both, and so does the first read of either from code.
+        """
+        if self._extraction is not None:
+            return
+        spec = self._sections.get(PREPARE_SECTION)
+        page = spec.central(self)
+        # Tab goes along the controls in the order in which they come into the window. So the
+        # contents of the dock come first, then its title bar once more, and then the page: the
+        # order is the one of a window that is built whole.
+        for dock_widget, dock in zip(self._section_docks[PREPARE_SECTION], spec.docks, strict=True):
+            empty, title_bar = dock_widget.widget(), dock_widget.titleBarWidget()
+            dock_widget.setWidget(dock.factory(self))
+            empty.deleteLater()
+            title_bar.setParent(None)
+            dock_widget.setTitleBarWidget(title_bar)
+        empty = self._section_pages[PREPARE_SECTION]
+        self._section_pages[PREPARE_SECTION] = page
+        self._section_stack.insertWidget(self._section_stack.indexOf(empty), page)
+        self._section_stack.removeWidget(empty)
+        empty.deleteLater()
+        if self._project_path is None or not self._project_in_use():
+            self._show_project_in_prepare()
+            return
+        self._prepare_waits = True
+        self._sync_extraction_project()
+        if self._curation_project is not None:
+            # Chosen now and not at the end of the task: a change of the choice there would
+            # send the movie elsewhere than the page said.
+            self._extraction.add_choice.setChecked(True)
+        self._status(f"Prepare shows {self._project_path.name} once the running task ends")
+
+    def _show_project_in_prepare(self) -> None:
+        """Give the two pages of Prepare the open project, if they are built. Both read it."""
+        if self._import_page is None:
+            return
+        self._prepare_waits = False
+        self._import_page.set_project(self._project_path, self._curation_project)
+        self._sync_extraction_project()
+
     def _build_extraction_page(self) -> Any:
         """Prepare's page: one movie, its options, the stage preview and a run (#350)."""
         from tether.gui import theme
         from tether.gui.extraction import ExtractionSection
 
+        # The two columns of the page keep the widths that the first level gives them. So the
+        # page is made at the level the window started with, wherever the level is now (#2260).
+        detail = preferences.DetailLevel(self._first_level)
         self._extraction = ExtractionSection(
             status=self._status,
             open_project=self.load_project,
@@ -3036,7 +3101,7 @@ class TetherShell:
             section=PREPARE_SECTION,
             folders=self._folders,
             # The options form shows the Simple or the Expert level and follows it (#1946).
-            detail=self._detail,
+            detail=detail,
             # Open in Curate opens the new project in Curate (#1950).
             open_in_curate=self.open_in_curate,
             # The low-confidence dialog offers the mapping page (#351, #917).
@@ -3050,16 +3115,27 @@ class TetherShell:
         )
         self._extraction.gate_destination(self.require)
         theme.show_checked(self._extraction.widget)
+        self._detail.changed.connect(detail.set_level)
+        detail.set_level(self._detail.level)
         return self._extraction.widget
 
     def _sync_extraction_project(self) -> None:
-        """Tell the extraction page which project is open and why it takes no movie now (#352)."""
-        extraction = getattr(self, "_extraction", None)
-        if extraction is None:
+        """Tell the extraction page which project is open and why it takes no movie now (#352).
+
+        Pages that were built while a task had the project file read it here, at its end.
+        """
+        if self._extraction is None:
             return
-        extraction.set_project(
+        if self._prepare_waits and (self._project_path is None or not self._project_in_use()):
+            new = self._extraction.new_choice.isChecked()
+            self._show_project_in_prepare()
+            if new:  # chosen while the page waited, so it stays
+                self._extraction.new_choice.setChecked(True)
+            return
+        self._extraction.set_project(
             self._project_path,
-            writable=self._curation_project is not None,
+            # It reads the file of a project that it can write.
+            writable=self._curation_project is not None and not self._prepare_waits,
             refusal=self._correction_write_unavailable(),
         )
 
@@ -3197,6 +3273,7 @@ class TetherShell:
     @property
     def import_page(self) -> Any:
         """Prepare's Import dock: an [`ImportPage`][tether.gui.import_page.ImportPage] (#913)."""
+        self._build_prepare()
         return self._import_page
 
     @property
@@ -3205,6 +3282,7 @@ class TetherShell:
 
         An [`ExtractionSection`][tether.gui.extraction.ExtractionSection] (#350).
         """
+        self._build_prepare()
         return self._extraction
 
     # --- the menus of the sections (#342) --------------------------------------
@@ -3241,7 +3319,7 @@ class TetherShell:
             project_path=lambda: self._project_path,
             run_write=self.run_correction_write,
             curator=lambda: self.curator_name,
-            use_map=lambda source, path: self._extraction.set_registration(source, path),
+            use_map=lambda source, path: self.extraction.set_registration(source, path),
         )
         self._calibration_menu = menu
         self._act_make_map = menu.addAction("&Make channel map…")
@@ -4611,8 +4689,7 @@ class TetherShell:
         file from a staged copy, so a ``/labels`` weight or a ``/models`` reference written
         meanwhile would be lost.
         """
-        import_page = getattr(self, "_import_page", None)
-        if import_page is not None and import_page.writing:
+        if self._linking_again:
             return _RELINK_RUNNING
         return self._running_task_reason()
 
@@ -7994,8 +8071,7 @@ class TetherShell:
         The writers are idealization (or another task of the shell's service) and a link
         again of the Import dock (#913), which runs on the dock's own worker.
         """
-        import_page = getattr(self, "_import_page", None)
-        if import_page is not None and import_page.writing:
+        if self._linking_again:
             self._status(f"{feature} unavailable: {_RELINK_RUNNING}")
             return True
         running = self._running_task_reason()
@@ -8264,8 +8340,7 @@ class TetherShell:
         read_again = self._project_path == Path(proj_path)
         self._project_path = Path(proj_path)
         self._analysis_section.set_project(self._project_path)
-        self._import_page.set_project(self._project_path, self._curation_project)
-        self._sync_extraction_project()
+        self._show_project_in_prepare()
         self._jobs_panel.refresh()  # a Go to result of this project's section is offered (#2063)
         self._traces_layer = None
         self.refresh_readiness()
@@ -8818,7 +8893,10 @@ class TetherShell:
             self._curation_project = None
             self._set_read_only_reason(lost)
             self._show_condition_model(self._molecule_list.currentRow())
-            self._import_page.set_project(self._project_path, None)
+            if self._prepare_waits:
+                self._extraction.new_choice.setChecked(True)
+            else:
+                self._show_project_in_prepare()
             self._idealizer = None
             self._conditions = None
             if self._idealize_future is None:
@@ -9134,8 +9212,7 @@ class TetherShell:
         self._project_path = None
         self._pending_seeds = {}
         self._analysis_section.set_project(None)
-        self._import_page.set_project(None, None)
-        self._sync_extraction_project()
+        self._show_project_in_prepare()
         self._jobs_panel.refresh()  # no section result is offered with no project (#2063)
         self._readiness = None
         self._corrections_unread = False
@@ -9206,8 +9283,8 @@ class TetherShell:
             self._status("New project from a movie: no movie chosen")
             return False
         # With a project open, the page would add the movie to it (#352).
-        self._extraction.new_choice.setChecked(True)
-        return bool(self._import_page.add_movies(files))
+        self.extraction.new_choice.setChecked(True)
+        return bool(self.import_page.add_movies(files))
 
     def _ask_new_project_movies(self) -> list[str]:  # pragma: no cover - interactive dialog
         """Ask for the movies of a new project, as Prepare's **Add movies…** does."""
@@ -9977,7 +10054,7 @@ class TetherShell:
         """Why no correction write can start now: a busy or browse-only session, else ``None``."""
         if self._idealize_future is not None:
             return "a background task is running; wait for it to finish"
-        if self._import_page.writing:
+        if self._linking_again:
             return _RELINK_RUNNING
         if self._curation_project is None:
             reason = self._curation_read_only_reason or "load a writable project first"
@@ -10268,7 +10345,7 @@ class TetherShell:
         if marked:
             if PREPARE_SECTION in self._sections.visible_ids:
                 self.set_section(PREPARE_SECTION)
-            started = self._import_page.add_movies(marked)
+            started = self.import_page.add_movies(marked)
         if started:
             self._status(
                 f"Load a donor-only sample: reading {len(marked)} movie(s) into the Import "
@@ -10731,8 +10808,12 @@ class TetherShell:
         A read that the window starts by itself waits until this is ``False``: HDF5 refuses to
         open a file to write while the same process has it open to read (#2340).
         """
-        page = getattr(self, "_import_page", None)
-        return self._tasks.busy or (page is not None and page.writing)
+        return self._tasks.busy or self._linking_again
+
+    @property
+    def _linking_again(self) -> bool:
+        """Whether the Import dock links a source again now, which writes the project (#913)."""
+        return self._import_page is not None and self._import_page.writing
 
     def _read_when_free(self, read: Callable[[], object]) -> bool:
         """Run ``read`` now, or with the queued readiness read while the project is in use.
@@ -13154,7 +13235,7 @@ class TetherShell:
         """Why "Idealize project…" cannot run now, or ``None`` when it can."""
         if self._idealize_future is not None:
             return "a background task is running; wait for it to finish"
-        if self._import_page.writing:
+        if self._linking_again:
             return _RELINK_RUNNING
         if self._curation_project is not None:
             self._refresh_project_lock()
@@ -13577,10 +13658,11 @@ class TetherShell:
         # to a closed shell, and its worker stops once the command ends.
         self._channel_map.close()
         # The same for a running preview or extraction of the Prepare page (#350).
-        self._extraction.close()
-        # The level outlives the page: it no longer reaches a closed one (#2201).
-        self._detail.changed.disconnect(self._import_page.set_detail_level)
-        self._import_page.close()
+        if self._extraction is not None:
+            self._extraction.close()
+            # The level outlives the page: it no longer reaches a closed one (#2201).
+            self._detail.changed.disconnect(self._import_page.set_detail_level)
+            self._import_page.close()
         self._busy_indicator.stop()
         theme.unsubscribe(self._apply_menu_icons)
         self._molecule_view.close()

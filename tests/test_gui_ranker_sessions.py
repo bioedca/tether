@@ -841,7 +841,7 @@ def test_the_buttons_follow_a_link_again(qtbot, shell, tmp_path, monkeypatch) ->
     monkeypatch.setattr(import_page.mi, "relink_source", held)
     retrain = shell.ranker_panel.button("retrain")
     try:
-        assert shell._import_page.relink("movie:mov-1", tmp_path / "moved.tif")
+        assert shell.import_page.relink("movie:mov-1", tmp_path / "moved.tif")
         qtbot.waitUntil(lambda: not retrain.isEnabled(), timeout=5000)
         _assert_model_buttons(
             shell, "a source of the project is being linked again; wait for it to finish"

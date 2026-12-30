@@ -656,6 +656,10 @@ class PlotResult:
     series label, what a finished curation did with the undecided molecules (#1927).
     ``snapshot`` is the result snapshot of a figure of an analysis-set version. ``left_behind``
     names the files of an earlier export that stay beside the new ones ([`files_left_behind`][]).
+    ``refit`` says that the drawn project holds another fit of the model than the composition was
+    saved with, in the words of
+    [`OpenCompositionResult.refit`][tether.services.compositions.OpenCompositionResult]. It is
+    ``None`` when the project is not the one of the composition.
     """
 
     files: PlotExportResult
@@ -664,6 +668,7 @@ class PlotResult:
     rules: dict[str, str]
     snapshot: ResultSnapshot | None = None
     left_behind: tuple[Path, ...] = ()
+    refit: str | None = None
 
 
 def _figure_output(request: PlotRequest) -> tuple[Path, tuple[str, ...]]:
@@ -729,8 +734,7 @@ def _in_project(composition: PlotComposition, project: Path) -> PlotComposition:
                 entry, selection=SavedSelection(chosen.name, str(project), keys, chosen.filter)
             )
         series.append(entry)
-    # The fit of the first project says nothing about the fit of this one (#2149).
-    return replace(composition, project_path=str(project), series=tuple(series), fit=None)
+    return replace(composition, project_path=str(project), series=tuple(series))
 
 
 def _set_version(project: Path, name: str, number: int | None) -> AnalysisSetVersion:
@@ -878,7 +882,7 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
         The plot cannot be drawn, or a file or the snapshot cannot be written.
     """
     from tether.project.lock import LockError
-    from tether.services.compositions import read_composition
+    from tether.services.compositions import _refit, read_composition
     from tether.services.curation_finish import _actor
 
     stem, formats = _figure_output(request)
@@ -904,14 +908,17 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
                     raise RequestRefused(f"the figure would replace {source}; give another name")
         if not request.overwrite:
             _refuse_existing(likely)  # before the draw; checked again when the files are placed
+        named = Path(composition.project_path)
+        same = named.exists() and os.path.samefile(project, named)
+        if not same:  # a fit of one project says nothing about the fit of another one (#2149)
+            composition = replace(composition, fit=None)
         if request.analysis_set is not None:
             actor = _actor(request.by, request.policy, "a result snapshot")
             result = _export_version(
                 composition, project, stem, formats, request, actor, created_utc
             )
         else:
-            named = Path(composition.project_path)
-            if not (named.exists() and os.path.samefile(project, named)):
+            if not same:
                 composition = _in_project(composition, project.resolve())
             result = _export_composition(composition, stem, formats, request, created_utc)
     except FileExistsError as exc:
@@ -919,4 +926,6 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
     except (OSError, ValueError, KeyError, LockError) as exc:
         raise CommandFailed(error_text(exc)) from exc
     written = [*result.files.paths.values(), *result.files.data_paths.values()]
-    return replace(result, left_behind=files_left_behind(stem, written))
+    # After the draw, so that no fit saved while the command runs is drawn without a word.
+    refit = _refit(result.composition)
+    return replace(result, left_behind=files_left_behind(stem, written), refit=refit)

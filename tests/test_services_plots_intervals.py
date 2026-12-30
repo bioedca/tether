@@ -14,8 +14,10 @@ from tether.services.plots import (
     INTERVAL_PLOTS,
     PLOTS,
     PlotSeries,
+    check_settings,
     compose_plot,
     series_color,
+    setting_defaults,
 )
 
 pytest.importorskip("matplotlib")
@@ -88,6 +90,28 @@ def test_the_figure_is_the_same_until_intervals_are_asked_for(store) -> None:
     assert (asked.results[0][1].counts == plain.results[0][1].counts).all()
     added = len(asked.figure.axes[0].patches) - len(plain.figure.axes[0].patches)
     assert added == 3  # one curve for each replicate
+
+
+def test_the_setting_asks_for_the_same_intervals_as_the_argument(store) -> None:
+    """The setting is what a composition holds (#2459). It is off unless it is asked for."""
+    path, days = store
+    given = {"replicates": days}
+    asked = compose_plot(path, HISTOGRAM, _all(), intervals=True, **given)
+    chosen = compose_plot(path, HISTOGRAM, _all(), settings={"intervals": True}, **given)
+    assert _words(chosen.figure) == _words(asked.figure) and NESTED in _words(asked.figure)
+    assert chosen.settings == asked.settings and chosen.settings["intervals"] is True
+    for settings in ({}, {"intervals": False}):
+        plain = compose_plot(path, HISTOGRAM, _all(), settings=settings, **given)
+        assert plain.intervals == () and plain.settings["intervals"] is False
+
+
+def test_only_a_plot_with_an_interval_takes_the_setting() -> None:
+    assert {s.id for s in PLOTS if "intervals" in setting_defaults(s.id)} == INTERVAL_PLOTS
+    assert not any(setting_defaults(p)["intervals"] for p in INTERVAL_PLOTS)
+    with pytest.raises(ValueError, match="takes no setting 'intervals'"):
+        check_settings("population_transition_density", {"intervals": True})
+    with pytest.raises(ValueError, match="'intervals' is true or false, not 1"):
+        check_settings(HISTOGRAM, {"intervals": 1})
 
 
 def test_the_molecule_band_is_not_drawn_on_biological_replicates(store) -> None:
