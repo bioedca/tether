@@ -236,12 +236,14 @@ from tether.services.plots import (
     ALL_MOLECULES,
     APPARENT_E_PLOTS,
     COLOR_PLOTS,
+    COMMON_STATE_PLOTS,
     EFFICIENCY_PLOTS,
     FULL_LENGTH,
     PLOTS,
     PRESET_TITLES,
     REGION_PLOTS,
     SETTING_LIMITS,
+    LayerModel,
     ModelFit,
     PlotOutcome,
     PlotSeries,
@@ -257,6 +259,7 @@ from tether.services.plots import (
     plot_region,
     plot_spec,
     population_rows,
+    proposed_models,
     region_layer,
     region_molecules,
     selected_keys,
@@ -442,6 +445,19 @@ IDEALIZE_NOW_TEXT = "Idealize now…"
 _IDEALIZE_NOW_TIP = (
     "Open Idealize project…, which fits the accepted molecules. The dialog says what the fit takes."
 )
+
+#: The box that gives each layer a model of its own (#2225), and its tooltip.
+LAYER_MODELS_TEXT = "One for each layer"
+_LAYER_MODELS_TIP = (
+    "Each layer reads a model of its own, such as the fit of its condition alone. Tether proposes "
+    "the models, and you confirm them. A state of one model is not the same state of another."
+)
+
+#: The label of the model choice: for the whole plot, and for the selected layer (#2225).
+_MODEL_LABELS = {False: "Idealization model", True: "Model of the layer"}
+
+#: The states that a plot reads of a model until a person chooses others.
+_FIRST_STATES = (("state", 0), ("init_state", 0), ("final_state", 1))
 
 #: The words of the apparent-E warning's link to the guide (``APPARENT_E_GUIDE``).
 _GUIDE_LINK_TEXT = "the corrections guide"
@@ -1237,12 +1253,15 @@ class AnalysisSection:
         self._unfitted: dict[str, int] = {}
         # The model an **Idealize now…** fit changed the plot to, and the one before (#1978).
         self._model_change: tuple[str, str] | None = None
-        # The fit that the last draw of a model's plot read, its model, the fit that each model
-        # had then, and a model that has another fit since, with the one before (#2149).
-        self._fit: ModelFit | None = None
-        self._fit_model: str | None = None
+        # By model name: the fits that the last draw of a model's plot read, the fit that each
+        # model had when it was read, and the one before of a model fitted again since (#2149).
+        self._drawn_fits: dict[str, ModelFit] = {}
         self._fits_read: dict[str, ModelFit] = {}
-        self._refit: tuple[str, ModelFit] | None = None
+        self._refits: dict[str, ModelFit] = {}
+        # Whether each layer reads a model of its own, and the model and the states of the whole
+        # plot to go back to (#2225).
+        self._per_layer = False
+        self._shared: tuple[str | None, dict[str, int]] = (None, dict(_FIRST_STATES))
         # For the states that a plot reads: the model and its number of states at the last draw
         # (``None``: not read). Then the states that a change of the model reset (#2410).
         self._states_read: dict[tuple[str, ...], tuple[str | None, int | None]] = {}
@@ -1332,8 +1351,15 @@ class AnalysisSection:
         )
         form.addWidget(self._plot_combo)
 
-        self._model_label = QtWidgets.QLabel("Idealization model")
-        form.addWidget(self._model_label)
+        model_row = QtWidgets.QHBoxLayout()
+        self._model_label = QtWidgets.QLabel(_MODEL_LABELS[False])
+        model_row.addWidget(self._model_label, 1)
+        self._layer_models_box = QtWidgets.QCheckBox(LAYER_MODELS_TEXT)
+        self._layer_models_box.setObjectName("analysis-layer-models")
+        self._layer_models_box.setToolTip(_LAYER_MODELS_TIP)
+        self._layer_models_box.setAccessibleDescription(_LAYER_MODELS_TIP)
+        model_row.addWidget(self._layer_models_box)
+        form.addLayout(model_row)
         self._model_combo = QtWidgets.QComboBox()
         form.addWidget(self._model_combo)
 
@@ -1561,13 +1587,15 @@ class AnalysisSection:
         self._plot_combo.currentIndexChanged.connect(self._on_plot_changed)
         self._model_combo.currentIndexChanged.connect(self._on_model_chosen)
         for box in self._state_boxes.values():
-            box.valueChanged.connect(lambda _v: self.refresh())
+            box.valueChanged.connect(lambda _v: self._on_state_edited())
         self._state_choice.currentIndexChanged.connect(self._on_state_chosen)
         self._remove_button.clicked.connect(self.remove_selected)
         self._save_button.clicked.connect(lambda _c=False: self._ask_save())
         self._open_button.clicked.connect(lambda _c=False: self._ask_open())
         self._export_button.clicked.connect(lambda _c=False: self._ask_export())
         self._folder_button.clicked.connect(lambda _c=False: self._open_export_folder())
+        self._layer_models_box.clicked.connect(self._on_layer_models_clicked)
+        self._layers.currentRowChanged.connect(lambda _r: self._load_layer_model())
         self._layers.currentRowChanged.connect(lambda _r: self._sync_buttons())
         self._layers.currentRowChanged.connect(lambda _r: self._drill.on_layer_selected())
         self._rejected_box.toggled.connect(self._on_rejected_toggled)
@@ -1728,9 +1756,12 @@ class AnalysisSection:
             return None
         if self._model_combo.count() == 0:
             return "Needs an idealization"
-        if self.model_name is None:
+        names = self._models_read()
+        if not names or None in names:
             return "Needs an idealization model, and none is chosen"
-        if plot_id in _TWO_STATE_PLOTS and len(self._state_levels()) == 1:
+        if plot_id in COMMON_STATE_PLOTS and len(names) > 1:
+            return "Needs one model for all layers"
+        if plot_id in _TWO_STATE_PLOTS and any(len(self._state_levels(n)) == 1 for n in names):
             return "Needs an idealization with two states or more"
         return None
 
@@ -1904,8 +1935,16 @@ class AnalysisSection:
         return str(self._plot_combo.currentData())
 
     @property
+    def layer_models_box(self) -> QtWidgets.QCheckBox:
+        """The box **One for each layer**: each layer reads a model of its own (#2225)."""
+        return self._layer_models_box
+
+    @property
     def model_name(self) -> str | None:
-        """The current idealization model, or ``None`` when the project has none."""
+        """The chosen idealization model, or ``None`` when the project has none.
+
+        When each layer has a model of its own (#2225), it is the one of the selected layer.
+        """
         name = self._model_combo.currentText()
         return name or None
 
@@ -2410,6 +2449,7 @@ class AnalysisSection:
         The line under the composition buttons is emptied: it told of the project before.
         """
         self._project = None if project is None else Path(project)
+        self._set_per_layer(False)
         self._pinned_model = None
         self._model_change = None
         self._series.clear()
@@ -2452,7 +2492,8 @@ class AnalysisSection:
         """Choose the idealization model ``model_name``; raise `KeyError` if it is not one.
 
         The model choices are read from the project again first, so a model a fit wrote
-        since the last draw can be chosen (#1971).
+        since the last draw can be chosen (#1971). When each layer has a model of its own, the
+        choice is that of the selected layer (#2225).
         """
         self._choose_model(model_name)
 
@@ -2461,9 +2502,16 @@ class AnalysisSection:
 
         When it replaces another model, the next draw names both above the figure, until
         another model is chosen. When it is a new fit of the same model, the next draw says that
-        (#2149). The caller queues that draw. Raises `KeyError` as
+        (#2149). When each layer has a model of its own, no layer changes: the next draw says that
+        the model can be chosen (#2225). The caller queues that draw. Raises `KeyError` as
         [`set_model`][] does.
         """
+        if self._per_layer:
+            self._reload_models(reset_states=False)
+            if self._model_combo.findText(model_name) < 0:
+                raise KeyError(f"the project has no idealization model {model_name!r}")
+            self._model_change = (model_name, "")
+            return
         previous = self.model_name
         self._choose_model(model_name, draw=False)
         if previous is not None and previous != model_name:
@@ -2480,6 +2528,124 @@ class AnalysisSection:
         self._model_combo.setCurrentIndex(index)
         self._model_combo.blockSignals(blocker)
 
+    # --- a model for each layer (#2225) ---------------------------------------
+
+    def use_layer_models(self, models: Sequence[str | None]) -> PlotOutcome:
+        """Let each layer read its own model, ``models`` in the order of the layers, and draw.
+
+        A layer with ``None`` has no model until a person chooses one. Every layer starts with the
+        first states of its model. The model choice and the states then are those of the selected
+        layer.
+        """
+        chosen = [None if name is None else LayerModel(name, _FIRST_STATES) for name in models]
+        self._series = [replace(s, model=m) for s, m in zip(self._series, chosen, strict=True)]
+        self._default_layer = False
+        if not self._per_layer:
+            self._shared = (self.model_name, {n: b.value() for n, b in self._state_boxes.items()})
+        self._set_per_layer(True)
+        if self._layers.currentRow() < 0:
+            self._layers.setCurrentRow(0)
+        return self.refresh()
+
+    def use_one_model(self) -> PlotOutcome:
+        """Let all layers read one model again, the one of the plot before, and draw."""
+        self._series = [replace(series, model=None) for series in self._series]
+        self._set_per_layer(False)
+        return self.refresh()
+
+    def _set_per_layer(self, per_layer: bool) -> None:
+        """Take one form or the other; the shared model and its states come back with theirs."""
+        was, self._per_layer = self._per_layer, per_layer
+        self._layer_models_box.setChecked(per_layer)
+        self._model_label.setText(_MODEL_LABELS[per_layer])
+        self._pinned_model = None
+        if per_layer or not was:
+            return
+        name, states = self._shared
+        self._reload_models(reset_states=False)
+        blocker = self._model_combo.blockSignals(True)
+        self._model_combo.setCurrentIndex(-1 if name is None else self._model_combo.findText(name))
+        self._model_combo.blockSignals(blocker)
+        self._show_states(states)
+        for control in (self._model_combo, self._state_choice, *self._state_boxes.values()):
+            control.setEnabled(True)
+
+    def _show_states(self, states: Mapping[str, int]) -> None:
+        """Put ``states`` in the state boxes, with no draw."""
+        for name, value in states.items():
+            blocker = self._state_boxes[name].blockSignals(True)
+            self._state_boxes[name].setValue(value)
+            self._state_boxes[name].blockSignals(blocker)
+
+    def _models_read(self) -> list[str | None]:
+        """Return each different model that the layers read, or the one of the whole plot."""
+        if not self._per_layer:
+            return [] if self.model_name is None else [self.model_name]
+        return list(dict.fromkeys(s.model.name if s.model else None for s in self._series))
+
+    def _load_layer_model(self) -> None:
+        """Show the model and the states of the selected layer, when each layer has its own."""
+        if not self._per_layer:
+            return
+        row = self._layers.currentRow()
+        selected = 0 <= row < len(self._series)
+        model = self._series[row].model if selected else None
+        blocker = self._model_combo.blockSignals(True)
+        self._model_combo.setCurrentIndex(
+            -1 if model is None else self._model_combo.findText(model.name)
+        )
+        self._model_combo.blockSignals(blocker)
+        self._model_combo.setEnabled(selected)
+        for control in (self._state_choice, *self._state_boxes.values()):
+            control.setEnabled(model is not None)
+        self._show_states(dict(_FIRST_STATES if model is None else model.states))
+        self._sync_state_choice()
+
+    def _on_state_edited(self) -> None:
+        """Draw the chosen state; it is the selected layer's when each layer has its own model."""
+        row = self._layers.currentRow()
+        if self._per_layer and 0 <= row < len(self._series):
+            series = self._series[row]
+            if series.model is not None:
+                states = tuple((name, box.value()) for name, box in self._state_boxes.items())
+                self._series[row] = replace(series, model=replace(series.model, states=states))
+        self.refresh()
+
+    def _on_layer_models_clicked(self, checked: bool) -> None:
+        """Propose a model for each layer and take them when confirmed, or go back to one."""
+        if not checked:
+            self.use_one_model()
+            return
+        self._layer_models_box.setChecked(False)  # until the person confirms
+        if self._project is None or not self._series:
+            self._notice.setText("Add a selection to the layer list to choose a model for it.")
+            return
+        try:
+            proposed = proposed_models(self._project, self._series)
+        except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
+            self._notice.setText(f"Tether cannot read the fits of the conditions: {exc}")
+            return
+        lines = [
+            f"{series.label}: {name or 'no fit of its condition alone. Choose a model for it.'}"
+            for series, name in zip(self._series, proposed, strict=True)
+        ]
+        if self._ask_layer_models("\n".join(lines)):
+            self.use_layer_models(proposed)
+
+    def _ask_layer_models(self, proposal: str) -> bool:
+        """Show the proposed model of each layer; return whether the person takes them."""
+        from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+        box = QtWidgets.QMessageBox(self._widget)
+        box.setWindowTitle("A model for each layer")
+        box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        box.setText("Use these models for the layers?")
+        box.setInformativeText(proposal)
+        buttons = QtWidgets.QMessageBox.StandardButton
+        box.setStandardButtons(buttons.Ok | buttons.Cancel)
+        box.setDefaultButton(buttons.Ok)
+        return box.exec() == buttons.Ok
+
     def add_series(self, series: PlotSeries) -> PlotSeries:
         """Add ``series`` at the end of the layer list, draw again, and return it.
 
@@ -2495,7 +2661,7 @@ class AnalysisSection:
             return self._series[0]
         self._default_layer = False
         label = _unique(series.label, {s.label for s in self._series})
-        added = replace(series, label=label)
+        added = replace(series, label=label, model=series.model if self._per_layer else None)
         self._series.append(added)
         self._layers.addItem(label)
         self._layers.setCurrentRow(len(self._series) - 1)
@@ -2547,14 +2713,19 @@ class AnalysisSection:
             return None
         spec = plot_spec(self.plot_id)
         # The draw of a newly chosen model can still be queued: then the command reads its fit.
-        drawn = self._fit if spec.needs_model and self._fit_model == self.model_name else None
+        own = self._per_layer and spec.needs_model
+        name = self.model_name if spec.needs_model and not own else None
+        drawn = None if name is None else self._drawn_fits.get(name)
         request = SaveCompositionRequest(
             path=str(path),
             project=str(self._project),
             plot=spec.id,
-            series=tuple(series_text(s) for s in self._series),
-            model=self.model_name if spec.needs_model else None,
-            states=tuple(f"{n}={self._state_boxes[n].value()}" for n in spec.states),
+            series=tuple(
+                series_text(replace(s, model=self._saved_model(s.model, spec.states)))
+                for s in self._series
+            ),
+            model=name,
+            states=() if own else tuple(f"{n}={self._state_boxes[n].value()}" for n in spec.states),
             overwrite=True,
             efficiency=self.efficiency,
             settings=tuple(f"{k}={json.dumps(v)}" for k, v in self.settings.items()),
@@ -2568,6 +2739,13 @@ class AnalysisSection:
             return None
         self._notice.setText(f"Saved the composition to {result.path.name}.")
         return result
+
+    def _saved_model(self, model: LayerModel | None, options: Sequence[str]) -> LayerModel | None:
+        """Return a layer's model as a file keeps it: the states the plot reads, and the fit."""
+        if model is None or not plot_spec(self.plot_id).needs_model:
+            return None
+        states = tuple((name, value) for name, value in model.states if name in options)
+        return LayerModel(model.name, states, self._drawn_fits.get(model.name))
 
     def open_composition(self, path: str | PathLike[str]) -> OpenCompositionResult | None:
         """Read ``path`` (``open-composition``) and show its plot and layer list.
@@ -2587,6 +2765,8 @@ class AnalysisSection:
         decides the project fit too.
         When the model was fitted again since the file was saved, the plot reads the fit that the
         project has now, and the notice names the one of the file (#2149).
+        A file with a model for each layer ticks [`layer_models_box`][] and selects the first
+        layer (#2225).
         Returns the result, or ``None`` when the file was refused.
         """
         from tether.gui.corrected_review import refusal_words  # noqa: PLC0415
@@ -2609,7 +2789,10 @@ class AnalysisSection:
             return result
         too_large = [
             f"{name} {value}"
-            for name, value in composition.states
+            for name, value in (
+                *composition.states,
+                *(state for s in composition.series if s.model for state in s.model.states),
+            )
             if value > self._state_boxes[name].maximum()
         ]
         if too_large:
@@ -2637,6 +2820,22 @@ class AnalysisSection:
         if result.refit is not None:
             lines.append(result.refit)
         spec = plot_spec(composition.plot)
+        per_layer = any(s.model is not None for s in composition.series)
+        if per_layer and not self._per_layer:
+            self._shared = (self.model_name, dict(_FIRST_STATES))
+        self._set_per_layer(per_layer)
+        # The fit of the file is told of above: the layer reads the one that the project has.
+        self._series = [
+            s
+            if s.model is None
+            else replace(
+                s,
+                model=LayerModel(
+                    s.model.name, (*{**dict(_FIRST_STATES), **dict(s.model.states)}.items(),)
+                ),
+            )
+            for s in result.found
+        ]
         blocked = [self._plot_combo, self._model_combo, *self._state_boxes.values()]
         previous = [w.blockSignals(True) for w in blocked]
         try:
@@ -2644,10 +2843,15 @@ class AnalysisSection:
             self._sync_plot_controls()
             # A composition that names no model draws none: never the model left chosen.
             name = composition.model_name
-            self._pinned_model = (name,) if spec.needs_model else None
+            self._pinned_model = (name,) if spec.needs_model and not per_layer else None
             self._reload_models(reset_states=True)
             self._model_change = None  # the file chose the model of this plot
-            if spec.needs_model:
+            lines.extend(
+                f"The project has no idealization model {s.model.name!r} of layer {s.label!r}."
+                for s in self._series
+                if s.model is not None and self._model_combo.findText(s.model.name) < 0
+            )
+            if spec.needs_model and not per_layer:
                 index = -1 if name is None else self._model_combo.findText(name)
                 self._model_combo.setCurrentIndex(index)
                 if name is not None and index < 0:
@@ -2661,10 +2865,11 @@ class AnalysisSection:
                 widget.blockSignals(was)
         self._settings[spec.id] = dict(composition.settings)
         self._hidden_footers.pop(spec.id, None)
-        self._series = list(result.found)
         self._default_layer = False
         self._layers.clear()
         self._layers.addItems([s.label for s in self._series])
+        if per_layer:
+            self._layers.setCurrentRow(0)
         # Only a plot that can pool either efficiency keeps the choice; any other leaves it.
         changed = spec.efficiency_choice and composition.efficiency != self._efficiency
         if changed:
@@ -2804,7 +3009,8 @@ class AnalysisSection:
         self._reload_models(reset_states=False)
         self._sync_plot_tip()
         spec = plot_spec(self.plot_id)
-        self._reset_missing_states(spec.state_defaults())
+        if not self._per_layer:
+            self._reset_missing_states(spec.state_defaults())
         states = {name: box.value() for name, box in self._state_boxes.items()}
         self._rule_words, self._rule_left_out = {}, {}
         if spec.needs_model:
@@ -2818,7 +3024,7 @@ class AnalysisSection:
                 self._project,
                 spec.id,
                 series,
-                model_name=self.model_name,
+                model_name=None if self._per_layer else self.model_name,
                 states=states,
                 frame_times=self._read_frame_times() if spec.time_keyword else None,
                 efficiency=self.efficiency,
@@ -2841,21 +3047,21 @@ class AnalysisSection:
         return outcome
 
     def _read_fit(self) -> None:
-        """Read which fit of the chosen model the plot is drawn with, and note a new one (#2149)."""
-        self._fit = None
-        name = self.model_name
-        if self._project is None or name is None:
-            return
-        try:
-            fit = model_fit(self._project, name)
-        except Exception:  # noqa: BLE001 - the plot says why the model cannot be read
-            return
-        before = self._fits_read.get(name)
-        if before is not None and before != fit:
-            self._refit = (name, before)
-            if self._fit_model == name:
-                self._model_change = None  # it told of the fit before this one
-        self._fit, self._fit_model, self._fits_read[name] = fit, name, fit
+        """Read which fits the plot is drawn with, and note a new fit of a model (#2149)."""
+        previous, self._drawn_fits = self._drawn_fits, {}
+        for name in self._models_read():
+            if self._project is None or name is None:
+                continue
+            try:
+                fit = model_fit(self._project, name)
+            except Exception:  # noqa: BLE001 - the plot says why the model cannot be read
+                continue
+            before = self._fits_read.get(name)
+            if before is not None and before != fit:
+                self._refits[name] = before
+                if name in previous:
+                    self._model_change = None  # it told of the fit before this one
+            self._drawn_fits[name] = self._fits_read[name] = fit
 
     def _needs_first_fit(self, needs_model: bool) -> bool:
         """Whether the plot waits for the project's first fit, which the page can offer (#1978)."""
@@ -2975,13 +3181,20 @@ class AnalysisSection:
         """Return one [`SeriesPopulation`][] per layer, in layer order, for ``outcome``."""
         assert self._project is not None
         spec = plot_spec(outcome.plot_id)
-        fitted = outcome.drawn and spec.id in _FITTED_ONLY and self.model_name is not None
-        rows = self._layer_rows(self.model_name if spec.needs_model else None, strict=fitted)
+        names = {s.label: s.model.name if s.model else None for s in self._series}
+        if not self._per_layer:
+            names = dict.fromkeys(names, self.model_name)
+        fitted = outcome.drawn and spec.id in _FITTED_ONLY and None not in names.values()
+        rows_of = {
+            name: self._layer_rows(name if spec.needs_model else None, strict=fitted)
+            for name in dict.fromkeys(names.values())
+        }
         drawn_n = dict(outcome.results)
         stale = {entry.label: entry.excluded for entry in outcome.staleness}
         out: list[SeriesPopulation] = []
         keys = selected_keys(self._project, [series.selection for series in self._series])
         for series, wanted in zip(self._series, keys, strict=True):
+            rows = rows_of[names[series.label]]
             chosen = [r for r in rows if wanted is None or r.molecule_key in wanted]
             # The undecided molecules a finished curation leaves out of the layer (#1927).
             finished = self._rule_left_out.get(series.label, frozenset())
@@ -3013,7 +3226,7 @@ class AnalysisSection:
                         known.append(
                             (
                                 self._unfitted[series.label],
-                                f"have no fit in the model {self.model_name!r}",
+                                f"have no fit in the model {names[series.label]!r}",
                             )
                         )
                     known.append((stale.get(series.label, 0), "have a stale fit (left out)"))
@@ -3053,26 +3266,38 @@ class AnalysisSection:
         The second sentence stays until another model is chosen, or a project or a composition is
         opened.
         """
-        name, fit = self.model_name, self._fit
-        if self._refit is not None and self._refit[0] != name:
-            self._refit = None
-        shown = plot_spec(self.plot_id).needs_model and fit is not None
-        text = f"Model {name}: {fit.text()}." if shown else ""
-        if shown and self._refit is not None:
-            text += f" It was fitted again. Before: {self._refit[1].text()}."
-        self._model_line.setText(text)
+        names = self._models_read()
+        self._refits = {n: before for n, before in self._refits.items() if n in names}
+        told = {n: f"{n}: {fit.text()}." for n, fit in self._drawn_fits.items() if n in names}
+        for name, before in self._refits.items():
+            if name in told:
+                told[name] += f" It was fitted again. Before: {before.text()}."
+        lines = [f"Model {text}" for text in told.values()]
+        if self._per_layer:
+            lines = [
+                f"Layer {s.label}: "
+                + ("no model is chosen." if s.model is None else f"model {told[s.model.name]}")
+                for s in self._series
+                if s.model is None or s.model.name in told
+            ]
+        shown = plot_spec(self.plot_id).needs_model and bool(lines)
+        self._model_line.setText("\n".join(lines) if shown else "")
         self._model_line.setVisible(shown)
 
     def _sync_model_change(self) -> None:
         """Say which model the plot changed to and which states it reset, while both hold."""
-        if self._model_change is not None and self._model_change[0] != self.model_name:
+        if self._model_change is not None and self._per_layer == (
+            self._model_change[0] in self._models_read()
+        ):
             self._model_change = None  # another model was chosen since
         change = self._model_change if plot_spec(self.plot_id).needs_model else None
         lines = []
-        if change is not None:
+        if change is not None and self._per_layer:
+            lines.append(f"The project has a new fit, model {change[0]}. No layer uses it.")
+        elif change is not None:
             lines.append(f"Plot now uses model {change[0]} (previously {change[1]}).")
         states = plot_spec(self.plot_id).states
-        if states in self._state_resets:
+        if states in self._state_resets and not self._per_layer:
             values, words = self._state_resets[states]
             if [self._state_boxes[name].value() for name in states] == values:
                 lines.append(words)
@@ -3085,9 +3310,8 @@ class AnalysisSection:
         """Count each layer's molecules with no fit in the model, and offer to fit them."""
         lacking = [f"{label}: {n} molecule(s)" for label, n in self._unfitted.items() if n]
         shown = bool(lacking) and self._idealize_now is not None
-        self._unfitted_label.setText(
-            f"No fit in the model {self.model_name!r} — {'; '.join(lacking)}." if shown else ""
-        )
+        model = "the model of the layer" if self._per_layer else f"the model {self.model_name!r}"
+        self._unfitted_label.setText(f"No fit in {model} — {'; '.join(lacking)}." if shown else "")
         self._unfitted_row.setVisible(shown)
 
     # --- the apparent-E warning (#933) ----------------------------------------
@@ -3175,6 +3399,7 @@ class AnalysisSection:
         spec = plot_spec(self.plot_id)
         self._model_label.setVisible(spec.needs_model)
         self._model_combo.setVisible(spec.needs_model)
+        self._layer_models_box.setVisible(spec.needs_model)
         self._stale_box.setVisible(spec.needs_model)
         self._efficiency_box.setVisible(spec.efficiency_choice)
         defaults = spec.state_defaults()
@@ -3187,8 +3412,8 @@ class AnalysisSection:
                 box.setVisible(shown)
             self._state_labels[name].setVisible(shown)
 
-    def _state_levels(self) -> list[tuple[int, float | None]]:
-        """Return each state of the chosen model with its E level, lowest level first.
+    def _state_levels(self, model: str | None = None) -> list[tuple[int, float | None]]:
+        """Return each state of ``model``, or of the chosen one, by its E level, lowest first.
 
         The levels are the model's means (``/idealization/{model}/mean``), the values the
         dwell-time figure names as each state's apparent E level. A state with no level
@@ -3197,7 +3422,7 @@ class AnalysisSection:
         """
         import os  # noqa: PLC0415
 
-        model = self.model_name
+        model = model or self.model_name
         if self._project is None or model is None:
             self._levels_key, self._levels = None, []
             return self._levels
@@ -3319,6 +3544,8 @@ class AnalysisSection:
                 continue
             # The rule of a finished curation, then the stale badge (#1927, #375).
             extras = [self._rule_words.get(series.label), badges.get(series.label)]
+            if self._per_layer and plot_spec(self.plot_id).needs_model:
+                extras.insert(0, series.model.name if series.model else "no model")
             text = " — ".join([series.label, *(e for e in extras if e is not None)])
             item.setText(text)
             tip = [text] if text != series.label else []
@@ -3346,8 +3573,13 @@ class AnalysisSection:
         """Release the opened composition's model, because a person chose another one, and draw.
 
         The release comes first, so the draw takes a replaced active fit out of the list (#939).
+        When each layer has its own model, the choice is the selected layer's. It starts with the
+        first states of that model, because the states before are those of another one (#2225).
         """
         self._pinned_model = None
+        row, name = self._layers.currentRow(), self.model_name
+        if self._per_layer and 0 <= row < len(self._series) and name is not None:
+            self._series[row] = replace(self._series[row], model=LayerModel(name, _FIRST_STATES))
         self.refresh()
 
     def _reload_models(self, *, reset_states: bool) -> None:
@@ -3356,8 +3588,17 @@ class AnalysisSection:
         pinned = None if self._pinned_model is None else self._pinned_model[0]
         if self._project is not None:
             try:
-                models = idealization_models(self._project)
+                models = (
+                    idealization_models(self._project, conditions=True)
+                    if self._per_layer
+                    else idealization_models(self._project)
+                )
                 self._no_model = not models
+                models += [  # a layer keeps an active fit that another one replaced (#939)
+                    name
+                    for name in (self._models_read() if self._per_layer else ())
+                    if name not in (None, *models) and is_replaced_active_fit(self._project, name)
+                ]
                 missing = pinned if pinned is not None and pinned not in models else None
                 if missing is not None and is_replaced_active_fit(self._project, missing):
                     models.append(missing)  # an opened composition keeps its own fit (#939)
@@ -3376,7 +3617,7 @@ class AnalysisSection:
                     # otherwise no model, even when a model was added since (#1465 review).
                     index = models.index(pinned) if pinned in models else -1
                     self._model_combo.setCurrentIndex(index)
-                elif new is not None:
+                elif new is not None and not self._per_layer:
                     # The active fit drives the plots, so an open plot follows a selection.
                     self._model_combo.setCurrentIndex(models.index(new))
                     if current:
@@ -3389,17 +3630,14 @@ class AnalysisSection:
                     self._model_combo.setCurrentIndex(-1)
             finally:
                 self._model_combo.blockSignals(blocker)
+        self._load_layer_model()
         if not reset_states:
             return
         self._states_read.clear()
         self._state_resets.clear()
         self._fits_read.clear()
-        self._refit = None
-        for name, value in {"state": 0, "init_state": 0, "final_state": 1}.items():
-            box = self._state_boxes[name]
-            blocker = box.blockSignals(True)
-            box.setValue(value)
-            box.blockSignals(blocker)
+        self._refits.clear()
+        self._show_states(dict(_FIRST_STATES))
 
     def _rebuild_add_menu(self) -> None:
         """Fill *Add selection* from the open project (on each opening, so it is current)."""
