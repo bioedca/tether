@@ -869,6 +869,10 @@ def test_a_layer_can_read_the_active_fit_of_its_condition(tmp_path, sidecar) -> 
     assert [text for text in again.warnings if "not the active fit" in text] == [
         f"{names[0]!r} is not the active fit: another fit was selected after it."
     ]
+    # A whole plot cannot read it: it holds the molecules of one condition only.
+    whole = plots.compose_plot(path, "population_dwell_times", layers, model_name=names[0])
+    assert not whole.drawn and "which this project does not have" in whole.missing
+    assert [plots.is_replaced_active_fit(path, names[0], conditions=c) for c in (0, 1)] == [0, 1]
     newest = store._instance("A-construct_vbconhmm_K3")
     assert plots.layer_proposals(path, layers)[0].model == newest
     # A change of the data makes them stale: they are proposed after a fit that is not.

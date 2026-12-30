@@ -2845,6 +2845,13 @@ class AnalysisSection:
         spec = plot_spec(self.plot_id)
         # The draw of a newly chosen model can still be queued: then the command reads its fit.
         own = self._per_layer and spec.needs_model
+        lacking = [s.label for s in self._series if s.model is None] if own else []
+        if lacking:  # the file would open with one model for all layers
+            self._notice.setText(
+                f"Choose a model for {', '.join(lacking)} to save a composition with one model for "
+                "each layer."
+            )
+            return None
         name = self.model_name if spec.needs_model and not own else None
         drawn = None if name is None else self._drawn_fits.get(name)
         request = SaveCompositionRequest(
@@ -3769,7 +3776,8 @@ class AnalysisSection:
                 models += [  # a layer keeps an active fit that another one replaced (#939)
                     name
                     for name in (self._models_read() if self._per_layer else ())
-                    if name not in (None, *models) and is_replaced_active_fit(self._project, name)
+                    if name not in (None, *models)
+                    and is_replaced_active_fit(self._project, name, conditions=True)
                 ]
                 missing = pinned if pinned is not None and pinned not in models else None
                 if missing is not None and is_replaced_active_fit(self._project, missing):

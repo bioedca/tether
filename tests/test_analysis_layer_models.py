@@ -354,6 +354,36 @@ def test_a_key_with_and_without_a_fit_gives_no_histogram(tmp_path) -> None:
     assert outcome.results[0][1][0].n_molecules == 2
 
 
+def test_a_shared_key_that_a_stale_fit_leaves_out_is_no_obstacle(tmp_path) -> None:
+    project, keys = build(tmp_path)
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules/table"][:]
+        table["molecule_key"][5] = table["molecule_key"][4]
+        f["molecules/table"][:] = table
+        hashes = f["idealization/second/input_hash"]
+        hashes[1] = b"another input"  # the fit of the molecule that shares its key
+    [mutant] = layers(project, keys[:5] + keys[4:5])[1:]
+    outcome = compose_plot(project.path, OVERLAY, [mutant])
+    assert outcome.drawn, outcome.missing
+    assert outcome.results[0][1][0].n_molecules == 1
+    # With the stale fits, the histogram would read the key.
+    outcome = compose_plot(project.path, OVERLAY, [replace(mutant, include_stale=True)])
+    assert "1 of its molecules share a key" in outcome.missing
+
+
+@pytest.mark.parametrize("plot", [DWELL, OVERLAY])
+def test_a_layer_that_curation_leaves_empty_stops_the_plot(tmp_path, plot) -> None:
+    project, keys = build(tmp_path)
+    with h5py.File(project.path, "r+") as f:
+        table = f["molecules/table"][:]
+        table["curation_label"][:3] = int(CurationLabel.REJECT)
+        f["molecules/table"][:] = table
+    outcome = compose_plot(project.path, plot, layers(project, keys))
+    assert not outcome.drawn
+    assert "Layer 'WT' has no molecule that the plot can draw after curation." in outcome.missing
+    assert compose_plot(project.path, plot, layers(project, keys), include_rejected=True).drawn
+
+
 def test_a_layer_with_no_molecule_in_its_model_is_not_drawn(store) -> None:
     project, keys = store
     outcome = compose_plot(project.path, DWELL, layers(project, keys, "second", "second"))

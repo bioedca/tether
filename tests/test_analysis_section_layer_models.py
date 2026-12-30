@@ -454,6 +454,19 @@ def test_a_save_before_the_draw_and_a_model_that_is_gone(page, store, tmp_path) 
     assert not page.layer_models_box.isChecked()
 
 
+def test_a_save_needs_a_model_for_each_layer(page, tmp_path) -> None:
+    path = tmp_path / "own.json"
+    page.use_layer_models([None, None])
+    assert page.save_composition(path) is None and not path.exists()
+    said = "Choose a model for WT, Mutant to save a composition with one model for each layer."
+    assert page.notice_text == said
+    page.use_layer_models(["of-mut", None])
+    assert page.save_composition(path) is None
+    assert page.notice_text.startswith("Choose a model for Mutant to save")
+    page.set_plot(E_PLOT)  # reads no model
+    assert page.save_composition(path) is not None
+
+
 def test_a_state_that_the_page_cannot_show_is_refused(page, tmp_path) -> None:
     page.layer_models_box.click()
     path = tmp_path / "own.json"

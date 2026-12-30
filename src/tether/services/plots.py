@@ -679,8 +679,10 @@ def _overlay_keys(
     such a layer.
 
     A key is not unique (§7.10), and the histogram reads each molecule of a key. So this raises
-    ``ValueError`` when the model holds only some of the molecules of a key.
+    ``ValueError`` when the model holds only some of the molecules of a key. A key that a stale
+    fit leaves out is not read, so it is no obstacle.
     """
+    without: set[str] = set()
     if only_fitted:
         from tether.imaging.extract import read_molecules  # noqa: PLC0415
         from tether.project.labels import curation_filter_mask  # noqa: PLC0415
@@ -689,18 +691,18 @@ def _overlay_keys(
         keep = curation_filter_mask(molecules, include_rejected=include_rejected)
         fitted = _fitted_rows(project, model_name, molecules)
         [wanted] = selected_keys(project, [selection])
-        having: dict[bool, set[str]] = {True: set(), False: set()}
+        having: dict[bool, set[str]] = {True: set(), False: without}
         for key, kept, has in zip(molecules["molecule_key"], keep, fitted, strict=True):
             if kept and (wanted is None or _text(key) in wanted):
                 having[bool(has)].add(_text(key))
-        shared = having[True] & having[False]
-        if shared:
-            raise ValueError(
-                f"{len(shared)} of its molecules share a key with a molecule that has no fit in "
-                f"the model {model_name!r}, which the histogram would count too"
-            )
         selection = sorted(having[True])
-    return selection if include_stale else _without_stale(project, model_name, selection)
+    keys = selection if include_stale else _without_stale(project, model_name, selection)
+    if shared := without.intersection(keys if without else ()):
+        raise ValueError(
+            f"{len(shared)} of its molecules share a key with a molecule that has no fit in "
+            f"the model {model_name!r}, which the histogram would count too"
+        )
+    return keys
 
 
 def _text(value: object) -> str:
@@ -1260,15 +1262,18 @@ def layer_proposals(
     return tuple(out)
 
 
-def is_replaced_active_fit(project: str | PathLike[str], model_name: str) -> bool:
+def is_replaced_active_fit(
+    project: str | PathLike[str], model_name: str, *, conditions: bool = False
+) -> bool:
     """Whether ``model_name`` was an active fit until another one took its place (#939).
 
     A plot can still read it by name, as an opened composition does. It is not in
-    [`idealization_models`][], because a new plot reads the active fit.
+    [`idealization_models`][], because a new plot reads the active fit. With ``conditions``, an
+    active fit of a single condition counts too: a series can read it, a whole plot cannot (#2225).
     """
     from tether.project.scan_active import is_replaced_active_model  # noqa: PLC0415
 
-    return is_replaced_active_model(project, model_name)
+    return is_replaced_active_model(project, model_name, conditions=conditions)
 
 
 def state_levels(project: str | PathLike[str], model_name: str) -> list[float | None]:
@@ -2395,7 +2400,7 @@ def compose_plot(
                 reads.update({k: v for k, v in entry.model.states if k in spec.states})
             reads["model_name"] = name
             missing = None
-            if name is not None and is_replaced_active_fit(project, name):
+            if name is not None and is_replaced_active_fit(project, name, conditions=own):
                 replaced[name] = None
             else:
                 missing = _missing_model(spec, _models(project, conditions=own), name)
@@ -2414,7 +2419,12 @@ def compose_plot(
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
         lacking = [fit.warning() for fit in fits if fit.n_without_fit]
-        if any(fit.n_without_fit and fit.n_without_fit == fit.n_molecules for fit in fits):
+        if any(fit.n_without_fit == fit.n_molecules for fit in fits):
+            lacking += [
+                f"Layer {fit.label!r} has no molecule that the plot can draw after curation."
+                for fit in fits
+                if not fit.n_molecules
+            ]
             missing = f"{spec.title} cannot be drawn. {' '.join(lacking)}"
             return PlotOutcome(plot_id, missing=missing, staleness=staleness)
         warnings = tuple(lacking)

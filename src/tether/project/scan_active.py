@@ -329,13 +329,18 @@ def is_active_model_name(model_name: str) -> bool:
     return model_name.startswith(_PREFIX)
 
 
-def is_replaced_active_model(path: str | PathLike[str], model_name: str) -> bool:
-    """Whether ``model_name`` was an active fit that a plot read, until another took its place."""
+def is_replaced_active_model(
+    path: str | PathLike[str], model_name: str, *, conditions: bool = False
+) -> bool:
+    """Whether ``model_name`` was an active fit that a plot read, until another took its place.
+
+    One of a single condition counts only with ``conditions``, for one series (#2225).
+    """
     import h5py  # noqa: PLC0415
 
     with h5py.File(path, "r") as f:
-        earlier = _readable(f, earlier=True, conditions=True)
-        return model_name in earlier and model_name not in _readable(f, conditions=True)
+        earlier = _readable(f, earlier=True, conditions=conditions)
+        return model_name in earlier and model_name not in _readable(f, conditions=conditions)
 
 
 def active_model_group(f: Any, model_name: str, path: str | PathLike[str]) -> Any:
