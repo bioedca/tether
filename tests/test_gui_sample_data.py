@@ -224,7 +224,9 @@ def test_a_link_into_the_installation_folder_is_refused_too(installed, tmp_path)
 
 def test_a_damaged_movie_is_not_copied(installed, tmp_path) -> None:
     (installed / "sample" / SAMPLE_NAME).write_bytes(b"damaged")
-    with pytest.raises(SampleDataError, match="damaged"):
+    with pytest.raises(
+        SampleDataError, match=r"damaged \(.*\)\. Install Tether again, or download"
+    ):
         place_sample(tmp_path / "user")
     assert not (tmp_path / "user").exists()
 
@@ -309,6 +311,42 @@ def test_help_open_sample_data_ends_with_the_movie_ready_to_extract(
     assert len(asked) == 1
     assert shell.section == "prepare"
     assert shell.status_message == f"Open sample data: opened {movie}, which was there already"
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_movie_and_the_project_choice_are_in_view_on_a_scrolled_page(
+    installed, make_shell, tmp_path, qapp
+) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    shell = make_shell()
+    page = shell.extraction
+    page.widget.resize(900, 500)
+    page.widget.grab()  # lays the page out with no window on the screen
+    [scroll] = [
+        area
+        for area in page.widget.findChildren(QtWidgets.QScrollArea)
+        if area.parent() is page.widget
+    ]
+
+    def in_view(widget) -> bool:
+        corner = widget.mapTo(scroll.viewport(), QtCore.QPoint(0, 0))
+        return scroll.viewport().rect().contains(QtCore.QRect(corner, widget.size()))
+
+    chooser = next(
+        field
+        for field in page.widget.findChildren(QtWidgets.QLineEdit)
+        if field.accessibleName() == "Movie file"
+    )
+    bar = scroll.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    assert not in_view(chooser)
+    assert not in_view(page.new_choice)
+
+    assert shell.open_sample_data(tmp_path / "user") is True
+    assert in_view(chooser)
+    assert in_view(page.new_choice)
 
 
 @pytest.mark.gui

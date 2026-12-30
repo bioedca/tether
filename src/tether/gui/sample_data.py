@@ -171,7 +171,10 @@ def place_sample(
     try:
         data = movie.read_bytes()
         if hashlib.sha256(data).hexdigest() != SAMPLE_SHA256:
-            raise SampleDataError(f"the sample movie of this installation is damaged ({movie})")
+            raise SampleDataError(
+                f"the sample movie of this installation is damaged ({movie}). "
+                "Install Tether again, or download the movie from the tutorial"
+            )
         target = target.expanduser().resolve()
         if _is_inside(target, movie.parent.parent):
             raise SampleDataError(
@@ -286,6 +289,7 @@ def open_sample_data(shell: Any, folder: str | PathLike[str] | None = None) -> b
     # With a project open, the page would add the movie to it (#352).
     page.new_choice.setChecked(True)
     page.set_movie(placed.path)
+    page.show_movie_choice()  # the page keeps its scroll position, so an old result can show
     if not placed.copied:
         what = f"opened {placed.path}, which was there already"
     elif placed.renamed:

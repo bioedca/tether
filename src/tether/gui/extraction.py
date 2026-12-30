@@ -1000,7 +1000,7 @@ class ExtractionSection:
         # of the window: a small screen still shows the other sections whole.
         page_layout = QtWidgets.QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
-        page_scroll = QtWidgets.QScrollArea()
+        page_scroll = self._page_scroll = QtWidgets.QScrollArea()
         page_scroll.setWidgetResizable(True)
         page_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         page_layout.addWidget(page_scroll, 1)
@@ -1796,6 +1796,19 @@ class ExtractionSection:
         self._given_frame_time = None if frame_time is None else (str(path), float(frame_time))
         self._movie_field.setText(str(path))
         self.refresh_summary()
+
+    def show_movie_choice(self) -> None:
+        """Scroll the page up, so the movie chooser and the project choice are in view (#665).
+
+        On a page too low for both from the top, the page goes down to the project choice, and
+        the movie chooser stays in view.
+        """
+        scroll = self._page_scroll
+        scroll.widget().layout().activate()
+        scroll.horizontalScrollBar().setValue(0)
+        scroll.verticalScrollBar().setValue(0)
+        scroll.ensureWidgetVisible(self._new_choice)
+        scroll.ensureWidgetVisible(self._movie_field)
 
     def given_frame_time(self) -> float | None:
         """Return the frame time typed for the movie the chooser holds, or ``None`` (#1944)."""
