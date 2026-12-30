@@ -1,0 +1,12 @@
+tutorial_movie.tif: the sample movie of the Tether tutorial
+
+What it is:  a synthetic dual-view smFRET movie, 24 frames of 80 x 40 pixels, with the donor
+             channel in the left half and the acceptor channel in the right half. It shows no
+             real sample.
+Origin:      the output of scripts/make_tutorial_movie.py of Tether. It comes from no other
+             data set.
+Copyright:   2026 The Tether Authors
+License:     GPL-3.0-or-later, the license of Tether
+SHA-256:     b8d709273cd14d8df6e4bf40776e4fc8d97bab89125c9dd0735211562af3c19f
+Source:      https://github.com/bioedca/tether
+Tutorial:    https://bioedca.github.io/tether/latest/tutorial/

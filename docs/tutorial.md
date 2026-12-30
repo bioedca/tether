@@ -27,11 +27,15 @@ If you find no **Tether** entry in the menu, see
 [step 5 of the install guide](install.md#5-check-that-tether-runs). It tells how to start the
 application on each system.
 
-## 2. Download the sample movie
+## 2. Open the sample movie
 
-1. Make a new, empty folder for this tutorial, for example `tether-tutorial` in your home
-   folder.
-2. Download [tutorial_movie.tif](tutorial/data/tutorial_movie.tif) into it.
+1. Choose **Help → Open sample data**. The start page has the same action.
+2. Tether asks where to put the movie. It proposes the folder `Tether sample` in your documents
+   folder. Click **Copy and open**.
+
+Tether copies `tutorial_movie.tif` into that folder. It then shows the section **Prepare**, with
+the movie chosen. The status bar says where the copy is. This needs no network. The folder
+`Tether sample` is your tutorial folder: this page puts all its files there.
 
 The file is 157,674 bytes. It is a short synthetic movie in the same layout as a real
 dual-view acquisition. It has 24 frames of 40 × 80 pixels. The donor channel is in the left
@@ -41,19 +45,28 @@ The movie shows no real sample. Tether's own script
 [`scripts/make_tutorial_movie.py`](https://github.com/bioedca/tether/blob/main/scripts/make_tutorial_movie.py)
 made it. You can reuse it under the same license as Tether, GPL-3.0-or-later.
 
+### If you have no such action
+
+Only a Tether that an installer put on your computer has the movie. If you run Tether from a
+source checkout, or the **Help** menu has no **Open sample data**, download the movie:
+
+1. Make a new, empty folder, for example `Tether sample` in your documents folder. This is your
+   tutorial folder.
+2. Download [tutorial_movie.tif](tutorial/data/tutorial_movie.tif) into it.
+3. Choose **View → Section → Prepare**. You can also click **Prepare** on the section bar, or
+   press Ctrl+1 (Cmd+1 on macOS).
+4. Click **Choose…** beside **Movie**, and choose `tutorial_movie.tif` in your tutorial folder.
+
 ## 3. Extract the molecules
 
-### Choose the movie
+### Check the movie
 
-1. Choose **View → Section → Prepare**. You can also click **Prepare** on the section bar, or
-   press Ctrl+1 (Cmd+1 on macOS).
-2. Click **Choose…** beside **Movie**, and choose `tutorial_movie.tif` in your tutorial folder.
-3. Read the line under **Movie**. It says
+1. Read the line under **Movie**. It says
    `tutorial_movie.tif: 24 frames, 80 × 40 px, 16-bit, frame time not given`.
-4. In **Condition**, type `Tutorial`.
-5. Leave **Frame time (s)** empty. The sample movie has no frame time, so Tether counts in
+2. In **Condition**, type `Tutorial`.
+3. Leave **Frame time (s)** empty. The sample movie has no frame time, so Tether counts in
    frames.
-6. Keep every value under **Options**. The donor is in the left half, and **Donor half** is
+4. Keep every value under **Options**. The donor is in the left half, and **Donor half** is
    `left` by default.
 
 ### Preview the extraction
@@ -280,7 +293,7 @@ To go back to the traces, choose **View → Section → Curate and correct**.
 The project stays open in the application for this step.
 
 1. Choose **File → Export → Molecule table (CSV)…**.
-2. The **Destination** box proposes `tutorial.csv`, in the `tether-tutorial` folder beside the
+2. The **Destination** box proposes `tutorial.csv`, in your tutorial folder, beside the
    project. Keep it. To choose another place, click **Browse…**.
 3. Clear **Include rejected molecules**, so the table leaves out the molecule that you
    rejected.

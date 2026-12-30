@@ -147,6 +147,19 @@ def test_page_builds_the_project_from_the_movie() -> None:
     assert page.index("tutorial.tether") > extract
 
 
+def test_step_2_gives_the_menu_action_first_and_then_the_download() -> None:
+    """The installed copy needs no network; the download is for a source checkout (#665)."""
+    from tether.gui import sample_data
+
+    step = _step(_page(), 2)
+    action = step.index("1. Choose **Help → Open sample data**.")
+    assert action < step.index("\n### ") < step.index("(tutorial/data/tutorial_movie.tif)")
+    assert "Click **Copy and open**." in step
+    assert f"`{sample_data.SAMPLE_FOLDER}` in your documents" in " ".join(step.split())
+    assert "Click **Choose…** beside **Movie**" in step
+    assert "SHA" not in step  # the application checks the movie; the reader does not
+
+
 def test_no_step_needs_a_terminal() -> None:
     """The page has no command to type and no shell fence: it is done in the application (#603)."""
     page = _page()

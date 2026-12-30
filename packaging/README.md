@@ -47,6 +47,11 @@ Architecture and rationale: **[ADR-0049](../docs/adr/0049-m9-packaging-construct
   `LICENSE` and a `THIRD-PARTY-LICENSES.txt` written by `gh licenses`. The folder is never on
   `PATH`, so it cannot shadow a user's own `gh`; the app finds it from `sys.prefix`
   (`tether._verifier.bundled_gh`), and the install-smoke runs it from the installed prefix.
+- The **sample movie** of the tutorial (issue #665), for **Help → Open sample data** on a computer
+  with no network. `extra_files` takes `docs/tutorial/data/tutorial_movie.tif` itself, with a text
+  file that states its license and origin, into `<prefix>/sample/`. The app finds it from
+  `sys.prefix` (`tether.gui.sample_data.bundled_sample`), and the install-smoke compares its bytes
+  with the documentation's copy and its SHA-256 with the one that the app checks.
 
 The optional `deep/` GPU stack (ADR-0047) is **not** bundled — it stays a separate,
 documented install.
