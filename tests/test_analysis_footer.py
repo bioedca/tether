@@ -217,6 +217,22 @@ def test_a_set_that_only_some_series_draw_names_them() -> None:
     assert "Analysis sets: WT, version 1 (for a); Mutant, version 4 (for b)." in text
 
 
+def test_the_footer_counts_the_molecules_of_other_projects() -> None:
+    def footer(*elsewhere: int) -> str:
+        series = [ft.SeriesReplicates(f"s{k}", TWO, elsewhere=n) for k, n in enumerate(elsewhere)]
+        return ft.figure_footer(_facts(*series))
+
+    one = " A figure reads one project: {} not drawn. Tether 1.0.0."
+    four = "4 molecules of the analysis set are in other projects and are"
+    assert footer(4) == footer(0).replace(" Tether 1.0.0.", one.format(four))
+    assert "1 molecule of the analysis set is in another project and is not drawn." in footer(1)
+    # Each series that is not whole has its number, also when the counts above are totals.
+    said = "molecules that an analysis set has in other projects are not drawn"
+    assert f"{said} (s0: 4 molecules, s2: 1 molecule)." in footer(4, 0, 1)
+    assert f"{said} (s7: 2 molecules)." in footer(*7 * [0], 2)
+    assert "project" not in footer(0) + footer(0, 0)
+
+
 def test_the_footer_is_one_line_whatever_a_label_holds() -> None:
     series = [ft.SeriesReplicates("a\n# b", TWO), ft.SeriesReplicates("c", TWO)]
     assert "\n" not in ft.figure_footer(_facts(*series))

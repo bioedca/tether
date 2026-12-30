@@ -389,6 +389,27 @@ class AnalysisSetVersion:
         here = {ref for ref, path in paths.items() if _same_file(path, project.path)}
         return {m.movie_id: m for m in self.movies if m.project in here}
 
+    def n_elsewhere(self, project: Project, molecules: Iterable[FrozenMolecule]) -> int:
+        """Return how many of ``molecules`` are in another project than ``project`` (#2623).
+
+        ``molecules`` are those of the version or of one of its series. A figure reads one
+        project, so it leaves these out. Like [`movies_in`][], this does not check that the
+        project is as it was at the freeze.
+        """
+        here, _ = self._references_at(project.path, read_project_links(self.owner_path))
+        return sum(m.project not in here for m in molecules)
+
+    def _references_at(
+        self, path: Path, links: Mapping[str, ProjectLink]
+    ) -> tuple[list[str], str | None]:
+        """Return the references of the project at ``path``, and why it cannot be opened."""
+        paths = {r: self.owner_path if r == OWNER else links[r].path for r in self.projects}
+        here = [ref for ref, stored in paths.items() if _same_file(stored, path)]
+        why = None if here == [OWNER] else _unavailable(path)
+        if why is None:  # a project can be at the stored path of one that moved
+            here = [r for r in here if r == OWNER or _is_linked(path, links[r])] or here
+        return here, why
+
     def changes(self, paths: Mapping[str, Path] | None = None) -> tuple[str, ...]:
         """Return what changed since the freeze, in each project, or an empty tuple (a read).
 
@@ -431,11 +452,7 @@ class AnalysisSetVersion:
     def _keys_in(self, project: Project, molecules: Iterable[FrozenMolecule]) -> tuple[str, ...]:
         label = f"version {self.version} of the analysis set {self.definition.name!r}"
         links = read_project_links(self.owner_path)
-        paths = {r: self.owner_path if r == OWNER else links[r].path for r in self.projects}
-        here = [ref for ref, path in paths.items() if _same_file(path, project.path)]
-        why = None if here == [OWNER] else _unavailable(project.path)
-        if why is None:  # a project can be at the stored path of one that moved
-            here = [r for r in here if r == OWNER or _is_linked(project.path, links[r])] or here
+        here, why = self._references_at(project.path, links)
         if here:
             changes = [c for ref in here for c in self._changes_in(ref, links)]
             if changes:

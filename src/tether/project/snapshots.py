@@ -203,6 +203,23 @@ class ResultSnapshot:
             if m.project == self.recipe["project"] and m.molecule_id in read
         )
 
+    def elsewhere(self) -> tuple[int, ...]:
+        """Return how many molecules of each series the figure left out for their project (a read).
+
+        A figure reads one project, and an analysis set can have molecules in others (#2623). The
+        numbers come from the version of the set, in the order of [`ResultSnapshot.series`][], so
+        a snapshot that was stored before Tether said this has them too.
+        """
+        version = self.analysis_set()
+        parts = {part.label: part.molecules for part in version.series()}
+        return tuple(
+            sum(
+                m.project != self.recipe["project"]
+                for m in (version.molecules if s["of"] is None else parts[s["of"]])
+            )
+            for s in self.recipe["series"]
+        )
+
     def table(self, name: str) -> str:
         """Return the content of the data table ``name``, as the CSV file has it (a read).
 

@@ -80,11 +80,17 @@ class ResultsExportRequest(_ReadRequest):
 
 @dataclasses.dataclass(frozen=True)
 class ResultsListResult:
-    """The snapshots, oldest first, or the one asked for; and the name of each set by its id."""
+    """The snapshots, oldest first, or the one asked for; and the name of each set by its id.
+
+    ``elsewhere`` is only for the one asked for: how many molecules each of its series left out,
+    because they are in projects that the figure does not read
+    ([`ResultSnapshot.elsewhere`][tether.project.snapshots.ResultSnapshot.elsewhere]).
+    """
 
     project: Path
     results: tuple[ResultSnapshot, ...]
     set_names: dict[str, str]
+    elsewhere: tuple[int, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -111,7 +117,20 @@ def run_list(request: _ReadRequest) -> ResultsListResult:
         raise CommandFailed(f"cannot read the results of {path.name}: {exc}") from exc
 
 
-def run_show(request: ResultsShowRequest | ResultsExportRequest) -> ResultsListResult:
+def run_show(request: ResultsShowRequest) -> ResultsListResult:
+    """Read one snapshot, and count the molecules that it left out for their project."""
+    shown = _one(request)
+    (result,) = shown.results
+    try:
+        return dataclasses.replace(shown, elsewhere=result.elsewhere())
+    except (OSError, KeyError, ValueError) as exc:
+        reason = exc.args[0] if exc.args else exc
+        raise CommandFailed(
+            f"cannot read the analysis set of result {result.version}: {reason}"
+        ) from exc
+
+
+def _one(request: ResultsShowRequest | ResultsExportRequest) -> ResultsListResult:
     """Read one snapshot; refuse a number that the project does not have."""
     listed = run_list(request)
     found = tuple(r for r in listed.results if r.version == request.result)
@@ -141,7 +160,7 @@ def run_export(request: ResultsExportRequest) -> ResultsExportResult:
         The project does not hold the tables, a table does not match its SHA-256, or a file
         cannot be written.
     """
-    shown = run_show(request)
+    shown = _one(request)
     (result,) = shown.results
     folder = Path(request.output)
     if folder.exists():

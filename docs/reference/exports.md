@@ -823,6 +823,7 @@ The footer gives these facts, in this order:
 | Unit of the rates | For dwell times: `Times are in seconds and rates in s⁻¹.` or `Times are in frames and rates are per frame.` |
 | State model | The family of the fit and its number of states, for a plot that reads a fit. A fit with no parity evidence [says so](#what-each-fit-can-be-used-for). |
 | Analysis set | The name and the version of each analysis set that the figure draws. |
+| Other projects | How many molecules of an analysis set the figure leaves out, because they are [in other projects](#a-figure-of-a-set-reads-one-project). With several series, the number of each series that leaves some out. Absent when there are none. |
 | Tether version | The version that made the figure. |
 
 The two replicate levels start with different words:
@@ -1108,6 +1109,9 @@ the `parameters` of `export_figure`. Each record of `parameters.series` then has
 - **Corrected E.** A histogram of corrected E leaves out each molecule that carries no valid
   correction. Its record has a second key of the same form, `uncorrected_identity`, for the
   molecules that it left out.
+- **A set with molecules in other projects.** The record of a series of an analysis set has the key
+  `molecules_in_other_projects`. It is the number of molecules that the figure
+  [leaves out](#a-figure-of-a-set-reads-one-project) for that reason.
 - **Older files and your own scripts.** A provenance file made before this change has no
   `molecule_identity`. A figure that you export from a script has it only when you add it. Pass
   `molecule_identity(ids)` from `tether.analysis.plot_export` in `parameters["series"]`.
@@ -1362,6 +1366,26 @@ for snapshot in read_result_snapshots("experiment.tether"):
   `KeyError`.
 - **Two exports to the same names.** The second one waits for the first. It raises `TimeoutError`
   when the first one does not end in time.
+
+#### A figure of a set reads one project
+
+An analysis set can hold molecules of more than one project. A figure reads one project, so it
+draws only the molecules of that project
+([#2623](https://github.com/bioedca/tether/issues/2623)). It says how many it leaves out:
+
+- The default footer gives the number, for example: `A figure reads one project: 4 molecules of the
+  analysis set are in other projects and are not drawn.`
+- The provenance file has the number of each series under `molecules_in_other_projects`, also when
+  you hide the footer or write your own.
+- [`tether plot`](../cli.md#tether-plot) gives a warning for each series that leaves some out.
+- `snapshot.elsewhere()` and [`tether results show`](../cli.md#tether-results-show) give the numbers
+  of a stored result. They come from the version of the set, so an older result has them too.
+- `compose_plot` gives the number in `outcome.molecules[k].elsewhere`, where `k` is the place of the
+  series.
+
+The number counts only molecules of other projects. A molecule that is left out for another reason,
+such as a stale fit, is not in it. A series with no molecule in the project is refused, because the
+figure would be empty.
 
 <a id="provenance-sidecar"></a>
 

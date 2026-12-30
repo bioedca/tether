@@ -103,11 +103,21 @@ def run_results_list(args: argparse.Namespace) -> int:
 
 def _show_document(shown: ResultsListResult) -> dict[str, Any]:
     (result,) = shown.results
-    return {**_document(result, shown.set_names), "record": json.loads(result.document)}
+    return {
+        **_document(result, shown.set_names),
+        "molecules_in_other_projects": [
+            {"series": s.label, "count": n}
+            for s, n in zip(result.series, shown.elsewhere, strict=True)
+        ],
+        "record": json.loads(result.document),
+    }
 
 
 def _show_lines(shown: ResultsListResult) -> list[str]:
+    from tether.analysis.footer import elsewhere_text  # noqa: PLC0415
+
     (result,) = shown.results
+    series = zip(result.series, shown.elsewhere, strict=True)
     files = [(f"figure {fmt}", file) for fmt, file in result.figures.items()]
     files += [(f"table {name}", file) for name, file in result.tables.items()]
     files.append(("provenance", result.provenance))
@@ -115,6 +125,7 @@ def _show_lines(shown: ResultsListResult) -> list[str]:
         _line(result, shown.set_names),
         f"  {result.snapshot_id}, saved by {result.saved_by.name}, {result.saved_at}",
         *(f"  series {s.label}: {len(s.molecule_ids)} molecules" for s in result.series),
+        *(f"  {elsewhere_text(s.label, n)}" for s, n in series if n),
         *(f"  fit {f.model_name}: {f.model_type}, {f.nstates} states" for f in result.fits),
         *(f"  {kind}: {f.file}, {f.size} bytes, sha256 {f.sha256}" for kind, f in files),
         *(f"  footer: {line}" for line in result.footer.splitlines()),
