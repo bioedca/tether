@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# 0170 — The required test legs run in three pytest-xdist workers
+# 0170 — The required test legs run in pytest-xdist workers
 
 - **Status:** accepted
 - **Date:** 2026-12-13
@@ -280,3 +280,49 @@ worker and the registry, and not the test. The Windows and macOS legs make the c
   and refuses the variable of ADR-0176 on every leg.
 - The order of the tests in a Linux worker now differs between runs, as on the other two legs.
 - A run in workers on the computer of a developer makes the check of the registries too.
+
+## Amendment, 2026-12-29 — the Windows leg runs in four workers, without shifts (#2602)
+
+The Windows leg takes the worker options `-n 4 --dist load --max-worker-restart 0`, in place of
+the nine workers in three shifts of the amendment of 2026-12-22. The four workers run the whole
+leg. `tests/conftest.py` has no scheduler of its own any more, and nothing reads
+`TETHER_TEST_SHIFTS`. The Linux and macOS legs keep their three workers. No test of the
+application, marker, floor, budget, `faulthandler_timeout` or time limit changes. The title of
+this record no longer gives a number of workers, because the legs do not have the same number.
+
+**Why the shifts can go.** They gave back the memory that a worker kept, because a closed shell
+was not freed. PR #2191 (#2095) frees it, and the amendment of 2026-12-22 says that the shifts
+can go then. #2547 measured both settings on the same machine, in four jobs (run 52419896706):
+
+| Processor | Tests in three shifts | Tests in four workers | Memory in use, shifts and four workers |
+|---|--:|--:|---|
+| EPYC 7763 | 39.9 min | 38.5 min | 7.99 and 7.90 of 15.99 GiB |
+| EPYC 9V45 | 21.0 min | 21.5 min | 8.23 and 8.26 of 15.99 GiB |
+| EPYC 9V74 | 29.2 min | 25.5 min | 8.02 and 8.04 of 15.99 GiB |
+| EPYC 7763 | 41.6 min | 39.3 min | 8.29 and 8.12 of 15.99 GiB |
+
+The largest of the four workers held 1.65 GiB, where a worker of the whole leg held 4.5 to
+8.3 GiB before #2095. All eight runs passed, no worker crashed, and
+`scripts/compare_test_reports.py` found no difference between the two settings.
+
+**Why four workers.** The runner has four cores. The audit of #1903 measured 15.4 of 16 GiB in
+use with four workers, and this record chose three for that reason. That was before #2095 too.
+The gain is small, 1.9 minutes at the median, because each test takes longer when four run at a
+time. The reason for this change is the simpler setup and not the time. On Linux a fourth worker
+saved 1.1 minutes, so that leg keeps three.
+
+This change merges only after ten runs of the leg pass at the head of its pull request, with no
+crashed worker and none longer than 45 minutes. The description of that pull request records
+the time, the processor and the peak memory of the workers of each run.
+
+**Consequences.**
+
+- The repository has no subclass of a pytest-xdist class any more, so a new version of
+  pytest-xdist needs no check against one.
+- Five cases of tests that checked only the shifts go from `tests/test_session_setup.py`. One
+  test stays there, which checks that the scheduler is the one of pytest-xdist.
+- `tests/test_marker_contract.py` pins four workers on Windows and three on Linux and macOS, and
+  refuses `TETHER_TEST_SHIFTS` on the step and on the job.
+- Any two modules can now share a worker on Windows, as on the other two legs.
+- If a worker holds much more memory again, the memory report of each leg shows it (#2096). The
+  shifts are in the history of this repository at `a238eb82`.

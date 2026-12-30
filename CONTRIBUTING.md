@@ -193,9 +193,9 @@ QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep and 
 ```
 
 The options from `-n 3` to the end of the line run the tests in three `pytest-xdist` workers. The
-Linux and macOS jobs of CI do the same. The Windows job starts nine workers, and three of them
-work at a time. A worker can use about 3 GB of memory. If your computer has less than 16 GB, use a
-smaller number, for example `-n 2`. The order of the tests is different in each run.
+Linux and macOS jobs of CI do the same. The Windows job runs them in four workers. A worker can
+use about 3 GB of memory. If your computer has less than 16 GB, use a smaller number, for example
+`-n 2`. The order of the tests is different in each run.
 
 To debug a test, run the tests in one process. For that, change `-n 3` to `-n 0`, or leave out
 the options from `-n 3` to the end of the line. The debugger option `--pdb` and the output option
@@ -228,7 +228,7 @@ Four of those tiers have their own workflow. The fifth runs in no CI job at all.
 | `workstation` | private laboratory data (`$TETHER_PRIVATE_DATA`) | no CI job — `scripts/workstation/run_private_checks.py` on the maintainer's workstation ([ADR-0071](docs/adr/0071-private-data-checks-run-from-a-workstation-task.md)) |
 
 ```bash
-# The required matrix — ci.yml runs this on Linux and macOS, and with nine workers on Windows
+# The required matrix — ci.yml runs this on Linux and macOS, and with four workers on Windows
 # (Linux wraps it in `xvfb-run -a`; QT_QPA_PLATFORM=offscreen is the local equivalent).
 QT_QPA_PLATFORM=offscreen pytest -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download" -n 3 --dist load --max-worker-restart 0
 
