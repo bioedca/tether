@@ -1295,6 +1295,8 @@ def test_swapped_halves_are_a_warning_that_names_the_pages_controls(
         assert page._source_combo.itemText(0) in remedy  # the native fit
         assert ("beads.npz" if source == "map-file" else ".tmap") in remedy
         assert (ex.MAKE_MAP_MENU in remedy) is (source == "map-file")
+        # A fit alone does not change **Map file**, so the button that does is named.
+        assert ("click Use in extraction" in remedy) is (source == "map-file")
         return
     # The values that the remedy gives are values of the form, and they exchange the halves.
     for name in _REMEDY_OPTIONS[source]:
@@ -1338,6 +1340,15 @@ def test_the_menus_have_the_entries_that_the_remedy_names(section_shell) -> None
         menus = [m for m in action.associatedObjects() if isinstance(m, QtWidgets.QMenu)]
         paths = [f"{menu.title()} → {action.text()}".replace("&", "") for menu in menus]
         assert paths == [named]
+    # The remedy of a map file also names two controls of the window that the first entry opens.
+    remedy = ex.swapped_remedy(
+        _swapped_summary("map-file"), donor_side="left", map_file="beads.npz"
+    )
+    shell._act_make_map.trigger()
+    mapping = shell._channel_map.mapping_page
+    rows = [label.text() for label in mapping.dialog.findChildren(QtWidgets.QLabel)]
+    assert "C&hannels" in rows and f" in Channels of {ex.MAKE_MAP_MENU}" in remedy
+    assert f"click {mapping.use_button.text().replace('&', '')}. " in remedy
 
 
 @pytest.mark.gui

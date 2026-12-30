@@ -2970,9 +2970,13 @@ def swapped_remedy(
     """
     layout = summary.channel_layout
     if summary.registration_source != "native":
-        wrong = f"check the channel order of the {'.tmap' if map_file is None else 'channel map'}"
-        if map_file is not None:
-            wrong += f" {map_file}, and make it again with {MAKE_MAP_MENU} if it is wrong"
+        wrong = "check the channel order of the .tmap"
+        if map_file is not None:  # A new fit alone leaves the old file in Map file.
+            wrong = (
+                f"check the channel order of the channel map {map_file}. If it is wrong, choose "
+                f"the other order in Channels of {MAKE_MAP_MENU}, fit again and click Use in "
+                "extraction"
+            )
         change = (
             f"{wrong}. Or choose {_SOURCE_LABELS['native']} in Registration and set "
             f"{OPTION_TEXTS['donor_side'].label}"
