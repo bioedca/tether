@@ -2604,8 +2604,13 @@ The command follows the rules of the Analyze section:
 - The rejected molecules are drawn only when the composition was saved with *Leave rejected
   molecules out of analysis* off.
 
-There is one difference. When a project cannot give a series, the application leaves the series
-out and says so. The command writes no figure.
+There are two differences, because no person sees what a script draws:
+
+- When a project cannot give a series, the application leaves the series out and says so. The
+  command writes no figure.
+- When each series has its own model, a model that was fitted again can lack a state of the file.
+  The application then draws the first states and says so. The command writes no figure and names
+  the state.
 
 Tether prints each file that it wrote, and one line for each series. That line has the number of
 molecules read, the stale fits and the frame time. When each series has its own model, it also has

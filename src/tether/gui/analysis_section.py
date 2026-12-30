@@ -1309,10 +1309,12 @@ class AnalysisSection:
         self._per_layer = False
         self._shared: tuple[str | None, dict[str, int], tuple[str | None] | None]
         self._shared = (None, dict(_FIRST_STATES), None)
-        # By layer name: the models of the layers when the box was cleared, for the next time. Then
-        # the states that a new fit reset: the layer, its model with the new states, the states
-        # that the message is about, and the message.
+        # By layer name: the models that a person chose or opened, for the next time that the box is
+        # checked. Then the notice about the model that a new layer got: the text, the layer and
+        # the model. Then the states that a new fit reset: the layer, its model with the new
+        # states, the states that the message is about, and the message.
         self._own_models: dict[str, LayerModel] = {}
+        self._given: tuple[str, str, str] | None = None
         self._layer_resets: list[tuple[str, LayerModel, tuple[str, ...], str]] = []
         # For the states that a plot reads: the model and its number of states at the last draw
         # (``None``: not read). Then the states that a change of the model reset (#2410).
@@ -2562,6 +2564,7 @@ class AnalysisSection:
         for row, (s, proposal) in enumerate(zip(self._series, proposals, strict=True)):
             reads = s.model is not None and s.model.name == model_name
             if model_name in of and proposal.condition_id == of[model_name] and not reads:
+                self._own_models.pop(s.label, None)
                 self._series[row] = replace(s, model=LayerModel(model_name, _FIRST_STATES))
         self.refresh()
 
@@ -2620,9 +2623,8 @@ class AnalysisSection:
     def use_one_model(self) -> PlotOutcome:
         """Let all layers read one model again, the one of the plot before, and draw.
 
-        The page keeps the models of the layers for the next time.
+        The page keeps the models that a person chose for the next time.
         """
-        self._own_models = {s.label: s.model for s in self._series if s.model is not None}
         self._series = [replace(series, model=None) for series in self._series]
         self._set_per_layer(False)
         return self.refresh()
@@ -2696,8 +2698,13 @@ class AnalysisSection:
             series = self._series[row]
             if series.model is not None:
                 states = tuple((name, box.value()) for name, box in self._state_boxes.items())
-                self._series[row] = replace(series, model=replace(series.model, states=states))
+                self._keep_own(row, replace(series.model, states=states))
         self.refresh()
+
+    def _keep_own(self, row: int, model: LayerModel) -> None:
+        """Give the layer at ``row`` the ``model`` that a person chose, and remember it."""
+        self._own_models[self._series[row].label] = model
+        self._series[row] = replace(self._series[row], model=model)
 
     def _on_layer_models_clicked(self, checked: bool) -> None:
         """Propose a model for each layer and take them when confirmed, or go back to one."""
@@ -2721,8 +2728,12 @@ class AnalysisSection:
             model = None if of.model is None else LayerModel(of.model, _FIRST_STATES)
             kept = self._own_models.get(series.label)
             if kept is not None and kept.name in known and kept != model:
-                model, said = kept, f"{kept.name}, as you chose it before"
-                question = "Use these models for the layers?"
+                question, said = "Use these models for the layers?", f"{kept.name}, as before"
+                if model is not None and model.name == kept.name:
+                    said = f"{kept.name}, with the states chosen before"
+                elif model is not None:
+                    said += f". The fit of its condition is {model.name}."
+                model = kept
             elif model is not None:
                 said = model.name
             elif of.n_conditions > 1:
@@ -2778,9 +2789,9 @@ class AnalysisSection:
                 [proposal] = layer_proposals(self._project, [added])
                 if proposal.model is not None:
                     added = replace(added, model=LayerModel(proposal.model, _FIRST_STATES))
-                    self._notice.setText(
-                        f"Layer {label} reads model {proposal.model}, the fit of its condition."
-                    )
+                    said = f"Layer {label} reads model {proposal.model}, the fit of its condition."
+                    self._given = (said, label, proposal.model)
+                    self._notice.setText(said)
         self._series.append(added)
         self._layers.addItem(label)
         self._layers.setCurrentRow(len(self._series) - 1)
@@ -2944,7 +2955,6 @@ class AnalysisSection:
         if per_layer and not self._per_layer:
             self._keep_shared()
         self._set_per_layer(per_layer)
-        self._own_models.clear()
         # The fit of the file is told of above: the layer reads the one that the project has.
         self._series = []
         for s in result.found:
@@ -2952,6 +2962,7 @@ class AnalysisSection:
                 states = dict(_FIRST_STATES) | dict(s.model.states)
                 s = replace(s, model=LayerModel(s.model.name, tuple(states.items())))  # noqa: PLW2901
             self._series.append(s)
+        self._own_models = {s.label: s.model for s in self._series if s.model is not None}
         blocked = [self._plot_combo, self._model_combo, *self._state_boxes.values()]
         previous = [w.blockSignals(True) for w in blocked]
         try:
@@ -3127,6 +3138,11 @@ class AnalysisSection:
         """
         if self._closed:
             return self._outcome
+        read = {(s.label, s.model.name) for s in self._series if s.model is not None}
+        if self._given is not None and self._given[1:] not in read:
+            if self._notice.text() == self._given[0]:
+                self._notice.clear()  # the layer has another name or model now, or is gone
+            self._given = None
         self._reload_models(reset_states=False)
         self._sync_plot_tip()
         spec = plot_spec(self.plot_id)
@@ -3352,7 +3368,9 @@ class AnalysisSection:
                         known.append(
                             (
                                 self._unfitted[series.label],
-                                f"have no fit in the model {names[series.label]!r}",
+                                "have no fit in its model"  # the lines above name it
+                                if self._per_layer
+                                else f"have no fit in the model {names[series.label]!r}",
                             )
                         )
                     known.append((stale.get(series.label, 0), "have a stale fit (left out)"))
@@ -3629,6 +3647,8 @@ class AnalysisSection:
                     said.append((key, words))
             own = replace(series.model, states=tuple(states.items()))
             self._series[row] = replace(series, model=own)
+            if series.label in self._own_models:
+                self._own_models[series.label] = own
             self._layer_resets += [(series.label, own, key, words) for key, words in said]
         self._load_layer_model()
 
@@ -3731,7 +3751,7 @@ class AnalysisSection:
         self._pinned_model = None
         row, name = self._layers.currentRow(), self.model_name
         if self._per_layer and 0 <= row < len(self._series) and name is not None:
-            self._series[row] = replace(self._series[row], model=LayerModel(name, _FIRST_STATES))
+            self._keep_own(row, LayerModel(name, _FIRST_STATES))
         self.refresh()
 
     def _reload_models(self, *, reset_states: bool) -> None:

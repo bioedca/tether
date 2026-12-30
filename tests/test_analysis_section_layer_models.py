@@ -142,7 +142,7 @@ def test_the_page_says_what_each_layer_reads_and_lacks(page) -> None:
     assert "Layer 'Mutant': 1 of its 3 molecule(s) have no fit" in page.outcome.warnings[0]
     assert page.unfitted_text == "No fit in the model of the layer — Mutant: 1 molecule(s)."
     assert page.populations[0].left_out == ()
-    assert page.populations[1].left_out == ((1, "have no fit in the model 'second'"),)
+    assert page.populations[1].left_out == ((1, "have no fit in its model"),)
     assert page.layers.item(0).text() == "WT — of-mut"
     page.set_plot(E_PLOT)  # reads no model
     assert page.model_text is None and page.layers.item(0).text() == "WT"
@@ -237,7 +237,10 @@ def test_the_models_chosen_by_hand_come_back_with_the_box(page, store) -> None:
     page.layer_models_box.click()
     question, lines, accept = page.asked[1]
     assert (question, accept) == ("Use these models for the layers?", "OK")
-    assert lines.splitlines()[1] == "Changed (mut): every, as you chose it before"
+    assert lines.splitlines()[:2] == [
+        "WT: of-mut",
+        "Changed (mut): every, as before. The fit of its condition is second.",
+    ]
     assert _models(page) == ["of-mut", "every"]
     assert dict(page.series[1].model.states)["state"] == 1
     # A fit that has fewer states since then starts the layer again.
@@ -251,6 +254,44 @@ def test_the_models_chosen_by_hand_come_back_with_the_box(page, store) -> None:
     page.layer_models_box.click()
     page.set_project(None)
     assert page._own_models == {}
+
+
+def test_a_model_that_nobody_chose_gives_way_to_a_newer_fit(page, store) -> None:
+    project, _ = store
+    page.layer_models_box.click()  # both layers read what Tether proposed
+    _select(page, 1)
+    page.state_choice.setCurrentIndex(1)
+    page.layer_models_box.click()
+    page.layer_models_box.click()
+    assert page.asked[1][1].splitlines()[:2] == [
+        "WT: of-mut",
+        "Mutant: second, with the states chosen before",
+    ]
+    assert dict(page.series[1].model.states)["state"] == 1
+    page.state_choice.setCurrentIndex(0)  # as at the start, so there is nothing to say
+    page.layer_models_box.click()
+    add_model(project.path, "new-wt", range(3), (0.2, 0.8), condition="wt", when="2026-04-01")
+    page.layer_models_box.click()
+    assert page.asked[2][0] == "Use the fit of each condition for its layer?"
+    assert page.asked[2][1].splitlines()[:2] == ["WT: new-wt", "Mutant: second"]
+    assert _models(page) == ["new-wt", "second"]
+
+
+@pytest.mark.parametrize("change", ["rename", "model", "remove", "clear the box"])
+def test_the_notice_about_a_new_layer_goes_when_it_is_no_longer_true(page, store, change) -> None:
+    project, keys = store
+    page.layer_models_box.click()
+    page.add_series(PlotSeries("part", SavedSelection("p", str(project.path), tuple(keys[:2]))))
+    page.state_choice.setCurrentIndex(1)
+    page.set_color(2, "#112233")
+    assert page.notice_text.startswith("Layer part reads model of-mut")  # still true
+    {
+        "rename": lambda: page.set_label(2, "Third"),
+        "model": lambda: _choose(page, "every"),
+        "remove": lambda: page.remove_series(2),
+        "clear the box": page.layer_models_box.click,
+    }[change]()
+    assert not page.notice_text
 
 
 def test_with_no_layer_or_no_answer_from_the_project_the_box_stays_clear(page, monkeypatch) -> None:
@@ -368,6 +409,7 @@ def test_a_composition_keeps_the_form_and_the_command_writes_the_same_files(
     assert page.model_name == "of-mut" and page.state_choice.currentData() == 2
     assert page.outcome.export_parameters() == drawn
     page.layer_models_box.click()
+    assert page._own_models["WT"].states[0] == ("state", 2)  # the file has a person's choice
     assert page.model_name == chosen and page.outcome.drawn
     assert page.state_boxes["state"].value() == 1  # the state of the plot before, too
 
