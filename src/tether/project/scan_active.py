@@ -30,8 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tether.project.analysis_sets import OWNER, read_project_links
 from tether.project.analysis_sets import _instance as _version_instance
-from tether.project.analysis_sets import read_project_links
 from tether.project.scan import (
     _CANDIDATES,
     _NODE,
@@ -53,6 +53,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "FIT_SELECT",
     "ActiveFit",
+    "active_condition_fits",
     "active_model_names",
     "current_active_fit",
     "is_replaced_active_model",
@@ -237,16 +238,17 @@ def select_active_fit(
 # --- the active fit as a model that a plot reads -------------------------------------------------
 
 
-def _readable(f: Any, *, earlier: bool = False) -> list[str]:
+def _readable(f: Any, *, earlier: bool = False, conditions: bool = False) -> list[str]:
     """Return the model name of each active fit that a plot can read, the newest selection first.
 
-    With ``earlier``, the fits that another selection replaced are in the list too.
+    With ``earlier``, the fits that another selection replaced are in the list too. With
+    ``conditions``, so are those of one condition of a version, which one series can read (#2225).
     """
     from tether.project.idealize import PER_TRACE_MODEL_TYPES  # noqa: PLC0415
 
     # A plot pools the states of its molecules, and those of a per-trace family share none.
     rows = _selections(f) if earlier else _latest(f).items()
-    shared = [(at, name) for (_, _, part), (name, at) in rows if not part]
+    shared = [(at, name) for (_, _, part), (name, at) in rows if conditions or not part]
     names = dict.fromkeys(name for _, name in sorted(shared, reverse=True))
     return [
         _instance(name)
@@ -292,12 +294,34 @@ def active_model_names(path: str | PathLike[str]) -> tuple[list[str], list[str]]
     return [n for n in names if n not in stale], [n for n in names if n in stale]
 
 
-def readable_model_names(path: str | PathLike[str]) -> list[str]:
-    """Return the names of [`active_model_names`][] in one list, with no check of the data."""
+def readable_model_names(path: str | PathLike[str], *, conditions: bool = False) -> list[str]:
+    """Return the names of [`active_model_names`][] in one list, with no check of the data.
+
+    With ``conditions``, the active fits of single conditions are in the list too (#2225).
+    """
     import h5py  # noqa: PLC0415
 
     with h5py.File(path, "r") as f:
-        return _readable(f)
+        return _readable(f, conditions=conditions)
+
+
+def active_condition_fits(
+    path: str | PathLike[str],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Return the model name and the condition of each active fit of one condition (a read, #2225).
+
+    The condition is one of this project, not a group of conditions. The newest selection is
+    first, and the second list has the stale fits.
+    """
+    import h5py  # noqa: PLC0415
+
+    with h5py.File(path, "r") as f:
+        names = _readable(f, conditions=True)
+        part_of = {_instance(name): part for (_, _, part), (name, _) in _latest(f).items()}
+    prefix = f"{OWNER}:"
+    found = [(n, part_of[n].removeprefix(prefix)) for n in names if part_of[n].startswith(prefix)]
+    stale = _stale_models(path, [name for name, _ in found]) if found else set()
+    return [e for e in found if e[0] not in stale], [e for e in found if e[0] in stale]
 
 
 def is_active_model_name(model_name: str) -> bool:
@@ -305,22 +329,29 @@ def is_active_model_name(model_name: str) -> bool:
     return model_name.startswith(_PREFIX)
 
 
-def is_replaced_active_model(path: str | PathLike[str], model_name: str) -> bool:
-    """Whether ``model_name`` was an active fit that a plot read, until another took its place."""
+def is_replaced_active_model(
+    path: str | PathLike[str], model_name: str, *, conditions: bool = False
+) -> bool:
+    """Whether ``model_name`` was an active fit that a plot read, until another took its place.
+
+    One of a single condition counts only with ``conditions``, for one series (#2225).
+    """
     import h5py  # noqa: PLC0415
 
     with h5py.File(path, "r") as f:
-        return model_name in _readable(f, earlier=True) and model_name not in _readable(f)
+        earlier = _readable(f, earlier=True, conditions=conditions)
+        return model_name in earlier and model_name not in _readable(f, conditions=conditions)
 
 
 def active_model_group(f: Any, model_name: str, path: str | PathLike[str]) -> Any:
-    """Return the open group of ``model_name``, which is or was the active fit of a shared model.
+    """Return the open group of ``model_name``, which is or was an active fit.
 
     ``KeyError`` for a candidate that was never selected.
     """
-    if model_name not in _readable(f, earlier=True):
+    if model_name not in _readable(f, earlier=True, conditions=True):
         raise KeyError(
-            f"{model_name} was never the active fit of a shared model in {Path(path).name}"
+            f"{model_name} was never the active fit of a version or of a condition in "
+            f"{Path(path).name}"
         )
     return f[_SETTINGS][model_name]
 

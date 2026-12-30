@@ -88,6 +88,12 @@ event contributors or figure data.
 series of a drawn plot, for each plot of [`REGION_PLOTS`][], and [`region_layer`][] makes the
 series that draws those molecules alone, or the plot without them.
 
+**A model for each series** (#2225). A plot reads one model for all its series, or each
+[`PlotSeries`][] names its own [`LayerModel`][]: a fit of its condition alone, with the states
+that the series draws of it. The figure, its footer and its provenance then give the model, the
+number of states and their levels for each series ([`PlotOutcome.fits`][]). A state of one fit is
+not the same state of another, so a plot of [`COMMON_STATE_PLOTS`][] is refused.
+
 **The footer** (#946). Each figure has a footer that says what it shows: the FRET efficiency,
 the replicate level with its counts, the error bars, the model, the analysis set and the
 Tether version. [`tether.analysis.footer.figure_footer`][] makes the text and
@@ -118,7 +124,7 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
     from tether.analysis._store import ReadCohort
-    from tether.analysis.footer import SeriesReplicates
+    from tether.analysis.footer import LayerFit, SeriesReplicates
     from tether.analysis.region import PlotRegion, RegionMolecules
     from tether.analysis.replicates import ReplicateAssignment, ReplicateInterval
     from tether.analysis.saved_selection import SavedSelection
@@ -129,6 +135,7 @@ __all__ = [
     "ALL_MOLECULES",
     "APPARENT_E_PLOTS",
     "COLOR_PLOTS",
+    "COMMON_STATE_PLOTS",
     "EFFICIENCIES",
     "EFFICIENCY_PLOTS",
     "FOOTER_LIMIT",
@@ -144,6 +151,8 @@ __all__ = [
     "STALE_REASON",
     "TDP_SMOOTH_BINS",
     "TIME_PLOTS",
+    "LayerModel",
+    "LayerProposal",
     "ModelFit",
     "PlotOutcome",
     "PlotSeries",
@@ -155,8 +164,10 @@ __all__ = [
     "bin_span",
     "check_settings",
     "compose_plot",
+    "condition_fits",
     "footer_height",
     "idealization_models",
+    "layer_proposals",
     "is_replaced_active_fit",
     "model_fit",
     "new_active_fit",
@@ -254,6 +265,20 @@ class PlotSpec:
 
 
 @dataclass(frozen=True)
+class LayerModel:
+    """The model that one series of a plot reads, when each series has its own (#2225).
+
+    ``states`` holds the state options of the plot for this series, as ``(name, value)`` pairs:
+    they are states of this model alone. ``fit`` says which fit of the model a saved composition
+    was drawn with, and is ``None`` when that is not known (#2149).
+    """
+
+    name: str
+    states: tuple[tuple[str, int], ...] = ()
+    fit: ModelFit | None = None
+
+
+@dataclass(frozen=True)
 class PlotSeries:
     """One entry of the layer list: a name and the molecules it draws.
 
@@ -264,12 +289,14 @@ class PlotSeries:
     reads a model: ``False`` (the default) leaves the series' stale fits out, ``True`` keeps
     them, and an export records which (ADR-0124). ``color`` is the ``#rrggbb`` color a plot
     of [`COLOR_PLOTS`][] draws the series in, or ``None`` for the renderer's own (#1975).
+    ``model`` is the series' own model (#2225), or ``None`` for the one of the whole plot.
     """
 
     label: str
     selection: MoleculeSelection | None = None
     include_stale: bool = False
     color: str | None = None
+    model: LayerModel | None = None
 
     def __post_init__(self) -> None:
         """Refuse an empty label, which names the series, and a color that is not #rrggbb."""
@@ -417,6 +444,7 @@ class PlotOutcome:
     ``footer`` is the full default footer of the figure, whatever the setting ``footer`` shows
     in its place, and ``""`` when no figure was drawn (#946). ``intervals`` holds the replicate
     intervals of each series, in the same order, when they were asked for (ADR-0180).
+    ``fits`` holds the fit of each series, in the same order, when each reads its own (#2225).
     """
 
     plot_id: str
@@ -433,6 +461,7 @@ class PlotOutcome:
     rate_refusal: str | None = None
     footer: str = ""
     intervals: tuple[tuple[ReplicateInterval, ...], ...] = ()
+    fits: tuple[LayerFit, ...] = ()
 
     @property
     def drawn(self) -> bool:
@@ -447,15 +476,16 @@ class PlotOutcome:
         that reads a model, the record also has its ``include_stale`` choice and how many
         stale molecules it left out and drew ([`SeriesStaleness.record`][]), so a figure
         drawn over stale fits says so in its provenance file, and ``model_name`` is beside
-        ``series``. For a plot with a time axis or a rate ([`TIME_PLOTS`][]), each series
-        record also carries ``frame_time``: the ``dt`` it was drawn with, its unit and its
-        source ([`SeriesFrameTime.record`][], #376). A plot drawn with rejected molecules
-        records ``include_rejected: true`` (#643); the default, rejected left out, records
-        nothing. Pass it as the ``parameters`` of
+        ``series``. When each series reads its own fit, ``model`` in its record describes that
+        fit, and there is no ``model_name`` (#2225). For a plot with a time axis or a rate
+        ([`TIME_PLOTS`][]), each series record also carries ``frame_time``: the ``dt`` it was
+        drawn with, its unit and its source ([`SeriesFrameTime.record`][], #376). A plot drawn
+        with rejected molecules records ``include_rejected: true`` (#643); the default, rejected
+        left out, records nothing. Pass it as the ``parameters`` of
         [`export_figure`][tether.analysis.plot_export.export_figure].
         """
         parameters: dict[str, Any] = {}
-        if self.staleness:
+        if self.staleness and not self.fits:
             parameters["model_name"] = self.staleness[0].model_name
         count = max(len(self.molecules), len(self.staleness), len(self.frame_times))
         series: list[dict[str, Any]] = [{} for _ in range(count)]
@@ -465,6 +495,8 @@ class PlotOutcome:
             record.update(entry.record())
         for record, frame_time in zip(series, self.frame_times, strict=False):
             record["frame_time"] = frame_time.record()
+        for record, fit in zip(series, self.fits, strict=False):
+            record["model"] = fit.record()
         if series:
             parameters["series"] = series
         if self.include_rejected:
@@ -630,6 +662,49 @@ def _without_stale(project: Any, model_name: str, selection: Any) -> Any:
     return [k for k in keys if k not in stale]
 
 
+def _overlay_keys(
+    project: Any,
+    model_name: str,
+    selection: Any,
+    *,
+    include_stale: bool,
+    include_rejected: bool,
+    only_fitted: bool,
+) -> Any:
+    """Return the keys that the FRET histogram under the model Gaussians reads.
+
+    Each reader of that histogram takes them from here: the plot, its error bars and the
+    molecules behind a part of it. With ``only_fitted``, for a layer that reads its own model
+    (#2225), the molecules that the model does not hold are left out, as in each other plot of
+    such a layer.
+
+    A key is not unique (§7.10), and the histogram reads each molecule of a key. So this raises
+    ``ValueError`` when the model holds only some of the molecules of a key. A key that a stale
+    fit leaves out is not read, so it is no obstacle.
+    """
+    without: set[str] = set()
+    if only_fitted:
+        from tether.imaging.extract import read_molecules  # noqa: PLC0415
+        from tether.project.labels import curation_filter_mask  # noqa: PLC0415
+
+        molecules = read_molecules(project)
+        keep = curation_filter_mask(molecules, include_rejected=include_rejected)
+        fitted = _fitted_rows(project, model_name, molecules)
+        [wanted] = selected_keys(project, [selection])
+        having: dict[bool, set[str]] = {True: set(), False: without}
+        for key, kept, has in zip(molecules["molecule_key"], keep, fitted, strict=True):
+            if kept and (wanted is None or _text(key) in wanted):
+                having[bool(has)].add(_text(key))
+        selection = sorted(having[True])
+    keys = selection if include_stale else _without_stale(project, model_name, selection)
+    if shared := without.intersection(keys if without else ()):
+        raise ValueError(
+            f"{len(shared)} of its molecules share a key with a molecule that has no fit in "
+            f"the model {model_name!r}, which the histogram would count too"
+        )
+    return keys
+
+
 def _text(value: object) -> str:
     return value.decode() if isinstance(value, bytes) else str(value)
 
@@ -641,13 +716,21 @@ def _gaussian_overlay(
     model_name: str,
     include_stale: bool,
     include_rejected: bool = False,
+    only_fitted: bool = False,
     keywords: Mapping[str, Any] | None = None,
     **_: Any,
 ) -> Any:
     from tether.analysis._store import record_reads  # noqa: PLC0415
 
     analysis = _analysis()
-    keys = selection if include_stale else _without_stale(project, model_name, selection)
+    keys = _overlay_keys(
+        project,
+        model_name,
+        selection,
+        include_stale=include_stale,
+        include_rejected=include_rejected,
+        only_fitted=only_fitted,
+    )
     histogram = analysis.population_apparent_e_histogram(
         project, molecule_keys=keys, include_rejected=include_rejected, **(keywords or {})
     )
@@ -674,6 +757,12 @@ def _render(name: str) -> Callable[..., Figure]:
 def _render_alpha_shape(series: list[tuple[str, Any]], *, dt: float | None = None) -> Figure:
     """Draw the alpha shapes with their time axis: a shape carries no frame time of its own."""
     return _plot_export().render_alpha_shape(series, time_dt=dt)
+
+
+def _render_transition_prob(
+    series: list[tuple[str, Any]], *, own_states: bool = False, **_: Any
+) -> Figure:
+    return _plot_export().render_transition_prob(series, own_states=own_states)
 
 
 def _render_gaussian_overlay(series: list[tuple[str, Any]], **_: Any) -> Figure:
@@ -798,7 +887,7 @@ PLOTS: tuple[PlotSpec, ...] = (
         "Transition-probability histogram",
         True,
         _transition_prob,
-        _render("render_transition_prob"),
+        _render_transition_prob,
         ("init_state", "final_state"),
         code="B3",
     ),
@@ -821,6 +910,10 @@ RATE_PLOTS: frozenset[str] = frozenset({"population_dwell_times"})
 
 #: The values of the setting ``rate_unit`` of a plot of [`RATE_PLOTS`][].
 RATE_UNITS: tuple[str, ...] = ("s", "frame")
+
+#: The plots that need states common to all series, so each series cannot read its own fit
+#: (#2225): this one counts how many states of its fit each molecule visits.
+COMMON_STATE_PLOTS: frozenset[str] = frozenset({"population_state_number"})
 
 #: The plots that can be drawn in corrected E as well as apparent E (#362).
 EFFICIENCY_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.efficiency_choice)
@@ -933,9 +1026,14 @@ def _replicate_intervals(
     if not isinstance(result, tuple):
         return population_intervals(project, result, **of_model)
     histogram, overlay = result
-    keys = entry.selection
-    if not entry.include_stale:
-        keys = _without_stale(project, str(model_name), keys)
+    keys = _overlay_keys(
+        project,
+        str(model_name),
+        entry.selection,
+        include_stale=entry.include_stale,
+        include_rejected=include_rejected,
+        only_fitted=entry.model is not None,
+    )
     return (
         *population_intervals(project, histogram, molecule_keys=keys, **made_with),
         *population_intervals(project, overlay, **of_model),
@@ -1068,17 +1166,26 @@ def plot_spec(plot_id: str) -> PlotSpec:
         raise KeyError(f"no plot {plot_id!r} in the plot registry") from None
 
 
-def idealization_models(project: str | PathLike[str]) -> list[str]:
+def idealization_models(project: str | PathLike[str], *, conditions: bool = False) -> list[str]:
     """Return the names of the models of ``project`` that a plot can read.
 
     The active fits of the shared models of its analysis sets come first (#939), each as
     ``scan_candidates/<name>``, because the active fit drives the plots (PRD §7.4). The models
-    under ``/idealization`` follow, sorted. A stale active fit is last.
+    under ``/idealization`` follow, sorted. A stale active fit is last. With ``conditions``, the
+    active fits of single conditions follow those of the shared models: a layer can read one as
+    its own model (#2225).
     """
     from tether.project.idealize import list_idealizations  # noqa: PLC0415
-    from tether.project.scan_active import active_model_names  # noqa: PLC0415
+    from tether.project.scan_active import (  # noqa: PLC0415
+        active_model_names,
+        readable_model_names,
+    )
 
     current, stale = active_model_names(project)
+    if conditions:
+        shared = {*current, *stale}
+        names = readable_model_names(project, conditions=True)
+        current = [*current, *(name for name in names if name not in shared)]
     return [*current, *list_idealizations(project), *stale]
 
 
@@ -1094,15 +1201,79 @@ def new_active_fit(models: Sequence[str], listed: Sequence[str]) -> str | None:
     return first if is_active_model_name(first) and first not in listed else None
 
 
-def is_replaced_active_fit(project: str | PathLike[str], model_name: str) -> bool:
+def condition_fits(project: str | PathLike[str]) -> dict[str, list[str]]:
+    """Return the models that were fitted for one condition alone, by condition (#2225).
+
+    The active fit of the condition is first, then the models under ``/idealization`` that record
+    the condition, the newest first. A stale active fit is last.
+    """
+    from tether.project.idealize import read_model_origins  # noqa: PLC0415
+    from tether.project.scan_active import active_condition_fits  # noqa: PLC0415
+
+    current, stale = active_condition_fits(project)
+    recorded = [
+        (model_fit(project, name).created_utc, name, origin.condition.condition_id)
+        for name, origin in read_model_origins(project).items()
+        if origin.condition is not None
+    ]
+    newest = [(name, condition) for _, name, condition in sorted(recorded, reverse=True)]
+    found: dict[str, list[str]] = {}
+    for name, condition in [*current, *newest, *stale]:
+        found.setdefault(condition, []).append(name)
+    return found
+
+
+@dataclass(frozen=True)
+class LayerProposal:
+    """The model to propose for a series, and the condition that decides it (#2225).
+
+    ``condition_id`` is the one condition of the molecules, and ``condition`` its readable label.
+    Both are ``None`` for a series with molecules of ``n_conditions`` other than one. ``model`` is
+    the first of [`condition_fits`][], or ``None`` when the condition has no fit of its own.
+    """
+
+    n_conditions: int
+    condition_id: str | None = None
+    condition: str | None = None
+    model: str | None = None
+
+
+def layer_proposals(
+    project: str | PathLike[str], series: Sequence[PlotSeries]
+) -> tuple[LayerProposal, ...]:
+    """Return what to propose for each series; the name of a model decides nothing (#2225)."""
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.conditions import condition_labels  # noqa: PLC0415
+
+    fits, labels = condition_fits(project), condition_labels(project)
+    molecules = read_molecules(project)
+    rows = [
+        (_text(key), _text(condition))
+        for key, condition in zip(molecules["molecule_key"], molecules["condition_id"], strict=True)
+    ]
+    out: list[LayerProposal] = []
+    for wanted in selected_keys(project, [entry.selection for entry in series]):
+        of = {condition for key, condition in rows if wanted is None or key in wanted}
+        if len(of) != 1:
+            out.append(LayerProposal(len(of)))
+            continue
+        [one] = of
+        out.append(LayerProposal(1, one, labels.get(one, one), fits.get(one, [None])[0]))
+    return tuple(out)
+
+
+def is_replaced_active_fit(
+    project: str | PathLike[str], model_name: str, *, conditions: bool = False
+) -> bool:
     """Whether ``model_name`` was an active fit until another one took its place (#939).
 
     A plot can still read it by name, as an opened composition does. It is not in
-    [`idealization_models`][], because a new plot reads the active fit.
+    [`idealization_models`][], because a new plot reads the active fit. With ``conditions``, an
+    active fit of a single condition counts too: a series can read it, a whole plot cannot (#2225).
     """
     from tether.project.scan_active import is_replaced_active_model  # noqa: PLC0415
 
-    return is_replaced_active_model(project, model_name)
+    return is_replaced_active_model(project, model_name, conditions=conditions)
 
 
 def state_levels(project: str | PathLike[str], model_name: str) -> list[float | None]:
@@ -1322,12 +1493,15 @@ def _missing_states(spec: PlotSpec, options: Mapping[str, Any], n_states: int) -
     return None
 
 
-def _models(project: str | PathLike[str]) -> list[str]:
-    """Return the names of [`idealization_models`][], in another order and with no data read."""
+def _models(project: str | PathLike[str], *, conditions: bool = False) -> list[str]:
+    """Return the names of [`idealization_models`][], in another order and with no data read.
+
+    With ``conditions``, the active fits of single conditions are in the list too (#2225).
+    """
     from tether.project.idealize import list_idealizations  # noqa: PLC0415
     from tether.project.scan_active import readable_model_names  # noqa: PLC0415
 
-    return [*readable_model_names(project), *list_idealizations(project)]
+    return [*readable_model_names(project, conditions=conditions), *list_idealizations(project)]
 
 
 def _missing_model(spec: PlotSpec, models: Sequence[str], model_name: str | None) -> str | None:
@@ -1346,14 +1520,98 @@ def _missing_model(spec: PlotSpec, models: Sequence[str], model_name: str | None
     return None
 
 
+def _model_of(entry: PlotSeries, model_name: str | None) -> str | None:
+    """Return the model that ``entry`` reads: its own, else the one of the whole plot."""
+    return model_name if entry.model is None else entry.model.name
+
+
+def _fitted_rows(project: Any, model_name: str, molecules: Any) -> Any:
+    """Return, for each row of ``molecules``, whether the model ``model_name`` holds its fit."""
+    import numpy as np  # noqa: PLC0415
+
+    from tether.project.idealize import read_idealization  # noqa: PLC0415
+
+    fitted = {_text(m) for m in read_idealization(project, model_name).molecule_ids}
+    return np.array([_text(m) in fitted for m in molecules["molecule_id"]], dtype=bool)
+
+
+def _layer_fits(
+    project: str | PathLike[str],
+    series: Sequence[PlotSeries],
+    states: Mapping[str, int],
+    *,
+    include_rejected: bool,
+) -> tuple[LayerFit, ...]:
+    """Describe the fit of each series, for a plot in which each reads its own (#2225).
+
+    ``states`` are the state options of the plot, for a series that does not name its own.
+    """
+    from tether.analysis._store import stored_model_type  # noqa: PLC0415
+    from tether.analysis.footer import LayerFit  # noqa: PLC0415
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
+
+    molecules = read_molecules(project)
+    keep = curation_filter_mask(molecules, include_rejected=include_rejected)
+    keys = [_text(k) for k in molecules["molecule_key"]]
+    out = []
+    for entry, wanted in zip(
+        series, selected_keys(project, [entry.selection for entry in series]), strict=True
+    ):
+        assert entry.model is not None
+        name = entry.model.name
+        fitted = _fitted_rows(project, name, molecules)
+        own = [
+            bool(has)
+            for key, kept, has in zip(keys, keep, fitted, strict=True)
+            if kept and (wanted is None or key in wanted)
+        ]
+        fit = model_fit(project, name)
+        chosen = dict(entry.model.states)
+        out.append(
+            LayerFit(
+                entry.label,
+                name,
+                stored_model_type(project, name),
+                fit.n_states,
+                tuple(state_levels(project, name)),
+                tuple((k, int(chosen.get(k, v))) for k, v in states.items()),
+                fit.created_utc,
+                len(own),
+                own.count(False),
+            )
+        )
+    return tuple(out)
+
+
+def _refused_models(spec: PlotSpec, series: Sequence[PlotSeries]) -> str | None:
+    """Say why the plot cannot read the model that each of ``series`` names, or ``None``."""
+    without = [repr(entry.label) for entry in series if entry.model is None]
+    if without:
+        return (
+            f"{spec.title} reads one model for each layer, and {', '.join(without)} has none. "
+            "Select the layer and choose its idealization model."
+        )
+    names = {entry.model.name for entry in series if entry.model is not None}
+    if spec.id in COMMON_STATE_PLOTS and len(names) > 1:
+        return (
+            f"{spec.title} needs states that are common to all layers. The layers read "
+            f"different models ({', '.join(sorted(names))}), and a state of one fit is not the "
+            "same state of another. Choose one model for all layers."
+        )
+    return None
+
+
 def _staleness(
     project: str | PathLike[str],
-    model_name: str,
+    model_name: str | None,
     series: Sequence[PlotSeries],
     *,
     include_rejected: bool = False,
 ) -> tuple[SeriesStaleness, ...]:
-    """Count the stale fits of each series in ``model_name`` (the badge, ADR-0124).
+    """Count the stale fits of each series in its model (the badge, ADR-0124).
+
+    The model is ``model_name``, or the series' own (#2225).
 
     A molecule counts when the series selects it, curation does not reject it (the
     default of every population function, §7.5; ``include_rejected`` counts rejected
@@ -1369,12 +1627,16 @@ def _staleness(
     from tether.project.labels import curation_filter_mask  # noqa: PLC0415
 
     proj = Project.open(project)
-    stale = set(proj.stale_idealization_keys(model_name))
+    stale_in: dict[str, set[str]] = {}
     counts: list[SeriesStaleness] = []
     accepted: list[str] | None = None
     for entry in series:
+        name = str(_model_of(entry, model_name))
+        if name not in stale_in:
+            stale_in[name] = set(proj.stale_idealization_keys(name))
+        stale = stale_in[name]
         if not stale:
-            counts.append(SeriesStaleness(entry.label, model_name, entry.include_stale, 0))
+            counts.append(SeriesStaleness(entry.label, name, entry.include_stale, 0))
             continue
         if accepted is None:
             molecules = read_molecules(proj.path)
@@ -1383,7 +1645,7 @@ def _staleness(
         keys = resolve_selection(entry.selection, proj)
         chosen = None if keys is None else set(keys)
         n_stale = sum(1 for k in accepted if k in stale and (chosen is None or k in chosen))
-        counts.append(SeriesStaleness(entry.label, model_name, entry.include_stale, n_stale))
+        counts.append(SeriesStaleness(entry.label, name, entry.include_stale, n_stale))
     return tuple(counts)
 
 
@@ -1442,8 +1704,6 @@ def _series_movies(
     (``fresh_selection``, ADR-0109). A molecule with no linked movie (an analysis-only
     import) counts as the movie ``""``, whose frame time nobody knows (#941).
     """
-    import numpy as np  # noqa: PLC0415
-
     from tether.analysis._store import fresh_selection  # noqa: PLC0415
     from tether.analysis.selection import resolve_selection  # noqa: PLC0415
     from tether.imaging.extract import read_molecules  # noqa: PLC0415
@@ -1453,17 +1713,16 @@ def _series_movies(
     proj = Project.open(project)
     molecules = read_molecules(proj.path)
     keep = curation_filter_mask(molecules, include_rejected=include_rejected)
-    if model_name is not None:
-        from tether.project.idealize import read_idealization  # noqa: PLC0415
-
-        fitted = {_text(m) for m in read_idealization(proj, model_name).molecule_ids}
-        keep = keep & np.array([_text(m) in fitted for m in molecules["molecule_id"]], dtype=bool)
-    keys = [_text(k) for k in molecules["molecule_key"][keep]]
-    movies = [_text(m) for m in molecules["movie_id"][keep]]
+    fitted: dict[str | None, Any] = {None: keep}
     out: list[tuple[str, ...]] = []
     for entry in series:
-        if model_name is not None:
-            chosen = fresh_selection(proj, model_name, entry.selection, entry.include_stale)
+        name = _model_of(entry, model_name)
+        if name not in fitted:
+            fitted[name] = keep & _fitted_rows(proj, str(name), molecules)
+        keys = [_text(k) for k in molecules["molecule_key"][fitted[name]]]
+        movies = [_text(m) for m in molecules["movie_id"][fitted[name]]]
+        if name is not None:
+            chosen = fresh_selection(proj, name, entry.selection, entry.include_stale)
         else:
             chosen = resolve_selection(entry.selection, proj)
         wanted = None if chosen is None else set(chosen)
@@ -1790,6 +2049,7 @@ def _default_footer(
     efficiency: str,
     model_name: str | None,
     rate_unit: str | None,
+    fits: Sequence[LayerFit] = (),
 ) -> str:
     """Return the default footer of a figure (#946, [`tether.analysis.footer`][])."""
     from tether.analysis import footer  # noqa: PLC0415
@@ -1799,7 +2059,7 @@ def _default_footer(
     corrected = spec.efficiency_choice and efficiency == "corrected"
     shown = "corrected" if corrected else "apparent" if spec.id in APPARENT_E_PLOTS else None
     model_type = n_states = None
-    if spec.needs_model:
+    if spec.needs_model and not fits:
         model_type = stored_model_type(project, model_name)
         n_states = model_fit(project, model_name).n_states
     return footer.figure_footer(
@@ -1812,6 +2072,7 @@ def _default_footer(
             rate_unit=rate_unit,
             model_type=model_type,
             n_states=n_states,
+            fits=fits,
         )
     )
 
@@ -2084,7 +2345,12 @@ def compose_plot(
     ``staleness``. A series of an analysis set with no molecule in ``project`` is refused too, and
     one with some in other projects is drawn with a warning (#2623). Raises `KeyError` for a
     ``plot_id`` that is not in [`PLOTS`][], and `ValueError` for an ``efficiency`` that is not
-    one of [`EFFICIENCIES`][] or a setting that [`check_settings`][] refuses.
+    one of [`EFFICIENCIES`][], a setting that [`check_settings`][] refuses, or a ``model_name``
+    beside series with their own.
+
+    A plot that reads a model reads ``model_name`` with ``states`` for each series, or the
+    ``model`` that each series names (#2225). A series with a molecule that its model does not
+    hold is named with the count in ``warnings``, and no other model is read for it.
     """
     spec = plot_spec(plot_id)
     given = check_settings(plot_id, settings) if settings else {}
@@ -2105,8 +2371,17 @@ def compose_plot(
         options["efficiency"] = efficiency
     series = [_once(project, entry) for entry in series]
     options.update({k: int(v) for k, v in (states or {}).items() if k in spec.states})
+    if not spec.needs_model:
+        series = [replace(entry, model=None) for entry in series]
+    # Whether each series reads its own model (#2225).
+    own = any(entry.model is not None for entry in series)
+    if own and model_name is not None:
+        raise ValueError("a plot reads one model for all its series, or one for each, not both")
+    # The options of each series that differ from those of the plot.
+    model_options: list[dict[str, Any]] = [{} for _ in series]
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
+    fits: tuple[LayerFit, ...] = ()
     elsewhere: list[int | None] = []
     for entry in series:
         try:
@@ -2115,27 +2390,53 @@ def compose_plot(
             missing = f"{spec.title} cannot be drawn for {entry.label!r}: {exc}"
             return PlotOutcome(plot_id, missing=missing)
     if spec.needs_model:
-        replaced = model_name is not None and is_replaced_active_fit(project, model_name)
-        missing = None if replaced else _missing_model(spec, _models(project), model_name)
-        if missing is not None:
-            return PlotOutcome(plot_id, missing=missing)
-        options["model_name"] = model_name
-        if spec.states:
-            missing = _missing_states(spec, options, _model_state_count(project, model_name))
+        refused = _refused_models(spec, series) if own else None
+        if refused is not None:
+            return PlotOutcome(plot_id, missing=refused)
+        replaced: dict[str, None] = {}
+        for entry, reads in zip(series, model_options, strict=True):
+            name = _model_of(entry, model_name)
+            if entry.model is not None:
+                reads.update({k: v for k, v in entry.model.states if k in spec.states})
+            reads["model_name"] = name
+            missing = None
+            if name is not None and is_replaced_active_fit(project, name, conditions=own):
+                replaced[name] = None
+            else:
+                missing = _missing_model(spec, _models(project, conditions=own), name)
+            if missing is None and spec.states:
+                n_states = _model_state_count(project, str(name))
+                missing = _missing_states(spec, {**options, **reads}, n_states)
             if missing is not None:
-                return PlotOutcome(plot_id, missing=missing)
+                where = f"Layer {entry.label!r}: " if own else ""
+                return PlotOutcome(plot_id, missing=f"{where}{missing}")
         try:
             staleness = _staleness(project, model_name, series, include_rejected=include_rejected)
+            if own:
+                of_plot = {k: options[k] for k in spec.states}
+                fits = _layer_fits(project, series, of_plot, include_rejected=include_rejected)
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
+        lacking = [fit.warning() for fit in fits if fit.n_without_fit]
+        if any(fit.n_without_fit == fit.n_molecules for fit in fits):
+            empty = [
+                f"Layer {fit.label!r} has no molecule that the plot can draw after curation."
+                for fit in fits
+                if not fit.n_molecules
+            ]
+            missing = f"{spec.title} cannot be drawn. {' '.join(empty + lacking)}"
+            return PlotOutcome(plot_id, missing=missing, staleness=staleness)
+        warnings = tuple(lacking)
         if spec.id == "population_model_gaussian_overlay":
-            warnings = _overlay_warnings(staleness)
-        if replaced:
-            warnings = (
-                *warnings,
-                f"{model_name!r} is not the active fit: another fit was selected after it.",
-            )
+            warnings = (*warnings, *_overlay_warnings(staleness))
+        warnings = (
+            *warnings,
+            *(
+                f"{name!r} is not the active fit: another fit was selected after it."
+                for name in replaced
+            ),
+        )
     resolved: tuple[SeriesFrameTime, ...] = ()
     per_frame_only: str | None = None
     if spec.time_keyword is not None:
@@ -2193,15 +2494,18 @@ def compose_plot(
     molecules: list[SeriesMolecules] = []
     assigned: list[ReplicateAssignment] = []
     counted: list[SeriesReplicates] = []
-    for entry, n_elsewhere in zip(series, elsewhere, strict=True):
+    for entry, reads, n_elsewhere in zip(series, model_options, elsewhere, strict=True):
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
+        extra.update(reads)
+        if own and spec.id == _OVERLAY:
+            extra["only_fitted"] = True
         if dt is not None:
             extra["dt"] = dt
         if include_rejected:
             extra["include_rejected"] = True
         try:
             with record_reads() as cohort:
-                result = spec.compute(project, entry.selection, **options, **extra)
+                result = spec.compute(project, entry.selection, **{**options, **extra})
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(
@@ -2229,7 +2533,7 @@ def compose_plot(
                     entry,
                     result,
                     given_replicates,
-                    model_name,
+                    _model_of(entry, model_name),
                     include_rejected=include_rejected,
                 )
                 for entry, (_, result), given_replicates in zip(
@@ -2250,7 +2554,11 @@ def compose_plot(
     elif intervals:
         warnings = (*warnings, f"{spec.title} has no error bars.")
     try:
-        figure = spec.render(results, **({"dt": dt} if spec.time_keyword else {}))
+        drawn_as = {
+            **({"dt": dt} if spec.time_keyword else {}),
+            **({"own_states": True} if own else {}),
+        }
+        figure = spec.render(results, **drawn_as)
         if drawn_with.get("smooth"):
             _smooth_tdp(figure, results, drawn_with["smooth"])
         if lengths:
@@ -2258,6 +2566,8 @@ def compose_plot(
         if spec.id in _HEATMAPS:
             _say_empty(figure, results)
         _name_and_color(figure, plot_id, series, results)
+        if fits:
+            _plot_export()._note_fits(figure, _panel_axes(figure)[0], fits)
         if found:
             from tether.analysis.interval_plot import draw_intervals  # noqa: PLC0415
 
@@ -2293,6 +2603,7 @@ def compose_plot(
         efficiency=efficiency,
         model_name=model_name,
         rate_unit=drawn_with.get("rate_unit"),
+        fits=fits,
     )
     _plot_export().set_figure_footer(figure, footer, drawn_with["footer"])
     _plot_export()._set_display(
@@ -2313,6 +2624,7 @@ def compose_plot(
         rate_refusal=per_frame_only,
         footer=footer,
         intervals=tuple(found),
+        fits=fits,
     )
 
 
@@ -2364,7 +2676,14 @@ def region_molecules(
         model_name = outcome.staleness[index].model_name
         if outcome.plot_id == _OVERLAY:  # its histogram reads no model
             result = result[0]
-            keys = keys if entry.include_stale else _without_stale(project, model_name, keys)
+            keys = _overlay_keys(
+                project,
+                model_name,
+                keys,
+                include_stale=entry.include_stale,
+                include_rejected=outcome.include_rejected,
+                only_fitted=entry.model is not None,
+            )
         else:
             options = {"model_name": model_name, "include_stale": entry.include_stale}
     try:
@@ -2393,7 +2712,7 @@ def region_layer(
 
     With ``without``, the series has the other molecules that the plot read from ``source``.
     Either is a frozen [`SavedSelection`][tether.analysis.saved_selection.SavedSelection], so
-    a composition saves it, and it keeps the ``include_stale`` choice of ``source``.
+    a composition saves it, and it keeps the ``include_stale`` choice and the model of ``source``.
 
     A selection draws every row of each ``molecule_key`` in it, and that key is not unique
     (§7.10). As [`value_selections`][] does, this refuses, with `ValueError`, a selection that
@@ -2420,4 +2739,4 @@ def region_layer(
             "which would be drawn too"
         )
     selection = SavedSelection(name, str(project), keys)
-    return PlotSeries(name, selection, include_stale=source.include_stale)
+    return PlotSeries(name, selection, include_stale=source.include_stale, model=source.model)

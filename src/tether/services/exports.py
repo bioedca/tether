@@ -911,7 +911,13 @@ def run_plot(request: PlotRequest, *, created_utc: str | None = None) -> PlotRes
         named = Path(composition.project_path)
         same = named.exists() and os.path.samefile(project, named)
         if not same:  # a fit of one project says nothing about the fit of another one (#2149)
-            composition = replace(composition, fit=None)
+            series = tuple(
+                entry
+                if entry.model is None
+                else replace(entry, model=replace(entry.model, fit=None))
+                for entry in composition.series
+            )
+            composition = replace(composition, fit=None, series=series)
         if request.analysis_set is not None:
             actor = _actor(request.by, request.policy, "a result snapshot")
             result = _export_version(

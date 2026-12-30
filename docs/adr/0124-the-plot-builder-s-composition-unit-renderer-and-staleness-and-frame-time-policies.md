@@ -207,7 +207,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1` to `9`), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `1` to `10`), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -288,6 +288,21 @@ above does not fix. It is this:
   otherwise. Version 9 has the parameters of version 8, so it states `include_rejected`, and `fit` as
   an object or as `null` when the fit is not known. A file of version 1 to 8 reads as off, and one
   with the setting is refused. The command line has no option for it.
+- **Version 10 (amended 2026-12-30, #2225)** keeps one model for each layer. After a separate fit of
+  each condition, one plot can read a different fit for each series. Each `series` entry gains
+  `model`: `null`, or an object with `name`, `states` and `fit`. `states` holds the state options of
+  the plot for this series, and `fit` is that of version 8 for this model. A composition has one of two
+  forms. Each series states its model, and `model_name` is `null`, `states` is empty and `fit` is
+  `null` in `parameters`. Or no series states one, and `parameters` holds the one shared model, as
+  before. A file with a mix is refused. A save writes version 10 only for the first form, and the
+  lower version as above otherwise. A file of version 1 to 9 has no `model` in a series entry and
+  opens as before, with one shared model; one with the key is refused, as is a version-10 file without
+  it. The parameters of version 10 are those of version 9. State 1 of one fit and state 1 of another
+  fit are not the same state, so each series states its own, and no rule matches the states of two
+  fits. A plot that needs common states, the state-number distribution, is refused for series with
+  different models. A model that lacks a molecule of its series does not draw it, and no other model
+  is read in its place. A composition that is taken to another project leaves the `fit` of each series
+  out. The command line has no option for this form, but `open-composition` and `tether plot` read it.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a
