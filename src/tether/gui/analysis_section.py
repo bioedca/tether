@@ -2565,12 +2565,16 @@ class AnalysisSection:
             return
         name, states = self._shared
         self._reload_models(reset_states=False)
+        self._show_model(name, states)
+        for control in (self._model_combo, self._state_choice, *self._state_boxes.values()):
+            control.setEnabled(True)
+
+    def _show_model(self, name: str | None, states: Mapping[str, int]) -> None:
+        """Put a model and its states in their controls, with no draw; ``None`` shows no model."""
         blocker = self._model_combo.blockSignals(True)
         self._model_combo.setCurrentIndex(-1 if name is None else self._model_combo.findText(name))
         self._model_combo.blockSignals(blocker)
         self._show_states(states)
-        for control in (self._model_combo, self._state_choice, *self._state_boxes.values()):
-            control.setEnabled(True)
 
     def _show_states(self, states: Mapping[str, int]) -> None:
         """Put ``states`` in the state boxes, with no draw."""
@@ -2592,15 +2596,13 @@ class AnalysisSection:
         row = self._layers.currentRow()
         selected = 0 <= row < len(self._series)
         model = self._series[row].model if selected else None
-        blocker = self._model_combo.blockSignals(True)
-        self._model_combo.setCurrentIndex(
-            -1 if model is None else self._model_combo.findText(model.name)
-        )
-        self._model_combo.blockSignals(blocker)
+        if model is None:
+            self._show_model(None, dict(_FIRST_STATES))
+        else:
+            self._show_model(model.name, dict(model.states))
         self._model_combo.setEnabled(selected)
         for control in (self._state_choice, *self._state_boxes.values()):
             control.setEnabled(model is not None)
-        self._show_states(dict(_FIRST_STATES if model is None else model.states))
         self._sync_state_choice()
 
     def _on_state_edited(self) -> None:
@@ -2827,17 +2829,12 @@ class AnalysisSection:
             self._shared = (self.model_name, dict(_FIRST_STATES))
         self._set_per_layer(per_layer)
         # The fit of the file is told of above: the layer reads the one that the project has.
-        self._series = [
-            s
-            if s.model is None
-            else replace(
-                s,
-                model=LayerModel(
-                    s.model.name, (*{**dict(_FIRST_STATES), **dict(s.model.states)}.items(),)
-                ),
-            )
-            for s in result.found
-        ]
+        self._series = []
+        for s in result.found:
+            if s.model is not None:
+                states = dict(_FIRST_STATES) | dict(s.model.states)
+                s = replace(s, model=LayerModel(s.model.name, tuple(states.items())))  # noqa: PLW2901
+            self._series.append(s)
         blocked = [self._plot_combo, self._model_combo, *self._state_boxes.values()]
         previous = [w.blockSignals(True) for w in blocked]
         try:

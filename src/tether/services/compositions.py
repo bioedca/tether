@@ -900,15 +900,8 @@ def run_save(request: SaveCompositionRequest) -> SaveCompositionResult:
                 # An item without 'include_stale' is the version-1 shape: stale fits left out.
                 # One with 'color' is the version-4 shape (#1975), one with 'model' that of 10.
                 keys = set(entry) if isinstance(entry, Mapping) else set()
-                shape = (
-                    10
-                    if "model" in keys
-                    else 4
-                    if "color" in keys
-                    else 2
-                    if "include_stale" in keys
-                    else 1
-                )
+                newest = {"model": 10, "color": 4, "include_stale": 2}
+                shape = next((v for key, v in newest.items() if key in keys), 1)
                 one = _series_from(entry, shape)
                 if one.model is not None and one.model.fit is None:
                     fit = _fit_now(request.project, request.plot, one.model.name)
@@ -982,8 +975,8 @@ class OpenCompositionResult:
     ``rate_refusal`` is the same for one that states a rate in s⁻¹ (#941). ``refit`` says that
     the project holds another fit of the model than the one the composition was drawn with, and
     names the one of the file (#2149), and the layer when each has its own model (#2225). It is
-    ``None`` when the fit is the same, when the project
-    does not have the model, and for a file that does not name its fit.
+    ``None`` when the fit is the same, when the project does not have the model, and for a file
+    that does not name its fit.
     """
 
     path: Path
