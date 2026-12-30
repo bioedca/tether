@@ -51,6 +51,16 @@ check_gh_verifier() {
   "$1" -c 'import sys; from tether._verifier import bundled_gh; d = bundled_gh().parent; m = [n for n in ("LICENSE", "THIRD-PARTY-LICENSES.txt") if not (d / n).is_file() or not (d / n).stat().st_size]; sys.exit(f"the bundled gh has no {m} in {d}" if m else 0)'
 }
 
+# The sample movie of Help -> Open sample data (issue #665), the same check on every platform.
+# $1 is the INSTALLED app env's python. The installed package's own bundled_sample() finds the
+# movie, so this proves that the application reaches it. The bytes must be those of the
+# documentation's copy and must have the SHA-256 that the application checks before it copies
+# them. The text file with the license and the origin must be beside the movie.
+check_sample_movie() {
+  "$1" -c 'import hashlib, pathlib, sys; from tether.gui.sample_data import SAMPLE_SHA256, bundled_sample; p = bundled_sample(); assert p, "no bundled sample movie"; data = p.read_bytes(); assert data == pathlib.Path(sys.argv[1]).read_bytes(), "the bundled sample movie is not the one of the documentation"; assert hashlib.sha256(data).hexdigest() == SAMPLE_SHA256, "the bundled sample movie has another SHA-256"; assert "GPL-3.0-or-later" in p.with_suffix(".txt").read_text(encoding="utf-8"), "no license beside the sample movie"; print("sample movie OK:", p)' \
+    docs/tutorial/data/tutorial_movie.tif
+}
+
 if [ "$RUNNER_OS" = "Windows" ]; then
   # Stop git-bash from mangling the NSIS /S and /D switches. Exported here for the
   # same single-source reason as the offline pair above: the msys runtime reads it
@@ -101,6 +111,7 @@ if [ "$RUNNER_OS" = "Windows" ]; then
   # Qt's SVG plugins. Render each one in both themes, headless, in the INSTALLED app env.
   QT_QPA_PLATFORM=offscreen "$prefix\\envs\\tether\\python.exe" -c "from pyqtgraph.Qt import QtWidgets; app = QtWidgets.QApplication([]); from tether.gui.theme import missing_icons; m = missing_icons(); assert not m, m; print('icons OK')"
   check_gh_verifier "$prefix\\envs\\tether\\python.exe"
+  check_sample_movie "$prefix\\envs\\tether\\python.exe"
   # The USER-FACING launch surface (ADR-0051). The absolute env path above
   # proves the env was built; these prove the app can actually be STARTED.
   prefix_u="$(cygpath -u "$prefix")"
@@ -291,6 +302,7 @@ else
   # Qt's SVG plugins. Render each one in both themes, headless, in the INSTALLED app env.
   QT_QPA_PLATFORM=offscreen "$prefix/envs/tether/bin/python" -c "from pyqtgraph.Qt import QtWidgets; app = QtWidgets.QApplication([]); from tether.gui.theme import missing_icons; m = missing_icons(); assert not m, m; print('icons OK')"
   check_gh_verifier "$prefix/envs/tether/bin/python"
+  check_sample_movie "$prefix/envs/tether/bin/python"
   # The USER-FACING launch surface (ADR-0051). The absolute env paths above
   # prove the envs were built; these prove the app can actually be STARTED,
   # which is the thing an install guide has to document. Exercised through

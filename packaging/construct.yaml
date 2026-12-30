@@ -110,6 +110,15 @@ extra_files:
   - staging/gh/LICENSE: verifier/gh/LICENSE
   - staging/gh/THIRD-PARTY-LICENSES.txt: verifier/gh/THIRD-PARTY-LICENSES.txt
 
+# The sample movie of the tutorial (issue #665), for Help -> Open sample data on a computer with
+# no network. Both entries name the published files under docs/tutorial/data/ themselves, not a
+# staged copy, so the documentation and the installer cannot differ; the install-smoke compares
+# the installed movie with that file and with the SHA-256 in src/tether/gui/sample_data.py.
+# The movie is the output of scripts/make_tutorial_movie.py, GPL-3.0-or-later; the text file
+# says so beside it. tether.gui.sample_data.bundled_sample() finds the movie from sys.prefix.
+  - ../docs/tutorial/data/tutorial_movie.tif: sample/tutorial_movie.tif
+  - ../docs/tutorial/data/tutorial_movie.txt: sample/tutorial_movie.txt
+
 # GPL-3.0 license text shown during install and shipped beside the installer
 # (NOTICE: the bundled sidecar also ships tMAVEN's own GPL-3.0 text — staged by the
 # build driver). Must be plain .txt for the shell (Linux) installer.

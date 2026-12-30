@@ -99,6 +99,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.gui.roundtrip
 
+::: tether.gui.sample_data
+
 ::: tether.gui.sections
 
 ::: tether.gui.seed_dialog
