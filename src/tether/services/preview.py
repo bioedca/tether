@@ -27,8 +27,8 @@ the core only inside the function that needs it. The extraction itself is the re
 * [`spot_views`][] puts the detected spots and the control-point residuals in the raw
   camera frame, for the movie viewer, and [`residual_summary`][] says the residuals in one
   line.
-* [`donor_side_note`][] is the sentence ``tether extract`` prints for the advisory
-  donor-side check (#646, ADR-0070).
+* [`donor_side_note`][] is what the advisory donor-side check found (#646, ADR-0070), in the
+  words of ``tether extract`` without its remedy: the page names its own controls (#2503).
 * [`window_error`][] is the text of a failed preview, review or extraction, with no
   command-line option for a map file that cannot be used (#2198).
 """
@@ -502,23 +502,16 @@ def residual_summary(preview: ExtractionPreview) -> str:
     )
 
 
-def donor_side_note(
-    summary: ExtractionSummary, *, donor_side: str, map_file: str | None = None
-) -> tuple[str, str] | None:
+def donor_side_note(summary: ExtractionSummary) -> tuple[str, str] | None:
     """Return ``(level, text)`` for the donor-side check of an extraction, or ``None``.
 
     ``None`` when the summary has no check. ``level`` is ``warning`` when the halves look
     swapped and ``note`` for every other verdict (``mixed``, ``insufficient``,
-    ``consistent``, ``not-run``). The text is the one ``tether extract`` prints: the
-    evidence and, for swapped halves, the remedy.
+    ``consistent``, ``not-run``). The text is what the check found, as ``tether extract``
+    prints it. For swapped halves it holds no remedy, because the one of ``tether extract``
+    names options of the command line; the page adds its own (#2503).
     """
     check = summary.donor_side_check
     if check is None:
         return None
-    text = check.describe(
-        donor_side=donor_side,
-        imported_map=summary.registration_source != "native",
-        map_file=map_file,
-        channel_layout=summary.channel_layout,
-    )
-    return ("warning" if check.swapped else "note"), text
+    return ("warning" if check.swapped else "note"), check.finding()

@@ -5,8 +5,8 @@
 The first tests use the Qt-free helpers the page calls, ``tether.services.preview``: the
 options form covers every extraction field and refuses bad input with the ``ExtractionError``
 message; the stage rows give every stage an outcome; the overlays put the spots and the
-control-point residuals in the raw camera frame; and the donor-side note is the one
-``tether extract`` prints. The ``pytest-qt``
+control-point residuals in the raw camera frame; and the donor-side note is what
+``tether extract`` prints, without its command-line remedy (#2503). The ``pytest-qt``
 tests then drive the page: a preview on a small synthetic movie, a failed stage, a refused
 input, a map file the reuse check refuses or passes (#1434), an extraction and its
 donor-side result, and the page inside the shell's Prepare
@@ -35,6 +35,7 @@ import tifffile  # noqa: E402
 
 from _gui_harness import needs_gl, needs_qt  # noqa: E402
 from tether.gui import extraction as ex  # noqa: E402
+from tether.imaging.layout import ChannelLayout  # noqa: E402
 from tether.imaging.side_check import DonorSideCheck  # noqa: E402
 from tether.project.extract import ExtractionSummary, ExtractOptions  # noqa: E402
 from tether.project.preview import STAGES, preview_extraction  # noqa: E402
@@ -309,27 +310,63 @@ def _summary(verdict: str | None, **kwargs) -> ExtractionSummary:
     return ExtractionSummary(**fields)
 
 
-def test_swapped_halves_are_a_warning_with_the_evidence_and_the_remedy() -> None:
-    level, text = sp.donor_side_note(_summary("swapped"), donor_side="left")
+def test_swapped_halves_are_a_warning_with_the_evidence() -> None:
+    summary = _summary("swapped")
+    level, text = sp.donor_side_note(summary)
     assert level == "warning"
-    assert "8 of 9 bleach events" in text
-    assert "--donor-side right" in text
-
-
-def test_a_map_file_remedy_names_the_map_file() -> None:
-    summary = _summary("swapped", registration_source="map-file")
-    _level, text = sp.donor_side_note(summary, donor_side="left", map_file="beads.npz")
-    assert "beads.npz" in text
+    assert text.startswith("8 of 9 bleach events")
+    # It is the text of the command line up to its remedy, which names options (#2503).
+    assert summary.donor_side_check.describe().startswith(f"{text}; ")
+    assert "--" not in text
 
 
 @pytest.mark.parametrize("verdict", ["mixed", "insufficient", "consistent", "not-run"])
 def test_every_other_verdict_is_a_note(verdict) -> None:
-    level, text = sp.donor_side_note(_summary(verdict), donor_side="left")
+    summary = _summary(verdict)
+    level, text = sp.donor_side_note(summary)
     assert level == "note" and text
+    assert text == summary.donor_side_check.describe()  # what the command line prints
 
 
 def test_no_check_is_no_note() -> None:
-    assert sp.donor_side_note(_summary(None), donor_side="left") is None
+    assert sp.donor_side_note(_summary(None)) is None
+
+
+#: The two rectangles of a layout of the synthetic movie, donor first.
+_RECT_PAIR = ((1, 1, 64, 48), (1, 49, 64, 96))
+
+
+def _swapped_summary(source: str, **kwargs) -> ExtractionSummary:
+    """A summary of swapped halves whose split came from ``source`` (#2503)."""
+    layouts = {
+        "side-by-side": ChannelLayout("side-by-side", donor="left"),
+        "top-bottom": ChannelLayout("top-bottom", donor="bottom"),
+        "rectangles": ChannelLayout(
+            "rectangles", donor_rect=_RECT_PAIR[0], acceptor_rect=_RECT_PAIR[1]
+        ),
+    }
+    registration = {"map-file": "map-file", "tmap": "imported"}.get(source, "native")
+    return _summary(
+        "swapped", registration_source=registration, channel_layout=layouts.get(source), **kwargs
+    )
+
+
+def _names_no_command(text: str) -> None:
+    """Fail when ``text`` holds an option, a command or a code name (#2503)."""
+    assert "--" not in text
+    assert not re.search(r"\btether [a-z]", text)
+    assert not re.search(r"[a-z]_[a-z]", text)
+
+
+#: The options that the remedy names for each source of the split, by their code names.
+_REMEDY_OPTIONS = {
+    "no layout": ["donor_side"],
+    "side-by-side": ["channel_layout_donor"],
+    "top-bottom": ["channel_layout_donor"],
+    "rectangles": ["channel_layout_donor_rect", "channel_layout_acceptor_rect"],
+    "map-file": ["donor_side"],
+    "tmap": ["donor_side"],
+}
 
 
 # --- the condition name and the frame time of an extraction (#1951) -----------------------
@@ -1222,6 +1259,89 @@ def test_an_extraction_shows_its_summary_and_donor_side_note(page, qtbot, tmp_pa
 
 @pytest.mark.gui
 @needs_qt
+@pytest.mark.parametrize("source", list(_REMEDY_OPTIONS))
+def test_swapped_halves_are_a_warning_that_names_the_pages_controls(
+    page, qtbot, tmp_path, monkeypatch, source
+) -> None:
+    """The remedy names a control for each source of the split, never the command line (#2503)."""
+    from pyqtgraph.Qt import QtWidgets
+
+    import tether.services as services
+    from tether.services import ExtractResult
+
+    summary = _swapped_summary(source, output_path=tmp_path / "x.tether")
+    monkeypatch.setattr(
+        services, "run", lambda _request, **_observers: ExtractResult(summary=summary)
+    )
+    page.set_movie(tmp_path / "movie.tif")
+    if source in ("map-file", "tmap"):
+        page.set_registration(
+            source, tmp_path / f"beads.{'npz' if source == 'map-file' else source}"
+        )
+    assert page.extract(tmp_path / "x.tether") is True
+    _wait(qtbot, page)
+    text = page.donor_side_label.text()
+    evidence, remedy = text.split("; ", 1)
+    assert evidence == (
+        "Warning: 8 of 9 bleach events are consistent with swapped donor and acceptor halves"
+    )
+    _names_no_command(text)
+    for name in _REMEDY_OPTIONS[source]:
+        assert ex.OPTION_TEXTS[name].label in remedy
+        assert page.option_labels[name].text().startswith(ex.OPTION_TEXTS[name].label)
+    if source in ("map-file", "tmap"):
+        rows = [label.text() for label in page.widget.findChildren(QtWidgets.QLabel)]
+        assert "Registration" in rows and " in Registration " in remedy
+        assert page._source_combo.itemText(0) in remedy  # the native fit
+        assert ("beads.npz" if source == "map-file" else ".tmap") in remedy
+        assert (ex.MAKE_MAP_MENU in remedy) is (source == "map-file")
+        return
+    # The values that the remedy gives are values of the form, and they exchange the halves.
+    for name in _REMEDY_OPTIONS[source]:
+        given = re.search(rf"\b{ex.OPTION_TEXTS[name].label} to ([a-z]+|[\d, ]+\d)", remedy)
+        if source != "no layout":
+            page.set_field("channel_layout", source)
+        page.set_field(name, given[1])
+    options = page.review_inputs()[1]
+    if source == "no layout":
+        assert options.donor_side == "right"
+    else:
+        assert options.channel_layout == summary.channel_layout.exchanged()
+
+
+@pytest.mark.parametrize("source", list(_REMEDY_OPTIONS))
+def test_a_movie_of_the_open_project_is_corrected_from_its_menu(source) -> None:
+    """There **The halves are swapped…** keeps the labels; the controls are for the next movie."""
+    text = ex.swapped_remedy(
+        _swapped_summary(source),
+        donor_side="left",
+        map_file="beads.npz" if source == "map-file" else None,
+        added=True,
+    )
+    first, rest = text.split(" Before the next movie, ")
+    assert ex.SWAPPED_HALVES_MENU in first
+    assert all(ex.OPTION_TEXTS[name].label in rest for name in _REMEDY_OPTIONS[source])
+    assert "extract this movie again" not in text  # that would not carry its labels
+    _names_no_command(text)
+
+
+@pytest.mark.gui
+@needs_qt
+def test_the_menus_have_the_entries_that_the_remedy_names(section_shell) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    shell = section_shell("prepare")
+    for action, named in (
+        (shell._act_make_map, ex.MAKE_MAP_MENU),
+        (shell._act_swapped_halves, ex.SWAPPED_HALVES_MENU),
+    ):
+        menus = [m for m in action.associatedObjects() if isinstance(m, QtWidgets.QMenu)]
+        paths = [f"{menu.title()} → {action.text()}".replace("&", "") for menu in menus]
+        assert paths == [named]
+
+
+@pytest.mark.gui
+@needs_qt
 def test_swapped_halves_are_a_warning_on_the_page(page, qtbot, tmp_path, monkeypatch) -> None:
     import tether.services as services
     from tether.services import ExtractResult
@@ -1240,7 +1360,6 @@ def test_swapped_halves_are_a_warning_on_the_page(page, qtbot, tmp_path, monkeyp
     assert seen[0].window == 23 and seen[0].map_path is None and seen[0].tmap is None
     text = page.donor_side_label.text()
     assert text.startswith("Warning: 8 of 9 bleach events")
-    assert "--donor-side right" in text
 
 
 @pytest.mark.gui
@@ -1380,9 +1499,9 @@ def test_an_empty_frame_time_is_allowed_and_the_result_says_what_is_missing(
     *_, record = _stored(output)
     assert record.frame_time_origin == "unknown"
     assert (
-        "frame time not given: the time axis is in frames and rates in s⁻¹ are not available"
-        in page.result_label.text()
-    )
+        "frame time not given, so the time axis is in frames and rates in s⁻¹ are not available "
+        "until one is given in the Import dock's Open project group"
+    ) in page.result_label.text()
 
 
 @pytest.mark.gui
@@ -2555,7 +2674,9 @@ def test_only_an_inconclusive_check_adds_the_next_check(
     page.set_movie(tmp_path / "movie.tif")
     assert page.extract(tmp_path / "x.tether") is True
     _wait(qtbot, page)
-    level, sentence = sp.donor_side_note(summary, donor_side="left")
+    level, sentence = sp.donor_side_note(summary)
+    if level == "warning":
+        sentence = f"{sentence}; {ex.swapped_remedy(summary, donor_side='left')}"
     lead = "Donor side, inconclusive: " if verdict in ex.INCONCLUSIVE_VERDICTS else "Donor side: "
     note = f"{'Warning: ' if level == 'warning' else lead}{sentence}."
     label = page.donor_side_label
@@ -2894,6 +3015,132 @@ def test_a_failed_feature_computation_keeps_the_project_and_says_so(
         "computes them"
     )
     assert not page._open_button.isHidden()
+
+
+# --- what the window holds as a warning after an extraction (#2503) ---------------------------
+
+
+@pytest.fixture
+def prepare_shell(section_shell, tmp_path):
+    """A window with no project, its extraction page ready to extract the synthetic movie."""
+    shell = section_shell("prepare", project=False)
+    page = shell.extraction
+    page.set_condition("WT")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert shell.messages.sticky is None
+    return shell
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("features", [True, False], ids=["feature values", "no feature values"])
+def test_a_missing_frame_time_is_not_held_as_a_warning(
+    prepare_shell, qtbot, tmp_path, features
+) -> None:
+    """It is a normal result, so the status bar offers no **Dismiss** for it."""
+    shell, page = prepare_shell, prepare_shell.extraction
+    page.features_box.setChecked(features)
+    assert page.extract(tmp_path / "new.tether") is True
+    _wait(qtbot, page)
+    line = page.result_label.text()
+    assert "frame time not given" in line and "Import dock's Open project group" in line
+    assert line.endswith("Computed the feature values of 3 molecule(s)") is features
+    assert line in [message.text for message in shell.messages.history]
+    assert shell.messages.held == []
+    assert shell.messages.dismiss_button.isHidden()
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("frame_time", ["", "0.1"], ids=["no frame time", "frame time"])
+def test_feature_values_that_fail_are_still_held_as_a_warning(
+    prepare_shell, qtbot, tmp_path, monkeypatch, frame_time
+) -> None:
+    from tether.gui.messages import Level
+    from tether.services import feature_values
+    from tether.services.base import CommandFailed
+
+    def fail(_request):
+        raise CommandFailed("the disk is full")
+
+    monkeypatch.setattr(feature_values, "run", fail)
+    shell, page = prepare_shell, prepare_shell.extraction
+    _wait_summary(qtbot, page)
+    page.set_frame_time(frame_time)
+    assert page.extract(tmp_path / "new.tether") is True
+    _wait(qtbot, page)
+    held = shell.messages.sticky
+    assert held.text == page.result_label.text() and held.level is Level.WARNING
+    assert "Feature values not computed: the disk is full" in held.text
+    assert ("frame time not given" in held.text) is (frame_time == "")
+
+
+@pytest.mark.gui
+@needs_qt
+def test_an_abort_at_the_registration_gate_is_still_held_as_a_warning(
+    prepare_shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    import tether.services as services
+    from tether.gui.messages import Level
+    from tether.gui.registration_dialog import OverGateChoice
+    from tether.services.extract import OverGateRefused
+
+    def over_gate(_request, **_observers):
+        raise OverGateRefused(0.75, 0.5, 9)
+
+    monkeypatch.setattr(services, "run", over_gate)
+    shell, page = prepare_shell, prepare_shell.extraction
+    assert page.extract(tmp_path / "new.tether") is True
+    qtbot.waitUntil(lambda: page.over_gate_dialog is not None, timeout=60_000)
+    page.over_gate_dialog.buttons[OverGateChoice.ABORT].click()
+    (held,) = shell.messages.held
+    assert held.text.startswith("Not extracted: you aborted movie.tif.")
+    assert held.level is Level.WARNING
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_movie_added_to_the_open_project_holds_nothing(section_shell, qtbot, tmp_path) -> None:
+    """Its line gives no frame time either."""
+    from tether.project import extract as core
+
+    project = tmp_path / "experiment.tether"
+    core.extract_movie(_write_movie(tmp_path / "first.tif"), project)
+    shell = section_shell("prepare", project=project)
+    page = shell.extraction
+    page.set_condition("WT")
+    second = tmp_path / "second.tif"  # another content: a movie is known by its bytes
+    tifffile.imwrite(second, _movie_array()[:-1], photometric="minisblack", byteorder=">")
+    page.set_movie(second)
+    held = shell.messages.held
+    assert page.add_to_project() is True
+    qtbot.waitUntil(lambda: not page.busy and not shell.is_idealizing, timeout=60_000)
+    line = page.result_label.text()
+    assert line.startswith("Added second.tif to experiment.tether: 3 molecule(s). Condition WT; ")
+    assert "frame time not given" in line
+    assert shell.messages.held == held
+
+
+@pytest.mark.gui
+@needs_qt
+def test_swapped_halves_of_an_added_movie_name_the_menu_of_curate(
+    section_shell, qtbot, tmp_path, monkeypatch
+) -> None:
+    """The page tells the remedy that the movie is in the open project (#1953)."""
+    from tether.services import extract as service
+
+    shell = section_shell("prepare")
+    page = shell.extraction
+    summary = _summary("swapped", output_path=shell.project_path)
+    result = service.PublishResult(summary=summary, appended=True)
+    monkeypatch.setattr(service, "publish_into_project", lambda *_args, **_kwargs: result)
+    page.set_condition("WT")
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    assert page.add_to_project() is True
+    qtbot.waitUntil(lambda: not page.busy and not shell.is_idealizing, timeout=60_000)
+    remedy = ex.swapped_remedy(summary, donor_side="left", added=True)
+    assert page.donor_side_label.text().endswith(f"halves; {remedy}.")
+    assert ex.SWAPPED_HALVES_MENU in remedy
 
 
 @pytest.mark.gui
