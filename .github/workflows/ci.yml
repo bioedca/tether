@@ -459,6 +459,14 @@ jobs:
         env:
           SKIP_BUDGET_JOB: test (${{ matrix.os }})
         run: python scripts/check_skips.py --job "$SKIP_BUDGET_JOB" --report "$RUNNER_TEMP/pytest-junit.xml"
+      # A leg or a test that gets slower leaves the job green too. This step fails the leg when its
+      # session took more than its minutes in tests/time_budget.toml, or a test more than its
+      # ceiling (#1915). It reads the same report, also after a red pytest step.
+      - name: Compare the test times with the committed budget
+        if: ${{ !cancelled() && (steps.pytest.outcome == 'success' || steps.pytest.outcome == 'failure') }}
+        env:
+          TIME_BUDGET_JOB: test (${{ matrix.os }})
+        run: python scripts/check_test_times.py --job "$TIME_BUDGET_JOB" --report "$RUNNER_TEMP/pytest-junit.xml"
       # Where the time of the leg goes (#1901): the total, the 25 slowest tests and the 25 slowest
       # modules, read from the same report, in the job summary; and the report itself, kept for
       # 14 days, so a later change can compare its numbers with these. Both run after a red

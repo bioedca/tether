@@ -347,6 +347,36 @@ QT_QPA_PLATFORM=offscreen coverage run -m pytest -m "not large and not sidecar a
 coverage json -o coverage.json && python scripts/check_coverage_floors.py coverage.json
 ```
 
+#### Time budget
+
+Each leg of the required matrix has a time budget in `tests/time_budget.toml` (#1915). The file
+gives the most minutes that the tests of a leg may take. It also gives one ceiling in seconds for
+a single test. A test that needs more has its own `[[test]]` entry. After the tests,
+`scripts/check_test_times.py` compares the times with the file. It fails a leg that is over its
+budget or that has a test over its ceiling, and it names each such test.
+
+When this check fails, do these steps:
+
+1. Read the error. If the leg is over its budget, also read "Test times" and "Runner" in the job
+   summary. They show the slowest tests and modules, and the processor.
+2. Find out if your change made the tests slower. If you did not change the slow test, run the
+   failed job again. If it fails again, open an issue.
+3. Make the slow test faster. Build less, share a fixture, or use a smaller data set. Keep what
+   the test asserts.
+4. If the test needs the time, raise the number in `tests/time_budget.toml` in the same pull
+   request. Write a new `why` with the reason and the measured time.
+
+`tests/test_time_budget.py` compares the file with the copy on `main`. It fails when a number went
+up and its `why` is not new. The check can also print a notice that a budget can go down. Then
+lower it, in the same pull request or a later one.
+
+To check a report on your computer, add `--junitxml=report.xml` to the test command. Then run this
+command with the name of the leg:
+
+```bash
+python scripts/check_test_times.py --job "test (ubuntu-latest)" --report report.xml
+```
+
 ## Write documentation
 
 Write each documentation page to the

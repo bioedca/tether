@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The time budget of the three required `test` legs (#1915). After pytest writes its JUnit
+# report, `scripts/check_test_times.py --job "<check name>"` compares the report with this file
+# and fails the leg when:
+#
+#   * the pytest session took more than the leg's `max_minutes`;
+#   * a test took more than `max_seconds` of [test_ceiling], or of its own [[test]] entry.
+#
+# From November to 2026-12-12 a leg grew from 8 to 70 minutes and no pull request showed it. A
+# pull request that breaks the budget makes its tests faster. If the time is needed, it raises
+# the number here and gives the reason in `why`. tests/test_time_budget.py compares this file
+# with the copy on main and fails when a number went up and its `why` is not new.
+#
+# Where the numbers come from. They are from green CI runs of 2026-12-29 and 2026-12-30, of pull
+# requests, of the merge queue and of main, with #2506 in the tested tree. A session's time is
+# the one in the report: it is 4 to 18 seconds shorter than the pytest step.
+#
+#   * A leg: 1.25 times its slowest run, up to the next whole minute. The runner's processor
+#     decides most of the time, by a factor of two, and GitHub picks it. The slowest runs of
+#     Linux and Windows are on the slowest type seen (AMD EPYC 7763).
+#   * A test: twice the slowest time, up to the next ten seconds. One test varies more than a leg.
+#
+# `runs`, `fastest` and `slowest` record the measurement. For [test_ceiling] they are of the
+# slowest test of each run. The script prints a notice when a run is below `fastest`: the budget
+# can then probably go down. Measure at least ten runs before you change a number.
+
+[jobs."test (ubuntu-latest)"]
+max_minutes = 50
+runs = 94
+fastest = 18.9
+slowest = 40.0
+why = "1.25 times the slowest of 94 runs; 25 of them were on an AMD EPYC 7763."
+
+[jobs."test (macos-latest)"]
+max_minutes = 46
+runs = 91
+fastest = 16.1
+slowest = 36.2
+why = "1.25 times the slowest of 91 runs, all on an Apple M1 (Virtual)."
+
+[jobs."test (windows-latest)"]
+# Only the runs in four workers without shifts (#2602) count here.
+max_minutes = 49
+runs = 13
+fastest = 19.4
+slowest = 39.0
+why = "1.25 times the slowest of 13 runs in four workers; 4 of them were on an AMD EPYC 7763."
+
+[test_ceiling]
+max_seconds = 70
+runs = 288
+fastest = 7.1
+slowest = 34.0
+why = """Twice the slowest test of 288 runs of the three legs, the test of [[test]] below left out: \
+tests/test_mashfret_bootstrap.py, 34.0 s on Linux on an AMD EPYC 7763."""
+
+# --- Tests that need more than [test_ceiling]: the id, the jobs, the ceiling and why -----------
+
+[[test]]
+test = "tests/test_gui_identity.py::test_shortcut_carries_the_app_id"
+jobs = ["test (windows-latest)"]
+max_seconds = 120
+why = """Twice its slowest time, 55.1 s; its median over 103 runs is 2.9 s. It is the first test of \
+its module that starts Windows PowerShell. In the four slow runs (22 to 55 s) the next test, which \
+starts PowerShell twice, took 1 to 2 s, so the time is the runner's first start of it."""
