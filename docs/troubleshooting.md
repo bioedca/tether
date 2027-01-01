@@ -1125,7 +1125,8 @@ the optional `deep/` environment.
 **What to do.**
 
 1. Find the channel that matches your driver with the PyTorch *Start Locally* selector.
-2. Install the wheel of that channel.
+2. Install the wheel of that channel in a new virtual environment. In the environment of
+   `deep/conda-lock.yml`, `pip` keeps the CPU build and installs nothing.
 
 **Why.** The committed `deep/conda-lock.yml` is **CPU-only on purpose**, so that CI stays
 reproducible ([ADR-0047](adr/0047-deep-model-optional-stack-and-dataset.md)). The CUDA wheel
