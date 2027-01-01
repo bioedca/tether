@@ -783,7 +783,7 @@ def style_graphics(graphics: Any, active: Theme | None = None) -> None:
 
 
 #: Where ``tether.analysis.interval_plot`` says which mark of an interval an artist is. The name is
-#: written here too, because the GUI imports nothing from the core (ADR-0100).
+#: written here too, because the GUI takes no new import from the core (ADR-0100).
 _INTERVAL_MARK_ATTR = "_tether_interval_mark"
 #: The marks of an interval over replicates in a dark theme (#2619): the least contrast to the
 #: paper, and the greatest opacity. The caps keep the band weaker than the lines, and the lines
