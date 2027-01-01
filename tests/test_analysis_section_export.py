@@ -290,8 +290,10 @@ def test_the_dialog_says_what_it_saves_and_browse_fills_the_destination(
         "Saves PDF, SVG and PNG files, a provenance file, and the data as CSV files."
     )
 
-    dialog.destination.setText(" ")
-    assert not dialog.ok_button.isEnabled() and dialog.path() is None
+    for nameless in (" ", f"{tmp_path}/"):
+        dialog.destination.setText(nameless)
+        assert not dialog.ok_button.isEnabled() and dialog.path() is None
+        assert dialog.files_text == "Give a name for the files."
     dialog.destination.setText(str(tmp_path / "absent" / "fig"))
     assert not dialog.ok_button.isEnabled()
     assert dialog.files_text == "This folder does not exist."

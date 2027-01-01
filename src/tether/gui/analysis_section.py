@@ -207,6 +207,7 @@ import contextlib
 import html
 import json
 import math
+import os
 import pickle
 import re
 import weakref
@@ -1359,7 +1360,7 @@ class FigureExportDialog:
         Its stem ([`figure_stem`][tether.services.exports.figure_stem]) is the name of the files.
         """
         text = self._destination.text().strip()
-        return self._folder / text if text else None
+        return None if not text or text.endswith(("/", os.sep)) else self._folder / text
 
     def ask(self) -> tuple[Path, bool] | None:
         """Show the dialog once; return the path and whether to add the data, or ``None``."""
@@ -1371,7 +1372,7 @@ class FigureExportDialog:
 
     def _sync(self) -> None:
         path = self.path()
-        ready = path is not None and path.parent.is_dir()
+        ready = path is not None and os.path.isdir(path.parent)  # False when it cannot be read
         self._ok.setEnabled(ready)
         if path is None:
             text = "Give a name for the files."
