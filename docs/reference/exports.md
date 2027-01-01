@@ -1359,8 +1359,15 @@ for snapshot in read_result_snapshots("experiment.tether"):
 - **A stale result.** When the set gets a new version, `snapshot.stale` says why the result is out
   of date. A different fit with the same model name marks it too, also when you import that fit from
   tMAVEN. The snapshot stays readable.
+- **A result that the data left behind.** `snapshot.stale` is the stored mark only. To compare a
+  result with the data as it is now, call `tether.project.snapshots.check_result_snapshots`. It also
+  finds a changed analysis window, a label that changes the molecules of the set, and a fit that is
+  stale. It stores nothing, so the result is current again when you undo the edit.
+  [`tether results list`](../cli.md#when-a-result-is-stale), `tether results show` and
+  `tether status` use it.
 - **A fit of a linked project.** A figure can draw a fit of a linked project. A new fit in that
   project does not mark the snapshot, because the snapshot is in the project that owns the set.
+  The comparison does not show such a new fit either.
   After such a fit, export the figure again.
 - **Refusals.** A composition whose series are not from one frozen version is refused, because
   nothing could say what the result was made from. A composition that draws another E than the set
