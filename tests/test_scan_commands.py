@@ -16,12 +16,15 @@ import pytest
 h5py = pytest.importorskip("h5py")
 
 from test_cli_deposit import _split_as_the_shell_does  # noqa: E402, PLC2701
-from test_scan import _bytes, _request, frozen, sidecar  # noqa: E402, F401, PLC2701
+from test_scan import _bytes, _locked, _request, frozen, sidecar  # noqa: E402, F401, PLC2701
 from test_scan_active import conditions, scanned  # noqa: E402, F401
+from tether.analysis.capabilities import NO_PARITY_EVIDENCE  # noqa: E402
 from tether.cli import EXIT_APPROVAL_NEEDED, main  # noqa: E402
-from tether.project import approvals  # noqa: E402
+from tether.project import Project, approvals  # noqa: E402
 from tether.project.scan_active import read_active_fits  # noqa: E402
 from tether.services import scan as service  # noqa: E402
+from tether.services import scan_compare as compare  # noqa: E402
+from tether.services import scan_report as drawn  # noqa: E402
 
 _BEST = {
     "step": "fit.select",
@@ -111,6 +114,7 @@ def test_select_makes_the_active_fit_with_its_evidence(scanned, tmp_path, capsys
     assert json.loads(report.read_bytes())["selected"] == "all_vbconhmm_K3"
     (approval,) = approvals.read_approvals(path)
     assert (approval.step, approval.by, approval.actor) == ("fit.select", "person", "A. Curator")
+    assert list(approval.report) == ["why.json", "why.png"]
     assert main(["scan", "list", str(path)]) == 0
     (line,) = [x for x in capsys.readouterr().out.splitlines() if x.endswith("ACTIVE")]
     assert "all_vbconhmm_K3" in line
@@ -137,15 +141,27 @@ def test_the_report_selects_nothing_and_replaces_no_file(conditions, tmp_path, c
     for _ in range(2):  # the same comparison again is the same file
         written = _json(capsys, *argv, "--condition", label)
         assert written["report"] == str(report)
+    assert sorted(p.name for p in tmp_path.glob("fits*")) == ["fits.json", "fits.png"]
+    assert report.with_suffix(".png").read_bytes().startswith(b"\x89PNG")
     document = json.loads(report.read_bytes())
     assert document["selected"] is None
     assert [f["name"] for f in document["fits"]] == [f["name"] for f in written["fits"]]
     assert _bytes(path) == before
+    for fit in document["fits"]:
+        assert len(fit["sds"]) == len(fit["means"]) == fit["nstates"]
+        assert fit["sd_source"]
 
     other = tmp_path / "other.json"
     other.write_text("{}")
     assert main([*argv[:-1], str(other), "--condition", label]) == 2
     assert other.read_text() == "{}"
+
+    # An image that is there is not replaced either.
+    (tmp_path / "third.png").write_bytes(b"mine")
+    third = _json(capsys, *argv[:-1], str(tmp_path / "third.json"), "--condition", label)
+    assert third["report"] == str(tmp_path / "third-2.json")
+    assert (tmp_path / "third.png").read_bytes() == b"mine"
+    assert (tmp_path / "third-2.png").is_file()
 
 
 @pytest.mark.parametrize("separate", [False, True])
@@ -183,3 +199,104 @@ def test_a_recipe_selects_with_its_policy_and_never_by_name(scanned) -> None:  #
     file.write_text(json.dumps(recipe))
     assert main(["run", str(file)]) == 1
     assert _active(path) == ["all_vbconhmm_K2"]
+
+
+# --- the figures of the report (#940) ------------------------------------------------------------
+
+
+def _fits(path: Path) -> dict[str, compare.ComparedFit]:
+    return {fit.name: fit for fit in compare.compare_fits(path)}
+
+
+def test_the_histogram_has_the_frames_of_the_fit_only(conditions) -> None:  # noqa: F811
+    path, _ = conditions
+    fits = _fits(path)
+    for name in ("A-construct_vbconhmm_K2", "B-construct_vbconhmm_K2"):
+        states = fits[name].candidate.facts.states
+        assert drawn.fitted_values(path, fits[name]).size == states.n_frames
+    with h5py.File(path, "r+") as f:
+        rows = f["molecules"]["table"][()]
+        rows["analysis_window"][0] = [0, 3]
+        f["molecules"]["table"][()] = rows
+    stale = _fits(path)["A-construct_vbconhmm_K2"]
+    with pytest.raises(ValueError, match="the fit is stale: this project: 1 of 3 molecule"):
+        drawn.fitted_values(path, stale)
+    ax = drawn.new_figure().add_subplot()
+    drawn.draw_states(ax, stale, drawn.values_or_reason(path, stale))
+    assert ax.texts[0].get_text().startswith("No histogram: the fit is stale")
+
+
+def test_the_figures_name_each_state_by_its_level(frozen, sidecar) -> None:  # noqa: F811
+    path, _ = frozen
+    service.run(_request(path, families=("vbconhmm", "kmeans_vbhmm")))
+    fits = _fits(path)
+    fit = fits["all_vbconhmm_K2"]
+    states = fit.candidate.facts.states
+    level = f"E {states.means[0]:.2f} ± {states.sds[0]:.2f} ({100 * states.populations[0]:.0f} %)"
+    assert drawn.state_texts(fit)[0] == level
+    ax = drawn.new_figure().add_subplot()
+    drawn.draw_states(ax, fit, drawn.fitted_values(path, fit))
+    labels = [text.get_text() for text in ax.get_legend().get_texts()]
+    assert labels == [*drawn.state_texts(fit), "sum of the states"]
+    assert "ELBO: -10" in ax.get_title() and NO_PARITY_EVIDENCE not in ax.get_title()
+    never = fits["all_kmeans_vbhmm_K2"]
+    for brief in (False, True):
+        ax = drawn.new_figure().add_subplot()
+        drawn.draw_states(ax, never, drawn.fitted_values(path, never), brief=brief)
+        assert NO_PARITY_EVIDENCE in ax.get_title()
+
+    ax = drawn.new_figure().add_subplot()
+    drawn.draw_scores(ax, [f for f in fits.values() if f.context == fit.context], shown=fit.name)
+    assert list(ax.lines[0].get_xdata()) == [1, 2, 3]
+    assert list(ax.lines[0].get_ydata()) == [-30, -10, -12]
+    assert ax.get_ylabel() == "ELBO"
+
+
+# --- a scan that the window runs (#940) ----------------------------------------------------------
+
+
+class _WindowToken:
+    """The cancel token of a window task, which raises an error of its own."""
+
+    cancelled = False
+
+    def raise_if_cancelled(self) -> None:
+        if self.cancelled:
+            raise RuntimeError("the error of the window")
+
+
+def test_a_scan_tells_each_change_of_a_fit_and_a_window_can_cancel_it(frozen, sidecar) -> None:  # noqa: F811
+    path, _ = frozen
+    token, told = _WindowToken(), []
+
+    def cancel() -> None:
+        token.cancelled = len(sidecar.calls) == 2  # while the second fit runs
+
+    sidecar.after = cancel
+    with _locked(Project.open(path)) as project:
+        result = service.run_held(
+            _request(path),
+            project,
+            cancel=token,
+            on_change=lambda fit: told.append((fit.request.nstates, fit.state)),
+        )
+    assert told == [
+        *((k, "queued") for k in (1, 2, 3)),
+        *((1, "running"), (1, "done"), (2, "running"), (2, "cancelled"), (3, "cancelled")),
+    ]
+    assert [fit.state for fit in result.fits] == ["done", "cancelled", "cancelled"]
+    left = service.unfinished_fits(path)
+    assert [(fit.request.nstates, fit.state) for fit in left] == [
+        (2, "cancelled"),
+        (3, "cancelled"),
+    ]
+
+    sidecar.after, token.cancelled = (lambda: None), False
+    told.clear()
+    with _locked(Project.open(path)) as project:
+        request = service.ScanRetryRequest(project=str(path), jobs=(left[0].job_id,))
+        service.retry_held(
+            request, project, cancel=token, on_change=lambda fit: told.append(fit.state)
+        )
+    assert told == ["queued", "running", "done"]
+    assert [fit.request.nstates for fit in service.unfinished_fits(path)] == [3]
