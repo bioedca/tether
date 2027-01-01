@@ -822,6 +822,7 @@ The footer gives these facts, in this order:
 | Error bars | What the error bars or the band show, or `No error bars or intervals are drawn.` |
 | Unit of the rates | For dwell times: `Times are in seconds and rates in s⁻¹.` or `Times are in frames and rates are per frame.` |
 | State model | The family of the fit and its number of states, for a plot that reads a fit. A fit with no parity evidence [says so](#what-each-fit-can-be-used-for). |
+| Molecules with no fit | For the histogram with model Gaussians, when all series read one model: how many molecules of each series have no fit in the model, and whether the histogram counts them. Absent when there are none. |
 | Analysis set | The name and the version of each analysis set that the figure draws. |
 | Other projects | How many molecules of an analysis set the figure leaves out, because they are [in other projects](#a-figure-of-a-set-reads-one-project). With several series, the number of each series that leaves some out. Absent when there are none. |
 | Tether version | The version that made the figure. |
@@ -1112,6 +1113,10 @@ the `parameters` of `export_figure`. Each record of `parameters.series` then has
 - **A set with molecules in other projects.** The record of a series of an analysis set has the key
   `molecules_in_other_projects`. It is the number of molecules that the figure
   [leaves out](#a-figure-of-a-set-reads-one-project) for that reason.
+- **Molecules with no fit.** The record of a series of the histogram with model Gaussians, with one
+  model for all series, has the keys `without_fit_excluded` and `without_fit_included`. They give how
+  many molecules with no fit in the model the histogram left out, and how many it counts
+  ([Read a plot](../how-to/analyze.md#the-molecules-under-the-model-gaussians)).
 - **Older files and your own scripts.** A provenance file made before this change has no
   `molecule_identity`. A figure that you export from a script has it only when you add it. Pass
   `molecule_identity(ids)` from `tether.analysis.plot_export` in `parameters["series"]`.
