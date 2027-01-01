@@ -313,13 +313,19 @@ def test_the_histogram_of_a_layer_holds_the_molecules_of_its_model(store) -> Non
     histogram, _ = dict(outcome.results)["Mutant"]
     own = population_apparent_e_histogram(project, molecule_keys=keys[3:5])
     np.testing.assert_array_equal(histogram.counts, own.counts)
-    # A layer of every molecule, and one model for the whole plot, which draws as before.
+    # A layer of every molecule, and one model for the whole plot (#2638).
     every = compose_plot(project.path, OVERLAY, [PlotSeries("All", model=LayerModel("second"))])
     assert every.results[0][1][0].n_molecules == 2
     shared = compose_plot(
         project.path, OVERLAY, layers(project, keys, None, None)[1:], model_name="second"
     )
-    assert shared.results[0][1][0].n_molecules == 3
+    assert shared.results[0][1][0].n_molecules == 2
+    # The setting of one shared model does not add a molecule to a layer with its own.
+    chosen = compose_plot(
+        project.path, OVERLAY, layers(project, keys), settings={"only_fitted": False}
+    )
+    assert dict(chosen.results)["Mutant"][0].n_molecules == 2
+    assert chosen.settings["only_fitted"] is True and chosen.without_fit == ()
 
 
 def test_the_error_bars_and_the_part_of_a_histogram_read_the_same_molecules(store) -> None:

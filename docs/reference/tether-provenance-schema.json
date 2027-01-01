@@ -355,6 +355,16 @@
                       "type": "integer",
                       "minimum": 0,
                       "description": "How many molecules of the series are in projects that the figure does not read. Present only for a series of an analysis set, and absent in a file made before Tether recorded it."
+                    },
+                    "without_fit_excluded": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "How many molecules with no fit in the model the histogram of the series left out. Present only for the histogram with model Gaussians over one model for all series, and absent in a file made before Tether recorded it."
+                    },
+                    "without_fit_included": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "How many molecules with no fit in the model the histogram of the series counts. Present only for the histogram with model Gaussians over one model for all series, and absent in a file made before Tether recorded it."
                     }
                   }
                 }

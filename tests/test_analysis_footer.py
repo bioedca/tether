@@ -128,6 +128,21 @@ def test_the_footer_says_how_many_of_the_molecules_the_plot_counts() -> None:
     assert "in the plot" not in ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO, drawn=3)))
 
 
+@pytest.mark.parametrize("counted", [False, True])
+def test_the_footer_says_what_the_histogram_does_with_the_molecules_of_no_fit(counted) -> None:
+    """One series gives the numbers, and several name the ones that lack some (#2638)."""
+    does = "counts them" if counted else "leaves them out"
+    some, none = (
+        ft.SeriesWithoutFit(label, "m", 6, n, counted) for label, n in (("WT", 4), ("B", 0))
+    )
+    one = ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO), without_fit=[some]))
+    assert f"With no fit in the model: 4 of 6 molecules. The histogram {does}." in one
+    both = ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO), without_fit=[some, none]))
+    assert f"With no fit in the model: WT: 4 of 6 molecules. The histogram {does}." in both
+    assert "no fit" not in ft.figure_footer(_facts(without_fit=[none]))
+    assert none.warning() == ""
+
+
 def test_the_correction_version_is_named_or_said_to_be_missing() -> None:
     one = ft.SeriesReplicates("WT", TWO)
     assert "corrected E (correction version 3)." in ft.figure_footer(

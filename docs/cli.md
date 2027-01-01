@@ -2567,6 +2567,11 @@ The application says the same when it opens the file. The exit code does not cha
 A file of format version 10 has a model for each series. Tether then prints the model and the
 state beside each series, and the warning names the series.
 
+A file of `population_model_gaussian_overlay` with one model for all series has format version 11. Its
+histogram counts only the molecules that the model holds. A file of an older version counts every
+molecule of each series, and it keeps its numbers.
+[Read a plot](how-to/analyze.md#the-molecules-under-the-model-gaussians) gives the reason.
+
 Tether checks each series against the project. A series is missing when its project cannot be
 found or when a molecule that it names is not in the project. The application leaves a missing
 series out of the layer list and never draws it.
@@ -2624,6 +2629,8 @@ tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--se
 The command follows the rules of the Analyze section:
 
 - A model-derived plot leaves out the fits that are stale, unless the series includes them.
+- The histogram with model Gaussians leaves out the molecules that have no fit in the model. For a
+  file of format version 10 or older, it counts them. A warning gives their number in both cases.
 - The frame time comes from the movies. A plot with a time axis is refused when its movies have
   different frame times.
 - After [`tether finish-curation`](#tether-finish-curation), a series follows its choice for the

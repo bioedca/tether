@@ -52,13 +52,14 @@ MODEL = "vbconhmm"
 E_PLOT = "population_apparent_e_histogram"
 STATES_PLOT = "population_state_number"
 DWELL = "population_dwell_times"
+OVERLAY = "population_model_gaussian_overlay"
 WHEN = "2026-01-01T00:00:00+00:00"
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
 
 
-def _store(folder: Path, name: str, conditions: str, *, stale=None) -> Path:
+def _store(folder: Path, name: str, conditions: str, *, stale=None, fitted=None) -> Path:
     """A project with one molecule for each letter of ``conditions``, half in each of two movies."""
     folder.mkdir(parents=True, exist_ok=True)
     n = len(conditions)
@@ -68,6 +69,7 @@ def _store(folder: Path, name: str, conditions: str, *, stale=None) -> Path:
         states,
         np.array([0.2, 0.8]),
         stale=stale,
+        fitted=fitted,
         model_name=MODEL,
         name=f"{name}.tether",
     )
@@ -83,7 +85,7 @@ def _store(folder: Path, name: str, conditions: str, *, stale=None) -> Path:
             table["molecule_key"][i] = f"{name}-{i}"
         table["movie_id"][n // 2 :] = b"mov-2"
         f["molecules/table"][:] = table
-        f["idealization"][MODEL]["molecule_key"][...] = [f"{name}-{i}" for i in range(n)]
+        f["idealization"][MODEL]["molecule_key"][...] = [f"{name}-{i}" for i in range(n)][:fitted]
     return Path(project.path)
 
 
@@ -205,6 +207,57 @@ def test_the_command_draws_the_rejected_molecules_as_the_application_does(
     parameters = json.loads(_files(command)["fig.provenance.json"])["parameters"]
     assert parameters["include_rejected"] is True
     assert "include_rejected" not in kept.outcome.export_parameters()
+
+
+def _as_version_8(composition: str) -> str:
+    """Make the file what a Tether before format version 11 wrote (#2638)."""
+    data = json.loads(Path(composition).read_text(encoding="utf-8"))
+    assert data["version"] == 11
+    del data["parameters"]["settings"]["only_fitted"]
+    for entry in data["series"]:
+        del entry["model"]
+    Path(composition).write_text(json.dumps({**data, "version": 8}), encoding="utf-8")
+    return composition
+
+
+@needs_qt
+@pytest.mark.gui
+@pytest.mark.parametrize("old", [False, True])
+def test_the_gaussians_over_molecules_with_no_fit_are_the_same_in_the_window(
+    section, tmp_path, capsys, old
+) -> None:
+    """A new file leaves these molecules out, and an older one counts them (#2638)."""
+    one = _store(tmp_path / "one", "one", "aabbaa", fitted=2)
+    composition = _saved(one, OVERLAY)
+    if old:
+        _as_version_8(composition)
+    app, command = tmp_path / "app", tmp_path / "command"
+    app.mkdir()
+    command.mkdir()
+    section.set_project(one)
+    assert section.open_composition(composition) is not None
+    assert section.export_figure(app / "fig", created_utc=WHEN) is not None, section.notice_text
+    _plot(composition, command / "fig", formats=("pdf", "svg", "png"))
+    assert _files(command) == _files(app)
+    (record,) = json.loads(_files(app)["fig.provenance.json"])["parameters"]["series"]
+    assert record["molecule_identity"]["count"] == (6 if old else 2)
+
+    does = "counts them, but the curves do not describe them" if old else "leaves them out"
+    (warning,) = section.outcome.warnings
+    assert "4 of its 6 molecule(s) have no fit" in warning and warning.endswith(f"{does}.")
+    assert section.stale_warning_text == warning
+    assert main(["plot", composition, "-o", str(tmp_path / "again.svg")]) == 0
+    assert warning in capsys.readouterr().err
+    population = section.population_text
+    assert ("draws all 6" if old else "draws 2 of 6: 4 have no fit in the model") in population
+
+    # A save keeps the choice of the file, and the default of the plot is the new one.
+    again = tmp_path / "again.json"
+    assert section.save_composition(again) is not None
+    assert read_composition(again) == read_composition(composition)
+    assert section.settings == ({"only_fitted": False} if old else {})
+    section.reset_settings()
+    assert section.outcome.results[0][1][0].n_molecules == 2
 
 
 def test_the_command_runs_with_no_display_and_imports_no_gui_module(one, tmp_path) -> None:

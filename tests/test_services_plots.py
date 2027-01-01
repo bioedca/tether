@@ -19,7 +19,16 @@ import numpy as np
 import pytest
 
 from tether.services import plots
-from tether.services.plots import ALL_MOLECULES, PLOTS, PlotSeries, compose_plot, plot_spec
+from tether.services.plots import (
+    ALL_MOLECULES,
+    PLOTS,
+    STORED_FIT,
+    PlotSeries,
+    compose_plot,
+    plot_region,
+    plot_spec,
+    region_molecules,
+)
 
 pytest.importorskip("matplotlib")
 
@@ -318,3 +327,103 @@ def test_each_value_of_e_a_figure_names_is_called_apparent(modelled, plot_id) ->
         named = [t for t in _texts(outcome.figure) if "$E$" in t or " E " in f" {t} "]
         assert bool(named) == (plot_id in plots.APPARENT_E_PLOTS), (plot_id, named)
         assert all("apparent" in t.lower() for t in named), (plot_id, named)
+
+
+# --- the molecules under the model Gaussians (#2638) ----------------------------
+
+OVERLAY = "population_model_gaussian_overlay"
+
+
+@pytest.fixture(scope="module")
+def part_fitted(tmp_path_factory):
+    """Six molecules, and a fit that holds the first two: the path, the keys and the ids."""
+    from _analysis_store import build_store_with_model, read_molecules, to_str
+
+    states = np.array([[(j // (5 + i)) % 2 for j in range(60)] for i in range(6)])
+    project, keys = build_store_with_model(
+        tmp_path_factory.mktemp("part"), states, np.array([0.2, 0.8]), fitted=2, model_name=MODEL
+    )
+    return project.path, keys, [to_str(m) for m in read_molecules(project.path)["molecule_id"]]
+
+
+def _legend(figure) -> list[str]:
+    return [t.get_text() for t in figure.axes[0].get_legend().get_texts()]
+
+
+@pytest.mark.parametrize("counted", [False, True])
+def test_the_histogram_under_the_gaussians_says_which_molecules_it_counts(
+    part_fitted, counted
+) -> None:
+    from tether.analysis import population_apparent_e_histogram
+
+    path, keys, ids = part_fitted
+    settings = {"only_fitted": False} if counted else {}
+    series = [PlotSeries(ALL_MOLECULES)]
+    outcome = compose_plot(
+        path, OVERLAY, series, model_name=MODEL, settings=settings, intervals=True
+    )
+    assert outcome.drawn, outcome.missing
+    histogram, curves = outcome.results[0][1]
+    read = slice(None) if counted else slice(2)
+    alone = population_apparent_e_histogram(path, molecule_keys=keys[read])
+    np.testing.assert_array_equal(histogram.counts, alone.counts)
+    assert histogram.n_molecules == len(keys[read])
+    # The list of the molecules behind a part of the plot has the same ones.
+    found = region_molecules(path, outcome, 0, plot_region((-1e3, 1e3)))
+    assert {m.molecule_id for m in found.molecules} | {i for i, _ in found.others} == set(ids[read])
+    assert set(outcome.molecules[0].molecule_ids) == set(ids[read])
+
+    does = "counts them, but the curves do not describe them" if counted else "leaves them out"
+    assert outcome.warnings == (
+        f"Layer 'All molecules': 4 of its 6 molecule(s) have no fit in the model 'vbconhmm'. "
+        f"The histogram {does}.",
+    )
+    does = "counts them" if counted else "leaves them out"
+    said = f"With no fit in the model: 4 of 6 molecules. The histogram {does}."
+    assert said in outcome.footer
+    (record,) = outcome.export_parameters()["series"]
+    assert (record["without_fit_excluded"], record["without_fit_included"]) == (
+        (0, 4) if counted else (4, 0)
+    )
+    # The curves are those of the fit in both.
+    other = compose_plot(path, OVERLAY, [PlotSeries("a")], model_name=MODEL).results[0][1][1]
+    np.testing.assert_array_equal(curves.total, other.total)
+
+
+def test_the_curve_is_named_a_stored_fit_when_each_molecule_of_the_layer_is_in_it(
+    modelled,
+) -> None:
+    # One fit of two conditions, and a plot of one of them: nothing is left out, and the
+    # curve is still not that of the layer.
+    path, keys = modelled
+    first, second = _two(path, keys)
+    chosen = [PlotSeries(s.label, s.selection, color="#123456") for s in (first, second)]
+    one = compose_plot(path, OVERLAY, [first], model_name=MODEL)
+    two = compose_plot(path, OVERLAY, chosen, model_name=MODEL)
+    assert STORED_FIT == "Stored fit; not refit to displayed layer."
+    assert _legend(one.figure) == ["first", STORED_FIT]
+    assert [t for t in _legend(two.figure) if STORED_FIT in t] == [
+        f"first: {STORED_FIT}",
+        f"second: {STORED_FIT}",
+    ]
+    assert {line.get_color() for line in two.figure.axes[0].lines} == {"#123456"}
+
+
+def test_a_layer_whose_molecules_are_all_in_the_fit_is_drawn_as_before(modelled) -> None:
+    from tether.analysis import population_apparent_e_histogram
+
+    path, keys = modelled
+    alone = population_apparent_e_histogram(path)
+    for settings in ({}, {"only_fitted": False}):
+        outcome = compose_plot(
+            path, OVERLAY, [PlotSeries("All")], model_name=MODEL, settings=settings
+        )
+        np.testing.assert_array_equal(outcome.results[0][1][0].counts, alone.counts)
+        assert outcome.warnings == () and "no fit" not in outcome.footer
+        assert [e.n_without_fit for e in outcome.without_fit] == [0]
+
+
+def test_only_the_histogram_under_the_gaussians_has_the_setting() -> None:
+    assert [s.id for s in PLOTS if "only_fitted" in plots.setting_defaults(s.id)] == [OVERLAY]
+    with pytest.raises(ValueError, match="'only_fitted' is true or false"):
+        plots.check_settings(OVERLAY, {"only_fitted": 1})

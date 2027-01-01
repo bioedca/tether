@@ -94,6 +94,13 @@ that the series draws of it. The figure, its footer and its provenance then give
 number of states and their levels for each series ([`PlotOutcome.fits`][]). A state of one fit is
 not the same state of another, so a plot of [`COMMON_STATE_PLOTS`][] is refused.
 
+**The molecules under the model Gaussians** (#2638). When all series of that plot read one model,
+its histogram counts only the molecules that the model holds, as each other plot of a fit does. The
+setting ``only_fitted`` off counts the others too: a composition that was saved before the setting
+keeps its numbers so. In both cases a warning, the footer and the provenance file give the number
+of the others for each series ([`PlotOutcome.without_fit`][]). The curves are those of the fit
+whatever a series holds, and their label says so ([`STORED_FIT`][]).
+
 **The footer** (#946). Each figure has a footer that says what it shows: the FRET efficiency,
 the replicate level with its counts, the error bars, the model, the analysis set and the
 Tether version. [`tether.analysis.footer.figure_footer`][] makes the text and
@@ -124,7 +131,7 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
     from tether.analysis._store import ReadCohort
-    from tether.analysis.footer import LayerFit, SeriesReplicates
+    from tether.analysis.footer import LayerFit, SeriesReplicates, SeriesWithoutFit
     from tether.analysis.region import PlotRegion, RegionMolecules
     from tether.analysis.replicates import ReplicateAssignment, ReplicateInterval
     from tether.analysis.saved_selection import SavedSelection
@@ -148,6 +155,7 @@ __all__ = [
     "RATE_UNITS",
     "REGION_PLOTS",
     "SETTING_LIMITS",
+    "STORED_FIT",
     "STALE_REASON",
     "TDP_SMOOTH_BINS",
     "TIME_PLOTS",
@@ -445,6 +453,8 @@ class PlotOutcome:
     in its place, and ``""`` when no figure was drawn (#946). ``intervals`` holds the replicate
     intervals of each series, in the same order, when they were asked for (ADR-0180).
     ``fits`` holds the fit of each series, in the same order, when each reads its own (#2225).
+    ``without_fit`` holds the count of the molecules with no fit for each series, in the same order,
+    when the plot is the histogram with model Gaussians over one model for all series (#2638).
     """
 
     plot_id: str
@@ -462,6 +472,7 @@ class PlotOutcome:
     footer: str = ""
     intervals: tuple[tuple[ReplicateInterval, ...], ...] = ()
     fits: tuple[LayerFit, ...] = ()
+    without_fit: tuple[SeriesWithoutFit, ...] = ()
 
     @property
     def drawn(self) -> bool:
@@ -477,7 +488,9 @@ class PlotOutcome:
         stale molecules it left out and drew ([`SeriesStaleness.record`][]), so a figure
         drawn over stale fits says so in its provenance file, and ``model_name`` is beside
         ``series``. When each series reads its own fit, ``model`` in its record describes that
-        fit, and there is no ``model_name`` (#2225). For a plot with a time axis or a rate
+        fit, and there is no ``model_name`` (#2225). The histogram with model Gaussians over one
+        model records how many molecules with no fit it left out, and how many it counts (#2638).
+        For a plot with a time axis or a rate
         ([`TIME_PLOTS`][]), each series record also carries ``frame_time``: the ``dt`` it was
         drawn with, its unit and its source ([`SeriesFrameTime.record`][], #376). A plot drawn
         with rejected molecules records ``include_rejected: true`` (#643); the default, rejected
@@ -495,6 +508,8 @@ class PlotOutcome:
             record.update(entry.record())
         for record, frame_time in zip(series, self.frame_times, strict=False):
             record["frame_time"] = frame_time.record()
+        for record, lacking in zip(series, self.without_fit, strict=False):
+            record.update(lacking.record())
         for record, fit in zip(series, self.fits, strict=False):
             record["model"] = fit.record()
         if series:
@@ -675,8 +690,8 @@ def _overlay_keys(
 
     Each reader of that histogram takes them from here: the plot, its error bars and the
     molecules behind a part of it. With ``only_fitted``, for a layer that reads its own model
-    (#2225), the molecules that the model does not hold are left out, as in each other plot of
-    such a layer.
+    (#2225) and for a plot with that setting (#2638), the molecules that the model does not hold
+    are left out, as in each other plot of a fit.
 
     A key is not unique (§7.10), and the histogram reads each molecule of a key. So this raises
     ``ValueError`` when the model holds only some of the molecules of a key. A key that a stale
@@ -765,10 +780,19 @@ def _render_transition_prob(
     return _plot_export().render_transition_prob(series, own_states=own_states)
 
 
-def _render_gaussian_overlay(series: list[tuple[str, Any]], **_: Any) -> Figure:
+#: The label of the curve of a model that all series read (#2638). The curve is that of the fit, and
+#: the molecules of a series and those of the fit can differ.
+STORED_FIT = "Stored fit; not refit to displayed layer."
+
+
+def _render_gaussian_overlay(
+    series: list[tuple[str, Any]], *, own_states: bool = False, **_: Any
+) -> Figure:
     histograms = [(label, pair[0]) for label, pair in series]
     overlays = [pair[1] for _, pair in series]
-    return _plot_export().render_histogram1d(histograms, overlay=overlays)
+    return _plot_export().render_histogram1d(
+        histograms, overlay=overlays, overlay_label="model" if own_states else STORED_FIT
+    )
 
 
 def _spec(
@@ -1012,6 +1036,7 @@ def _replicate_intervals(
     model_name: str | None,
     *,
     include_rejected: bool,
+    only_fitted: bool,
 ) -> tuple[ReplicateInterval, ...]:
     """Return the intervals of one series, from the molecules that ``result`` was made of."""
     from tether.analysis.replicates import population_intervals  # noqa: PLC0415
@@ -1032,7 +1057,7 @@ def _replicate_intervals(
         entry.selection,
         include_stale=entry.include_stale,
         include_rejected=include_rejected,
-        only_fitted=entry.model is not None,
+        only_fitted=only_fitted,
     )
     return (
         *population_intervals(project, histogram, molecule_keys=keys, **made_with),
@@ -1065,6 +1090,8 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
       in frames (#941). The default is in s⁻¹ where that is available, else per frame;
     * ``intervals`` — error bars over the replicates of each series (ADR-0180), for a plot of
       [`INTERVAL_PLOTS`][]. It is off by default (#2459). The data decides the level;
+    * ``only_fitted`` — the histogram under the model Gaussians counts only the molecules that the
+      model holds (#2638). It is on by default, and always on when each series has its own model;
     * ``footer`` — the text under the plot (#946): ``None`` is the default footer and ``""``
       hides it.
     """
@@ -1083,6 +1110,8 @@ def setting_defaults(plot_id: str) -> dict[str, Any]:
         defaults["rate_unit"] = "s"
     if plot_id in INTERVAL_PLOTS:
         defaults["intervals"] = False
+    if plot_id == _OVERLAY:
+        defaults["only_fitted"] = True
     defaults["footer"] = None
     return defaults
 
@@ -1134,7 +1163,7 @@ def check_settings(plot_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
             ):
                 raise ValueError(f"the setting {name!r} is a low and a higher limit, not {value!r}")
             value = (float(value[0]), float(value[1]))
-        elif name in ("density", "intervals"):
+        elif name in ("density", "intervals", "only_fitted"):
             if type(value) is not bool:
                 raise ValueError(f"the setting {name!r} is true or false, not {value!r}")
         elif name == "rate_unit":
@@ -1535,6 +1564,37 @@ def _fitted_rows(project: Any, model_name: str, molecules: Any) -> Any:
     return np.array([_text(m) in fitted for m in molecules["molecule_id"]], dtype=bool)
 
 
+def _fit_counts(
+    project: str | PathLike[str],
+    series: Sequence[PlotSeries],
+    model_name: str | None = None,
+    *,
+    include_rejected: bool,
+) -> list[tuple[int, int]]:
+    """Return how many molecules each series has after curation, and how many have no fit.
+
+    The fit is that of ``model_name``, or of the series' own model.
+    """
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
+
+    molecules = read_molecules(project)
+    keep = curation_filter_mask(molecules, include_rejected=include_rejected)
+    keys = [_text(k) for k in molecules["molecule_key"]]
+    counts = []
+    for entry, wanted in zip(
+        series, selected_keys(project, [entry.selection for entry in series]), strict=True
+    ):
+        fitted = _fitted_rows(project, str(_model_of(entry, model_name)), molecules)
+        own = [
+            bool(has)
+            for key, kept, has in zip(keys, keep, fitted, strict=True)
+            if kept and (wanted is None or key in wanted)
+        ]
+        counts.append((len(own), own.count(False)))
+    return counts
+
+
 def _layer_fits(
     project: str | PathLike[str],
     series: Sequence[PlotSeries],
@@ -1548,24 +1608,12 @@ def _layer_fits(
     """
     from tether.analysis._store import stored_model_type  # noqa: PLC0415
     from tether.analysis.footer import LayerFit  # noqa: PLC0415
-    from tether.imaging.extract import read_molecules  # noqa: PLC0415
-    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
 
-    molecules = read_molecules(project)
-    keep = curation_filter_mask(molecules, include_rejected=include_rejected)
-    keys = [_text(k) for k in molecules["molecule_key"]]
     out = []
-    for entry, wanted in zip(
-        series, selected_keys(project, [entry.selection for entry in series]), strict=True
-    ):
+    counts = _fit_counts(project, series, include_rejected=include_rejected)
+    for entry, of_series in zip(series, counts, strict=True):
         assert entry.model is not None
         name = entry.model.name
-        fitted = _fitted_rows(project, name, molecules)
-        own = [
-            bool(has)
-            for key, kept, has in zip(keys, keep, fitted, strict=True)
-            if kept and (wanted is None or key in wanted)
-        ]
         fit = model_fit(project, name)
         chosen = dict(entry.model.states)
         out.append(
@@ -1577,11 +1625,28 @@ def _layer_fits(
                 tuple(state_levels(project, name)),
                 tuple((k, int(chosen.get(k, v))) for k, v in states.items()),
                 fit.created_utc,
-                len(own),
-                own.count(False),
+                *of_series,
             )
         )
     return tuple(out)
+
+
+def _without_fit(
+    project: str | PathLike[str],
+    series: Sequence[PlotSeries],
+    model_name: str,
+    *,
+    include_rejected: bool,
+    counted: bool,
+) -> tuple[SeriesWithoutFit, ...]:
+    """Count the molecules of each series that the one model of the plot does not hold (#2638)."""
+    from tether.analysis.footer import SeriesWithoutFit  # noqa: PLC0415
+
+    counts = _fit_counts(project, series, model_name, include_rejected=include_rejected)
+    return tuple(
+        SeriesWithoutFit(entry.label, model_name, *of_series, counted)
+        for entry, of_series in zip(series, counts, strict=True)
+    )
 
 
 def _refused_models(spec: PlotSpec, series: Sequence[PlotSeries]) -> str | None:
@@ -1919,7 +1984,7 @@ def _name_and_color(
 
     def slot(artist: Any) -> int:
         """Which turn of the color cycle the line style, marker or hatch names (0: none)."""
-        if plot_id == _OVERLAY and str(artist.get_label()).endswith(": model"):
+        if plot_id == _OVERLAY and str(artist.get_label()).endswith((": model", STORED_FIT)):
             return 0  # its dots name no turn, and Matplotlib reports them as "--"
         for get, names in zip(("linestyle", "marker", "hatch"), marks, strict=True):
             mark = getattr(artist, f"get_{get}", lambda: None)()
@@ -2050,6 +2115,7 @@ def _default_footer(
     model_name: str | None,
     rate_unit: str | None,
     fits: Sequence[LayerFit] = (),
+    without_fit: Sequence[SeriesWithoutFit] = (),
 ) -> str:
     """Return the default footer of a figure (#946, [`tether.analysis.footer`][])."""
     from tether.analysis import footer  # noqa: PLC0415
@@ -2073,6 +2139,7 @@ def _default_footer(
             model_type=model_type,
             n_states=n_states,
             fits=fits,
+            without_fit=without_fit,
         )
     )
 
@@ -2350,7 +2417,9 @@ def compose_plot(
 
     A plot that reads a model reads ``model_name`` with ``states`` for each series, or the
     ``model`` that each series names (#2225). A series with a molecule that its model does not
-    hold is named with the count in ``warnings``, and no other model is read for it.
+    hold is named with the count in ``warnings``, and no other model is read for it. The
+    histogram with model Gaussians leaves such a molecule out, and with ``model_name`` its setting
+    ``only_fitted`` can count it (#2638).
     """
     spec = plot_spec(plot_id)
     given = check_settings(plot_id, settings) if settings else {}
@@ -2382,6 +2451,8 @@ def compose_plot(
     staleness: tuple[SeriesStaleness, ...] = ()
     warnings: tuple[str, ...] = ()
     fits: tuple[LayerFit, ...] = ()
+    without_fit: tuple[SeriesWithoutFit, ...] = ()
+    only_fitted = own or given.get("only_fitted", True)
     elsewhere: list[int | None] = []
     for entry in series:
         try:
@@ -2415,6 +2486,14 @@ def compose_plot(
             if own:
                 of_plot = {k: options[k] for k in spec.states}
                 fits = _layer_fits(project, series, of_plot, include_rejected=include_rejected)
+            elif spec.id == _OVERLAY:
+                without_fit = _without_fit(
+                    project,
+                    series,
+                    str(model_name),
+                    include_rejected=include_rejected,
+                    counted=not only_fitted,
+                )
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
@@ -2429,7 +2508,8 @@ def compose_plot(
             return PlotOutcome(plot_id, missing=missing, staleness=staleness)
         warnings = tuple(lacking)
         if spec.id == "population_model_gaussian_overlay":
-            warnings = (*warnings, *_overlay_warnings(staleness))
+            unfitted = (entry.warning() for entry in without_fit if entry.n_without_fit)
+            warnings = (*warnings, *unfitted, *_overlay_warnings(staleness))
         warnings = (
             *warnings,
             *(
@@ -2481,6 +2561,8 @@ def compose_plot(
         drawn_with["rate_unit"] = "frame" if dt is None else "s"
     if "intervals" in drawn_with:
         drawn_with["intervals"] = intervals
+    if spec.id == _OVERLAY:
+        drawn_with["only_fitted"] = only_fitted
     words = {"bins": _BIN_KEYWORDS.get(plot_id, ("",))[0]}
     options["keywords"] = {
         words.get(name, name): value
@@ -2497,8 +2579,8 @@ def compose_plot(
     for entry, reads, n_elsewhere in zip(series, model_options, elsewhere, strict=True):
         extra: dict[str, Any] = {"include_stale": entry.include_stale} if spec.needs_model else {}
         extra.update(reads)
-        if own and spec.id == _OVERLAY:
-            extra["only_fitted"] = True
+        if spec.id == _OVERLAY:
+            extra["only_fitted"] = only_fitted
         if dt is not None:
             extra["dt"] = dt
         if include_rejected:
@@ -2535,6 +2617,7 @@ def compose_plot(
                     given_replicates,
                     _model_of(entry, model_name),
                     include_rejected=include_rejected,
+                    only_fitted=only_fitted,
                 )
                 for entry, (_, result), given_replicates in zip(
                     series, results, assigned, strict=True
@@ -2604,6 +2687,7 @@ def compose_plot(
         model_name=model_name,
         rate_unit=drawn_with.get("rate_unit"),
         fits=fits,
+        without_fit=without_fit,
     )
     _plot_export().set_figure_footer(figure, footer, drawn_with["footer"])
     _plot_export()._set_display(
@@ -2625,6 +2709,7 @@ def compose_plot(
         footer=footer,
         intervals=tuple(found),
         fits=fits,
+        without_fit=without_fit,
     )
 
 
@@ -2682,7 +2767,7 @@ def region_molecules(
                 keys,
                 include_stale=entry.include_stale,
                 include_rejected=outcome.include_rejected,
-                only_fitted=entry.model is not None,
+                only_fitted=outcome.settings["only_fitted"],
             )
         else:
             options = {"model_name": model_name, "include_stale": entry.include_stale}

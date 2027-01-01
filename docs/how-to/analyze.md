@@ -431,10 +431,38 @@ come from the fit of every molecule the model was fitted on, the stale ones too.
 series has stale molecules, a warning above the figure says so. The histogram under the curves
 leaves the stale molecules out unless you check the box.
 
+The same histogram also leaves out the
+[molecules that have no fit](#the-molecules-under-the-model-gaussians).
+
 A series can be all stale, with its box unchecked. Then the plot cannot be drawn, and the
 section says why. The series still says how many it left out in **Layers**.
 
 The better fix is to [fit the stale molecules again](idealize.md#after-you-change-the-project).
+
+### The molecules under the model Gaussians
+
+**FRET-efficiency histogram with model Gaussians** draws the curves of a fit over a histogram. A
+series can hold molecules that the fit does not have, for example molecules that you accepted after
+the fit. The histogram leaves them out, as the other plots of a fit do. A line above the figure then
+gives their number, for example:
+
+```text
+Layer 'All molecules': 4 of its 6 molecule(s) have no fit in the model 'vbconhmm'. The histogram leaves them out.
+```
+
+The footer and the provenance file give the number too. In the provenance file, the keys of each
+series are `without_fit_excluded` and `without_fit_included`. To get these molecules into the plot,
+[fit them](#fit-the-molecules-a-plot-needs).
+
+The curve has the name `Stored fit; not refit to displayed layer.` in the legend. It always describes
+all the molecules of the fit, and a series can hold only some of them. For example, one fit has the
+molecules of WT and Mutant, and the plot has the series WT only. The histogram then shows WT, and the
+curve shows the two together. To compare a series with a fit of its own molecules,
+[use a model for each layer](#a-model-for-each-layer).
+
+A composition that you saved before Tether left these molecules out keeps its numbers. Its histogram
+counts them, and the line above the figure and the footer say so. To leave them out of such a plot,
+choose **Reset plot settings**. This also resets the other settings of the plot.
 
 ### Export the figure
 
@@ -508,6 +536,7 @@ version 6. One that draws rejected molecules has format version 7.
 
 Each composition of a plot that reads an idealization model has format version 8. One with error
 bars over replicates has format version 9. One with a model for each layer has format version 10.
+A new one of the histogram with model Gaussians, with one model for all layers, has format version 11.
 
 An older Tether refuses a version that it does not know.
 

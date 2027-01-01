@@ -207,7 +207,7 @@ The builder's save and open (#1438) need a file form of a whole composition, whi
 above does not fix. It is this:
 
 - A composition file is one JSON object with exactly six keys: `format`
-  (`"tether-plot-composition"`), `version` (an integer, `1` to `10`), `plot` (the `id` of a registry
+  (`"tether-plot-composition"`), `version` (an integer, `1` to `11`), `plot` (the `id` of a registry
   entry), `project_path` (the resolved project the plot reads), `series` and `parameters`. It
   holds no trace data. `series` is the layer list in drawing order; each entry is `label` and
   `selection`: the `SavedSelection` form above, or `null` for every molecule of the project.
@@ -303,6 +303,23 @@ above does not fix. It is this:
   different models. A model that lacks a molecule of its series does not draw it, and no other model
   is read in its place. A composition that is taken to another project leaves the `fit` of each series
   out. The command line has no option for this form, but `open-composition` and `tether plot` read it.
+- **Version 11 (amended 2027-01-01, #2638)** keeps which molecules the histogram with model Gaussians
+  counts: `settings` gains `only_fitted`, `true` or `false`, for that plot alone. Until this version,
+  the histogram counted every molecule of a series, also one that the model does not hold, and nothing
+  said so. The maintainer chose on 2027-01-01 that old plots keep their numbers and that new plots
+  leave these molecules out ([ADR-0042](0042-a1-model-gaussian-overlay.md)).
+    - A save writes version 11, with `true`, for each new composition of that plot with one model for
+      all series, also when each molecule has a fit. An older Tether refuses the file, because it
+      would draw the other histogram. A version-11 file of that form without the setting is refused.
+    - A file of version 1 to 10 has no such setting, and it reads as `false`. A save of it keeps the
+      lowest of those versions that holds it, so an older Tether still opens it. A file of version 1 to
+      10 with the setting is refused.
+    - With `true` and with `false`, a warning, the footer and the provenance file give the number of
+      these molecules, and say whether the histogram counts them.
+    - A composition with a model for each series has no such setting. A series never counts a molecule
+      that its own model lacks (version 10).
+    - The parameters and the series entries are those of version 10. The command line has no option for
+      the setting. In the application, **Reset plot settings** sets it to `true`.
 - Opening checks each series against the project: a series whose project cannot be found, or
   that names a molecule the project does not have, is named with what is missing and is left
   out of the layer list. It is never drawn from a guess. The builder reads one project, so a
