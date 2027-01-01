@@ -1279,8 +1279,8 @@ class FigureExportDialog:
     """The dialog of *Export figure…*: the name of the files, and whether to add the data (#1313).
 
     ``proposed`` is the folder and the name that it opens with. A name typed without a folder
-    goes to the folder of ``proposed``. **Export** is off while there is no name, and while the
-    folder does not exist. The dialog writes nothing.
+    goes to the folder of ``proposed``. **Export** is off while there is no name, while the
+    destination is itself a folder, and while its folder does not exist. The dialog writes nothing.
     """
 
     def __init__(self, proposed: Path, *, parent: QtWidgets.QWidget | None = None) -> None:
@@ -1372,12 +1372,16 @@ class FigureExportDialog:
 
     def _sync(self) -> None:
         path = self.path()
-        ready = path is not None and os.path.isdir(path.parent)  # False when it cannot be read
-        self._ok.setEnabled(ready)
+        refusal = ""
         if path is None:
-            text = "Give a name for the files."
-        elif not ready:
-            text = "This folder does not exist."
+            refusal = "Give a name for the files."
+        elif os.path.isdir(path):  # the files would go beside the folder, not into it
+            refusal = "This is a folder. Add a name for the files."
+        elif not os.path.isdir(path.parent):  # also when it cannot be read
+            refusal = "This folder does not exist."
+        self._ok.setEnabled(not refusal)
+        if refusal:
+            text = refusal
         elif self._data_box.isChecked():
             text = "Saves PDF, SVG and PNG files, a provenance file, and the data as CSV files."
         else:

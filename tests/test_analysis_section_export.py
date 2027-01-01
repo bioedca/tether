@@ -294,6 +294,9 @@ def test_the_dialog_says_what_it_saves_and_browse_fills_the_destination(
         dialog.destination.setText(nameless)
         assert not dialog.ok_button.isEnabled() and dialog.path() is None
         assert dialog.files_text == "Give a name for the files."
+    dialog.destination.setText(str(tmp_path))  # a folder, so the files would go beside it
+    assert not dialog.ok_button.isEnabled()
+    assert dialog.files_text == "This is a folder. Add a name for the files."
     dialog.destination.setText(str(tmp_path / "absent" / "fig"))
     assert not dialog.ok_button.isEnabled()
     assert dialog.files_text == "This folder does not exist."
