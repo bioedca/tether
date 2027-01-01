@@ -8,6 +8,7 @@ caller gets, and a CSV file assigns the movies to biological replicates.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 from pathlib import Path
@@ -20,10 +21,11 @@ from test_analysis_sets import OWNER, _edit, _store  # noqa: E402, PLC2701
 from test_scan import _bytes, _two_conditions  # noqa: E402, PLC2701
 from tether.cli import main  # noqa: E402
 from tether.imaging.extract import read_molecules  # noqa: E402
-from tether.project import Project, lock  # noqa: E402
+from tether.project import Project, jobs, lock  # noqa: E402
 from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project.correction_states import Actor, AnalysisMode  # noqa: E402
 from tether.project.labels import reject  # noqa: E402
+from tether.project.readiness import read_project_readiness  # noqa: E402
 from tether.services import analysis_sets as service  # noqa: E402
 from tether.services import recipe  # noqa: E402
 from tether.services.base import RequestRefused  # noqa: E402
@@ -229,6 +231,101 @@ def test_a_group_takes_conditions_of_two_projects_and_gives_them_back(two, capsy
     assert "nothing changed" in capsys.readouterr().out
     assert main([*base, "both", *choice, "--from", str(other), "--remove"]) == 0
     assert _set(path).definition.groups == {}
+
+
+def test_edit_changes_the_settings_that_it_names_and_no_other(two, capsys) -> None:
+    path, _, ref = two
+    before = _set(path).definition
+    argv = ["set", "edit", str(path), "WT"]
+    assert main([*argv, "--name", "35 pM", "--scope", "per-movie", "--not-kinetic", *ME]) == 0
+    assert "changed the set" in capsys.readouterr().out
+    after = _set(path)
+    changes = {"name": "35 pM", "scope": sets.SetScope.PER_MOVIE, "kinetic": False}
+    assert after.definition == dataclasses.replace(before, **changes)
+    assert after.saved_by == Actor.person("A. Curator")
+    argv[3] = "35 pM"
+    assert main([*argv, "--kinetic", "--filter", "accepted", "--mode", "corrected"]) == 0
+    now = _set(path).definition
+    assert (now.kinetic, now.molecule_filter, now.mode) == (True, "accepted", "corrected")
+    assert now.members == before.members and ref in now.references
+
+    capsys.readouterr()
+    assert main([*argv, "--kinetic"]) == 0
+    assert "nothing changed" in capsys.readouterr().out
+    assert "give a new name or a new setting" in _refused(capsys, *argv)
+    assert main(["set", "create", str(path), "other", "--mode", "apparent"]) == 0
+    assert "with the name 'other'" in _refused(capsys, *argv, "--name", "other")
+
+
+def test_relink_gives_a_moved_project_its_new_path(two, tmp_path, capsys) -> None:
+    path, other, ref = two
+    assert main(["set", "freeze", str(path), "WT"]) == 0
+    moved = other.rename(other.with_name("moved.tether"))
+    argv = ["set", "relink", str(path), "WT", "--from", str(other)]
+    wrong = _store(tmp_path / "day3", "three")[0].path
+    assert "three.tether" in _refused(capsys, *argv, str(wrong))
+    revision = _set(path).revision
+    assert main([*argv, str(moved)]) == 0
+    assert "linked moved.tether again" in capsys.readouterr().out
+    assert sets.read_project_links(path)[ref].path == moved
+    assert _set(path).revision == revision  # the members and the versions are the same
+    own = ["set", "relink", str(path), "WT", "--from", str(path), str(moved)]
+    assert "stores the set" in _refused(capsys, *own)
+
+
+def test_show_counts_each_movie_and_each_condition_of_each_project(two, capsys) -> None:
+    path, other, ref = two
+    _edit(path, "molecules", condition_id=["c1", "c1", "c2", "c2"])
+    table = read_molecules(path)
+    keys = [k.decode() for k in table["molecule_key"]]
+    assert main(["set", "remove", str(path), "WT", "--molecule", keys[0]]) == 0
+    assert main(["set", "group", str(path), "WT", "both", "--condition", "c2"]) == 0
+    reject(path, keys[1])
+
+    (shown,) = service.run_show(service.SetShowRequest(project=str(path), analysis_set="WT")).sets
+    here, there = shown.projects
+    assert (here.ref, there.ref, there.path) == (OWNER, ref, other)
+    assert (here.n_members, here.state, here.unavailable) == (3, "APPARENT_REVIEW", None)
+    assert [(m.name, m.n_molecules, m.n_members, m.n_taken) for m in here.movies] == [
+        ("mov-one", 4, 3, 2)
+    ]
+    assert [
+        (c.condition_id, c.group, c.n_molecules, c.n_members, c.n_taken) for c in here.conditions
+    ] == [
+        ("c1", "", 2, 1, 0),
+        ("c2", "both", 2, 2, 2),
+    ]
+    capsys.readouterr()
+    assert main(["set", "show", str(path), "WT", "--json"]) == 0
+    (document,) = json.loads(capsys.readouterr().out)["analysis_sets"]
+    assert document["counts"][0]["movies"][0]["n_taken"] == 2
+
+    other.rename(other.with_name("away.tether"))
+    (shown,) = service.run_show(service.SetShowRequest(project=str(path), analysis_set="WT")).sets
+    assert shown.projects[1].n_members == 4
+    assert "not at its stored path" in shown.projects[1].unavailable
+    (listed,) = service.run_show(service.SetShowRequest(project=str(path))).sets
+    assert listed.projects == ()
+
+
+def test_status_counts_the_sets_and_their_versions(two, capsys) -> None:
+    path, _, _ = two
+    stage = read_project_readiness(path).stage("analysis_sets")
+    assert (stage.state, stage.detail) == ("in_progress", "1 set, no frozen version")
+    require = ["status", str(path), "--require", "analysis_sets"]
+    assert main(require) == 3
+    assert main(["set", "freeze", str(path), "WT"]) == 0
+    assert main(require) == 0
+    stage = read_project_readiness(path).stage("analysis_sets")
+    assert (stage.state, stage.detail, stage.action) == ("ready", "1 set, 1 frozen version", "")
+
+    with (project := Project(path)).write_lock():  # a movie of the version has new traces
+        jobs.set_stale_marks(project, "trace_generation", "mov-one", "new")
+    readiness = read_project_readiness(path)
+    stage = readiness.stage("analysis_sets")
+    assert stage.state == "stale"
+    assert "freeze the analysis set again" in stage.action
+    assert readiness.next_step.stage != "analysis_sets"  # a project can be complete with no set
 
 
 # --- the replicate table ------------------------------------------------------------------------
