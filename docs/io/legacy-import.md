@@ -1,74 +1,62 @@
 ---
-description: "Analyze an acquisition that Deep-LASI already processed in Tether, without extracting the traces from the movie again."
+description: "What Tether reads from each file of a Deep-LASI analysis, how it converts the coordinates and the correction factors, and which project each set of files gives."
 ---
 
 # Legacy Deep-LASI import
 
-**Who this page is for.** A lab scientist who has an acquisition that Deep-LASI already
-processed and who wants to analyze it in Tether without extracting the traces again. It
-assumes you have a Deep-LASI export and know its file types. It does not assume you know
-Tether's code.
+**Who this page is for.** You import a Deep-LASI data set into Tether. You want to know what
+Tether reads from each file, and which project the files give. The page assumes that you know the
+file types of Deep-LASI. It does not assume that you know the code of Tether.
 
-Tether re-analyzes an existing **Deep-LASI** acquisition *without [re-extracting](../pipeline.md#extract) the movie*.
-The import path reads the legacy file set — the raw movie, the
-[`TIRFdata`](../glossary.md#tirfdata-mcos-refs)
-[`.tdat`](../glossary.md#tmap-tdat), the `DeepLASI_MAT_export_*.mat`, the
-`…-donc-accc-w.txt`, and the tMAVEN [SMD](../glossary.md#smd) —
-recovers the per-molecule coordinates and pre-integrated traces, applies the Deep-LASI →
-Tether correction-factor remap, and writes a `.tether` project file.
+This page is a reference. For the steps, see
+[Import a Deep-LASI data set](../how-to/import-deep-lasi.md). The last section,
+[For contributors](#for-contributors), names the modules, the functions and the tests.
 
-Whether that project is **round-trip-ready** (linked to a movie, browsable/curatable with
-spot & overlap views) or **analysis-only** (idealization, histograms, TDP, kinetics — but
-no movie round-trip) is decided by *which files are present*, and above all by whether any
-of them carries pixel coordinates. This page is the single reference that ties that decision
-to the on-disk formats (the **coordinate-availability matrix**), the
-**correction-factor remap**, and the shipped module behind each stage.
+Tether analyzes an existing **Deep-LASI** acquisition *without [extracting](../pipeline.md#extract)
+the movie again*. It reads the coordinates and the integrated traces of each molecule from the files.
+Then it converts the correction factors and writes a `.tether` project file.
 
-> **Where the behavior actually lives.** Every claim below is asserted by a committed test
-> (the "Evidence" column), which the 3-OS CI `test` matrix runs headlessly. This page
-> **consolidates** those behaviors into one reference; it does not replace the tests. Import
-> is deliberately layered: `tether.io.*` readers never write a project file, `tether.project.*`
-> writers never touch HDF5 directly (they drive the schema writers, whose file layout only ever grows), and the
-> `tether.gui.*` wizard only orchestrates — so `schema-guard` stays green across the whole
-> path.
+The files that are present decide between two kinds of project:
 
-This page is the **input** half of the story. Its counterpart,
-[Exports — what Tether writes out](../reference/exports.md), documents everything Tether
-writes *back* out: the molecule-table CSV column-by-column, the Deep-LASI `…-donc-accc-w.txt`
-matrix on the write side, the subset `.tether`, the plot exports, and the provenance
-file every one of them carries.
+- **Round-trip-ready**: the project is linked to its movie and holds the coordinates.
+- **Analysis-only**: the project holds traces alone.
+
+[Exports](../reference/exports.md) is the counterpart of this page. It describes each file that
+Tether writes.
 
 ## Coordinate-availability matrix
 
-Of the five legacy artifacts, **only the `.tdat` (`ParticlesColocalized`) and the `.mat`
-(`fret_pairs`) carry pixel coordinates**; the `.txt` and the tMAVEN SMD carry intensities
-only. Full round-trip re-analysis therefore requires the `.tdat` *or* the
-`.mat` for coordinates — plus, in the shipped pipeline, the `.mat` as the trace source and
-the movie to link molecules to pixels.
+Of the five legacy files, **only the `.tdat` and the `.mat` carry pixel coordinates**. The `.txt`
+and the tMAVEN [SMD](../glossary.md#smd) carry intensities only. A round-trip-ready project needs the
+movie and the `.mat`. The `.tdat` is optional.
 
-| Legacy file | Format | Pixel coordinates | Intensity traces | Role in reconstruction |
+| Legacy file | Format | Pixel coordinates | Intensity traces | Role in the import |
 |---|---|---|---|---|
-| Movie `*.tif` | big-endian multi-page TIFF | — (pixels only) | — (raw movie) | Links molecules to pixels; SHA-256 seeds every `molecule_key`; makes crops re-cacheable |
-| `*.tdat` | MATLAB v7.3 (HDF5, MCOS) | **✓** `ParticlesColocalized` (donor = reference channel, acceptor = the one other colocalized channel) | not read by the shipped decode | Preferred *native* coordinates + remapped α/γ + detection mode + embedded movie reference |
-| `DeepLASI_MAT_export_*.mat` | MATLAB v5 | **✓** `fret_pairs` → `donor_xy` / `acceptor_xy` | **✓** raw / background-subtracted / background, donor + acceptor | **Mandatory trace source**; baseline coordinates when no `.tdat` |
-| `…-donc-accc-w.txt` | whitespace text | — | **✓** background-subtracted only | Analysis-only trace source |
-| tMAVEN SMD `*.hdf5` | SMD-HDF5 (Appendix D) | — (Tether's coordinate superset is dropped on a standalone-tMAVEN round-trip) | **✓** background-subtracted + curated subset | Analysis-only source; intensity-matched back to coordinates when a coordinate source is present |
+| Movie `*.tif` | big-endian multi-page TIFF | — (pixels only) | — (raw movie) | Links the molecules to the movie. Its SHA-256 is part of the key of each molecule. |
+| [`*.tdat`](../glossary.md#tmap-tdat) | MATLAB v7.3 (HDF5, [MCOS](../glossary.md#tirfdata-mcos-refs)) | **✓** `ParticlesColocalized` (donor = reference channel, acceptor = the one other colocalized channel) | not read | The preferred *native* coordinates, the α and γ, and the detection mode. |
+| `DeepLASI_MAT_export_*.mat` | MATLAB v5 | **✓** `fret_pairs` | **✓** raw, background-subtracted and background, donor and acceptor | **The mandatory trace source.** The coordinates when there is no `.tdat`. |
+| `…-donc-accc-w.txt` | whitespace text | — | **✓** background-subtracted only | The trace source of an analysis-only project. |
+| tMAVEN SMD `*.hdf5` | SMD-HDF5 | — (standalone tMAVEN drops the coordinates that Tether adds) | **✓** background-subtracted, and the curated subset | The trace source of an analysis-only project. In a round-trip-ready project, it gives the curated selection. |
 
-Coordinates are always **recovered, never re-detected** — but the two sources store them
-differently. The `.mat` `fret_pairs` is MATLAB 1-based `[x = col, y = row]`, so
-`read_deeplasi_mat` simply subtracts 1 to reach Tether's 0-based `[x, y]`. The `.tdat`
-`ParticlesColocalized` (findColoc) is MATLAB 1-based `[row, col] = [y, x]` (inherited from
-`findPart.m`, `XY = [ty, tx]`), so `read_tdat` *flips* the axes to `[x = col, y = row]` and
-*then* subtracts 1 — that axis flip was a real correctness fix caught by the
-registration validation during development (the earlier no-flip assumption put row into x). Forgetting the `-1`,
-or the flip, misplaces every molecule.
+Tether always **recovers the coordinates and never detects them again**. The two sources store them
+in different ways:
+
+- The `fret_pairs` of the `.mat` are MATLAB 1-based `[x = col, y = row]`. Tether subtracts 1 to get
+  its 0-based `[x, y]`.
+- The `ParticlesColocalized` of the `.tdat` are MATLAB 1-based `[row, col] = [y, x]`. Tether *flips*
+  the axes to `[x = col, y = row]` and *then* subtracts 1.
+
+Without the `-1`, or without the flip, each molecule is in the wrong place.
+
+Tether uses the `.tdat` coordinates only when they match the molecules of the `.mat` one to one. When
+the numbers of molecules differ, it uses the coordinates of the `.mat` and shows a warning. It never
+invents a match.
 
 ## Correction-factor remap
 
-Deep-LASI stores the leakage and direct-excitation factors under the *opposite* Greek
-letters from Tether's field-standard convention. The importer remaps them on the way in
-(`tether.io.tdat.remap_correction_factors`), applying the accurate-FRET correction order
-**background → α → δ (= 0) → γ**.
+Deep-LASI stores the leakage factor and the direct-excitation factor under the *opposite* Greek
+letters. Tether uses the standard names of the field, and it changes the names during the import. The
+order of the corrections is **background → α → δ (= 0) → γ**.
 
 | Physical factor | Tether | Deep-LASI field | On import |
 |---|---|---|---|
@@ -76,18 +64,92 @@ letters from Tether's field-standard convention. The importer remaps them on the
 | **Direct excitation** of acceptor (additive) | **δ** | `Alpha` | forced inert **0** (its estimator needs the ALEX acceptor-under-acceptor channel) |
 | **Detection / QY ratio** (multiplicative) | **γ** | `Gamma` | applied |
 
-> **The naming is inverted — this is the load-bearing trap.** Deep-LASI's stored `Beta` is
-> the leakage that Tether calls **α**, and Deep-LASI's stored `Alpha` is direct excitation,
-> which Tether calls **δ** and forces to 0 in the single-laser 2-color scheme. The remap must
-> never pass Deep-LASI `Alpha` through as Tether α, and never fold `Beta` into γ — either
-> mistake silently drops a real leakage correction and shifts every imported FRET efficiency
-> (ADR-0008). The raw Deep-LASI values survive on
-> `TdatCorrections.deeplasi_alpha` / `deeplasi_beta` / `deeplasi_gamma` so the remap stays
-> auditable. When γ is unavailable or ≤ 0 (e.g. the Cy3-only calibration sample, whose
-> `DefaultGamma = 0`), the project falls back to the **apparent-E substrate** rather than a
-> fabricated factor or a NaN efficiency (ADR-0003).
+> **The naming is inverted. Read each factor by its meaning, not by its letter.** The `Beta` of
+> Deep-LASI is the leakage that Tether calls **α**. The `Alpha` of Deep-LASI is direct excitation.
+> Tether calls it **δ** and sets it to 0 in the single-laser two-color scheme.
+>
+> A wrong mapping drops a real leakage correction and shifts every imported FRET efficiency
+> ([ADR-0008](../adr/0008-correction-factor-remap.md)). So Tether never uses `Alpha` as its α,
+> and it never puts `Beta` into γ.
 
-## The import pipeline at a glance
+γ can be unavailable, or 0 or less. An example is a Cy3-only calibration sample, whose `DefaultGamma`
+is 0. The project then keeps [apparent E](../glossary.md#apparent-e). Tether does not invent a factor
+and does not write a NaN efficiency ([ADR-0003](../adr/0003-apparent-e-never-nan.md)).
+
+## Round-trip vs analysis-only
+
+| | Round-trip | Analysis-only |
+|---|---|---|
+| Requires | movie + `.mat` (+ optional `.tdat`) | `.txt`, or an SMD beside another file of its acquisition |
+| Coordinates | recovered from the `.tdat` or the `.mat` | none (stored as NaN) |
+| Movie link | yes | none |
+| Trace layers | background-subtracted + raw + background | background-subtracted only |
+| Correction factors | α and γ of the `.tdat` | none |
+| Curated selection | a provisional label for each molecule that the SMD holds | none (the SMD *is* the curated subset) |
+| Mark on each molecule | none | the tag `round-trip-unavailable` |
+| Available | idealization, histograms, TDP, kinetics, and the view of the movie | idealization, histograms, TDP, kinetics |
+| Not available | the spots on the movie and the image of the overlap view | the movie, the spots and the overlap view |
+
+**A movie with a `.tdat` and no `.mat` gives no project.** Such a set has coordinates, but Tether reads
+no traces from a `.tdat`. The import skips it. The same is true of a `.tdat` alone.
+
+### Round-trip reconstruction
+
+Tether copies the traces of the `.mat` and does not integrate them again. It links the project to the
+movie ([ADR-0045](../adr/0045-deeplasi-round-trip-reconstruction.md)). The movie must have the same number of frames as the traces.
+
+Three things stay different from a project that Tether extracted:
+
+- The project does not record where each channel is in the frame. So the application shows the movie
+  without the spots.
+- The 21×21 image patches hold zeros. So the image of the overlap view is black.
+- The categories that Deep-LASI gave each molecule are not read. Tether does not fill this gap with a
+  guess.
+
+An SMD beside the `.mat` holds the molecules that were selected in Deep-LASI or tMAVEN. Tether finds
+each one by its exact intensities and not by its row. It writes a **provisional** accept label for it.
+The weight of that label is `w₀/(1 + n_human)`, so it decreases as you label more molecules. It is not
+a decision of a curator. The molecule stays undecided until you accept or reject it.
+
+### Analysis-only import
+
+Tether reads the background-subtracted traces from the SMD, or from the `.txt` when there is no SMD
+([ADR-0046](../adr/0046-analysis-only-smd-import.md)). The coordinates are absent, and Tether never
+writes a false `[0, 0]`. When you open the project, the status bar shows:
+
+```text
+coordinates and patches absent; movie round-trip and spot/overlap views unavailable
+```
+
+### The wizard, and opening a project live
+
+**Import → Deep-LASI bundle…** in the **Prepare** section opens the wizard **Deep-LASI re-analysis**.
+[Import a Deep-LASI data set](../how-to/import-deep-lasi.md) gives its steps.
+
+The wizard reads the names of the files and proposes one mode for each acquisition:
+
+1. **Reconstruct (round-trip)**, when there is a movie and a `.mat`.
+2. **Analysis-only**, when there is an SMD or a `.txt`.
+3. **Skip**, when there is neither.
+
+By default, each reconstructed acquisition goes into one new project. You can also write one project for
+each acquisition. An analysis-only acquisition always gets a project of its own
+([ADR-0117](../adr/0117-a-movie-is-appended-to-a-project-once-under-its-writer-lock.md)).
+
+If one acquisition fails, the wizard goes on with the next one. It reports the result of each.
+When it wrote exactly one project, Tether opens that project. If the project cannot open, the project
+that was open stays open.
+
+## For contributors
+
+This section is for a person who changes the import. Each behavior below has a committed test, which CI
+runs on three operating systems. The table names the tests, and this page does not replace them.
+
+The import has layers. The `tether.io.*` readers never write a project file. The `tether.project.*`
+writers never use HDF5 directly. They call the schema writers, whose file layout only grows. The
+`tether.gui.*` wizard only controls the run.
+
+### The import pipeline at a glance
 
 | Stage | Tether module / entry point | Produces | Evidence |
 |---|---|---|---|
@@ -101,143 +163,162 @@ letters from Tether's field-standard convention. The importer remaps them on the
 
 ### Intake + pairing
 
-`discover_acquisitions(directory)` scans a folder **by filename only** (no contents are
-read), classifies each file by its *final* suffix, and groups the `.tif` / `.tdat` / `.mat`
-/ `.txt` of one acquisition under their shared `parse_filename(...).stem` — the parser
-strips the Deep-LASI prefixes, the glued mid-name source `.tif<timestamp>`, and the
-`-donc-accc-w` suffix so all four canonicalize to the same key. `.tmap` maps attach as
-`shared_maps` to every acquisition of the matching condition; an SMD `.hdf5` attaches by
-exact stem, else by an *unambiguous* video index, otherwise it lands in
-`DiscoveryResult.unpaired`. Each `AcquisitionFileSet` exposes `has_coordinate_source`
-(`.tdat` or `.mat`), `round_trip_available` (movie **and** a coordinate source), and
-`analysis_only`.
+`discover_acquisitions(directory)` scans a folder **by filename only**. It reads no contents. It
+classifies each file by its *final* suffix, and puts the `.tif`, `.tdat`, `.mat` and `.txt` of one
+acquisition together.
 
-The `.mat` `movie_name` and the `.tdat` `Channel.FilePath` supply an *embedded* movie
-reference; `verify_movie_reference` cross-checks it against the grouped movie **by basename,
-case-insensitively** (a Windows path recorded in a `.mat` still matches on a POSIX CI
-runner). The reference readers are best-effort — a missing or unreadable export degrades to
-"no reference" and pairing rests on the stem alone, so intake never fails the whole scan on
-one bad file.
+The key of the group is `parse_filename(...).stem`. The parser removes three things, so that all four
+files give the same key:
+
+- the Deep-LASI prefixes,
+- the source `.tif<timestamp>` inside the name,
+- the `-donc-accc-w` suffix.
+
+The other file types join a group:
+
+- A `.tmap` map joins every acquisition of the matching condition, as `shared_maps`.
+- An SMD `.hdf5` joins by its exact stem, else by an *unambiguous* video index. If neither matches, it
+  goes into `DiscoveryResult.unpaired`. An SMD never makes a group of its own.
+
+Each `AcquisitionFileSet` has three properties. `has_coordinate_source` is true with a `.tdat` or a
+`.mat`. `round_trip_available` needs a movie **and** a coordinate source. `analysis_only` is true with no
+coordinate source.
+
+The `.mat` `movie_name` and the `.tdat` `Channel.FilePath` hold an *embedded* movie reference.
+`verify_movie_reference` compares it with the movie of the group **by basename, case-insensitively**. So a
+Windows path in a `.mat` also matches on Linux and macOS. The wizard and `tether deeplasi-import` do not
+call this check yet.
+
+The readers of the reference return no reference for a missing or unreadable export. The pairing then
+uses the stem alone. So one bad file never stops the scan.
 
 ### TIRFdata decode
 
-A `.tdat` is a MATLAB v7.3 (HDF5) file whose `TIRFdata` class instances live in the opaque
-`#subsystem#/MCOS` blob. `read_tdat` recovers exactly what import needs: the
-`ParticlesColocalized` coordinates (rows kept only where a molecule is colocalized in every
-participating channel, so donor and acceptor rows stay index-aligned), the
-`DefaultAlpha/Beta/Gamma` scalars **remapped** to Tether naming, the particle-detection mode
-(`wavelet` / `intensity` / `bandpass` / `zmw`; the local-variance mode, which Deep-LASI
-itself cannot run, is *refused* with a `ValueError` rather than silently mis-detected), and the embedded movie reference. Coordinate
-and correction decoding are MCOS-independent; only the detection threshold and movie
-reference need the MCOS graph and are decoded best-effort (a `None` there is normal, not an
-error). Tether reads both MCOS metadata versions: 4 (the laboratory files) and 3 (the public
-Deep-LASI files). The shipped decode deliberately does **not** read the `.tdat`'s per-molecule
-series, image patches, masks, `FrameTime`, HMM states, or categories.
+A `.tdat` is a MATLAB v7.3 (HDF5) file. Its `TIRFdata` class instances are in the opaque
+`#subsystem#/MCOS` blob. `read_tdat` recovers what the import needs:
+
+- The `ParticlesColocalized` coordinates. It keeps a row only where a molecule is colocalized in every
+  participating channel. So the donor rows and the acceptor rows stay aligned by index.
+- The `DefaultAlpha`, `DefaultBeta` and `DefaultGamma` scalars. `tether.io.tdat.remap_correction_factors`
+  **remaps** them to the names of Tether. `TdatCorrections` keeps the raw values as `deeplasi_alpha`,
+  `deeplasi_beta` and `deeplasi_gamma`, so that you can check the remap.
+- The particle-detection mode: `wavelet`, `intensity`, `bandpass` or `zmw`. It *refuses* the
+  local-variance mode with a `ValueError`. Deep-LASI itself cannot run that mode.
+- The embedded movie reference.
+
+The axis order of `ParticlesColocalized` comes from `findPart.m` (`XY = [ty, tx]`). The registration
+validation found this order during development. An earlier version assumed no flip and put the row into x.
+
+The decoding of the coordinates and the corrections does not depend on MCOS. Only the detection threshold
+and the movie reference need the MCOS graph. A `None` for one of these two is normal and not an error.
+
+Tether reads both MCOS metadata versions: 4 (the laboratory files) and 3 (the public Deep-LASI files).
+
+The decode does **not** read these parts of the `.tdat`:
+
+- the series of each molecule,
+- the image patches and the masks,
+- `FrameTime`,
+- the HMM states and the categories.
 
 ### Coordinate recovery + SMD cross-check
 
-`recover_coordinates(tdat=…, mat=…, prefer=…)` unifies the two coordinate sources into one
-`RecoveredCoordinates` model (donor/acceptor `(N, 2)` in acquisition-molecule order), tagged
-with the source actually used. From a `.tdat` it takes donor = the reference channel and
-acceptor = the single other colocalized channel (two-color only — one or three-plus
-channels raise). From a `.mat` it uses `donor_xy` / `acceptor_xy` directly. The two sources
-are **not** cross-validated (the `.mat` is often a curated slice with a different molecule
-count).
+`recover_coordinates(tdat=…, mat=…, prefer=…)` gives one `RecoveredCoordinates` model for the two sources.
+It holds the donor and the acceptor as `(N, 2)`, in the molecule order of the acquisition. It also names
+the source that it used.
 
-Because tMAVEN may subset or reorder molecules by its selection mask, an SMD's row order is
-not trusted: `match_smd_to_coordinates` re-resolves each SMD trace to its acquisition
-molecule by **exact intensity matching** against index-aligned reference traces, then attaches
-the recovered coordinates; unmatched rows are reported (`mapping = -1`, `[nan, nan]`), never
-guessed. The reference traces and the SMD must be the *same kind* of series — a Deep-LASI SMD
-stores the **background-subtracted** `-donc-accc-w` intensities, so the cross-check uses the background-subtracted
-`.mat` `donc`/`accc` (or the `.txt`), never the raw `don`/`acc`.
+- From a `.tdat`, the donor is the reference channel. The acceptor is the single other colocalized channel.
+  The function is for two colors only: one channel, or three or more, raises an error.
+- From a `.mat`, it uses `donor_xy` and `acceptor_xy` directly.
 
-### Round-trip reconstruction
+It does **not** compare the two sources. The `.mat` is often a curated slice with a different molecule
+count.
 
-`reconstruct_project(output_path, *, export, movie, coordinates=…, corrections=…, …)` builds
-a round-trip-ready project file by **reusing the existing extraction writers** — it never writes
-HDF5 directly, so the schema freeze holds (ADR-0045). It maps the legacy pre-integrated
-series into layers without re-integrating (background-subtracted → `intensity`, raw → `total`,
-background → `background`), writes the linked `/movies` row, the `/molecules` rows keyed by
-the stable `molecule_key = SHA-256(movie.sha256 + quantized donor_xy)`, the six
-`/traces` arrays, `/patches`, the remapped α/γ and corrected FRET (`METHOD_MANUAL` when
-γ > 0, else the apparent-E substrate), per-channel photobleach frames and the auto analysis
-window, and the seeded condition category vocabulary. The whole build is atomic (written at
-a temp sibling, `os.replace` only on success); when `overwrite` replaces an existing project
-it re-asserts the single-writer lock (a fresh output writes to a temp sibling and needs no
-lock re-assertion).
+tMAVEN can leave out molecules or change their order, so Tether does not trust the row order of an SMD.
+`match_smd_to_coordinates` finds the molecule of each SMD trace by **exact intensity matching** against the
+reference traces. Then it attaches the recovered coordinates. It reports a row with no match as
+`mapping = -1` and `[nan, nan]`, and it never guesses.
 
-The Deep-LASI accept/reject selection is written as a **provisional curation prior**:
-`/labels` events with `source = "deeplasi-provisional"` at a decaying weight `w₀/(1 + n_human)`
-— it lives only in `/labels` and never sets `/molecules.curation_label`, so a human's
-own curation always supersedes it. Two things are honest **documented data gaps** (deferred,
-never fabricated, ADR-0045): the Deep-LASI per-molecule NN/HMM category *assignments* (only
-the category vocabulary is seeded) and the real 21×21 image patches (patch arrays are
-zero-filled unless supplied; because the movie is linked, spot/overlap crops are re-cached
-from it instead).
+The reference traces and the SMD must be the *same kind* of series. A Deep-LASI SMD stores the
+**background-subtracted** `-donc-accc-w` intensities. So the check uses the `donc` and `accc` of the
+`.mat`, or the `.txt`. It never uses the raw `don` and `acc`.
 
-### Analysis-only import
+### The round-trip writer
 
-`import_analysis_only_project(output_path, *, source, …)` handles the degraded branch — a
-bare `.txt` or a coordinate-less SMD with no `.tdat`, `.mat`, or movie (ADR-0046). It writes
-a **movie-less** project file: only the background-subtracted (`corrected`) trace layer, `donor_xy` / `acceptor_xy` as NaN
-sentinels (genuinely absent, never a fake `[0, 0]`), a synthesized per-molecule
-`molecule_key` (a content hash over source id + row index + trace bytes, so keys stay unique
-and stable without coordinates), and every molecule tagged
-`tags = "round-trip-unavailable"`. An additive `/settings/analysis_only` group records a
-one-time banner. Idealization, FRET histograms, TDP, and kinetics are fully usable; the
-movie round-trip browser and patch/overlap views are structurally impossible and disabled.
+`reconstruct_project(output_path, *, export, movie, coordinates=…, corrections=…, …)` **uses the existing
+extraction writers** and never writes HDF5 directly. So the frozen schema does not change (ADR-0045). It
+maps the series of the `.mat` into layers with no new integration:
 
-`read_analysis_only_marker(path)` is the O(1) gate the GUI reads. **Mind the polarity:** it
-returns the marker for an analysis-only project and **`None` for a normal, round-trip-capable
-one**; a missing/partial marker defaults `round_trip_available` to `False`, so a truncated
-project file never re-enables round-trip over coordinate-less data.
+- background-subtracted → `intensity`,
+- raw → `total`,
+- background → `background`.
 
-### The wizard, and opening a project live
+It writes these parts of the project:
 
-The Deep-LASI re-analysis wizard is a Qt-free controller (`DeepLasiWizard`) + executor
-(`execute_plan`) with a thin `QDialog` renderer. `plan_discovery` proposes a default per
-acquisition — **reconstruct** (needs a movie **and** a `.mat` trace source), else
-**analysis-only** (needs an SMD or `.txt`), else **skip** — and every edit routes through
-validated mutators that raise `WizardError` on an unsupported change. `finalize()` freezes a
-`WizardPlan` once at least one acquisition is runnable with no output-name collision, and
-`execute_plan` writes one `.tether` per acquisition (fail-soft by default, continuing past a
-bad file). The **Import → Deep-LASI bundle…** shell action (a menu of the Prepare section, shown while that
-section is open, and named "Legacy" before #629) runs the dialog, reports the
-written paths, and — when exactly one project was produced — opens it live via
-`TetherShell.load_project` for browse / curate / idealize; `load_project` does every fallible
-read before mutating shell state, so a bad open leaves the prior project in place.
+- the linked `/movies` row,
+- the `/molecules` rows, with the stable `molecule_key = SHA-256(movie.sha256 + quantized donor_xy)`,
+- the six `/traces` arrays and the `/patches`,
+- the remapped α and γ and the corrected FRET: `METHOD_MANUAL` when γ > 0, else the apparent-E substrate,
+- the photobleach frames of each channel and the automatic analysis window,
+- the category vocabulary of the condition, when the caller gives one.
 
-> **Reconstruct capability is stricter than coordinate availability.** A movie plus a
-> `.tdat`-only set *has* coordinates but no trace source, so it cannot reconstruct — the
-> `.tdat` only upgrades the coordinate source (to native `ParticlesColocalized`) and supplies
-> correction factors. When a requested `.tdat` coordinate set does not align 1-to-1 with the
-> `.mat` export's molecules, the executor falls back to the export-aligned `.mat` coordinates
-> and surfaces a warning rather than fabricating a join.
+The build is atomic. It writes a temporary file beside the output and calls `os.replace` only on success.
+With `overwrite`, it checks the single-writer lock again before it replaces a project. A new output needs no
+such check.
 
-## Round-trip vs analysis-only
+The Deep-LASI selection becomes `/labels` events with `source = "deeplasi-provisional"`, at the weight
+`w₀/(1 + n_human)`. They are only in `/labels` and never set `/molecules.curation_label`. So the decision of a
+person always replaces them.
 
-| | Round-trip (`reconstruct_project`) | Analysis-only (`import_analysis_only_project`) |
-|---|---|---|
-| Requires | movie + `.mat` (+ optional `.tdat`) | `.txt` or coordinate-less SMD |
-| Coordinates | recovered from `.tdat`/`.mat` | NaN (genuinely absent) |
-| Movie link | yes (`/movies` row, `molecule_key` from movie hash) | none (`movie_id = ""`) |
-| Trace layers | background-subtracted + raw + background | background-subtracted only |
-| Patches | written (real if supplied, else zero-filled; crops re-cache from movie) | none |
-| Curation prior | Deep-LASI mask → `deeplasi-provisional` `/labels` | none (SMD *is* the curated subset; all import uncurated) |
-| Per-molecule marker | — | `tags = "round-trip-unavailable"` |
-| Project marker | — | `/settings/analysis_only` + one-time banner |
-| Enabled | idealization, histograms, TDP, kinetics, **movie round-trip, spot/overlap curation** | idealization, histograms, TDP, kinetics |
-| Disabled | — | movie round-trip, patch/overlap views |
+Two **documented data gaps** stay open, and Tether never fills them with invented data (ADR-0045):
 
-## References
+- The NN and HMM category *assignments* of each molecule. Only the category vocabulary can be seeded.
+- The real 21×21 image patches. The arrays hold zeros unless the caller supplies them, and the wizard does
+  not. No code makes the patches again from the linked movie yet.
+
+### The analysis-only writer
+
+`import_analysis_only_project(output_path, *, source, …)` takes a bare `.txt` or an SMD with no coordinates
+(ADR-0046). It writes a project with **no movie**:
+
+- only the background-subtracted (`corrected`) trace layer,
+- `donor_xy` and `acceptor_xy` as NaN,
+- a `molecule_key` for each molecule,
+- `tags = "round-trip-unavailable"` on every molecule,
+- an additive `/settings/analysis_only` group, which records the message for the status bar.
+
+The `molecule_key` is a hash of the source id, the row index and the trace bytes. So the keys stay unique and
+stable without coordinates.
+
+The GUI reads `read_analysis_only_marker(path)`, which is O(1). **Know what it returns.** It returns the
+marker for an analysis-only project. It returns **`None` for a normal project that has its movie**. When the
+marker is missing or partial, `round_trip_available` is `False`. So a truncated project file never turns on
+the movie views over data with no coordinates.
+
+### The wizard modules
+
+The wizard has three parts, and the first two use no Qt:
+
+- `DeepLasiWizard` holds the plan. `plan_discovery` proposes the mode of each acquisition. Each edit goes
+  through a method that raises `WizardError` on a change that the files do not allow.
+- `execute_plan` runs the plan that `finalize()` returns. `finalize()` needs at least one acquisition to
+  import, and no two outputs with one name. By default, the run goes on after a bad file.
+- A `QDialog` shows the two.
+
+`TetherShell.import_deeplasi_bundle` runs the dialog and reports the written paths. With exactly one
+project, it calls `TetherShell.load_project`. That method does each read that can fail before it changes the
+state of the shell.
+
+The rule for a reconstruction is stricter than `round_trip_available`. It also needs the `.mat`, because the
+`.tdat` gives no traces.
+
+### References
 
 - The [product specification](https://github.com/bioedca/tether/blob/main/docs/PRD.md) in the
-  repository — the input formats and the coordinate-availability matrix, the correction-factor
-  scheme and the Deep-LASI naming map, the Deep-LASI re-analysis workflow and analysis-only
-  projects.
+  repository. It has the input formats, the coordinate-availability matrix and the correction factors. It
+  also has the Deep-LASI naming map, the re-analysis workflow and the analysis-only projects.
 - **ADR-0008** — Deep-LASI → Tether correction-factor naming remap (β→α, α→δ, γ→γ).
 - **ADR-0045** — reconstruct a round-trip-ready `.tether` from Deep-LASI legacy data.
 - **ADR-0046** — analysis-only import of a coordinate-less SMD / `.txt` source.
-- **ADR-0002** — the `.tether` store is an SMD superset; round-trip is a data-model property.
+- **ADR-0002** — the `.tether` store is an SMD superset, and round-trip is a data-model property.
 - **ADR-0017** — the minimal Deep-LASI `.mat` / `.txt` validation reader and coordinate convention.
