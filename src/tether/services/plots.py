@@ -2370,9 +2370,9 @@ def compose_plot(
     ``staleness``. A series of an analysis set with no molecule in ``project`` is refused too, and
     one with some in other projects is drawn with a warning (#2623). A plot that reads a model is
     refused when curation leaves a series with no molecule, and ``missing`` names the series
-    (#2656). Raises `KeyError` for a ``plot_id`` that is not in [`PLOTS`][], and `ValueError` for an ``efficiency`` that is not
-    one of [`EFFICIENCIES`][], a setting that [`check_settings`][] refuses, or a ``model_name``
-    beside series with their own.
+    (#2656). Raises `KeyError` for a ``plot_id`` that is not in [`PLOTS`][], and `ValueError` for an
+    ``efficiency`` that is not one of [`EFFICIENCIES`][], a setting that [`check_settings`][]
+    refuses, or a ``model_name`` beside series with their own.
 
     A plot that reads a model reads ``model_name`` with ``states`` for each series, or the
     ``model`` that each series names (#2225). A series with a molecule that its model does not

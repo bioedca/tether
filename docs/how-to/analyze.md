@@ -90,10 +90,12 @@ names the plot and the count of each series. If a plot cannot be drawn, the stat
 and the page gives the reason.
 
 Rejected molecules are left out, and the population line says how many. To draw them too, clear
-**Leave rejected molecules out of analysis** under the layer list. When no molecule of a layer is
-left, a plot that reads a model is not drawn, and the page names the layer. The box is on when
-the window opens. The next project fit follows it too, and the
+**Leave rejected molecules out of analysis** under the layer list. The box is on when the window
+opens. The next project fit follows it too, and the
 [**Idealize project** dialog](idealize.md#fit-the-whole-project-in-the-application) has the same box.
+
+Curation can leave no molecule in a layer. A plot that reads a model then draws nothing, and the
+page names the layer.
 
 Choose **Transition-density plot** or **Dwell-time survival** in **Plot** to see the other two
 plots over the same series. If the project has no fit yet, the section says so in place of the
