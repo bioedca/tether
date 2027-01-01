@@ -782,6 +782,9 @@ def style_graphics(graphics: Any, active: Theme | None = None) -> None:
                 label.setText(label.text)
 
 
+#: Where ``tether.analysis.interval_plot`` says which mark of an interval an artist is. The name is
+#: written here too, because the GUI imports nothing from the core (ADR-0100).
+_INTERVAL_MARK_ATTR = "_tether_interval_mark"
 #: The marks of an interval over replicates in a dark theme (#2619): the least contrast to the
 #: paper, and the greatest opacity. The caps keep the band weaker than the lines, and the lines
 #: weaker than the curve of the series (an opacity of 0.8 or 1), also for a layer color that is
@@ -835,11 +838,9 @@ def _strengthen_intervals(
     from matplotlib.colors import to_hex
     from matplotlib.lines import Line2D
 
-    from tether.analysis.interval_plot import _MARK_ATTR
-
     undo: list[tuple[Callable[[Any], None], Any]] = []
     for artist in artists:
-        kind = getattr(artist, _MARK_ATTR, None)
+        kind = getattr(artist, _INTERVAL_MARK_ATTR, None)
         if kind is None:
             continue
         if kind == "band":
