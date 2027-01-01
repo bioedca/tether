@@ -186,7 +186,7 @@ def test_the_page_names_each_form_that_sends() -> None:
     deposit = commands.choices["deposit"]
     (forms,) = (a for a in deposit._actions if isinstance(a, argparse._SubParsersAction))
     section = _flat(_section(SECTION))
-    assert set(forms.choices) == {"draft", "upload", "reconcile", "status", "publish"}
+    assert set(forms.choices) == {"draft", "upload", "reconcile", "status", "publish", "token"}
     for form in forms.choices:
         assert f"`{form}`" in section or f"`tether deposit {form}`" in section, form
 
