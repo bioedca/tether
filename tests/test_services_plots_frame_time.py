@@ -12,7 +12,11 @@
 * a series with no verified frame time is drawn in frames, the axis says so, and the outcome
   warns that its rates are per frame;
 * the ``dt`` used and its source reach ``export_figure``'s provenance file;
-* a plot with no time axis reads no frame time and is never refused for one.
+* a plot with no time axis reads no frame time and is never refused for one;
+* the transition-probability histogram is not one of ``TIME_PLOTS``, but each of its values is a
+  probability per frame (#2669). It is refused for a mix of frame times as they are, and with no
+  verified frame time it is drawn with a warning of its own. The figure, the footer, the data
+  table and the provenance file give the frame time, and no number changes with it.
 """
 
 from __future__ import annotations
@@ -24,7 +28,9 @@ import pytest
 
 from tether.services.plots import (
     ALL_MOLECULES,
+    PER_FRAME_PLOTS,
     PLOTS,
+    RATE_PLOTS,
     TIME_PLOTS,
     PlotSeries,
     SeriesFrameTime,
@@ -35,6 +41,7 @@ pytest.importorskip("matplotlib")
 
 MODEL = "vbconhmm"
 DWELL = "population_dwell_times"
+PROBABILITY = "population_transition_prob_histogram"
 
 
 @pytest.fixture(scope="module")
@@ -315,3 +322,169 @@ def test_a_model_plot_reads_only_the_movies_of_the_fitted_molecules(
     assert outcome.drawn, outcome.missing
     assert outcome.frame_times[0].movie_ids == ("mov-1",)
     assert outcome.frame_times[0].dt == 0.1
+
+
+# --- a probability per frame (#2669) ------------------------------------------------------------
+
+SOURCE = "verified frame time of the series' movies (#911 record)"
+
+
+def _probability(path, series=None, **given):
+    series = [PlotSeries(ALL_MOLECULES, None)] if series is None else series
+    return compose_plot(path, PROBABILITY, series, model_name=MODEL, **given)
+
+
+def _notes(figure) -> str:
+    return "\n".join(text.get_text() for text in figure.axes[0].texts)
+
+
+def _values(outcome) -> list[list[float]]:
+    return [result.probabilities.tolist() for _, result in outcome.results]
+
+
+def test_one_trajectory_has_another_probability_at_another_frame_time() -> None:
+    from tether.analysis import empirical_transition_probability
+
+    every_50_ms = np.array([0, 0, 1, 1, 0])
+    assert empirical_transition_probability(every_50_ms, 0, 1) == 0.5
+    assert empirical_transition_probability(every_50_ms[::2], 0, 1) == 1.0
+
+
+def test_the_probability_plot_needs_one_frame_time_and_is_no_time_plot() -> None:
+    assert {PROBABILITY} == PER_FRAME_PLOTS
+    assert not PER_FRAME_PLOTS & (TIME_PLOTS | RATE_PLOTS)
+    reads = {spec.id for spec in PLOTS if spec.reads_frame_times}
+    assert reads == TIME_PLOTS | PER_FRAME_PLOTS
+
+
+@pytest.mark.parametrize("seconds", [0.1, 1.0])
+def test_a_probability_names_its_frame_time_and_no_number_changes(two_movies, seconds) -> None:
+    path, keys = two_movies
+    series = [_series(path, "first", keys[:2]), _series(path, "second", keys[2:])]
+    outcome = _probability(path, series, frame_times={"mov-1": seconds, "mov-2": seconds})
+    assert outcome.drawn, outcome.missing
+    assert outcome.warnings == ()
+    (axes,) = outcome.figure.axes
+    assert axes.get_xlabel() == "Transition probability per frame"
+    assert axes.get_title() == "Transition probability per frame, $P(0\\to1)$"
+    assert f"Frame time {seconds:g} s, verified" in _notes(outcome.figure)
+    said = f"Transition probabilities are per frame, and the verified frame time is {seconds:g} s."
+    assert said in outcome.footer
+    assert outcome.rate_refusal is None
+    # The numbers are those of the population function, which knows no frame time.
+    assert _values(outcome) == _values(_probability(path, series))
+    from tether.analysis import population_transition_prob_histogram
+
+    for entry, (_, result) in zip(series, outcome.results, strict=True):
+        plain = population_transition_prob_histogram(
+            path, MODEL, 0, 1, molecule_keys=entry.selection
+        )
+        np.testing.assert_array_equal(result.probabilities, plain.probabilities)
+        np.testing.assert_array_equal(result.counts, plain.counts)
+
+
+@pytest.mark.parametrize("other", [0.05, None])
+def test_probabilities_of_different_frame_times_are_refused(two_movies, other) -> None:
+    path, keys = two_movies
+    times = {"mov-1": 0.1, "mov-2": other}
+    named = "no verified frame time" if other is None else "0.05 s per frame"
+    layers = _probability(
+        path,
+        [_series(path, "fast", keys[:3]), _series(path, "slow", keys[3:])],
+        frame_times=times,
+    )
+    assert layers.figure is None
+    assert f"different frame times ('fast': 0.1 s per frame, 'slow': {named})" in layers.missing
+    one = _probability(path, frame_times=times)
+    assert one.figure is None
+    assert f"different frame times (mov-1: 0.1 s per frame, mov-2: {named})" in one.missing
+    for reason in (layers.missing, one.missing):
+        assert "A transition probability is per frame" in reason
+        assert "cannot be compared" in reason
+        assert "time axis" not in reason and "rates" not in reason
+    # One layer of one movie is drawn: the other movie is not in the plot.
+    alone = _probability(path, [_series(path, "fast", keys[:3])], frame_times=times)
+    assert alone.drawn, alone.missing
+
+
+@pytest.mark.parametrize(
+    ("given", "source"),
+    [
+        (
+            {"frame_times": {"mov-1": None, "mov-2": None}},
+            "the series' movies have no verified frame time; the length of a frame is not known",
+        ),
+        ({}, "no frame times were given; the length of a frame is not known"),
+    ],
+)
+def test_a_probability_with_no_verified_frame_time_is_drawn_with_a_warning(
+    two_movies, given, source
+) -> None:
+    path, keys = two_movies
+    series = [_series(path, "first", keys[:2]), _series(path, "second", keys[2:])]
+    outcome = _probability(path, series, **given)
+    assert outcome.drawn, outcome.missing
+    (warning,) = outcome.warnings
+    assert warning.startswith("'first' and 'second' have no verified frame time")
+    assert "per frame of an unknown length" in warning
+    assert "in seconds" not in warning and "in frames" not in warning
+    (one,) = _probability(path, **given).warnings
+    assert one.startswith(f"{ALL_MOLECULES!r} has no verified frame time, so its ")
+    assert "Frame time not verified" in _notes(outcome.figure)
+    assert "are per frame, and the frame time is not verified." in outcome.footer
+    for entry in outcome.export_parameters()["series"]:
+        assert entry["frame_time"]["dt"] is None
+        assert entry["frame_time"]["source"] == source
+
+
+def test_the_frame_time_of_a_probability_reaches_every_file_of_the_export(
+    two_movies, tmp_path
+) -> None:
+    from tether.analysis.plot_export import export_figure
+
+    path, keys = two_movies
+    outcome = _probability(
+        path,
+        [_series(path, "first", keys[:3]), _series(path, "second", keys[3:])],
+        frame_times={"mov-1": 0.1, "mov-2": 0.1},
+    )
+    files = export_figure(
+        outcome.figure,
+        tmp_path / "probability",
+        tether_export="test",
+        source=str(path),
+        parameters=outcome.export_parameters(),
+        formats=("svg",),
+        created_utc="2027-01-01T00:00:00Z",
+        data_csv=True,
+    )
+    stamped = json.loads(files.provenance_path.read_text(encoding="utf-8"))["parameters"]
+    assert [entry["frame_time"] for entry in stamped["series"]] == [
+        {"dt": 0.1, "probability_unit": "per frame", "source": SOURCE, "movie_ids": [movie]}
+        for movie in ("mov-1", "mov-2")
+    ]
+    said = "Transition probabilities are per frame, and the verified frame time is 0.1 s."
+    assert said in stamped["footer"]["default"]
+    for table in files.data_paths.values():
+        header = [n for n in table.read_text(encoding="utf-8").splitlines() if n.startswith("#")]
+        assert any(n.startswith("# footer: ") and said in n for n in header)
+        (units,) = (n for n in header if n.startswith("# units: "))
+        assert "transition probability per frame" in units
+
+
+def test_layers_with_a_model_of_their_own_follow_the_rule_too(two_movies) -> None:
+    from dataclasses import replace
+
+    from tether.services.plots import LayerModel
+
+    path, keys = two_movies
+    own = LayerModel(MODEL, (("init_state", 0), ("final_state", 1)))
+    series = [
+        replace(_series(path, "first", keys[:3]), model=own),
+        replace(_series(path, "second", keys[3:]), model=own),
+    ]
+    mixed = compose_plot(path, PROBABILITY, series, frame_times={"mov-1": 0.1, "mov-2": 0.05})
+    assert mixed.figure is None and "different frame times" in mixed.missing
+    drawn = compose_plot(path, PROBABILITY, series, frame_times={"mov-1": 0.1, "mov-2": 0.1})
+    assert drawn.drawn, drawn.missing
+    assert "2 states" in _notes(drawn.figure) and "Frame time 0.1 s" in _notes(drawn.figure)

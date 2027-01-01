@@ -913,14 +913,12 @@ def _drawn_message(outcome: PlotOutcome) -> str:
     """Return the status line after a draw: the plot, then each series with its N if known.
 
     A series that left out stale fits, or drew them, says so beside its N (#375), and a
-    series of a time plot names its frame time, or that it is in frames (#376). A series whose
+    series of a time plot names its frame time, or that it is in frames (#376). So does a series
+    of a plot of a probability per frame, or it says that none is verified (#2669). A series whose
     error bars were asked for and not drawn gives the reason (#2459).
     """
     badges = {entry.label: entry.badge() for entry in outcome.staleness}
-    units = {
-        entry.label: "in frames" if entry.dt is None else f"{entry.dt:g} s per frame"
-        for entry in outcome.frame_times
-    }
+    units = {entry.label: entry.words() for entry in outcome.frame_times}
     unbarred = {
         entry.label: "; ".join(
             dict.fromkeys(f"no error bars: {i.reason}" for i in given if not i.drawn)
@@ -3194,7 +3192,7 @@ class AnalysisSection:
                 series,
                 model_name=None if self._per_layer else self.model_name,
                 states=states,
-                frame_times=self._read_frame_times() if spec.time_keyword else None,
+                frame_times=self._read_frame_times() if spec.reads_frame_times else None,
                 efficiency=self.efficiency,
                 include_rejected=self._include_rejected,
                 settings=self.settings,

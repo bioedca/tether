@@ -241,10 +241,10 @@ def test_a_transition_plot_takes_the_pair_of_states_of_each_fit(store) -> None:
     assert [(r.init_state, r.final_state) for _, r in outcome.results] == [(1, 2), (0, 1)]
     legend = [t.get_text() for t in outcome.figure.axes[0].get_legend().get_texts()]
     assert legend[0].startswith("WT · 1 → 2") and legend[1].startswith("Mutant · 0 → 1")
-    # The axis names no pair of its own, and one model for all layers still does.
-    assert "to" not in outcome.figure.axes[0].get_xlabel()
+    # The title names no pair of its own, and with one model for all layers it still does.
+    assert outcome.figure.axes[0].get_title() == "Transition probability per frame"
     shared = compose_plot(project.path, PROB, layers(project, keys, None, None), model_name="every")
-    assert "\\to" in shared.figure.axes[0].get_xlabel()
+    assert "\\to" in shared.figure.axes[0].get_title()
     assert compose_plot(project.path, SYNC, chosen).drawn
 
 
