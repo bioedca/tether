@@ -86,6 +86,7 @@ def writing(monkeypatch):
         for ax in (ax for ax in figure.axes if ax.texts):
             mine = {text: drawn[text] for text in ax.texts if text in drawn}
             for text, (said, box, panel) in mine.items():
+                panel = panel.padded(1e-6)  # a text can end at the edge, to a rounding error
                 if text.get_path_effects():
                     box = box.padded(0.75 * figure.dpi / 72)  # its outline is inside too
                 whole = text.get_text()  # the dot between two parts goes with the space
