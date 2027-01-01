@@ -2629,7 +2629,8 @@ The command follows the rules of the Analyze section:
 - After [`tether finish-curation`](#tether-finish-curation), a series follows its choice for the
   undecided molecules.
 - The rejected molecules are drawn only when the composition was saved with *Leave rejected
-  molecules out of analysis* off.
+  molecules out of analysis* off. Without them, a plot that reads a model is refused when a
+  series has no molecule left. The message names the series.
 
 There are two differences, because no person sees what a script draws:
 
