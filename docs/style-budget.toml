@@ -211,8 +211,8 @@ retired = 0
 
 [pages."docs/ml/deep-classifier.md"]
 kind = "descriptive"
-long_share = 13.9
-semicolons = 2
+long_share = 0.0
+semicolons = 0
 long_paragraphs = 0
 retired = 0
 
