@@ -14,6 +14,9 @@ These tests pin the acceptance criteria of #595:
 * each passage that #595 moved off the glossary is on the page that received it, and is no
   longer on the glossary.
 
+The glossary is also the home of the scope of the leakage factor (#591): Tether estimates one α
+for each condition (ADR-0158), and no page says that α is one value for the whole project.
+
 The sentence splitter and the word count are the ones of ``tests/test_docs_style_budget.py``,
 and the heading slugs are the ones of ``tests/test_docs_links.py``, so the three tests agree.
 """
@@ -100,7 +103,6 @@ MOVED = (
     ("Raw traces keep a large offset and never look bleached", "pipeline.md"),
     ("Deep-LASI offers only a visual check of the registration", "pipeline.md"),
     ("Tether never resamples the movie", "pipeline.md"),
-    ("α is project-wide in Tether", "reference/parameters.md"),
     ("it is a curator-editable field", "reference/parameters.md"),
     ("its frame gate is stricter and two-sided", "reference/parameters.md"),
     ("per-molecule with a population-median fallback", "reference/parameters.md"),
@@ -121,6 +123,13 @@ MOVED = (
     ("whenever the control points exactly determine the fit", "troubleshooting.md"),
     ("called out per plot as re-derivations", "analysis/parity-gallery.md"),
     ("expect a higher γ from Tether, by a factor of about (1 + α)", "pipeline.md"),
+)
+
+#: The wordings that gave α one value for the project (#591), which ADR-0158 made false.
+_PROJECT_WIDE_ALPHA = re.compile(
+    r"(?:α|alpha|leakage|estimator)[^.|]{0,60}"
+    r"(?:project-wide|(?:one|a single) value for the whole project|one dataset median)",
+    re.IGNORECASE,
 )
 
 _GREEK = {"α": "alpha", "γ": "gamma", "δ": "delta"}
@@ -247,3 +256,44 @@ def test_each_moved_passage_is_on_its_new_page(phrase: str, page: str) -> None:
     target = _flat((DOCS / page).read_text(encoding="utf-8"))
     assert _flat(phrase) in target, f"{page} does not hold {phrase!r}"
     assert _flat(phrase) not in _flat(_body()), f"the glossary still holds {phrase!r}"
+
+
+def _site_pages() -> list[Path]:
+    """Every page of the site but the decision records, which keep the words of their date."""
+    left_out = {DOCS / "PRD.md"}
+    return [
+        page
+        for page in sorted(DOCS.rglob("*.md"))
+        if page not in left_out and page.relative_to(DOCS).parts[0] not in {"adr", "design"}
+    ]
+
+
+def test_the_glossary_says_that_alpha_is_estimated_for_each_condition() -> None:
+    """The home of the passage agrees with ``tether.project.leakage`` (#591, ADR-0158)."""
+    (block,) = [b for heading, b in _entries() if heading.startswith("α (leakage")]
+    entry = _flat(" ".join(block))
+    assert "estimates one value for each condition" in entry
+    assert "the median of its qualifying traces" in entry
+
+
+def test_no_page_says_that_alpha_is_one_value_for_the_project() -> None:
+    found = {
+        str(page.relative_to(DOCS)): match.group(0)
+        for page in _site_pages()
+        if (match := _PROJECT_WIDE_ALPHA.search(_flat(page.read_text(encoding="utf-8"))))
+    }
+    assert not found, f"Tether estimates α for each condition (ADR-0158): {found}"
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "α is **project-wide** in Tether.",
+        "The α\n> estimator is project-wide.",
+        "### Leakage is one value for the whole project",
+        "Because α is project-wide,\nre-estimating α makes every molecule stale.",
+        "`compute_leakage_alpha` fits one dataset median over every molecule",
+    ],
+)
+def test_the_alpha_guard_reports_the_sentences_it_replaced(old: str) -> None:
+    assert _PROJECT_WIDE_ALPHA.search(_flat(old.replace("> ", "")))

@@ -415,8 +415,8 @@ in force for it when it was fitted.
 
 Change any of those, and the fingerprint no longer matches. Tether then marks the molecule
 stale. By default, the four staleness-gated analyses above leave it out until it is re-fitted.
-A change in α marks stale every molecule whose E uses the correction, because one α applies to
-all of them.
+A change in the α of a condition marks stale every molecule of that condition whose E uses the
+correction.
 
 A molecule on apparent E is fingerprinted with no factors applied. So a new α leaves it fresh
 as long as it stays on apparent E. The new α marks it stale if it moves the molecule onto
