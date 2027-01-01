@@ -257,6 +257,7 @@ from tether.services.plots import (
     idealization_models,
     is_replaced_active_fit,
     layer_proposals,
+    matplotlib_defaults,
     model_fit,
     new_active_fit,
     plot_region,
@@ -1069,6 +1070,8 @@ def _preview_canvas() -> type:
     The writing inside the axes takes no part in the layout of the preview. In a narrow window
     it is wider than the axes, and the layout then made the axes narrower to give it room, and
     again at each draw (#662).
+
+    A draw takes no setting of a ``matplotlibrc`` file, as an export takes none (#2652).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
     from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
@@ -1083,9 +1086,10 @@ def _preview_canvas() -> type:
             self._drawn = drawn
 
         def draw(self) -> None:
-            with theme.figure_colors(self.figure):
-                super().draw()
-            self._drawn()
+            with matplotlib_defaults():
+                with theme.figure_colors(self.figure):
+                    super().draw()
+                self._drawn()
 
         def _draw_idle(self) -> None:
             # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted

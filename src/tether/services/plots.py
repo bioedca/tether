@@ -108,6 +108,7 @@ imports the core and Matplotlib only when it runs.
 from __future__ import annotations
 
 import contextlib
+import functools
 import importlib
 import inspect
 import math
@@ -169,6 +170,7 @@ __all__ = [
     "idealization_models",
     "layer_proposals",
     "is_replaced_active_fit",
+    "matplotlib_defaults",
     "model_fit",
     "new_active_fit",
     "plot_region",
@@ -514,6 +516,37 @@ def _plot_export() -> Any:
     from tether.analysis import plot_export  # noqa: PLC0415 - Matplotlib loads only here
 
     return plot_export
+
+
+def matplotlib_defaults() -> contextlib.AbstractContextManager[None]:
+    """Return a block in which no ``matplotlibrc`` file changes a figure (#2652).
+
+    Matplotlib reads some of its settings each time a figure is drawn or saved. So what draws or
+    saves the figure of a [`PlotOutcome`][] does it inside this block, as [`compose_plot`][]
+    makes it in one. The settings of the process come back when the last block ends.
+    """
+    return _plot_export()._matplotlib_defaults()
+
+
+def _drawn_with_matplotlib_defaults(
+    compose: Callable[..., PlotOutcome],
+) -> Callable[..., PlotOutcome]:
+    """Compose a plot with no setting of a ``matplotlibrc`` file (#2652).
+
+    With no project or no series there is nothing to draw, and Matplotlib is not loaded: the
+    Analyze page asks for such an outcome when the application starts.
+    """
+
+    @functools.wraps(compose)
+    def run(
+        project: str | PathLike[str] | None, plot_id: str, series: Sequence[PlotSeries], **options
+    ) -> PlotOutcome:
+        if project is None or not series:
+            return compose(project, plot_id, series, **options)
+        with matplotlib_defaults():
+            return compose(project, plot_id, series, **options)
+
+    return run
 
 
 def _time(keyword: str | None, dt: float | None) -> dict[str, float]:
@@ -2087,7 +2120,8 @@ def footer_height(figure: Figure) -> float:
     readable at each width.
     """
     export = _plot_export()
-    return float(export._footer_height(figure) + export._wrapped_height(figure))
+    with matplotlib_defaults():
+        return float(export._footer_height(figure) + export._wrapped_height(figure))
 
 
 def _seconds(dt: float | None) -> str:
@@ -2278,6 +2312,7 @@ def _corrected_refusal(spec: PlotSpec, project: str | PathLike[str]) -> str | No
     return f"{spec.title} cannot be drawn in corrected E: {refusal}."
 
 
+@_drawn_with_matplotlib_defaults
 def compose_plot(
     project: str | PathLike[str] | None,
     plot_id: str,
