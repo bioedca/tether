@@ -1257,6 +1257,26 @@ def _notice_label() -> Any:
     return NoticeLabel
 
 
+def _link_label() -> Any:
+    """Return a label that is one stop of Tab, on its link (#2621).
+
+    ``QLabel`` takes the focus first and marks its link only at the next Tab, so the first stop
+    shows nothing.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class LinkLabel(QtWidgets.QLabel):
+        def focusInEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().focusInEvent(event)
+            reason = QtCore.Qt.FocusReason
+            if event.reason() in (reason.TabFocusReason, reason.BacktabFocusReason):
+                # Qt looks for the link from the selected text on, so nothing may be selected.
+                self.setSelection(0, 0)
+                self.focusNextPrevChild(event.reason() == reason.TabFocusReason)
+
+    return LinkLabel
+
+
 class AnalysisSection:
     """The Analyze section's page: plot choice, layer list and one Matplotlib preview.
 
@@ -1533,7 +1553,7 @@ class AnalysisSection:
         self._apparent_warning.setObjectName("analysis-apparent-e-warning")
         apparent_row = QtWidgets.QHBoxLayout(self._apparent_warning)
         apparent_row.setContentsMargins(0, 0, 0, 0)
-        self._apparent_label = QtWidgets.QLabel()
+        self._apparent_label = _link_label()()
         self._apparent_label.setObjectName("analysis-apparent-e-text")
         self._apparent_label.setWordWrap(True)
         self._apparent_label.setProperty("tetherRole", "caution")
