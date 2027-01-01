@@ -226,6 +226,7 @@ def test_the_preview_takes_the_theme_and_an_export_does_not(
     _open(section, path)
     section.set_plot(plot_id)
     section.add_series(PlotSeries(ALL_MOLECULES, None))
+    section.canvas.draw()  # which can put the legend under the plot (#2641)
     section.figure.draw_without_rendering()
     section.figure.set_layout_engine("none")  # it moves an axes a little at each draw
     own, light = _paper_and_ink(section.figure), exported("light")

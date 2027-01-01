@@ -253,15 +253,17 @@ from tether.services.plots import (
     check_settings,
     compose_plot,
     condition_fits,
-    footer_height,
     idealization_models,
     is_replaced_active_fit,
     layer_proposals,
     model_fit,
     new_active_fit,
+    place_preview_texts,
     plot_region,
     plot_spec,
     population_rows,
+    prepare_preview,
+    preview_height,
     region_layer,
     region_molecules,
     selected_keys,
@@ -1064,33 +1066,64 @@ def _preview_canvas() -> type:
     Only the draw on the screen passes through ``draw``. ``Figure.savefig`` renders by itself,
     so a file never takes the theme's colours (ADR-0174). A draw that is due while the preview
     is not on the screen stays due, and Matplotlib's ``paintEvent`` does it when Qt shows the
-    canvas (#2259). ``drawn`` is called after each draw, when the footer has its lines (#946).
+    canvas (#2259).
 
-    The writing inside the axes takes no part in the layout of the preview. In a narrow window
-    it is wider than the axes, and the layout then made the axes narrower to give it room, and
-    again at each draw (#662).
+    ``fit`` receives the least height of the preview at each new width, before the draw, so that
+    the page gives it that height first (#946). The legend and the texts inside the axes go under
+    the plot at a size where they have no room (#2641).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
     from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
+    from pyqtgraph.Qt import QtCore  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
-        def __init__(self, figure: Figure, drawn: Callable[[], object]) -> None:
-            for axes in figure.axes:
-                for writing in (*axes.texts, axes.get_legend()):
-                    if writing is not None:
-                        writing.set_in_layout(False)
+        def __init__(self, figure: Figure, fit: Callable[[int], object]) -> None:
+            prepare_preview(figure)
             super().__init__(figure)
-            self._drawn = drawn
+            self._fit = fit
+            self._least: int | None = None  # a height that the page does not know yet
+            self._arranged: dict[str, tuple[float, ...]] = {}
+
+        def resizeEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().resizeEvent(event)
+            self._measure()
+
+        def _measure(self) -> None:
+            """Find the least height for a new width, and give it to the page soon.
+
+            Not now: Qt is in the middle of the layout that changed the width.
+            """
+            if self._is_new("width", self.figure.bbox.width, self.figure.dpi):
+                ratio = self.device_pixel_ratio
+                height = preview_height(self.figure, _LEAST_FIGURE_HEIGHT * ratio)
+                if self._least is None:
+                    QtCore.QTimer.singleShot(0, self.give_height)
+                self._least = math.ceil(height / ratio)
+
+        def give_height(self) -> None:
+            """Give the page the height that it does not know yet, if there is one."""
+            if not _isdeleted(self) and self._least is not None:
+                least, self._least = self._least, None
+                if self.parent() is not None:  # else another figure has taken its place
+                    self._fit(least)
+                QtCore.QTimer.singleShot(0, self._draw_idle)
+
+        def _is_new(self, what: str, *size: float) -> bool:
+            before, self._arranged[what] = self._arranged.get(what), size
+            return before != size
 
         def draw(self) -> None:
+            self._measure()
+            if self._is_new("size", *self.figure.bbox.size, self.figure.dpi):
+                place_preview_texts(self.figure)
             with theme.figure_colors(self.figure):
                 super().draw()
-            self._drawn()
 
         def _draw_idle(self) -> None:
             # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted
-            # canvas anything raises, and an error out of a timer's slot can crash PySide.
-            if not _isdeleted(self) and self.isVisible():
+            # canvas anything raises, and an error out of a timer's slot can crash PySide. A draw
+            # that is due waits for the height that the page is about to give.
+            if not _isdeleted(self) and self.isVisible() and self._least is None:
                 super()._draw_idle()
 
         def wheelEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
@@ -1219,11 +1252,12 @@ def _notice_scroll() -> Any:
 
 
 def _notice_label() -> Any:
-    """Return the label of the notice: it breaks a word that is wider than a line (#2618).
+    """Return a label of plain text that breaks a word that is wider than a line (#2618).
 
     ``QLabel`` breaks a line between words only, so a long file name with no space was wider than
-    the notice. This label lays its text out itself. Each other line breaks where ``QLabel`` breaks
-    it, and the text gets no added character: a screen reader reads the name of the file.
+    the notice, and a long name of a model made the window wider (#2641). This label lays its text
+    out itself. Each other line breaks where ``QLabel`` breaks it, and the text gets no added
+    character: a screen reader reads the name of the file.
     """
     from pyqtgraph.Qt import QtCore, QtGui, QtWidgets  # noqa: PLC0415
 
@@ -1416,6 +1450,10 @@ class AnalysisSection:
         model_row.addWidget(self._layer_models_box)
         form.addLayout(model_row)
         self._model_combo = QtWidgets.QComboBox()
+        # It asks for the width of a few letters, not of the longest name (#2641).
+        self._model_combo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
         form.addWidget(self._model_combo)
 
         states = QtWidgets.QFormLayout()
@@ -1558,26 +1596,26 @@ class AnalysisSection:
         self._apparent_warning.setVisible(False)
         figure_column.addWidget(self._apparent_warning)
         # The model of the plot, and whether it was fitted again (#2149).
-        self._model_line = QtWidgets.QLabel()
+        self._model_line = _notice_label()()
         self._model_line.setObjectName("analysis-model-line")
         self._model_line.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._model_line.setWordWrap(True)
         self._model_line.setVisible(False)
         figure_column.addWidget(self._model_line)
         # The model the plot changed to when a fit it asked for ended (#1978).
-        self._model_change_label = QtWidgets.QLabel()
+        self._model_change_label = _notice_label()()
         self._model_change_label.setObjectName("analysis-model-change")
         self._model_change_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._model_change_label.setWordWrap(True)
         self._model_change_label.setVisible(False)
         figure_column.addWidget(self._model_change_label)
-        self._stale_warning = QtWidgets.QLabel()
+        self._stale_warning = _notice_label()()
         self._stale_warning.setObjectName("analysis-stale-warning")
         self._stale_warning.setWordWrap(True)
         self._stale_warning.setVisible(False)
         figure_column.addWidget(self._stale_warning)
         # The dwells and molecules behind a dwell-time curve, and its R² (#1976).
-        self._dwell_counts = QtWidgets.QLabel()
+        self._dwell_counts = _notice_label()()
         self._dwell_counts.setObjectName("analysis-dwell-counts")
         self._dwell_counts.setWordWrap(True)
         self._dwell_counts.setVisible(False)
@@ -1587,7 +1625,7 @@ class AnalysisSection:
         self._unfitted_row.setObjectName("analysis-unfitted")
         unfitted_row = QtWidgets.QHBoxLayout(self._unfitted_row)
         unfitted_row.setContentsMargins(0, 0, 0, 0)
-        self._unfitted_label = QtWidgets.QLabel()
+        self._unfitted_label = _notice_label()()
         self._unfitted_label.setObjectName("analysis-unfitted-text")
         self._unfitted_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self._unfitted_label.setWordWrap(True)
@@ -1631,7 +1669,7 @@ class AnalysisSection:
         self._drill = PlotDrill(self, open_molecule, back_to_plot)
         figure_column.addWidget(self._drill.widget)
         # The population line (#1973): what each layer holds and what the plot drew of it.
-        self._population = QtWidgets.QLabel()
+        self._population = _notice_label()()
         self._population.setObjectName("analysis-population")
         self._population.setWordWrap(True)
         self._population.setVisible(False)
@@ -2073,6 +2111,9 @@ class AnalysisSection:
     def scroll_to(self, widget: Any) -> None:
         """Scroll the figure's column, in a small window, until ``widget`` shows."""
         self._figure_scroll.show_whole(widget)
+        if self._canvas is not None:  # the scroll bar made the figure narrower, so maybe higher
+            self._canvas.give_height()
+            self._figure_scroll.show_whole(widget)
 
     @property
     def drill(self) -> PlotDrill:
@@ -3261,7 +3302,7 @@ class AnalysisSection:
         if outcome.figure is not None:
             # Before the canvas, which gives the figure the size and the scale of the window.
             self._figure_copy = pickle.dumps(outcome.figure)
-            self._canvas = _preview_canvas()(outcome.figure, self._fit_footer)
+            self._canvas = _preview_canvas()(outcome.figure, self._preview.setMinimumHeight)
             self._canvas.setObjectName("analysis-canvas")
             for event in ("motion_notify_event", "axes_leave_event", "figure_leave_event"):
                 self._canvas.mpl_connect(event, self._on_hover)
@@ -3302,18 +3343,6 @@ class AnalysisSection:
                 self._status(_drawn_message(outcome))
             elif self._project is not None:
                 self._status(_not_drawn_message(outcome))
-
-    def _fit_footer(self) -> None:
-        """Give the preview the height of the footer besides the least height of the plot (#946).
-
-        A narrow page wraps the footer into more lines, which would leave the plot no room.
-        """
-        if self._canvas is None:
-            return
-        height = footer_height(self._canvas.figure) / self._canvas.device_pixel_ratio
-        least = _LEAST_FIGURE_HEIGHT + math.ceil(height)
-        if least != self._preview.minimumHeight():
-            self._preview.setMinimumHeight(least)
 
     def _on_hover(self, event: Any) -> None:
         """Write the value under the pointer in the value line; off the axes, how to read one."""

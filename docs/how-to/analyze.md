@@ -63,6 +63,12 @@ The **Analyze** section draws each population plot of Tether. It has three parts
   [Change how a plot looks](#change-how-a-plot-looks-and-read-its-values).
 - The figure. It is the same figure that an export writes. Its background and text take the
   colors of the window theme. An exported file always has black text on white.
+
+  The window can place the parts of the figure in another way than the file. The legend and the
+  numbers of a plot go under it when they would cover a curve or each other. In a narrow window,
+  the panels of a transition-density plot are in fewer columns, and the page scrolls. An exported
+  file does not depend on the size of the window.
+
   Under the figure, the population line says what each series holds and how many of its
   molecules the plot draws.
 

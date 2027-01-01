@@ -171,9 +171,12 @@ __all__ = [
     "is_replaced_active_fit",
     "model_fit",
     "new_active_fit",
+    "place_preview_texts",
     "plot_region",
     "plot_spec",
     "population_rows",
+    "prepare_preview",
+    "preview_height",
     "rate_refusal",
     "region_layer",
     "region_molecules",
@@ -2088,6 +2091,33 @@ def footer_height(figure: Figure) -> float:
     """
     export = _plot_export()
     return float(export._footer_height(figure) + export._wrapped_height(figure))
+
+
+def prepare_preview(figure: Figure) -> None:
+    """Make a figure of [`compose_plot`][] ready for a window that can be small (#2641).
+
+    Call it once, before the first draw, on a figure that no export reads afterwards.
+    """
+    _plot_export()._prepare_preview(figure)
+
+
+def preview_height(figure: Figure, plot: float) -> float:
+    """Arrange a preview for its width, and return the least height it needs, in pixels (#2641).
+
+    ``plot`` is the height for the plot itself. The footer, the lines under a title, and the
+    legend and the texts that can go under the plot come on top of it. The panels of a
+    transition-density plot take fewer columns in a narrow figure. Each is then at least 1.2
+    inches high (120 pixels at 100 dpi), or as high as it is wide where one column has less room.
+    """
+    return float(_plot_export()._preview_height(figure, plot))
+
+
+def place_preview_texts(figure: Figure) -> None:
+    """Put the legend and the texts of a preview under the plot, or back inside it (#2641).
+
+    They are under it at a size where they leave the axes, touch each other or cover a curve.
+    """
+    _plot_export()._place_preview_texts(figure)
 
 
 def _seconds(dt: float | None) -> str:

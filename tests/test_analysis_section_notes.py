@@ -58,14 +58,12 @@ def test_the_line_is_whole_at_the_first_draw_of_the_smallest_page(qtbot, project
         page.set_project(project)
         page.set_plot(BAND)
         canvas, widths = page._canvas, []
-        drawn = canvas._drawn
 
-        def look() -> None:
+        def look(_event) -> None:
             _assert_inside(canvas.figure, _note(canvas.figure, SAID))
             widths.append(canvas.width())
-            drawn()
 
-        canvas._drawn = look
+        canvas.mpl_connect("draw_event", look)
         page.widget.resize(page.widget.minimumSizeHint())
         with qtbot.waitExposed(page.widget):
             page.widget.show()
@@ -84,7 +82,8 @@ def test_the_line_is_whole_on_a_canvas_of_each_width(qtbot, project, width) -> N
 
     figure = compose_plot(project, BAND, [PlotSeries("All molecules")]).figure
     boxes = []
-    canvas = _preview_canvas()(figure, lambda: boxes.append(note.get_window_extent().extents))
+    canvas = _preview_canvas()(figure, lambda _height: None)
+    canvas.mpl_connect("draw_event", lambda _e: boxes.append(note.get_window_extent().extents))
     qtbot.addWidget(canvas)
     note = _note(figure, SAID)
     canvas.resize(width, 400)

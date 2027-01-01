@@ -73,7 +73,7 @@ from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine
 from matplotlib.patheffects import withStroke
 from matplotlib.text import Annotation, Text
-from matplotlib.transforms import Bbox, ScaledTranslation
+from matplotlib.transforms import Bbox, IdentityTransform, ScaledTranslation
 
 from tether.analysis.anticorrelation import PopulationAnticorrelation
 from tether.analysis.capabilities import parity_statement
@@ -691,14 +691,20 @@ class _FigureLayout(ConstrainedLayoutEngine):
         return result
 
     def _above_the_footer(self, fig: Figure) -> Any:
-        """Put the footer at the bottom, and lay the panels and the shared label out above it."""
-        room = _footer_height(fig) / fig.bbox.height
+        """Put the footer at the bottom, and lay the panels and the shared label out above it.
+
+        The texts that the preview puts under the plot lie between the two (#2641).
+        """
+        footer = _footer_height(fig)
+        under = getattr(fig, _UNDER_ATTR, None)
+        room = (footer + (under.place(footer) if under is not None else 0)) / fig.bbox.height
         if not room:
             return super().execute(fig)
         left, low, width, height = given = self.get()["rect"]
         bottom = min(max(low, room), 0.95)  # a footer with no room for a panel is no error here
-        text = getattr(fig, _FOOTER_TEXT_ATTR)
-        text.set_position((_FOOTER_MARGIN, self.get()["h_pad"] / fig.get_figheight()))
+        if footer:
+            text = getattr(fig, _FOOTER_TEXT_ATTR)
+            text.set_position((_FOOTER_MARGIN, self.get()["h_pad"] / fig.get_figheight()))
         self.set(rect=(left, bottom, width, max(low + height - bottom, 0.01)))
         try:
             return super().execute(fig)
@@ -804,6 +810,258 @@ def _wrapped_height(figure: Figure) -> float:
     if isinstance(title, _TitleOverFits):
         height += title.fits.get_window_extent(figure._get_renderer()).height  # type: ignore[attr-defined]
     return height
+
+
+#: Figure attribute with the texts that the preview can put under the plot (#2641).
+_UNDER_ATTR = "_tether_under_the_plot"
+
+#: Figure attribute with what `_measure_panels` found.
+_PANELS_ATTR = "_tether_panel_room"
+
+#: The least size of a panel with equal axes in the preview, in inches: 120 pixels on a screen of
+#: the usual scale. An axis label is shorter, so the labels of two such panels do not touch.
+_LEAST_PANEL = 1.2
+
+
+class _LegendEntry(_FooterText):
+    """A line of a legend under the plot, wrapped at ``room`` pixels (#2641)."""
+
+    room = 0.0
+
+    def _get_wrap_line_width(self) -> float:
+        return self.room
+
+
+class _LineUnderPlot(_FooterText, Annotation):
+    """A text of the axes that is under the plot, wrapped at the width of the figure (#2641)."""
+
+    def _get_wrap_line_width(self) -> float:
+        width: float = self.get_figure(root=True).bbox.width
+        return width * (1 - 2 * _FOOTER_MARGIN)
+
+
+class _UnderThePlot:
+    """The legend and the other texts of an axes, inside it or under it (#2641).
+
+    Only the preview of the window uses it, so an export has these texts where they always were.
+    They go together: in a small window one of them alone seldom has room.
+    """
+
+    def __init__(self, ax: Any) -> None:
+        self.ax, self.legend = ax, ax.get_legend()
+        self.texts = [text for text in ax.texts if type(text) is Annotation]
+        self.out = False
+        self._place = self.legend._loc_real, self.legend.borderaxespad
+        self._places = [(t.xyann, t.anncoords, t.get_ha(), t.get_va()) for t in self.texts]
+
+    def put(self, out: bool) -> None:
+        """Put the texts under the plot, or where the plot has them."""
+        self.out = out
+        entries = self.legend.get_texts()
+        for entry in entries:
+            entry.__class__ = _LegendEntry if out else Text
+            entry.set_wrap(False)  # to measure the whole line
+        for text, (at, coords, ha, va) in zip(self.texts, self._places, strict=True):
+            text.__class__ = _LineUnderPlot if out else Annotation
+            text.set_wrap(out)
+            text.xyann, text.anncoords = at, "figure pixels" if out else coords
+            text.set(ha="left" if out else ha, va="bottom" if out else va)
+        loc, pad = self._place
+        self.legend.set_loc("lower left" if out else loc)
+        self.legend.borderaxespad = 0 if out else pad
+        self.legend.set_bbox_to_anchor(None)
+        if out:
+            figure = self.ax.figure
+            widest = max(self._box(entry).width for entry in entries)
+            beside = self._box(self.legend).width - widest  # the handles and the space
+            for entry in entries:
+                entry.room = figure.bbox.width * (1 - 2 * _FOOTER_MARGIN) - beside
+                entry.set_wrap(True)
+
+    def _box(self, artist: Any) -> Any:
+        return artist.get_window_extent(self.ax.figure._get_renderer())
+
+    def place(self, bottom: float) -> float:
+        """Stack the texts from ``bottom`` up, and return their height, both in pixels."""
+        if not self.out:
+            return 0.0
+        figure = self.ax.figure
+        gap = _NOTE_GAP * figure.dpi / 72
+        left, top = _FOOTER_MARGIN * figure.bbox.width, bottom + gap
+        for text in sorted(self.texts, key=lambda text: text.xy[1]):  # the highest one on top
+            text.xyann = (left, top)
+            top += self._box(text).height + gap
+        self.legend.set_bbox_to_anchor((left, top), IdentityTransform())
+        return float(top + self._box(self.legend).height - bottom)
+
+    def has_room(self) -> bool:
+        """Whether each text is inside the axes, off the curves and clear of the others."""
+        size = self.legend.prop.get_size_in_points() * self.ax.figure.dpi / 72
+        entries = self._box(self.legend).padded(-self.legend.borderpad * size)  # no empty border
+        boxes = [entries, *(self._box(text) for text in self.texts)]
+        panel = self.ax.bbox.padded(1)
+        if any(
+            Bbox.union([box, panel]).extents.tolist() != panel.extents.tolist() for box in boxes
+        ):
+            return False
+        if any(a.overlaps(b) for k, a in enumerate(boxes) for b in boxes[:k]):
+            return False
+        return not any(_covers(box, line) for box in boxes for line in self.ax.lines)
+
+
+def _covers(box: Any, line: Any) -> bool:
+    """Whether ``box``, in pixels, lies on a part of ``line`` or on one of its markers."""
+    path = line.get_transform().transform_path(line.get_path())
+    if line.get_linestyle() != "None":
+        return bool(path.intersects_bbox(box, filled=False))
+    size = line.get_markersize() / 2 * line.get_figure(root=True).dpi / 72
+    return bool(box.padded(size).count_contains(path.vertices))
+
+
+def _equal_panels(figure: Figure) -> list[Any]:
+    """Return the panels of ``figure`` whose two axes have one scale, as a heatmap has."""
+    return [ax for ax in figure.axes if ax.get_subplotspec() and ax.get_aspect() != "auto"]
+
+
+def _stack_panels(figure: Figure, panels: list[Any], columns: int) -> None:
+    """Put ``panels`` in ``columns`` columns.
+
+    As in the figure of an export, the panels at the left and at the bottom have the tick labels.
+    In fewer columns than there, the labels of the x axes are at the bottom only, because the color
+    bar covers the end of a label beside it.
+    """
+    if panels[0].get_gridspec().ncols == columns:
+        return
+    rows, most = _panel_shape(len(panels))
+    grid = figure.add_gridspec(math.ceil(len(panels) / columns), columns)
+    for k, ax in enumerate(panels):
+        bottom = k // columns == grid.nrows - 1
+        ax.set_subplotspec(grid[k])
+        ax.tick_params(axis="x", which="both", labelbottom=bottom)
+        ax.tick_params(axis="y", which="both", labelleft=k % columns == 0)
+        ax.xaxis.label.set_visible(bottom or columns == most)
+    for bar in panels[0]._colorbars:  # a higher bar is no wider than before
+        bar._colorbar_info["aspect"] = 20 * max(grid.nrows / max(rows, 2), 1)
+
+
+def _measure_panels(figure: Figure, panels: list[Any], columns: int) -> tuple[float, ...]:
+    """Return what the labels and the color bar of ``panels`` take in ``columns`` columns.
+
+    In pixels: the width and the height that all the panels leave, without the texts of the
+    figure, and the least height of a row, so that the y labels of two rows do not touch. The
+    layout gives them in a figure that has the least room for its panels, whatever size it has
+    now. They do not depend on the size but for a tick label, so a figure is measured once.
+    """
+    found: dict[tuple[float, ...], tuple[float, ...]]
+    found = figure.__dict__.setdefault(_PANELS_ATTR, {})
+    key = (columns, figure.dpi)
+    if key in found:
+        return found[key]
+    size, aspects = figure.get_size_inches().copy(), [ax.get_aspect() for ax in panels]
+    places = [(ax, ax.get_position(original=True).frozen()) for ax in figure.axes]
+    rows = math.ceil(len(panels) / columns)
+    try:
+        for ax in panels:
+            ax.set_aspect("auto")  # the layout then sees each label outside the panel
+        width = (_LEAST_PANEL + 0.5) * columns + 1
+        figure.set_size_inches(width, size[1], forward=False)
+        texts = _footer_height(figure) + _wrapped_height(figure)
+        height = (_LEAST_PANEL + 0.6) * rows + 1 + texts / figure.dpi
+        figure.set_size_inches(width, height, forward=False)
+        figure.get_layout_engine().execute(figure)  # type: ignore[union-attr]
+        cells = [ax.get_position(original=True) for ax in panels]
+        wide = min(cell.width for cell in cells) * figure.bbox.width
+        tall = min(cell.height for cell in cells) * figure.bbox.height
+        pitch = (cells[0].y0 - cells[-1].y0) * figure.bbox.height / max(rows - 1, 1)
+        renderer = figure._get_renderer()  # type: ignore[attr-defined]
+        label = max(ax.yaxis.label.get_window_extent(renderer).height for ax in panels)
+        row = label + _NOTE_GAP * figure.dpi / 72 - (pitch - tall) if rows > 1 else 0.0
+        found[key] = (
+            figure.bbox.width - columns * wide,
+            figure.bbox.height - texts - rows * tall,
+            row,
+        )
+    finally:
+        for ax, aspect in zip(panels, aspects, strict=True):
+            ax.set_aspect(aspect)
+        for ax, place in places:  # a layout starts from the last one
+            ax._set_position(place)
+        figure.set_size_inches(size, forward=False)
+    return found[key]
+
+
+def _fit_panels(figure: Figure, panels: list[Any]) -> float:
+    """Choose the columns of ``panels`` for the width of ``figure``, and return their height.
+
+    A panel is at least `_LEAST_PANEL` high, or as high as it is wide where the figure has less
+    room than that for one column.
+    """
+    _, most = _panel_shape(len(panels))
+    least, height = _LEAST_PANEL * figure.dpi, 0.0
+    for columns in range(most, 0, -1):
+        _stack_panels(figure, panels, columns)
+        beside, around, row = _measure_panels(figure, panels, columns)
+        width = (figure.bbox.width - beside) / columns
+        rows = math.ceil(len(panels) / columns)
+        height = around + rows * max(min(width, least), row)
+        if width >= least:
+            break
+    return height
+
+
+def _prepare_preview(figure: Figure) -> None:
+    """Make ``figure``, which only a window shows, ready for `_preview_height`.
+
+    The writing inside the axes takes no part in the layout. In a narrow window it is wider than
+    the axes, and the layout then made the axes narrower to give it room, and again at each draw
+    (#662).
+    """
+    for ax in figure.axes:
+        for writing in (*ax.texts, ax.get_legend()):
+            if writing is not None:
+                writing.set_in_layout(False)
+    with_legend = next((ax for ax in figure.axes if ax.get_legend() is not None), None)
+    if with_legend is not None:
+        setattr(figure, _UNDER_ATTR, _UnderThePlot(with_legend))
+        _use_own_layout(figure)
+
+
+def _preview_height(figure: Figure, plot: float) -> float:
+    """Arrange a preview for its width, and return its least height (#2641), both in pixels.
+
+    It gives the plot ``plot`` pixels, and its texts what they need under it. That is the same
+    whether they are there or inside the axes now, so the height never changes back and forth.
+    """
+    panels = _equal_panels(figure)
+    if panels:
+        plot = max(plot, _fit_panels(figure, panels))
+    height = plot + _footer_height(figure) + _wrapped_height(figure)
+    under = getattr(figure, _UNDER_ATTR, None)
+    if under is not None:
+        was = under.out
+        under.put(True)
+        height += under.place(0)
+        under.put(was)
+    return height
+
+
+def _place_preview_texts(figure: Figure) -> None:
+    """Put the texts of a preview under the plot where the axes have no room for them (#2641).
+
+    An axis keeps the ticks of a larger layout, and the colors of a window theme do not reach them.
+    So each axis keeps its first tick only, and the draw makes the others from it.
+    """
+    under = getattr(figure, _UNDER_ATTR, None)
+    if under is not None:
+        under.put(False)
+        figure.get_layout_engine().execute(figure)  # type: ignore[union-attr]
+        under.put(not under.has_room())
+    elif len(_equal_panels(figure)) > 1:
+        # The draw lays the panels out again: after one layout, a label still touches a title.
+        figure.get_layout_engine().execute(figure)  # type: ignore[union-attr]
+    for axis in (axis for ax in figure.axes for axis in (ax.xaxis, ax.yaxis)):
+        for ticks in (axis.majorTicks, axis.minorTicks):
+            del ticks[1:]
 
 
 @contextmanager
