@@ -9,7 +9,9 @@ Headless ``pytest-qt`` tests, on a real store of six movies. They check that:
 * with the box off again, the exported figure is the same, byte for byte;
 * with too few replicates the plot is drawn, and the figure and the status line give the reason;
 * a composition keeps the box, and a file of an older format version opens with it off;
-* the provenance file and the data tables of the figure hold the intervals.
+* the provenance file and the data tables of the figure hold the intervals;
+* in a dark theme the band and the replicate lines are as easy to see as on white, and a light
+  theme and an exported file draw them as before (#2619).
 
 ``tests/test_analysis_set_intervals.py`` has the layer with biological replicates.
 """
@@ -23,6 +25,7 @@ import pickle
 
 import pytest
 
+from tether.gui import theme
 from tether.services.compositions import PlotComposition
 from tether.services.exports import figure_files
 from tether.services.plots import INTERVAL_PLOTS, PLOTS, PlotSeries
@@ -191,3 +194,128 @@ def test_the_exported_figure_holds_the_intervals_and_the_replicate_values(page, 
 
     assert [float(row["ci_low"]) for row in rows("intervals")] == given[0].low.tolist()
     assert {row["replicate"] for row in rows("replicates")} == {f"m{i}" for i in range(6)}
+
+
+# --- the marks of an interval in a dark theme (#2619) ------------------------------
+
+#: The least contrast to the plot area that the issue asks for.
+LEAST = {"band": 1.44, "replicate": 2.15}
+DARK_THEMES = [name for name in theme.THEME_NAMES if theme.theme(name).base == "dark"]
+
+
+def _marks(figure) -> dict[str, list[tuple[float, ...]]]:
+    """The color and the opacity of each band, each replicate line and each curve of ``figure``."""
+    from matplotlib.colors import to_rgba
+    from matplotlib.container import BarContainer
+    from matplotlib.lines import Line2D
+
+    from tether.analysis.interval_plot import _MARK_ATTR
+
+    ax = figure.axes[0]
+    assert not any(isinstance(c, BarContainer) for c in ax.containers)
+    found: dict[str, list[tuple[float, ...]]] = {"band": [], "replicate": [], "curve": []}
+    for artist in (*ax.collections, *ax.patches, *ax.lines):
+        kind = getattr(artist, _MARK_ATTR, "curve")
+        if isinstance(artist, Line2D):
+            color = to_rgba(artist.get_color(), artist.get_alpha())
+        elif kind == "band":
+            (color,) = artist.get_facecolor()
+        else:  # a histogram of one series is filled, and one of several is an outline
+            color = artist.get_facecolor() if artist.get_fill() else artist.get_edgecolor()
+        found[kind].append(tuple(float(v) for v in color))
+    return found
+
+
+def _contrast(color: tuple[float, ...], area: str) -> float:
+    """The contrast of ``color``, drawn over ``area``, to ``area``."""
+    *rgb, alpha = color
+    ground = [v / 255 for v in theme.rgba(area)[:3]]
+    drawn = [round(255 * (alpha * c + (1 - alpha) * g)) for c, g in zip(rgb, ground, strict=True)]
+    return theme.contrast_ratio("#{:02x}{:02x}{:02x}".format(*drawn), area)
+
+
+@pytest.mark.parametrize("n_series", [1, 4])
+@pytest.mark.parametrize(
+    "plot_id", [HISTOGRAM, "population_dwell_times", "population_transition_prob_histogram"]
+)
+def test_the_intervals_are_as_easy_to_see_in_a_dark_theme_as_on_white(
+    store, plot_id, n_series
+) -> None:
+    """One series has the color of its plot, and four have every color of the cycle."""
+    from tether.services.plots import ALL_MOLECULES, compose_plot
+
+    series = [PlotSeries(f"{ALL_MOLECULES} {k}", None) for k in range(n_series)]
+    outcome = compose_plot(store, plot_id, series, model_name=MODEL, intervals=True)
+    assert outcome.drawn, outcome.missing
+    own = _marks(outcome.figure)
+    assert (len(own["band"]), len(own["replicate"])) == (n_series, 6 * n_series)
+    assert len({color[:3] for color in own["band"]}) == n_series
+
+    for name in theme.THEME_NAMES:
+        active = theme.theme(name)
+        with theme.figure_colors(outcome.figure, active):
+            shown = _marks(outcome.figure)
+        assert _marks(outcome.figure) == own, name
+        if active.base == "light":
+            assert (shown["band"], shown["replicate"]) == (own["band"], own["replicate"])
+            continue
+        area = active.color("plot-background")
+        for kind, least in LEAST.items():
+            for before, now in zip(own[kind], shown[kind], strict=True):
+                assert now[:3] == before[:3]  # the color of the series stays
+                assert _contrast(now, area) >= least, (name, kind, now)
+                assert _contrast(now, area) >= _contrast(before, "#ffffff"), (name, kind, now)
+        for k, band in enumerate(shown["band"]):
+            (line,) = {c for c in shown["replicate"] if c[:3] == band[:3]}
+            curve = [c for c in shown["curve"] if c[:3] == band[:3]]
+            seen = [_contrast(c, area) for c in (band, line, *curve)]
+            assert curve and seen[0] < seen[1] < min(seen[2:]), (name, k, seen)
+
+
+@pytest.mark.parametrize("color", ["#123456", "#000000", "#ffffff"])
+def test_a_layer_color_that_dark_paper_hides_keeps_its_order(store, color) -> None:
+    """No opacity reaches the floor for it, and the band still stays weaker than the lines."""
+    from tether.services.plots import ALL_MOLECULES, compose_plot
+
+    series = [PlotSeries(ALL_MOLECULES, None, color=color), PlotSeries("other", None)]
+    figure = compose_plot(store, HISTOGRAM, series, intervals=True).figure
+    own = _marks(figure)
+    with theme.figure_colors(figure, theme.theme("dark")):
+        shown = _marks(figure)
+    assert _marks(figure) == own
+    assert own["band"][0][3] <= shown["band"][0][3] < shown["replicate"][0][3] < 1
+
+
+def test_the_intervals_follow_a_change_of_the_theme_and_an_export_does_not(
+    page, qtbot, tmp_path
+) -> None:
+    def exported(folder: str) -> list[bytes]:
+        (tmp_path / folder).mkdir()
+        stem = tmp_path / folder / "figure"
+        assert page.export_figure(stem, created_utc=WHEN) is not None, page.notice_text
+        return [path.read_bytes() for path in figure_files(stem)]
+
+    before = theme.mode()
+    theme.set_mode("light")
+    try:
+        page.set_plot(HISTOGRAM)
+        _box(page).click()
+        figure, drawn = page.figure, []
+        # The event comes inside the draw, while the figure has the colors of the theme.
+        page.canvas.mpl_connect("draw_event", lambda _event: drawn.append(_marks(figure)))
+        page.widget.resize(900, 700)
+        page.widget.show()
+        qtbot.waitUntil(lambda: bool(drawn), timeout=5000)
+        light, own = drawn[-1], exported("light")
+        for name in (*DARK_THEMES, "light"):
+            drawn.clear()
+            theme.set_mode(name)
+            qtbot.waitUntil(lambda: bool(drawn), timeout=5000)
+            for kind in LEAST:
+                changed = drawn[-1][kind] != light[kind]
+                assert changed == (name != "light"), (name, kind)
+            assert page.figure is figure
+            if name == "dark":
+                assert exported("dark") == own
+    finally:
+        theme.set_mode(before)

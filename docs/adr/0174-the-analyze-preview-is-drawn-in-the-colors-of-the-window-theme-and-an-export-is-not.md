@@ -57,7 +57,8 @@ Chosen: **1**.
   `draw()`. It changes the colors, lets Matplotlib draw, and gives the figure its own colors back.
   `Figure.savefig` does not call the canvas's `draw()`, so no export passes through it.
 - **Only the paper and the ink change.** White faces and edges take the theme's `plot-background`.
-  Black text, lines and edges take its `text`. No other color changes.
+  Black text, lines and edges take its `text`. No other color changes. One opacity does, in a dark
+  theme: see the amendment below.
 - **What lies on the data keeps its color**: every mark over a heat map, and a row of markers with
   no line, such as the peaks on the anticorrelation events. There the data and not the paper is
   the background.
@@ -66,8 +67,29 @@ Chosen: **1**.
   the light themes, and the data colors do not change.
 - A change of the theme draws the same figure again. It does not compute the plot again.
 
+### Error bars in a dark theme (amended 2027-01-01, #2619)
+
+The band of an interval over replicates and the thin line of each replicate (ADR-0180) have the
+color of their series, at an opacity of 0.25 and 0.6. On dark paper these are harder to see than on
+white. For the series color `#0072b2`, the contrast of the band goes from 1.43 to 1.26, and that of
+the line from 2.55 to about 2.0.
+
+- **In a dark theme, `figure_colors` raises the opacity of these two marks.** Each takes the
+  smallest opacity that gives it the contrast that it has on white, and at least 1.44 for the band
+  and 2.15 for the line. Its color does not change, and its opacity never goes down.
+- **The order stays.** The band is weaker than the lines, and the lines are weaker than the curve or
+  the outline of the series. So the opacity of a band is 0.5 or less, and that of a line 0.79 or
+  less. A layer color that is itself hard to see on dark paper stops at these limits.
+- `draw_intervals` marks the two kinds of artist, and `figure_colors` finds them by that mark. An
+  error bar on a bar chart is ink, and its replicate points are marks on the data: no change there.
+- A light theme and an exported file draw them as before.
+
+One opacity for all series was the other way. The value that `#0072b2` needs makes the band of
+`#cc79a7` much stronger than it is on white, and where bands overlap they hide more.
+
 "What is exported is what was seen" (ADR-0124) now means the same figure: the same data, series
-colors, text and layout. It no longer includes the color of the background and of the text.
+colors, text and layout. It no longer includes the color of the background and of the text, or the
+opacity of the error bars.
 
 ### What an exported file keeps
 
@@ -92,5 +114,7 @@ theme is not in the record, because it changes nothing in the file.
 - Code: `src/tether/gui/theme.py` (`figure_colors`), `src/tether/gui/analysis_section.py` (the
   canvas). Tests: `tests/test_gui_theme.py` and `tests/test_analysis_section.py`. For each of the
   sixteen plots, one of them compares the exported file before and after a draw in a dark theme.
+  The error bars: `src/tether/analysis/interval_plot.py` and
+  `tests/test_analysis_section_intervals.py`.
 - Checked with Matplotlib 3.11.0, the version of the base lock.
 - Number: reserved with `claim.py reserve-adr`.

@@ -62,7 +62,8 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - **Plot settings** — the bins, the limits of the axes and the other settings of the plot. See
   [Change how a plot looks](#change-how-a-plot-looks-and-read-its-values).
 - The figure. It is the same figure that an export writes. Its background and text take the
-  colors of the window theme. An exported file always has black text on white.
+  colors of the window theme. In a dark theme, the error bars over replicates are also less
+  transparent. An exported file always has black text on white.
   Under the figure, the population line says what each series holds and how many of its
   molecules the plot draws.
 
