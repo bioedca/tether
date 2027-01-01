@@ -193,6 +193,8 @@ line above the figure names both, since the change applies to every layer of the
 file. What it writes is a copy of the figure, made before the canvas has given it the size of
 the window. So the files have the size, the layout and the colors of an export whatever the
 window looks like, the same figure gives the same files again, and nothing is computed twice.
+[`FigureExportDialog`][] asks for the name of the files. Its box **Also save the data (CSV)**
+(#1313) adds the numbers behind the figure, and it is off each time the dialog opens.
 
 **Lazy imports.** Qt is imported in [`AnalysisSection.__init__`][] and Matplotlib's Qt
 canvas on the first draw, so importing this module costs neither. Constructing an
@@ -227,6 +229,7 @@ from tether.services.compositions import (
 from tether.services.exports import (
     error_text,
     export_plot,
+    figure_data_files,
     figure_files,
     figure_stem,
     files_left_behind,
@@ -286,6 +289,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CATEGORY_TITLE",
+    "DATA_CSV_TEXT",
     "DECISION_TITLE",
     "EXPORT_FIGURE_TIP",
     "EXPORT_FIGURE_TITLE",
@@ -300,6 +304,7 @@ __all__ = [
     "SAVE_COMPOSITION_TITLE",
     "TAG_TITLE",
     "AnalysisSection",
+    "FigureExportDialog",
     "PlotDrill",
     "SeriesPopulation",
     "hover_text",
@@ -489,13 +494,25 @@ EXPORT_FIGURE_TIP = (
     "Save the figure as PDF, SVG and PNG files, with a provenance file that says what it shows."
 )
 
-#: The title of the dialogs of *Export figure…* (#377).
+#: The title of the save dialog and of the question of *Export figure…* (#377).
 EXPORT_FIGURE_TITLE = "Export figure: PDF, SVG, PNG and provenance file"
 
 #: The file filter of *Export figure…*: one name, and each file adds its ending to it. With a
 #: pattern such as ``*.pdf``, the save panel of macOS adds that ending and asks its own question
 #: about that one file, whatever ``DontConfirmOverwrite`` says. ``*`` adds no ending.
 _FIGURE_FILTER = "One name for the PDF, SVG and PNG files (*)"
+
+#: The box of *Export figure…* that adds the numbers behind the figure (#1313).
+DATA_CSV_TEXT = "Also save the data (CSV)"
+
+#: The tooltip of that box.
+_DATA_CSV_TIP = (
+    "Save the numbers that the figure shows as CSV files beside it, for a spreadsheet or for the "
+    "source data of a paper."
+)
+
+#: The path length, in characters, that the dialog of *Export figure…* shows at least (#1313).
+_EXPORT_PATH_CHARACTERS = 60
 
 #: The value line under the figure while the pointer is on no value (#1975).
 HOVER_IDLE = "Point to the figure to read a value."
@@ -1255,6 +1272,130 @@ def _notice_label() -> Any:
             painter.end()
 
     return NoticeLabel
+
+
+class FigureExportDialog:
+    """The dialog of *Export figure…*: the name of the files, and whether to add the data (#1313).
+
+    ``proposed`` is the folder and the name that it opens with. A name typed without a folder
+    goes to the folder of ``proposed``. **Export** is off while there is no name, and while the
+    folder does not exist. The dialog writes nothing.
+    """
+
+    def __init__(self, proposed: Path, *, parent: QtWidgets.QWidget | None = None) -> None:
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        self._folder = proposed.parent
+        self._dialog = QtWidgets.QDialog(parent)
+        self._dialog.setWindowTitle("Export figure")
+        layout = QtWidgets.QVBoxLayout(self._dialog)
+        row = QtWidgets.QHBoxLayout()
+        label = QtWidgets.QLabel("&Destination")
+        self._destination = QtWidgets.QLineEdit(str(proposed))
+        self._destination.setAccessibleName("Destination")
+        label.setBuddy(self._destination)
+        self._browse_button = QtWidgets.QPushButton("Browse…")
+        self._browse_button.clicked.connect(self._browse)
+        for widget in (label, self._destination, self._browse_button):
+            row.addWidget(widget)
+        layout.addLayout(row)
+        self._data_box = QtWidgets.QCheckBox(DATA_CSV_TEXT)
+        self._data_box.setToolTip(_DATA_CSV_TIP)
+        layout.addWidget(self._data_box)
+        self._files = QtWidgets.QLabel()  # short lines, which need no wrapping
+        layout.addWidget(self._files)
+        choices = QtWidgets.QDialogButtonBox.StandardButton
+        buttons = QtWidgets.QDialogButtonBox(choices.Ok | choices.Cancel)
+        self._ok = buttons.button(choices.Ok)
+        self._ok.setText("Export")
+        buttons.accepted.connect(self._dialog.accept)
+        buttons.rejected.connect(self._dialog.reject)
+        layout.addWidget(buttons)
+        self._destination.textChanged.connect(self._sync)
+        self._data_box.toggled.connect(self._sync)
+        self._sync()
+        # Wide enough for the path, and no wider than the screen (#1970).
+        self._dialog.ensurePolished()
+        metrics = self._destination.fontMetrics()
+        texts = (self._destination.text(), "0" * _EXPORT_PATH_CHARACTERS)
+        text = max(metrics.horizontalAdvance(t) for t in texts) + 2 * metrics.averageCharWidth()
+        size = self._dialog.sizeHint()
+        size.setWidth(size.width() + max(0, text - self._destination.sizeHint().width()))
+        self._dialog.resize(size.boundedTo((parent or self._dialog).screen().availableSize()))
+
+    @property
+    def dialog(self) -> QtWidgets.QDialog:
+        """The ``QDialog``."""
+        return self._dialog
+
+    @property
+    def destination(self) -> QtWidgets.QLineEdit:
+        """The field with the folder and the name of the files."""
+        return self._destination
+
+    @property
+    def browse_button(self) -> QtWidgets.QPushButton:
+        """**Browse…**, which opens the save dialog of the system."""
+        return self._browse_button
+
+    @property
+    def data_box(self) -> QtWidgets.QCheckBox:
+        """**Also save the data (CSV)**."""
+        return self._data_box
+
+    @property
+    def files_text(self) -> str:
+        """The line that says which files **Export** writes, or why it is off."""
+        return self._files.text()
+
+    @property
+    def ok_button(self) -> QtWidgets.QPushButton:
+        """The **Export** button."""
+        return self._ok
+
+    def path(self) -> Path | None:
+        """Return the path as it was given, or ``None`` without a name.
+
+        Its stem ([`figure_stem`][tether.services.exports.figure_stem]) is the name of the files.
+        """
+        text = self._destination.text().strip()
+        return self._folder / text if text else None
+
+    def ask(self) -> tuple[Path, bool] | None:
+        """Show the dialog once; return the path and whether to add the data, or ``None``."""
+        try:
+            path = self.path() if self._dialog.exec() else None
+            return None if path is None else (path, self._data_box.isChecked())
+        finally:
+            self._dialog.deleteLater()
+
+    def _sync(self) -> None:
+        path = self.path()
+        ready = path is not None and path.parent.is_dir()
+        self._ok.setEnabled(ready)
+        if path is None:
+            text = "Give a name for the files."
+        elif not ready:
+            text = "This folder does not exist."
+        elif self._data_box.isChecked():
+            text = "Saves PDF, SVG and PNG files, a provenance file, and the data as CSV files."
+        else:
+            text = "Saves PDF, SVG and PNG files, and a provenance file."
+        self._files.setText(text)
+
+    def _browse(self) -> None:
+        from pyqtgraph.Qt import QtWidgets  # noqa: PLC0415
+
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self._dialog,
+            EXPORT_FIGURE_TITLE,
+            str(self.path() or self._folder),
+            _FIGURE_FILTER,
+            # The dialog knows one of the files, so the page asks one question for all of them.
+            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if path:
+            self._destination.setText(path)
 
 
 class AnalysisSection:
@@ -3070,12 +3211,17 @@ class AnalysisSection:
     # --- the export of the figure (#377) --------------------------------------
 
     def export_figure(
-        self, path: str | PathLike[str], *, created_utc: str | None = None
+        self,
+        path: str | PathLike[str],
+        *,
+        data_csv: bool = False,
+        created_utc: str | None = None,
     ) -> PlotExportResult | None:
         """Write the figure the page shows to files at ``path``, and replace files there.
 
         ``path`` is the stem of the files; the ending of one of them is taken off
-        ([`figure_stem`][tether.services.exports.figure_stem]). ``created_utc`` fixes the time
+        ([`figure_stem`][tether.services.exports.figure_stem]). ``data_csv`` also writes the
+        numbers behind the figure as CSV files (#1313). ``created_utc`` fixes the time
         of the stamp. Returns the result, or ``None`` when nothing was written; the notice
         under the buttons says which files, or why. It also names the files of an earlier figure
         that stay ([`files_left_behind`][tether.services.exports.files_left_behind]).
@@ -3085,16 +3231,23 @@ class AnalysisSection:
             return None
         outcome = replace(self._outcome, figure=pickle.loads(self._figure_copy))
         try:
-            result = export_plot(self._project, outcome, figure_stem(path), created_utc=created_utc)
+            result = export_plot(
+                self._project,
+                outcome,
+                figure_stem(path),
+                data_csv=data_csv,
+                created_utc=created_utc,
+            )
         except Exception as exc:  # noqa: BLE001 - keep the GUI alive, show the cause
             self._notice.setText(f"The figure was not exported: {error_text(exc)}")
             return None
         self._export_folder = result.stem.absolute().parent
         self._folder_button.setToolTip(str(self._export_folder))
         self._folder_button.setVisible(True)
+        tables = ", ".join(p.name for p in result.data_paths.values())
         exported = (
             f"Exported the figure to {', '.join(p.name for p in result.paths.values())}, "
-            f"with {result.provenance_path.name}."
+            f"with {result.provenance_path.name}." + (f" Its data: {tables}." if tables else "")
         )
         written = [*result.paths.values(), *result.data_paths.values()]
         left = files_left_behind(result.stem, written)
@@ -3102,7 +3255,7 @@ class AnalysisSection:
         return result
 
     def _ask_export(self) -> None:
-        """Ask for the name of the files, and once before any of them is replaced."""
+        """Show [`FigureExportDialog`][], and ask once before any file is replaced."""
         from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
 
         if self._project is None:
@@ -3110,20 +3263,18 @@ class AnalysisSection:
         words = plot_spec(self.plot_id).title.lower()
         name = f"{self._project.stem}-{re.sub(r'[^a-z0-9]+', '-', words).strip('-')}"
         folder = self._export_folder or self._project.absolute().parent
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self._widget,
-            EXPORT_FIGURE_TITLE,
-            str(folder / name),
-            _FIGURE_FILTER,
-            # The dialog knows one of the four files, so the question below is asked for all.
-            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite,
-        )
-        if not path:
+        # A child of the window, which gives each of its dialogs the help button (#1938).
+        answer = FigureExportDialog(folder / name, parent=self._widget.window()).ask()
+        if answer is None:
             return
+        path, data_csv = answer
         stem = figure_stem(path)
-        taken = [p.name for p in figure_files(stem) if p.exists()]
+        files = figure_files(stem)
+        if data_csv:
+            files += figure_data_files(self._outcome, stem)
+        taken = [p.name for p in files if p.exists()]
         if taken:
-            left = left_behind_text(stem, files_left_behind(stem, figure_files(stem)))
+            left = left_behind_text(stem, files_left_behind(stem, files))
             buttons = QtWidgets.QMessageBox.StandardButton
             answer = QtWidgets.QMessageBox.question(
                 self._widget,
@@ -3137,7 +3288,7 @@ class AnalysisSection:
                 return
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
         try:
-            self.export_figure(path)
+            self.export_figure(path, data_csv=data_csv)
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
 

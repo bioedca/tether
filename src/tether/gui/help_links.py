@@ -192,6 +192,7 @@ _DIALOGS = (
         "export-the-traces-for-deep-lasi",
     ),
     ("Export a subset project", "export-subset", _EXPORT, "export-a-subset-project"),
+    ("Export figure", "export-figure", "docs/how-to/analyze.md", "export-the-figure"),
     (
         "Deep-LASI re-analysis",
         "deeplasi",

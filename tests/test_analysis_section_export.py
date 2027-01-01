@@ -9,8 +9,10 @@ Headless ``pytest-qt`` tests (``QT_QPA_PLATFORM=offscreen``). They check:
 * the size and the theme of the window, and the draws before the export, change no byte of the
   files, and the export leaves the preview as it was;
 * the button is off with its reason while no figure is drawn;
-* the save dialog proposes a name, one question covers every file that would be replaced, and
-  **No** keeps them;
+* the dialog proposes a name, one question covers every file that would be replaced, and **No**
+  keeps them;
+* **Also save the data (CSV)** is off when the dialog opens, and with it the tables of the plot are
+  written beside the figure (#1313);
 * a failed export is said in the notice, and **Open folder** opens the folder of the last export.
 """
 
@@ -22,7 +24,7 @@ import json
 import numpy as np
 import pytest
 
-from tether.services.exports import figure_files
+from tether.services.exports import export_plot, figure_files
 from tether.services.plots import ALL_MOLECULES, PlotSeries, compose_plot
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -33,6 +35,7 @@ pytestmark = [
 
 MODEL = "vbconhmm"
 STATE_NUMBER = "population_state_number"
+DWELL = "population_dwell_times"
 WHEN = "2026-01-01T00:00:00+00:00"
 
 
@@ -65,26 +68,46 @@ def section(qtbot):
 
 @pytest.fixture
 def dialogs(monkeypatch):
-    """Answer the save dialog with ``path`` and the question with ``answer``; keep each text."""
+    """Work the real export dialog through its controls, and answer the question; keep the texts.
+
+    ``path`` is typed as the destination, or the dialog is cancelled without one, and ``data``
+    clicks **Also save the data (CSV)**. ``boxes`` holds the state of that box at each opening.
+    """
     from types import SimpleNamespace
 
-    from pyqtgraph.Qt import QtWidgets
+    from pyqtgraph.Qt import QtCore, QtWidgets
 
     buttons = QtWidgets.QMessageBox.StandardButton
     seen = SimpleNamespace(
-        path="", answer=buttons.No, proposed=[], filters=[], asked=[], buttons=buttons
+        path="", data=False, answer=buttons.No, proposed=[], boxes=[], asked=[], buttons=buttons
     )
 
-    def save(_parent, _title, start, name_filter, **_options):
-        seen.proposed.append(start)
-        seen.filters.append(name_filter)
-        return str(seen.path), ""
+    def work() -> None:
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        try:
+            field = dialog.findChild(QtWidgets.QLineEdit)
+            box = dialog.findChild(QtWidgets.QCheckBox)
+            seen.proposed.append(field.text())
+            seen.boxes.append((box.text(), box.isChecked()))
+            if seen.path:
+                field.setText(str(seen.path))
+                if seen.data:
+                    box.click()
+                ok = QtWidgets.QDialogButtonBox.StandardButton.Ok
+                dialog.findChild(QtWidgets.QDialogButtonBox).button(ok).click()
+        finally:
+            if dialog.isVisible():  # not accepted: cancel it, so that a failure never hangs
+                dialog.reject()
+
+    def export(section) -> None:
+        QtCore.QTimer.singleShot(0, work)
+        section.export_button.click()
 
     def question(_parent, _title, text, *_buttons):
         seen.asked.append(text)
         return seen.answer
 
-    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", save)
+    seen.export = export
     monkeypatch.setattr(QtWidgets.QMessageBox, "question", question)
     return seen
 
@@ -97,7 +120,6 @@ def test_the_page_exports_the_figure_it_shows_whatever_the_window_looks_like(
     qtbot, section, store, tmp_path
 ) -> None:
     from tether.gui import theme
-    from tether.services.exports import export_plot
 
     section.set_project(store)
     section.set_plot(STATE_NUMBER)
@@ -166,22 +188,20 @@ def test_the_button_is_off_with_its_reason_while_no_figure_is_drawn(qtbot, store
 
 def test_one_question_covers_every_file_that_is_replaced(section, store, tmp_path, dialogs) -> None:
     section.set_project(store)
-    section.export_button.click()  # the dialog is cancelled
+    dialogs.export(section)  # the dialog is cancelled
     assert dialogs.proposed == [str(store.with_name(f"{store.stem}-fret-efficiency-histogram"))]
     assert section.notice_text == ""
-    # With an ending in the filter, the macOS panel adds it and asks its own question first.
-    assert [f.rpartition("(")[2] for f in dialogs.filters] == ["*)"]
 
     figures = tmp_path / "figures"
     figures.mkdir()
     dialogs.path = figures / "fig.pdf"  # an ending that a person types is taken off
-    section.export_button.click()
+    dialogs.export(section)
     assert dialogs.asked == [] and all(p.is_file() for p in figure_files(figures / "fig"))
 
     (figures / "fig.svg").unlink()
     (figures / "fig.pdf").write_bytes(b"earlier")
     before = {p.name: p.read_bytes() for p in figures.glob("fig*")}
-    section.export_button.click()
+    dialogs.export(section)
     # The next figure of the project is proposed in the folder of the last one.
     assert dialogs.proposed[-1] == str(figures / f"{store.stem}-fret-efficiency-histogram")
     assert dialogs.asked == [f"Replace fig.pdf, fig.png, fig.provenance.json in {figures}?"]
@@ -189,8 +209,110 @@ def test_one_question_covers_every_file_that_is_replaced(section, store, tmp_pat
     assert {p.name: p.read_bytes() for p in figures.glob("fig*")} == before
 
     dialogs.answer = dialogs.buttons.Yes
-    section.export_button.click()
+    dialogs.export(section)
     assert _bytes(figures / "fig")["fig.pdf"].startswith(b"%PDF")
+
+
+@pytest.mark.parametrize("data", [False, True], ids=["off", "on"])
+def test_the_data_box_adds_the_tables_of_the_plot(section, store, tmp_path, dialogs, data) -> None:
+    section.set_project(store)
+    section.set_plot(DWELL)  # a plot with several tables
+    figures = tmp_path / "figures"
+    figures.mkdir()
+    dialogs.path, dialogs.data = figures / "fig", data
+    dialogs.export(section)
+    assert dialogs.boxes == [("Also save the data (CSV)", False)]
+    usual = {p.name for p in figure_files(figures / "fig")}
+    tables = {"fig.csv", "fig.fit.csv", "fig.model.csv"} if data else set()
+    assert {p.name for p in figures.glob("fig*")} == usual | tables, section.notice_text
+
+    parameters = json.loads((figures / "fig.provenance.json").read_text(encoding="utf-8"))[
+        "parameters"
+    ]
+    assert set(parameters.get("data_tables", {}).values()) == tables
+    said = " Its data: fig.csv, fig.model.csv, fig.fit.csv." if data else ""
+    assert section.notice_text == (
+        f"Exported the figure to fig.pdf, fig.svg, fig.png, with fig.provenance.json.{said}"
+    )
+    if data:
+        # The same files as an export of the same composition from a script.
+        outcome = compose_plot(store, DWELL, [PlotSeries(ALL_MOLECULES, None)], model_name=MODEL)
+        plain = export_plot(store, outcome, tmp_path / "fig", data_csv=True)
+        for path in plain.data_paths.values():
+            lines, theirs = (
+                [x for x in p.read_text(encoding="utf-8").splitlines() if "created_utc" not in x]
+                for p in (figures / path.name, path)
+            )
+            assert lines == theirs, path.name
+
+    dialogs.path = ""
+    dialogs.export(section)  # the choice is not kept
+    assert dialogs.boxes[-1] == ("Also save the data (CSV)", False)
+
+
+def test_the_question_names_the_tables_that_the_data_box_replaces(
+    section, store, tmp_path, dialogs
+) -> None:
+    """Also a table that is not Tether's; a table that the plot does not have is left (#1313)."""
+    section.set_project(store)
+    (tmp_path / "fig.csv").write_text("mine", encoding="utf-8")
+    (tmp_path / "fig.notes.csv").write_text("mine", encoding="utf-8")
+    dialogs.path, dialogs.data = tmp_path / "fig", True
+    dialogs.export(section)
+    assert dialogs.asked == [f"Replace fig.csv in {tmp_path}?"]
+    assert (tmp_path / "fig.csv").read_text(encoding="utf-8") == "mine"
+    assert not (tmp_path / "fig.pdf").exists()
+
+    dialogs.answer = dialogs.buttons.Yes
+    dialogs.export(section)
+    assert (tmp_path / "fig.csv").read_text(encoding="utf-8").startswith("# tether_version: ")
+    assert (tmp_path / "fig.notes.csv").read_text(encoding="utf-8") == "mine"
+
+    dialogs.data = False  # the table of the figure before stays, and the question says so
+    dialogs.export(section)
+    assert "fig.csv" not in dialogs.asked[-1].splitlines()[0]
+    assert dialogs.asked[-1].splitlines()[2].startswith("Not replaced: fig.csv. ")
+
+
+def test_the_dialog_says_what_it_saves_and_browse_fills_the_destination(
+    qtbot, tmp_path, monkeypatch
+) -> None:
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.analysis_section import FigureExportDialog
+
+    dialog = FigureExportDialog(tmp_path / "fig")
+    qtbot.addWidget(dialog.dialog)
+    assert dialog.ok_button.isEnabled() and not dialog.data_box.isChecked()
+    assert dialog.files_text == "Saves PDF, SVG and PNG files, and a provenance file."
+    dialog.data_box.click()
+    assert dialog.files_text == (
+        "Saves PDF, SVG and PNG files, a provenance file, and the data as CSV files."
+    )
+
+    dialog.destination.setText(" ")
+    assert not dialog.ok_button.isEnabled() and dialog.path() is None
+    dialog.destination.setText(str(tmp_path / "absent" / "fig"))
+    assert not dialog.ok_button.isEnabled()
+    assert dialog.files_text == "This folder does not exist."
+    dialog.destination.setText("other.pdf")  # a name alone goes to the folder proposed
+    assert dialog.ok_button.isEnabled() and dialog.path() == tmp_path / "other.pdf"
+
+    calls = []
+
+    def save(_parent, _title, start, name_filter, **options):
+        calls.append((start, name_filter, options))
+        return (str(tmp_path / "chosen") if len(calls) == 1 else ""), ""
+
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", save)
+    dialog.browse_button.click()
+    dialog.browse_button.click()  # cancelled: the destination stays
+    assert dialog.destination.text() == str(tmp_path / "chosen")
+    start, name_filter, options = calls[0]
+    assert start == str(tmp_path / "other.pdf")
+    # With an ending in the filter, the macOS panel adds it and asks its own question first.
+    assert name_filter.rpartition("(")[2] == "*)"
+    assert options == {"options": QtWidgets.QFileDialog.Option.DontConfirmOverwrite}
 
 
 def test_a_failed_export_says_why_and_open_folder_opens_the_last_one(

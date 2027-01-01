@@ -746,6 +746,8 @@ def test_the_window_names_the_files_of_an_earlier_figure_that_stay(
 ) -> None:
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.analysis_section import FigureExportDialog
+
     out = tmp_path / "out"
     out.mkdir()
     assert main(["plot", _saved(one), "-o", str(out / "fig.pdf"), "--data-csv"]) == 0
@@ -755,9 +757,7 @@ def test_the_window_names_the_files_of_an_earlier_figure_that_stay(
     section.set_project(one)
     assert section.open_composition(_saved(one, STATES_PLOT)) is not None
     asked, answers = [], [getattr(QtWidgets.QMessageBox.StandardButton, a) for a in ("No", "Yes")]
-    monkeypatch.setattr(
-        QtWidgets.QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(out / "fig"), "")
-    )
+    monkeypatch.setattr(FigureExportDialog, "ask", lambda _dialog: (out / "fig", False))
     monkeypatch.setattr(
         QtWidgets.QMessageBox, "question", lambda *a: asked.append(a[2]) or answers[len(asked) - 1]
     )
