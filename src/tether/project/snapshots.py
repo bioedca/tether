@@ -20,6 +20,9 @@ the snapshot together, and it is the one caller of [`save_result_snapshot`][].
   ([`tether.project.jobs`][]). A new version of the set marks the snapshot stale (edge 24 of
   ADR-0103), and so does a new fit with the name of a drawn fit in the same project (edge 25).
   It stays readable, and [`ResultSnapshot.stale`][] has the mark.
+* **Compared.** A mark is only a cache (ADR-0103). [`check_result_snapshots`][] compares the set
+  version and the fits of a snapshot with the projects as they are now (#2657). So it also finds
+  an edit that writes no mark, such as a new analysis window, and the undo of that edit.
 * **Copies of some molecules.** [`export_subset_tether`][tether.project.export.export_subset_tether]
   copies each snapshot, but not the tables of a figure that read a molecule the copy does not
   have ([`tables_to_leave_out`][]).
@@ -33,7 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -41,18 +44,22 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from tether.project.analysis_sets import (
+    _UNREADABLE,
     OWNER,
     AnalysisSetVersion,
     FrozenMolecule,
+    ProjectLink,
     _append,
     _canonical,
     _identity,
     _instance,
+    _not_linked,
     _rows,
     _sha256,
     _text,
     read_analysis_set_version,
     read_analysis_set_versions,
+    read_project_links,
 )
 from tether.project.correction_states import Actor
 
@@ -65,8 +72,10 @@ if TYPE_CHECKING:
 __all__ = [
     "DrawnFit",
     "ResultSnapshot",
+    "SnapshotCheck",
     "SnapshotFile",
     "SnapshotSeries",
+    "check_result_snapshots",
     "fit_identity",
     "read_drawn_fit",
     "read_result_snapshot",
@@ -174,7 +183,7 @@ class ResultSnapshot:
     saved_by: Actor
     saved_at: str
     app_version: str
-    #: Why the snapshot is stale, or ``None``.
+    #: The stored stale mark, or ``None``. [`check_result_snapshots`][] also compares the data.
     stale: StaleMark | None
     owner_path: Path = field(repr=False)
     #: The stored JSON text of the snapshot, which ``sha256`` is the checksum of.
@@ -258,6 +267,16 @@ class ResultSnapshot:
                 "SHA-256: the stored table was changed"
             )
         return data.decode("utf-8")
+
+
+@dataclass(frozen=True)
+class SnapshotCheck:
+    """What [`check_result_snapshots`][] found for one snapshot."""
+
+    #: Each reason that the snapshot is stale. Empty for a current one.
+    stale: tuple[str, ...] = ()
+    #: Why a part of the lineage could not be compared, for example a project that is offline.
+    not_checked: tuple[str, ...] = ()
 
 
 def fit_identity(
@@ -381,6 +400,117 @@ def read_result_snapshot(path: str | Path, version: int) -> ResultSnapshot:
         if snapshot.version == version:
             return snapshot
     raise KeyError(f"the project has no result snapshot {version}")
+
+
+def check_result_snapshots(
+    path: str | Path,
+    snapshots: Iterable[ResultSnapshot],
+    *,
+    stale_molecules: Mapping[str, int] | None = None,
+) -> dict[int, SnapshotCheck]:
+    """Compare ``snapshots`` of the project at ``path`` with the data now, by version (a read).
+
+    A snapshot with a stored mark is stale for the event of the mark, and is not compared. Any
+    other one is stale when its set version does not describe the data of each project of the set
+    (edge 24 of ADR-0103, with what makes the version stale), or when a fit that it drew is stale
+    or is not there any more (edge 25). A project that cannot be read makes no snapshot stale:
+    ``not_checked`` names it.
+
+    ``stale_molecules`` gives the number of stale molecules of models of this project that the
+    caller has counted, by name, so their traces are not read again.
+    """
+    path = Path(path)
+    links = read_project_links(path)
+    versions: dict[tuple[str, int], SnapshotCheck] = {}
+    fits: dict[DrawnFit, SnapshotCheck] = {}
+    out = {}
+    for snapshot in snapshots:
+        if snapshot.stale is not None:
+            out[snapshot.version] = SnapshotCheck((snapshot.stale.event,))
+            continue
+        made_from = (snapshot.set_id, snapshot.set_version)
+        if made_from not in versions:
+            versions[made_from] = _compared_version(snapshot)
+        for fit in snapshot.fits:
+            if fit not in fits:
+                fits[fit] = _compared_fit(path, fit, links, stale_molecules or {})
+        found = [versions[made_from], *(fits[fit] for fit in snapshot.fits)]
+        out[snapshot.version] = SnapshotCheck(
+            tuple(dict.fromkeys(why for check in found for why in check.stale)),
+            tuple(dict.fromkeys(why for check in found for why in check.not_checked)),
+        )
+    return out
+
+
+def _compared_version(snapshot: ResultSnapshot) -> SnapshotCheck:
+    """Compare the set version of ``snapshot`` with the data of each project of the set."""
+    try:
+        changed, unread = snapshot.analysis_set().compare()
+    except _UNREADABLE as exc:  # a version that was changed by hand, or is not there
+        return SnapshotCheck(not_checked=(str(exc.args[0] if exc.args else exc),))
+    if not changed:
+        return SnapshotCheck(not_checked=unread)
+    since = f"the data changed after version {snapshot.set_version} of the analysis set was frozen"
+    return SnapshotCheck((f"{since}: {'; '.join(changed)}",), unread)
+
+
+def _compared_fit(
+    owner: Path, fit: DrawnFit, links: Mapping[str, ProjectLink], counted: Mapping[str, int]
+) -> SnapshotCheck:
+    """Compare ``fit`` with the fit of its name now, and that one with the molecules it read."""
+    from tether.project.idealize import read_staleness_stamp, stale_row_ids  # noqa: PLC0415
+    from tether.project.scan_active import is_active_model_name  # noqa: PLC0415
+
+    path, name, label = owner, "this project", f"the fit {fit.model_name}"
+    try:
+        if fit.project != OWNER:
+            path = links[fit.project].path
+            name = path.name
+            label += f" of {name}"
+            why = _not_linked(links[fit.project])
+            if why is not None:
+                return SnapshotCheck(not_checked=(f"{name} {why}",))
+        try:
+            now = read_drawn_fit(path, fit.model_name, project=fit.project)
+        except KeyError:
+            return SnapshotCheck((f"{label} is not there any more",))
+        if now.sha256 != fit.sha256:
+            # A new fit in a linked project is not shown: docs/reference/exports.md says so.
+            return SnapshotCheck((f"{label} was replaced",) if fit.project == OWNER else ())
+        if is_active_model_name(fit.model_name):
+            changed, unread = _compared_candidate(path, fit.model_name)
+        else:
+            stamp = read_staleness_stamp(path, fit.model_name)
+            n = counted.get(fit.model_name) if fit.project == OWNER else None
+            n = len(stale_row_ids(path, stamp)) if n is None else n
+            total = len(stamp.molecule_ids)
+            changed = [f"{n} of {total} molecule(s) changed since the fit"] if n else []
+            unread = []
+    except _UNREADABLE as exc:
+        return SnapshotCheck(not_checked=(f"{name} cannot be read ({exc})",))
+    stale = (f"{label} is stale: {'; '.join(changed)}",) if changed else ()
+    return SnapshotCheck(stale, tuple(unread))
+
+
+def _compared_candidate(path: Path, instance: str) -> tuple[list[str], list[str]]:
+    """Say what changed since a fit of a model scan, and why a project was not compared.
+
+    [`tether.project.scan.stale_reasons`][] gives the two as one list, because such a candidate
+    is refused for either. The molecules of one fit can be in several projects.
+    """
+    from tether.project.scan import _changed, _open_store, read_scan_candidates  # noqa: PLC0415
+
+    (candidate,) = (c for c in read_scan_candidates(path) if c.instance == instance)
+    links = read_project_links(path)
+    rows: dict[str, list[tuple[str, str]]] = {}
+    for ref, molecule_id, input_hash in candidate.molecules:
+        rows.setdefault(ref, []).append((molecule_id, input_hash))
+    changed: list[str] = []
+    unread: list[str] = []
+    for ref, pairs in rows.items():
+        store = _open_store(path, ref, links, {i for i, _ in pairs})
+        (unread if isinstance(store[1], str) else changed).extend(_changed(store, pairs))
+    return changed, unread
 
 
 def result_instances(path: str | Path) -> tuple[str, ...]:

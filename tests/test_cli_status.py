@@ -1093,7 +1093,13 @@ def test_an_unreadable_deposit_table_makes_status_exit_1(tmp_path: Path, capsys)
     assert "could not be read" in capsys.readouterr().err
 
 
-def test_json_output_has_a_version_and_the_documented_keys(tmp_path: Path, capsys) -> None:
+def test_json_output_has_a_version_and_the_documented_keys(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    def damaged(_path):
+        raise ValueError("result snapshot 1 does not match its SHA-256")
+
+    monkeypatch.setattr("tether.project.snapshots.read_result_snapshots", damaged)
     path = _store(tmp_path, stale=True)
     _approve_a_version(path)
     project = Project(path)

@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""``tether results``: list, show and export the result snapshots of a project (#944)."""
+"""``tether results``: list, show and export the result snapshots of a project (#944).
+
+Locks #2657 too: the three commands that show a result compare it with the data as it is now.
+"""
 
 from __future__ import annotations
 
@@ -15,9 +18,18 @@ pytest.importorskip("matplotlib")
 
 import h5py  # noqa: E402
 
-from test_analysis_sets import _definition, _frozen, _store  # noqa: E402, PLC2701
-from test_scan import _bytes, _locked  # noqa: E402, PLC2701
-from test_snapshots import ME, _composition, _export, _files, _linked  # noqa: E402, PLC2701
+from test_analysis_sets import _definition, _edit, _frozen, _store  # noqa: E402, PLC2701
+from test_scan import _bytes, _locked, _request, frozen, sidecar  # noqa: E402, F401, PLC2701
+from test_snapshots import (  # noqa: E402, PLC2701
+    ME,
+    MODEL,
+    TDP,
+    _composition,
+    _export,
+    _files,
+    _linked,
+    _refit,
+)
 from tether.analysis import footer  # noqa: E402
 from tether.cli import main  # noqa: E402
 from tether.project import Project  # noqa: E402
@@ -25,7 +37,10 @@ from tether.project import analysis_sets as sets  # noqa: E402
 from tether.project import readiness as rd  # noqa: E402
 from tether.project import snapshots as snap  # noqa: E402
 from tether.project.export import export_subset_tether  # noqa: E402
+from tether.project.labels import accept, reject  # noqa: E402
 from tether.services import recipe  # noqa: E402
+from tether.services import scan as scan_service  # noqa: E402
+from tether.services import scan_compare as compare  # noqa: E402
 from tether.services import snapshots_read as service  # noqa: E402
 
 
@@ -235,3 +250,199 @@ def test_the_results_stage_of_the_status(exported, tmp_path, capsys) -> None:
     assert readiness.stage("results").state is rd.StageState.NOT_STARTED
     assert main(["status", "--require", "results", str(empty)]) == 3
     assert "results is not started" in capsys.readouterr().err
+
+
+# --- a result is compared with the data as it is now (#2657) ------------------------------------
+
+
+def _said(path: Path, capsys, number: int = 1) -> tuple[str | None, list[str]]:
+    """Return why result ``number`` is stale and what was not compared, as each command says it."""
+    before = _bytes(path)
+
+    def read(*argv: str) -> str:
+        assert main([*argv, str(path)] if argv[0] == "status" else [*argv]) == 0
+        return capsys.readouterr().out
+
+    listed = json.loads(read("results", "list", str(path), "--json"))["results"][number - 1]
+    shown = json.loads(read("results", "show", str(path), str(number), "--json"))
+    stale, unread = listed["stale"], listed["not_checked"]
+    assert (shown["stale"], shown["not_checked"]) == (stale, unread)
+    for line in (
+        read("results", "list", str(path)).splitlines()[number - 1],
+        read("results", "show", str(path), str(number)).splitlines()[0],
+    ):
+        assert (f"STALE: {stale}" in line) if stale else ("STALE" not in line)
+        assert all(why in line for why in unread) and ("not checked" in line) == bool(unread)
+
+    status = json.loads(read("status", "--json"))
+    text = read("status")
+    item = f"Result snapshot {listed['snapshot_id']}/v{number}"
+    reasons = {s["item"]: s["reason"] for s in status["stale"] if s["stage"] == "results"}
+    assert reasons.get(item) == stale
+    assert (f"    {item}: {stale}\n" in text) == bool(stale)
+    notes = {s["item"]: s["reason"] for s in status["not_checked"]}
+    assert notes.get(item) == ("; ".join(unread) or None)
+    assert ("  not checked: " in text) == bool(unread)
+    assert _bytes(path) == before
+    return stale, unread
+
+
+def _listed(path: Path, capsys) -> list[str]:
+    assert main(["results", "list", str(path)]) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def _results_ready(path: Path, capsys) -> bool:
+    code = main(["status", "--require", "results", str(path)])
+    capsys.readouterr()
+    assert code in (0, 3)
+    return code == 0
+
+
+def test_a_window_edit_makes_the_result_stale_until_it_is_undone(exported, capsys) -> None:
+    path, _, _ = exported
+    (stored,) = snap.read_result_snapshots(path)
+    with h5py.File(path, "r") as f:
+        window = tuple(f["molecules"]["table"]["analysis_window"][0])
+    assert _said(path, capsys) == (None, [])
+    _edit(path, "molecules", analysis_window=[(2, 6)])
+    assert _said(path, capsys) == (
+        "the data changed after version 1 of the analysis set was frozen: "
+        "this project: the window of 1 molecule(s) changed",
+        [],
+    )
+    assert not _results_ready(path, capsys)
+    # No stored version or snapshot changed, and no mark was written.
+    assert snap.read_result_snapshots(path) == [stored]
+    _edit(path, "molecules", analysis_window=[window])
+    assert _said(path, capsys) == (None, [])
+    assert _results_ready(path, capsys)
+
+
+def test_only_a_label_that_changes_the_set_makes_the_result_stale(exported, capsys) -> None:
+    path, keys, _ = exported
+    accept(path, keys[0])  # the filter of the set takes an undecided and an accepted molecule
+    assert _said(path, capsys) == (None, [])
+    reject(path, keys[0])
+    stale, unread = _said(path, capsys)
+    assert stale.endswith(": this project: 1 molecule(s) left the set")
+    assert unread == []
+    assert not _results_ready(path, capsys)
+    accept(path, keys[0])
+    assert _said(path, capsys) == (None, [])
+
+
+def test_a_result_of_a_stale_fit_is_stale_and_names_the_fit(tmp_path, capsys) -> None:
+    project, keys = _store(tmp_path / "day1", "one")
+    with _locked(project):
+        version = _frozen(project, _definition(keys[1:]))  # the first molecule is in the fit only
+        _export(project, _composition(project, version), tmp_path / "no_fit")
+        drawn = _composition(project, version, plot=TDP, model_name=MODEL)
+        _export(project, drawn, tmp_path / "fit")
+    path = project.path
+    assert _said(path, capsys, 2) == (None, [])
+    _edit(path, "molecules", analysis_window=[(2, 6)])
+    assert _said(path, capsys, 1) == (None, [])
+    assert _said(path, capsys, 2) == (
+        f"the fit {MODEL} is stale: 1 of 4 molecule(s) changed since the fit",
+        [],
+    )
+    stage = rd.read_project_readiness(path).stage("results")
+    assert (stage.state.value, stage.detail) == ("ready", "2 results, 1 stale")
+    _edit(path, "molecules", analysis_window=[(0, 0)])
+    assert _said(path, capsys, 2) == (None, [])
+
+    # A project of an earlier Tether can have a fit that was replaced or removed with no mark.
+    with _locked(Project.open(path)) as project:
+        _refit(project, model_type="another")
+    # A stored mark counts as before, and the status also names the fit that changed.
+    assert snap.read_result_snapshot(path, 2).stale.edge == 25
+    assert "STALE: The active fit changes or goes stale" in _listed(path, capsys)[1]
+    with h5py.File(path, "r+") as f:
+        del f["settings/stale_marks"]
+    assert _said(path, capsys, 2) == (f"the fit {MODEL} was replaced", [])
+    with h5py.File(path, "r+") as f:
+        del f["idealization"][MODEL]
+    assert _said(path, capsys, 2) == (f"the fit {MODEL} is not there any more", [])
+
+
+def test_a_linked_project_is_compared_or_named_as_not_checked(tmp_path, capsys) -> None:
+    project, keys = _store(tmp_path / "day1", "one")
+    with _locked(project):
+        other, version = _linked(project, keys, tmp_path)
+        drawn = _composition(other, version, plot=TDP, model_name=MODEL)
+        _export(project, drawn, tmp_path / "out")
+    path = project.path
+    assert _said(path, capsys) == (None, [])
+    _edit(other.path, "molecules", analysis_window=[(2, 6)])
+    stale, unread = _said(path, capsys)
+    assert unread == []
+    assert "two.tether: the window of 1 molecule(s) changed" in stale
+    assert f"the fit {MODEL} of two.tether is stale: 1 of 4 molecule(s) changed" in stale
+
+    away = other.path.with_name("away.tether")
+    other.path.rename(away)
+    gone = "two.tether is not at its stored path; link the project again"
+    assert _said(path, capsys) == (None, [gone])
+    assert _results_ready(path, capsys)
+    _edit(path, "molecules", analysis_window=[(1, 7)])  # the rest is still compared
+    stale, unread = _said(path, capsys)
+    assert stale.endswith("frozen: this project: the window of 1 molecule(s) changed")
+    assert unread == [gone]
+
+    other.path.write_bytes(b"not a project")
+    _, (unread,) = _said(path, capsys)
+    assert unread.startswith("two.tether cannot be read (")
+    other.path.write_bytes(away.read_bytes())
+    with h5py.File(other.path, "r+") as f:  # the linked project, with a damaged layout
+        del f["molecules"]
+    _, unread = _said(path, capsys)
+    assert unread
+    assert all(why.startswith("two.tether cannot be read (") for why in unread)
+
+
+def test_the_active_fit_of_a_scan_is_compared_in_each_project(
+    frozen,  # noqa: F811
+    sidecar,  # noqa: F811
+    tmp_path,
+    capsys,
+) -> None:
+    path, version = frozen
+    scan_service.run(_request(path))
+    report = str(path.with_name("fits.json"))
+    compare.select(
+        compare.SelectFitRequest(
+            project=str(path), analysis_set="WT", report=report, candidate="all_vbconhmm_K2", by="A"
+        )
+    )
+    name = "scan_candidates/all_vbconhmm_K2"
+    with _locked(Project.open(path)) as project:
+        drawn = _composition(project, version, plot=TDP, model_name=name)
+        _export(project, drawn, tmp_path / "out")
+    assert _said(path, capsys) == (None, [])
+    _edit(path, "molecules", analysis_window=[(2, 6)])
+    stale, unread = _said(path, capsys)
+    assert f"the fit {name} is stale: this project: 1 of " in stale
+    assert unread == []
+
+
+def test_a_damaged_result_does_not_stop_the_status(exported, capsys) -> None:
+    path, _, _ = exported
+    with h5py.File(path, "r+") as f:
+        rows = f["settings/analysis_set_versions"]
+        row = rows[0]
+        row["document_sha256"] = b"0" * 64
+        rows[0] = row
+    (note,) = rd.read_project_readiness(path).not_checked
+    assert "version 1 of the analysis set 'WT' does not match its SHA-256" in note.reason
+    (line,) = _listed(path, capsys)
+    assert line.endswith(f", not checked: {note.reason}")
+    assert "STALE" not in line
+    with h5py.File(path, "r+") as f:
+        rows = f["settings/result_snapshots"]
+        row = rows[0]
+        row["document_sha256"] = b"0" * 64
+        rows[0] = row
+    readiness = rd.read_project_readiness(path)
+    assert "result snapshot 1 does not match its SHA-256" in readiness.not_checked[0].reason
+    assert readiness.stage("results").detail == "1 result"

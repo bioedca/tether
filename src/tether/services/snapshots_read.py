@@ -7,6 +7,9 @@
 tables of one snapshot to a folder, with the bytes and the names that the first export had, and
 the record of the snapshot.
 
+``list`` and ``show`` also compare each snapshot with the data as it is now
+([`check_result_snapshots`][tether.project.snapshots.check_result_snapshots], #2657).
+
 A project holds no figure file. The record has the name, the size and the SHA-256 of each one,
 and says what the figure was drawn from.
 
@@ -23,7 +26,7 @@ from typing import TYPE_CHECKING, ClassVar
 from tether.services.base import CommandFailed, Request, RequestRefused
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from tether.project.snapshots import ResultSnapshot
+    from tether.project.snapshots import ResultSnapshot, SnapshotCheck
 
 __all__ = [
     "ResultsExportRequest",
@@ -85,11 +88,13 @@ class ResultsListResult:
     ``elsewhere`` is only for the one asked for: how many molecules each of its series left out,
     because they are in projects that the figure does not read. It is ``None`` where the result
     does not tell ([`ResultSnapshot.elsewhere`][tether.project.snapshots.ResultSnapshot.elsewhere]).
+    ``checks`` says, by the number of each result, why it is stale and what was not compared.
     """
 
     project: Path
     results: tuple[ResultSnapshot, ...]
     set_names: dict[str, str]
+    checks: dict[int, SnapshotCheck] = dataclasses.field(default_factory=dict)
     elsewhere: tuple[int | None, ...] = ()
 
 
@@ -103,8 +108,12 @@ class ResultsExportResult:
     record: Path
 
 
-def run_list(request: _ReadRequest) -> ResultsListResult:
-    """List the snapshots (a read)."""
+def run_list(request: ResultsListRequest) -> ResultsListResult:
+    """List the snapshots, and compare each with the data now (a read)."""
+    return _checked(_read(request))
+
+
+def _read(request: _ReadRequest) -> ResultsListResult:
     from tether.project.analysis_sets import read_analysis_sets
     from tether.project.snapshots import read_result_snapshots
     from tether.services.scan import _open
@@ -117,9 +126,19 @@ def run_list(request: _ReadRequest) -> ResultsListResult:
         raise CommandFailed(f"cannot read the results of {path.name}: {exc}") from exc
 
 
+def _checked(listed: ResultsListResult) -> ResultsListResult:
+    from tether.project.snapshots import check_result_snapshots
+
+    try:
+        checks = check_result_snapshots(listed.project, listed.results)
+    except OSError as exc:
+        raise CommandFailed(f"cannot read the results of {listed.project.name}: {exc}") from exc
+    return dataclasses.replace(listed, checks=checks)
+
+
 def run_show(request: ResultsShowRequest) -> ResultsListResult:
-    """Read one snapshot, and count the molecules that it left out for their project."""
-    shown = _one(request)
+    """Read one snapshot, compare it, and count the molecules it left out for their project."""
+    shown = _checked(_one(request))
     (result,) = shown.results
     try:
         return dataclasses.replace(shown, elsewhere=result.elsewhere())
@@ -132,7 +151,7 @@ def run_show(request: ResultsShowRequest) -> ResultsListResult:
 
 def _one(request: ResultsShowRequest | ResultsExportRequest) -> ResultsListResult:
     """Read one snapshot; refuse a number that the project does not have."""
-    listed = run_list(request)
+    listed = _read(request)
     found = tuple(r for r in listed.results if r.version == request.result)
     if not found:
         raise RequestRefused(f"{listed.project.name} has no result {request.result}")
