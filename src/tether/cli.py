@@ -94,6 +94,7 @@ from tether.cli_deposit import (
     add_deposit_publish_parser,
     add_deposit_reconcile_parser,
     add_deposit_status_parser,
+    add_deposit_token_parser,
     add_deposit_upload_parser,
     add_package_check_parser,
     add_package_create_parser,
@@ -110,6 +111,7 @@ from tether.cli_deposit import (
     run_deposit_publish,
     run_deposit_reconcile,
     run_deposit_status,
+    run_deposit_token,
     run_deposit_upload,
     run_package_check,
     run_package_create,
@@ -283,6 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
         _ROUTES[entry.name].add_parser(subparsers, entry.summary)
     add_correct_show_parser(subparsers)
     add_deposit_publish_parser(subparsers)
+    add_deposit_token_parser(subparsers)
     _add_run_parser(subparsers)
     _add_info_parser(subparsers)
     _add_metadata_parser(subparsers)
@@ -3412,7 +3415,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return route.invoke(args)
     if command == "correct":  # the one form with no registered command
         return run_correct_show(args)
-    if command == "deposit":  # publish: no registered command, so no recipe publishes
+    if command == "deposit":  # no registered command, so no recipe publishes or keeps a token
+        if args.deposit_action == "token":
+            return run_deposit_token(args)
         return run_deposit_publish(args)
     if command == "run":
         return _run_recipe(args)

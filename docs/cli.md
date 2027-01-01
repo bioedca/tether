@@ -3191,7 +3191,7 @@ The stages, in the order of the workflow, and the section of the application tha
 | `analysis_sets` | analysis sets | Analyze | not available in this version |
 | `fits` | fits | Analyze | the project has a fit and no fit is stale, or it has only candidates of a model scan and one is not stale |
 | `results` | results | Analyze | the project has a result, and at least one result is not stale |
-| `deposit` | deposit | Deposit | not available in this version |
+| `deposit` | deposit | Deposit | the project has a published record on `zenodo.org` |
 
 Each stage has one of these states:
 
@@ -3219,6 +3219,9 @@ The results stage counts the [results](#tether-results) of the project. It is `s
 result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
 the number of stale ones. A project can be complete with no result, so the results stage is never
 the next step.
+
+The deposit stage is `in progress` when the project has only drafts, or records of the Zenodo
+sandbox. A project can be complete with no deposit, so this stage is never the next step either.
 
 The corrections stage also names the correction state of the project
 ([the correction states](reference/tether-format.md#correction-states),
@@ -3257,7 +3260,8 @@ terminal. The error of a job that holds several lines shows on one line.
 Once curation is ready, the corrections come before a stale stage after them, such as a
 stale fit. A fit made before the corrections apply goes stale again when they do.
 
-A stage that is not available is never the next step, and nor is the results stage. The step for a stale fit is
+A stage that is not available is never the next step, and nor are the results and deposit stages.
+The step for a stale fit is
 `tether idealize PROJECT --stale-only`. A fit imported from standalone tMAVEN is the exception,
 because that command never refits it. For such a fit, the step is to give its molecules to tMAVEN
 again and import the new fit. For a model scan with only stale candidates, the step is to freeze
@@ -3289,7 +3293,7 @@ out/movie_010.tether
     fits: stale (1 model)
     results: not started (no result)
   Deposit
-    deposit: not available in this version (#956)
+    deposit: not started (no deposit)
   new trace generations: 1 movie(s), 198 carried (12 waiting for confirmation), 16 new, 9 lost
   correction versions: none
   deposits: none
@@ -4712,9 +4716,10 @@ tether package verify [-h] [--json] package
 
 ## `tether deposit`
 
-Send a package to Zenodo, and publish it. The command has five forms. Four of them are service
-commands, and a recipe step can name them. `tether deposit publish` is not, and no recipe can
-publish ([#958](https://github.com/bioedca/tether/issues/958)).
+Send a package to Zenodo, and publish it. The command has six forms. Four of them are service
+commands, and a recipe step can name them. `tether deposit publish` and `tether deposit token` are
+not. So no recipe can publish ([#958](https://github.com/bioedca/tether/issues/958)), and no recipe
+can change a token.
 
 | Form | What it does |
 |---|---|
@@ -4723,6 +4728,7 @@ publish ([#958](https://github.com/bioedca/tether/issues/958)).
 | [`tether deposit reconcile`](#tether-deposit-reconcile) | Compares the files of the draft with the files of the package. It changes nothing. |
 | [`tether deposit status`](#tether-deposit-status) | Prints each deposit of the project, and stores a publication that Zenodo shows. |
 | [`tether deposit publish`](#tether-deposit-publish) | Publishes a draft. **A publication cannot be undone.** |
+| [`tether deposit token`](#tether-deposit-token) | Keeps, tests or removes the Zenodo token of a site on this computer. |
 
 > **Warning.** A publication cannot be undone. Zenodo keeps a published record and its files,
 > and its DOI is permanent. Test the whole deposit on the sandbox site first, with `--sandbox`.
@@ -4737,7 +4743,8 @@ These rules apply to all the forms:
   `ZENODO_TOKEN`, or else from the credential store of the operating system
   ([#954](https://github.com/bioedca/tether/issues/954)). The token needs the scopes
   `deposit:write` and `deposit:actions`. No output and no recipe holds the token. Without a
-  token, the form exits `2` and sends nothing.
+  token, the form exits `2` and sends nothing. [`tether deposit token`](#tether-deposit-token)
+  puts a token in the credential store.
 - **The project records each draft.** A draft is bound to the SHA-256 of the `manifest.json` of
   its package. `upload`, `reconcile` and `publish` send only to a draft that the project holds
   on the site, bound to the package that you give.
@@ -4936,6 +4943,53 @@ Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
 Published the draft 1021: 10.5072/zenodo.1021, https://sandbox.zenodo.org/records/1021
   A publication cannot be undone. The project stores the record.
   This is a test on the sandbox site: its DOI does not resolve.
+```
+
+## `tether deposit token`
+
+Keep, test or remove the personal access token of your Zenodo account on this computer. Each site
+has its own account and its own token. The form reads no project.
+
+```text
+tether deposit token [-h] [--sandbox] {store,test,remove}
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `action` | required | `store`, `test` or `remove`. |
+| `--sandbox` | off | The token of the sandbox site. Without it, the token of `zenodo.org`. |
+
+- `store` asks for the token at a prompt that does not show what you type or paste. It keeps the
+  token in the credential store of the operating system, in place of the earlier token of the site.
+  On a terminal that cannot hide the token, it asks for nothing and exits `2`.
+- `test` asks Zenodo for one deposit of the account. Nothing changes on Zenodo. Zenodo does not say
+  which scopes a token has, so a token without the scope `deposit:actions` passes this test.
+- `remove` removes the token of the site from the credential store. The token stays valid on
+  Zenodo until you delete it in your account.
+
+**The token is never an argument.** The history of a terminal keeps each command line, and another
+program can read it. The form refuses a token on the command line, also after `--token`, and its
+error does not repeat it. In that case, delete the token in your Zenodo account and make a new one.
+
+When the variable `ZENODO_TOKEN` is set, Tether uses its token for either site, and the output says
+so. `store` and `remove` do not change the variable.
+
+**Exit codes:**
+
+- `0`: the action is done.
+- `1`: the credential store refused the request, or Zenodo refused the token or gave no answer.
+- `2`: bad command-line arguments, a text that cannot be a token, or no token to test.
+
+### Example — keep the token of the sandbox site
+
+```console
+$ tether deposit token store --sandbox
+Token of sandbox.zenodo.org (it does not show):
+Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
+The token is in the macOS Keychain.
+$ tether deposit token test --sandbox
+Site: sandbox (https://sandbox.zenodo.org), a test and never a publication
+Zenodo accepts the token. It does not say which scopes the token has.
 ```
 
 ## `tether lock recover`

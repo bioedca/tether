@@ -532,6 +532,19 @@ class ZenodoClient:
 
     # -- drafts ---------------------------------------------------------------------------
 
+    def check_token(self) -> None:
+        """Ask for one deposit of the account, to test the connection and the token (#956).
+
+        Nothing changes. Zenodo does not say which scopes a token has, so a token without the
+        scope ``deposit:actions`` passes, and only a publication finds that.
+
+        Raises
+        ------
+        DepositError
+            If Zenodo cannot be reached or refuses the token.
+        """
+        self._send("GET", f"{_DEPOSITIONS}?size=1")
+
     def _deposition(self, deposit_id: int) -> dict[str, Any]:
         found = self._send("GET", f"{_DEPOSITIONS}/{int(deposit_id)}")
         if not isinstance(found, dict):
@@ -672,6 +685,7 @@ class ZenodoClient:
         *,
         cancel: CancelToken | None = None,
         progress: Callable[[int, int], None] | None = None,
+        on_file: Callable[[str], None] | None = None,
     ) -> Reconciliation:
         """Send each file of ``package`` that the draft does not hold complete.
 
@@ -679,8 +693,8 @@ class ZenodoClient:
         is deleted, and the file is sent again from its start. A file of the draft that is
         not in the package is kept and named in ``extra``. ``cancel`` is asked between the
         blocks of each file; a cancel leaves the draft as it is. ``progress(sent, total)``
-        counts the bytes sent of the files that are sent. The result is the reconciliation
-        after the upload.
+        counts the bytes sent of the files that are sent, and ``on_file(name)`` names each
+        file just before it is sent (#956). The result is the reconciliation after the upload.
 
         Each file to send is checked against its SHA-256 before the first byte is sent, so a
         file that is not the one of the manifest is never sent. ``README.txt`` is checked
@@ -715,6 +729,8 @@ class ZenodoClient:
         for local in todo:
             if cancel is not None:
                 cancel.raise_if_cancelled()
+            if on_file is not None:
+                on_file(local.key)
             if local.key in remote:
                 self._delete(draft, remote[local.key], cancel)
             base = sent
@@ -850,6 +866,7 @@ class ZenodoClient:
         package: str | os.PathLike[str],
         *,
         manifest_sha256: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
         cancel: CancelToken | None = None,
         confirm: Callable[[], None] | None = None,
     ) -> Publication:
@@ -860,7 +877,9 @@ class ZenodoClient:
         then reads the record again.
 
         ``manifest_sha256`` is the SHA-256 of the manifest that the caller checked: a package
-        whose manifest has another one is refused before any request. ``cancel`` is asked
+        whose manifest has another one is refused before any request. ``metadata`` is the
+        metadata that the person read before the confirmation, as ``read_deposit`` gave it: a
+        draft that holds another one is refused (#956). ``cancel`` is asked
         between the blocks of each file read. ``confirm()`` is called after the last read of
         the draft, just before the publish request: an exception from it stops the
         publication, and nothing is sent (#958).
@@ -890,6 +909,11 @@ class ZenodoClient:
                 f"package changed. Deposit {deposit_id} is not published."
             )
         draft, found = self._read_draft(deposit_id, files, bind=False)
+        if metadata is not None and _object(found, "metadata") != dict(metadata):
+            raise DepositError(
+                f"The metadata of deposit {deposit_id} on Zenodo is not the one that you read. "
+                "It is not published. Read the draft again, then publish it."
+            )
         state, remote = self._compare(draft.deposit_id, files, cancel)
         if not state.whole:
             raise DepositError(

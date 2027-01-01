@@ -86,7 +86,7 @@ STAGES: tuple[tuple[str, str, str, int | None], ...] = (
     ("analysis_sets", "analysis sets", "analyze", 935),
     ("fits", "fits", "analyze", None),
     ("results", "results", "analyze", None),
-    ("deposit", "deposit", "deposit", 956),
+    ("deposit", "deposit", "deposit", None),
 )
 
 #: The stage of each node of the dependency graph (ADR-0103), for the stale marks.
@@ -543,6 +543,23 @@ def _results_stage(
     return StageState.READY, f"{detail}, {n_stale} stale" if n_stale else detail, ""
 
 
+def _deposit_stage(deposits: Collection[DepositRecord]) -> tuple[StageState, str, str]:
+    """Return the stage of the deposits: one published record on Zenodo is enough (#956).
+
+    A record of the sandbox site is a test, so it does not complete the stage.
+    """
+    published = sum(d.is_publication for d in deposits)
+    if published:
+        return StageState.READY, _plural(published, "published record"), ""
+    if not deposits:
+        return StageState.NOT_STARTED, "no deposit", "make a package and a Zenodo draft"
+    drafts = sum(d.is_draft for d in deposits)
+    tests = len(deposits) - drafts
+    detail = [_plural(drafts, "draft")] if drafts else []
+    detail += [_plural(tests, "test record")] if tests else []
+    return StageState.IN_PROGRESS, ", ".join(detail), "upload and publish a Zenodo draft"
+
+
 def _job_status(job: JobRecord) -> JobStatus:
     return JobStatus(
         job_id=job.job_id,
@@ -744,9 +761,10 @@ def _next_step(stages: tuple[StageReadiness, ...], jobs: list[JobRecord]) -> Nex
             section_of.get(job.stage or ""),
             f"wait for the running {job.command} job {job.job_id[:8]}",
         )
-    # Never the results: a project can be complete with none, and a stale one is in the list of
-    # stale records.
-    left_out = {s.key for s in stages if s.state is StageState.NOT_AVAILABLE} | {"results"}
+    # Never the results or the deposit: a project can be complete with none, and a stale one is
+    # in the list of stale records.
+    left_out = {s.key for s in stages if s.state is StageState.NOT_AVAILABLE}
+    left_out |= {"results", "deposit"}
     open_stages = [s for s in stages if s.key not in left_out and not s.state.done]
     stale = [s for s in open_stages if s.state is StageState.STALE]
     order = [s.key for s in stages]
@@ -866,6 +884,7 @@ def read_project_readiness(path: str | PathLike[str]) -> ProjectReadiness:
     computed["results"] = _results_stage(
         results, {m.instance for m in every_mark if m.node == "result_snapshot"}
     )
+    computed["deposit"] = _deposit_stage(deposits)
     stale_stages = {s.stage for s in stale}
     if candidates:  # the stage counts the stale ones itself, and one current one is enough
         stale_stages.discard("fits")

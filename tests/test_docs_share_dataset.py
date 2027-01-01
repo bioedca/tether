@@ -262,10 +262,12 @@ def test_the_metadata_example_passes_the_check(tmp_path) -> None:
     assert all(author.name.count(",") == 1 for author in record.authors)
 
 
-def test_the_token_block_keeps_the_token_in_the_credential_store(monkeypatch) -> None:
+def test_the_token_block_keeps_and_tests_the_token(monkeypatch, capsys) -> None:
     import getpass  # noqa: PLC0415
 
+    from tether.cli import main  # noqa: PLC0415
     from tether.deposit import token_store  # noqa: PLC0415
+    from tether.services import deposit  # noqa: PLC0415
 
     class Memory:
         def __init__(self) -> None:
@@ -278,11 +280,22 @@ def test_the_token_block_keeps_the_token_in_the_credential_store(monkeypatch) ->
     token = "-".join(("tether", "docs", "guide", "959"))
     monkeypatch.setattr(token_store, "_os_store", lambda: ("the test store", memory))
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": f"  {token}\n")
-    (code,) = _fences(_subsection("Keep your Zenodo token"), "python")
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        exec(compile(code, str(PAGE), "exec"), {"__name__": "share_a_dataset"})  # noqa: S102
-    assert out.getvalue() == "the test store\n"
+    tested: list[str] = []
+
+    class Client:
+        def __init__(self, site: str) -> None:
+            self.site = site
+
+        def check_token(self) -> None:
+            tested.append(self.site)
+
+    monkeypatch.setattr(deposit, "_client", Client)
+    (block,) = _fences(_subsection("Keep your Zenodo token"), "bash")
+    for line in block.splitlines():
+        assert main(line.split()[1:]) == 0, line
+    shown = capsys.readouterr()
+    assert "the test store" in shown.out and token not in shown.out + shown.err
+    assert tested == ["sandbox"]
     assert memory.entries == {(token_store.SERVICES["sandbox"], token_store.ACCOUNT): token}
     for scope in ("`deposit:write`", "`deposit:actions`"):
         assert scope in _subsection("Keep your Zenodo token"), scope

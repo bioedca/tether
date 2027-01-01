@@ -20,6 +20,7 @@ credential store (card D4).
 
 from __future__ import annotations
 
+import getpass
 import hashlib
 import json
 import os
@@ -27,6 +28,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +57,7 @@ from tether.deposit.zenodo import (  # noqa: E402
 )
 from tether.project import Project  # noqa: E402
 from tether.project.deposits import read_deposits, record_draft, record_publication  # noqa: E402
+from tether.services import CommandFailed  # noqa: E402
 from tether.services import deposit as service  # noqa: E402
 from tether.services.recipe import ApprovalStop  # noqa: E402
 
@@ -900,3 +903,146 @@ def test_package_create_downloads_a_placeholder_only_with_the_download_option(
     assert not (tmp_path / "pkg").exists()
     assert main([*args, "--download"]) == 0
     assert capsys.readouterr().out.startswith(f"Wrote the package {tmp_path / 'pkg'}: ")
+
+
+# --- the token (#956) ------------------------------------------------------------------------
+
+
+class _Keyring:
+    """A credential store in memory."""
+
+    def __init__(self) -> None:
+        self.held: dict[tuple[str, str], str] = {}
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        self.held[service, username] = password
+
+    def get_password(self, service: str, username: str) -> str | None:
+        return self.held.get((service, username))
+
+    def delete_password(self, service: str, username: str) -> None:
+        del self.held[service, username]
+
+
+@pytest.fixture
+def keyring(monkeypatch: pytest.MonkeyPatch) -> _Keyring:
+    found = _Keyring()
+    monkeypatch.setattr(token_store, "_os_store", lambda: ("the test store", found))
+    monkeypatch.delenv(TOKEN_VARIABLE, raising=False)
+    return found
+
+
+def test_the_token_command_keeps_tests_and_removes_the_token(
+    tmp_path: Path, keyring: _Keyring, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    prompts: list[str] = []
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: prompts.append(prompt) or f"{_TOKEN}\n")
+    assert main(["deposit", "token", "store", "--sandbox"]) == 0
+    assert keyring.held == {(token_store.SERVICES["sandbox"], token_store.ACCOUNT): _TOKEN}
+    assert "sandbox.zenodo.org" in prompts[0]
+    out, err = capsys.readouterr()
+    assert out.startswith("Site: sandbox") and "The token is in the test store." in out
+    assert _TOKEN not in out + err + prompts[0]
+
+    assert main(["deposit", "token", "test"]) == 2  # the production site has no token
+    assert "No Zenodo token for the production site" in capsys.readouterr().err
+
+    def one_request(replay: _Replay) -> None:
+        listed = {"method": "GET", "url": "/api/deposit/depositions?size=1"}
+        replay.exchanges = [{"request": listed, "response": {"status": 200, "json": []}}]
+
+    site = _Site(monkeypatch, tmp_path, "cli-draft", change=one_request)
+    assert main(["deposit", "token", "test", "--sandbox"]) == 0
+    assert "Zenodo accepts the token" in capsys.readouterr().out and site.done()
+
+    monkeypatch.setenv(TOKEN_VARIABLE, "another")
+    assert main(["deposit", "token", "remove", "--sandbox"]) == 0
+    out = capsys.readouterr().out
+    assert keyring.held == {} and "is removed" in out and f"{TOKEN_VARIABLE} is set" in out
+    assert main(["deposit", "token", "remove", "--sandbox"]) == 0
+    assert "held no token" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        [_TOKEN],
+        ["store", _TOKEN],
+        ["store", "--token", _TOKEN],
+        ["store", f"--token={_TOKEN}"],
+        ["--token"],
+        [],
+    ],
+)
+def test_a_token_on_the_command_line_is_refused_and_not_repeated(
+    words: list[str], keyring: _Keyring, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    def ask(_prompt: str) -> str:
+        raise AssertionError("the command asked for a token that it refused")
+
+    monkeypatch.setattr(getpass, "getpass", ask)
+    assert main(["deposit", "token", *words, "--sandbox"]) == 2
+    out, err = capsys.readouterr()
+    assert "The token is never an argument" in err and _TOKEN not in out + err
+    assert keyring.held == {}
+
+
+def test_a_terminal_that_cannot_hide_the_token_is_refused(
+    keyring: _Keyring, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    def shows(_prompt: str) -> str:
+        warnings.warn("Can not control echo", getpass.GetPassWarning, stacklevel=1)
+        return _TOKEN
+
+    monkeypatch.setattr(getpass, "getpass", shows)
+    assert main(["deposit", "token", "store"]) == 2
+    out, err = capsys.readouterr()
+    assert "cannot hide the token" in err and _TOKEN not in out + err and keyring.held == {}
+
+
+def test_a_refused_token_is_named_and_not_repeated(
+    tmp_path: Path, keyring: _Keyring, monkeypatch: pytest.MonkeyPatch, token: str, capsys
+) -> None:
+    def refused(replay: _Replay) -> None:
+        listed = {"method": "GET", "url": "/api/deposit/depositions?size=1"}
+        replay.exchanges = [{"request": listed, "response": {"status": 401}}]
+
+    _Site(monkeypatch, tmp_path, "cli-draft", change=refused)
+    assert main(["deposit", "token", "test", "--sandbox"]) == 1
+    monkeypatch.setattr(getpass, "getpass", lambda _prompt: f"two words {_TOKEN}")
+    assert main(["deposit", "token", "store", "--sandbox"]) == 2
+    out, err = capsys.readouterr()
+    assert "401" in err and "The token is empty or holds a character" in err
+    assert _TOKEN not in out + err and keyring.held == {}
+
+
+def test_the_client_names_each_file_before_it_sends_it(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#956, on the recorded answers: the window shows the file under way."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    _Site(monkeypatch, package, "cli-upload")
+    seen: list[Any] = []
+    result = service.run_upload(
+        service.DepositUploadRequest(project=str(project), package=str(package), sandbox=True),
+        on_file=seen.append,
+        progress=lambda sent, total: seen.append(sent),
+    )
+    named = [name for name in seen if isinstance(name, str)]
+    assert result.reconciliation.whole and named == [n for n in _ORDER if n in named] and named
+    assert isinstance(seen[0], str)  # the name comes before its first byte
+
+
+def test_a_publication_is_bound_to_the_metadata_that_was_read(
+    tmp_path: Path, token: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#956: another person can edit the draft on the website before the confirmation."""
+    project, package = _setup(tmp_path)
+    _with_draft(project, package)
+    site = _Site(monkeypatch, package, "cli-publish")
+    given = {"sandbox": True, "metadata": {"title": "What the person read"}}
+    with pytest.raises(CommandFailed, match="is not the one that you read"):
+        service.publish(str(project), str(package), _DEPOSIT, **given)
+    assert [method for method, _url in site.replays[0].sent if method == "POST"] == []
+    assert read_deposits(project)[0].is_draft

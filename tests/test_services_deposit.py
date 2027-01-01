@@ -26,13 +26,15 @@ from tether.deposit.metadata import (  # noqa: E402
     write_metadata_file,  # noqa: E402
 )
 from tether.deposit.token_store import CredentialStoreError  # noqa: E402
-from tether.deposit.zenodo import (  # noqa: E402
+from tether.deposit.zenodo import (  # noqa: E402, PLC2701
     DepositError,
     Draft,
     NotPublished,
     Publication,
     Reconciliation,
     RemoteDeposit,
+    TokenMissing,
+    _Transient,
 )
 from tether.project import Project, deposits, lock  # noqa: E402
 from tether.project.core import Project as CoreProject  # noqa: E402
@@ -635,3 +637,153 @@ def test_status_stores_a_publication_only_with_its_package(setup, tmp_path) -> N
     )
     assert stored.deposits[0].stored and stored.deposits[0].record.state == "published"
     assert clients[-1].calls == [f"read_deposit {_ID}", f"check_publication {_ID} locked=False"]
+
+
+# --- the calls of the window, which holds the lock (#956) --------------------------------------
+
+
+@pytest.fixture
+def held(setup):
+    """The handle of a window: it holds the writer lock for the whole session."""
+    opened = Project.open(setup[0])
+    opened.acquire_lock()
+    yield opened
+    opened.release_lock()
+
+
+def _request(kind: type, setup: Any, **fields: Any) -> Any:
+    return kind(project=str(setup[0]), package=str(setup[1]), sandbox=True, **fields)
+
+
+def test_the_window_makes_a_draft_and_uploads_under_its_own_lock(setup, held, tmp_path) -> None:
+    project, package, clients, _how = setup
+    mine = lock.read_lock(project).nonce
+    request = _request(service.DepositDraftRequest, setup, metadata=_metadata(tmp_path))
+    assert service.run_draft(request, held=held).deposit_id == _ID
+    assert service.project_metadata(project)["title"] == "A test package"  # for the next one
+    rows = service.project_deposits(project)
+    assert [(r.site, r.deposit_id, r.state) for r in rows] == [("sandbox", _ID, "draft")]
+
+    result = service.run_upload(_request(service.DepositUploadRequest, setup), held=held, rows=rows)
+    assert result.reconciliation.whole and result.remote.deposit_id == _ID
+    assert "remote" not in result.to_dict()  # the report of the command line stays as it was
+    assert all("locked=True" in call for call in clients[1].calls if "upload" in call)
+    assert lock.read_lock(project).nonce == mine  # the command left the lock in place
+
+
+def test_the_deposits_of_both_sites_keep_the_order_they_were_stored_in(setup, held) -> None:
+    project, package, _clients, _how = setup
+    for site, deposit_id in (("production", 7), ("sandbox", 9), ("production", 8)):
+        record_draft(held, Draft(site, deposit_id, "https://bucket", _sha(package)))
+    assert [r.deposit_id for r in service.project_deposits(project)] == [7, 9, 8]
+
+
+def test_an_upload_of_the_window_opens_no_project_file(setup, held, monkeypatch) -> None:
+    project, package, _clients, _how = setup
+    record_draft(held, Draft("sandbox", _ID, "https://bucket", _sha(package)))
+    rows = service.project_deposits(project)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("the project file was opened beside the work of the window")
+
+    monkeypatch.setattr(deposits, "read_deposits", refuse)
+    monkeypatch.setattr(service, "_open", refuse)
+    upload = service.run_upload(_request(service.DepositUploadRequest, setup), held=held, rows=rows)
+    compared = service.run_reconcile(
+        _request(service.DepositReconcileRequest, setup), rows=rows, show_deposit=True
+    )
+    assert upload.reconciliation.whole and compared.remote.metadata == {"access_right": "open"}
+
+
+class _Stop(Exception):  # noqa: N818 - the signal of a window task, which is no failure
+    pass
+
+
+class _WindowToken:
+    def __init__(self, calls: int) -> None:
+        self.left = calls
+
+    def raise_if_cancelled(self) -> None:
+        self.left -= 1
+        if self.left < 0:
+            raise _Stop
+
+
+def test_the_token_of_the_window_stops_an_upload_and_keeps_its_lock(setup, held) -> None:
+    project, package, clients, _how = setup
+    record_draft(held, Draft("sandbox", _ID, "https://bucket", _sha(package)))
+    sent: list[tuple[int, int]] = []
+    with pytest.raises(_Stop):  # as it is, so the window sees a stop and no failure
+        service.run_upload(
+            _request(service.DepositUploadRequest, setup),
+            held=held,
+            cancel=_WindowToken(1),
+            progress=lambda done, total: sent.append((done, total)),
+        )
+    assert sent == [(1, 2)] and lock.read_lock(project) is not None
+    (row,) = read_deposits(project)
+    assert row.is_draft
+
+
+def test_the_window_publishes_under_its_lock_and_stores_a_found_publication(setup, held) -> None:
+    project, package, clients, how = setup
+    record_draft(held, Draft("sandbox", _ID, "https://bucket", _sha(package)))
+    how["publish_error"] = NotPublished("Zenodo did not show the record")
+    with pytest.raises(CommandFailed) as caught:
+        service.publish(str(project), str(package), _ID, sandbox=True, held=held)
+    assert service.failure_kind(caught.value) == "unconfirmed"
+    how["published"] = True
+    found = service.run_status(
+        _request(service.DepositStatusRequest, setup, deposit_id=_ID), held=held
+    )
+    assert found.deposits[0].record.state == "published"
+    assert lock.read_lock(project) is not None
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (DepositError("refused", status=401), "token_refused"),
+        (DepositError("refused", status=403), "scope"),
+        (DepositError("refused", status=404), "gone"),
+        (DepositError("refused", status=413), "quota"),
+        (DepositError("400: Maximum file size limit exceeded", status=400), "quota"),
+        (DepositError("400: title: Missing data", status=400), ""),
+        (_Transient("no answer"), "connection"),
+        (_Transient("the answer 503", status=503), "busy"),
+        (TokenMissing("no token"), "token_missing"),
+        (CredentialStoreError("locked"), "store"),
+        (ValueError("another failure"), ""),
+    ],
+)
+def test_the_kind_of_a_failure_is_found_behind_the_error_of_the_command(error, kind) -> None:
+    try:
+        raise CommandFailed("the upload stopped") from error
+    except CommandFailed as caught:
+        assert service.failure_kind(caught) == kind
+    assert service.failure_kind(None) == ""
+
+
+def test_the_metadata_file_goes_through_the_services_unchanged(tmp_path) -> None:
+    data = service.metadata_record(
+        title="A test package",
+        description="A package of the tests.",
+        authors=[{"name": "Tester, A.", "affiliation": "", "orcid": ""}],
+        licence="cc-by-4.0",
+        access="open",
+    )
+    errors, notices = service.check_metadata_record(data)
+    assert errors == () and notices == ()
+    path = service.write_metadata(data, tmp_path / "m.json")
+    read = service.read_metadata(path)
+    assert {key: read[key] for key in data} == data
+    errors, _notices = service.check_metadata_record({**data, "title": "", "licence": ""})
+    assert {field for field, _message in errors} == {"title", "licence"}
+    (tmp_path / "bad.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(RequestRefused):
+        service.read_metadata(tmp_path / "bad.json")
+    with pytest.raises(CommandFailed, match="cannot write"):
+        service.write_metadata(data, tmp_path / "no" / "m.json")
+    choices = service.metadata_choices()
+    assert ("isSupplementTo", "is supplement to") in choices["relation"]
+    assert ("open", "open") in choices["access"]
