@@ -21,6 +21,9 @@ projects, which are read read-only, without their locks (ADR-0077).
   corrected E as ``version.definition.mode`` says. Those functions read the traces, windows and
   labels a project has now. A version whose molecules changed since the freeze is therefore refused
   ([`AnalysisSetOutdated`][]), and [`AnalysisSetVersion.changes`][] says what changed.
+* A population function reads one project. To read a condition group from all its projects, give
+  it [`VersionSeries.source`][] as the project: a [`PooledProjects`][] when the molecules are
+  not all in one project (ADR-0183).
 
 **A record made from a version** (a fit, a result snapshot) records the input
 ``("analysis_set_version", version.instance)`` with the identity ``version.identity``
@@ -45,14 +48,12 @@ from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any, NamedTuple, NoReturn
 
 import numpy as np
 
+from tether.project.core import Project
 from tether.project.correction_states import Actor, AnalysisMode
-
-if TYPE_CHECKING:
-    from tether.project.core import Project
 
 __all__ = [
     "OWNER",
@@ -65,6 +66,8 @@ __all__ = [
     "FrozenMolecule",
     "FrozenMovie",
     "MoleculeFilter",
+    "PooledPart",
+    "PooledProjects",
     "ProjectLink",
     "ProjectMismatch",
     "SetScope",
@@ -287,6 +290,36 @@ class AnalysisSetCheck:
     n_molecules: int
 
 
+class PooledPart(NamedTuple):
+    """One project of a [`PooledProjects`][]."""
+
+    project: Project
+    #: What is in front of each movie id and molecule id of the project: nothing for the
+    #: project that the models are read from, else the reference and a ``/``.
+    prefix: str
+    #: What a model of that project calls this one: [`OWNER`][] for itself. ``None`` when that
+    #: project does not own the set, because its references are then not those of the set.
+    fit_ref: str | None
+
+
+class PooledProjects(Project):
+    """The projects of one series of a version, which the analysis reads as one (ADR-0183).
+
+    Only [`VersionSeries.source`][] and [`AnalysisSetVersion.source`][] make one. Its path is that
+    of the project that the models are read from. It is for reading: it has no lock, and each
+    write is refused.
+    """
+
+    def __init__(self, main: Project, parts: tuple[PooledPart, ...]) -> None:
+        super().__init__(main.path)
+        self.parts = parts
+
+    def _refuse(self, *_: object, **__: object) -> NoReturn:
+        raise TypeError("several projects that are read as one cannot be locked or written")
+
+    acquire_lock = steal_lock = _assert_writable = _assert_held_lock = _refuse
+
+
 @dataclass(frozen=True)
 class VersionSeries:
     """One series of a version: a condition, and one movie of it in a per-movie set."""
@@ -302,6 +335,10 @@ class VersionSeries:
         analysis selects by key, so it would read that molecule too.
         """
         return self.version._keys_in(project, self.molecules)
+
+    def source(self, project: Project) -> Project:
+        """Return what a population function reads for the series, as the version does."""
+        return self.version._source(project, self.molecules)
 
 
 @dataclass(frozen=True)
@@ -378,12 +415,89 @@ class AnalysisSetVersion:
         """
         return self._keys_in(project, self.molecules)
 
+    def source(self, project: Project) -> Project:
+        """Return what a population function reads for all molecules of the version (ADR-0183).
+
+        This is ``project`` when it holds them all, else a [`PooledProjects`][] of each project
+        that holds one. ``project`` is where the models are read from. Give the population
+        function the version as ``molecule_keys`` too.
+
+        Raises
+        ------
+        ValueError
+            The molecules are in several projects and not in one condition group: nothing pools
+            two projects that the user did not group. Or a ``molecule_key`` is in two of the
+            projects, and one molecule is not counted two times. Or a project is missing,
+            offline or not the linked one. The message names the projects.
+        """
+        return self._source(project, self.molecules)
+
+    def _source(self, project: Project, molecules: tuple[FrozenMolecule, ...]) -> Project:
+        links = read_project_links(self.owner_path)
+        here, _ = self._references_at(project.path, links)
+        refs = [ref for ref in self.projects if any(m.project == ref for m in molecules)]
+        if set(refs) <= set(here):
+            return project
+        label = f"version {self.version} of the analysis set {self.definition.name!r}"
+        if len(refs) > 1 and ("" in (groups := {m.group for m in molecules}) or len(groups) > 1):
+            names = _named(self._name_of(ref, links) for ref in refs)
+            raise ValueError(
+                f"{label} has molecules of {len(refs)} projects ({names}) that are not in one "
+                "condition group, so they are not read as one: group their conditions in the "
+                "set, or read each series of the version"
+            )
+        holders = {key: {ref for ref, _ in at} for key, at in _duplicates(molecules).items()}
+        shared = sorted(key for key, held in holders.items() if len(held) > 1)
+        if shared:
+            named = set().union(*(holders[key] for key in shared))
+            names = _named(self._name_of(ref, links) for ref in refs if ref in named)
+            raise ValueError(
+                f"{label} has {len(shared)} molecule key(s) that are in more than one project "
+                f"({names}): {_named(shared)}. A molecule is not counted two times, so "
+                "keep each of these keys in one project of the set, and freeze the set again"
+            )
+        problems = [
+            f"{links[ref].path.name} {why}"
+            for ref in refs
+            if ref != OWNER and ref not in here and (why := _link_problem(links[ref]))
+        ]
+        if problems:
+            raise ValueError(f"{label} cannot be read from each project: {'; '.join(problems)}")
+        return PooledProjects(
+            project,
+            tuple(
+                PooledPart(project, "", OWNER)
+                if ref in here
+                else PooledPart(
+                    Project.open(self._path_of(ref, links)),
+                    f"{ref}/",
+                    ref if OWNER in here else None,
+                )
+                for ref in refs
+            ),
+        )
+
+    def _path_of(self, ref: str, links: Mapping[str, ProjectLink]) -> Path:
+        return self.owner_path if ref == OWNER else links[ref].path
+
+    def _name_of(self, ref: str, links: Mapping[str, ProjectLink]) -> str:
+        return self._path_of(ref, links).name
+
     def movies_in(self, project: Project) -> dict[str, FrozenMovie]:
         """Return the movies of the version in ``project``, by ``movie_id``.
 
-        Empty for a project that is not in the version. Unlike [`molecule_keys_in`][], this
-        does not check that the project is as it was at the freeze.
+        Empty for a project that is not in the version. For a [`PooledProjects`][] these are the
+        movies of each project, with the ids that a read of it gives them. Unlike
+        [`molecule_keys_in`][], this does not check that the project is as it was at the freeze.
         """
+        if isinstance(project, PooledProjects):
+            return {
+                part.prefix + movie_id if movie_id else "": replace(
+                    movie, movie_id=part.prefix + movie_id if movie_id else ""
+                )
+                for part in project.parts
+                for movie_id, movie in self.movies_in(part.project).items()
+            }
         links = read_project_links(self.owner_path)
         paths = {r: self.owner_path if r == OWNER else links[r].path for r in self.projects}
         here = {ref for ref, path in paths.items() if _same_file(path, project.path)}
@@ -450,6 +564,8 @@ class AnalysisSetVersion:
         return out
 
     def _keys_in(self, project: Project, molecules: Iterable[FrozenMolecule]) -> tuple[str, ...]:
+        if isinstance(project, PooledProjects):  # its path is that of one of the projects
+            raise TypeError("the molecules of several projects are named one project at a time")
         label = f"version {self.version} of the analysis set {self.definition.name!r}"
         links = read_project_links(self.owner_path)
         here, why = self._references_at(project.path, links)
@@ -624,6 +740,17 @@ def _unavailable(path: Path) -> str | None:
             "offline": "is offline: its data is not on this disk, and Tether does not download it",
         }.get(exc.reason, "cannot be read")
     return None
+
+
+def _link_problem(link: ProjectLink) -> str | None:
+    """Return why a linked project cannot be read as the one that was linked, or ``None``."""
+    why = _unavailable(link.path)
+    try:
+        if why is None and not _is_linked(link.path, link):
+            why = "is not the project that was linked: its checksum differs"
+    except OSError as exc:  # another program writes it now, or it is not a project
+        why = f"cannot be read ({exc})"
+    return why
 
 
 def read_project_links(path: str | Path) -> dict[str, ProjectLink]:
@@ -870,13 +997,11 @@ def _part(
     path = Path(owner) if ref == OWNER else links[ref].path
     part = _Part("this project" if ref == OWNER else path.name)
     if ref != OWNER:
-        why = _unavailable(path)
+        why = _link_problem(links[ref])
         try:
-            if why is None and not _is_linked(path, links[ref]):
-                why = "is not the project that was linked: its checksum differs"
             if why is None:
                 _read_part(part, path, ref, definition)
-        except OSError as exc:  # another program writes it now, or it is not a project
+        except OSError as exc:
             why = f"cannot be read ({exc})"
         if why is not None:
             part.problems.append(f"{part.name} {why}")

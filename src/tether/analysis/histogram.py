@@ -122,6 +122,7 @@ import numpy as np
 
 from tether.analysis._store import (
     fresh_selection,
+    selections_by_condition,
     stored_model_type,
     windowed_channels,
     windowed_channels_with_factors,
@@ -129,7 +130,6 @@ from tether.analysis._store import (
     windowed_states,
 )
 from tether.analysis.capabilities import require_output
-from tether.analysis.selection import resolve_selection
 from tether.fret.efficiency import apparent_fret, corrected_fret
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -911,26 +911,23 @@ def per_condition_apparent_e_histograms(
         requested = materialized or None
 
     proj = project if isinstance(project, _Project) else _Project.open(project)
-
-    result = query_molecules(
+    grouped = selections_by_condition(
         proj,
-        condition_ids=condition_ids,
-        key=key,
-        categories=categories,
-        tags=tags,
-        match_all_tags=match_all_tags,
+        molecule_keys,
+        lambda one: query_molecules(
+            one,
+            condition_ids=condition_ids,
+            key=key,
+            categories=categories,
+            tags=tags,
+            match_all_tags=match_all_tags,
+        ).by_condition(),
     )
-    grouped = result.by_condition()
-    wanted = resolve_selection(molecule_keys, proj)
-    if wanted is not None:
-        wanted_set = set(wanted)
-        narrowed = {cid: tuple(k for k in ks if k in wanted_set) for cid, ks in grouped.items()}
-        grouped = {cid: ks for cid, ks in narrowed.items() if ks}
 
     # Overlay order: the caller's requested order (restricted to conditions actually
     # present, de-duplicated) when given, else the query's first-seen store order.
     if requested is None:
-        order: list[str] = [cid for cid in result.condition_ids if cid in grouped]
+        order: list[str] = list(grouped)
     else:
         seen: set[str] = set()
         order = []
@@ -946,7 +943,7 @@ def per_condition_apparent_e_histograms(
             condition_id=cid,
             histogram=population_apparent_e_histogram(
                 proj,
-                molecule_keys=list(grouped[cid]),
+                molecule_keys=grouped[cid],
                 intensity_quantity=intensity_quantity,
                 bins=bins,
                 value_range=value_range,
