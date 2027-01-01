@@ -9,9 +9,12 @@
   * a schema.org SoftwareSourceCode record, on every page;
   * the citation_* tags, on the landing page and the citing page.
 
-  .gitignore lists the partial. A build that skips the step stops here, on a missing template,
-  so no page is published without the record. Run `python scripts/docs_prebuild.py` once, or
-  build with `python scripts/docs_prebuild.py --build`.
+  The step also writes partials/prebuild-check.html (#1766). It stops the build when a file that
+  the step read has changed since, because the record or the served schema would be out of date.
+
+  .gitignore lists both partials. A build that skips the step stops here, on a missing template,
+  so no page is published without the record. Run `python scripts/docs_prebuild.py` before a
+  direct build and after each such change, or build with `python scripts/docs_prebuild.py --build`.
 
   The page description itself needs no override: the theme writes the `description` of a
   page's front matter into its <meta name="description">.
@@ -24,5 +27,6 @@
 
 {% block extrahead %}
   {{ super() }}
+  {% include "partials/prebuild-check.html" %}
   {% include "partials/citation.html" %}
 {% endblock %}
