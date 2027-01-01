@@ -19,7 +19,7 @@ pytest.importorskip("matplotlib")
 import h5py  # noqa: E402
 
 from test_analysis_sets import _definition, _edit, _frozen, _store  # noqa: E402, PLC2701
-from test_scan import _bytes, _locked, _request, frozen, sidecar  # noqa: E402, F401, PLC2701
+from test_scan import _bytes, _locked, _request, sidecar  # noqa: E402, F401, PLC2701
 from test_snapshots import (  # noqa: E402, PLC2701
     ME,
     MODEL,
@@ -402,28 +402,35 @@ def test_a_linked_project_is_compared_or_named_as_not_checked(tmp_path, capsys) 
 
 
 def test_the_active_fit_of_a_scan_is_compared_in_each_project(
-    frozen,  # noqa: F811
     sidecar,  # noqa: F811
     tmp_path,
     capsys,
 ) -> None:
-    path, version = frozen
-    scan_service.run(_request(path))
-    report = str(path.with_name("fits.json"))
-    compare.select(
-        compare.SelectFitRequest(
-            project=str(path), analysis_set="WT", report=report, candidate="all_vbconhmm_K2", by="A"
-        )
-    )
-    name = "scan_candidates/all_vbconhmm_K2"
+    project, keys = _store(tmp_path / "day1", "one")
+    path, name = project.path, "scan_candidates/all_vbconhmm_K2"
+    with _locked(project):
+        other, version = _linked(project, keys, tmp_path)
+    scan_service.run(_request(path, nstates=(2,)))
+    chosen = {"candidate": "all_vbconhmm_K2", "by": "A", "report": str(tmp_path / "fits.json")}
+    compare.select(compare.SelectFitRequest(project=str(path), analysis_set="WT", **chosen))
     with _locked(Project.open(path)) as project:
         drawn = _composition(project, version, plot=TDP, model_name=name)
         _export(project, drawn, tmp_path / "out")
     assert _said(path, capsys) == (None, [])
     _edit(path, "molecules", analysis_window=[(2, 6)])
+    _edit(other.path, "molecules", analysis_window=[(2, 6)])
+    mine, theirs = (f"{p}: 1 of 4 molecule(s) changed" for p in ("this project", "two.tether"))
     stale, unread = _said(path, capsys)
-    assert f"the fit {name} is stale: this project: 1 of " in stale
+    assert f"the fit {name} is stale: {mine} since the fit; {theirs} since the fit" in stale
     assert unread == []
+
+    # A linked project with a damaged layout does not hide the change in this one.
+    with h5py.File(other.path, "r+") as f:
+        del f["molecules"]
+    stale, unread = _said(path, capsys)
+    assert f"the fit {name} is stale: {mine} since the fit" in stale
+    assert unread
+    assert all(why.startswith("two.tether cannot be read (") for why in unread)
 
 
 def test_a_damaged_result_does_not_stop_the_status(exported, capsys) -> None:

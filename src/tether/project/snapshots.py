@@ -508,8 +508,12 @@ def _compared_candidate(path: Path, instance: str) -> tuple[list[str], list[str]
     changed: list[str] = []
     unread: list[str] = []
     for ref, pairs in rows.items():
-        store = _open_store(path, ref, links, {i for i, _ in pairs})
-        (unread if isinstance(store[1], str) else changed).extend(_changed(store, pairs))
+        try:
+            store = _open_store(path, ref, links, {i for i, _ in pairs})
+            (unread if isinstance(store[1], str) else changed).extend(_changed(store, pairs))
+        except _UNREADABLE as exc:  # a damaged project does not hide a change in another one
+            name = links[ref].path.name if ref in links else "this project"
+            unread.append(f"{name} cannot be read ({exc})")
     return changed, unread
 
 
