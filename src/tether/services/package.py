@@ -66,19 +66,21 @@ class PackageCreateRequest(Request):
     records only the name and the checksum of a map file (ADR-0146). ``analysis_sets`` and
     ``results`` name the frozen analysis sets and the result snapshots to put in the package, as
     [`plan_package`][tether.project.package.plan_package] reads them; each project that takes
-    part in a set enters too (#1853). ``download`` permits the
+    part in a set enters too (#1853). ``figure_files`` are figure files and provenance files of
+    the exports of ``results``, found by their checksum (#2432). ``download`` permits the
     command to read a file that a cloud provider keeps as a placeholder, which downloads it.
     Without it, a package with a placeholder is refused and none is read (#2204).
     """
 
     COMMAND: ClassVar[str] = PACKAGE_CREATE
-    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("projects", "output", "map_files")
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("projects", "output", "map_files", "figure_files")
 
     projects: tuple[str, ...]
     output: str
     map_files: tuple[str, ...] = ()
     analysis_sets: tuple[str, ...] = ()
     results: tuple[str, ...] = ()
+    figure_files: tuple[str, ...] = ()
     download: bool = False
 
 
@@ -88,7 +90,7 @@ class PackageCreateResult:
 
     ``files`` and ``size`` count each file of the package, ``manifest.json`` and
     ``README.txt`` included. ``notes`` says what changed in the projects since an analysis set
-    was frozen or a result was exported.
+    was frozen or a result was exported, and which figure files of a result were not given.
     """
 
     output: Path
@@ -102,19 +104,21 @@ class PackageCreateResult:
 class PackageCheckRequest(Request):
     """Check the package of ``projects`` (#952); ``report`` is a path for the JSON report.
 
-    ``analysis_sets`` and ``results`` are those of [`PackageCreateRequest`][] (#1853).
+    ``analysis_sets``, ``results`` and ``figure_files`` are those of
+    [`PackageCreateRequest`][] (#1853, #2432).
     ``download`` permits the check to read a file that a cloud provider keeps as a
     placeholder, which downloads it. Without it, the check lists each one and reads none
     (#1899).
     """
 
     COMMAND: ClassVar[str] = PACKAGE_CHECK
-    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("projects", "map_files", "report")
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("projects", "map_files", "figure_files", "report")
 
     projects: tuple[str, ...]
     map_files: tuple[str, ...] = ()
     analysis_sets: tuple[str, ...] = ()
     results: tuple[str, ...] = ()
+    figure_files: tuple[str, ...] = ()
     report: str | None = None
     download: bool = False
 
@@ -188,6 +192,7 @@ def run_create(request: PackageCreateRequest) -> PackageCreateResult:
             map_files=request.map_files,
             analysis_sets=request.analysis_sets,
             results=request.results,
+            figure_files=request.figure_files,
             download=request.download,
         )
     except PackageError as exc:
@@ -276,7 +281,7 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
     from tether.project.package_check import check_package  # noqa: PLC0415
 
     if request.report is not None:
-        given = (*request.projects, *request.map_files)
+        given = (*request.projects, *request.map_files, *request.figure_files)
         _refuse_report_over(Path(request.report), given, download=request.download)
     try:
         check = check_package(
@@ -284,6 +289,7 @@ def run_check(request: PackageCheckRequest) -> PackageCheckResult:
             map_files=request.map_files,
             analysis_sets=request.analysis_sets,
             results=request.results,
+            figure_files=request.figure_files,
             download=request.download,
         )
     except PackageError as exc:
