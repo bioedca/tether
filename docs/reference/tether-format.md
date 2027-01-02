@@ -1395,10 +1395,15 @@ A row is `waiting` until a saved model has the seed's record, and then it is `re
 earlier waiting row with the same `condition_id` then becomes `replaced`, unless a correction has
 taken its labels to another condition.
 
-A waiting row counts for a condition only while a fit would train on one of the seed's labels. That
+A row counts for a condition only while a fit would train on one of the seed's labels. That
 label is the latest provisional label of a molecule of the condition. A molecule that is accepted
 or rejected does not count. Nor does one that waits for a review after a re-extraction, or one with
 no feature values. So a row whose labels are not in the file counts for no condition.
+
+A row in each state can count. When a condition is corrected after its model has the record, the
+labels go to the corrected condition. The first model of that condition then gets the same record,
+and the row stays `recorded`. Where more than one row counts, a model with no seed record gets the
+newest `waiting` one. With no `waiting` row, it gets the newest row that counts.
 
 ### Jobs, recorded inputs and stale marks
 
