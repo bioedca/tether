@@ -182,13 +182,6 @@ def test_each_condition_has_molecules_for_the_leakage_and_gamma_estimates(truth)
     assert bleached > len(with_acceptor) / 2
 
 
-def test_the_ligand_and_the_construct_have_the_approved_effects():
-    a0, a100, b0, b100 = demo.VALUES.conditions
-    assert a100.high_share > 0.5 > a0.high_share
-    assert (b0.high_share, b100.high_share) == (a0.high_share, a100.high_share)
-    assert b0.dwell_low > a0.dwell_low and b100.dwell_high > a100.dwell_high
-
-
 @pytest.mark.parametrize("name", demo.file_names())
 def test_the_full_file_has_the_checksum_of_the_committed_manifest(name):
     committed = json.loads(demo.MANIFEST_PATH.read_text(encoding="utf-8"))

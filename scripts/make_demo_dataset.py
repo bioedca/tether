@@ -171,7 +171,7 @@ class Molecule:
     change_frames: tuple[int, ...]
     donor_bleach: tuple[int, ...]  # one frame for each dye, in order; can be after the end
     acceptor_bleach: tuple[int, ...]
-    brightness_change: int | None
+    brightness_change: tuple[int, ...]  # one frame, or nothing
     donor: np.ndarray  # whole counts at the peak of the spot, one value for each frame
     acceptor: np.ndarray
 
@@ -227,44 +227,30 @@ def _molecule(
     """Draw one molecule. *high* is the FRET state of a molecule that has only one."""
     frames = np.arange(v.frames)
     brightness = v.brightness * (1.0 + v.brightness_spread * (2.0 * rng.random() - 1.0))
-    state = v.fret_high if high else v.fret_low
-    states: tuple[float, ...] = (state,)
+    efficiency = v.fret_high if high else v.fret_low
+    states: tuple[float, ...] = (efficiency,)
     changes: tuple[int, ...] = ()
-    brightness_change = None
+    brightness_change: tuple[int, ...] = ()
     acceptor_bleach = (_lifetime(rng, v.bleach_start, v.acceptor_lifetime),)
     donor_bleach = (_lifetime(rng, v.bleach_start, v.donor_lifetime),)
+    bright = np.ones(v.frames, dtype=bool)
 
     if kind == STEPS:
         # Two pairs in one spot. The two acceptors bleach one after the other, then the donors.
         steps = np.cumsum([_between(rng, *v.step_gap) for _ in range(4)]).tolist()
         acceptor_bleach, donor_bleach = tuple(steps[:2]), tuple(steps[2:])
-        pairs = [
-            _signal(v, brightness, state, d, frames < a)
-            for a, d in zip(acceptor_bleach, donor_bleach, strict=True)
-        ]
-        donor, acceptor = pairs[0][0] + pairs[1][0], pairs[0][1] + pairs[1][1]
     elif kind == ONE_DYE:
         # A donor with no acceptor. Its leakage makes the spot in the acceptor half.
         states, acceptor_bleach = (), ()
-        donor, acceptor = _signal(
-            v, brightness * v.one_dye_factor, 0.0, donor_bleach[0], frames < 0
-        )
+        brightness *= v.one_dye_factor
     elif kind == BLINKING:
         bright = _switching(rng, v.frames, True, v.blink_dark, v.blink_bright)
-        donor, acceptor = _signal(
-            v, brightness, state, donor_bleach[0], bright & (frames < acceptor_bleach[0])
-        )
-        donor = donor * (1.0 + v.blink_noise * (2.0 * rng.random(v.frames) - 1.0))
-        acceptor = acceptor * (1.0 + v.blink_noise * (2.0 * rng.random(v.frames) - 1.0))
     elif kind == BRIGHTNESS:
-        brightness_change = _between(rng, *v.brightness_change_frame)
-        later = brightness_change + v.bleach_start
+        brightness_change = (_between(rng, *v.brightness_change_frame),)
+        later = brightness_change[0] + v.bleach_start
         acceptor_bleach = (_lifetime(rng, later, v.acceptor_lifetime),)
         donor_bleach = (_lifetime(rng, later, v.donor_lifetime),)
-        factor = np.where(frames < brightness_change, 1.0, v.brightness_factor)
-        donor, acceptor = _signal(
-            v, brightness * factor, state, donor_bleach[0], frames < acceptor_bleach[0]
-        )
+        brightness *= np.where(frames < brightness_change[0], 1.0, v.brightness_factor)
     elif kind == DYNAMIC:
         # Draw again until the two states both show before the first dye bleaches.
         seen = min(acceptor_bleach[0], donor_bleach[0], v.frames)
@@ -274,13 +260,14 @@ def _molecule(
             changes = tuple((np.flatnonzero(path[1:seen] != path[: seen - 1]) + 1).tolist())
         states = (v.fret_high, v.fret_low) if first else (v.fret_low, v.fret_high)
         efficiency = np.where(path, v.fret_high, v.fret_low)
-        donor, acceptor = _signal(
-            v, brightness, efficiency, donor_bleach[0], frames < acceptor_bleach[0]
-        )
-    else:
-        donor, acceptor = _signal(
-            v, brightness, state, donor_bleach[0], frames < acceptor_bleach[0]
-        )
+
+    donor, acceptor = np.zeros(v.frames), np.zeros(v.frames)
+    for donor_end, acceptor_end in zip(donor_bleach, acceptor_bleach or (0,), strict=True):
+        pair = _signal(v, brightness, efficiency, donor_end, bright & (frames < acceptor_end))
+        donor, acceptor = donor + pair[0], acceptor + pair[1]
+    if kind == BLINKING:
+        donor *= 1.0 + v.blink_noise * (2.0 * rng.random(v.frames) - 1.0)
+        acceptor *= 1.0 + v.blink_noise * (2.0 * rng.random(v.frames) - 1.0)
     return Molecule(
         kind=kind,
         states=states,
@@ -467,15 +454,15 @@ def truth_rows(v: Values, plan: MoviePlan) -> list[dict[str, object]]:
             "fret_change_frames": frames(molecule.change_frames),
             "donor_bleach_frames": frames(molecule.donor_bleach),
             "acceptor_bleach_frames": frames(molecule.acceptor_bleach),
-            "brightness_change_frame": frames((molecule.brightness_change,))
-            if molecule.brightness_change is not None
-            else "",
-            "donor_x": f"{plan.donor_xy[number - 1, 0]:.2f}",
-            "donor_y": f"{plan.donor_xy[number - 1, 1]:.2f}",
-            "acceptor_x": f"{plan.acceptor_xy[number - 1, 0]:.2f}",
-            "acceptor_y": f"{plan.acceptor_xy[number - 1, 1]:.2f}",
+            "brightness_change_frame": frames(molecule.brightness_change),
+            "donor_x": f"{donor[0]:.2f}",
+            "donor_y": f"{donor[1]:.2f}",
+            "acceptor_x": f"{acceptor[0]:.2f}",
+            "acceptor_y": f"{acceptor[1]:.2f}",
         }
-        for number, molecule in enumerate(plan.molecules, start=1)
+        for number, (molecule, donor, acceptor) in enumerate(
+            zip(plan.molecules, plan.donor_xy, plan.acceptor_xy, strict=True), start=1
+        )
     ]
 
 
@@ -491,12 +478,7 @@ def truth_table(v: Values = VALUES) -> bytes:
 
 def file_names(v: Values = VALUES) -> list[str]:
     """Every file but the manifest, in the order of the manifest."""
-    movies = [
-        f"{condition.name}_{number:03d}.tif"
-        for condition in v.conditions
-        for number in range(1, v.movies_per_condition + 1)
-    ]
-    return [*movies, BEADS_NAME, TRUTH_NAME]
+    return [*(plan.name for plan in plan_movies(v)), BEADS_NAME, TRUTH_NAME]
 
 
 def make_files(v: Values = VALUES) -> Iterator[tuple[str, bytes]]:
@@ -513,17 +495,18 @@ def manifest_entry(name: str, data: bytes) -> dict[str, object]:
 
 
 def manifest_bytes(entries: list[dict[str, object]]) -> bytes:
-    """The manifest as JSON."""
-    manifest = {
+    """The manifest as JSON, with one line for each file."""
+    head = {
         "title": "Tether synthetic demo dataset",
         "description": "Synthetic data. It shows no real sample.",
         "made_by": "scripts/make_demo_dataset.py",
         "source": "https://github.com/bioedca/tether",
         "copyright": "2026 The Tether Authors",
         "license": "CC-BY-4.0",
-        "files": entries,
     }
-    return (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    text = json.dumps(head, indent=2).removesuffix("\n}")
+    lines = ",\n".join(f"    {json.dumps(entry)}" for entry in entries)
+    return f'{text},\n  "files": [\n{lines}\n  ]\n}}\n'.encode()
 
 
 def write_dataset(folder: Path, v: Values = VALUES) -> None:
