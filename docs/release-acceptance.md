@@ -62,8 +62,8 @@ continue.
 ## 3. Start Tether
 
 1. Start **Tether** from the Start menu, from Launchpad or from the applications menu.
-2. Look at the window before you open anything. If a project of an earlier run opens, clear
-   **File → Reopen last project at start**. Then start Tether again.
+2. Look at the window before you open anything. If Tether opens or names the project of an earlier
+   run, clear **File → Reopen last project at start**. Then start Tether again.
 3. Close Tether, restart the computer, and start Tether from the same place.
 4. Put the launcher folder on your `PATH`, as
    [the install guide](install.md#optional-put-the-launcher-folder-on-your-path) tells you. Open a
@@ -75,8 +75,10 @@ command prints the version of the candidate.
 
 ## 4. Open the sample data
 
-1. Choose **Help → Open sample data**.
-2. Click **Copy and open**.
+1. If your documents folder holds the folder `Tether sample` of an earlier run, rename that folder.
+   Tether would open the old copy of the movie and ask nothing.
+2. Choose **Help → Open sample data**.
+3. Click **Copy and open**.
 
 **Pass:** **Prepare** shows `tutorial_movie.tif`, with 24 frames. The status bar starts with
 `Open sample data: copied to`.
