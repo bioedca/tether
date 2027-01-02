@@ -59,6 +59,10 @@ The **Analyze** section draws each population plot of Tether. It has three parts
   **Undecided**, **Rejected**), each category and each tag. A value is not offered when a
   molecule in it shares its key with a molecule outside it. **Remove** takes out the selected
   series. Each series has its own color on the figure.
+
+  The name of a series that you add by condition is the construct. When two conditions have the
+  same construct, the name also gives the other fields, such as the ligand. A composition from an
+  earlier Tether keeps the name that it has, such as `cond-353fd5a76531`.
 - **Plot settings** — the bins, the limits of the axes and the other settings of the plot. See
   [Change how a plot looks](#change-how-a-plot-looks-and-read-its-values).
 - The figure. It is the same figure that an export writes. Its background and text take the
@@ -571,9 +575,10 @@ To make the same figure for another project, name that project before the output
 project. A selection that is only a list of molecules, such as a selected part of a plot, has no
 filter. Tether refuses to draw it for another project.
 
-To draw a frozen version of an analysis set, add `--set` and the name of the set. Tether also
-stores a [result snapshot](../reference/exports.md#a-figure-with-its-result-snapshot) in the
-project.
+To draw a frozen version of an analysis set, add `--set` and the name of the set. A layer that you
+added by condition is then that condition of the set. If the condition is in a condition group, give
+the layer the name of the group first. Tether also stores a
+[result snapshot](../reference/exports.md#a-figure-with-its-result-snapshot) in the project.
 
 ## 2. Make and save all three plots
 

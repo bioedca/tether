@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import tempfile
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -781,11 +782,16 @@ def _over_version(
 ) -> PlotComposition:
     """Return ``composition`` with each series taken from ``version``, or refuse.
 
-    The series of every molecule becomes the whole version. Any other one becomes the series
-    of the version with the name of its selection, such as the condition of a preset, or else
-    with its label. A label of two series is refused, because it does not say which one to draw
-    (#2632). Only a version that was frozen by an earlier Tether can have one.
+    The series of every molecule becomes the whole version. A preset of a condition becomes the
+    series with the id of the condition, which a file of any Tether has in the filter (#2640).
+    Any other series becomes the one of the version with the name of its selection, or else with
+    its label. The name that Tether gave the layer of a condition can also be that of a condition
+    group, which the layer takes only when the group holds the condition in ``project``. A label
+    of two series is refused, because it does not say which one to draw (#2632). Only a version
+    that was frozen by an earlier Tether can have one.
     """
+    from tether.project.analysis_sets import OWNER
+
     parts: dict[str, list[Any]] = {}
     for part in version.series():
         parts.setdefault(part.label, []).append(part)
@@ -793,11 +799,34 @@ def _over_version(
     series = []
     for entry in composition.series:
         named: list[Any] = [version]
+        condition = None
         if entry.selection is not None:
-            named = parts.get(entry.selection.name) or parts.get(entry.label) or []
+            by, value = entry.selection.filter.group or ("", "")
+            condition = value if by == "condition" else None
+            name = entry.selection.name
+            named = parts.get(name if condition is None else condition) or []
+            if not named:
+                named = parts.get(entry.label) or []
+                # The name of the condition, or that with the " (2)" of the window for a name in
+                # use, gives no group of other molecules. A person can have typed that name, but
+                # the file does not say so, and a wrong figure is worse than a refusal.
+                given = re.fullmatch(re.escape(name) + r"( \(\d+\))?", entry.label)
+                if condition is not None and given:
+                    wanted = (OWNER, condition)  # a figure reads the owner of the set only
+                    named = [
+                        part
+                        for part in named
+                        if any((m.project, m.condition_id) == wanted for m in part.molecules)
+                    ]
         if not named:
+            held = "" if condition is None else f" with the condition {condition!r}"
+            way = (
+                f". To draw the group {entry.label!r} without that condition, give the group "
+                "another name, freeze the set again, and give the series the same name"
+            )
             raise RequestRefused(
-                f"{called} has no series {entry.label!r}; it has {', '.join(map(repr, parts))}"
+                f"{called} has no series {entry.label!r}{held}; "
+                f"it has {', '.join(map(repr, parts))}{way if entry.label in parts else ''}"
             )
         if len(named) > 1:
             raise RequestRefused(
