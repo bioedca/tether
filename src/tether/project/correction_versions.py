@@ -21,6 +21,8 @@ inputs" (G02 note 04). This module keeps each approval as a version that does no
   ``correction_version`` (and the per-condition record of the pass), and sends *apply
   correction version* with the version. Corrected E is then made from the version, and the
   stamp names it. A later correction pass writes its own stamp, which names no version.
+* [`keep_condition_apparent`][] keeps the molecules of one condition in apparent E by choice, as
+  ``otherwise: apparent`` of a recipe policy asks (ADR-0102 §3, #2658). It makes no version.
 * [`version_efficiency`][] calculates the corrected E of a molecule from a version again, from
   the frozen factors and the stored traces, so a result of an older version can be made again
   with equal numbers after the evidence changed. The active trace generation of the molecule's
@@ -88,6 +90,7 @@ __all__ = [
     "apply_correction_version",
     "approve_correction_version",
     "approved_correction_version",
+    "keep_condition_apparent",
     "read_correction_versions",
     "read_correction_version",
     "version_efficiency",
@@ -1049,6 +1052,93 @@ def _apply(f: object, frozen: CorrectionVersion) -> None:
         order=list(dict.fromkeys(ids)),
     )
     f[_SETTINGS]["correction"].attrs[STAMP_ATTR] = int(frozen.version)  # type: ignore[index]
+
+
+def keep_condition_apparent(
+    project: Project, condition_id: str, *, write_guard: Callable[[], None] | None = None
+) -> int:
+    """Keep the molecules of ``condition_id`` in apparent E by choice; return how many changed.
+
+    Each molecule with frames of the condition takes the method ``apparent-E (user toggle)``,
+    the one that a correction pass with ``apparent_e_only`` gives the whole project, and keeps
+    the α and γ it carries. ``/settings/correction`` is stamped again, with the record of each
+    other condition as it was. No approval and no transition is stored, and no molecule of
+    another condition changes. A condition that is there already is left as it is. A later
+    correction pass over the project ends the choice, as it ends the choice for the project.
+
+    ``project`` holds the single-writer lock, to which the publish is bound. Raises
+    ``ValueError``, with nothing written, while a molecule of the condition carries a manual α
+    or γ: the record of where the value comes from would be lost, and a later pass would take
+    the value for an estimate. ``correct run`` is refused there for the same reason.
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.io.schema import TABLE  # noqa: PLC0415
+    from tether.project import correct  # noqa: PLC0415
+    from tether.project import correction_states as cs  # noqa: PLC0415
+    from tether.project._condition_scope import condition_ids  # noqa: PLC0415
+    from tether.project._guarded_publish import guarded_project_write  # noqa: PLC0415
+
+    choice = correct.METHOD_APPARENT_TOGGLE
+    with cs._transition_lock(project.path):
+        guard = _epoch_guard(project, write_guard)
+        with h5py.File(project.path, "r") as f:
+            table = f[_MOLECULES][TABLE][()]
+        ids = condition_ids(table)
+        framed = [i for i, (a, b) in enumerate(table["frame_range"]) if int(b) > int(a)]
+        rows = [i for i in framed if ids[i] == condition_id]
+        changed = [i for i in rows if _text(table["correction_method"][i]) != choice]
+        if not changed:
+            return 0
+        n_manual = sum(
+            _text(table["correction_method"][i]) == correct.METHOD_MANUAL for i in changed
+        )
+        if n_manual:
+            raise ValueError(
+                f"{n_manual} molecule(s) of {condition_id!r} carry a manual α or γ, and apparent "
+                "E by choice would lose the record of where it comes from"
+            )
+        for i in changed:
+            table["correction_method"][i] = choice
+            table["correction_confidence"][i] = 0.0
+        totals = [0, 0, 0]  # corrected, manual, apparent
+        for i in framed:
+            slot = correct._COUNT_SLOT.get(_text(table["correction_method"][i]))
+            if slot is not None:  # a molecule that no pass stamped counts in no method
+                totals[slot] += 1
+        with (
+            guarded_project_write(project.path, write_guard=guard, label="apparent") as staged,
+            h5py.File(staged, "r+") as f,
+        ):
+            f[_MOLECULES][TABLE][:] = table
+            version = _stamp(f)
+            previous = correct._previous_conditions(f)
+            correct._stamp_correction_settings(
+                f,
+                apparent_e_only=all(_text(table["correction_method"][i]) == choice for i in framed),
+                alpha_override=None,
+                gamma_override=None,
+                n_molecules=len(framed),
+                n_corrected=totals[0],
+                n_manual=totals[1],
+                n_apparent=totals[2],
+                total_failure=(totals[0] + totals[1]) == 0,
+                conditions=correct._condition_corrections(
+                    f,
+                    table,
+                    {condition_id: {}},
+                    {condition_id: rows},
+                    {condition_id: [0, 0, len(rows)]},
+                    applied=None,
+                    alpha_override=None,
+                    gamma_override=None,
+                ),
+                carried={c: e for c, e in previous.items() if c != condition_id},
+                order=list(dict.fromkeys(ids)),
+            )
+            if version is not None:  # the version stays applied while its molecules carry it
+                f[_SETTINGS]["correction"].attrs[STAMP_ATTR] = version
+    return len(changed)
 
 
 def apply_correction_version(

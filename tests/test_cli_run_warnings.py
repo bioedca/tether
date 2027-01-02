@@ -319,7 +319,9 @@ def test_a_step_prints_the_warnings_that_its_command_prints_alone(
 def test_each_command_with_a_rule_is_in_a_test() -> None:
     # A command that gets a rule for its warnings needs a case here, or a test below.
     ruled = {name for name, route in cli._ROUTES.items() if route.warnings is not None}
-    assert ruled == {name for name, *_ in _CASES.values()} | {"batch", "deeplasi-import"}
+    # Only a policy makes these warn: tests/test_recipe_correction_policies.py (#2658).
+    policy = {"correct bleedthrough"}
+    assert ruled - policy == {name for name, *_ in _CASES.values()} | {"batch", "deeplasi-import"}
 
 
 # --- a result for which the command alone does not exit 0 (#2654) --------------------------------
