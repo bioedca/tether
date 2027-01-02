@@ -59,12 +59,12 @@ def screen_of(widget: QtWidgets.QWidget) -> QtGui.QScreen | None:
 def free_size(dialog: QtWidgets.QDialog) -> QtCore.QSize:
     """Return the largest size of ``dialog`` that keeps its borders on its screen.
 
-    Before the first show that is the screen of its parent, or the main one with no parent. The
-    user can move the dialog after it.
+    That is the screen of its parent, or the main one with no parent: Qt puts a dialog over its
+    parent at each show, also one that the user moved to another screen before.
     """
     from pyqtgraph.Qt import QtCore, QtGui
 
-    placed = dialog if dialog.windowHandle() is not None else dialog.parentWidget()
-    screen = QtGui.QGuiApplication.primaryScreen() if placed is None else screen_of(placed)
+    parent = dialog.parentWidget()
+    screen = QtGui.QGuiApplication.primaryScreen() if parent is None else screen_of(parent)
     frame = QtCore.QSize(*FRAME_ROOM).expandedTo(dialog.frameSize() - dialog.size())
     return screen.availableSize() - frame

@@ -158,11 +158,11 @@ def test_a_dialog_takes_the_free_size_of_its_parents_screen(qtbot, two_screens) 
     alone = QtWidgets.QDialog()
     qtbot.addWidget(alone)
     assert screens.free_size(alone).toTuple() == (1920 - 16, 1080 - 40)
-    # Once it has shown, it is on a screen of its own.
+    # Qt puts it over its parent again at the next show, also after the user moved it.
     with qtbot.waitExposed(dialog):
         dialog.show()
     dialog.setGeometry(100, 100, 300, 200)
-    assert screens.free_size(dialog).toTuple() == (1920 - 16, 1080 - 40)
+    assert screens.free_size(dialog).toTuple() == (1366 - 16, 768 - 40)
 
 
 @pytest.mark.parametrize("name", ["sheet", "export", "conditions"])
