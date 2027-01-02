@@ -324,6 +324,44 @@ def test_a_model_plot_reads_only_the_movies_of_the_fitted_molecules(
     assert outcome.frame_times[0].dt == 0.1
 
 
+@pytest.mark.parametrize("plot_id", sorted(TIME_PLOTS))
+def test_a_layer_that_reads_no_molecule_does_not_refuse_a_time_plot(half_fitted, plot_id) -> None:
+    # A plot that is drawn in frames is drawn in seconds too (#2738).
+    import h5py
+
+    path, keys = half_fitted
+    model = MODEL if next(spec for spec in PLOTS if spec.id == plot_id).needs_model else None
+    if model is None:  # a plot that reads no model leaves out rejected molecules only
+        with h5py.File(path, "r+") as handle:
+            table = handle["molecules"]["table"][:]
+            table["curation_label"][3:] = -1
+            handle["molecules"]["table"][:] = table
+    layers = [_series(path, "Mutant", keys[3:]), _series(path, "Wild type", keys[:3])]
+    times = {"mov-1": 0.1, "mov-2": 0.05}
+    frames = compose_plot(path, plot_id, layers, model_name=model)
+    outcome = compose_plot(path, plot_id, layers, model_name=model, frame_times=times)
+    if plot_id == "population_raw_fret_cloud":  # an empty layer has another grid of bins
+        assert "must share their grid" in frames.missing
+        assert "must share their grid" in outcome.missing
+        return
+    assert frames.drawn and outcome.drawn, outcome.missing
+    assert any("(s)" in label for label in _xlabels(outcome.figure))
+    empty, read = (entry.record() for entry in outcome.frame_times)
+    assert (read["dt"], read["movie_ids"]) == (0.1, ["mov-1"])
+    source = "the series reads no molecule; the verified frame time of the other series"
+    assert empty == {"dt": 0.1, "time_unit": "s", "source": source, "movie_ids": []}
+
+
+@pytest.mark.parametrize("other", [0.05, None])
+def test_an_empty_layer_hides_no_mix_of_the_others(two_movies, other) -> None:
+    path, keys = two_movies
+    picked = {"Wild type": keys[:3], "No molecule": [], "Mutant": keys[3:]}
+    layers = [_series(path, label, chosen) for label, chosen in picked.items()]
+    times = {"mov-1": 0.1, "mov-2": other}
+    outcome = compose_plot(path, "population_raw_fret_cloud", layers, frame_times=times)
+    assert "'Wild type': 0.1 s per frame, 'Mutant'" in outcome.missing
+
+
 # --- a probability per frame (#2669) ------------------------------------------------------------
 
 SOURCE = "verified frame time of the series' movies (#911 record)"
