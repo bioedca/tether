@@ -247,6 +247,11 @@ def train_quality_ranker(
 ) -> QualityRanker:
     """Fit the gradient-boosting quality ranker on human accept/reject labels (PRD §7.5).
 
+    The fit runs with one OpenMP thread, whatever the number of cores. scikit-learn would use
+    one thread for each core, and such a fit takes seconds on a busy machine, because its
+    threads wait for cores that other work holds. The scores do not depend on the number of
+    threads. The limit ends with the fit, also when the fit raises an error.
+
     Parameters
     ----------
     X:
@@ -286,6 +291,7 @@ def train_quality_ranker(
     # Lazy import: keeps ``import tether.ml`` free of the scikit-learn (base-lock) dependency
     # until a model is actually trained.
     from sklearn.ensemble import HistGradientBoostingClassifier
+    from threadpoolctl import threadpool_limits
 
     names = tuple(str(n) for n in feature_names)
     matrix = np.asarray(X, dtype=np.float64)
@@ -318,7 +324,12 @@ def train_quality_ranker(
         early_stopping=hp.early_stopping,
         random_state=hp.random_state,
     )
-    model.fit(matrix, labels, sample_weight=weights)
+    # The estimator has no parameter for its threads: it reads the size of the OpenMP pool when
+    # the fit starts. threadpoolctl limits only the libraries that are loaded at this moment, so
+    # the import of the estimator, which loads OpenMP, must stay before this line. BLAS has its
+    # own limit, which stays as it is.
+    with threadpool_limits(limits=1, user_api="openmp"):
+        model.fit(matrix, labels, sample_weight=weights)
     # classes_ is [False, True] (labels coerced to bool); the good-probability column is
     # whichever position True lands in — read it explicitly rather than assuming column 1.
     good_col = int(np.flatnonzero(np.asarray(model.classes_) == True)[0])  # noqa: E712
