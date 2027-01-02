@@ -70,8 +70,10 @@ packaging/staging/
 # Docs build output (zensical build)
 site/
 # Written by scripts/docs_prebuild.py, the step before the docs build (#1545, ADR-0161): the
-# citation head from CITATION.cff and the served copy of schema/schema_frozen.json.
+# citation head from CITATION.cff, the served copy of schema/schema_frozen.json, and the check that
+# stops a direct build when one of their sources has changed since (#1766).
 /overrides/partials/citation.html
+/overrides/partials/prebuild-check.html
 /docs/reference/tether-schema.json
 # graphify knowledge-graph artifact
 graphify-out/
