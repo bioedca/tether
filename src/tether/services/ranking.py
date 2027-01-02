@@ -1130,9 +1130,12 @@ def read_retrain(
     record of its own (#644, #1992). A model of the condition before a correction can have that
     record already: the model of the corrected condition then gets the same one (#2464). The
     seed can be in each project whose rows train: a waiting seed comes before one that a model
-    has already, then the open project before the others.
+    has already, then the open project before the others. The seeds of a project are read with
+    its rows, from one open file, so that they are the seeds of those rows also when another
+    session changes that project (#2790).
     """
     from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
+        SeedRecordUnreadableError,
         SourceProjectUnavailableError,
         _identity,
         _project_path,
@@ -1140,7 +1143,6 @@ def read_retrain(
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
-    from tether.project.pending_seeds import condition_seeds  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
@@ -1152,7 +1154,12 @@ def read_retrain(
         # writer took and released since is refused, as the other curation writes do (§5.4).
         nonce = project._assert_held_lock()
         recompute_label_weights(project)
-        training = condition_training_for(parent, project, condition_id=cid)
+        training = condition_training_for(
+            parent,
+            project,
+            condition_id=cid,
+            read_seeds=parent is None or parent.seed is None,
+        )
     except FeatureCacheIncompleteError as exc:
         here = _identity(exc.path) == _identity(_project_path(project))
         of = "" if here else f" of {exc.path.name}"
@@ -1193,20 +1200,17 @@ def read_retrain(
         )
     except (OSError, SourceProjectUnavailableError, LockError) as exc:
         return RetrainRead(cid, parent=parent, reason=str(exc))
-    seed = None
-    if parent is None or parent.seed is None:
-        try:
-            # The open project first, then each other project whose provisional labels train.
-            sources = sorted(
-                (src.path for src in training.sources if src.n_rows > src.n_human),
-                key=lambda path: _identity(Path(path)) != _identity(_project_path(project)),
-            )
-            seeds = [seed for path in sources for seed in condition_seeds(path).get(cid, ())]
-            seed = next((s.record for s in sorted(seeds, key=lambda s: not s.waiting)), None)
-        except (OSError, KeyError, ValueError) as exc:
-            # No fit without it: the model would train on the seed's labels and not say so.
-            reason = "the seed record of the condition cannot be read"
-            return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
+    except SeedRecordUnreadableError as exc:
+        # No fit without it: the model would train on the seed's labels and not say so.
+        reason = "the seed record of the condition cannot be read"
+        return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc.__cause__))
+    # The open project first, then each other project whose provisional labels train.
+    by_project = sorted(
+        zip(training.sources, training.seeds, strict=True),
+        key=lambda read: _identity(Path(read[0].path)) != _identity(_project_path(project)),
+    )
+    seeds = [seed for _, found in by_project for seed in found]
+    seed = next((s.record for s in sorted(seeds, key=lambda s: not s.waiting)), None)
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:
         return RetrainRead(

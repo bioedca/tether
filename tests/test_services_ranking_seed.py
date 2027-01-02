@@ -907,6 +907,70 @@ def test_a_retrain_records_a_seed_of_another_project_that_it_trains_on(tmp_path)
         held.release_lock()
 
 
+def test_a_retrain_names_a_seed_of_the_rows_that_it_read(tmp_path, monkeypatch) -> None:
+    """Another session merges a seeded condition of the other project after its rows are read.
+
+    The seed that the merge brings is newer and waits, but the fit has none of its labels (#2790).
+    """
+    from tether.ml.persistence import save_model
+    from tether.project import condition_model
+    from tether.project.conditions import read_condition_keys, rekey_condition, sync_conditions
+    from tether.project.labels import LABEL_SOURCE_CROSS_CONDITION, append_provisional_labels
+    from tether.project.lock import lock_path
+    from tether.project.pending_seeds import add_pending_seed, condition_seeds
+    from tether.services import ranking
+
+    opened, cond_a, cond_b, _ = _store(tmp_path)
+    other, *_ = _store(tmp_path, name="other.tether")
+
+    def seed(condition: str, keys: list[str], hour: int):
+        stamp = f"2026-12-28T0{hour}:00:00+00:00"
+        record = _record(project=str(Path(other.path).absolute()), timestamp=stamp)
+        add_pending_seed(other.path, condition, record)
+        append_provisional_labels(
+            other.path,
+            dict.fromkeys(keys, 1),
+            source=LABEL_SOURCE_CROSS_CONDITION,
+            weight=0.3,
+            timestamp=stamp,
+        )
+        return record
+
+    trained = seed(cond_a, _keys_of(other.path, cond_a)[40:], 1)
+    merged = seed(cond_b, _keys_of(other.path, cond_b), 2)
+    sync_conditions(other.path)
+    model = tmp_path / "shared.tethermodel"
+    training = condition_model.condition_training_set([other.path, opened.path], cond_a)
+    save_model(condition_model.fit_condition_training(None, training), model)
+
+    real = condition_model._require_condition
+
+    def merge_then_check(rows, path):
+        """The call after the rows of each project are read, with no project open."""
+        assert not lock_path(other.path).exists()  # only read: the retrain holds no lock on it
+        key = read_condition_keys(other.path)[cond_a]
+        rekey_condition(other.path, cond_b, key, confirm=True)
+        real(rows, path)
+
+    held = _held(opened)
+    session, problem = ranking.load_chosen_model(None, cond_a, model, None, writable=True)
+    assert problem is None
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(condition_model, "_require_condition", merge_then_check)
+            read = ranking.read_retrain(session, held, video_id=None)
+        assert read.training is not None, read.reason
+        assert read.training.sources == training.sources  # the rows from before the merge
+        assert [s.record for s in condition_seeds(other.path)[cond_a]] == [merged, trained]
+        assert read.seed == trained
+        assert ranking.fit_retrain(read).seed == trained
+        # The next retrain trains on the labels of both, and takes the newest one that waits.
+        assert ranking.read_retrain(session, held, video_id=None).seed == merged
+    finally:
+        session.close()
+        held.release_lock()
+
+
 def test_the_models_lock_is_held_from_the_seed_labels_to_the_fit(tmp_path) -> None:
     from tether.project.lock import LockIdentity, lock_path, steal_lock
     from tether.project.model_artifact import model_writer

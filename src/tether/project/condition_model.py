@@ -38,7 +38,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -52,14 +52,18 @@ if TYPE_CHECKING:
     from datetime import datetime
     from os import PathLike
 
+    from h5py import File
+
     from tether.ml.gbranker import RankerHyperparams
     from tether.ml.persistence import PortableRankerModel, SeedRecord, SourceProject
     from tether.project.core import Project
+    from tether.project.pending_seeds import ConditionSeed
 
     ProjectRef = Project | str | PathLike[str]
 
 __all__ = [
     "ConditionTrainingSet",
+    "SeedRecordUnreadableError",
     "SourceProjectUnavailableError",
     "condition_training_for",
     "condition_training_set",
@@ -113,6 +117,13 @@ class SourceProjectUnavailableError(RuntimeError):
         super().__init__(message)
 
 
+class SeedRecordUnreadableError(RuntimeError):
+    """The seeds behind the provisional labels of a project cannot be read (#2790).
+
+    Its ``__cause__`` is the error of the read.
+    """
+
+
 # ``eq=False`` -> identity equality/hash (the WeightedTrainingSet precedent): numpy fields.
 @dataclass(frozen=True, eq=False)
 class ConditionTrainingSet:
@@ -142,6 +153,11 @@ class ConditionTrainingSet:
         The human labels of the condition in all the projects (the decay's ``n_human``).
     sources:
         One [`tether.ml.SourceProject`][] for each project read, in row order.
+    seeds:
+        For each of ``sources``, the seeds behind its rows
+        ([`condition_seeds`][tether.project.pending_seeds.condition_seeds]), of the state of the
+        project that the rows are from (#2790). Empty for a project with no provisional row, and
+        for each project unless the caller asked for the seeds.
     """
 
     condition_id: str
@@ -153,6 +169,7 @@ class ConditionTrainingSet:
     sample_weight: np.ndarray
     n_human: int
     sources: tuple[SourceProject, ...]
+    seeds: tuple[tuple[ConditionSeed, ...], ...] = ()
 
     @property
     def n_train(self) -> int:
@@ -178,6 +195,7 @@ class _ProjectRows:
     is_human: np.ndarray
     n_human: int
     n_molecules: int
+    seeds: tuple[ConditionSeed, ...] = ()
 
 
 def _project_path(project: ProjectRef) -> Path:
@@ -219,28 +237,52 @@ def _check_available(path: Path) -> None:
         raise SourceProjectUnavailableError(path, "offline")
 
 
-def _read_rows(path: Path, condition_id: str) -> _ProjectRows:
+def _read_rows(path: Path, condition_id: str, *, read_seeds: bool = False) -> _ProjectRows:
     """Read one project's labelled rows of ``condition_id``. Read-only; takes no lock.
 
-    Uses one read-only file handle for the features, active molecules, labels and reviews.
+    Uses one read-only file handle for the features, active molecules, labels and reviews, and
+    with ``read_seeds`` for the seeds behind the provisional rows. Another session can change a
+    project that is only read, so a second open could give the seeds of other labels (#2790).
+    """
+    import h5py  # noqa: PLC0415
+
+    from tether.project.pending_seeds import condition_seeds  # noqa: PLC0415
+
+    try:
+        with h5py.File(path, "r") as f:
+            rows = _rows_in(f, path, condition_id)
+            if not read_seeds or bool(np.all(rows.is_human)):
+                return rows
+            try:
+                seeds = condition_seeds(path, file=f).get(condition_id, ())
+            except (OSError, KeyError, ValueError) as exc:
+                raise SeedRecordUnreadableError(
+                    f"the seed records of {path} cannot be read: {exc}"
+                ) from exc
+            return replace(rows, seeds=seeds)
+    except OSError as exc:
+        raise SourceProjectUnavailableError(path, "unreadable", str(exc)) from exc
+
+
+def _rows_in(f: File, path: Path, condition_id: str) -> _ProjectRows:
+    """Return the labelled rows of ``condition_id`` in ``f``, the open project at ``path``.
+
     A human accept/reject supersedes a provisional prior on the same molecule (the
     [`tether.project.gbranking`][] rule).
     """
+    from tether.io.schema import TABLE  # noqa: PLC0415
     from tether.project.gbranking import (  # noqa: PLC0415
         _latest_provisional_labels,
         _require_featured_human_labels,
     )
-    from tether.project.ranking import _training_snapshot  # noqa: PLC0415
+    from tether.project.ranking import _ranking_data_in  # noqa: PLC0415
     from tether.project.weighting import (  # noqa: PLC0415
         human_counts_by_condition,
         training_curation_codes,
     )
 
-    try:
-        data, molecules, label_rows = _training_snapshot(path)
-        provisional = _latest_provisional_labels(label_rows)
-    except OSError as exc:
-        raise SourceProjectUnavailableError(path, "unreadable", str(exc)) from exc
+    data, molecules = _ranking_data_in(f, path)
+    provisional = _latest_provisional_labels(f["labels"][TABLE][:])
 
     condition_by_key = {
         _to_str(key): _to_str(cond)
@@ -304,6 +346,7 @@ def condition_training_set(
     condition_id: str,
     *,
     w0: float = DEFAULT_SEED_WEIGHT,
+    read_seeds: bool = False,
 ) -> ConditionTrainingSet:
     """Collect the labelled rows of ``condition_id`` from every project in ``projects``.
 
@@ -321,12 +364,16 @@ def condition_training_set(
         The condition whose rows are collected; other conditions' molecules are left out.
     w0:
         The cold-start seed weight ``w₀`` (PRD §11.2).
+    read_seeds:
+        Read the seeds behind the provisional rows too, into ``seeds``.
 
     Raises
     ------
     SourceProjectUnavailableError
         A project is missing, offline or unreadable. No project has been read when this is raised
         for the availability check.
+    SeedRecordUnreadableError
+        With ``read_seeds``, the seeds of a project cannot be read.
     KeyError
         A project has no ``/features/table`` (run ``compute_features`` first).
     tether.project.gbranking.FeatureCacheIncompleteError
@@ -347,7 +394,7 @@ def condition_training_set(
         _check_available(path)
 
     cid = str(condition_id)
-    per_project = [_read_rows(path, cid) for path in paths]
+    per_project = [_read_rows(path, cid, read_seeds=read_seeds) for path in paths]
     names = per_project[0].feature_names
     for rows in per_project[1:]:
         if rows.feature_names != names:
@@ -380,6 +427,7 @@ def condition_training_set(
             )
             for rows in per_project
         ),
+        seeds=tuple(rows.seeds for rows in per_project),
     )
 
 
@@ -411,6 +459,7 @@ def condition_training_for(
     *,
     condition_id: str | None = None,
     w0: float = DEFAULT_SEED_WEIGHT,
+    read_seeds: bool = False,
 ) -> ConditionTrainingSet:
     """Read the rows that a first fit (``model`` is ``None``) or a retrain of ``model`` fits on.
 
@@ -432,10 +481,12 @@ def condition_training_for(
         otherwise (a retrain keeps the model's condition).
     w0:
         The cold-start seed weight ``w₀`` (PRD §11.2).
+    read_seeds:
+        As [`condition_training_set`][].
 
     Raises
     ------
-    SourceProjectUnavailableError, KeyError, FeatureCacheIncompleteError
+    SourceProjectUnavailableError, SeedRecordUnreadableError, KeyError, FeatureCacheIncompleteError
         As [`condition_training_set`][].
     ValueError
         A first fit with no ``condition_id``; a ``model`` that records no source projects;
@@ -445,7 +496,7 @@ def condition_training_for(
     if model is None:
         if condition_id is None:
             raise ValueError("a first fit needs the condition_id of the model")
-        training = condition_training_set([open_path], condition_id, w0=w0)
+        training = condition_training_set([open_path], condition_id, w0=w0, read_seeds=read_seeds)
     else:
         if not model.source_projects:
             # A model with no project record (saved before ADR-0077, or fitted on caller
@@ -460,7 +511,7 @@ def condition_training_for(
         paths = [Path(src.path) for src in model.source_projects]
         if _identity(open_path) not in {_identity(p) for p in paths}:
             paths.append(open_path)
-        training = condition_training_set(paths, model.condition_id, w0=w0)
+        training = condition_training_set(paths, model.condition_id, w0=w0, read_seeds=read_seeds)
     _require_condition(training, open_path)
     return training
 
