@@ -266,7 +266,9 @@ class Driver:
         for name in path.split(" > "):
             if bar is None:
                 raise Stop(f"the menu has no part {name!r}")
-            found = [a for a in bar.actions() if a.isVisible() and _plain(a.text()) == name]
+            shown = [a for a in bar.actions() if a.isVisible()]
+            # The part after a tab is the keyboard shortcut of the entry.
+            found = [a for a in shown if _plain(a.text()).split("\t")[0] == name]
             if len(found) != 1:
                 raise Stop(f"the menu has {len(found)} entries with the name {name!r}, and not 1")
             if not found[0].isEnabled():

@@ -100,7 +100,7 @@ class Window(QtWidgets.QMainWindow):
         self.setCentralWidget(page)
         self.menuBar().setNativeMenuBar(False)
         menu = self.menuBar().addMenu("&View").addMenu("Mode")
-        menu.addAction("Simple").triggered.connect(lambda: self._say("simple mode"))
+        menu.addAction("Simple\tS").triggered.connect(lambda: self._say("simple mode"))
         self.resize(500, 400)
 
     def _say(self, text: str) -> None:
