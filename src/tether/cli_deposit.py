@@ -243,6 +243,14 @@ def _add_record_options(parser: argparse.ArgumentParser) -> None:
         help="also put result snapshot N in the package, by its number or its id, with its data "
         "tables and its analysis set (repeat for each)",
     )
+    parser.add_argument(
+        "--figure",
+        action="append",
+        dest="figure_files",
+        metavar="FILE",
+        help="a figure file or the provenance file that the export of a --result wrote; its "
+        "SHA-256 says which result it belongs to (repeat for each)",
+    )
 
 
 def add_package_create_parser(subparsers: argparse._SubParsersAction, summary: str) -> None:
@@ -283,6 +291,7 @@ def package_create_request(args: argparse.Namespace) -> PackageCreateRequest:
         map_files=tuple(args.map_files or ()),
         analysis_sets=tuple(args.analysis_sets or ()),
         results=tuple(args.results or ()),
+        figure_files=tuple(args.figure_files or ()),
         download=args.download,
     )
 
@@ -341,6 +350,7 @@ def package_check_request(args: argparse.Namespace) -> PackageCheckRequest:
         map_files=tuple(args.map_files or ()),
         analysis_sets=tuple(args.analysis_sets or ()),
         results=tuple(args.results or ()),
+        figure_files=tuple(args.figure_files or ()),
         report=args.report,
         download=args.download,
     )

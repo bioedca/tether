@@ -32,6 +32,7 @@ __all__ = [
     "NESTED",
     "NOT_OBSERVED",
     "NO_INTERVAL",
+    "PROBABILITY_SENTENCES",
     "RATE_SENTENCES",
     "NO_LENGTH",
     "SERIES_LISTED",
@@ -59,6 +60,12 @@ NOT_OBSERVED = '"not observed", not "demonstrated absent"'
 RATE_SENTENCES = {
     "s": "Times are in seconds and rates in s⁻¹.",
     "frame": "Times are in frames and rates are per frame.",
+}
+#: What a figure of transition probabilities says about them, and about the frame time that they
+#: are of (#2669). The first has the frame time in seconds in place of ``{}``.
+PROBABILITY_SENTENCES = {
+    "verified": "Transition probabilities are per frame, and the verified frame time is {} s.",
+    "unknown": "Transition probabilities are per frame, and the frame time is not verified.",
 }
 #: What an error bar with no length says about a value that was observed: its resamples have no
 #: spread (ADR-0180). It says nothing about the replicates, which can still differ.
@@ -289,6 +296,11 @@ class FigureFacts:
     rate_unit
         ``"s"`` for a figure that draws rates in s⁻¹, ``"frame"`` for rates per frame, or
         ``None`` for a figure that draws no rate.
+    per_frame
+        Whether the figure draws a probability per frame.
+    frame_time
+        The verified frame time, in seconds, that all series of such a figure share, or ``None``
+        when none of them has one.
     model_type
         The stored type of the fit that the figure draws, or ``None`` for no fit.
     n_states
@@ -307,6 +319,8 @@ class FigureFacts:
     correction_version: int | None = None
     interval: str = NO_INTERVAL
     rate_unit: str | None = None
+    per_frame: bool = False
+    frame_time: float | None = None
     model_type: str | None = None
     n_states: int | None = None
     fits: Sequence[LayerFit] = ()
@@ -413,6 +427,7 @@ No error bars or intervals are drawn. Tether 1.0.0.
         *_replicates(facts.series),
         facts.interval,
         *([] if facts.rate_unit is None else [RATE_SENTENCES[facts.rate_unit]]),
+        *_probability(facts),
         *_model(facts),
         *_without_fit(facts.without_fit),
         *_analysis_sets(facts.series),
@@ -431,6 +446,15 @@ def _efficiency(facts: FigureFacts) -> str:
     number = facts.correction_version
     version = "no approved correction version" if number is None else f"correction version {number}"
     return f"The plot shows corrected E ({version})."
+
+
+def _probability(facts: FigureFacts) -> list[str]:
+    """Return the sentence of a figure of a probability per frame, or nothing for another."""
+    if not facts.per_frame:
+        return []
+    if facts.frame_time is None:
+        return [PROBABILITY_SENTENCES["unknown"]]
+    return [PROBABILITY_SENTENCES["verified"].format(f"{facts.frame_time:g}")]
 
 
 def _count(n: int, one: str, many: str | None = None) -> str:

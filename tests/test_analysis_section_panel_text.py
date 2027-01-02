@@ -58,6 +58,8 @@ def writing(monkeypatch):
     from matplotlib.backends.backend_agg import RendererAgg
     from matplotlib.text import Text
 
+    from tether.services.plots import matplotlib_defaults
+
     lines: list[str] = []
     drawn: dict[Text, tuple] = {}
     draw = Text.draw
@@ -81,7 +83,8 @@ def writing(monkeypatch):
 
     def look(figure, draw_it=None) -> list[list[str]]:
         drawn.clear()
-        (draw_it or figure.canvas.draw)()
+        with matplotlib_defaults():  # as the preview and an export draw it (#2652)
+            (draw_it or figure.canvas.draw)()
         found = []
         for ax in (ax for ax in figure.axes if ax.texts):
             mine = {text: drawn[text] for text in ax.texts if text in drawn}

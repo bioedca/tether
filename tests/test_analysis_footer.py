@@ -143,6 +143,15 @@ def test_the_footer_says_what_the_histogram_does_with_the_molecules_of_no_fit(co
     assert none.warning() == ""
 
 
+def test_a_probability_per_frame_names_its_frame_time_or_says_that_it_is_not_verified() -> None:
+    one = ft.SeriesReplicates("WT", TWO)
+    known = ft.figure_footer(_facts(one, per_frame=True, frame_time=0.05))
+    assert "probabilities are per frame, and the verified frame time is 0.05 s." in known
+    unknown = ft.figure_footer(_facts(one, per_frame=True))
+    assert "probabilities are per frame, and the frame time is not verified." in unknown
+    assert "probabilities" not in ft.figure_footer(_facts(one, frame_time=0.05))
+
+
 def test_the_correction_version_is_named_or_said_to_be_missing() -> None:
     one = ft.SeriesReplicates("WT", TWO)
     assert "corrected E (correction version 3)." in ft.figure_footer(

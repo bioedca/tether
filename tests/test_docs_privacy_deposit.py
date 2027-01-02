@@ -15,7 +15,7 @@ the deposit client of #953 ([`tether.deposit.zenodo`][], ADR-0169) and the token
   one, and the client sets no other header;
 * ``tether package`` sends nothing: its modules import no network library;
 * the section names the variable, each credential store, each entry and its user name;
-* the removal block calls ``delete_token`` and prints what the page says, on a store in memory;
+* the removal block calls ``delete_token`` and prints what the page says, on stores in memory;
 * the section says that a published record cannot be deleted, and names the sandbox;
 * the section links the tests of #953 and #954 and this module, and each file exists.
 
@@ -32,6 +32,7 @@ import contextlib
 import io
 import re
 import socket
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -203,10 +204,17 @@ def test_the_page_says_where_the_token_is_kept() -> None:
 
 
 class _MemoryStore:
-    """A credential store in memory with the three calls of a ``keyring`` backend."""
+    """A credential store in memory with a priority and the calls of a ``keyring`` backend.
 
-    def __init__(self) -> None:
+    A call returns the store itself, as a class would return an object with the same entries.
+    """
+
+    def __init__(self, priority: float) -> None:
+        self.priority = priority
         self.entries: dict[tuple[str, str], str] = {}
+
+    def __call__(self) -> _MemoryStore:
+        return self
 
     def get_password(self, service: str, username: str) -> str | None:
         return self.entries.get((service, username))
@@ -218,8 +226,27 @@ class _MemoryStore:
         del self.entries[(service, username)]
 
 
+@pytest.fixture
+def memory_stores(monkeypatch: pytest.MonkeyPatch) -> tuple[_MemoryStore, _MemoryStore]:
+    """Two stores in memory in the place of each store of this computer (#2203).
+
+    ``delete_token`` removes the token from each store that can run, so a replacement of the
+    first store only would leave a second real store in reach.
+    """
+    stores = (_MemoryStore(5.0), _MemoryStore(4.9))
+    here = sys.modules[__name__]
+    monkeypatch.setattr(here, "_First", stores[0], raising=False)
+    monkeypatch.setattr(here, "_Second", stores[1], raising=False)
+    monkeypatch.setattr(
+        token_store,
+        "_STORES",
+        ((__name__, "_First", "the first store"), (__name__, "_Second", "the second store")),
+    )
+    return stores
+
+
 def test_the_removal_block_removes_the_token_as_the_page_says(
-    monkeypatch: pytest.MonkeyPatch,
+    memory_stores: tuple[_MemoryStore, _MemoryStore],
 ) -> None:
     markdown = _section(SECTION)
     blocks = [m.group("code") for m in _FENCE_RE.finditer(markdown) if m.group("lang") == "python"]
@@ -227,14 +254,18 @@ def test_the_removal_block_removes_the_token_as_the_page_says(
     (code,) = blocks
     site = re.search(r'delete_token\("(\w+)"\)', code)
     assert site is not None and site.group(1) in SITES, code
-    memory = _MemoryStore()
-    monkeypatch.setattr(token_store, "_os_store", lambda: ("the test store", memory))
-    token_store.store_token(site.group(1), _TOKEN)
+    # Before the first write: the stores that can run here are the two that this test made.
+    assert [store for _, store in token_store._found_stores()] == list(memory_stores)
+    first, second = memory_stores
+    entry = (SERVICES[site.group(1)], ACCOUNT)
+    assert token_store.store_token(site.group(1), _TOKEN) == "the first store"
+    second.entries[entry] = _TOKEN
+    assert first.entries == second.entries == {entry: _TOKEN}
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         exec(compile(code, str(PRIVACY), "exec"), {"__name__": "privacy"})  # noqa: S102
     assert out.getvalue() == "True\n"
-    assert memory.entries == {}
+    assert first.entries == second.entries == {}
     section = _flat(markdown)
     assert "The line prints `True` when the store held a token." in section
     assert '`"production"`' in section

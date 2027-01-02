@@ -200,6 +200,32 @@ The builder takes `dt` from `/movies.frame_time` of the movies its series read, 
   application and the command line give one message. `"frame"` draws rates per frame although the
   frame time is verified. Neither lifts the refusal of a mix. Molecules with no linked movie (an
   analysis-only import) have no frame time, so beside molecules of a verified movie they are a mix.
+- **A transition probability is per frame, so its plot needs one frame time too (amended 2027-01-01,
+  #2669).** The transition-probability histogram has no time axis and no rate, and until this
+  amendment it read no frame time. Each of its values is the probability that a frame in one state is
+  followed by a frame in another, so it depends on the frame time:
+    - *Why.* For a Markov process with the rate matrix `Q`, sampled every `Δt`, the matrix of the
+      transition probabilities is `A = exp(QΔt)` ([The and Timmer 2006][the-2006]). Andrec, Levy and
+      Talaga state the same dependence on `Δt` for the two-state model of a single molecule
+      ([2003][andrec-2003]). With both rates at 1 s⁻¹, P(0 → 1) is 0.048 per frame of 50 ms and 0.091
+      per frame of 100 ms. So a difference between two frame times is no evidence of a difference in
+      the kinetics, and the values are not compared.
+    - *Different frame times* are refused with the reason, as for a plot with a time axis: between
+      layers, between the movies of one layer, and a verified frame time beside one that is not.
+      A layer that reads no molecule has no value to compare, so it refuses nothing.
+    - *No verified frame time*: the plot is drawn with a warning of its own, which says that the
+      probabilities are per frame of an unknown length. A caller that passes no frame times gets the
+      same. This is the rule above for a series with no frame time. The maintainer chose both rules on
+      2027-01-01.
+    - *What says it.* The axis and the title say "per frame". The line under the title and the footer
+      give the frame time, or say that it is not verified. The `frame_time` record of each series holds
+      `dt`, its source and the movies, and `"probability_unit": "per frame"` in place of `time_unit`.
+    - The estimator and its numbers do not change, and no probability is converted to a rate. The plot
+      is in `PER_FRAME_PLOTS` of `tether.services.plots`, not in `TIME_PLOTS`. The composition file
+      does not change.
+
+[the-2006]: https://doi.org/10.1098/rsif.2005.0078
+[andrec-2003]: https://doi.org/10.1021/jp035514+
 
 ### The composition file (amended 2026-11-26, #1438)
 
@@ -353,6 +379,10 @@ above does not fix. It is this:
   own Gaussians), [ADR-0103](0103-the-project-dependency-graph-and-the-stale-rules.md) (stale),
   [ADR-0109](0109-one-selection-argument-and-one-return-shape-on-the-population-functions.md)
   (the selection seam), #369, #890, #934.
+- Evidence of the amendment of 2027-01-01 (#2669), read on that day as excerpts of the full texts in
+  Scite, and checked in PubMed, with no retraction or correction: Y.-K. The and J. Timmer,
+  *J. R. Soc. Interface* 3, 87–97 (2006), and M. Andrec, R. M. Levy and D. S. Talaga, *J. Phys. Chem.
+  A* 107, 7454–7464 (2003).
 - Number: `claim.py reserve-adr` cannot create its reservation ref from the cloud container that
   wrote this record (HTTP 403), so the number was taken as the next one free after checking
   `main` and every open pull request on 2026-11-16.
