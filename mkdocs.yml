@@ -158,6 +158,7 @@ nav:
           - Analysis parameters: reference/parameters.md
           - Project file format (.tether HDF5 schema): reference/tether-format.md
           - Application window themes and trace colors: reference/gui-theme.md
+          - Demo data: reference/demo-data.md
           - Reproducibility & reporting: reproducibility.md
       - API reference:
           - Overview: api/index.md

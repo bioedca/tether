@@ -1,0 +1,20 @@
+{
+  "title": "Tether synthetic demo dataset",
+  "description": "Synthetic data. It shows no real sample.",
+  "made_by": "scripts/make_demo_dataset.py",
+  "source": "https://github.com/bioedca/tether",
+  "copyright": "2026 The Tether Authors",
+  "license": "CC-BY-4.0",
+  "files": [
+    {"name": "Demo-A_Ligand_0nM_001.tif", "bytes": 104924202, "sha256": "e86d55c11cdc23d6a916c5a7812ed7978f4eb605112e3a5f27eeec35170dff44"},
+    {"name": "Demo-A_Ligand_0nM_002.tif", "bytes": 104924202, "sha256": "0f309ce44b297c79adad7229f1044a3f1473bcd71afbdc62cf57508d1803deb5"},
+    {"name": "Demo-A_Ligand_100nM_001.tif", "bytes": 104924202, "sha256": "727f55dae76f407374954a2ae832000acde868b51eee3ee3f5bf7b2c92f7810a"},
+    {"name": "Demo-A_Ligand_100nM_002.tif", "bytes": 104924202, "sha256": "9501b6a647912fde4b349831dc0acb91fd40daf110b72f1b87ff4e4dab1e6a67"},
+    {"name": "Demo-B_Ligand_0nM_001.tif", "bytes": 104924202, "sha256": "a0a53a3b777b15c777e8cd0af4bba1a33c42bac63f1fbb9a40ab64f0749ac7d4"},
+    {"name": "Demo-B_Ligand_0nM_002.tif", "bytes": 104924202, "sha256": "d23ef11b62c6206c763bda7dd0442ceacfcfb5cb1c39fbe9c8b96f4103662cd0"},
+    {"name": "Demo-B_Ligand_100nM_001.tif", "bytes": 104924202, "sha256": "45402004445f621661e812362c00e8bd6ae1bfdbf66de6583bd9a1d441343219"},
+    {"name": "Demo-B_Ligand_100nM_002.tif", "bytes": 104924202, "sha256": "791a27f0b890feeee57a581f73ecbe185d416dca19c6ee3024b8eaf7e9c3b7fb"},
+    {"name": "Demo-beads.tif", "bytes": 13115702, "sha256": "6fe99f09c75d75a3b82fc91d420707725aea3e6ff600cb6eed8397fa18d6429a"},
+    {"name": "demo-data-truth.csv", "bytes": 91648, "sha256": "a169e6cdc96767c1887f1508a80fc369fd36f673daa41c0cec42ed3483bfece2"}
+  ]
+}
