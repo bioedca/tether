@@ -516,6 +516,20 @@ def fit_document(fit: ComparedFit) -> dict[str, Any]:
     }
 
 
+def _write_new(path: Path, content: bytes) -> None:
+    """Write a new file, and leave none when the write fails.
+
+    A file that another process made in the meantime is refused, and it stays.
+    """
+    fh = path.open("xb")
+    try:
+        with fh:
+            fh.write(content)
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _write_report(
     request: SelectFitRequest | ReportFitsRequest,
     project: Path,
@@ -524,7 +538,7 @@ def _write_report(
 ) -> _Report:
     """Write the comparison that a selection is based on, and its figures in a PNG beside it.
 
-    Neither file names a folder or a person.
+    Neither file names a folder or a person. A report that cannot be written leaves neither file.
     """
     from tether.project.jobs import _app_version, _now
     from tether.services.scan_report import report_png
@@ -553,11 +567,9 @@ def _write_report(
             if there:
                 return _Report(path, path.read_bytes(), picture.read_bytes())
             image = report_png(project, fits, chosen)
-            with path.open("xb") as fh:  # refused when another process made the file now
-                fh.write(content)
+            _write_new(path, content)
             try:
-                with picture.open("xb") as fh:
-                    fh.write(image)
+                _write_new(picture, image)
             except OSError:
                 path.unlink(missing_ok=True)
                 raise

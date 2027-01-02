@@ -893,6 +893,18 @@ def test_approval_evidence_matches_the_literal_report_stem(tmp_path) -> None:
     }
 
 
+def test_approval_evidence_has_no_image_of_another_report(tmp_path) -> None:
+    for name in ("fits.json", "fits-2.json"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    for name in ("fits.png", "fits-2.png", "fits-2-steps.png", "fits-steps.png"):
+        (tmp_path / name).write_bytes(b"\x89PNG evidence")
+
+    found = approvals.report_files(tmp_path / "fits.json")
+    assert set(found) == {"fits.json", "fits.png", "fits-steps.png"}
+    other = approvals.report_files(tmp_path / "fits-2.json")
+    assert set(other) == {"fits-2.json", "fits-2.png", "fits-2-steps.png"}
+
+
 def test_tether_approve_refuses_unreadable_png_evidence(tmp_path, capsys, calibrate, monkeypatch):
     sha256 = approvals._sha256
 
