@@ -187,6 +187,7 @@ nav:
       - Architecture overview: maintainers/architecture.md
       - Architecture decisions: adr/README.md
       - Releasing (tag-driven pipeline): release.md
+      - Release acceptance checklist: release-acceptance.md
       - Building the installers: maintainers/building-installers.md
       - Standalone-tMAVEN cross-OS record: maintainers/standalone-tmaven-cross-os-record.md
       - Running the private-data checks: maintainers/workstation-runner.md
