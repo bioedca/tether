@@ -165,16 +165,13 @@ Idealization needs the separate tMAVEN sidecar environment.
 
 ## Quickstart
 
-The installer does **not** edit your `PATH`. It writes both launchers into
-`<install-root>/bin/` (`<install-root>\bin\` on Windows). On Windows and Linux, it also adds a
-**Tether** entry to the Start Menu or the applications menu.
+The installer writes two launchers into `<install-root>/bin/` (`<install-root>\bin\` on
+Windows). On Windows and Linux, it also adds a **Tether** entry to the Start Menu or the
+applications menu.
 
 From the next release, the launchers are in `<install-root>/launchers/` instead, a folder that
 holds only them
 ([#492](https://github.com/bioedca/tether/issues/492)). Read `launchers` for `bin` below.
-From the next release, the Windows Start Menu also has **Tether Command Prompt**. In that
-console, `tether` works with no `PATH` change
-([#666](https://github.com/bioedca/tether/issues/666)).
 
 Open the desktop application from that menu entry, or run the application-window launcher:
 
@@ -182,17 +179,14 @@ Open the desktop application from that menu entry, or run the application-window
 <install-root>/bin/tether-gui        # Windows: <install-root>\bin\tether-gui.bat
 ```
 
-To use the command line, add `<install-root>/bin` to the **end** of your `PATH`. In rc3 on
-Linux and macOS, that folder also holds the installer's own `python`, `pip` and `conda`. They
-must not come before your own on the `PATH`. Then check the install, and extract a dual-channel
-TIFF movie into a new project. [Install Tether](docs/install.md) shows how to make the `PATH`
-change permanent.
+The installer does **not** edit your `PATH`, so first
+[open a terminal where `tether` works](docs/install.md#4-open-a-terminal-where-tether-works).
+Then check the install, and extract a dual-channel TIFF movie into a new project.
 
-Check `--donor-side` before you extract. It must name the half of your frame that carries the
-donor, and its default is `left`. Nothing warns you when it is wrong.
+Check that `--donor-side` names the donor half of your frame before you extract, because
+[a wrong value raises no error](docs/compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it).
 
 ```bash
-export PATH="$PATH:<install-root>/bin"   # PowerShell: $env:PATH = "$env:PATH;<install-root>\bin"
 tether --version
 tether extract movie.tif -o project.tether
 ```
