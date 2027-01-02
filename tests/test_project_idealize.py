@@ -1496,14 +1496,41 @@ def test_model_without_population_members_reads_none(tmp_path) -> None:
 # sidecar). See ADR-0024.
 
 
-def test_per_trace_vbfret_is_refused_before_any_fit(tmp_path) -> None:
-    """``/idealization`` stores one set of means, so per-trace vbFRET is refused (ADR-0110)."""
+@pytest.mark.parametrize(
+    ("model_type", "fit"), [("vbfret", "vbFRET"), ("mlhmm", "maximum-likelihood HMM")]
+)
+def test_a_per_trace_fit_is_refused_before_any_fit(tmp_path, model_type, fit) -> None:
+    """``/idealization`` stores one set of means, so a per-trace fit is refused (ADR-0110)."""
     proj, _ = _build_store(tmp_path / "e.tether", _step_trace(1, 12), _step_trace(1, 12))
     calls: list = []
-    with pytest.raises(ValueError, match="per-trace vbFRET"):
+    with pytest.raises(ValueError, match=f"per-trace {fit}: each trace has its own states"):
         idealize_molecules(
-            proj, model_type="vbfret", nstates=4, _runner=_make_runner({4: 0.0}, calls)
+            proj, model_type=model_type, nstates=4, _runner=_make_runner({4: 0.0}, calls)
         )
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("model_type", "nstates", "message"),
+    [
+        ("threshold", None, "always ends with two states"),
+        ("threshold_vbhmm", 3, "always ends with two states"),
+        ("threshold_vbconhmm", 3, "always ends with two states"),
+        ("kmeans", None, "has no ELBO"),
+        ("mlgmm", None, "has no ELBO"),
+        ("kmeans_mlhmm", None, "has no ELBO"),
+        ("kmeans_vbhmm", None, "has no ELBO"),
+    ],
+)
+def test_a_fit_with_a_wrong_state_count_is_refused_before_any_fit(
+    tmp_path, model_type, nstates, message
+) -> None:
+    """No fit stores a number of states that it does not have, or that nothing selected (#936)."""
+    proj, _ = _build_store(tmp_path / "e.tether", _step_trace(1, 12), _step_trace(1, 12))
+    calls: list = []
+    runner = _make_runner(dict.fromkeys(range(1, 5), 0.0), calls)
+    with pytest.raises(ValueError, match=message):
+        idealize_molecules(proj, model_type=model_type, nstates=nstates, _runner=runner)
     assert calls == []
 
 

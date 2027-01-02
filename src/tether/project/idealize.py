@@ -545,9 +545,9 @@ def idealize_molecules(
         ids, not both.
     model_type:
         A sidecar model key (default ``"vbconhmm"``; see
-        [`tether.idealize.run_vbfret`][]). A per-trace key (``"vbfret"``) is
-        refused: ``/idealization`` keeps one set of state means per model. Fit it
-        with [`tether.idealize.run_vbfret`][] instead.
+        [`tether.idealize.run_vbfret`][]). A per-trace key (``"vbfret"`` or
+        ``"mlhmm"``) is refused: ``/idealization`` keeps one set of state means per
+        model. Fit it with [`tether.idealize.run_vbfret`][] instead.
     nstates:
         Fixed state count. ``None`` (default) selects it by maximum ELBO over
         ``nstates_grid`` [Bronson2009].
@@ -602,8 +602,9 @@ def idealize_molecules(
         Empty selection, ``molecule_keys`` and ``molecule_ids`` together, an id listed
         twice, unknown ``intensity_quantity``, a store without the requested trace layer,
         a fit that does not hold the chosen molecules (nothing is written), a per-trace
-        ``model_type`` (``"vbfret"``, refused before any fit), or a fitted model with no
-        finite state mean.
+        ``model_type`` (``"vbfret"`` or ``"mlhmm"``, refused before any fit), a
+        ``model_type`` that ends in a threshold, or that has no ELBO when ``nstates`` is
+        ``None`` (both refused before any fit), or a fitted model with no finite state mean.
     KeyError
         A requested ``molecule_key`` or ``molecule_id`` absent from ``/molecules``.
     FileExistsError
@@ -615,12 +616,14 @@ def idealize_molecules(
     from tether.project.core import Project as _Project
 
     if model_type in PER_TRACE_MODEL_TYPES:
-        # Refused before the store is opened or a fit is spent (issue #545, ADR-0110).
+        # Refused before the store is opened or a fit is spent (issue #545, ADR-0110, ADR-0185).
+        fit = "vbFRET" if model_type == "vbfret" else "maximum-likelihood HMM"
         raise ValueError(
-            f"model_type={model_type!r} is per-trace vbFRET: each trace has its own states, "
+            f"model_type={model_type!r} is a per-trace {fit}: each trace has its own states, "
             "and /idealization stores one shared set of state means, so the project cannot "
             "store it yet. Fit it with tether.idealize.run_vbfret instead."
         )
+    _require_state_count(model_type, nstates)
     if molecule_keys is not None and molecule_ids is not None:
         raise ValueError("select the molecules by molecule_keys or by molecule_ids, not by both")
 
@@ -800,7 +803,25 @@ def _refuse_candidate_name(model_name: str) -> None:
 #: Sidecar model keys whose result has no shared states: each trace keeps its own
 #: (``trace_level``), and the ensemble means are NaN. ``/idealization`` stores one set of
 #: state means per model, so `idealize_molecules` refuses these keys (ADR-0110).
-PER_TRACE_MODEL_TYPES = frozenset({"vbfret"})
+PER_TRACE_MODEL_TYPES = frozenset({"vbfret", "mlhmm"})
+
+
+def _require_state_count(model_type: str, nstates: int | None) -> None:
+    """Refuse a fit whose stored number of states would be wrong (issue #936, ADR-0185)."""
+    from tether.analysis.capabilities import model_family
+
+    if model_type.startswith("threshold"):
+        raise ValueError(
+            f"model_type={model_type!r} always ends with two states, whatever nstates is, and "
+            "/idealization stores one number of states, so the project cannot store it yet. Fit it "
+            "with tether.idealize.run_vbfret instead."
+        )
+    family = model_family(model_type)
+    if nstates is None and family is not None and family.score in ("none", "log-likelihood"):
+        raise ValueError(
+            f"model_type={model_type!r} has no ELBO, so it cannot select a number of states: "
+            "give nstates"
+        )
 
 
 def _idealized_and_paths(result: IdealizationResult) -> tuple[np.ndarray, np.ndarray]:

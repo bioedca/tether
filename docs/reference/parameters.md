@@ -454,9 +454,12 @@ automatically: it maximizes the evidence lower bound over a small grid.
       more seed-variable, and it is why `ebhmm` is ratified against its own, looser parity
       tolerance (see [Tolerances and gates](#tolerances-and-gates)).
     - It is a different statistical object, not a tuning setting.
-    - The sidecar dispatch accepts five more keys that this page does not document:
-      `vbconhmm_modelselection`, `ebhmm_modelselection`, `vbgmm_vbhmm`, `kmeans_vbhmm` and
-      `vbgmm`. [Citing Tether](../citing.md#idealization) says what each one fits.
+    - The sidecar dispatch accepts more keys that this page does not document:
+      `vbconhmm_modelselection`, `ebhmm_modelselection`, `vbgmm_vbhmm`, `kmeans_vbhmm`, `vbgmm`,
+      `kmeans`, `mlgmm` and `kmeans_mlhmm`. The last three and `kmeans_vbhmm` need a given
+      `nstates`, because they have no ELBO. Tether refuses `vbfret`, `mlhmm`, `threshold`,
+      `threshold_vbhmm` and `threshold_vbconhmm` here. `tether scan` fits them, except `threshold`.
+      [Citing Tether](../citing.md#idealization) says what each one fits.
 2. A forced K that is larger than the data support splits one state into two noise-separated
    states, and inflates your transition counts. A forced K that is too small merges states and
    hides transitions.
