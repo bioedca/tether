@@ -1705,6 +1705,10 @@ class TetherShell:
         # The apparent/corrected E choice (#362): off with no project open, and off until the
         # correction state allows the corrected view. One choice drives both views.
         self._trace_dock.gate_efficiency(self.require)
+        # The seconds axis names the missing project or verified frame time (#2625).
+        self._trace_dock.gate_time_axis(
+            self.require, lambda key: any(m.movie_id == key for m in self._project_movies)
+        )
         self._analysis_section.gate_efficiency(self.require)
         self._trace_dock.connect_efficiency(self._analysis_section.set_efficiency)
         self._analysis_section.connect_efficiency(self._trace_dock.set_efficiency)
