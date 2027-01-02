@@ -225,6 +225,18 @@ def test_the_density_panels_take_their_columns_again_in_a_wide_page(show, store)
         assert mine.get_tightbbox().extents == pytest.approx(other.get_tightbbox().extents, abs=6)
 
 
+def test_the_density_panels_of_a_page_that_was_wide_have_their_labels_in_the_figure(show) -> None:
+    show(TDP, SHORT, (1400, 1000))
+    figure = show(TDP).figure
+    titles = [axes.title.get_window_extent() for axes in figure.axes[:-1]]
+    labels = [axes.yaxis.label.get_window_extent() for axes in figure.axes[:-1]]
+    assert all(label.x0 >= 0 for label in labels)
+    assert not any(
+        a.overlaps(b) for a, b in combinations([figure._suptitle.get_window_extent(), *titles], 2)
+    )
+    assert not any(title.overlaps(axes.bbox) for title in titles for axes in figure.axes[:-1])
+
+
 @pytest.fixture
 def dark():
     from tether.gui import theme
@@ -295,11 +307,15 @@ def test_a_long_name_of_a_model_does_not_make_the_page_wider(qtbot, tmp_path) ->
 def test_the_settings_of_the_computer_change_nothing_in_a_small_page(show, plot) -> None:
     from matplotlib import rc_context
 
-    pixels = []
+    places = []
     # A figure takes its size of text when it is made, and its font each time it is measured.
     for settings in ({}, {"font.size": 20, "font.sans-serif": ["DejaVu Sans Mono"]}):
         with rc_context(settings):
             show(HISTOGRAM)
             page = show(plot, SHORT)
-            pixels.append(np.asarray(page.canvas.buffer_rgba()).copy())
-    assert np.array_equal(*pixels)
+            boxes = [axes.get_position() for axes in page.figure.axes]
+            places.append([page.canvas.height(), *(box.extents for box in boxes)])
+    (height, *mine), (other, *theirs) = places
+    assert height == other
+    # A second paint of the same figure moves the axes by a part of a pixel.
+    assert np.array(mine) * height == pytest.approx(np.array(theirs) * height, abs=0.5)

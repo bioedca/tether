@@ -1090,8 +1090,13 @@ def _place_preview_texts(figure: Figure) -> None:
         under.put(False)
         figure.get_layout_engine().execute(figure)  # type: ignore[union-attr]
         under.put(not under.has_room())
-    elif len(_equal_panels(figure)) > 1:
-        # The draw lays the panels out again: after one layout, a label still touches a title.
+    elif _equal_panels(figure):
+        # A layout starts from the last one. From that of a wide window, the labels of a small one
+        # leave the figure, so each size starts from the grid. The draw lays the panels out again:
+        # after one layout, a label still touches a title.
+        for ax in figure.axes:
+            if ax.get_subplotspec():
+                ax._set_position(ax.get_subplotspec().get_position(figure))
         figure.get_layout_engine().execute(figure)  # type: ignore[union-attr]
     for axis in (axis for ax in figure.axes for axis in (ax.xaxis, ax.yaxis)):
         for ticks in (axis.majorTicks, axis.minorTicks):
