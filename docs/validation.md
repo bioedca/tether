@@ -32,7 +32,7 @@ with `--strict-markers`. Where a test runs follows from its marker:
 | Tier | Marker | Where it runs | Gates `main`? |
 | --- | --- | --- | --- |
 | Required matrix | *(unmarked)* | `.github/workflows/ci.yml`, `pytest -m "not large and not sidecar and not deep and not bioformats and not workstation and not reference_download"` on Ubuntu, macOS and Windows | Yes — `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)` |
-| Live sidecar | `@pytest.mark.sidecar` | `.github/workflows/sidecar.yml` — nightly cron, manual dispatch, and pull requests, in the isolated tMAVEN env | Yes — `sidecar / parity`, but **path-filtered**: a pull request that touches none of `src/tether/idealize/`, `src/tether/fret/photobleach.py`, `src/tether/fret/efficiency.py`, `src/tether/analysis/`, `sidecar/`, `scripts/setup_sidecar.py`, `pyproject.toml`, `schema/parity_tolerance.json`, `tests/test_*sidecar*.py`, `tests/test_fret_photobleach.py`, the shared gate [`_sidecar_gate.py`](https://github.com/bioedca/tether/blob/main/tests/_sidecar_gate.py) and the RF2-ArfA child [`_rf2_arfa_child.py`](https://github.com/bioedca/tether/blob/main/tests/_rf2_arfa_child.py) in `tests/`, the fixtures those tests read (`tests/fixtures/smd_4mol.hdf5`, `tests/fixtures/rf2_core_wtprensec_smd.hdf5`, `tests/fixtures/rf2_core_wtprensec_model.hdf5`, `tests/fixtures/large/smd_281mol.hdf5`, `tests/fixtures/large/model_281mol.hdf5`), the workflow or the setup action reports a fast "not applicable" pass **without running the fits**. Where it does run them, the job sets `TETHER_REQUIRE_SIDECAR`, so a missing interpreter fails the tests instead of skipping them |
+| Live sidecar | `@pytest.mark.sidecar` | `.github/workflows/sidecar.yml` — nightly cron, manual dispatch, and pull requests, in the isolated tMAVEN env | Yes — `sidecar / parity`, but **path-filtered**: a pull request that touches none of `src/tether/idealize/`, `src/tether/fret/photobleach.py`, `src/tether/fret/efficiency.py`, `src/tether/analysis/`, `sidecar/`, `scripts/setup_sidecar.py`, `pyproject.toml`, `schema/parity_tolerance.json`, `tests/test_*sidecar*.py`, `tests/test_fret_photobleach.py`, the shared gate [`_sidecar_gate.py`](https://github.com/bioedca/tether/blob/main/tests/_sidecar_gate.py), the RF2-ArfA child [`_rf2_arfa_child.py`](https://github.com/bioedca/tether/blob/main/tests/_rf2_arfa_child.py) and the standalone tMAVEN child [`_tmaven_standalone_child.py`](https://github.com/bioedca/tether/blob/main/tests/_tmaven_standalone_child.py) in `tests/`, the values of `tests/reference_data/` that the child made, the fixtures those tests read (`tests/fixtures/smd_4mol.hdf5`, `tests/fixtures/rf2_core_wtprensec_smd.hdf5`, `tests/fixtures/rf2_core_wtprensec_model.hdf5`, `tests/fixtures/large/smd_281mol.hdf5`, `tests/fixtures/large/model_281mol.hdf5`), the workflow or the setup action reports a fast "not applicable" pass **without running the fits**. Where it does run them, the job sets `TETHER_REQUIRE_SIDECAR`, so a missing interpreter fails the tests instead of skipping them |
 | Upstream tMAVEN | `@pytest.mark.sidecar` | `.github/workflows/sidecar-upstream.yml` — weekly cron and manual dispatch, the same tests with tMAVEN at the newest commit of its default branch instead of the pin (#704), also with `TETHER_REQUIRE_SIDECAR` | No — it only reports. It has no pull-request or push trigger, so it cannot be a required check |
 | Large fixtures | `@pytest.mark.large` | `.github/workflows/large-fixtures.yml` — manual dispatch + weekly cron, Git-LFS checkout; the job fails first if any file under `tests/fixtures/large/` is still an LFS pointer | No — deliberately not a required check: it is manual and weekly, and an LFS outage must never block `main` |
 | Deep add-on | `@pytest.mark.deep` | `.github/workflows/deep.yml` (CPU) and `deep-gpu.yml` (manual dispatch, self-hosted CUDA) | No |
@@ -601,8 +601,8 @@ selection changes from seed to seed (ADR-0043). The live tests also check that e
 requested model type with the requested state count, which a cross-seed comparison of two
 equally wrong fits cannot see.
 
-> Gap, stated plainly. The specification asks for per-trace **vbFRET** parity on the small
-> fixtures as well as the consensus fit. `model_type="vbfret"` now runs tMAVEN's own per-trace
+> Gap, stated plainly. No frozen row covers per-trace **vbFRET** across seeds.
+> `model_type="vbfret"` runs tMAVEN's own per-trace
 > step (`tracelevel_vbhmm_modelselection`, 1 to 4 states per trace, the highest evidence kept),
 > but it does not reproduce across seeds on the pinned build: over 20 unseeded fits per fixture
 > the worst state-count agreement was 0.0 on both `smd_2mol` and `smd_4mol`, and on
@@ -612,8 +612,68 @@ equally wrong fits cannot see.
 > `test_4mol_per_trace_vbfret_same_seed_gives_the_same_model` checks that one seed gives one
 > model and writes the cross-seed agreement to the job log. `$.coverage.measured_methods`
 > records only `"vbconhmm (vb Consensus HMM)"`, while `$.coverage.applied_to` still lists
-> per-trace vbFRET, and no test asserts a per-trace fit against `$.tolerance`. The open row is
-> [#949](https://github.com/bioedca/tether/issues/949).
+> per-trace vbFRET, and no test asserts a per-trace fit against `$.tolerance`. The parity evidence
+> of per-trace vbFRET is the same-seed comparison of the next section.
+
+### Same-seed fits of standalone tMAVEN
+
+Three model families are compared with standalone tMAVEN at one seed
+([#949](https://github.com/bioedca/tether/issues/949)): `kmeans_vbhmm`, `vbgmm_vbhmm` and
+`vbfret`. `tests/test_parity_composites_sidecar.py` runs in the `sidecar / parity` job.
+
+**The comparison.** [`_tmaven_standalone_child.py`](https://github.com/bioedca/tether/blob/main/tests/_tmaven_standalone_child.py)
+in `tests/` loads the traces with tMAVEN's loader, calls tMAVEN's own functions and reads the
+results from tMAVEN's objects, with no model code of Tether. tMAVEN has no function for `vbfret` in
+its menu (ADR-0110), so there the script calls the step `tracelevel_vbhmm_modelselection`. Tether
+fits the same file through its sidecar with the same settings and seed, and the test compares
+Tether, the script and the committed values with each other. So each run of the job makes the
+committed values again.
+
+**The traces and the values.** The traces are the RF2-ArfA set of the tMAVEN authors (204
+molecules, CC-BY-4.0, Zenodo [10.5281/zenodo.17246323](https://doi.org/10.5281/zenodo.17246323)) in
+`tests/fixtures/rf2_core_wtprensec_smd.hdf5`. The file
+`tests/reference_data/tmaven_composites_parity.json` holds the values, the tMAVEN commit, the
+checksums of the sidecar lock and of the traces, the settings, the seed (1) and the command. The
+settings are not tMAVEN's defaults, so that one that Tether does not pass on changes the fit. That
+was tried: with tMAVEN's default for the convergence limit, for one of the two clip limits or for
+the β prior, each family is past a limit. The test cannot see three settings: the number of
+restarts and the largest number of iterations, which change none of these fits on the pinned build,
+and the largest state count of `vbgmm_vbhmm`, which chose two states with either value.
+
+**The limits.** They were written before the first run. State counts and state paths must be equal.
+
+| Output | Limit |
+| --- | --- |
+| State mean | 1e-6 FRET |
+| Score, where tMAVEN stores one | 1e-6, relative |
+| State variance | 1e-6, relative |
+| State population | 1e-6 |
+| Element of the transition matrix | 1e-6 |
+
+For `vbfret`, each limit applies to each trace. `kmeans_vbhmm` has no score of its own, so the test
+compares the sum of the scores of its per-trace fits. The test does **not** compare the state
+variances of `vbgmm_vbhmm`, which tMAVEN divides by the count of all frames: that row waits for the
+decision on [#2186](https://github.com/bioedca/tether/issues/2186).
+
+**The result.** In the job of 2027-01-02, the fits of Tether and of standalone tMAVEN were equal in
+every compared value. The values of that job differ from the committed values, which came from
+another computer, by 2.4e-15 at most (the score of one `vbfret` trace, relative). The job writes
+each difference to its log as a `[parity]` line.
+
+**What it shows.** Tether passes the data, the settings and the result through unchanged. It does
+not show that the model is right, or that two seeds agree: each of the three families has a random
+start. The table gives the spread between seeds 1 to 5, which is reported and is not a limit.
+
+| Family | States, seeds 1 to 5 | Largest state-mean difference from seed 1 | Frames in another state than with seed 1 |
+| --- | --- | --- | --- |
+| `kmeans_vbhmm` | 3 with each seed | 0.0008 to 0.6804 | 295 to 13,116 |
+| `vbgmm_vbhmm` | 2 with each seed | 0.0008 to 0.0057 | 20 to 58 |
+| `vbfret` | 1 to 3 for each trace; 63 to 70 of 204 traces have another number than with seed 1 | 0.7039 to 0.9992 | 9,687 to 11,664 |
+
+There are 34,628 frames. For `vbfret`, the state means are compared in the traces that have the
+same number of states as with seed 1, and every frame of the other traces is counted. With seed 3,
+`kmeans_vbhmm` divided the high-FRET state in two, and with the other seeds the low one, so one fit
+of such a family is not the only solution.
 
 ### Plain vbGMM against an independent fit
 
@@ -1919,9 +1979,9 @@ evidence about the size of the difference and not a tolerance.
   (see above), and **not blind** — the ground truth is committed and the fit is
   retrospective. Levels 2 and 3 are reported, not band-checked, and the present method does
   not recover the level-2 rates.
-- (b) has no per-trace vbFRET *parity* row: tMAVEN's per-trace step does not reproduce
-  across seeds on the pinned build, so no row is frozen, and the seeded test checks only that
-  one seed gives one model (ADR-0110). Its comparison with the original vbFRET_nov12 on
+- (b) has no cross-seed row for per-trace vbFRET: tMAVEN's per-trace step does not reproduce
+  across seeds on the pinned build, so no row is frozen (ADR-0110). At one seed, Tether and
+  standalone tMAVEN agree ("Same-seed fits of standalone tMAVEN"). Its comparison with the original vbFRET_nov12 on
   measured traces is advisory, with no frozen
   tolerance (see "Measured traces with a stored vbFRET path"). (d) has no
   real-data uplift number, (e) is missing the γ Deep-LASI-median oracle, and its α band runs on

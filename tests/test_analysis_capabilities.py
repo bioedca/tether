@@ -63,12 +63,6 @@ AVAILABLE = {
 #: of tMAVEN's own loop, which fails the check that the "vbgmm" key passes (ADR-0138).
 MARKED = {
     "vb GMM",
-    "vbgmm_vbhmm",
-    "vb GMM + vb HMM",
-    "kmeans_vbhmm",
-    "kmeans + vb HMM",
-    "vbfret",
-    "vb HMM_model selection",
     "ml GMM",
     "kmeans",
 }
@@ -135,10 +129,12 @@ def test_the_mark_is_on_each_model_type_with_no_parity_check(model_type) -> None
 
 def test_each_cited_check_is_committed() -> None:
     cited = [family.parity_evidence for family in FAMILIES if family.parity_evidence]
-    assert len(cited) == 3
+    assert len(cited) == 6
     for evidence in cited:
         records = re.findall(r"ADR-(\d{4})", evidence)
-        assert records
+        modules = re.findall(r"tests/\w+\.py", evidence)
+        assert records or modules
+        assert all((ROOT / module).is_file() for module in modules)
         for number in records:
             assert list((ROOT / "docs" / "adr").glob(f"{number}-*.md"))
         frozen = re.match(r"(schema/\S+) \$\.(\S+)", evidence)
@@ -157,6 +153,11 @@ def test_the_reference_page_has_the_table_that_the_code_makes() -> None:
 # --------------------------------------------------------------- the outputs of a stored fit
 
 
+#: A model type with no record. It is not refused an output, and it has the mark. No family with
+#: an ordered state path has the mark now (#949), so this one shows the mark on such an output.
+UNRECORDED = "someone's own"
+
+
 @pytest.fixture(scope="module")
 def stores(tmp_path_factory):
     """One four-molecule, two-state store for each model type that the tests below draw."""
@@ -166,7 +167,7 @@ def stores(tmp_path_factory):
         name: build_store_with_model(
             base, states, np.array([0.2, 0.8]), model_name=name, name=f"{name}.tether"
         )[0].path
-        for name in ("vbconhmm", "vbgmm_vbhmm", "vbgmm")
+        for name in ("vbconhmm", UNRECORDED, "vbgmm")
     }
 
 
@@ -210,7 +211,7 @@ def _tables(result) -> dict[str, dict[str, str]]:
 @pytest.mark.parametrize(
     "plot_id", [*PATH_FUNCTIONS, "population_model_gaussian_overlay", "population_state_number"]
 )
-@pytest.mark.parametrize("model_type", ["vbconhmm", "vbgmm_vbhmm"])
+@pytest.mark.parametrize("model_type", ["vbconhmm", UNRECORDED])
 def test_each_table_and_the_provenance_file_show_the_parity_evidence(
     stores, tmp_path, model_type, plot_id
 ) -> None:
@@ -225,7 +226,7 @@ def test_each_table_and_the_provenance_file_show_the_parity_evidence(
         data_csv=True,
     )
     expected = {model_type: parity_statement(model_type)}
-    assert (expected[model_type] == NO_PARITY_EVIDENCE) == (model_type == "vbgmm_vbhmm")
+    assert (expected[model_type] == NO_PARITY_EVIDENCE) == (model_type == UNRECORDED)
     sidecar = json.loads(result.provenance_path.read_text(encoding="utf-8"))
     assert sidecar["parameters"]["parity_evidence"] == expected
     jsonschema = pytest.importorskip("jsonschema")
@@ -250,13 +251,13 @@ def _export(figure, stem, **parameters):
 def test_a_bare_or_smoothed_result_and_two_fits_on_one_figure_are_marked(stores, tmp_path) -> None:
     tdps = {
         name: analysis.population_transition_density(stores[name], name)
-        for name in ("vbconhmm", "vbgmm_vbhmm")
+        for name in ("vbconhmm", UNRECORDED)
     }
-    smoothed = analysis.smooth_transition_density(tdps["vbgmm_vbhmm"], interp_res=20)
-    for k, drawn in enumerate((tdps["vbgmm_vbhmm"], smoothed)):
+    smoothed = analysis.smooth_transition_density(tdps[UNRECORDED], interp_res=20)
+    for k, drawn in enumerate((tdps[UNRECORDED], smoothed)):
         result = _export(plot_export.render_transition_density(drawn), tmp_path / str(k))
         shown = json.loads(_tables(result)["data"]["parity_evidence"])
-        assert shown == {"vbgmm_vbhmm": NO_PARITY_EVIDENCE}
+        assert shown == {UNRECORDED: NO_PARITY_EVIDENCE}
     # A renderer takes any sequence of series, not only a list or a tuple.
     for k, series in enumerate((list(tdps.items()), UserList(tdps.items()))):
         both = _export(plot_export.render_transition_density(series), tmp_path / f"both{k}")
@@ -284,8 +285,8 @@ def test_a_figure_from_no_fit_refuses_a_parity_claim(stores, tmp_path) -> None:
 
 def test_a_caller_cannot_contradict_the_parity_evidence(stores, tmp_path) -> None:
     figure = plot_export.render_state_number(
-        analysis.population_state_number(stores["vbgmm_vbhmm"], "vbgmm_vbhmm")
+        analysis.population_state_number(stores[UNRECORDED], UNRECORDED)
     )
     with pytest.raises(ValueError, match="parity_evidence"):
-        _export(figure, tmp_path / "c1", parity_evidence={"vbgmm_vbhmm": "checked"})
+        _export(figure, tmp_path / "c1", parity_evidence={UNRECORDED: "checked"})
     assert not list(tmp_path.iterdir())

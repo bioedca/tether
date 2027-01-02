@@ -24,6 +24,7 @@ does not know what it lacks; it has the mark, because Tether has no check of it 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -104,6 +105,12 @@ class ModelFamily:
     covers_import: bool = True
 
 
+_FILES = "https://github.com/bioedca/tether/blob/main/"
+
+#: The check of the families that run tMAVEN's own code: at one seed, Tether and standalone
+#: tMAVEN give the same fit (#949). It does not show that two seeds agree.
+_SAME_SEED = "same-seed fits of standalone tMAVEN (tests/test_parity_composites_sidecar.py)"
+
 #: The record of each model family: the one table that every rule and page reads.
 FAMILIES: tuple[ModelFamily, ...] = (
     ModelFamily(
@@ -134,7 +141,8 @@ FAMILIES: tuple[ModelFamily, ...] = (
         transition_output=True,
         score="ELBO of the mixture of the idealized levels",
         direct_variances=False,
-        parity_evidence=None,
+        # The check leaves out the state variances, which wait for a decision (#2186).
+        parity_evidence=f"{_SAME_SEED}, without the state variances",
     ),
     ModelFamily(
         title="VB-HMM of each trace, then k-means of the idealized levels",
@@ -144,7 +152,7 @@ FAMILIES: tuple[ModelFamily, ...] = (
         transition_output=True,
         score="none",
         direct_variances=False,
-        parity_evidence=None,
+        parity_evidence=_SAME_SEED,
     ),
     ModelFamily(
         title="vbFRET (VB-HMM of each trace)",
@@ -155,7 +163,7 @@ FAMILIES: tuple[ModelFamily, ...] = (
         transition_output=False,
         score="ELBO of each trace",
         direct_variances=True,
-        parity_evidence=None,
+        parity_evidence=_SAME_SEED,
     ),
     ModelFamily(
         title="VB Gaussian mixture",
@@ -315,7 +323,10 @@ def parity_statement(model_type: str) -> str:
 
 
 def capability_table() -> str:
-    """Return [`FAMILIES`][] as the Markdown table of the reference pages."""
+    """Return [`FAMILIES`][] as the Markdown table of the reference pages.
+
+    A test module that a record cites is a link to its file.
+    """
 
     def yes(value: bool) -> str:
         return "Yes" if value else "No"
@@ -328,6 +339,7 @@ def capability_table() -> str:
     for family in FAMILIES:
         types = ", ".join(f"`{name}`" for name in (*family.keys, family.tmaven_type))
         evidence = family.parity_evidence or f"**{NO_PARITY_EVIDENCE}**"
+        evidence = re.sub(r"(tests/\w+\.py)", rf"[`\1`]({_FILES}\1)", evidence)
         if not family.covers_import:
             evidence += f"; `{family.tmaven_type}`: **{NO_PARITY_EVIDENCE}**"
         cells = (

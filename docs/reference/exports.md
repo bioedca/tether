@@ -962,9 +962,9 @@ only from a tMAVEN file that you import.
 |---|---|---|---|---|---|---|
 | Consensus VB-HMM | `vbconhmm`, `vbconhmm_modelselection`, `vb Consensus HMM` | Yes | Yes | ELBO | Yes | schema/parity_tolerance.json $.tolerance (ADR-0009, ADR-0110) |
 | ebFRET | `ebhmm`, `ebhmm_modelselection`, `eb HMM` | Yes | Yes | ELBO | Yes | schema/parity_tolerance.json $.tolerance_by_method.ebhmm (ADR-0043) |
-| VB-HMM of each trace, then a VB Gaussian mixture of the idealized levels | `vbgmm_vbhmm`, `vb GMM + vb HMM` | Yes | Yes | ELBO of the mixture of the idealized levels | No | **no parity evidence** |
-| VB-HMM of each trace, then k-means of the idealized levels | `kmeans_vbhmm`, `kmeans + vb HMM` | Yes | Yes | none | No | **no parity evidence** |
-| vbFRET (VB-HMM of each trace) | `vbfret`, `vb HMM_model selection` | Yes | No | ELBO of each trace | Yes | **no parity evidence** |
+| VB-HMM of each trace, then a VB Gaussian mixture of the idealized levels | `vbgmm_vbhmm`, `vb GMM + vb HMM` | Yes | Yes | ELBO of the mixture of the idealized levels | No | same-seed fits of standalone tMAVEN ([`tests/test_parity_composites_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_parity_composites_sidecar.py)), without the state variances |
+| VB-HMM of each trace, then k-means of the idealized levels | `kmeans_vbhmm`, `kmeans + vb HMM` | Yes | Yes | none | No | same-seed fits of standalone tMAVEN ([`tests/test_parity_composites_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_parity_composites_sidecar.py)) |
+| vbFRET (VB-HMM of each trace) | `vbfret`, `vb HMM_model selection` | Yes | No | ELBO of each trace | Yes | same-seed fits of standalone tMAVEN ([`tests/test_parity_composites_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_parity_composites_sidecar.py)) |
 | VB Gaussian mixture | `vbgmm`, `vb GMM` | No | No | ELBO | Yes | independent scikit-learn fit (ADR-0138, ADR-0139); `vb GMM`: **no parity evidence** |
 | Maximum-likelihood Gaussian mixture | `ml GMM` | No | No | log-likelihood | Yes | **no parity evidence** |
 | K-means | `kmeans` | No | No | none | Yes | **no parity evidence** |
@@ -978,12 +978,16 @@ levels, not the data, so theirs do not.
 has no such check has the mark **no parity evidence**. An imported `vb GMM` fit has the mark too. It
 comes from the loop of tMAVEN, which fails the check. The `vbgmm` key runs a corrected loop.
 
+"Same-seed fits" means that Tether and standalone tMAVEN give the same fit from the same seed. It
+does not mean that a second seed gives that fit. For these families it often does not
+([the spread between seeds](../validation.md#same-seed-fits-of-standalone-tmaven)).
+
 A figure drawn from a stored fit records the check or the mark in two places. They are
 `parameters.parity_evidence` in the provenance file and the `parity_evidence` line of each data
 table. Each is a JSON object with the model type as its key:
 
 ```text
-# parity_evidence: {"vbgmm_vbhmm": "no parity evidence"}
+# parity_evidence: {"kmeans": "no parity evidence"}
 ```
 
 A model type that is not in the table is not refused, because Tether does not know what it lacks. It
