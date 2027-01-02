@@ -584,6 +584,12 @@ def _export_dialog(kind: str) -> Any:
     return build
 
 
+def _figure_export_dialog(parent: Any) -> Any:
+    from tether.gui.analysis_section import FigureExportDialog
+
+    return FigureExportDialog(Path("figure"), parent=parent)
+
+
 def _picker(parent: Any) -> Any:
     from tether.gui.shell import OverflowCategoryPicker
 
@@ -633,6 +639,7 @@ _ON_WINDOW = {
     "ExportDialog subset": _export_dialog("subset"),
     "ExportDialog table": _export_dialog("table"),
     "ExportDialog traces": _export_dialog("traces"),
+    "FigureExportDialog": _figure_export_dialog,
     "GenerationReconcilePage": _generation_page,
     "IdealizeProjectDialog": _idealize_dialog,
     "ManualFactorDialog": _manual_factor_dialog,

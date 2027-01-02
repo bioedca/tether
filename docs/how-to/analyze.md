@@ -468,12 +468,16 @@ The better fix is to [fit the stale molecules again](idealize.md#after-you-chang
 
 1. Click **Export figure…** under **Layers** and the plot settings. The button is off while the
    section shows no figure, and its tooltip gives the reason.
-2. Choose a folder and a name. Tether proposes a name from the project and the plot. It starts in
-   the folder of the project, or of your last figure.
-3. If files with that name exist, Tether names them all and asks before it replaces them. On
-   macOS, the save dialog also asks if the name that you give has an ending.
-4. Give each figure its own name. Tether deletes nothing, so the CSV files of an earlier figure
-   with the same name stay. The new provenance file does not describe them. Tether names these
+2. In **Destination**, give a folder and a name, or click **Browse…** to choose them. Tether
+   proposes a name from the project and the plot. It starts in the folder of the project, or of
+   your last figure.
+3. To get the numbers behind the figure too, check **Also save the data (CSV)**. The box is off
+   each time the dialog opens.
+4. Click **Export**. If files with that name exist, Tether names them all and asks before it
+   replaces them. On macOS, the save dialog of **Browse…** also asks if the name that you give
+   has an ending.
+5. Give each figure its own name. Tether deletes nothing, so the CSV files of an earlier figure
+   with the same name can stay. The new provenance file does not describe them. Tether names these
    files in the question and after the export.
 
 A name such as `movie-dwell-time-survival` gives four files:
@@ -491,12 +495,23 @@ A `matplotlibrc` file on the computer changes neither the files nor the figure i
 Each file has the [footer](#the-footer-of-the-figure) under the plot. The last line gives the kind
 of plot and the time.
 
-Tether writes all four files or none. A large heatmap can take some
+With **Also save the data (CSV)** checked, the CSV files are in the same folder as the figure:
+
+- `movie-dwell-time-survival.csv` holds the points that the plot shows.
+- Some plots have more tables, each in its own file. This plot adds
+  `movie-dwell-time-survival.model.csv` for the fitted curve and
+  `movie-dwell-time-survival.fit.csv` for the rates.
+
+The message under the button names each CSV file, and the provenance file lists them. Each CSV file
+starts with `#` lines that name the project, the provenance file and the unit of each column.
+[The numbers behind a figure](../reference/exports.md#the-numbers-behind-a-figure) describes the
+columns.
+
+Tether writes all the files or none. A large heatmap can take some
 seconds. **Open folder** shows the files.
 
 The export reads the figure and writes nothing to the project, so it stores no result snapshot
-there. It does not write the numbers behind the figure. To get those as CSV files, use `data_csv=True` in
-[the script below](#2-make-and-save-all-three-plots).
+there.
 
 ### Save the composition and open it again
 
@@ -671,7 +686,8 @@ The band shows technical variation only. For an interval over replicates, see
 [Add error bars over replicates](#5-add-error-bars-over-replicates).
 
 [Plot export](../reference/exports.md#4-plot-export-pdf-svg-png) describes the files.
-To also save the numbers each figure shows, add `data_csv=True` to an `export_figure` call.
+To also save the numbers each figure shows, add `data_csv=True` to an `export_figure` call. It
+writes the same files as **Also save the data (CSV)** in the application.
 `histogram.csv` then holds the bins, the counts and the confidence band. A dwell plot adds
 `dwell-state-N.model.csv` for its fitted curve and `dwell-state-N.fit.csv` for its rates.
 [The numbers behind a figure](../reference/exports.md#the-numbers-behind-a-figure) lists every
