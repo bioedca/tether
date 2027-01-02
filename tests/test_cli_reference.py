@@ -63,6 +63,7 @@ _EXPECTED_OPTION_COUNTS = {
     "reopen-curation": 2,
     "calibration-changed": 1,
     "calculate-again": 1,
+    "correct finish-initial-curation": 2,
     "correct run": 2,
     "correct show": 1,
     "correct report": 5,
@@ -278,7 +279,7 @@ def test_every_subcommand_is_documented() -> None:
     """The documented commands include approve and run (#899), status (#896), reextract
     (#923), the three export forms (#658), hand-off, return-leg and deeplasi-import
     (#1704), label reject (#1496), calibration-changed and calculate-again (#1840), the
-    eight forms of correct (#656), lock recover (#1721), and the three forms of package and
+    nine forms of correct (#656, #2760), lock recover (#1721), and the three forms of package and
     five of deposit (#958), and the two forms of scan (#937).
 
     They are the entire headless product surface; a further subcommand added later must
@@ -298,6 +299,7 @@ def test_every_subcommand_is_documented() -> None:
         "finish-review",
         "calibration-changed",
         "calculate-again",
+        "correct finish-initial-curation",
         "correct run",
         "correct show",
         "correct report",

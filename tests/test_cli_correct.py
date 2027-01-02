@@ -36,6 +36,7 @@ from tether.project.correct import METHOD_MANUAL  # noqa: E402
 from tether.project.gamma import compute_gamma  # noqa: E402
 from tether.project.leakage_factors import SOURCES  # noqa: E402
 from tether.services import correction_commands as cc  # noqa: E402
+from tether.services.correction_events import FINISH_INITIAL_CURATION  # noqa: E402
 from tether.services.correction_evidence import gamma_evidence, write_report  # noqa: E402
 from tether.services.correction_versions import approval_refusal  # noqa: E402
 from tether.services.corrections import (  # noqa: E402
@@ -381,6 +382,7 @@ def test_show_prints_the_state_and_why_each_action_is_off(tmp_path, capsys) -> N
     out = capsys.readouterr().out
     assert f"{path}: the correction state is GAMMA_REVIEW" in out
     assert "  run: available" in out
+    assert "  finish-initial-curation: off: the correction state is GAMMA_REVIEW" in out
     assert f"  approve: off: {approval_refusal(path)}" in out
     assert "  γ contributors: 12 rows, 0 excluded" in out
 
@@ -407,6 +409,7 @@ def test_the_forms_are_routed_and_the_person_forms_stay_out_of_recipes() -> None
     assert cli.unrouted_commands() == []
     names = {entry.name for entry in cli.COMMANDS if entry.name.startswith("correct ")}
     assert names == {
+        FINISH_INITIAL_CURATION,
         cc.CORRECT_RUN,
         cc.CORRECT_REPORT,
         cc.CORRECT_BLEEDTHROUGH,

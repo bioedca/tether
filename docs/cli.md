@@ -2055,12 +2055,13 @@ exp.tether: the correction state is GAMMA_REVIEW (confirmed bleedthrough factors
 ## `tether correct`
 
 Run the correction pass, and do the actions of the correction pages, without the application
-window. The command has eight forms. Each form does what one control of the application does,
+window. The command has nine forms. Each form does what one control of the application does,
 and it runs the same service code. So a form writes the same records as its control.
 [Apply corrections](how-to/apply-corrections.md) gives the steps in the application.
 
 | Form | What it does | Control in the application |
 |---|---|---|
+| [`tether correct finish-initial-curation`](#tether-correct-finish-initial-curation) | Finishes the initial curation of the whole project, so that its corrections start. | **Finish initial curation** |
 | [`tether correct run`](#tether-correct-run) | Runs the correction pass. | **Process → Run correction pass…** |
 | [`tether correct show`](#tether-correct-show) | Prints the correction state, why each action is off, and the evidence of each page. It changes nothing. | the **Factor review** dock |
 | [`tether correct report`](#tether-correct-report) | Writes the report of a review page: a JSON file and a PNG image. | **Save report…** |
@@ -2094,7 +2095,7 @@ These rules apply to all the forms:
 - **The reports go into one folder.** It is `<project>-reports` beside the project, for example
   `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
-  `correct run` or `correct report`. The other five forms record a decision of a person, so a
+  `correct run` or `correct report`. Six forms record a decision of a person, so a
   recipe step cannot name them. A `correct run` step fails when `tether correct run` exits `3` or
   `5`. When a person has corrected every condition with a withheld factor,
   [`tether run --resume`](#tether-run) goes on with the next step.
@@ -2102,6 +2103,55 @@ These rules apply to all the forms:
 **Exit codes:** `tether correct run` has codes `3` and `5` of its own. Its codes are in
 [its section](#tether-correct-run). The other forms exit `0`, `1` or `2`, with the meanings
 that the [exit-code section](#exit-codes) gives.
+
+## `tether correct finish-initial-curation`
+
+Finish the initial curation of the whole project, as **Finish initial curation** does in the
+application. The command moves the correction state from `APPARENT_REVIEW` to
+`BLEEDTHROUGH_REQUIRED`. `APPARENT_REVIEW` is the start state of a project with no correction
+factor, such as one that `tether extract` made.
+
+```text
+tether correct finish-initial-curation [-h] [--allow-undecided] [--by NAME]
+                                       project
+```
+
+!!! warning "This step cannot be undone"
+    No command returns the project to `APPARENT_REVIEW`. The step also counts as
+    the end of the curation of each movie that has no finish record of its own. This includes
+    a movie that you extract later.
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `project` | required | The `.tether` project whose initial curation is finished. |
+| `--allow-undecided` | off | Finish it while molecules are undecided. They stay undecided, and you can still accept or reject them. |
+| `--by NAME` | your login name | The name of the person who sends the event. The default is the operating-system login name, as for `tether approve`. |
+
+While molecules are undecided, Tether refuses the command and gives their number. It counts the
+molecules of the movies that are still in curation, as [`tether status`](#tether-status) does. A
+movie whose own finish is in force is not in the count.
+
+The command is not [`tether finish-curation`](#tether-finish-curation). That command records the
+finish of one movie, and it does not change the correction state.
+
+After this command, estimate the factors or measure them. Then confirm the bleedthrough factor α
+of each condition with [`tether correct bleedthrough`](#tether-correct-bleedthrough).
+
+**Exit codes:**
+
+- `0`: Tether stored the event.
+- `1`: the write failed, for example because the project is locked.
+- `2`: Tether refused before any write. The state is not `APPARENT_REVIEW`, the project has no
+  molecules, or molecules are undecided and you did not give `--allow-undecided`.
+
+### Example — finish the initial curation
+
+```console
+$ tether correct finish-initial-curation exp.tether --by "A. Curator"
+tether correct finish-initial-curation: the initial curation cannot be finished: 12 molecules in 2 movies are undecided, and this step cannot be undone. Accept or reject them first, or give --allow-undecided to leave them undecided
+$ tether correct finish-initial-curation exp.tether --allow-undecided --by "A. Curator"
+exp.tether: initial curation finished by A. Curator (12 molecules in 2 movies are undecided); the correction state is BLEEDTHROUGH_REQUIRED. Next: tether correct bleedthrough
+```
 
 ## `tether correct run`
 
@@ -2120,7 +2170,8 @@ tether correct run [-h] [--apparent-e-only] [--dry-run] project
 | `--dry-run` | off | Run the pass on a temporary copy of the project, print its result and write nothing. The exit code is the same. |
 
 The pass is available only in some correction states. Before Tether stores the first α or γ,
-the state is `APPARENT_REVIEW`, and Tether refuses the pass. Tether also refuses it after an
+the state is `APPARENT_REVIEW`, and Tether refuses the pass. Run
+[`tether correct finish-initial-curation`](#tether-correct-finish-initial-curation) first. Tether also refuses it after an
 approval, because a new pass would change the corrected traces behind the approval. A project
 that holds a manual α or γ refuses the pass too. Then use `tether correct override` again.
 
@@ -2178,7 +2229,7 @@ tether correct show [-h] [--json] project
 | `project` | required | The `.tether` project to read. |
 | `--json` | off | Print one JSON object in place of the text. It holds the state, the reason of each action that is off, and the report of each page. |
 
-The text names four actions: `run`, `override`, `approve` and `apply`. Each one is `available`,
+The text names five actions: `finish-initial-curation`, `run`, `override`, `approve` and `apply`. Each one is `available`,
 or `off` with the reason. Then a line for each condition gives its α and its γ. The last lines
 count the γ contributors and name each condition whose correction failed.
 
@@ -2198,6 +2249,7 @@ The JSON object has the keys `project`, `state` and `refusals`, and one key for 
 ```console
 $ tether correct show exp.tether
 exp.tether: the correction state is GAMMA_REVIEW
+  finish-initial-curation: off: the correction state is GAMMA_REVIEW, and the initial curation is finished in APPARENT_REVIEW
   run: available
   override: off: the project records no correction failure, so there is nothing to recover from
   approve: off: each condition needs a confirmed bleedthrough factor (missing or not confirmed: KJG_231027)
@@ -5223,6 +5275,7 @@ The table comes from the registry in `tether.services.registry`. A test fails if
 | `tether finish-review` | `tether.services.review.FinishReviewRequest` (version 1) | `tether.services.review.FinishReviewResult` | finish the corrected review: store a review snapshot (ANALYSIS_READY) |
 | `tether calibration-changed` | `tether.services.correction_events.CalibrationChangedRequest` (version 1) | `tether.services.correction_events.CalibrationChangedResult` | send calibration evidence changes when the applied correction version is stale |
 | `tether calculate-again` | `tether.services.correction_events.CalculateAgainRequest` (version 1) | `tether.services.correction_events.CalculateAgainResult` | calculate the correction factors again after the evidence changed |
+| `tether correct finish-initial-curation` | `tether.services.correction_events.FinishInitialCurationRequest` (version 1) | `tether.services.correction_events.FinishInitialCurationResult` | finish the initial curation of a .tether project, so that its corrections start |
 | `tether correct run` | `tether.services.correction_commands.CorrectRunRequest` (version 1) | `tether.services.correction_commands.CorrectPassResult` | run the correction pass over a .tether project under its writer lock |
 | `tether correct report` | `tether.services.correction_commands.CorrectReportRequest` (version 1) | `tether.services.correction_commands.CorrectReportResult` | write the report of a correction review page (JSON and PNG) |
 | `tether correct bleedthrough` | `tether.services.correction_commands.CorrectBleedthroughRequest` (version 1) | `tether.services.correction_commands.CorrectBleedthroughResult` | set and confirm the bleedthrough factor of a condition with its source |

@@ -4,7 +4,9 @@
 
 Seven registered service commands of [`tether.services.correction_commands`][] share the
 ``correct`` subcommand, one form each: ``run`` (the pass), ``report``, ``bleedthrough``,
-``contributor``, ``override``, ``approve`` and ``apply``. Each form's parser names its command
+``contributor``, ``override``, ``approve`` and ``apply``. One more form,
+``finish-initial-curation`` (#2760), runs a command of [`tether.services.correction_events`][].
+Each form's parser names its command
 in the namespace attribute [`CORRECT_ROUTE`][], so ``tether.cli.main`` runs the route of that
 command. ``tether correct show`` is a read with no command of its own: it prints the
 correction state, why each action is off, and the evidence of the three review pages.
@@ -46,6 +48,10 @@ from tether.services.correction_commands import (
     CorrectReportRequest,
     CorrectRunRequest,
 )
+from tether.services.correction_events import (
+    FINISH_INITIAL_CURATION,
+    FinishInitialCurationRequest,
+)
 from tether.services.correction_evidence import REPORT_KINDS
 
 if TYPE_CHECKING:
@@ -59,6 +65,7 @@ __all__ = [
     "add_correct_approve_parser",
     "add_correct_bleedthrough_parser",
     "add_correct_contributor_parser",
+    "add_correct_finish_initial_curation_parser",
     "add_correct_override_parser",
     "add_correct_report_parser",
     "add_correct_run_parser",
@@ -67,6 +74,7 @@ __all__ = [
     "correct_approve_request",
     "correct_bleedthrough_request",
     "correct_contributor_request",
+    "correct_finish_initial_curation_request",
     "correct_override_request",
     "correct_report_request",
     "correct_run_problems",
@@ -76,6 +84,7 @@ __all__ = [
     "run_correct_approve",
     "run_correct_bleedthrough",
     "run_correct_contributor",
+    "run_correct_finish_initial_curation",
     "run_correct_override",
     "run_correct_report",
     "run_correct_run",
@@ -153,6 +162,51 @@ def _alpha(value: float | None) -> str:
 
 def _label(condition: str) -> str:
     return condition or "(no condition)"
+
+
+# --- tether correct finish-initial-curation --------------------------------------------------
+
+
+def add_correct_finish_initial_curation_parser(
+    subparsers: argparse._SubParsersAction, summary: str
+) -> None:
+    """Register ``tether correct finish-initial-curation`` (#2760)."""
+    finish = _form(
+        subparsers,
+        "finish-initial-curation",
+        summary,
+        "Finish the initial curation of the whole project, as Finish initial curation does: the "
+        "correction state moves from APPARENT_REVIEW to BLEEDTHROUGH_REQUIRED. It cannot be "
+        "undone. It is not tether finish-curation, which finishes one movie. Exit codes: 0 "
+        "sent, 1 failed, 2 refused (nothing written).",
+    )
+    finish.add_argument(
+        "--allow-undecided",
+        action="store_true",
+        help="finish it while molecules are undecided; they stay undecided",
+    )
+    finish.add_argument("--by", default=None, metavar="NAME", help=_BY_HELP)
+
+
+def correct_finish_initial_curation_request(
+    args: argparse.Namespace,
+) -> FinishInitialCurationRequest:
+    """Build the ``correct finish-initial-curation`` request from the parsed options."""
+    return FinishInitialCurationRequest(
+        project=args.project, allow_undecided=args.allow_undecided, by=args.by
+    )
+
+
+def run_correct_finish_initial_curation(args: argparse.Namespace) -> int:
+    """Handle ``tether correct finish-initial-curation``; exit 2 on a refusal, 1 on a failure."""
+    code, result = _call(FINISH_INITIAL_CURATION, correct_finish_initial_curation_request(args))
+    if result is not None:
+        left = f" ({result.undecided.text})" if result.undecided.molecules else ""
+        print(
+            f"{result.project}: initial curation finished by {result.by}{left}; the correction "
+            f"state is {result.state}. Next: tether correct bleedthrough"
+        )
+    return code
 
 
 # --- tether correct run ---------------------------------------------------------------------

@@ -506,6 +506,107 @@ def test_the_state_line_names_the_next_action(shell, tmp_path) -> None:
         assert "GAMMA_REVIEW" not in text and "Next: " in text and "Approve" in text
 
 
+# --- the end of the initial curation (#2760) ---------------------------------------------------
+
+
+def _answer(monkeypatch, button: str) -> list[str]:
+    """Press ``button`` of each question box that opens; return the texts of the boxes."""
+    from pyqtgraph.Qt import QtWidgets
+
+    asked: list[str] = []
+
+    def press(box) -> int:
+        assert box.defaultButton().text().replace("&", "") == "Cancel"
+        assert box.escapeButton() is box.defaultButton()
+        asked.append(f"{box.text()} {box.informativeText()}")
+        (chosen,) = (b for b in box.buttons() if b.text().replace("&", "") == button)
+        chosen.click()
+        return 0
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", press)
+    return asked
+
+
+def test_an_extracted_project_goes_on_to_its_corrections_in_the_window(
+    shell, tmp_path, monkeypatch
+) -> None:
+    from test_cli_correction_events import extracted_project
+    from tether.gui.corrected_review import INITIAL_TEXT
+    from tether.project.correction_states import read_correction_transitions
+
+    path = extracted_project(tmp_path)
+    review = _open(shell, path)
+    assert review.current_page is review.bleedthrough_page
+    button = review._in_finish
+    assert button.text() == INITIAL_TEXT and button.isEnabled()
+    assert not review._in_row.isHidden()
+    for label in (review._bt_state, shell.review_page.status_label):
+        assert f"Next: click {INITIAL_TEXT} on the Bleedthrough page" in _in_words(label.text())
+
+    asked = _answer(monkeypatch, "Cancel")
+    before = path.read_bytes()
+    button.click()
+    (question,) = asked
+    assert "2 molecules in 1 movie are undecided" in question
+    assert "cannot be undone" in question
+    assert path.read_bytes() == before and _state(path) == "APPARENT_REVIEW"
+    assert shell.messages.latest.text == f"{INITIAL_TEXT} cancelled: nothing was written"
+
+    assert shell.set_curator_name("A. Curator")
+    _answer(monkeypatch, INITIAL_TEXT)
+    button.click()
+    assert _state(path) == "BLEEDTHROUGH_REQUIRED"
+    (row,) = read_correction_transitions(path)
+    assert (row.actor.by, row.actor.name) == ("person", "A. Curator") and row.timestamp
+    assert review._in_row.isHidden()
+    said = _in_words(shell.messages.latest.text)
+    assert said.startswith("Initial curation finished by A. Curator (2 molecules in 1 movie are")
+    assert said.endswith("Corrections: the leakage factor α waits for your confirmation")
+
+    # A confirmed α with a source then moves the same project on.
+    review._bt_alpha.setText("0.08")
+    review._bt_source.setCurrentText("literature")
+    review._bt_reference.setText("Lee 2005")
+    assert review.confirm_factor(), shell.messages.latest.text
+    assert _state(path) == "GAMMA_REVIEW"
+
+
+def test_the_window_does_not_ask_with_no_undecided_molecule(shell, tmp_path, monkeypatch) -> None:
+    from test_curation_finishes import _store
+    from test_services_correction_events import decide_all
+
+    path, _ = _store(tmp_path)
+    decide_all(path)
+    review = _open(shell, path)
+    asked = _answer(monkeypatch, "Cancel")
+    assert review.finish_initial_curation(), shell.messages.latest.text
+    assert asked == [] and _state(path) == "BLEEDTHROUGH_REQUIRED"
+
+
+def test_the_initial_curation_is_finished_only_in_its_state(shell, tmp_path, monkeypatch) -> None:
+    path = _gamma_project(tmp_path, [A] * 12)
+    review = _open(shell, path)
+    asked = _answer(monkeypatch, "Cancel")
+    assert review._in_row.isHidden()
+    assert not review.finish_initial_curation()
+    said = _in_words(shell.messages.latest.text)
+    assert said.startswith("Finish initial curation unavailable: the correction state is “the γ")
+    assert asked == [] and _state(path) == "GAMMA_REVIEW"
+
+
+def test_finish_initial_curation_says_why_it_is_off(shell, tmp_path, monkeypatch) -> None:
+    from test_curation_finishes import _store
+
+    path, _ = _store(tmp_path)
+    review = _open(shell, path)
+    monkeypatch.setattr(review, "_write_unavailable", lambda: _LOCKED)
+    review.refresh()
+    assert not review._in_row.isHidden() and not review._in_finish.isEnabled()
+    assert review._in_hint.text().startswith("Unavailable: ")
+    assert not review.finish_initial_curation()
+    assert _state(path) == "APPARENT_REVIEW"
+
+
 # --- the bleedthrough page ---------------------------------------------------------------------
 
 
