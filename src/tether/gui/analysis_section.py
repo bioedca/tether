@@ -261,6 +261,7 @@ from tether.services.plots import (
     idealization_models,
     is_replaced_active_fit,
     layer_proposals,
+    matplotlib_defaults,
     model_fit,
     new_active_fit,
     plot_region,
@@ -1087,6 +1088,8 @@ def _preview_canvas() -> type:
     The writing inside the axes takes no part in the layout of the preview. In a narrow window
     it is wider than the axes, and the layout then made the axes narrower to give it room, and
     again at each draw (#662).
+
+    A draw takes no setting of a ``matplotlibrc`` file, as an export takes none (#2652).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
     from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
@@ -1101,9 +1104,10 @@ def _preview_canvas() -> type:
             self._drawn = drawn
 
         def draw(self) -> None:
-            with theme.figure_colors(self.figure):
-                super().draw()
-            self._drawn()
+            with matplotlib_defaults():
+                with theme.figure_colors(self.figure):
+                    super().draw()
+                self._drawn()
 
         def _draw_idle(self) -> None:
             # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted
@@ -1273,6 +1277,26 @@ def _notice_label() -> Any:
             painter.end()
 
     return NoticeLabel
+
+
+def _link_label() -> Any:
+    """Return a label that is one stop of Tab, on its link (#2621).
+
+    ``QLabel`` takes the focus first and marks its link only at the next Tab, so the first stop
+    shows nothing.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class LinkLabel(QtWidgets.QLabel):
+        def focusInEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().focusInEvent(event)
+            reason = QtCore.Qt.FocusReason
+            if event.reason() in (reason.TabFocusReason, reason.BacktabFocusReason):
+                # Qt looks for the link from the selected text on, so nothing may be selected.
+                self.setSelection(0, 0)
+                self.focusNextPrevChild(event.reason() == reason.TabFocusReason)
+
+    return LinkLabel
 
 
 class FigureExportDialog:
@@ -1679,7 +1703,7 @@ class AnalysisSection:
         self._apparent_warning.setObjectName("analysis-apparent-e-warning")
         apparent_row = QtWidgets.QHBoxLayout(self._apparent_warning)
         apparent_row.setContentsMargins(0, 0, 0, 0)
-        self._apparent_label = QtWidgets.QLabel()
+        self._apparent_label = _link_label()()
         self._apparent_label.setObjectName("analysis-apparent-e-text")
         self._apparent_label.setWordWrap(True)
         self._apparent_label.setProperty("tetherRole", "caution")
