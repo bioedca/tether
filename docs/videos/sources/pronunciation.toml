@@ -1,0 +1,18 @@
+# The pronunciation dictionary of the demo videos (#1580).
+#
+# Each line gives a term and the words that the voice says for it. The tool sends the lines to the
+# voice service, so write only public words. A term matches a complete word with the same capital
+# letters. Give each form that a script uses, such as the plural, its own line.
+# docs/maintainers/demo-videos.md tells you how to add a term.
+
+[terms]
+smFRET = "S M fret"
+FRET = "fret"
+TIRF = "turf"
+riboswitch = "rye-bo switch"
+riboswitches = "rye-bo switches"
+Riboswitch = "rye-bo switch"
+Riboswitches = "rye-bo switches"
+tMAVEN = "tee maven"
+"Deep-LASI" = "deep lazy"
+Tether = "tether"
