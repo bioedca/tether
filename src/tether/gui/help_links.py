@@ -441,7 +441,7 @@ def _title_bar_class() -> type:
 def hint_card(
     page: Any, section_title: str, hint: SectionHint, dismiss: Callable[[], object]
 ) -> Any:
-    """Make the first-use hint of a section: a framed card over the top right of ``page``.
+    """Make the first-use hint of a section: a framed card over ``page``.
 
     It is a child of the page outside every layout, so it moves no dock and nothing on the
     page. It is not a child of the main window: Qt raises the central widget of a main window
@@ -489,11 +489,15 @@ def hint_card(
     return card
 
 
-def place_hint_card(card: Any, page: Any, below: Any | None = None) -> None:
+def place_hint_card(
+    card: Any, page: Any, below: Any | None = None, foot: Any | None = None
+) -> None:
     """Put ``card``, a child of ``page``, at the top right of it, over all else on it.
 
     With ``below``, a widget that shows on the page, the card starts no higher than the top of
-    that widget, so it leaves what is above it free (#2211). It stays inside the page.
+    that widget, so it leaves what is above it free (#2211). With ``foot``, a widget that shows
+    on the page, the card goes to the bottom right of that widget instead (#2649). It stays
+    inside the page.
     """
     margin = 12
     width = max(200, min(380, page.width() - 2 * margin))
@@ -505,7 +509,12 @@ def place_hint_card(card: Any, page: Any, below: Any | None = None) -> None:
     if below is not None and below.isVisibleTo(page):
         lowest = page.height() - card.height() - margin
         top = max(margin, min(below.mapTo(page, below.rect().topLeft()).y(), lowest))
-    card.move(page.rect().right() - width - margin, top)
+    right = page.rect().right()
+    if foot is not None and foot.isVisibleTo(page):
+        corner = foot.mapTo(page, foot.rect().bottomRight())
+        right = max(width + margin, corner.x())
+        top = max(margin, corner.y() - card.height() - margin)
+    card.move(right - width - margin, top)
     card.raise_()
 
 
@@ -533,7 +542,7 @@ def HelpWatcher(  # noqa: N802 - a lazy class constructor
     It watches ``window`` and each dialog it handled, so a dialog opened from another dialog
     gets its help too. ``shown`` is called once, the first time ``window`` shows, and
     ``page_moved`` each time one of ``pages``, widgets inside it, changes its place or size.
-    ``remove()`` takes the filter off again.
+    ``watch_page()`` adds a widget to them. ``remove()`` takes the filter off again.
     """
     return _watcher_class()(window, open_topic, shown, pages, page_moved)
 
@@ -557,13 +566,19 @@ def _watcher_class() -> type:
             super().__init__(window)
             self._open_topic = open_topic
             self._shown = shown
-            self._pages = tuple(pages)
+            self._pages: list[Any] = []
             self._page_moved = page_moved
             self._window = window
             self._first_show = True
             self._watched: list[Any] = [window]
             window.installEventFilter(self)
-            for page in self._pages:
+            for page in pages:
+                self.watch_page(page)
+
+        def watch_page(self, page: Any) -> None:
+            """Watch ``page`` too, unless it is watched."""
+            if page not in self._pages:
+                self._pages.append(page)
                 self._watched.append(page)
                 page.installEventFilter(self)
 

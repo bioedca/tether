@@ -4,8 +4,9 @@
 
 ``tether set create`` makes an empty set ([`tether.project.analysis_sets`][], ADR-0178). ``add``
 and ``remove`` change its members, ``group`` its condition groups and ``replicates`` the
-biological replicate of its movies, from a table file. Each of them stores one new revision of
-the set. ``freeze`` stores a version. It calls
+biological replicate of its movies, from a table file. ``edit`` changes its name and its settings
+(#2715). Each of them stores one new revision of the set. ``relink`` gives the set the new path of
+a project that moved. ``freeze`` stores a version. It calls
 [`freeze_analysis_set`][tether.project.analysis_sets.freeze_analysis_set], as each other caller
 does, so the version is the same. ``show`` writes nothing.
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -45,11 +47,16 @@ __all__ = [
     "TABLE_HEADER",
     "SetAddRequest",
     "SetChangeResult",
+    "SetCondition",
     "SetCreateRequest",
+    "SetEditRequest",
     "SetFreezeRequest",
     "SetFreezeResult",
     "SetGroupRequest",
+    "SetMovie",
     "SetOverview",
+    "SetProject",
+    "SetRelinkRequest",
     "SetRemoveRequest",
     "SetReplicatesRequest",
     "SetShowRequest",
@@ -100,6 +107,38 @@ class SetCreateRequest(_SetRequest):
     scope: str = "pooled"
     #: Whether a time or a rate is read from the set: its movies then need one frame time.
     kinetic: bool = True
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class SetEditRequest(_SetRequest):
+    """Change the name or the settings of a set. ``None`` leaves a setting as it is."""
+
+    COMMAND: ClassVar[str] = "set edit"
+
+    analysis_set: str
+    name: str | None = None
+    mode: str | None = None
+    molecule_filter: str | None = None
+    scope: str | None = None
+    kinetic: bool | None = None
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class SetRelinkRequest(Request):
+    """Give the project that was at ``source`` its new path ``moved``, when it is the same one.
+
+    Each set and each frozen version of ``project`` then reads the project there. The store
+    keeps the time of a link and no name, so the request names no person.
+    """
+
+    COMMAND: ClassVar[str] = "set relink"
+    PATH_FIELDS: ClassVar[tuple[str, ...]] = ("project", "source", "moved")
+    PROJECT_FIELD: ClassVar[str | None] = "project"
+
+    project: str
+    analysis_set: str
+    source: str
+    moved: str
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -215,6 +254,48 @@ class SetFreezeResult:
 
 
 @dataclasses.dataclass(frozen=True)
+class SetMovie:
+    """A movie of a project of a set, in numbers of molecules."""
+
+    movie_id: str
+    name: str
+    #: The molecules of the project, the members of the set, and what a freeze takes now.
+    n_molecules: int
+    n_members: int
+    n_taken: int
+    biological_replicate: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class SetCondition:
+    """A condition of a project of a set, in numbers of molecules."""
+
+    condition_id: str
+    label: str
+    #: The condition group, or ``""``.
+    group: str
+    n_molecules: int
+    n_members: int
+    n_taken: int
+
+
+@dataclasses.dataclass(frozen=True)
+class SetProject:
+    """A project that a set names, as its file is now (#2715)."""
+
+    ref: str
+    path: Path
+    n_members: int
+    #: Why the project cannot be read, else ``None``. Then it has no state and no counts.
+    unavailable: str | None = None
+    #: The name of its correction state.
+    state: str | None = None
+    #: Each movie and each condition of the project, also one that has no member.
+    movies: tuple[SetMovie, ...] = ()
+    conditions: tuple[SetCondition, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
 class SetOverview:
     """One set as it is now, and its frozen versions."""
 
@@ -223,6 +304,8 @@ class SetOverview:
     versions: tuple[AnalysisSetVersion, ...]
     #: What a freeze would do now. ``None`` in a list of sets.
     check: AnalysisSetCheck | None = None
+    #: The projects that the set names, this one first. Empty in a list of sets.
+    projects: tuple[SetProject, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -273,8 +356,13 @@ def _one_of(texts: Sequence[str], names: Mapping[str, str], what: str, where: st
     return out
 
 
-def _reference(owner: Path, path: Path, before: AnalysisSetDefinition) -> str:
-    """Return the reference of the set for the project that is, or was, at ``path``, or refuse."""
+def _reference(
+    owner: Path, path: Path, before: AnalysisSetDefinition, frozen: Iterable[str] = ()
+) -> str:
+    """Return the reference of the set for the project that is, or was, at ``path``, or refuse.
+
+    ``frozen`` gives the references of the frozen versions, where a project can also be found.
+    """
     from tether.project.analysis_sets import (
         OWNER,
         _reference_at,
@@ -283,7 +371,9 @@ def _reference(owner: Path, path: Path, before: AnalysisSetDefinition) -> str:
     )
 
     links = read_project_links(owner)
-    paths = {ref: owner if ref == OWNER else links[ref].path for ref in before.references}
+    paths = {
+        ref: owner if ref == OWNER else links[ref].path for ref in before.references.union(frozen)
+    }
     found = [ref for ref, stored in paths.items() if _same_file(stored, path)]
     if len(found) > 1 and path.is_file():  # another project is now where one that moved was
         found = [ref for ref in found if ref == _reference_at(owner, path)] or found
@@ -401,6 +491,16 @@ def _group(request: SetGroupRequest, project: Project, before: AnalysisSetDefini
     return dataclasses.replace(before, groups=groups), text, ()
 
 
+def _edit(request: SetEditRequest, _project: Project, before: AnalysisSetDefinition) -> _Change:
+    names = ("name", "mode", "molecule_filter", "scope", "kinetic")
+    given = {n: value for n in names if (value := getattr(request, n)) is not None}
+    if not given:
+        raise RequestRefused("give a new name or a new setting")
+    for name in given.keys() & {"molecule_filter", "scope"}:
+        given[name] = given[name].replace("-", "_")
+    return dataclasses.replace(before, **given), "changed the set", ()
+
+
 def _table_rows(table: Path) -> list[tuple[int, str, str, str]]:
     """Return the line, the project, the movie and the replicate of each row of the CSV file."""
     try:
@@ -476,10 +576,13 @@ _CHANGES: dict[type[Request], Callable[..., _Change]] = {
     SetRemoveRequest: _remove,
     SetGroupRequest: _group,
     SetReplicatesRequest: _replicates,
+    SetEditRequest: _edit,
 }
 
 
-def run_held(request: _SetRequest, project: Project) -> SetChangeResult | SetFreezeResult:
+def run_held(
+    request: _SetRequest | SetRelinkRequest, project: Project
+) -> SetChangeResult | SetFreezeResult:
     """Run a ``set`` command that writes, on a ``project`` handle that holds the writer lock.
 
     Raises
@@ -494,12 +597,16 @@ def run_held(request: _SetRequest, project: Project) -> SetChangeResult | SetFre
     from tether.project.lock import LockError
     from tether.services.curation_finish import _actor
 
-    actor = _actor(request.by, request.policy, "a change of an analysis set")
+    if isinstance(request, SetRelinkRequest):
+        change = partial(_relink, request, project)
+    else:
+        actor = _actor(request.by, request.policy, "a change of an analysis set")
+        change = partial(_change, request, project, actor)
     try:
         # From the read of the set to its new revision: another thread can hold the same writer
         # lock, and neither may store a set without the change of the other.
         with _transition_lock(project.path):
-            return _change(request, project, actor)
+            return change()
     except (LockError, OSError) as exc:
         raise CommandFailed(f"the analysis set was not stored: {exc}") from exc
     except (ValueError, KeyError) as exc:
@@ -532,7 +639,21 @@ def _change(
     return SetChangeResult(path, after, text, notes, changed=after.revision != before.revision)
 
 
-def _run(request: _SetRequest) -> Any:
+def _relink(request: SetRelinkRequest, project: Project) -> SetChangeResult:
+    from tether.project import analysis_sets as core
+
+    path = project.path
+    found = find_set(path, request.analysis_set)
+    versions = core.read_analysis_set_versions(path, found.set_id)
+    frozen = {ref for version in versions for ref in version.projects}
+    ref = _reference(path, Path(request.source), found.definition, frozen)
+    if ref == core.OWNER:
+        raise RequestRefused(f"{path.name} stores the set, so the set has no link to it")
+    link = core.relink_project(project, ref, request.moved)
+    return SetChangeResult(path, found, f"linked {link.path.name} again")
+
+
+def _run(request: _SetRequest | SetRelinkRequest) -> Any:
     from tether.services.scan import _open, _writer_lock
 
     project = _open(request.project)
@@ -540,7 +661,7 @@ def _run(request: _SetRequest) -> Any:
         return run_held(request, project)
 
 
-def run_change(request: _SetRequest) -> SetChangeResult:
+def run_change(request: _SetRequest | SetRelinkRequest) -> SetChangeResult:
     """Make or change a set; the errors are those of [`run_held`][]."""
     return _run(request)
 
@@ -550,8 +671,59 @@ def run_freeze(request: SetFreezeRequest) -> SetFreezeResult:
     return _run(request)
 
 
+def _project_now(
+    ref: str, path: Path, link: ProjectLink | None, one: AnalysisSetDefinition, document: Any
+) -> SetProject:
+    """Return the project ``ref`` of the set ``one`` as it is now, for a freeze of ``document``."""
+    from collections import Counter
+
+    from tether.imaging.extract import read_molecules
+    from tether.project import analysis_sets as core
+    from tether.project.conditions import condition_labels
+    from tether.project.correction_states import read_correction_state
+    from tether.services.movies import read_movie_names
+
+    members = set(one.members.get(ref, ()))
+    try:
+        why = None if link is None else core._unavailable(path)
+        if why is None and link is not None and not core._is_linked(path, link):
+            why = "is not the project that was linked: its checksum differs"
+        if why is not None:
+            return SetProject(ref, path, len(members), unavailable=why)
+        table = read_molecules(path)
+        movies, labels = read_movie_names(path), condition_labels(path)
+        state = read_correction_state(path).state.value
+    except (OSError, KeyError) as exc:
+        return SetProject(ref, path, len(members), unavailable=f"cannot be read ({exc})")
+    keys = [core._text(key) in members for key in table["molecule_key"]]
+    taken = [m for m in document["molecules"] if m["project"] == ref]
+
+    def counts(column: str) -> dict[str, tuple[int, int, int]]:
+        ids = [core._text(i) for i in table[column]]
+        every, of_set = Counter(ids), Counter(i for i, k in zip(ids, keys, strict=True) if k)
+        frozen = Counter(m[column] for m in taken)
+        return {i: (n, of_set[i], frozen[i]) for i, n in every.items()}
+
+    group_of = {c: g for g, pairs in one.groups.items() for r, c in pairs if r == ref}
+    replicates = one.biological_replicates.get(ref, {})
+    return SetProject(
+        ref,
+        path,
+        len(members),
+        state=state,
+        movies=tuple(
+            SetMovie(i, movies.get(i, i), *n, replicates.get(i))
+            for i, n in counts("movie_id").items()
+        ),
+        conditions=tuple(
+            SetCondition(i, labels.get(i, i), group_of.get(i, ""), *n)
+            for i, n in counts("condition_id").items()
+        ),
+    )
+
+
 def run_show(request: SetShowRequest) -> SetShowResult:
-    """Read one set and what a freeze would refuse, or list every set."""
+    """Read one set, its counts and what a freeze would refuse, or list every set."""
     from tether.project import analysis_sets as core
     from tether.services.scan import _open
 
@@ -566,8 +738,17 @@ def run_show(request: SetShowRequest) -> SetShowResult:
         for one in found:
             versions = tuple(core.read_analysis_set_versions(path, one.set_id))
             used = {ref: links[ref] for ref in sorted(one.definition.references & links.keys())}
-            check = core.check_analysis_set(path, one.definition) if request.analysis_set else None
-            out.append(SetOverview(one, used, versions, check))
+            if request.analysis_set is None:
+                out.append(SetOverview(one, used, versions))
+                continue
+            document, check = core._document(path, one.definition)
+            paths = {core.OWNER: path} | {ref: link.path for ref, link in used.items()}
+            projects = tuple(
+                _project_now(ref, at, used.get(ref), one.definition, document)
+                for ref, at in paths.items()
+                if ref in one.definition.references
+            )
+            out.append(SetOverview(one, used, versions, check, projects))
     except (OSError, ValueError, KeyError) as exc:
         raise CommandFailed(f"cannot read the analysis sets of {path.name}: {exc}") from exc
     return SetShowResult(path, tuple(out))

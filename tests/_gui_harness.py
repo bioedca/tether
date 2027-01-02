@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -54,6 +55,7 @@ __all__ = [
     "needs_qt",
     "section_marks",
     "section_params",
+    "tab_stops",
 ]
 
 #: Whether the Qt stack of the shell is importable. ``find_spec`` only locates the packages.
@@ -112,6 +114,25 @@ def build_project(
     uri = str(MOVIE_FIXTURE) if movie else ""
     project, _keys = build_store_with_channels(tmp_path, donor, acceptor, name=name, uri=uri)
     return project
+
+
+def tab_stops(qtbot: Any, table: Any, key: Any) -> list[Any]:
+    """The controls that ``key`` goes to from ``table``, in order, until it is back there.
+
+    With a current cell, a table that keeps Tab moves to the next cell and stays the focus.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    table.setFocus()
+    table.setCurrentCell(0, 0)
+    seen = [table]
+    while True:
+        qtbot.keyClick(seen[-1], key)
+        focus = QtWidgets.QApplication.focusWidget()
+        if focus is table:
+            return seen[1:]
+        assert focus not in seen, f"the focus went back to {focus!r} and not to the table"
+        seen.append(focus)
 
 
 class SectionShells:
@@ -220,6 +241,16 @@ class SectionShells:
         # Released: forget the paths, so a later close of this shell does not mistake the
         # lock of another shell that has since opened the same file for a leak of this one.
         opened.clear()
+
+        # The claim goes after the lock file, and on another thread when work ran at the close,
+        # so wait for it as well (#2787). The checks below name what did not go.
+        def claim_gone() -> bool:
+            with shell_mod._GUI_PROJECT_OWNERS_LOCK:
+                owners = list(shell_mod._GUI_PROJECT_OWNERS.values())
+            return not shell.holds_project_claim and shell._project_owner_token not in owners
+
+        with suppress(WaitTimeout):
+            self._qtbot.waitUntil(claim_gone, timeout=self._lock_timeout_ms)
         assert not shell.holds_project_claim, "the shell still holds its project claim"
         assert shell._project_owner_token not in shell_mod._GUI_PROJECT_OWNERS.values(), (
             "the shell is still an owner in _GUI_PROJECT_OWNERS"

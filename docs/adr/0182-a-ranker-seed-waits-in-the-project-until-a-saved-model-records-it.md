@@ -114,7 +114,8 @@ next retrain in a newer Tether adds it.
   `waiting`.
 - Trade-off: a `recorded` row does not wait again. When a condition is corrected after a model has
   the record, the first model of the corrected condition trains on the seed labels and does not
-  name the seed ([#2464](https://github.com/bioedca/tether/issues/2464)).
+  name the seed ([#2464](https://github.com/bioedca/tether/issues/2464)). The amendment of
+  2027-01-02 below ends this limit.
 - Trade-off: a row holds a curator's name and the full path of a file. A copy for sharing
   (`curator_alias`, #620) leaves the dataset out, as it does the deposit metadata. The labels stay
   in the copy, with aliases, and a model that is fitted there does not name their seed.
@@ -129,3 +130,69 @@ next retrain in a newer Tether adds it.
   `tests/test_gui_ranker_seed.py`.
 - Docs: [`docs/reference/tether-format.md`](../reference/tether-format.md) and
   [`docs/how-to/curate-traces.md`](../how-to/curate-traces.md).
+
+## Amendment, 2027-01-02 — a recorded seed also counts for the condition that its labels go to (#2464)
+
+A `recorded` row counted for no condition. So when a condition was corrected after its model had
+the record, the first model of the corrected condition trained on the seed labels and did not name
+the seed. The record was in the model file of the old condition and in the row, and nothing read
+the row.
+
+**The rule.** A row in **any** state counts for a condition while a fit of the condition would
+train on one of the seed's labels. The test of the labels is the one of "Whose seed it is" above.
+`condition_seeds` gives the seeds of each condition in this order:
+
+1. the `waiting` seeds, the newest first;
+2. the `recorded` and `replaced` seeds, the newest first.
+
+`read_retrain` takes the first one when the model on disk has no seed record, or when there is no
+model. A `waiting` seed is first because no model has its record. So each fit that had a waiting
+seed to record before this amendment records the same one.
+
+**A model that trains on more than one project.** A retrain reads the rows of each project that the
+model records (ADR-0077). So `read_retrain` looks for the seed in each of these projects whose
+provisional labels train, and not only in the open one. A `waiting` seed of any of them comes
+first, then a seed of the open project before one of another project. The dock reads the open
+project only, so it does not name a seed of another project before the retrain. Tether does not
+write to another project, so a seed that waits there is settled when that project is open and the
+model is saved.
+
+**What does not change.** The states keep their meaning, and there is no new field. `settle_seed`
+does not write a `recorded` row again: when the model of the corrected condition has the record
+too, the row stays as it is. The model file of the old condition does not change.
+
+**A corrected condition that has a model with a seed record of its own.** The model keeps its
+record, also in each later retrain. The record of the other seed stays in the project, and the
+**Ranker** dock says so. This is the rule for a waiting seed, and it now covers a recorded one.
+
+**A model with no seed record that is loaded for the condition.** Its next retrain trains on the
+seed labels, so it records the seed. Before this amendment, it did so only while the seed waited.
+
+**What the dock says.** For a seed that a model has recorded, the dock does not say that the seed
+is not in a model yet. It says that the seed gave the condition provisional labels, and that
+**Retrain model** records it unless the model has a seed record already. That is also true for a
+model file that nobody has loaded in this session, because Tether does not open such a file
+(ADR-0035).
+
+**A seed with no row.** A seed from a development version before #1992 (merged on 2026-12-27) left
+no row. Its labels train as before, and a model of the corrected condition has no seed record. The
+record is only in the model file of the old condition. Tether does not search for that file, for
+the same reason as above. No released version is affected: v1.0.0-rc3 cannot seed a condition.
+
+**Alternatives.**
+
+- *Set the row back to `waiting` when a condition is corrected.* The correction would then write a
+  second dataset, and the row would say that no model has the record, which is false. A project
+  that was corrected before this change would stay wrong.
+- *Store the condition whose model has the record.* This needs a new field, and the labels already
+  say which condition the seed belongs to.
+- *Copy the record from the model file of the old condition.* The file can be away, or on another
+  computer.
+
+**Consequences.**
+
+- Good: a correction does not hide that a seed trained a model, also in a project that was
+  corrected before this change. The next retrain of its model adds the record.
+- Trade-off: a model still has one seed record. The dock names one other seed at most.
+- Trade-off: a project with any seed now pays for one read of `/labels` when it opens. Before, only
+  a project with a waiting seed did.

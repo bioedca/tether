@@ -51,9 +51,10 @@ owner-curator. The UC3 loop is again in parts, so that no file is open while a m
 3. [`save_retrain`][] saves the model under its lock and records it in the project's
    ``/models`` ([`tether.project.model_artifact.ModelWriter.save`][]).
 
-The waiting seed of the condition, if the project holds one
+The seed behind the condition's provisional labels, if the project holds its record
 ([`tether.project.pending_seeds`][]), goes into the first model that is saved after it
-(#1992, ADR-0182): [`read_retrain`][] reads it and [`save_retrain`][] settles it.
+(#1992, ADR-0182): [`read_retrain`][] reads it and [`save_retrain`][] settles it. After a
+correction of the condition, the first model of the corrected condition gets it too (#2464).
 
 The three parts give the model of
 [`train_condition_model`][tether.project.condition_model.train_condition_model] or
@@ -592,8 +593,11 @@ class ModelSession:
         self._writer: ModelWriter | None = None
         #: The model file and the lock record of a release that failed, for a retry (#1897).
         self._unreleased: tuple[Path, LockInfo] | None = None
-        #: The sessions whose failed release keeps the model's lock from this one (#2529).
+        #: The sessions whose failed release keeps the model's lock from this one (#2529). They
+        #: stay until the lock is taken, so that a take that fails is tried again (#2580).
         self._waits_for: list[ModelSession] = []
+        #: The ``unavailable`` that the last take set when the file system failed, else ``None``.
+        self._take_failed: str | None = None
 
     @classmethod
     def open(
@@ -644,7 +648,7 @@ class ModelSession:
             self.unavailable = _owner_text(exc)
             return False
         except OSError as exc:
-            self.unavailable = f"the model's lock cannot be taken: {exc}"
+            self.unavailable = self._take_failed = f"the model's lock cannot be taken: {exc}"
             return False
         self.unavailable = None
         return True
@@ -841,19 +845,31 @@ class ModelSession:
             return _same_file(left, path)
         return current is not None and current.nonce == held.nonce
 
+    @property
+    def take_pending(self) -> bool:
+        """Whether the lock could not be taken after the release that this session waited for.
+
+        The file system failed at that step. [`follow_release`][] tries it again (#2580).
+        """
+        failed = self._take_failed
+        return bool(self._waits_for) and failed is not None and self.unavailable == failed
+
     def follow_release(self) -> bool:
         """Take the model's lock once the release that this session waits for is done (#2529).
 
-        When another session took the lock first, ``unavailable`` names it. Returns whether
+        When another session took the lock first, ``unavailable`` names it. When the file system
+        fails, [`take_pending`][] is true and the next call tries again. Returns whether
         ``unavailable`` changed. Does nothing for a session that waits for no release.
         """
         if any(s._left_lock_on(self.path) for s in self._waits_for):
             return False
-        waited, self._waits_for = bool(self._waits_for), []
-        if not waited or self.unavailable != _OWN_LOCK_LEFT:  # the project can be read-only now
-            return False
-        self._take_lock()
-        return True
+        before = self.unavailable
+        # Another reason came later when neither is true: the project can be read-only now.
+        if self._waits_for and (before == _OWN_LOCK_LEFT or self.take_pending):
+            self._take_lock()
+        if not self.take_pending:
+            self._waits_for = []
+        return self.unavailable != before
 
     def _retry_release(self) -> None:
         from tether.project import lock  # noqa: PLC0415
@@ -972,18 +988,23 @@ def load_chosen_model(
     """Open the model file that the user chose, in place of the session ``old`` (#1897).
 
     Returns ``(session, None)``, and the caller then closes ``old``. Returns ``(None, reason)``
-    when the file cannot be used: it does not load, or its model cannot score ``read``. Until the
-    new session is there, ``old`` keeps its model and its lock, so a refused file changes
-    nothing, whatever happened to the file of ``old`` meanwhile. When ``old`` holds the lock of
-    the same file, the new session takes that lock over.
+    when the file cannot be used: it does not load, or its model cannot score ``read``. When the
+    release of the refused file's lock failed, it returns ``(session, reason)``: that session is
+    closed and not for use, and the caller closes it again until ``release_pending`` is false
+    (#2580). Until the new session is there, ``old`` keeps its model and its lock, so a refused
+    file changes nothing, whatever happened to the file of ``old`` meanwhile. When ``old`` holds
+    the lock of the same file, the new session takes that lock over.
 
     ``waiting`` are closed sessions whose release of a lock failed. A lock that one of them, or
     ``old``, left on the chosen file is released first. When that fails again, ``unavailable``
     of the new session says that Tether itself still has the lock, and
-    [`ModelSession.follow_release`][] takes it later (#2529).
+    [`ModelSession.follow_release`][] takes it later (#2529). It does so too when the release
+    worked and the file system then failed while the lock was taken (#2580).
     """
     chosen = Path(path)
     left = [s for s in (old, *waiting) if s is not None and s._left_lock_on(chosen)]
+    if old is not None and old.take_pending and _same_file(old.path, chosen):
+        left.append(old)  # `new` tries the take of `old` again (#2580)
     for session in left:
         session._retry_release()
     same = old is not None and old.owner and _same_file(old.path, chosen)
@@ -1005,11 +1026,17 @@ def load_chosen_model(
             problem = f"the model cannot score this project: {exc}"
     if problem is not None:
         new.close()
-        return None, problem
+        if not new.release_pending:
+            return None, problem
+        if old is not None and old._waits_for:  # `old` can wait for the lock of this file
+            old._waits_for.append(new)
+        return new, problem
     if same and old is not None:
         old._hand_over_lock(new)
-    elif writable and not new.owner and any(s._left_lock_on(new.path) for s in left):
-        new.unavailable, new._waits_for = _OWN_LOCK_LEFT, left
+    elif writable and not new.owner:
+        new._waits_for = left
+        if any(s._left_lock_on(new.path) for s in left):
+            new.unavailable = _OWN_LOCK_LEFT
     return new, None
 
 
@@ -1030,9 +1057,10 @@ class RetrainRead:
     reason:
         Why no fit can run, in plain words, else ``None``.
     seed:
-        The waiting seed of the condition ([`tether.project.pending_seeds`][]), for the fit to
-        record (#644, #1992). ``None`` when no seed waits, or when ``parent`` has a seed record
-        of its own, which the fit carries forward.
+        The seed whose labels the fit trains on
+        ([`condition_seeds`][tether.project.pending_seeds.condition_seeds]), for the fit to
+        record (#644, #1992, #2464). ``None`` when there is none, or when ``parent`` has a seed
+        record of its own, which the fit carries forward.
     detail:
         The technical cause of ``reason``, for a log, or ``None``.
     needs_values:
@@ -1097,9 +1125,12 @@ def read_retrain(
     lock) by the decay law, and reads the condition's training rows from every project the
     model records. A model file that the session does not trust ([`ModelSession`][]) is not
     unpickled. No exception for a retrain that cannot run: the result then carries the
-    ``reason``, for example how many labels a first fit still needs. The seed of the
-    condition that waits in the project goes to the fit, which records it on the model, unless
-    the model on disk has a seed record of its own (#644, #1992).
+    ``reason``, for example how many labels a first fit still needs. The seed whose labels
+    train goes to the fit, which records it on the model, unless the model on disk has a seed
+    record of its own (#644, #1992). A model of the condition before a correction can have that
+    record already: the model of the corrected condition then gets the same one (#2464). The
+    seed can be in each project whose rows train: a waiting seed comes before one that a model
+    has already, then the open project before the others.
     """
     from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
@@ -1109,7 +1140,7 @@ def read_retrain(
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
-    from tether.project.pending_seeds import pending_seeds  # noqa: PLC0415
+    from tether.project.pending_seeds import condition_seeds  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
@@ -1165,10 +1196,16 @@ def read_retrain(
     seed = None
     if parent is None or parent.seed is None:
         try:
-            seed = pending_seeds(project.path).get(cid)
+            # The open project first, then each other project whose provisional labels train.
+            sources = sorted(
+                (src.path for src in training.sources if src.n_rows > src.n_human),
+                key=lambda path: _identity(Path(path)) != _identity(_project_path(project)),
+            )
+            seeds = [seed for path in sources for seed in condition_seeds(path).get(cid, ())]
+            seed = next((s.record for s in sorted(seeds, key=lambda s: not s.waiting)), None)
         except (OSError, KeyError, ValueError) as exc:
             # No fit without it: the model would train on the seed's labels and not say so.
-            reason = "the waiting seed of the condition cannot be read"
+            reason = "the seed record of the condition cannot be read"
             return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:

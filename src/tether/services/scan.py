@@ -53,6 +53,7 @@ __all__ = [
     "run_held",
     "scan_requests",
     "scan_table",
+    "unfinished_fits",
 ]
 
 #: The families a scan offers, the default first (the keys of
@@ -466,13 +467,17 @@ def _drive(
     supervision: SidecarSupervision,
     cancel: CancelToken | None,
     on_fit: Callable[[int, int], None] | None,
+    on_change: Callable[[ScanFit], None] | None = None,
 ) -> list[ScanFit]:
     """Run each job, one after another; a failed one does not stop the next one."""
     from tether.project import jobs
     from tether.project.lock import LockError
 
-    token = cancel if cancel is not None else jobs.CancelToken()
+    token = _job_token(cancel)
+    tell = on_change if on_change is not None else lambda _fit: None
     fits = []
+    for job in stored:
+        tell(ScanFit(job.job_id, _fit_request(job), jobs.JobState.QUEUED.value))
     for n, job in enumerate(stored):
         if on_fit is not None:
             on_fit(n, len(stored))
@@ -482,13 +487,39 @@ def _drive(
         def work(_part: str, stop: CancelToken, job: JobRecord = job) -> None:
             _fit(project, job, supervision, stop)
 
+        if not token.cancelled:
+            tell(ScanFit(job.job_id, _fit_request(job), jobs.JobState.RUNNING.value))
         try:
             done = start(project, job.job_id, work, cancel=token)
         except (LockError, OSError, jobs.JobError) as exc:
             # No later fit could be stored, so the other jobs stay as they are.
             raise CommandFailed(f"the scan stopped: {exc}") from exc
         fits.append(ScanFit(done.job_id, _fit_request(done), done.state.value, done.error))
+        tell(fits[-1])
     return fits
+
+
+def _job_token(cancel: Any) -> CancelToken:
+    """Return ``cancel`` as the token of a job, which stops with the error of a job.
+
+    The token of a window task raises an error of its own, and the job would read that as a
+    failed fit.
+    """
+    from tether.project import jobs
+
+    if cancel is None or isinstance(cancel, jobs.CancelToken):
+        return cancel or jobs.CancelToken()
+
+    class _Token(jobs.CancelToken):
+        @property
+        def cancelled(self) -> bool:
+            return bool(cancel.cancelled)
+
+        def raise_if_cancelled(self) -> None:
+            if self.cancelled:
+                raise jobs.JobCancelled
+
+    return _Token()
 
 
 def _open(path: str) -> Project:
@@ -541,15 +572,18 @@ def run_held(
     *,
     cancel: CancelToken | None = None,
     on_fit: Callable[[int, int], None] | None = None,
+    on_change: Callable[[ScanFit], None] | None = None,
 ) -> ScanResult:
     """Run a scan on a ``project`` handle that holds the writer lock (``acquire_lock``).
 
     Every job is stored before the first fit. ``cancel`` stops the scan before the next write:
     the candidates stored so far stay, and each other fit can be tried again. ``on_fit(done,
-    total)`` is called before each fit. The errors are those of [`run`][].
+    total)`` is called before each fit. ``on_change(fit)`` is called with every fit before the
+    first one starts, and again when a fit starts and when it ends. The errors are those of
+    [`run`][].
     """
     supervision = _ready(request, project)
-    return _scan(request, project, supervision, cancel, on_fit)
+    return _scan(request, project, supervision, cancel, on_fit, on_change)
 
 
 def _ready(request: ScanRequest, project: Project) -> SidecarSupervision:
@@ -567,12 +601,13 @@ def _scan(
     supervision: SidecarSupervision,
     cancel: CancelToken | None = None,
     on_fit: Callable[[int, int], None] | None = None,
+    on_change: Callable[[ScanFit], None] | None = None,
 ) -> ScanResult:
     # Under the lock, so the jobs name the version and the conditions as they are now.
     version = _version(request, project.path)
     parts, skipped = _parts(request, version)
     submitted = _submit(request, project, version, parts)
-    fits = _drive(project, submitted, supervision, cancel, on_fit)
+    fits = _drive(project, submitted, supervision, cancel, on_fit, on_change)
     rows = scan_table(project.path, {fit.request.scan_id for fit in fits})
     return ScanResult(project.path, tuple(fits), rows, tuple(skipped))
 
@@ -590,6 +625,18 @@ def run(request: ScanRequest) -> ScanResult:
     project = _open(request.project)
     supervision = _ready(request, project)
     return _locked(project, lambda: _scan(request, project, supervision))
+
+
+def unfinished_fits(path: str | Path) -> tuple[ScanFit, ...]:
+    """Return each scan fit that [`retry`][] can run again, the oldest first (a read)."""
+    from tether.project.jobs import JobState, read_jobs
+
+    return tuple(
+        ScanFit(job.job_id, _fit_request(job), job.state.value, job.error)
+        for job in read_jobs(path)
+        if job.command == ScanFitRequest.COMMAND
+        and job.state not in (JobState.DONE, JobState.RUNNING)
+    )
 
 
 def _to_retry(request: ScanRetryRequest, path: Path) -> list[JobRecord]:
@@ -619,12 +666,13 @@ def retry_held(
     *,
     cancel: CancelToken | None = None,
     on_fit: Callable[[int, int], None] | None = None,
+    on_change: Callable[[ScanFit], None] | None = None,
 ) -> ScanResult:
     """Run fits of scans again on a handle that holds the lock, as [`run_held`][] does."""
     supervision = _supervision(request)
     _to_retry(request, project.path)
     _require_sidecar(supervision)
-    return _retry(request, project, supervision, cancel, on_fit)
+    return _retry(request, project, supervision, cancel, on_fit, on_change)
 
 
 def _retry(
@@ -633,11 +681,13 @@ def _retry(
     supervision: SidecarSupervision,
     cancel: CancelToken | None = None,
     on_fit: Callable[[int, int], None] | None = None,
+    on_change: Callable[[ScanFit], None] | None = None,
 ) -> ScanResult:
     from tether.project.jobs import reconcile_jobs
 
     reconcile_jobs(project)
-    fits = _drive(project, _to_retry(request, project.path), supervision, cancel, on_fit)
+    chosen = _to_retry(request, project.path)
+    fits = _drive(project, chosen, supervision, cancel, on_fit, on_change)
     rows = scan_table(project.path, {fit.request.scan_id for fit in fits})
     return ScanResult(project.path, tuple(fits), rows)
 

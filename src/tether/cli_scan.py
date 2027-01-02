@@ -312,8 +312,8 @@ def add_scan_report_parser(subparsers: argparse._SubParsersAction, summary: str)
     """Register ``tether scan report`` (the ``scan report`` service command)."""
     text = (
         "Write the comparison of the scan candidates of one version, or of one condition of it, "
-        "to a JSON report, and select none. A file that is there is never replaced: the report "
-        "then gets the next free name."
+        "to a JSON report and a PNG image beside it, and select none. A file that is there is "
+        "never replaced: the report then gets the next free name."
     )
     report = add_form(subparsers, "scan report", summary, text)
     report.add_argument("analysis_set", help="the name or the id of the analysis set")
@@ -323,7 +323,7 @@ def add_scan_report_parser(subparsers: argparse._SubParsersAction, summary: str)
         required=True,
         dest="report",
         metavar="FILE",
-        help="the report to write (.json)",
+        help="the report to write (.json); a PNG image goes beside it",
     )
     _add_part(report)
     add_json(report)
@@ -343,7 +343,10 @@ def add_scan_select_parser(subparsers: argparse._SubParsersAction, summary: str)
         "--report",
         required=True,
         metavar="FILE",
-        help="the report to write as the evidence (.json); a file that is there is not replaced",
+        help=(
+            "the report to write as the evidence (.json), with a PNG image beside it; a file that "
+            "is there is not replaced"
+        ),
     )
     _add_part(select)
     add_by(select)
