@@ -17,13 +17,14 @@ copyright: Copyright &copy; 2026 The Tether Authors — GPL-3.0-or-later
 theme:
   name: material
   # The `classic` variant of Zensical keeps the look of the Material for MkDocs site: the ink
-  # header, on which the chalk mark shows. The default, `modern`, makes the header light in the
-  # light scheme, and the mark does not show (ADR-0161, contract item 9). A change needs a new ADR.
+  # header, on which the chalk lockup shows. The default, `modern`, makes the header light in the
+  # light scheme, and the lockup does not show (ADR-0161, contract item 9). A change needs a new ADR.
   variant: classic
-  # Two templates are overridden: the footer partial, which links the AI-use statement from
-  # every page (#649, overrides/partials/copyright.html), and main.html, which adds the
-  # citation metadata to the HTML head (#599) from the partial that scripts/docs_prebuild.py
-  # writes before the build. None loads anything from another host.
+  # Three templates are overridden: the footer partial, which links the AI-use statement from
+  # every page (#649, overrides/partials/copyright.html); the header partial, which puts the two
+  # navigation groups in the header row (#1555, overrides/partials/header.html); and main.html,
+  # which adds the citation metadata to the HTML head (#599) from the partial that
+  # scripts/docs_prebuild.py writes before the build. None loads anything from another host.
   custom_dir: overrides
   # Do NOT load Google Fonts. Body text uses the visitor's system fonts. Headings use
   # Red Hat Display from font files that this site serves itself (docs/assets/fonts/,
@@ -31,12 +32,16 @@ theme:
   # no visitor IP goes to a font service. That keeps the "no third-party asset requests"
   # statement in docs/privacy.md true; tests/test_docs_site_brand.py checks it (#674).
   font: false
-  # The small mark (chalk on the ink header) and the favicon, which follows the browser's
-  # colour scheme. Both are kit files from #671.
-  logo: assets/brand/logo.svg
+  # The small lockup (chalk on the ink header, #1555) and the favicon, which follows the
+  # browser's colour scheme. Both are kit files (#671, #1541).
+  logo: assets/brand/lockup-small-dark.svg
   favicon: assets/brand/favicon.svg
   features:
     - navigation.top
+    # The two groups are tabs, and the sidebar shows the current group only. `sticky` leaves the
+    # tabs to the header partial, which the site overrides.
+    - navigation.tabs
+    - navigation.tabs.sticky
     - content.code.copy
     - search.suggest
   # The brand is monochrome and has no accent colour (#674, Q3 and Q10). `custom` makes

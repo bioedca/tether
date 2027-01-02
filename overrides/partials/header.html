@@ -1,0 +1,49 @@
+{#-
+  SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+  SPDX-License-Identifier: GPL-3.0-or-later
+
+  Header of every page (#1555, docs/maintainers/site-design.md). This replaces
+  partials/header.html of zensical-ui 0.0.47, the theme of Zensical (ADR-0161). It differs from
+  that file in four points:
+
+  * The two navigation groups are tabs in the header row. The theme puts its tabs in a row of
+    their own. mkdocs.yml has the feature navigation.tabs.sticky, which keeps that row off the
+    page, because the theme then leaves the tabs to this template.
+  * The small lockup replaces the typed name of the site and the title of the page.
+  * The menu button comes before the lockup, so the order is the same for the eye and the keyboard.
+  * The version menu has an element of its own, after the search field.
+
+  The repository link is the theme's own partial, because docs/privacy.md names the requests that
+  it makes (#761). docs/stylesheets/site.css gives the look.
+-#}
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="{{ lang.t('header') }}">
+    <label class="md-header__button md-icon" for="__drawer">
+      {% include ".icons/material/menu.svg" %}
+      <span class="md-visually-hidden">{{ lang.t('nav') }}</span>
+    </label>
+    <a href="{{ config.extra.homepage | d(nav.homepage.url, true) | url }}" title="{{ config.site_name | e }}" class="md-header__button md-logo" aria-label="{{ config.site_name }}" data-md-component="logo">
+      {% include "partials/logo.html" %}
+    </a>
+    <ul class="tether-tabs" aria-label="{{ lang.t('tabs') }}">
+      {% for group in nav.items %}
+        {% set first = group.children | first %}
+        <li>
+          <a href="{{ first.url | url }}"{% if group.active %} aria-current="true"{% endif %}>{{ group.title }}</a>
+        </li>
+      {% endfor %}
+    </ul>
+    <label class="md-header__button md-icon" for="__search">
+      {% include ".icons/material/magnify.svg" %}
+      <span class="md-visually-hidden">{{ lang.t('search') }}</span>
+    </label>
+    {% include "partials/search.html" %}
+    {#- The script of the theme adds the version menu to the first element with this class. -#}
+    <div class="md-header__topic"></div>
+    {% include "partials/palette.html" %}
+    {% include "partials/javascripts/palette.html" %}
+    <div class="md-header__source">
+      {% include "partials/source.html" %}
+    </div>
+  </nav>
+</header>
