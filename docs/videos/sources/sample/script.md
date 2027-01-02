@@ -15,4 +15,4 @@ The donor and the acceptor trace use the same time axis. So you can see that one
 
 ## Accept a molecule
 
-Press Accept when the trace is good. Tether keeps your decision in the project, so you can change it later.
+Press the space bar when the trace is good. This accepts the molecule. Tether keeps your decision in the project, so you can change it later.
