@@ -1078,9 +1078,7 @@ def _preview_canvas() -> type:
     from pyqtgraph.Qt import QtCore  # noqa: PLC0415
 
     class PreviewCanvas(FigureCanvasQTAgg):
-        def __init__(
-            self, figure: Figure, fit: Callable[[int], object], plot_id: str = ""
-        ) -> None:
+        def __init__(self, figure: Figure, fit: Callable[[int], object], plot_id: str = "") -> None:
             prepare_preview(figure, plot_id)
             super().__init__(figure)
             self._fit = fit
