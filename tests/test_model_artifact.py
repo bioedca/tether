@@ -354,6 +354,31 @@ def test_a_session_releases_its_lock_when_the_block_raises(tmp_path) -> None:
     assert lock.read_lock(path) is None
 
 
+@pytest.mark.parametrize("release", ["works", "fails"])
+def test_a_first_read_that_fails_names_the_lock_that_it_took(
+    tmp_path, monkeypatch, release
+) -> None:
+    from tether.project import model_artifact
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away")
+
+    path = tmp_path / "cond.tethermodel"
+    _seed_model(path)
+    with monkeypatch.context() as away:
+        away.setattr(model_artifact, "artifact_sha256", refused)
+        if release == "fails":
+            away.setattr(lock, "release", refused)
+        with pytest.raises(model_artifact.ModelReadError, match="away") as info, model_writer(path):
+            pass
+    left = lock.read_lock(path)
+    if release == "works":
+        assert left is None
+    else:
+        assert left is not None and left.nonce == info.value.held.nonce
+        assert lock.release(path, info.value.held)
+
+
 def test_an_ousted_session_does_not_release_its_successors_lock(tmp_path) -> None:
     path = tmp_path / "cond.tethermodel"
     _seed_model(path)

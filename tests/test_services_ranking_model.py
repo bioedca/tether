@@ -17,6 +17,7 @@ Qt-free. The rules under test:
 8. A load of the file that the user chose first releases a lock that this window left on it. When
    that fails again, the reason names no other session (#2529). A refused load gives back a
    session whose release failed, and a take that fails after the release is tried again (#2580).
+   The same holds for a lock that was taken and whose first read and release then failed (#2737).
 """
 
 from __future__ import annotations
@@ -1073,6 +1074,80 @@ def test_a_take_that_fails_after_the_release_is_tried_again(tmp_path, monkeypatc
         if taken is not None:
             assert lock.release(path, taken)
     assert lock.read_lock(path) is None
+
+
+@contextmanager
+def _first_read_fails(monkeypatch):
+    """Make the hash of a model file raise ``OSError`` while the file has a lock."""
+    from tether.project import lock, model_artifact
+
+    real = model_artifact.artifact_sha256
+
+    def sha256(path):
+        if lock.read_lock(path) is not None:
+            raise OSError("the share is away")
+        return real(path)
+
+    with monkeypatch.context() as away:
+        away.setattr(model_artifact, "artifact_sha256", sha256)
+        yield
+
+
+@pytest.mark.parametrize("then", ["close", "follow", "stolen"])
+@pytest.mark.parametrize("by", ["open", "load"])
+def test_a_lock_whose_first_read_and_release_failed_is_released_later(
+    tmp_path, monkeypatch, by, then
+) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    cid = _condition(project.path)
+    path = tmp_path / "m.tethermodel"
+    _saved_model(project, path)
+    with _first_read_fails(monkeypatch), _share_away(monkeypatch, "release"):
+        if by == "open":
+            session = ranking.ModelSession.open(cid, path, trust_file=True)
+        else:
+            session, problem = ranking.load_chosen_model(None, cid, path, None, writable=True)
+            assert problem is None
+        assert session.model is not None and not session.owner
+        assert session.unavailable == "the model's lock cannot be taken: the share is away"
+        assert session.release_pending and session.take_pending
+        assert not session.follow_release() and session.release_pending
+    left = lock.read_lock(path)
+    assert left is not None
+
+    if then == "close":
+        session.close()
+        assert not session.release_pending and lock.read_lock(path) is None
+    elif then == "follow":
+        # The release works, and the first read under the new lock fails again, with its release.
+        with _first_read_fails(monkeypatch):
+            real, calls = lock.release, []
+
+            def release(path, info):
+                calls.append(info.nonce)
+                if info.nonce != left.nonce:
+                    raise OSError("the share is away")
+                return real(path, info)
+
+            with monkeypatch.context() as away:
+                away.setattr(lock, "release", release)
+                assert not session.follow_release()
+            assert len(set(calls)) == 2
+        assert session.release_pending and session.take_pending
+        assert session.follow_release() and session.owner and session.unavailable is None
+        assert not session.release_pending and not session.take_pending
+        session.close()
+        assert lock.read_lock(path) is None
+    else:
+        kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+        taken, _ = lock.steal_lock(path, identity=kim)
+        assert session.follow_release() and not session.release_pending
+        assert session.unavailable.startswith("kim@lab-2 holds the model's lock")
+        session.close()
+        assert lock.read_lock(path).nonce == taken.nonce
+        assert lock.release(path, taken)
 
 
 def test_a_session_with_a_later_reason_does_not_take_the_lock(tmp_path, monkeypatch) -> None:

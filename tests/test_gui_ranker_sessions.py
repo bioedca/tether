@@ -46,6 +46,8 @@ The controls and the records follow the sessions (#1897):
     release the lock. Before that, the dock says that Tether itself still has the lock, until the
     retry of the window releases it and the model in use takes it (#2529). The retry includes the
     lock of a file that **Load model…** refused, and a take that fails after the release (#2580).
+    It includes the lock of a file that could not be read under it, and of a file that the open
+    of a project refused (#2737).
 
 All tests run headless over real ``.tether`` stores and the real Conditions window.
 """
@@ -1515,4 +1517,93 @@ def test_a_refused_load_of_the_file_that_the_model_in_use_waits_for(
     shell._retry_session_release()
     assert session.owner and session.unavailable is None
     assert lock.read_lock(path) is not None
+    assert not shell.lock_release_pending
+
+
+def _read_fails_under_the_lock(away, share) -> None:
+    """Take the share away as soon as a model file has its new lock, until ``away`` ends."""
+    from tether.project import lock, model_artifact
+
+    real = model_artifact.artifact_sha256
+
+    def sha256(path):
+        if lock.read_lock(path) is not None:
+            share["away"] = True
+            raise OSError("the share is away")
+        return real(path)
+
+    away.setattr(model_artifact, "artifact_sha256", sha256)
+
+
+@pytest.mark.parametrize("by", ["open", "load", "retrain"])
+def test_a_lock_that_cannot_be_read_under_or_released_is_released_later(
+    qtbot, shell, tmp_path, share, monkeypatch, by
+) -> None:
+    from tether.project import lock
+
+    project, _ = ranked_store(tmp_path)
+    (cid,) = set(_column(project.path, "condition_id"))
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    _retrain(qtbot, shell)
+    path = Path(shell.model_sessions[cid].path)
+    with monkeypatch.context() as away:
+        if by == "open":
+            _read_fails_under_the_lock(away, share)
+            _open(qtbot, shell, project.path)
+            _select(shell, 0)
+        else:
+            shell.model_sessions[cid].close()
+            _read_fails_under_the_lock(away, share)
+            assert not shell.retrain_model() if by == "retrain" else shell.load_model_file(path)
+        session = shell.model_sessions[cid]
+        assert share["away"] and session.release_pending and not session.owner
+        assert session.model is not None
+        for _ in range(2):
+            assert lock.read_lock(path) is not None
+            assert shell.lock_release_pending
+            assert session.unavailable == "the model's lock cannot be taken: the share is away"
+            _assert_model_buttons(shell, session.unavailable, "retrain")
+            shell._retry_session_release()  # the timer's slot, while the share is still away
+
+    share["away"] = False
+    shell._retry_session_release()
+    assert session.owner and session.unavailable is None
+    assert not shell.lock_release_pending
+    _assert_model_buttons(shell, None, "retrain")
+    _retrain(qtbot, shell)
+    shell.close()
+    assert lock.read_lock(path) is None
+
+
+def test_the_lock_of_a_file_that_the_open_of_a_project_refused_is_released_later(
+    qtbot, shell, tmp_path, share, monkeypatch
+) -> None:
+    from tether.project import lock
+    from tether.project.model_artifact import ModelWriter
+
+    project, _ = ranked_store(tmp_path)
+    (cid,) = set(_column(project.path, "condition_id"))
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    _retrain(qtbot, shell)
+    path = Path(shell.model_sessions[cid].path)
+
+    def load(self):
+        share["away"] = True
+        raise OSError("the share is away")
+
+    with monkeypatch.context() as away:
+        away.setattr(ModelWriter, "load", load)
+        _open(qtbot, shell, project.path)
+    session = shell.model_sessions[cid]
+    assert "cannot be read: the share is away" in session.problem
+    assert session.release_pending and lock.read_lock(path) is not None
+    assert shell.lock_release_pending
+    shell._retry_session_release()  # the timer's slot, while the share is still away
+    assert shell.lock_release_pending
+
+    share["away"] = False
+    shell._retry_session_release()
+    assert lock.read_lock(path) is None
     assert not shell.lock_release_pending

@@ -483,6 +483,42 @@ def test_a_seed_is_refused_before_its_labels_when_the_model_cannot_be_saved(
     assert "other@lab-2" in panel.button("seed").toolTip()
 
 
+def test_a_seed_that_leaves_the_lock_of_the_model_releases_it_later(
+    qtbot, shell, tmp_path, monkeypatch
+) -> None:
+    """The first read under the model's lock fails, and so does the release (#2737)."""
+    from tether.project import lock, model_artifact
+
+    path, _, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    dialog = shell.seed_from_file(model_path)
+    session = shell.model_sessions[cond_b]
+    shell._lock_release_timer.setInterval(10**8)  # the test runs its slot
+    real = model_artifact.artifact_sha256
+
+    def sha256(file):
+        if lock.read_lock(file) is not None:
+            raise OSError("the share is away")
+        return real(file)
+
+    def release(*args):
+        raise OSError("the share is away")
+
+    with monkeypatch.context() as away:
+        away.setattr(model_artifact, "artifact_sha256", sha256)
+        away.setattr(lock, "release", release)
+        _seed(qtbot, shell, dialog)
+    message = shell.window.statusBar().currentMessage()
+    assert message == "Seed refused: the model's lock cannot be taken: the share is away"
+    assert lock.read_lock(session.path) is not None and shell.lock_release_pending
+
+    shell._retry_session_release()
+    assert session.owner and session.unavailable is None and not shell.lock_release_pending
+    shell.close()
+    assert lock.read_lock(session.path) is None
+
+
 def _refused_for_a_file(qtbot, shell, tmp_path, action: str):
     """Refuse a seed or a retrain of B for a model file that appeared after the project opened.
 
