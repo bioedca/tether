@@ -816,7 +816,7 @@ def figure_colors(figure: Any, active: Theme | None = None) -> Iterator[None]:
     """
     active = active or current()
     paper, ink = active.color("plot-background"), active.color("text")
-    before = figure.findobj()
+    before = _artists(figure)
     undo = _swap_colors(figure, [figure.patch], {"white": paper})
     dark = {"white": paper} if active.base == "dark" else {}
     undo += _swap_colors(figure, before, {"black": ink, **dark})
@@ -829,8 +829,21 @@ def figure_colors(figure: Any, active: Theme | None = None) -> Iterator[None]:
             setter(value)
         # An axis makes the ticks it still needs while it draws, as copies of its first one.
         known = {id(artist) for artist in before}
-        made = [artist for artist in figure.findobj() if id(artist) not in known]
+        made = [artist for artist in _artists(figure) if id(artist) not in known]
         _swap_colors(figure, made, {ink: "black"})
+
+
+def _artists(figure: Any) -> list[Any]:
+    """Every artist of ``figure``, with the ticks that an axis keeps and does not need now.
+
+    ``findobj`` leaves those ticks out, and the layout of a later draw can need them (#2705).
+    """
+    from matplotlib.axis import Axis
+
+    found = figure.findobj()
+    ticks = [t for a in found if isinstance(a, Axis) for t in (*a.majorTicks, *a.minorTicks)]
+    known = {id(artist) for artist in found}
+    return found + [a for tick in ticks if id(tick) not in known for a in tick.findobj()]
 
 
 def _strengthen_intervals(
