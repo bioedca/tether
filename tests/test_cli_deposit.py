@@ -939,7 +939,7 @@ def test_the_token_command_keeps_tests_and_removes_the_token(
     monkeypatch.setattr(getpass, "getpass", lambda prompt: prompts.append(prompt) or f"{_TOKEN}\n")
     assert main(["deposit", "token", "store", "--sandbox"]) == 0
     assert keyring.held == {(token_store.SERVICES["sandbox"], token_store.ACCOUNT): _TOKEN}
-    assert "sandbox.zenodo.org" in prompts[0]
+    assert prompts == ["Token of sandbox.zenodo.org (it does not show): "]
     out, err = capsys.readouterr()
     assert out.startswith("Site: sandbox") and "The token is in the test store." in out
     assert _TOKEN not in out + err + prompts[0]
