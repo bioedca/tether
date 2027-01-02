@@ -2491,10 +2491,14 @@ tether save-composition [-h] --project PROJECT --plot PLOT --series SPEC [--mode
 | `--force` | off | Replace a file that exists (note 2). |
 
 1. A `SPEC` is `all`, for every molecule of the project, or a preset: `condition=VALUE`,
-   `movie=VALUE` or `source_file=VALUE`. Tether freezes the molecules of a preset when the command
-   runs. A later change of the project does not change which molecules the file names. A series
-   leaves its stale fits out of a model-derived plot. Put `stale:` before the `SPEC`, such as
-   `stale:all`, to include them. The file keeps the choice for each series.
+   `movie=VALUE` or `source_file=VALUE`. For a condition, `VALUE` is the condition ID that
+   [`tether info`](#tether-info) lists, such as `condition=cond-353fd5a76531`. The name of the saved
+   series is then the label of the condition, which is its construct where that is clear.
+
+   Tether freezes the molecules of a preset when the command runs. A later change of the project
+   does not change which molecules the file names. A series leaves its stale fits out of a
+   model-derived plot. Put `stale:` before the `SPEC`, such as `stale:all`, to include them. The
+   file keeps the choice for each series.
 2. `--force` replaces a plot composition or an empty file, such as one that a killed save left.
    It never replaces an empty file that another save is still writing: that save holds a lock on
    it, and the forced save is refused. On Windows, and on a file system with no file locks,
@@ -2615,14 +2619,17 @@ tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--se
 
 1. **Another project.** To draw one composition for several projects, run the command once for
    each. A series of every molecule is then every molecule of that project. A series of a
-   preset, such as `condition=WT`, is that condition of that project now. Some series are only a
-   list of molecules, such as a part of a plot. No filter can select them in another project, so
-   Tether refuses the composition.
-2. **An analysis set.** The series of every molecule becomes the whole version. Another series
-   becomes the series of the version that has the name of its selection, such as a condition. When
-   there is none, it becomes the one that has its own name. A version that an earlier Tether froze
-   can have two series with that label. Tether then draws neither: freeze the set again. The project
-   must own the set. The command also stores a
+   preset, such as `condition=cond-353fd5a76531`, is that condition of that project now. Some series
+   are only a list of molecules, such as a part of a plot. No filter can select them in another
+   project, so Tether refuses the composition.
+2. **An analysis set.** The project must own the set. The series of every molecule becomes the whole
+   version. A series that was added by condition becomes the series of that condition, which Tether
+   finds by the condition ID. Another series becomes the series of the version that has the name of
+   its selection. When there is none, either becomes the one that has its own name. So for a
+   condition in a condition group, give the series the name of the group.
+
+   A version that an earlier Tether froze can have two series with that label. Tether then draws
+   neither: freeze the set again. The command also stores a
    [result snapshot](reference/exports.md#a-figure-with-its-result-snapshot) in the project, so it
    needs the writer lock. Without `--set`, the command writes nothing to the project.
 3. **A set with molecules of several projects.** A figure

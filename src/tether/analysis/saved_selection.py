@@ -71,8 +71,11 @@ def _project_path(project: ProjectRef) -> str:
     return os.fspath(Path(raw).resolve())
 
 
-def _preset_name(grouping: str, value: str) -> str:
-    """Name a preset by its group value, or say the value is missing when it is empty."""
+def _preset_name(grouping: str, value: str, labels: Mapping[str, str]) -> str:
+    """Name a preset by the label or else the group value, or say that the value is missing."""
+    label = labels.get(value, "")
+    if label.strip():
+        return label
     return value if value.strip() else f"(no {grouping.replace('_', ' ')})"
 
 
@@ -317,7 +320,9 @@ def preset_selections(
 
     ``by`` is one of [`PRESET_GROUPINGS`][]. The grouping is the query result's own
     (``by_condition``, ``by_movie``, ``by_source_file``), in first-seen order; each selection
-    is named by its group value and records it in its filter's ``group``. A group whose value
+    is named by its group value and records it in its filter's ``group``. The name of a condition
+    is its readable label ([`condition_labels`][tether.project.conditions.condition_labels]),
+    while its ``group`` keeps the id, which finds the molecules (#2640). A group whose value
     is empty — the movie of a movie-less molecule an analysis-only import writes — is named
     ``(no movie)`` (or ``(no source file)``), and its ``group`` keeps the empty value.
 
@@ -338,7 +343,12 @@ def preset_selections(
     result = query_molecules(project, **flt.query_kwargs())
     groups = _group(result, by)
     path = _project_path(project)
+    labels: dict[str, str] = {}
+    if by == "condition":
+        from tether.project.conditions import condition_labels  # noqa: PLC0415
+
+        labels = condition_labels(path)
     return tuple(
-        SavedSelection(_preset_name(by, value), path, keys, replace(flt, group=(by, value)))
+        SavedSelection(_preset_name(by, value, labels), path, keys, replace(flt, group=(by, value)))
         for value, keys in groups.items()
     )

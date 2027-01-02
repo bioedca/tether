@@ -3914,7 +3914,8 @@ class AnalysisSection:
             if selection is None:
                 sub.addAction(f"{name}: {_SHARED_KEY}").setEnabled(False)
                 continue
-            action = sub.addAction(f"{selection.name} ({selection.n_molecules})")
+            text = selection.name.replace("&", "&&")  # a menu reads a lone "&" as a mnemonic
+            action = sub.addAction(f"{text} ({selection.n_molecules})")
             action.triggered.connect(
                 lambda _checked=False, s=selection: self.add_series(PlotSeries(s.name, s))
             )

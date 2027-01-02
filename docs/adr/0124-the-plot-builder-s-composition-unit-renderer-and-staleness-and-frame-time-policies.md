@@ -108,6 +108,21 @@ Chosen: **A** and **(i)**.
   `by_movie` or `by_source_file`, in first-seen order; each selection is named by its group
   value and records it. An empty group value (the movie of a movie-less molecule from an
   analysis-only import) is named `(no movie)` and keeps the empty value in its group.
+- **A preset by condition has a readable name (amended 2027-01-02, #2640).** Its name is the label
+  that `tether.project.conditions.condition_labels` gives in that project, which is different for
+  each condition. Its group keeps the id of the condition, and the id alone finds the molecules. So
+  the menu, the layer and the figure name the construct. The name is frozen with the selection: a
+  later correction of the condition does not change it.
+
+  The form of the file does not change, so `SAVED_SELECTION_VERSION` and the version of the
+  composition file stay as they are. A file from before this amendment opens with the ids that it
+  holds as names. `save-composition` still takes the id, and the series that it saves has the label.
+
+  A frozen version of an analysis set has the id in the label of a series of a condition. So
+  `tether plot --set` finds the series of such a layer by the id in its group, in a file from before
+  and in one from after. When there is none, it takes the series that has the name of the layer, as
+  before. A condition group can have the same name as a condition. So when nobody renamed the layer,
+  `tether plot --set` takes a series by that name only if the series holds the condition.
 
 ### The renderer: one, Matplotlib
 

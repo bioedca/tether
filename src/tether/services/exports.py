@@ -765,10 +765,13 @@ def _over_version(
 ) -> PlotComposition:
     """Return ``composition`` with each series taken from ``version``, or refuse.
 
-    The series of every molecule becomes the whole version. Any other one becomes the series
-    of the version with the name of its selection, such as the condition of a preset, or else
-    with its label. A label of two series is refused, because it does not say which one to draw
-    (#2632). Only a version that was frozen by an earlier Tether can have one.
+    The series of every molecule becomes the whole version. A preset of a condition becomes the
+    series with the id of the condition, which a file of any Tether has in the filter (#2640).
+    Any other series becomes the one of the version with the name of its selection, or else with
+    its label. The readable name of a condition can also be that of a condition group, which the
+    preset takes only when the group holds the condition. A label of two series is refused,
+    because it does not say which one to draw (#2632). Only a version that was frozen by an
+    earlier Tether can have one.
     """
     parts: dict[str, list[Any]] = {}
     for part in version.series():
@@ -777,11 +780,22 @@ def _over_version(
     series = []
     for entry in composition.series:
         named: list[Any] = [version]
+        condition = None
         if entry.selection is not None:
-            named = parts.get(entry.selection.name) or parts.get(entry.label) or []
+            by, value = entry.selection.filter.group or ("", "")
+            condition = value if by == "condition" else None
+            name = entry.selection.name
+            named = parts.get(name if condition is None else condition) or []
+            if not named:
+                named = parts.get(entry.label) or []
+                # The person did not give this name, so it does not choose a group by itself.
+                if condition is not None and entry.label == name:
+                    named = [p for p in named if any(m.condition_id == value for m in p.molecules)]
         if not named:
+            held = "" if condition is None else f" with the condition {condition!r}"
             raise RequestRefused(
-                f"{called} has no series {entry.label!r}; it has {', '.join(map(repr, parts))}"
+                f"{called} has no series {entry.label!r}{held}; "
+                f"it has {', '.join(map(repr, parts))}"
             )
         if len(named) > 1:
             raise RequestRefused(
