@@ -451,8 +451,9 @@ def test_a_molecule_with_no_fit_and_no_finite_e_is_not_said_to_be_counted(
     assert record["without_fit_included"] == histogram.n_molecules - 2
     assert record["without_fit_excluded"] == unusable
     said = "counts 3 of them" if unusable == 1 else "leaves them out"
-    assert f"4 of its 6 molecule(s) have no fit in the model {MODEL!r}. The histogram {said}" in (
-        outcome.warnings[0]
+    assert (
+        f"4 of its 6 molecule(s) have no fit in the model {MODEL!r}. The histogram {said}"
+        in (outcome.warnings[0])
     )
     assert f"The histogram {said}." in outcome.footer
 
