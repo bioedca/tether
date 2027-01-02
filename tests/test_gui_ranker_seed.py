@@ -416,7 +416,7 @@ def test_waiting_seeds_that_cannot_be_read_are_reported(
         raise ValueError("bad row")
 
     path, _, cond_b, _ = _store(tmp_path, fret_b=0.5)
-    monkeypatch.setattr(module, "pending_seeds", unreadable)
+    monkeypatch.setattr(module, "condition_seeds", unreadable)
     _open(qtbot, shell, path)
     _select_condition(shell, path, cond_b)
     assert shell._pending_seeds == {}
@@ -880,6 +880,94 @@ def test_the_dock_counts_the_seed_labels_of_a_corrected_condition(
     assert f"seeded from condition {cond_a}" in offer, offer
     assert _seed_count_shown(shell) == _provisional_rows(path, new) == 59
     assert "is now negligible" not in shell.ranker_panel.condition_model_text
+
+
+def _seed_and_correct(qtbot, shell, path, cond_b, model_path, key, **options):
+    """Seed ``cond_b`` and save its model, close, correct it to ``key``; return the record."""
+    from tether.ml.persistence import load_model
+    from tether.project.conditions import rekey_condition
+    from tether.services.ranking import default_model_path
+
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_b)
+    _seed(qtbot, shell, shell.seed_from_file(model_path))
+    record = load_model(default_model_path(path, cond_b)).seed
+    assert record is not None
+    shell.close()
+    rekey_condition(path, cond_b, key, **options)
+    return record
+
+
+def test_the_first_model_of_a_corrected_condition_shows_the_seed(
+    qtbot, make_shell, tmp_path
+) -> None:
+    """The model of the old condition had the record before the correction (#2464)."""
+    from tether.io.filename import ConditionKey
+    from tether.ml.persistence import load_model
+    from tether.services.ranking import default_model_path
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    corrected = ConditionKey(construct_variant="corrected")
+    new = corrected.condition_id()
+    record = _seed_and_correct(qtbot, make_shell(), path, cond_b, model_path, corrected)
+
+    shell = make_shell()
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, new)
+    text = shell.ranker_panel.condition_model_text
+    assert f"A seed from condition {cond_a}" in text, text
+    assert "gave this condition provisional labels. Retrain model records the seed" in text, text
+    offer = _reject_and_retrain(qtbot, shell, path, new)
+    assert f"seeded from condition {cond_a}" in offer, offer
+    target = default_model_path(path, new)
+    assert load_model(target).seed == record
+    text = shell.ranker_panel.condition_model_text
+    assert f"Seeded from condition {cond_a}" in text and "A seed from" not in text, text
+    shell.close()
+
+    later = make_shell()
+    _open(qtbot, later, path)
+    _select_condition(later, path, new)
+    assert later.load_model_file(target), later.window.statusBar().currentMessage()
+    text = later.ranker_panel.condition_model_text
+    assert f"Seeded from condition {cond_a}" in text and "A seed from" not in text, text
+
+
+def test_a_model_with_its_own_seed_keeps_it_when_a_seeded_condition_joins(
+    qtbot, make_shell, tmp_path
+) -> None:
+    """The record of the condition that joined stays in the project, and the dock says so."""
+    from dataclasses import replace
+
+    from tether.ml.persistence import load_model, save_model
+    from tether.project.condition_model import condition_training_set, fit_condition_training
+    from tether.project.conditions import read_condition_keys, sync_conditions
+    from tether.services.ranking import default_model_path
+
+    path, cond_a, cond_b, model_path = _store(tmp_path, fret_b=0.5)
+    sync_conditions(path)
+    key_a = read_condition_keys(path)[cond_a]
+    record = _seed_and_correct(qtbot, make_shell(), path, cond_b, model_path, key_a, confirm=True)
+    own = replace(record, source_condition="cond-own", source_sha256="1" * 64)
+    target = default_model_path(path, cond_a)
+    training = condition_training_set([path], cond_a)
+    save_model(fit_condition_training(None, training, seed=own), target)
+
+    shell = make_shell()
+    _open(qtbot, shell, path)
+    _select_condition(shell, path, cond_a)
+    assert shell.load_model_file(target), shell.window.statusBar().currentMessage()
+    for row in (50, 51):  # before and after a retrain
+        text = shell.ranker_panel.condition_model_text
+        assert "from condition cond-own" in text, text
+        assert f"A seed from condition {cond_a}" in text, text
+        assert "The project keeps the record" in text, text
+        offer = _reject_and_retrain(qtbot, shell, path, cond_a, row=row)
+        assert "retrained and saved" in offer, offer
+        assert load_model(target).seed == own
+    from tether.project.pending_seeds import condition_seeds
+
+    assert [seed.record for seed in condition_seeds(path)[cond_a]] == [record]
 
 
 # --- 5. a model of another condition, loaded by hand ---------------------------------------
