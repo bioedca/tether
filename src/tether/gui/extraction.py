@@ -2985,14 +2985,21 @@ def mapped_acceptor_half(summary: ExtractionSummary) -> str | None:
     ``"left"``, ``"right"``, ``"top"`` or ``"bottom"``, from the spots that the project of
     ``summary`` holds for its movie, in the camera frame: a map's own crops can be read after a
     turn or a flip. ``None`` for a native fit, whose options name the half, and when the spots
-    do not tell: they cannot be read, or the two channels are not apart.
+    do not tell: they cannot be read, or the middle of the frame, where a native fit cuts it,
+    does not part the two channels.
     """
     if summary.registration_source == "native":
         return None
+    import h5py
+
+    from tether.io.generations import movie_row_index
+    from tether.io.schema import TABLE
     from tether.services.movies import read_project_movies
 
     try:
         movies = read_project_movies(summary.output_path).movies
+        with h5py.File(summary.output_path, "r") as f:
+            row = f["movies"][TABLE][movie_row_index(f, summary.movie_id)]
     except (OSError, KeyError, ValueError):
         return None
     spots = next(
@@ -3004,9 +3011,11 @@ def mapped_acceptor_half(summary: ExtractionSummary) -> str | None:
     # The channels are apart along the axis on which the acceptor lies farthest from its donor.
     apart = abs((acceptor - donor).mean(axis=0))
     axis, names = (0, ("left", "right")) if apart[0] > apart[1] else (1, ("top", "bottom"))
-    if acceptor[:, axis].max() < donor[:, axis].min():
+    # A native fit cuts an even number of pixels in two; pixel centres count from 0.
+    middle = int(row["width" if axis == 0 else "height"]) // 2 - 0.5
+    if acceptor[:, axis].max() < middle < donor[:, axis].min():
         return names[0]
-    if acceptor[:, axis].min() > donor[:, axis].max():
+    if donor[:, axis].max() < middle < acceptor[:, axis].min():
         return names[1]
     return None
 
@@ -3054,7 +3063,8 @@ def swapped_remedy(
         else:
             native = (
                 f"set {half} to the half where the Movie panel of Curate shows the acceptor "
-                "spots of this movie"
+                "spots of this movie. If that half has donor spots too, set "
+                f"{OPTION_TEXTS['channel_layout'].label} to top-bottom or rectangles instead"
             )
         change = f"{wrong}. Or choose {_SOURCE_LABELS['native']} in Registration and {native}"
     elif layout is None:

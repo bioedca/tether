@@ -1329,22 +1329,33 @@ def _spots_movie(donor_xy, acceptor_xy):
         # One molecule, whose acceptor is a little to the side in the other half.
         ([[10, 60]], [[10.4, 12]], "top", "to top-bottom and Donor half of the layout to top. "),
         ([[10, 12]], [[9.6, 60]], "bottom", "Channel layout to top-bottom and Donor half of the "),
-        # Channels that are not apart, and a movie with no spots, name no half.
+        # The frame is 96 x 64 px. Two parts on one side of its middle are not its halves, nor
+        # are channels that are not apart. Nothing is named then, as for a movie with no spots.
+        ([[8, 12]], [[30, 12]], None, "set Channel layout to top-bottom or rectangles instead"),
+        ([[60, 12]], [[85, 12]], None, "set Channel layout to top-bottom or rectangles instead"),
+        ([[10, 8]], [[10, 24]], None, "If that half has donor spots too, set Channel layout"),
         ([[10, 12], [50, 12]], [[40, 12], [80, 12]], None, "Movie panel of Curate shows the acc"),
         ([], [], None, "set Donor half to the half where the Movie panel of Curate shows the acc"),
     ],
 )
 def test_the_remedy_beside_a_map_names_the_half_of_its_acceptor(
-    monkeypatch, source, donor, acceptor, half, given
+    monkeypatch, tmp_path, source, donor, acceptor, half, given
 ) -> None:
     """Donor half is for a native fit, and a map names no option: its spots tell (#2650)."""
     from types import SimpleNamespace
 
+    import h5py
+
     from tether.services import movies
+
+    project = tmp_path / "x.tether"
+    with h5py.File(project, "w") as f:
+        row = np.array([(b"m", *_SHAPE)], [("movie_id", "S1"), ("height", "i4"), ("width", "i4")])
+        f["movies/table"] = row
 
     found = SimpleNamespace(movies=(_spots_movie(donor, acceptor),))
     monkeypatch.setattr(movies, "read_project_movies", lambda _path: found)
-    summary = _swapped_summary(source)
+    summary = dataclasses.replace(_swapped_summary(source), output_path=project)
     assert ex.mapped_acceptor_half(summary) == half
     assert ex.mapped_acceptor_half(dataclasses.replace(summary, movie_id="another")) is None
     remedy = ex.swapped_remedy(summary, donor_side="left", map_file="beads.npz", acceptor_half=half)

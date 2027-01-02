@@ -428,9 +428,11 @@ The warning then gives two ways. Use one of them:
 - Use no map. In **Registration**, choose **Native fit from the movie's own spots**. Then set
   **Donor half** to the side that the line gives. That is the half where the map put the
   acceptor. The channels of some maps are one above the other. The line then names **Channel
-  layout** and **Donor half of the layout** instead. If Tether cannot read the half from the
-  spots, the line sends you to the **Movie** panel of Curate. Look there for the half with the
-  acceptor spots of this movie.
+  layout** and **Donor half of the layout** instead.
+
+If Tether cannot tell the half from the spots, the line sends you to the **Movie** panel of Curate.
+Look there for the half with the acceptor spots of this movie. When both channels are in one half,
+no **Donor half** parts them. Then set **Channel layout** to top-bottom or rectangles.
 
 ### Correct a movie whose halves are swapped
 
