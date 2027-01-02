@@ -2620,7 +2620,9 @@ tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--se
    Tether refuses the composition.
 2. **An analysis set.** The series of every molecule becomes the whole version. Another series
    becomes the series of the version that has the name of its selection, such as a condition. When
-   there is none, it becomes the one that has its own name. The project must own the set. The command also stores a
+   there is none, it becomes the one that has its own name. A version that an earlier Tether froze
+   can have two series with that label. Tether then draws neither: freeze the set again. The project
+   must own the set. The command also stores a
    [result snapshot](reference/exports.md#a-figure-with-its-result-snapshot) in the project, so it
    needs the writer lock. Without `--set`, the command writes nothing to the project.
 3. **A set with molecules of several projects.** A figure
@@ -2673,7 +2675,7 @@ each figure its own name.
   project is locked, or its data are not those of the version.
 - `2`: Tether refused before any write. The file is not a composition, or the project cannot be
   found. Or a file exists and `--force` is not given. Or the output gives no format. Or the
-  analysis set has no such version or series.
+  analysis set has no such version or series, or the version has two series with that label.
 
 ### Example — draw one composition for two projects
 
@@ -3789,6 +3791,21 @@ writes nothing and names that version.
 
 Tether refuses a set that cannot be analyzed, and it prints each reason. For example, a kinetic set
 needs one frame time for all its movies. `tether set show` gives the reasons before the freeze.
+
+**Each series needs its own label.** A figure takes a series of a version by its label. The label of
+a condition group is its name. The label of a condition in no group is its condition ID, and in a
+set of several projects also the reference of its project. So a freeze is refused when a group has
+the name of a condition that is not in it. To repair the set, take the conditions out of the group
+and put them in a group with another name:
+
+```console
+$ tether set group day1.tether "WT 35 pM" WT --condition mutant --remove
+day1.tether: 'WT 35 pM': the group 'WT' has 0 condition(s)
+  revision 7, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set group day1.tether "WT 35 pM" "all mutants" --condition mutant
+day1.tether: 'WT 35 pM': the group 'all mutants' has 1 condition(s)
+  revision 8, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+```
 
 A new version makes the fits and the results of the earlier versions stale.
 
