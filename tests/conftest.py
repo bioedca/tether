@@ -151,7 +151,13 @@ def qapp(qapp, request: pytest.FixtureRequest):
     it on the same worker had installed it. Without it, Windows draws the panel in its own style,
     whose sizes differ. ``qtbot`` asks for this fixture too. The first call in a process does the
     work, and each later one returns at once.
+
+    The plots that a test makes have the layout guard of the running program too (#2483), so
+    the collector does not end the process when it frees one.
     """
+    from tether.gui.app import install_layout_guard
+
+    install_layout_guard()
     if request.node.nodeid.partition("[")[0] not in _START_WITHOUT_THE_THEME:
         from tether.gui import theme
 
@@ -359,8 +365,14 @@ def _delete_what_the_test_scheduled() -> None:
         core.QCoreApplication.sendPostedEvents(None, core.QEvent.Type.DeferredDelete.value)
 
 
+#: The items that Qt can make by itself, as ``QListWidget.addItem("text")`` does.
+_ITEMS = frozenset({"QListWidgetItem", "QTableWidgetItem", "QTreeWidgetItem"})
+
+
 def _release_the_accessibility_objects() -> None:
     """Take each accessibility object that Python still holds out of the binding's table (#2359).
+
+    It does the same with each item of a list, a table or a tree that Qt made (#2795).
 
     ``QAccessible.queryAccessibleInterface`` returns an object that Qt owns and deletes with its
     widget. PySide6 is not told, so while Python holds the object, its address stays in the table
@@ -370,6 +382,9 @@ def _release_the_accessibility_objects() -> None:
     A test that keeps the object only in a local variable can hold it too. When matplotlib draws
     a plot while the test waits, its text parser leaves exceptions in reference cycles. Their
     frames lead back to the frame of the test, so its variables live until the collector runs.
+
+    The same holds for an item that Qt made. An item that Python made stays in the table: PySide6
+    is told when Qt deletes that one.
     """
     binding = sys.modules.get("shiboken6")
     gui = sys.modules.get("PySide6.QtGui")
@@ -379,10 +394,12 @@ def _release_the_accessibility_objects() -> None:
     # A session holds thousands of wrappers of few classes, so the classes are read first.
     classes = set(map(type, wrappers))
     ours = {one for one in classes if issubclass(one, gui.QAccessibleInterface)}
-    if not ours:
+    items = {one for one in classes if one.__name__ in _ITEMS}
+    if not ours and not items:
         return
     for wrapper in wrappers:
-        if type(wrapper) in ours:
+        kind = type(wrapper)
+        if kind in ours or (kind in items and not binding.createdByPython(wrapper)):
             binding.invalidate(wrapper)
 
 

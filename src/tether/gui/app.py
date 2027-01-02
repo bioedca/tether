@@ -66,6 +66,7 @@ __all__ = [
     "build_parser",
     "create_shell",
     "install_file_open_handler",
+    "install_layout_guard",
     "install_wheel_guard",
     "main",
     "make_application",
@@ -87,6 +88,7 @@ turned over it without the zoom key (#1943). Qt reads the Command key of macOS a
 _HINT_SHOWN = "tetherWheelHintShown"
 _GUARD_NAME = "tetherWheelGuard"
 _HINT_MS = 6000
+_LAYOUT_GUARD = "tetherLayoutGuard"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -442,6 +444,54 @@ def install_wheel_guard(app: Any) -> Any:
     guard.setObjectName(_GUARD_NAME)
     app.installEventFilter(guard)
     return guard
+
+
+def install_layout_guard() -> None:
+    """Keep the garbage collector from freeing a layout that Qt still uses (#2483).
+
+    When the collector clears the Python object of a layout or of a layout item, PySide6
+    6.11.1 deletes the C++ object too, also where a widget or a layout still points at it. Qt
+    does not notice, because ``QSpacerItem`` and ``QGraphicsLayout`` are no ``QObject``. The
+    next part of that widget that is deleted then reads freed memory, and Tether ends with a
+    segmentation fault. It happens only when the collector comes to the layout before its
+    owner, so it comes and goes. Each plot of pyqtgraph has one object of each kind.
+
+    This gives the ``QtWidgets`` of ``pyqtgraph.Qt`` two subclasses that the collector cannot
+    catch so. pyqtgraph and Tether make theirs from there. ``PySide6.QtWidgets`` is unchanged.
+
+    * **The spacer** is held by one more reference for as long as the C++ spacer lives, and the
+      collector clears only what nothing else refers to.
+    * **The grid layout of a graphics widget** refers to the items in it, so a reference to it
+      would keep each closed plot. Python calls every ``__del__`` of its garbage before it
+      clears any of it, so there the widget lets go of its layout while both are whole.
+
+    Call it before the first plot is made. A second call changes nothing.
+    """
+    from pyqtgraph.Qt import QtWidgets
+    from shiboken6 import isValid
+
+    if getattr(QtWidgets, _LAYOUT_GUARD, False):
+        return
+    held: list[Any] = []
+
+    class QSpacerItem(QtWidgets.QSpacerItem):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            held[:] = [spacer for spacer in held if isValid(spacer)]
+            held.append(self)
+
+    class QGraphicsGridLayout(QtWidgets.QGraphicsGridLayout):
+        def __del__(self) -> None:
+            if not isValid(self):  # Qt has deleted it with its widget
+                return
+            owner, widget = self.parentLayoutItem(), QtWidgets.QGraphicsWidget
+            # pyqtgraph keeps the layout as an attribute with the name of the method of Qt.
+            if isinstance(owner, widget) and widget.layout(owner) is self:
+                owner.setLayout(None)
+
+    QtWidgets.QSpacerItem = QSpacerItem
+    QtWidgets.QGraphicsGridLayout = QGraphicsGridLayout
+    setattr(QtWidgets, _LAYOUT_GUARD, True)
 
 
 def make_application() -> Any:
