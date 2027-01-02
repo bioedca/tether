@@ -246,9 +246,9 @@ def record_approval(
     raise ``ValueError``.
 
     The call waits while another thread of this process writes to the project under its
-    transition lock, as the store of a scan fit or the selection of the active fit does.
-    Such a write replaces the project with a changed copy, and an approval that landed after
-    the copy was made would be lost (#2407). A thread that has that lock already can call this.
+    transition lock, as each staged write does, such as the store of a fit (#2482). Such a
+    write replaces the project with a changed copy, and an approval that landed after the
+    copy was made would be lost (#2407). A thread that has that lock already can call this.
 
     HDF5 does not open a file to write while this process has it open to read. When another
     thread reads the project, the call tries again. A refusal 5 s or more after the first one

@@ -13,7 +13,7 @@ The acceptance criteria of #957, one test or more each:
 * the citation text of the data set can be read from the record.
 
 And from #1996: a write that started under one lock session stores nothing when that session
-ended before the replace.
+ended before the replace. From #2482: an approval that another thread records beside a write stays.
 
 Headless, and no test reaches the network: the drafts and publications are the dataclasses
 of the Zenodo client, made by hand. Each test reads the project file back.
@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,7 @@ from tether.io.schema import (  # noqa: E402
 from tether.project import (  # noqa: E402
     Project,
     _guarded_publish,
+    approvals,
     lock,
 )
 from tether.project import deposits as dp  # noqa: E402
@@ -94,6 +96,41 @@ def _publish(project: Project, deposit_id: int = 101, **kwargs: object) -> dp.De
         creators=AUTHORS,
         publication_date="2026-12-12",
     )
+
+
+class ApprovalBeside:
+    """Another thread that records one approval while a staged write of ``project`` runs (#2482).
+
+    ``project`` holds the writer lock. Each wait has a limit, so no failure hangs the test.
+    """
+
+    def __init__(self, project: Project) -> None:
+        report = project.path.with_name("map.json")
+        report.write_text("{}", encoding="utf-8")
+        self._path = project.path
+        self._thread = threading.Thread(
+            target=approvals.record_approval,
+            args=(project,),
+            kwargs={
+                "step": "map.accept",
+                "subject": "map-0",
+                "by": "person",
+                "actor": "B",
+                "report": report,
+            },
+            daemon=True,
+        )
+
+    def record(self) -> None:
+        """Start it in the middle of the write: it returns now, or it waits for the publish."""
+        self._thread.start()
+        self._thread.join(timeout=0.3)
+
+    def assert_kept(self) -> None:
+        """The approval was recorded, and the project that the write published holds it."""
+        self._thread.join(timeout=10)
+        assert not self._thread.is_alive()
+        assert [a.subject for a in approvals.read_approvals(self._path)] == ["map-0"]
 
 
 # --- the table ------------------------------------------------------------------------------
@@ -439,3 +476,14 @@ def test_a_sandbox_deposit_is_marked_and_never_a_publication(project: Project) -
         ("sandbox", False),
         ("production", True),
     ]
+
+
+# --- a write beside another thread (#2482) ----------------------------------------------------
+
+
+def test_an_approval_that_another_thread_records_during_a_deposit_write_stays(
+    project: Project,
+) -> None:
+    beside = ApprovalBeside(project)
+    dp._write(project, lambda _table: beside.record())
+    beside.assert_kept()

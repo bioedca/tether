@@ -442,6 +442,14 @@ def guarded_project_write(
     publish. This lets one staged sibling span several dependent writers (the batch
     correct stage) instead of each writer copying and publishing the whole project on
     its own.
+
+    A guarded write holds the transition lock of the project from before the copy until the
+    publish has ended (#2482, ADR-0112), so a row that another thread of this process writes
+    under that lock, such as an approval, is in the copy or comes after the publish. The
+    lock is reentrant: a caller can hold it already. It is taken before
+    ``WINDOW_WRITE_GUARD`` and before [`holding`][tether.project.lock.holding], so the caller
+    holds neither of them. Compute a long result before the block, because the other thread
+    waits for all of it.
     """
     canonical_path = Path(project_path)
     if write_guard is None:
@@ -454,6 +462,24 @@ def guarded_project_write(
         write_guard()
         return
 
+    from tether.project.correction_states import _transition_lock  # noqa: PLC0415
+
+    with (
+        _transition_lock(canonical_path),
+        _staged_copy(canonical_path, write_guard=write_guard, label=label) as stage,
+    ):
+        yield stage
+
+
+@contextmanager
+def _staged_copy(
+    canonical_path: Path, *, write_guard: Callable[[], None], label: str
+) -> Iterator[Path]:
+    """Yield a guarded sibling copy of the project, and publish it on a clean exit.
+
+    The copy and the publish of [`guarded_project_write`][], which holds the project's
+    transition lock around them.
+    """
     write_guard()
     source_identity = file_identity(canonical_path)
     fd, raw_stage = mkstemp(

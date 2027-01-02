@@ -65,6 +65,7 @@ import math
 import os
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1008,8 +1009,14 @@ def write_idealization_model(
     names no owner to hold: the guard still runs, and a guard that passes anyway is refused
     with [`LockError`][tether.project.lock.LockError]. A project with no ``<path>.lock``
     has no lock to hold, and publishes on the guard alone.
+
+    A write with a guard holds the transition lock of the project from before the copy until
+    the replace has ended, as ``guarded_project_write`` does (#2482), so the store of a fit
+    loses no approval that another thread records beside it.
     """
     import h5py
+
+    from tether.project.correction_states import _transition_lock
 
     _refuse_candidate_name(model_name)
     n = len(molecule_keys)
@@ -1060,58 +1067,60 @@ def write_idealization_model(
         condition=condition,
     )
     canonical_path = Path(path)
-    guarded_stage: Path | None = None
-    write_path = canonical_path
-    if write_guard is not None:
-        write_guard()
-        fd, raw_stage = mkstemp(
-            prefix=f".{canonical_path.name}.",
-            suffix=".idealization.tmp",
-            dir=canonical_path.parent,
-        )
-        os.close(fd)
-        guarded_stage = Path(raw_stage)
-        try:
-            copy2(canonical_path, guarded_stage)
-            write_guard()
-        except Exception:
-            guarded_stage.unlink(missing_ok=True)
-            raise
-        write_path = guarded_stage
-
-    try:
+    # No other thread writes under the transition lock between the copy and the replace (#2482).
+    with nullcontext() if write_guard is None else _transition_lock(canonical_path):
+        guarded_stage: Path | None = None
+        write_path = canonical_path
         if write_guard is not None:
             write_guard()
-        # Before the model: a write in place that stops here leaves a mark too many (#2323).
-        _mark_results_of_replaced_fit(write_path, stored, overwrite, write_guard)
-        with h5py.File(write_path, "r+") as f:
-            parent = f.require_group(IDEALIZATION_GROUP)
-            if model_name in parent and not overwrite:  # re-checked under the write handle
-                raise FileExistsError(
-                    f"/idealization/{model_name} already exists in {canonical_path.name}"
-                )
-            staging = f"{model_name}{_WRITING_SUFFIX}"
-            if staging in parent:
-                del parent[staging]  # clean up a prior aborted write
-            g = parent.create_group(staging)
-            _fill_model_group(g, stored, dtype, extra_attrs)
+            fd, raw_stage = mkstemp(
+                prefix=f".{canonical_path.name}.",
+                suffix=".idealization.tmp",
+                dir=canonical_path.parent,
+            )
+            os.close(fd)
+            guarded_stage = Path(raw_stage)
+            try:
+                copy2(canonical_path, guarded_stage)
+                write_guard()
+            except Exception:
+                guarded_stage.unlink(missing_ok=True)
+                raise
+            write_path = guarded_stage
 
-            # Swap inside the staging project. For a guarded write the canonical
-            # project has not been opened or mutated by this process.
+        try:
             if write_guard is not None:
                 write_guard()
-            if model_name in parent:
-                del parent[model_name]
-            parent.move(staging, model_name)
+            # Before the model: a write in place that stops here leaves a mark too many (#2323).
+            _mark_results_of_replaced_fit(write_path, stored, overwrite, write_guard)
+            with h5py.File(write_path, "r+") as f:
+                parent = f.require_group(IDEALIZATION_GROUP)
+                if model_name in parent and not overwrite:  # re-checked under the write handle
+                    raise FileExistsError(
+                        f"/idealization/{model_name} already exists in {canonical_path.name}"
+                    )
+                staging = f"{model_name}{_WRITING_SUFFIX}"
+                if staging in parent:
+                    del parent[staging]  # clean up a prior aborted write
+                g = parent.create_group(staging)
+                _fill_model_group(g, stored, dtype, extra_attrs)
 
-        if guarded_stage is not None:
-            assert write_guard is not None
-            # The last check and the replace run inside the lock's lifecycle guard (#1862).
-            _replace_project(guarded_stage, canonical_path, write_guard)
-            guarded_stage = None
-    finally:
-        if guarded_stage is not None:
-            guarded_stage.unlink(missing_ok=True)
+                # Swap inside the staging project. For a guarded write the canonical
+                # project has not been opened or mutated by this process.
+                if write_guard is not None:
+                    write_guard()
+                if model_name in parent:
+                    del parent[model_name]
+                parent.move(staging, model_name)
+
+            if guarded_stage is not None:
+                assert write_guard is not None
+                # The last check and the replace run inside the lock's lifecycle guard (#1862).
+                _replace_project(guarded_stage, canonical_path, write_guard)
+                guarded_stage = None
+        finally:
+            if guarded_stage is not None:
+                guarded_stage.unlink(missing_ok=True)
 
 
 def _write_model(
