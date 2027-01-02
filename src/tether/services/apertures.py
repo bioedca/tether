@@ -399,6 +399,9 @@ def write_report(
     text = json.dumps(report_dict(review, molecules), indent=2, allow_nan=False)
     written[0].write_text(text + "\n", encoding="utf-8")
     if png_path is not None:
+        from tether.services.plots import matplotlib_defaults
+
         written.append(Path(png_path))
-        _draw_png(review, frame, written[1])
+        with matplotlib_defaults():  # no matplotlibrc file changes the PNG (#2701)
+            _draw_png(review, frame, written[1])
     return written

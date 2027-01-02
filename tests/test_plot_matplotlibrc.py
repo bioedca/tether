@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A ``matplotlibrc`` file of the computer changes no figure of Analyze and no export (#2652).
+"""A ``matplotlibrc`` file of the computer changes no figure, export or report PNG (#2652, #2701).
 
 Each test reads the files that it compares with ``rc_context(fname=...)``, which starts from
 Matplotlib's defaults as Matplotlib does at its import. So the file of the computer that runs the
@@ -139,6 +139,58 @@ def test_an_export_of_an_analysis_set_writes_the_same_files(files, tmp_path) -> 
     finally:
         owner.release_lock()
     assert written["late"] == written["empty"]
+
+
+def _correction_reports(tmp_path):
+    from test_correction_versions import A, B, _conditions  # noqa: PLC2701
+    from test_project_gamma import _gamma_store  # noqa: PLC2701
+    from tether.project.gamma import compute_gamma
+    from tether.services.correction_evidence import REPORT_KINDS, write_report
+
+    path = tmp_path / "g.tether"
+    _gamma_store(path, n_mol=15, gamma_true=1.2, alpha=0.1)
+    _conditions(path, [A] * 12 + [B] * 3)
+    compute_gamma(path)
+    return lambda out: [p for kind in REPORT_KINDS for p in write_report(path, kind, out / kind)]
+
+
+def _map_report(tmp_path):
+    from test_cli_maps import _beads  # noqa: PLC2701
+    from tether.imaging.map_asset import load_map_asset
+    from tether.services import maps
+
+    source, output = _beads(tmp_path / "b.tif"), tmp_path / "b.npz"
+    evidence = maps.run(maps.MapCreateRequest(source=str(source), output=str(output))).evidence
+    asset = load_map_asset(output)
+
+    def write(out):
+        paths = [out / "b.json", out / "b.png"]
+        maps._write_report(asset, "0" * 64, "b.npz", evidence, *paths)
+        return paths
+
+    return write
+
+
+def _aperture_review(tmp_path):
+    from test_aperture_review import _OPTIONS, _movie  # noqa: PLC2701
+    from tether.services.apertures import review_movie, write_report
+
+    review, frame = review_movie(_movie(tmp_path / "m.tif"), _OPTIONS)
+    return lambda out: write_report(review, frame, out / "r.json", out / "r.png")
+
+
+@pytest.mark.parametrize("report", [_correction_reports, _map_report, _aperture_review])
+def test_a_report_writes_the_same_files(files, tmp_path, report) -> None:
+    """The PNG and the JSON of each report (#2701)."""
+    write, written = report(tmp_path), {}
+    for name, rc in files.items():
+        (tmp_path / name).mkdir()
+        with rc_context(fname=rc):
+            written[name] = {p.name: p.read_bytes() for p in write(tmp_path / name)}
+    assert any(file.endswith(".png") for file in written["empty"])
+    for name in ("table", "late"):
+        differ = [file for file, data in written[name].items() if data != written["empty"][file]]
+        assert differ == [], f"changed by the file {name!r}"
 
 
 def test_the_settings_of_the_process_come_back(project, files, tmp_path) -> None:
