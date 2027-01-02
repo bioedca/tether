@@ -1889,7 +1889,8 @@ When the rule does not approve, `otherwise` decides. `stop` stops the run with e
 `fail` goes on with the other conditions, and then the step fails. `apparent` keeps the molecules
 of that condition at apparent E, and the output says so. No factor of that condition is then
 confirmed, so Tether makes no correction version of the project.
-The step fails instead when molecules of the condition carry a manual α or γ, for example from
+
+With `apparent`, the step fails when molecules of the condition carry a manual α or γ, for example from
 `tether correct override`. Confirm the α of that condition yourself.
 
 With no policy, the run prints a `tether correct bleedthrough` command in place of `tether approve`.
