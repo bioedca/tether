@@ -33,7 +33,7 @@ pytest.importorskip("tifffile")
 import numpy as np  # noqa: E402
 import tifffile  # noqa: E402
 
-from _gui_harness import needs_gl, needs_qt  # noqa: E402
+from _gui_harness import needs_gl, needs_qt, tab_stops  # noqa: E402
 from tether.gui import extraction as ex  # noqa: E402
 from tether.imaging.layout import ChannelLayout  # noqa: E402
 from tether.imaging.side_check import DonorSideCheck  # noqa: E402
@@ -661,6 +661,22 @@ def _table(section) -> list[tuple[str, str, str]]:
 def test_the_page_has_every_form_row_and_shows_every_stage(page) -> None:
     assert set(page.fields) == {spec.name for spec in sp.FORM_FIELDS}
     assert _table(page) == [(name, ex.NOT_RUN_YET, "") for name in STAGES]
+
+
+@pytest.mark.gui
+@needs_qt
+def test_tab_and_shift_tab_leave_the_table_of_the_stages(page, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    with qtbot.waitActive(page.widget):
+        page.widget.show()
+        page.widget.activateWindow()
+    table = page.stage_table
+    stops = tab_stops(qtbot, table, QtCore.Qt.Key.Key_Tab)
+    assert page._view_combo in stops  # Overlay, which comes after the table
+    assert tab_stops(qtbot, table, QtCore.Qt.Key.Key_Backtab) == stops[::-1]
+    qtbot.keyClick(table, QtCore.Qt.Key.Key_Down)
+    assert table.currentRow() == 1
 
 
 @pytest.mark.gui

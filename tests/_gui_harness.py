@@ -54,6 +54,7 @@ __all__ = [
     "needs_qt",
     "section_marks",
     "section_params",
+    "tab_stops",
 ]
 
 #: Whether the Qt stack of the shell is importable. ``find_spec`` only locates the packages.
@@ -112,6 +113,25 @@ def build_project(
     uri = str(MOVIE_FIXTURE) if movie else ""
     project, _keys = build_store_with_channels(tmp_path, donor, acceptor, name=name, uri=uri)
     return project
+
+
+def tab_stops(qtbot: Any, table: Any, key: Any) -> list[Any]:
+    """The controls that ``key`` goes to from ``table``, in order, until it is back there.
+
+    With a current cell, a table that keeps Tab moves to the next cell and stays the focus.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    table.setFocus()
+    table.setCurrentCell(0, 0)
+    seen = [table]
+    while True:
+        qtbot.keyClick(seen[-1], key)
+        focus = QtWidgets.QApplication.focusWidget()
+        if focus is table:
+            return seen[1:]
+        assert focus not in seen, f"the focus went back to {focus!r} and not to the table"
+        seen.append(focus)
 
 
 class SectionShells:
