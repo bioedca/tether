@@ -784,9 +784,10 @@ run the same command again, it does only the stages that are not complete.
 ```text
 tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
              [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
-             [--tmap PATH] [--tdat PATH] [--frame-steps STEPS]
+             [--tmap PATH] [--map PATH] [--tdat PATH] [--frame-steps STEPS]
              [--map-frame-steps STEPS] [--donor-recipe RECIPE]
-             [--acceptor-recipe RECIPE] [--profile PATH] [--policy {warn,fail}]
+             [--acceptor-recipe RECIPE] [--condition NAME] [--frame-time SECONDS]
+             [--profile PATH] [--policy {warn,fail}]
              [--colocalization {partner-in-both,donor-anchored}]
              [--channel-layout {side-by-side,top-bottom,rectangles}]
              [--layout-donor {left,right,top,bottom}] [--donor-rect Y1,X1,Y2,X2]
@@ -805,12 +806,15 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 | `--dry-run` | off | Print each movie, its output project and what the run would do with it, then exit `0` (note 1). |
 | `-d OUT_DIR`, `--out-dir OUT_DIR` | *(this or `--into`)* | The directory for the per-movie `.tether` projects. Tether creates it if it is absent. |
 | `--into PROJECT.tether` | *(this or `--out-dir`)* | Append every movie to this one project. The first movie creates the project if it is absent (note 2). |
-| `--tmap PATH` | none | A shared imported Deep-LASI `.tmap`, applied to every movie. |
+| `--tmap PATH` | none | A shared imported Deep-LASI `.tmap`, applied to every movie. You cannot give it with `--map`. |
+| `--map PATH` | none | A shared Tether `.npz` [map file](#reuse-a-map-file), applied to every movie in place of a native fit. You cannot give it with `--tmap` or a layout (note 10). |
 | `--tdat PATH` | none | A shared Deep-LASI `.tdat` detection configuration, applied to every movie. It sets only the detection mode and the detection threshold (note 3). |
 | `--frame-steps STEPS` | the map's default | One value of [frame steps](#frame-steps-turn-the-frame-before-the-split) for every movie. It replaces the default of the map, and `none` is no steps. |
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`. |
-| `--donor-recipe RECIPE` | none | One donor channel [recipe](#channel-recipes-turn-one-channel-after-the-split) for every movie. Beside `--tmap` it may only turn and flip the channel. |
+| `--donor-recipe RECIPE` | none | One donor channel [recipe](#channel-recipes-turn-one-channel-after-the-split) for every movie. Beside `--tmap` or `--map` it may only turn and flip the channel. |
 | `--acceptor-recipe RECIPE` | none | One acceptor channel recipe for every movie. |
+| `--condition NAME` | the file name's | The name of the condition of every movie that the run extracts (note 11). |
+| `--frame-time SECONDS` | none | The seconds per frame of each movie whose file records none. A movie whose file records one keeps it (note 11). |
 | `--profile PATH` | none | Extract every movie with the options of an [extraction profile](#extraction-profiles). You cannot give it with `--colocalization` or a layout option (note 4). |
 | `--policy {warn,fail}` | `warn` | The over-gate registration policy. `warn` keeps an over-gate movie with a flag, and `fail` records its extract stage as failed (note 5). |
 | `--colocalization {partner-in-both,donor-anchored}` | `partner-in-both` | The colocalization rule of the extraction of each movie. See [`tether extract`](#choose-the-colocalization-rule). |
@@ -855,6 +859,12 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 9. The run goes on with the other movies. Tether refuses a name that is not a reader before the
    run, with exit code `2`. See
    [Movie pairs and the reader in a batch](#movie-pairs-and-the-reader-in-a-batch).
+10. Each movie gets the same registration as from `tether extract --map`. The map file splits the
+    frame at its own crops. A movie that the map file does not fit fails its extract stage, and
+    the run goes on. `tether batch` has no `--optics`, so it does not compare the optics text of
+    the map file with the movies.
+11. Both values mean the same as for `tether extract`. They go to each movie that the run
+    extracts. A movie that the run skips keeps the condition and the frame time that it has.
 
 **When no sidecar is found at startup, the run *defers* idealization.** Extraction and correction
 still happen for every movie. With `--no-defer`, the idealize stage of each movie fails on its
@@ -1119,7 +1129,9 @@ The settings also say how Tether would extract each movie:
 
 - `channel-layout` gives the split. Without a layout, `donor-side` follows it. A half layout
   adds its `donor` half, and a `rectangles` layout adds `donor-rect` and `acceptor-rect`. With
-  `--tmap`, the split reads `from .tmap`, because the `.tmap` holds its own crops.
+  `--tmap`, the split reads `from .tmap`, because the `.tmap` holds its own crops. With `--map`,
+  it reads `from map file`.
+- `map`, `condition` and `frame-time` are there only when you gave them.
 - `detection-mode` and `detection-threshold` follow. The threshold reads `mode default` when the
   profile leaves it `null`. Both read `from .tdat` when `--tdat` supplies them.
 
@@ -1144,8 +1156,9 @@ to skip or resume a checkpoint that the run refuses. The same movie moved to ano
 keeps its plan.
 
 The dry run reports a refusal to start as the run would, with exit code `2`. A movie argument
-that gives no movie is one refusal. A profile `channel_layout` beside `--tmap` is another,
-because the `.tmap` splits each frame at its own crops. The dry run only looks for the sidecar
+that gives no movie is one refusal. `--tmap` beside `--map` is another. A profile
+`channel_layout` beside either of them is a third, because each of them splits the frame at its
+own crops. The dry run only looks for the sidecar
 interpreter. The real run also starts it once before the first movie.
 
 ### Progress while the batch runs
@@ -5231,7 +5244,9 @@ list of these requests.
     - invalid sidecar-supervision values or extraction options,
     - a `--profile` that could not be used,
     - `--tdat` beside a detection choice,
-    - `--tmap` beside a profile `channel_layout`,
+    - `--tmap` beside `--map`,
+    - `--tmap` or `--map` beside a layout option or a profile `channel_layout`,
+    - a `--condition` or a `--frame-time` that Tether cannot record,
     - a movie argument that gives no movie,
     - two input movies that no folder name tells apart.
 5. `tether export` refuses to start for these reasons:

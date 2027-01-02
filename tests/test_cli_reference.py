@@ -52,7 +52,7 @@ PAGE = Path(__file__).resolve().parents[1] / "docs" / "cli.md"
 _EXPECTED_OPTION_COUNTS = {
     "extract": 32,
     "reextract": 10,
-    "batch": 28,
+    "batch": 31,
     "import": 19,
     "map create": 14,
     "map check": 3,
