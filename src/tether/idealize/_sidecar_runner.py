@@ -66,11 +66,35 @@ _DISPATCH = {
     # (ADR-0090). ``None`` routes it to `run_vbfret_per_trace`, which calls the step tMAVEN's
     # own "vb GMM + vb HMM" and "kmeans + vb HMM" models start with.
     "vbfret": (None, "modeler.vbhmm.nstates"),
+    # The other modelers of tMAVEN's menu (issue #936, ADR-0185). A plain threshold takes no
+    # number of states. The number of the two that end in a threshold is that of the HMM before
+    # it: the threshold always leaves two states.
+    "threshold": ("run_threshold", None),
+    "kmeans": ("run_kmeans", "modeler.kmeans.nstates"),
+    "mlgmm": ("run_mlgmm", "modeler.mlgmm.nstates"),
+    "kmeans_mlhmm": ("run_kmeans_mlhmm", "modeler.mlhmm.nstates"),
+    "threshold_vbhmm": ("run_threshold_vbhmm", "modeler.vbhmm.nstates"),
+    "threshold_vbconhmm": ("run_threshold_vbconhmm", "modeler.vbconhmm.nstates"),
+    # Per-trace maximum-likelihood HMM: its menu entry is commented out too, so
+    # `run_mlhmm_per_trace` calls the step that "mlHMM -> K-means" starts with.
+    "mlhmm": (None, "modeler.mlhmm.nstates"),
 }
 
 #: The ``type`` the per-trace vbFRET model is written with. It is the name the commented-out
 #: ``run_vbhmm_modelselection`` of the pinned tMAVEN gives the same model.
 PER_TRACE_VBFRET_TYPE = "vb HMM_model selection"
+#: The same for the per-trace maximum-likelihood HMM, from the commented-out ``run_mlhmm``.
+PER_TRACE_MLHMM_TYPE = "ml HMM"
+
+#: The keys whose fit is refused when one of its shared states has no frame (`require_states`).
+_NEED_EVERY_STATE = (
+    "threshold",
+    "kmeans",
+    "mlgmm",
+    "kmeans_mlhmm",
+    "threshold_vbhmm",
+    "threshold_vbconhmm",
+)
 
 
 def seed_random_streams(seed):
@@ -147,7 +171,6 @@ def run_vbfret_per_trace(maven):
     (there is no ensemble state), with the ``idealized`` path of every trace and one
     ``trace_level`` entry per trace carrying that trace's own means and ELBO history.
     """
-    import numpy as np
     from tmaven.controllers.modeler.hmm_vb import tracelevel_vbhmm_modelselection
 
     modeler = maven.modeler
@@ -169,9 +192,48 @@ def run_vbfret_per_trace(maven):
         data.post_list,
         dtype,
     )
+    _set_per_trace_model(modeler, PER_TRACE_VBFRET_TYPE, nstates, trace_level, idealized, ran)
+
+
+def run_mlhmm_per_trace(maven):
+    """Fit tMAVEN's maximum-likelihood HMM to every kept trace and make it the active model.
+
+    Each trace gets its own HMM with ``nstates`` states, fitted by expectation-maximization from
+    a k-means start. The fit is ``tmaven.controllers.modeler.hmm_ml.tracelevel_mlhmm`` of the
+    pinned build, called exactly as its "mlHMM -> K-means" model calls it, with nothing fitted on
+    top (issue #936). The model is assembled as the commented-out ``run_mlhmm`` of that build
+    assembles it, in the form that `run_vbfret_per_trace` describes.
+    """
+    from tmaven.controllers.modeler.hmm_ml import tracelevel_mlhmm
+
+    modeler = maven.modeler
+    dtype = maven.prefs["modeler.dtype"]
+    success, keep, y = modeler.get_traces(dtype)
+    if not success:
+        raise RuntimeError("tMAVEN returned no traces to fit")
+    nstates = int(maven.prefs["modeler.mlhmm.nstates"])
+    data = maven.data
+    trace_level, idealized, ran = tracelevel_mlhmm(
+        y,
+        keep,
+        nstates,
+        modeler.get_model_specs(),
+        data.nmol,
+        data.nt,
+        data.pre_list,
+        data.post_list,
+        dtype,
+    )
+    _set_per_trace_model(modeler, PER_TRACE_MLHMM_TYPE, nstates, trace_level, idealized, ran)
+
+
+def _set_per_trace_model(modeler, model_type, nstates, trace_level, idealized, ran):
+    """Make a container of per-trace models, with no ensemble state, the active model."""
+    import numpy as np
+
     empty = np.full(nstates, np.nan)
     result = modeler.model_container(
-        type=PER_TRACE_VBFRET_TYPE,
+        type=model_type,
         nstates=nstates,
         mean=empty.copy(),
         var=empty.copy(),
@@ -179,9 +241,48 @@ def run_vbfret_per_trace(maven):
     )
     result.idealized = idealized
     result.ran = ran
-    result.dtype = dtype
+    result.dtype = modeler.maven.prefs["modeler.dtype"]
     result.trace_level = trace_level
     modeler.model = result
+
+
+#: The routine of each key that has no tMAVEN method of its own.
+_PER_TRACE = {"vbfret": run_vbfret_per_trace, "mlhmm": run_mlhmm_per_trace}
+
+
+def require_states(model):
+    """Refuse a fit in which a shared state has no frame (issue #936).
+
+    tMAVEN gives such a state a mean of NaN and then assigns frames to it. It happens when each
+    value is on one side of the threshold, and when more states are asked for than the data has.
+    """
+    import numpy as np
+
+    mean = np.asarray(model.mean, dtype="float64")
+    var = np.asarray(model.var, dtype="float64")
+    empty = int(np.sum(~(np.isfinite(mean) & np.isfinite(var))))
+    if not empty:
+        return
+    threshold = getattr(model, "threshold", None)
+    if threshold is not None:
+        raise RuntimeError(
+            f"every value is on one side of the threshold {threshold:g}, so one of the two states "
+            "has no frame: choose another threshold"
+        )
+    raise RuntimeError(f"{empty} of the {mean.size} states have no frame: fit fewer states")
+
+
+def make_exportable(model):
+    """Turn the consensus model inside a threshold fit into what tMAVEN's exporter writes.
+
+    ``run_threshold_vbconhmm`` of the pinned build keeps the whole consensus VB-HMM in
+    ``consensusmodel`` as an object, and ``export_result_to_hdf5`` stops at it with a
+    ``TypeError``. As a mapping it goes to a group of that name, as tMAVEN's own
+    ``convert_to_dict`` and exporter do with the models of ``trace_level`` (issue #936).
+    """
+    stage = getattr(model, "consensusmodel", None)
+    if stage is not None and not isinstance(stage, dict):
+        model.consensusmodel = stage.convert_to_dict()
 
 
 def vbgmm_lower_bound(x, r, a, b, m, beta, alpha, a0, b0, m0, beta0, alpha0):
@@ -432,13 +533,16 @@ def run(
 
     started = time.perf_counter()
     if method_name is None:
-        run_vbfret_per_trace(maven)
+        _PER_TRACE[model_type](maven)
     else:
         getattr(maven.modeler, method_name)()
     seconds = time.perf_counter() - started
     model = maven.modeler.model
     if model is None:
         raise RuntimeError("idealization produced no model (no usable traces?)")
+    if model_type in _NEED_EVERY_STATE:
+        require_states(model)
+    make_exportable(model)
 
     if os.path.exists(model_out):
         os.remove(model_out)
@@ -449,7 +553,7 @@ def run(
         "nmol": nmol,
         "nt": nt,
         "model_type": model_type,
-        "method": method_name or "run_vbfret_per_trace",
+        "method": method_name or _PER_TRACE[model_type].__name__,
         "result_type": str(model.type),
         "nstates": int(model.nstates),
         "model_out": os.path.abspath(model_out),

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from _sidecar_gate import SIDECAR, requires_sidecar
-from tether.analysis.capabilities import model_family
+from tether.analysis.capabilities import FAMILIES, model_family
 from tether.idealize import run_vbfret
 
 pytestmark = pytest.mark.sidecar
@@ -19,7 +19,11 @@ pytestmark = pytest.mark.sidecar
 SMD = Path(__file__).parent / "fixtures" / "smd_4mol.hdf5"
 
 
-@pytest.fixture(params=["vbconhmm", "ebhmm", "vbgmm_vbhmm", "kmeans_vbhmm", "vbfret", "vbgmm"])
+#: The keys whose fits give each trace states of its own.
+EACH_TRACE = ("vbfret", "mlhmm")
+
+
+@pytest.fixture(params=[family.keys[0] for family in FAMILIES])
 def key(request) -> str:
     """One sidecar key of each family. A fixture, because the gate's stand-in takes no argument."""
     return request.param
@@ -35,6 +39,10 @@ def test_the_record_is_what_tmaven_writes(tmp_path, key) -> None:
     family = model_family(key)
     assert model.model_type == family.tmaven_type
     assert (model.tmatrix is not None) is family.transition_output
-    # vbFRET keeps the score of each trace, so its model has no one score.
-    assert (model.elbo is not None) is (family.score.startswith("ELBO") and key != "vbfret")
-    assert np.isfinite(np.asarray(model.variances)).all() == (key != "vbfret")
+    # A fit of each trace has the score of each trace, and a threshold keeps the ELBO of the
+    # consensus VB-HMM before it, so their models have no score of their own.
+    own = key not in (*EACH_TRACE, "threshold_vbconhmm")
+    assert (model.elbo is not None) is (family.score.startswith("ELBO") and own)
+    assert (model.log_likelihood is not None) is (family.score == "log-likelihood" and own)
+    assert (model.consensus is not None) is (key == "threshold_vbconhmm")
+    assert np.isfinite(np.asarray(model.variances)).all() == (key not in EACH_TRACE)

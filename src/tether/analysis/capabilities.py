@@ -7,8 +7,7 @@ population of each state, but it assigns each frame on its own, so it has no ord
 path, and a dwell time or a transition read from it is an artifact of that assignment
 (PRD §7.4, diagram G04). This module holds:
 
-* [`FAMILIES`][]: one [`ModelFamily`][] record for each family that the sidecar runs, and for
-  the two tMAVEN mixtures that only a hand-off import can bring in;
+* [`FAMILIES`][]: one [`ModelFamily`][] record for each family that the sidecar runs;
 * [`missing_requirement`][]: the routing rule. For a fit and an output it returns ``None``
   (available) or the requirement that is missing, in the words a refusal shows;
 * [`missing_frame_interval`][]: the rule for the unit of a rate. A rate in s⁻¹ needs a
@@ -73,12 +72,12 @@ class ModelFamily:
     title
         The name of the family.
     keys
-        The sidecar keys that run it. Empty for a family that only an import can bring in.
+        The sidecar keys that run it.
     tmaven_type
         The type name that tMAVEN writes in the model file.
     state_path
-        Whether each molecule has an ordered state path. A mixture assigns each frame on its
-        own, so its assignments are not one.
+        Whether each molecule has an ordered state path. A mixture, K-means and a threshold on
+        the data assign each frame on its own, so their assignments are not one.
     transition_output
         Whether the fit has a matrix of transitions between states that all its molecules
         share.
@@ -171,7 +170,7 @@ FAMILIES: tuple[ModelFamily, ...] = (
     ),
     ModelFamily(
         title="Maximum-likelihood Gaussian mixture",
-        keys=(),
+        keys=("mlgmm",),
         tmaven_type="ml GMM",
         state_path=False,
         transition_output=False,
@@ -181,11 +180,62 @@ FAMILIES: tuple[ModelFamily, ...] = (
     ),
     ModelFamily(
         title="K-means",
-        keys=(),
+        keys=("kmeans",),
         tmaven_type="kmeans",
         state_path=False,
         transition_output=False,
         score="none",
+        direct_variances=True,
+        parity_evidence=None,
+    ),
+    ModelFamily(
+        title="Threshold",
+        keys=("threshold",),
+        tmaven_type="threshold",
+        state_path=False,
+        transition_output=False,
+        score="none",
+        direct_variances=True,
+        parity_evidence=None,
+    ),
+    ModelFamily(
+        title="Maximum-likelihood HMM of each trace, then k-means of the idealized levels",
+        keys=("kmeans_mlhmm",),
+        tmaven_type="kmeans + ml HMM",
+        state_path=True,
+        transition_output=True,
+        score="none",
+        direct_variances=False,
+        parity_evidence=None,
+    ),
+    ModelFamily(
+        title="VB-HMM of each trace, then a threshold on the idealized levels",
+        keys=("threshold_vbhmm",),
+        tmaven_type="threshold + vb HMM",
+        state_path=True,
+        # tMAVEN counts no transitions between the two states of a threshold.
+        transition_output=False,
+        score="none",
+        direct_variances=False,
+        parity_evidence=None,
+    ),
+    ModelFamily(
+        title="Consensus VB-HMM, then a threshold on the idealized levels",
+        keys=("threshold_vbconhmm",),
+        tmaven_type="threshold + vbConsensus",
+        state_path=True,
+        transition_output=False,
+        score="ELBO of the consensus VB-HMM",
+        direct_variances=False,
+        parity_evidence=None,
+    ),
+    ModelFamily(
+        title="Maximum-likelihood HMM of each trace",
+        keys=("mlhmm",),
+        tmaven_type="ml HMM",
+        state_path=True,
+        transition_output=False,
+        score="log-likelihood",
         direct_variances=True,
         parity_evidence=None,
     ),
@@ -326,7 +376,9 @@ def capability_table() -> str:
         "|---|---|---|---|---|---|---|",
     ]
     for family in FAMILIES:
-        types = ", ".join(f"`{name}`" for name in (*family.keys, family.tmaven_type))
+        # K-means and the threshold have one name for the key and for tMAVEN's type.
+        names = dict.fromkeys((*family.keys, family.tmaven_type))
+        types = ", ".join(f"`{name}`" for name in names)
         evidence = family.parity_evidence or f"**{NO_PARITY_EVIDENCE}**"
         if not family.covers_import:
             evidence += f"; `{family.tmaven_type}`: **{NO_PARITY_EVIDENCE}**"

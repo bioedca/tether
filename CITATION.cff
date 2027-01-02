@@ -673,6 +673,50 @@ references:
     license: CC-BY-4.0
     doi: "10.5281/zenodo.17246323"
     notes: "Two members committed as the plain test fixtures tests/fixtures/rf2_core_wtprensec_*.hdf5 (CC-BY-4.0; the SMD file as a windowed extract)."
+  # The methods of the tMAVEN modelers that the sidecar runs by key (#936, ADR-0185).
+  - type: article
+    title: "Least squares quantization in PCM"
+    authors:
+      - family-names: "Lloyd"
+        given-names: "Stuart P."
+    journal: "IEEE Transactions on Information Theory"
+    volume: 28
+    issue: 2
+    year: 1982
+    start: 129
+    end: 137
+    doi: "10.1109/TIT.1982.1056489"
+    notes: "K-means: the iteration of the kmeans and kmeans_mlhmm fits."
+  - type: article
+    title: "Maximum likelihood from incomplete data via the EM algorithm"
+    authors:
+      - family-names: "Dempster"
+        given-names: "Arthur P."
+      - family-names: "Laird"
+        given-names: "Nan M."
+      - family-names: "Rubin"
+        given-names: "Donald B."
+    journal: "Journal of the Royal Statistical Society: Series B (Methodological)"
+    volume: 39
+    issue: 1
+    year: 1977
+    start: 1
+    end: 22
+    doi: "10.1111/j.2517-6161.1977.tb01600.x"
+    notes: "Expectation-maximization: the maximum-likelihood Gaussian mixture (mlgmm)."
+  - type: article
+    title: "A tutorial on hidden Markov models and selected applications in speech recognition"
+    authors:
+      - family-names: "Rabiner"
+        given-names: "Lawrence R."
+    journal: "Proceedings of the IEEE"
+    volume: 77
+    issue: 2
+    year: 1989
+    start: 257
+    end: 286
+    doi: "10.1109/5.18626"
+    notes: "Baum-Welch: the maximum-likelihood HMM of each trace (mlhmm, kmeans_mlhmm)."
   # The 2024 T-box paper and its Source Data below are copied from NOTICE, which attributes the
   # unchanged CC BY-NC-ND 4.0 copies of Source Data members used as test reference data (#755).
   - type: article

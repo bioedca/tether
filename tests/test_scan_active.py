@@ -225,6 +225,37 @@ def test_two_score_types_are_refused_and_kmeans_is_never_ranked(frozen, sidecar)
         compare.rank(path, [f.name for f in kmeans])
 
 
+@pytest.mark.parametrize(
+    ("family", "reason"),
+    [
+        ("kmeans", "has no score"),
+        ("mlgmm", "a raw likelihood"),
+        ("kmeans_mlhmm", "has no score"),
+        ("threshold_vbhmm", "has no score"),
+        ("mlhmm", "a raw likelihood"),
+        ("threshold_vbconhmm", None),
+    ],
+)
+def test_no_new_family_is_ranked_by_an_absent_score_or_a_likelihood(  # #936
+    frozen,  # noqa: F811
+    sidecar,  # noqa: F811
+    family,
+    reason,
+) -> None:
+    path, _ = frozen
+    service.run(_request(path, families=(family,), nstates=(1, 2)))
+    fits = compare.compare_fits(path)
+    names = [f.name for f in fits]
+    if reason is None:  # the ELBO of the consensus VB-HMM before the threshold
+        assert [f.rank for f in fits] == [2, 1]
+        assert compare.rank(path, names) == (f"all_{family}_K2", f"all_{family}_K1")
+        return
+    assert [(f.rank, f.delta) for f in fits] == [(None, None)] * 2
+    assert all(reason in f.unranked for f in fits)
+    with pytest.raises(RequestRefused, match=reason):
+        compare.rank(path, names)
+
+
 def test_a_family_with_no_parity_evidence_keeps_its_mark(frozen, sidecar) -> None:  # noqa: F811
     path, _ = frozen
     service.run(_request(path, families=("vbconhmm", "kmeans_vbhmm"), nstates=(2,)))
