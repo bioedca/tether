@@ -26,6 +26,7 @@ from _sidecar_gate import requires_sidecar
 from _vbgmm_reference import VbgmmDisagreement, deviations, disagreement, load_reference
 from tether.idealize import (
     NO_STATE,
+    SidecarError,
     _sidecar_runner,
     read_smd,
     run_vbfret,
@@ -202,6 +203,116 @@ def test_vbgmm_key_agrees_with_the_independent_reference(tmp_path, capsys):
     problem = disagreement(model.means, model.frac, reference)
     if problem is not None:
         raise VbgmmDisagreement(problem)
+
+
+#: The keys of #936, each with the state count of its model when it is asked for three states.
+OTHER_MODELERS = {
+    "threshold": 2,
+    "kmeans": 3,
+    "mlgmm": 3,
+    "kmeans_mlhmm": 3,
+    "threshold_vbhmm": 2,
+    "threshold_vbconhmm": 2,
+    "mlhmm": 3,
+}
+
+
+@pytest.fixture(params=list(OTHER_MODELERS))
+def modeler(request) -> str:
+    """One key of #936. A fixture, because the gate's stand-in takes no argument."""
+    return request.param
+
+
+def _stored(path) -> dict[str, object]:
+    """Every dataset of a model file but the time it was made, by its name."""
+    found = {}
+    with h5py.File(path, "r") as f:
+        f["model"].visititems(
+            lambda name, item: (
+                found.update({name: item[()]})
+                if isinstance(item, h5py.Dataset) and not name.endswith("time_made")
+                else None
+            )
+        )
+    return found
+
+
+@requires_sidecar
+def test_each_other_modeler_gives_the_same_model_for_the_same_seed(tmp_path, modeler):
+    """tMAVEN seeds NumPy from the clock while it prepares the data, so each key is checked."""
+    smd = tmp_path / "smd_4mol.hdf5"
+    shutil.copyfile(FOUR_MOL, smd)
+    fits = [
+        run_vbfret(
+            smd,
+            model_type=modeler,
+            nstates=3,
+            nrestarts=2,
+            seed=936,
+            model_out=tmp_path / f"{k}.hdf5",
+            timeout=1800.0,
+        )
+        for k in range(2)
+    ]
+    first, second = (_stored(fit.model_path) for fit in fits)
+    assert first.keys() == second.keys()
+    for name, value in first.items():
+        np.testing.assert_array_equal(value, second[name], err_msg=name)
+    model = fits[0].model
+    assert model.nstates == OTHER_MODELERS[modeler]
+    assert sorted(fits[0].state_paths) == [0, 1, 2, 3]
+    assert len(np.unique(np.concatenate(list(fits[0].state_paths.values())))) > 2  # and NO_STATE
+    if modeler == "threshold_vbconhmm":
+        assert model.consensus.nstates == 3
+        assert np.isfinite(model.consensus.elbo)
+
+
+@requires_sidecar
+def test_a_threshold_with_every_value_on_one_side_is_refused(tmp_path):
+    smd = tmp_path / "smd_4mol.hdf5"
+    shutil.copyfile(FOUR_MOL, smd)
+    with pytest.raises(SidecarError, match="on one side of the threshold 3") as refused:
+        run_vbfret(smd, model_type="threshold", seed=1, prefs={"modeler.threshold": 3.0})
+    assert not refused.value.transient  # another start cannot change it
+
+
+#: The entries of tMAVEN's "Models" menu that are switched on, and the routine each one runs.
+_MENU = """
+import json, re
+from importlib.resources import files
+folder = files("tmaven") / "interface" / "modeler"
+menu = (folder / "ui_modeler.py").read_text(encoding="utf-8")
+on = re.findall(r"^\\s*\\w+\\.addAction\\('([^']+)',\\s*lambda\\s*: launchers\\.(\\w+)", menu, re.M)
+source = (folder / "launchers.py").read_text(encoding="utf-8")
+runs = dict(re.findall(r"^def (\\w+)\\(.*?gui\\.maven\\.modeler\\.(\\w+)", source, re.M | re.S))
+print(json.dumps({name: runs[launcher] for name, launcher in on if launcher in runs}))
+"""
+
+
+@requires_sidecar
+def test_each_other_modeler_calls_the_routine_of_its_menu_entry():
+    """The one exception is ``mlhmm``, whose menu entry tMAVEN has switched off."""
+    entries = {
+        "Threshold": "threshold",
+        "K-means": "kmeans",
+        "mlGMM": "mlgmm",
+        "mlHMM -> K-means": "kmeans_mlhmm",
+        "vbHMM -> Threshold": "threshold_vbhmm",
+        "vbConsensus -> Threshold": "threshold_vbconhmm",
+    }
+    done = subprocess.run(
+        [os.environ["TETHER_SIDECAR_PYTHON"], "-c", _MENU],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=True,
+    )
+    menu = json.loads(done.stdout.splitlines()[-1])
+    assert {name: menu[name] for name in entries} == {
+        name: _sidecar_runner._DISPATCH[key][0] for name, key in entries.items()
+    }
+    assert "run_mlhmm" not in menu.values()
+    assert _sidecar_runner._DISPATCH["mlhmm"][0] is None
 
 
 #: One fit through the runner in a fresh sidecar process, with tMAVEN's own vbGMM loop or not.

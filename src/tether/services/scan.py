@@ -59,7 +59,19 @@ __all__ = [
 #: The families a scan offers, the default first (the keys of
 #: [`SCAN_FAMILIES`][tether.idealize.scan.SCAN_FAMILIES]; a test keeps them equal). Written
 #: here so that the command line can list them without the HDF5 stack (ADR-0018).
-FAMILIES: tuple[str, ...] = ("vbconhmm", "ebhmm", "vbgmm", "kmeans_vbhmm", "vbfret")
+FAMILIES: tuple[str, ...] = (
+    "vbconhmm",
+    "ebhmm",
+    "vbgmm",
+    "kmeans_vbhmm",
+    "vbfret",
+    "kmeans",
+    "mlgmm",
+    "kmeans_mlhmm",
+    "threshold_vbhmm",
+    "threshold_vbconhmm",
+    "mlhmm",
+)
 
 #: One shared model of the whole version (the default), or one fit for each condition.
 SCOPES: tuple[str, ...] = ("version", "condition")
@@ -179,7 +191,8 @@ class ScanRow:
 
     ``values`` has each of [`TABLE_COLUMNS`][]; one that a fit does not have is ``None``. The
     difference from the best score is only between fits of one scan, condition and family that
-    read the same data, and a family whose capability record has no score (K-means) has none.
+    read the same data. A family whose capability record has no score (K-means), or only a
+    log-likelihood, has none.
     """
 
     scan_id: str
@@ -426,7 +439,7 @@ def _fit(
         )
         wall = time.perf_counter() - started
     cancel.raise_if_cancelled()
-    clip = (float(settings["clip_min"]), float(settings["clip_max"]))
+    clip = (float(settings["clip_min"]), float(settings["clip_max"])) if settings["clip"] else None
     scan.write_scan_candidate(
         project,
         fit.name,
@@ -785,7 +798,7 @@ def scan_table(path: str | Path, scan_ids: set[str] | None = None) -> tuple[Scan
         rows.append(ScanRow(fit.scan_id, fit.condition_label, values))
     for (_, _, name), by_data in contexts.items():
         family = model_family(name)
-        if family is not None and family.score == "none":
+        if family is not None and family.score in ("none", "log-likelihood"):
             continue  # its score says nothing of its state counts (#939)
         for scored in by_data.values():
             if len(scored) == 1 and len(by_data) > 1:

@@ -157,20 +157,39 @@ def test_the_settings_of_a_scan_have_the_defaults_of_tmaven(script) -> None:
             assert (value, type(value)) == (theirs, type(theirs)), name
 
 
+#: Every family but ``vbconhmm``, which the first test fits, in scans that are short.
+GROUPS = (
+    ("ebhmm", "vbgmm", "kmeans_vbhmm", "vbfret"),
+    ("kmeans", "mlgmm", "mlhmm"),
+    ("kmeans_mlhmm", "threshold_vbhmm", "threshold_vbconhmm"),
+)
+
+
+@pytest.fixture(params=GROUPS, ids=lambda families: families[0])
+def families(request) -> tuple[str, ...]:
+    """Families of one scan. A fixture, because the gate's stand-in takes no argument."""
+    return request.param
+
+
 @requires_sidecar
-def test_each_family_fits_in_a_scan(tmp_path) -> None:
+def test_each_family_fits_in_a_scan(tmp_path, families) -> None:
+    assert {"vbconhmm", *(f for group in GROUPS for f in group)} == set(service.FAMILIES)
     path = _project(tmp_path)
     request = service.ScanRequest(
         project=str(path),
         analysis_set="RF2",
-        families=tuple(f for f in service.FAMILIES if f != "vbconhmm"),
+        families=families,
         nstates=(2,),
-        settings=("nrestarts=1", "maxiters=20"),
+        # No family of the second group reads a restart count.
+        settings=("maxiters=20", *(() if "kmeans" in families else ("nrestarts=1",))),
         seed=SEED,
         sidecar_python=str(SIDECAR),
     )
     result = service.run(request)
-    assert [f.error for f in result.fits] == [""] * 4
+    assert [f.error for f in result.fits] == [""] * len(families)
     for row in result.rows:
-        assert np.isfinite(row.values["score"])
-        assert len(row.values["means"]) == (0 if row.values["model"] == "vbfret" else 2)
+        family = row.values["model"]
+        assert (row.values["score"] is None) == (family == "kmeans")
+        assert row.values["score"] is None or np.isfinite(row.values["score"])
+        assert len(row.values["means"]) == (0 if family in ("vbfret", "mlhmm") else 2)
+        assert np.isfinite(row.values["sds"]).all()

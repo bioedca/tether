@@ -769,9 +769,11 @@ an analysis set as one shared model (the default) or each selected condition on 
   (§7.7). The goal is full parity: the maintainer's note on the card reads *"We should work to achieve full model
   parity with tMAVEN."* This replaces the answer D4 of 2026-11-10 on
   [#622](https://github.com/bioedca/tether/issues/622), which offered only consensus VB-HMM and ebFRET. In `v1.0.0`
-  the scan offers the present families (vbFRET, consensus VB-HMM, ebFRET), and their mark follows the parity
-  record of §9.2 and §9.6 (per-trace vbFRET parity is not yet met, [#949](https://github.com/bioedca/tether/issues/949)); the
-  other modelers are [#936](https://github.com/bioedca/tether/issues/936), and their parity evidence is
+  the scan offers consensus VB-HMM, ebFRET, the VB Gaussian mixture, vbFRET and vbHMM→K-means, and, from
+  [#936](https://github.com/bioedca/tether/issues/936) (ADR-0185), K-means, the maximum-likelihood Gaussian mixture,
+  mlHMM→K-means, vbHMM→threshold, consensus VB-HMM→threshold and the per-trace maximum-likelihood HMM. Their mark
+  follows the parity record of §9.2 and §9.6 (per-trace vbFRET parity is not yet met,
+  [#949](https://github.com/bioedca/tether/issues/949)), and the parity evidence of the others is
   [#948](https://github.com/bioedca/tether/issues/948) to [#950](https://github.com/bioedca/tether/issues/950).
 - **Comparison.** Fits **shall** be compared only inside one score context: the same data and the same score
   ([#939](https://github.com/bioedca/tether/issues/939)). Fits of different conditions hold different molecules, so they
@@ -1231,11 +1233,11 @@ application and has full command-line and batch parity (§7.11).
 
 **What is in `v1.0.0` (maintainer decision 2026-11-14, card A1, option B).** In `v1.0.0`: the service layer and the
 recipe, the channel layouts and the map file, the colocalization rule and the trace generations, the correction
-states, analysis sets, model scan with the present families, and result snapshots — FR-WORKFLOW-1 to FR-WORKFLOW-10
-and the changes of §7.1, §7.2, §7.4, §7.7, §7.9 and §7.11, except the parts named next. After `v1.0.0`: the vendor
-containers of Appendix A, more model families (§7.4), other registration methods (#919) and more detector modes
-(#924). The deposit (FR-DEPOSIT) is in `v1.0.0` (maintainer decision 2026-11-27, §7.14). The index of #890 gives
-the issue of each part.
+states, analysis sets, model scan with the families of §7.4 (card `b6-v1-families`, 2027-01-01), and result
+snapshots — FR-WORKFLOW-1 to FR-WORKFLOW-10 and the changes of §7.1, §7.2, §7.4, §7.7, §7.9 and §7.11, except the
+parts named next. After `v1.0.0`: the vendor containers of Appendix A, other registration methods (#919) and more
+detector modes (#924). The deposit (FR-DEPOSIT) is in `v1.0.0` (maintainer decision 2026-11-27, §7.14). The index
+of #890 gives the issue of each part.
 
 ### 7.14 FR-DEPOSIT — Data deposit on Zenodo
 
@@ -1551,7 +1553,8 @@ it, *From* gives the §7 clause (or the goal or use case) that states it.
 **Requirements of the workflow design of 2026-11-14, not yet met.** These are new requirements (§7.1, §7.2, §7.4,
 §7.7, §7.9, §7.11, §7.13, §7.14 and Appendix A; tracking issue [#890](https://github.com/bioedca/tether/issues/890)), not criteria that a closed milestone
 missed. Each row leaves this table in the pull request that meets it. *In `v1.0.0`* is the maintainer's decision of
-2026-11-14 (card A1, option B), and for FR-DEPOSIT the decision of 2026-11-27 (card `decide-deposit-scope-v2`, §7.14).
+2026-11-14 (card A1, option B), for FR-DEPOSIT the decision of 2026-11-27 (card `decide-deposit-scope-v2`, §7.14), and
+for the tMAVEN modelers the decision of 2027-01-01 (card `b6-v1-families`).
 
 | Requirement | In `v1.0.0` | Carried by |
 |---|---|---|
@@ -1572,7 +1575,7 @@ missed. Each row leaves this table in the pull request that meets it. *In `v1.0.
 | §7.7: the editor of biological replicates (card C4). `tether set replicates` (#944), the figure footer (#946) and the interval rule (#947) exist | yes | [#945](https://github.com/bioedca/tether/issues/945) |
 | §7.7, §7.9: a figure that the application exports stores a result snapshot. The snapshots (#943) and the commands `tether set`, `tether scan` and `tether results` (#944) exist, and `tether plot --set` stores one (#659) | yes | [#935](https://github.com/bioedca/tether/issues/935) |
 | FR-DEPOSIT-1 to -7: the deposit on Zenodo | yes | [#951](https://github.com/bioedca/tether/issues/951), [#952](https://github.com/bioedca/tether/issues/952), [#953](https://github.com/bioedca/tether/issues/953), [#954](https://github.com/bioedca/tether/issues/954), [#955](https://github.com/bioedca/tether/issues/955), [#956](https://github.com/bioedca/tether/issues/956), [#957](https://github.com/bioedca/tether/issues/957), [#958](https://github.com/bioedca/tether/issues/958), [#959](https://github.com/bioedca/tether/issues/959) |
-| §7.4: the other tMAVEN modelers, with the mark "no parity evidence", and their parity evidence (card C3) | no | [#936](https://github.com/bioedca/tether/issues/936), [#948](https://github.com/bioedca/tether/issues/948), [#949](https://github.com/bioedca/tether/issues/949), [#950](https://github.com/bioedca/tether/issues/950) |
+| §7.4: the parity evidence of the tMAVEN modelers, and BIASD (card C3). The modelers of ADR-0185 run with the mark "no parity evidence" | yes | [#948](https://github.com/bioedca/tether/issues/948), [#949](https://github.com/bioedca/tether/issues/949), [#950](https://github.com/bioedca/tether/issues/950) |
 | FR-WORKFLOW-9, -10: other registration methods; more detector modes | no | [#919](https://github.com/bioedca/tether/issues/919), [#924](https://github.com/bioedca/tether/issues/924) |
 | Appendix A: the vendor containers (card D1): the Bio-Formats route reads containers other than cellSens VSI | no | [#1501](https://github.com/bioedca/tether/issues/1501) |
 
@@ -1725,7 +1728,7 @@ enforcing test and fixture in [`docs/validation.md`](validation.md#the-validatio
 | Idealization parity transition-matrix ceiling (frozen 2026-11-15) | largest entry-wise absolute difference of the row-normalized transition matrices ≤ 0.0001 (consensus VB-HMM) and ≤ 0.0441 (ebFRET) | Tether (§7.4, §9 M6); measured worst case × 1.5, rounded up to 1e-4 and never below it (20 fits each on the pinned build; worst 3.9e-9 and 0.0294); no provisional default. Evidence `schema/parity_tolerance.json` `$.transition_matrix`; rationale ADR-0110 |
 | Idealization state-count selection (M2) | auto = max-ELBO over `nstates ∈ {1, 2, 3, 4}` (default model `vbconhmm`); explicit `nstates` = manual per-trace override | Tether (§7.4, §9 M2; ADR-0024); max-evidence (ELBO) VB-HMM model selection [Bronson2009] |
 | Idealization fit seed | default `None` = unseeded (tMAVEN draws its starting points from operating-system entropy, its own behaviour); a non-negative integer seeds both random streams of the fit (Numba's generator and NumPy's re-seeds) so the same SMD, settings and seed give the same model on one build; the ebFRET parity gate fits seeds 1 and 2 | Tether (§7.4, §9 M6; ADR-0075; `run_vbfret(seed=)`) |
-| Model scan settings (`ScanRequest`) | scope `version`, one shared model — selectable `{version, condition}`; `nrestarts` 5, `maxiters` 100, `converge` 1e-8, `clip` on with `clip_min` −1 and `clip_max` 2; priors `beta` 0.25, `a` 2.5 (0.1 for `vbgmm`), `b` 0.01, `pi` 1, and `alpha` 1 for the HMM families; when no seed is given, one is drawn and stored | Tether (§7.4, #937; ADR-0181); each setting default is that of the pinned tMAVEN (`controllers/modeler/modeler.py`), and a test compares them |
+| Model scan settings (`ScanRequest`) | scope `version`, one shared model — selectable `{version, condition}`; `nrestarts` 5, `maxiters` 100, `converge` 1e-8, `clip` on with `clip_min` −1 and `clip_max` 2; priors `beta` 0.25, `a` 2.5 (0.1 for `vbgmm`), `b` 0.01, `pi` 1, and `alpha` 1 for the HMM families; `threshold` 0.5 for the two families that end in a threshold; when no seed is given, one is drawn and stored | Tether (§7.4, #937, #936; ADR-0181, ADR-0185); each setting default is that of the pinned tMAVEN (`controllers/modeler/modeler.py`), and a test compares them |
 | Analysis-set defaults (`AnalysisSetDefinition`) | molecule filter `not_rejected`: each molecule that is not rejected, without the undecided ones that a finished curation leaves out — selectable `{not_rejected, accepted}`; scope `pooled` — selectable `{pooled, per_movie}`; `kinetic` on, so the movies of a set need one frame time — off for a set that no time or rate is read from | Tether (§7.7, #934; ADR-0178); the default filter is card B2, option B, of the plan (#890), with the undecided molecules as in ADR-0171 |
 | Active-learning "recommended next" badges (`DEFAULT_RECOMMEND_COUNT`) | 5 undecided, scored molecules per movie, the most informative first; set when the movie opens and kept for its pass; never reorders | Tether default (§7.5, #642): the model is retrained only at the video boundary, so a few badges keep the cue a cue and give **Go to recommended** a next pick after one label |
 | Cold-start seed weight w₀ / decay law | w₀ ≈ 0.3 (human = 1.0); effective weight w = w₀ / (1 + n_human), recomputed each retrain | Tether (§5.1 `/labels`, §7.5, §9 M5) |

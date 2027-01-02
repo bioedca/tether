@@ -64,13 +64,29 @@ _TMAVEN_TYPES = {
     "vbgmm": "vb GMM",
     "kmeans_vbhmm": "kmeans + vb HMM",
     "vbfret": "vb HMM_model selection",
+    "kmeans": "kmeans",
+    "mlgmm": "ml GMM",
+    "kmeans_mlhmm": "kmeans + ml HMM",
+    "threshold_vbhmm": "threshold + vb HMM",
+    "threshold_vbconhmm": "threshold + vbConsensus",
+    "mlhmm": "ml HMM",
 }
+#: The families that fit each trace first, and those that share no states.
+_EACH_TRACE = ("kmeans_vbhmm", "vbfret", "kmeans_mlhmm", "threshold_vbhmm", "mlhmm")
+_OWN_STATES = ("vbfret", "mlhmm")
+#: The families whose score ranks no state count: it is absent, it says nothing of the last stage,
+#: or it is a log-likelihood alone (#936, #939).
+_UNRANKED = ("kmeans_vbhmm", "kmeans", "mlgmm", "kmeans_mlhmm", "threshold_vbhmm", "mlhmm")
 #: The score of a stand-in fit, best at two states.
 _ELBO = {1: -30.0, 2: -10.0, 3: -12.0}
 
 
 def _fit(raw, windows, nstates: int, family: str) -> StateModel:
-    """The states of ``raw``, evenly spread over its FRET range, with each frame in one."""
+    """The states of ``raw``, evenly spread over its FRET range, with each frame in one.
+
+    The score is where tMAVEN puts that of each family: in the model, in the model of each trace,
+    or in the consensus VB-HMM before a threshold. K-means has none.
+    """
     fret = raw[:, :, 1] / raw.sum(axis=2)
     means = np.linspace(np.nanmin(fret), np.nanmax(fret), nstates + 2)[1:-1]
     levels = np.full(fret.shape, np.nan)
@@ -78,23 +94,28 @@ def _fit(raw, windows, nstates: int, family: str) -> StateModel:
         near = np.abs(fret[i, first:last, None] - means).argmin(axis=1)
         levels[i, first:last] = means[near]
     common = {"model_type": _TMAVEN_TYPES[family], "nstates": nstates}
-    traces = None
-    if family in ("kmeans_vbhmm", "vbfret"):
+    score = {"log_likelihood" if "ml" in family else "elbo": _ELBO[nstates]}
+    traces = consensus = None
+    if family in _EACH_TRACE:
         traces = {
-            i: StateModel(**common, means=means, elbo=_ELBO[nstates], idealized=levels[i])
+            i: StateModel(**common, means=means, idealized=levels[i], **score)
             for i in range(len(raw))
         }
+    elif family == "threshold_vbconhmm":
+        consensus = StateModel(**common, means=means, **score)
+    own = {} if traces or consensus or family == "kmeans" else score
     return StateModel(
         **common,
-        means=np.full(nstates, np.nan) if family == "vbfret" else means,
+        **own,
+        means=np.full(nstates, np.nan) if family in _OWN_STATES else means,
         variances=np.full(nstates, 0.01),
         tmatrix=np.eye(nstates),
         norm_tmatrix=np.eye(nstates),
-        elbo=None if traces else _ELBO[nstates],
         idealized=levels,
         ran=np.arange(len(raw), dtype="int64"),
         frac=np.full(nstates, 1.0 / nstates),
         trace_level=traces,
+        consensus=consensus,
     )
 
 
@@ -116,7 +137,7 @@ class _Sidecar:
             raise SidecarError("the fit diverged", transient=False)
         model = _fit(smd.raw, windows, nstates, model_type)
         paths = {}
-        if model_type == "vbfret":
+        if model_type in _OWN_STATES:
             paths = {i: np.zeros(smd.n_frames, dtype="int64") for i in range(len(windows))}
         self.after()
         status = {"ok": True, "iterations": 7, "seconds": 0.5}
@@ -778,26 +799,29 @@ def test_the_table_has_the_columns_of_the_script(frozen, sidecar) -> None:
     assert set(service.FAMILIES) == set(rules.SCAN_FAMILIES)
     assert result.rows == service.scan_table(path)
     by = {(r.values["model"], r.values["nstates"]): r.values for r in result.rows}
-    assert len(by) == 15 and all(tuple(v) == service.TABLE_COLUMNS for v in by.values())
+    assert len(by) == 33 and all(tuple(v) == service.TABLE_COLUMNS for v in by.values())
     for family in service.FAMILIES:
         rows = [by[family, k] for k in (1, 2, 3)]
-        scored = family != "kmeans_vbhmm"  # its state counts have no score to compare (#939)
+        scored = family not in _UNRANKED
         assert [r["best"] for r in rows] == [False, scored, False]
         scale = 4 if family == "vbfret" else 1  # the sum over 4 molecules
         delta = [-20.0 * scale, 0.0, -2.0 * scale] if scored else [None] * 3
         assert [r["delta_from_best"] for r in rows] == delta
-        assert all(r["score"] is not None for r in rows)
+        each = 4 if family in _EACH_TRACE else 1
+        shown = [None if family == "kmeans" else _ELBO[k] * each for k in (1, 2, 3)]
+        assert [r["score"] for r in rows] == shown
         assert {r["score_type"] for r in rows} == {rules._SCORE_TYPES[_TMAVEN_TYPES[family]]}
         assert {(r["n_molecules"], r["n_frames"]) for r in rows} == {(4, 32)}
     assert by["vbconhmm", 2]["sd_source"] == "model"
     np.testing.assert_allclose(by["vbconhmm", 2]["sds"], 0.1)
-    assert by["kmeans_vbhmm", 2]["sd_source"] == "data of each state (robust SD)"
-    assert by["vbfret", 2]["means"] == ()
+    of_data = {m for (m, _), v in by.items() if v["sd_source"] == "data of each state (robust SD)"}
+    assert of_data == {"kmeans_vbhmm", "kmeans_mlhmm", "threshold_vbhmm", "threshold_vbconhmm"}
+    assert {m for (m, _), v in by.items() if v["means"] == ()} == set(_OWN_STATES)
     assert by["ebhmm", 3]["model_id"] == "all_ebhmm_K3"
     # A second scan has a table, and a best fit, of its own.
     other = service.run(_request(path, nstates=(3,)))
     assert [r.values["best"] for r in other.rows] == [True]
-    assert len(service.scan_table(path)) == 16
+    assert len(service.scan_table(path)) == 34
 
 
 @pytest.mark.parametrize(
@@ -845,6 +869,7 @@ def test_the_state_values_of_a_kmeans_fit_come_from_the_data() -> None:
         variances=np.zeros(2),
         frac=np.array([1.0, 3.0]),
         ran=np.array([0]),
+        idealized=levels,
         trace_level={0: StateModel(**common, elbo=-4.0, idealized=levels[0])},
     )
     table = rules.state_table(model, raw, np.array([[0, 6]]), clip=(-1.0, 2.0))
@@ -1255,13 +1280,13 @@ def test_each_row_and_each_line_has_the_mark_of_its_family(frozen, sidecar, caps
         argv += ["--family", family]
     assert cli.main(argv) == 1
     rows = service.scan_table(path)
-    assert len(rows) == 10
+    assert len(rows) == 22
     assert all(tuple(r.values) == service.TABLE_COLUMNS for r in rows)
     assert {r.values["model"]: r.parity for r in rows} == {
         family: parity_mark(family) for family in service.FAMILIES
     }
     unchecked = {r.values["model"] for r in rows if r.parity == NO_PARITY_EVIDENCE}
-    assert unchecked == {"kmeans_vbhmm", "vbfret"}
+    assert unchecked == set(service.FAMILIES) - {"vbconhmm", "ebhmm", "vbgmm"}
 
     def marked(out: str) -> list[bool]:
         lines = [line for line in out.splitlines() if line.startswith("  ")]

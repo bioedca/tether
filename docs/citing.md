@@ -54,8 +54,8 @@ The idealization backend is the `type` attribute of the model group under `/idea
 `.tether` project. The group has the name of the backend, unless the model was written with a
 different name.
 
-A model imported from tMAVEN keeps the tMAVEN label in `type`, not one of the seven Tether backend
-keys. Examples are `vb Consensus HMM` and `vbFRET`. The label `vbFRET` has its own row below. For
+A model imported from tMAVEN keeps the tMAVEN label in `type`, not one of the Tether backend keys
+of this table. Examples are `vb Consensus HMM` and `vbFRET`. The label `vbFRET` has its own row below. For
 a different label, find the row that describes the same method, and cite the papers of that row.
 
 | Backend (model type) | What it is | Cite |
@@ -67,6 +67,13 @@ a different label, find the row that describes the same method, and cite the pap
 | `vbgmm_vbhmm` | VB-HMM of each trace, then a variational-Bayes Gaussian mixture of the idealized levels, with its number of states chosen by model selection, run in the tMAVEN sidecar. | Verma 2024 |
 | `kmeans_vbhmm` | VB-HMM of each trace, then k-means of the idealized levels, with a fixed number of states, run in the tMAVEN sidecar. | Verma 2024 |
 | `vbgmm` | Variational-Bayes Gaussian mixture with a fixed number of states and no HMM, run in the tMAVEN sidecar. | Verma 2024 |
+| `kmeans` | K-means with a fixed number of states and no HMM, run in the tMAVEN sidecar. | Lloyd 1982; Verma 2024 |
+| `mlgmm` | Maximum-likelihood Gaussian mixture with a fixed number of states and no HMM, run in the tMAVEN sidecar. | Dempster 1977; Verma 2024 |
+| `threshold` | Two states divided at one threshold, with no HMM, run in the tMAVEN sidecar. | Verma 2024 |
+| `kmeans_mlhmm` | A maximum-likelihood HMM of each trace, then K-means of the idealized levels, run in the tMAVEN sidecar. | Rabiner 1989; Lloyd 1982; Verma 2024 |
+| `threshold_vbhmm` | A variational-Bayes HMM of each trace, then a threshold on the idealized levels, run in the tMAVEN sidecar. | Bronson 2009; Verma 2024 |
+| `threshold_vbconhmm` | The consensus VB-HMM, then a threshold on the idealized levels, run in the tMAVEN sidecar. | Bronson 2009; Verma 2024 |
+| `mlhmm` (scan candidate only) | A maximum-likelihood HMM of each trace, with states of its own for each trace, run in the tMAVEN sidecar. | Rabiner 1989; Verma 2024 |
 | `vbFRET` (imported only) | Per-trace variational-Bayes HMM (vbFRET), fitted in standalone tMAVEN and imported into the project. | Bronson 2009; Verma 2024 |
 
 ### The rest of the pipeline
@@ -89,6 +96,16 @@ unless you chose a different mode or a Deep-LASI `.tdat` file supplied one.
 
 ### References
 
+- **Dempster 1977.** Dempster AP, Laird NM, Rubin DB. "Maximum likelihood from incomplete data
+  via the EM algorithm." *Journal of the Royal Statistical Society: Series B (Methodological)*
+  39(1):1–22 (1977).
+  [https://doi.org/10.1111/j.2517-6161.1977.tb01600.x](https://doi.org/10.1111/j.2517-6161.1977.tb01600.x)
+- **Lloyd 1982.** Lloyd SP. "Least squares quantization in PCM." *IEEE Transactions on
+  Information Theory* 28(2):129–137 (1982).
+  [https://doi.org/10.1109/TIT.1982.1056489](https://doi.org/10.1109/TIT.1982.1056489)
+- **Rabiner 1989.** Rabiner LR. "A tutorial on hidden Markov models and selected applications in
+  speech recognition." *Proceedings of the IEEE* 77(2):257–286 (1989).
+  [https://doi.org/10.1109/5.18626](https://doi.org/10.1109/5.18626)
 - **Crocker 1996.** Crocker JC, Grier DG. "Methods of digital video microscopy for colloidal
   studies." *Journal of Colloid and Interface Science* 179(1):298–310 (1996).
   [https://doi.org/10.1006/jcis.1996.0217](https://doi.org/10.1006/jcis.1996.0217)

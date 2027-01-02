@@ -936,8 +936,9 @@ bandwidth.
 
 ### What each fit can be used for
 
-A fit does not support every plot only because it finished. A Gaussian mixture or k-means gives the
-population of each state. But it assigns each frame on its own, so it has no ordered state path.
+A fit does not support every plot only because it finished. A Gaussian mixture, k-means or
+a threshold on the data gives the population of each state. But it assigns each frame on its own, so
+it has no ordered state path.
 
 | Output | What it needs |
 |---|---|
@@ -956,8 +957,8 @@ pass, so you must check it yourself.
 
 The table shows what the fits of each model family supply. `tether.analysis.capabilities` holds the
 records, and `capability_table()` makes this table from them. "Model type" lists the sidecar keys of
-the family, then the type name that tMAVEN writes. The two families without a sidecar key can come
-only from a tMAVEN file that you import.
+the family, then the type name that tMAVEN writes. Where the two names are equal, the table gives
+one.
 
 | Family | Model type | Ordered state path | Transition output | Score | Variances from a direct fit | Parity evidence |
 |---|---|---|---|---|---|---|
@@ -967,13 +968,20 @@ only from a tMAVEN file that you import.
 | VB-HMM of each trace, then k-means of the idealized levels | `kmeans_vbhmm`, `kmeans + vb HMM` | Yes | Yes | none | No | **no parity evidence** |
 | vbFRET (VB-HMM of each trace) | `vbfret`, `vb HMM_model selection` | Yes | No | ELBO of each trace | Yes | **no parity evidence** |
 | VB Gaussian mixture | `vbgmm`, `vb GMM` | No | No | ELBO | Yes | independent scikit-learn fit (ADR-0138, ADR-0139); `vb GMM`: **no parity evidence** |
-| Maximum-likelihood Gaussian mixture | `ml GMM` | No | No | log-likelihood | Yes | **no parity evidence** |
+| Maximum-likelihood Gaussian mixture | `mlgmm`, `ml GMM` | No | No | log-likelihood | Yes | **no parity evidence** |
 | K-means | `kmeans` | No | No | none | Yes | **no parity evidence** |
+| Threshold | `threshold` | No | No | none | Yes | **no parity evidence** |
+| Maximum-likelihood HMM of each trace, then k-means of the idealized levels | `kmeans_mlhmm`, `kmeans + ml HMM` | Yes | Yes | none | No | **no parity evidence** |
+| VB-HMM of each trace, then a threshold on the idealized levels | `threshold_vbhmm`, `threshold + vb HMM` | Yes | No | none | No | **no parity evidence** |
+| Consensus VB-HMM, then a threshold on the idealized levels | `threshold_vbconhmm`, `threshold + vbConsensus` | Yes | No | ELBO of the consensus VB-HMM | No | **no parity evidence** |
+| Maximum-likelihood HMM of each trace | `mlhmm`, `ml HMM` | Yes | No | log-likelihood | Yes | **no parity evidence** |
 
-"Transition output" is a matrix of the transitions between states that all molecules share. A vbFRET
-fit gives each trace states of its own, so it has no such matrix. "Variances from a direct fit" says
-if the state variances come from a fit to the data. The two composite families fit the idealized
-levels, not the data, so theirs do not.
+"Transition output" is a matrix of the transitions between states that all molecules share. A
+vbFRET fit gives each trace states of its own, so it has no such matrix. The same is true of a
+maximum-likelihood HMM of each trace. For the two states of a threshold, tMAVEN counts no
+transitions. "Variances from a direct fit" says if the state variances come from a fit to the data.
+The families that start with an HMM and then use the idealized levels do not fit the data last, so
+theirs do not.
 
 **Parity evidence** is the committed check that compares the family with a reference. A family that
 has no such check has the mark **no parity evidence**. An imported `vb GMM` fit has the mark too. It
