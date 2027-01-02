@@ -181,8 +181,8 @@ def score_of(model: StateModel) -> tuple[float | None, str]:
     molecules; for a family that fits each trace, the sum of the ELBO of each trace. A
     maximum-likelihood family has a log-likelihood in the place of the ELBO, K-means has no
     score, and a threshold on a consensus VB-HMM has the ELBO of that VB-HMM. A score that is not
-    finite is ``None``. What a score can rank is the rule of
-    [`unranked_reason`][tether.analysis.score_context.unranked_reason].
+    finite is ``None``, and so is a sum with a trace that has none. What a score can rank is the
+    rule of [`unranked_reason`][tether.analysis.score_context.unranked_reason].
     """
     kind = _SCORE_TYPES.get(model.model_type)
     if kind is None:
@@ -190,7 +190,8 @@ def score_of(model: StateModel) -> tuple[float | None, str]:
     if kind in (_ELBO_SUM, _LIKELIHOOD_SUM):
         traces = (model.trace_level or {}).values()
         parts = [t.elbo if kind == _ELBO_SUM else t.log_likelihood for t in traces]
-        score = float(np.nansum([p for p in parts if p is not None])) if parts else None
+        # A sum without the traces that failed is the score of other data.
+        score = float(np.sum(parts)) if parts and None not in parts else None
     elif kind == _ELBO_CONSENSUS:
         score = None if model.consensus is None else model.consensus.elbo
     else:
@@ -212,7 +213,7 @@ class StateTable:
 
 
 def state_table(
-    model: StateModel, raw: np.ndarray, windows: np.ndarray, *, clip: tuple[float, float]
+    model: StateModel, raw: np.ndarray, windows: np.ndarray, *, clip: tuple[float, float] | None
 ) -> StateTable:
     """Return the state means, standard deviations and populations of a fit.
 
@@ -220,8 +221,9 @@ def state_table(
     ``windows`` its ``(n_molecules, 2)`` analyzed frames. A model that tMAVEN fits to the
     idealized levels of an HMM (such as ``kmeans + vb HMM``) has the variance of those levels,
     not of the data. There each frame belongs to the state that the fit gave it, and the
-    standard deviation is ``1.4826 * MAD`` of the data of each state inside ``clip``. A family
-    with no shared states has empty tuples.
+    standard deviation is ``1.4826 * MAD`` of the data of each state inside ``clip``, or of all its
+    data when ``clip`` is ``None`` (a fit with no clipping). A family with no shared states has
+    empty tuples.
     """
     with np.errstate(divide="ignore", invalid="ignore"):
         fret = raw[:, :, 1] / raw.sum(axis=2)
@@ -254,9 +256,10 @@ def state_table(
 
 
 def _sd_of_data(
-    data: np.ndarray, levels: np.ndarray, means: np.ndarray, clip: tuple[float, float]
+    data: np.ndarray, levels: np.ndarray, means: np.ndarray, clip: tuple[float, float] | None
 ) -> np.ndarray:
-    good = np.isfinite(data) & np.isfinite(levels) & (data >= clip[0]) & (data <= clip[1])
+    low, high = (-np.inf, np.inf) if clip is None else clip
+    good = np.isfinite(data) & np.isfinite(levels) & (data >= low) & (data <= high)
     x = data[good]
     state = np.abs(levels[good, None] - means[None, :]).argmin(axis=1)
     out = np.full(means.size, np.nan)

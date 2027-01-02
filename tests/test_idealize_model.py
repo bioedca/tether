@@ -333,6 +333,56 @@ def test_the_runner_refuses_a_fit_with_an_empty_state():
         )
 
 
+def test_the_runner_refuses_a_state_that_only_clipped_values_gave_a_mean():
+    """tMAVEN fits the clipped values and assigns the values before clipping (#936)."""
+    fit = {"mean": np.array([0.2, 0.8]), "var": np.array([0.01, 0.01])}
+    both = np.array([[0.2, 0.8, np.nan]])
+    upper = np.array([[0.8, 0.8, np.nan]])
+    _sidecar_runner.require_states(SimpleNamespace(**fit, threshold=0.5, idealized=both))
+    with pytest.raises(RuntimeError, match="on one side of the threshold 0.5"):
+        _sidecar_runner.require_states(SimpleNamespace(**fit, threshold=0.5, idealized=upper))
+    with pytest.raises(RuntimeError, match="1 of the 2 states have no frame"):
+        _sidecar_runner.require_states(SimpleNamespace(**fit, type="kmeans", idealized=upper))
+    one_level = SimpleNamespace(**fit, threshold=0.5, idealized=upper)
+    one_level.consensusmodel = SimpleNamespace(nstates=1)
+    with pytest.raises(RuntimeError, match="fit 2 or more states"):
+        _sidecar_runner.require_states(one_level)
+    # A mixture shares each frame between its states.
+    _sidecar_runner.require_states(SimpleNamespace(**fit, type="ml GMM", idealized=upper))
+
+
+@pytest.mark.parametrize("missing", [None, np.nan])
+@pytest.mark.parametrize(
+    ("kind", "name"), [("ml HMM", "log_likelihood"), ("threshold + vb HMM", "elbo")]
+)
+def test_a_sum_with_a_trace_that_has_no_score_is_no_score(kind, name, missing):
+    def fit(*parts):
+        traces = {i: StateModel(kind, 1, np.array([0.5]), **{name: p}) for i, p in enumerate(parts)}
+        return scan.score_of(StateModel(kind, 1, np.array([0.5]), trace_level=traces))[0]
+
+    assert fit(-3.0, -4.0) == -7.0
+    assert fit(-3.0, missing) is None
+    assert fit(missing) is None
+
+
+def test_the_sd_of_a_fit_without_clipping_takes_every_frame():
+    fret = np.array([[0.1, 0.2, 0.3, 2.4, 2.5, 2.6]])
+    model = StateModel(
+        "threshold + vb HMM",
+        2,
+        np.array([0.2, 2.5]),
+        variances=np.zeros(2),
+        frac=np.array([0.5, 0.5]),
+        ran=np.array([0]),
+        idealized=np.array([[0.2, 0.2, 0.2, 2.5, 2.5, 2.5]]),
+    )
+    raw, windows = np.stack([1 - fret, fret], axis=-1), np.array([[0, 6]])
+    clipped = scan.state_table(model, raw, windows, clip=(-1.0, 2.0)).sds
+    np.testing.assert_allclose(clipped, [0.14826, np.nan])
+    every = scan.state_table(model, raw, windows, clip=None).sds
+    np.testing.assert_allclose(every, [0.14826, 0.14826])
+
+
 def test_a_scan_lists_only_the_settings_that_act_on_a_family():
     """tMAVEN reads no restart count for its K-means and maximum-likelihood models."""
     clip = {"clip", "clip_min", "clip_max"}

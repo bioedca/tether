@@ -255,15 +255,31 @@ def require_states(model):
 
     tMAVEN gives such a state a mean of NaN and then assigns frames to it. It happens when each
     value is on one side of the threshold, and when more states are asked for than the data has.
+
+    A state can also have a finite mean and no frame: tMAVEN fits the clipped values, in which a
+    random number replaces each value outside the limits, and assigns the values before clipping.
+    So the states of the stored path are counted too. A Gaussian mixture shares each frame between
+    its states, and its states need no frame of their own.
     """
     import numpy as np
 
     mean = np.asarray(model.mean, dtype="float64")
-    var = np.asarray(model.var, dtype="float64")
-    empty = int(np.sum(~(np.isfinite(mean) & np.isfinite(var))))
+    used = np.isfinite(mean) & np.isfinite(np.asarray(model.var, dtype="float64"))
+    levels = getattr(model, "idealized", None)
+    if used.all() and levels is not None and getattr(model, "type", None) != "ml GMM":
+        levels = np.asarray(levels, dtype="float64")
+        nearest = np.abs(np.unique(levels[np.isfinite(levels)])[:, None] - mean).argmin(axis=1)
+        used = np.isin(np.arange(mean.size), nearest)
+    empty = int(np.sum(~used))
     if not empty:
         return
     threshold = getattr(model, "threshold", None)
+    stage = getattr(model, "consensusmodel", None)
+    if stage is not None and stage.nstates < 2:
+        raise RuntimeError(
+            "the one level of a consensus VB-HMM with one state is on one side of the threshold: "
+            "fit 2 or more states"
+        )
     if threshold is not None:
         raise RuntimeError(
             f"every value is on one side of the threshold {threshold:g}, so one of the two states "

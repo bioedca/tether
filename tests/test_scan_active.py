@@ -91,6 +91,30 @@ def conditions(tmp_path, sidecar):  # noqa: F811
 # --- the rule ------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("settings", "clip"),
+    [((), (-1.0, 2.0)), (("clip_max=3",), (-1.0, 3.0)), (("clip=false",), None)],
+)
+def test_the_state_values_are_read_inside_the_clipping_of_the_fit(
+    frozen,  # noqa: F811
+    sidecar,  # noqa: F811
+    monkeypatch,
+    settings,
+    clip,
+) -> None:
+    from tether.idealize import scan as rules
+
+    table, seen = rules.state_table, []
+
+    def read(*args, clip):
+        seen.append(clip)
+        return table(*args, clip=clip)
+
+    monkeypatch.setattr(rules, "state_table", read)
+    assert service.run(_request(frozen[0], nstates=(2,), settings=settings)).rows
+    assert seen == [clip]
+
+
 def test_the_fits_of_one_context_are_ranked_and_equal_scores_share_a_place() -> None:
     fits = [_scored("c", 3), _scored("a", 1, -9.0), _scored("b", 2), _scored("d", 4, -20.0)]
     ranked = rank_fits(fits)
