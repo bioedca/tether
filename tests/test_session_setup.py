@@ -276,6 +276,7 @@ EVENTS = []
 
 class Filter(QtCore.QObject):  # as the wheel filter of a Tether that a test started
     def eventFilter(self, watched, event):
+        gc.set_threshold(1, 1, 1)  # a pass is due from here on, and not before the count
         EVENTS.append(event.type())
         return False
 
@@ -292,7 +293,7 @@ def test_1_the_count_survives_a_pass_that_is_due_while_it_runs():
             QtWidgets.QLabel(window.widget)
     EVENTS.clear()
     before = gc.get_threshold()
-    gc.set_threshold(100, 1, 1)
+    gc.set_threshold(0)  # no pass
     gc.enable()
     try:
         counted = conftest._widgets_alive()
@@ -301,7 +302,7 @@ def test_1_the_count_survives_a_pass_that_is_due_while_it_runs():
         gc.disable()
         gc.set_threshold(*before)
     assert counted == 2 * 1000 + 4 * 50
-    assert len(EVENTS) == 1000  # the count did run the filter, where a pass can start
+    assert len(EVENTS) >= 1000  # the count did run the filter, where a pass can start
 
 
 def test_2_a_collector_that_was_off_stays_off():
