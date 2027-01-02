@@ -106,12 +106,12 @@ class HierarchicalFit:
 def _forward_backward(log_density, offsets, start, transition):
     """Exact sums over all paths of a four-state HMM whose weights need not sum to 1.
 
-    Returns the probability of each state at each frame, the summed probability of each pair of
+    Returns the probability of each level at each frame, the summed probability of each pair of
     successive states, the summed probability of each first state, and the log of the total weight.
     """
     frames, states = log_density.shape[0], start.size
     alpha = np.zeros((frames, states))
-    gamma = np.zeros((frames, states))
+    gamma = np.zeros((frames, 2))
     density = np.zeros((frames, 2))
     scale = np.zeros(frames)
     beta = np.zeros(states)
@@ -141,7 +141,10 @@ def _forward_backward(log_density, offsets, start, transition):
         beta[:] = 1.0
         for t in range(end - 1, begin - 1, -1):
             for s in range(states):
-                gamma[t, s] = alpha[t, s] * beta[s]
+                here = alpha[t, s] * beta[s]
+                gamma[t, s % 2] += here
+                if t == begin:
+                    first[s] += here
                 ahead[s] = density[t, s % 2] * beta[s] / scale[t]
             if t > begin:
                 for r in range(states):
@@ -150,8 +153,6 @@ def _forward_backward(log_density, offsets, start, transition):
                         step = transition[r, s] * ahead[s]
                         beta[r] += step
                         pairs[r, s] += alpha[t - 1, r] * step
-        for s in range(states):
-            first[s] += gamma[begin, s]
     return gamma, pairs, first, log_z
 
 
@@ -221,7 +222,7 @@ def expect(x, offsets, q: Distribution) -> Expected:
     rows[:, :, LEAVE] = left.sum(axis=(2, 3))
     starts = starts.reshape(2, 2)
     return Expected(
-        frames=gamma.reshape(-1, 2, 2).sum(axis=1),
+        frames=gamma,
         rows=rows,
         change=left.sum(axis=(1, 3)),
         enter=left.sum(axis=(0, 1)) + starts,

@@ -18,6 +18,7 @@ shares no function with the loop, so that the two can check each other.
 
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -91,6 +92,26 @@ def log_likelihood(traces, means, widths, log_first, log_matrix) -> np.ndarray:
         for row in np.flatnonzero(lengths[:live] == t + 1):
             total += logsumexp(forward[:, row], axis=1)
     return total
+
+
+def sums_over_all_paths(trace, means, widths, log_first, log_matrix):
+    """Write out every path of one short trace: 4 ** 8 = 65,536 of them for 8 frames.
+
+    Returns the log of the summed weight, the expected level of each frame, the expected number of
+    each step from state to state, the chance of each first state, and the best path.
+    """
+    paths = np.array(list(itertools.product(range(4), repeat=len(trace))))
+    frame = np.arange(len(trace))
+    logs = norm.logpdf(np.asarray(trace)[:, None], means, widths)[:, [0, 1, 0, 1]]
+    weight = log_first[paths[:, 0]] + logs[frame, paths].sum(axis=1)
+    weight += log_matrix[paths[:, :-1], paths[:, 1:]].sum(axis=1)
+    total = logsumexp(weight)
+    share = np.exp(weight - total)
+    levels = np.array([[share[paths[:, t] % 2 == level].sum() for level in (0, 1)] for t in frame])
+    steps = np.zeros((4, 4))
+    np.add.at(steps, (paths[:, :-1], paths[:, 1:]), share[:, None])
+    first = np.bincount(paths[:, 0], weights=share, minlength=4)
+    return total, levels, steps, first, paths[np.argmax(weight)]
 
 
 # --- The standard errors of the known answers --------------------------------------------------
