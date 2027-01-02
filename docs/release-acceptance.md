@@ -32,8 +32,9 @@ Do the whole checklist on one Windows, one macOS and one Linux machine. An AI to
    the movie from it.
 4. Copy the [record table](#record-of-a-run) into a comment on the issue of the pass.
 
-If a result differs from its pass result, the step fails. Open an issue for the snag, and write its
-number in the record. Then continue with the next step, if you can.
+A pass result quotes the start of a message, and more text can follow it. If a result differs from
+its pass result, the step fails. Open an issue for the snag, and write its number in the record. Then
+continue with the next step, if you can.
 
 ## 1. Download the installer and check it
 
@@ -95,7 +96,7 @@ Use no terminal in this step.
 6. Clear **Idealize the corrected project**, because step 6 does the fit.
 7. Click **Start the queue**.
 
-**Pass:** the window shows these messages, in this order:
+**Pass:** the window shows messages that start with these words, in this order:
 
 - `Preview of tutorial_movie.tif completed`
 - `Extracted 3 molecule(s) into tutorial.tether`
@@ -118,12 +119,13 @@ Use no terminal in this step.
 **Pass:**
 
 - The estimate of α is near 0.08, and the estimate of γ is near 1.
-- The status bar reads `Correction version 1 applied to 19 molecules`.
+- The status bar shows a message that starts with `Correction version 1 applied to 19 molecules`.
 - The axis of the FRET plot reads `corrected E`, for a molecule of each movie.
 - Each selection in the list moves the camera to the spot of that molecule. For `mol-4`, the movie
   changes to `checklist.tif`.
 - The click on a spot selects its molecule and shows its trace.
-- The fit ends with `Idealized the project with consensus VB-HMM: 2 states, 2 molecules fitted`.
+- After the fit, the status bar shows a message that starts with
+  `Idealized the project with consensus VB-HMM: 2 states, 2 molecules fitted`.
 
 ## 7. Plot two selections and export the figure
 
