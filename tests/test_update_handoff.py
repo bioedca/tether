@@ -1076,9 +1076,9 @@ def test_a_hung_launcher_check_stops_the_whole_tree(tmp_path: Path):
     "stat, there",
     [
         ("7 (a) Z) S 1", True),
-        ("7 (a) S) Z 1", False),
-        (ProcessLookupError, False),
-        (FileNotFoundError, False),
+        ("7 (a) S) Z 1", os.name == "nt"),
+        (ProcessLookupError, not Path("/proc").exists()),
+        (FileNotFoundError, not Path("/proc").exists()),
     ],
     ids=["live", "zombie", "ended during the read", "ended before the read"],
 )
@@ -1086,7 +1086,7 @@ def test_a_process_that_ends_during_the_look_is_not_alive(
     monkeypatch: pytest.MonkeyPatch, stat: str | type[OSError], there: bool
 ):
     """The process can end after kill -0 found it, and then the read of its state fails (#2433).
-    Only Linux has /proc: without it, the answer for this live process is True."""
+    Windows reads no /proc and macOS has none: there, this live process stays alive."""
 
     def read_text(self: Path) -> str:
         if isinstance(stat, str):
@@ -1096,7 +1096,7 @@ def test_a_process_that_ends_during_the_look_is_not_alive(
     with monkeypatch.context() as patched:
         patched.setattr(Path, "read_text", read_text)
         alive = _alive(os.getpid())
-    assert alive is (there or not Path("/proc").exists())
+    assert alive is there
 
 
 def _alive(pid: int) -> bool:
