@@ -3,10 +3,13 @@
 """The corrected hierarchical HMM: two kinetic modes that share two signal levels (#2722).
 
 The model is the one of tMAVEN's ``hhmm_vmp.py`` (Hon and Gonzalez 2019,
-doi:10.1016/j.bpj.2019.02.031). A molecule is in one of two hidden modes and at one of two
-levels. At each frame it goes to a level inside its mode, or it leaves the mode, picks the next
-mode (the same one included) and enters it at a level. Both modes have the same levels and noise
-widths; each has its own transitions, its own chance of leaving and its own entry levels.
+doi:10.1016/j.bpj.2019.02.031), with one restriction. A molecule is in one of two hidden modes
+and at one of two levels. At each frame it goes to a level inside its mode, or it leaves the mode,
+picks the next mode (the same one included) and enters it at a level. Both modes have the same
+levels and noise widths; each has its own transitions, its own chance of leaving and its own entry
+levels. The restriction: the chance of leaving a mode is the same from both levels. tMAVEN has one
+for each level, and traces with two levels cannot fix both (Kienker 1989,
+doi:10.1098/rspb.1989.0024).
 
 Written out, it is an HMM with four states (Fine, Singer and Tishby 1998,
 doi:10.1023/A:1007469218079) whose matrix has a special form, so the exact sums of an ordinary
@@ -30,8 +33,6 @@ import numba
 import numpy as np
 from scipy.special import digamma, gammaln
 
-LEAVE = 2  #: The third outcome of a row of `Distribution.rows`, after the two levels.
-
 
 class Distribution(NamedTuple):
     """The parameters of one prior or posterior: Normal-Gamma for a level, Dirichlet for a row."""
@@ -40,7 +41,8 @@ class Distribution(NamedTuple):
     beta: np.ndarray  #: (level,) how many frames the center is worth
     a: np.ndarray  #: (level,) the shape of the Gamma distribution of the precision
     b: np.ndarray  #: (level,) its rate
-    rows: np.ndarray  #: (mode, level, 3) to the low level, to the high level, `LEAVE`
+    inside: np.ndarray  #: (mode, level, level) the next level when the molecule stays in its mode
+    leave: np.ndarray  #: (mode, 2) stay in the mode, leave it
     change: np.ndarray  #: (mode, mode) the next mode after a mode is left
     enter: np.ndarray  #: (mode, level) the level at which a mode is entered
     start: np.ndarray  #: (mode,) the mode at the first frame
@@ -50,7 +52,8 @@ class Expected(NamedTuple):
     """The expected counts of the hidden paths, and the log of their summed weight."""
 
     frames: np.ndarray  #: (frame, level) the probability of each level at each frame
-    rows: np.ndarray
+    inside: np.ndarray
+    leave: np.ndarray
     change: np.ndarray
     enter: np.ndarray
     start: np.ndarray
@@ -62,7 +65,8 @@ class Bound(NamedTuple):
 
     paths: float
     levels: float
-    rows: float
+    inside: float
+    leave: float
     change: float
     enter: float
     start: float
@@ -179,14 +183,14 @@ def _most_probable_path(log_density, offsets, log_start, log_transition):
     return path
 
 
-def _flatten(rows, change, enter, start):
+def _flatten(inside, leave, change, enter, start):
     """Write out the four-state start and matrix, and the part that stays inside a mode."""
     first = (start[:, None] * enter).reshape(4)
-    inside = np.zeros((2, 2, 2, 2))
+    stayed = np.zeros((2, 2, 2, 2))
     for mode in range(2):
-        inside[mode, :, mode, :] = rows[mode, :, :LEAVE]
-    through = np.einsum("ml,mn,nk->mlnk", rows[:, :, LEAVE], change, enter)
-    return first, (inside + through).reshape(4, 4), inside.reshape(4, 4)
+        stayed[mode, :, mode, :] = leave[mode, 0] * inside[mode]
+    through = np.einsum("m,mn,nk->mnk", leave[:, 1], change, enter)[:, None]
+    return first, (stayed + through).reshape(4, 4), stayed.reshape(4, 4)
 
 
 def _geometric_mean(alpha):
@@ -204,28 +208,24 @@ def _path_weights(x, q: Distribution):
         - 1.0 / q.beta
         - q.a / q.b * (x[:, None] - q.mean) ** 2
     )
-    weights = (_geometric_mean(alpha) for alpha in (q.rows, q.change, q.enter, q.start))
-    return log_density, *_flatten(*weights)
+    return log_density, *_flatten(*map(_geometric_mean, q[4:]))
 
 
 def expect(x, offsets, q: Distribution) -> Expected:
     """Do the path step: the expected counts under the best path distribution for *q*."""
-    log_density, first, transition, inside = _path_weights(x, q)
-    gamma, pairs, starts, log_z = _forward_backward(log_density, offsets, first, transition)
+    log_density, first, transition, stayed = _path_weights(x, q)
+    levels, pairs, starts, log_z = _forward_backward(log_density, offsets, first, transition)
     # A step to the same mode either stayed inside it or left and came back: two hidden events
     # with the same two states, shared out by their weights.
-    stayed = (pairs * inside / transition).reshape(2, 2, 2, 2)
-    left = pairs.reshape(2, 2, 2, 2) - stayed
-    rows = np.zeros((2, 2, 3))
-    for mode in range(2):
-        rows[mode, :, :LEAVE] = stayed[mode, :, mode, :]
-    rows[:, :, LEAVE] = left.sum(axis=(2, 3))
+    stays = (pairs * stayed / transition).reshape(2, 2, 2, 2)
+    leaves = pairs.reshape(2, 2, 2, 2) - stays
     starts = starts.reshape(2, 2)
     return Expected(
-        frames=gamma,
-        rows=rows,
-        change=left.sum(axis=(1, 3)),
-        enter=left.sum(axis=(0, 1)) + starts,
+        frames=levels,
+        inside=np.array([stays[mode, :, mode, :] for mode in range(2)]),
+        leave=np.stack([stays.sum(axis=(1, 2, 3)), leaves.sum(axis=(1, 2, 3))], axis=1),
+        change=leaves.sum(axis=(1, 3)),
+        enter=leaves.sum(axis=(0, 1)) + starts,
         start=starts.sum(axis=1),
         log_z=log_z,
     )
@@ -242,7 +242,8 @@ def update(x, prior: Distribution, counts: Expected) -> Distribution:
         beta=beta,
         a=prior.a + n / 2.0,
         b=prior.b + 0.5 * (spread + prior.beta * n / beta * (center - prior.mean) ** 2),
-        rows=prior.rows + counts.rows,
+        inside=prior.inside + counts.inside,
+        leave=prior.leave + counts.leave,
         change=prior.change + counts.change,
         enter=prior.enter + counts.enter,
         start=prior.start + counts.start,
@@ -262,10 +263,7 @@ def lower_bound(prior: Distribution, q: Distribution, log_z: float) -> Bound:
     levels += 0.5 * prior.beta * q.a / q.b * (q.mean - prior.mean) ** 2
     levels += (q.a - prior.a) * digamma(q.a) - gammaln(q.a) + gammaln(prior.a)
     levels += prior.a * np.log(q.b / prior.b) + q.a * (prior.b - q.b) / q.b
-    parts = (
-        -_dirichlet_divergence(getattr(q, name), getattr(prior, name))
-        for name in ("rows", "change", "enter", "start")
-    )
+    parts = (-_dirichlet_divergence(*pair) for pair in zip(q[4:], prior[4:], strict=True))
     return Bound(log_z, -float(np.sum(levels)), *parts)
 
 
@@ -276,7 +274,8 @@ def weak_prior(x, *, beta: float, a: float, b: float, count: float) -> Distribut
         beta=np.full(2, float(beta)),
         a=np.full(2, float(a)),
         b=np.full(2, float(b)),
-        rows=np.full((2, 2, 3), float(count)),
+        inside=np.full((2, 2, 2), float(count)),
+        leave=np.full((2, 2), float(count)),
         change=np.full((2, 2), float(count)),
         enter=np.full((2, 2), float(count)),
         start=np.full(2, float(count)),
@@ -287,24 +286,22 @@ def draw_start(x, offsets, prior: Distribution, rng: np.random.Generator) -> Dis
     """Draw a start: one level from each half of the data, and a time scale for each mode.
 
     The chance of switching and the chance of leaving are log-uniform between one event in the
-    longest trace and one in two frames, which is the range that the data can show.
+    longest trace and one in two frames, which is the range that the data can show. Each leave
+    goes to the other mode, because a quick return looks the same as staying.
     """
-    half = np.array([0.0, 0.5])
     share = x.size / 4.0
     slowest = np.log(1.0 / max(2, int(np.diff(offsets).max())))
     switch, leave = np.exp(rng.uniform(slowest, np.log(0.5), size=(2, 2)))
-    total = 1.0 + switch + leave
-    rows = np.empty((2, 2, 3))
-    for level in range(2):
-        rows[:, level, level] = 1.0 / total
-        rows[:, level, 1 - level] = switch / total
-    rows[:, :, LEAVE] = (leave / total)[:, None]
+    other = np.array([[0.0, 1.0], [1.0, 0.0]])
+    chance = switch[:, None, None]
     return prior._replace(
-        mean=np.quantile(x, half + rng.uniform(0.0, 0.5, size=2)),
+        mean=np.quantile(x, np.array([0.0, 0.5]) + rng.uniform(0.0, 0.5, size=2)),
         beta=prior.beta + 2.0 * share,
         a=prior.a + share,
         b=prior.b + share * np.var(x) / 2.0,
-        rows=prior.rows + share * rows,
+        inside=prior.inside + share * (chance * other + (1.0 - chance) * np.eye(2)),
+        leave=prior.leave + 2.0 * share * np.stack([1.0 - leave, leave], axis=1),
+        change=prior.change + 2.0 * share * leave[:, None] * other,
     )
 
 
@@ -327,7 +324,8 @@ def run_restart(
 def _relabel(q: Distribution, modes, levels) -> Distribution:
     return Distribution(
         *(part[levels] for part in q[:4]),
-        rows=q.rows[modes][:, levels][:, :, [*levels, LEAVE]],
+        inside=q.inside[modes][:, levels][:, :, levels],
+        leave=q.leave[modes],
         change=q.change[modes][:, modes],
         enter=q.enter[modes][:, levels],
         start=q.start[modes],
@@ -336,8 +334,7 @@ def _relabel(q: Distribution, modes, levels) -> Distribution:
 
 def mean_transition(q: Distribution) -> np.ndarray:
     """Return the four-state matrix at the mean of each Dirichlet distribution of *q*."""
-    means = (p / p.sum(axis=-1, keepdims=True) for p in (q.rows, q.change, q.enter, q.start))
-    return _flatten(*means)[1]
+    return _flatten(*(part / part.sum(axis=-1, keepdims=True) for part in q[4:]))[1]
 
 
 def long_run_shares(transition) -> np.ndarray:

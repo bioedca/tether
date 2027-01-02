@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.linalg import null_space
-from scipy.special import expit, log_softmax, logit, logsumexp
+from scipy.special import expit, logit, logsumexp
 from scipy.stats import norm
 
 SIMULATED = Path(__file__).resolve().parent / "reference_data" / "hierarchical_hmm_simulated.json"
@@ -38,7 +38,7 @@ TRUTH = {
     "means": [0.20, 0.80],
     "widths": [0.08, 0.12],
     "switch": [[0.02, 0.03], [0.25, 0.20]],
-    "leave": [[0.005, 0.005], [0.01, 0.01]],
+    "leave": [0.005, 0.01],
     "enter": [[0.6, 0.4], [0.4, 0.6]],
     "start": [0.5, 0.5],
 }
@@ -51,9 +51,9 @@ def four_state(switch, leave, enter, start):
         for level in range(2):
             row = matrix[2 * mode + level]
             row[2 * mode + 1 - level] = switch[mode][level]
-            row[2 * mode + level] = 1.0 - switch[mode][level] - leave[mode][level]
+            row[2 * mode + level] = 1.0 - switch[mode][level] - leave[mode]
             for other in range(2):
-                row[2 * (1 - mode) + other] = leave[mode][level] * enter[1 - mode][other]
+                row[2 * (1 - mode) + other] = leave[mode] * enter[1 - mode][other]
     return np.array([start[s // 2] * enter[s // 2][s % 2] for s in range(4)]), matrix
 
 
@@ -94,15 +94,17 @@ def log_likelihood(traces, means, widths, log_first, log_matrix) -> np.ndarray:
     return total
 
 
-def sums_over_all_paths(trace, means, widths, log_first, log_matrix):
+def sums_over_all_paths(log_density, log_first, log_matrix):
     """Write out every path of one short trace: 4 ** 8 = 65,536 of them for 8 frames.
+
+    *log_density* has one row for each frame and one column for each level.
 
     Returns the log of the summed weight, the expected level of each frame, the expected number of
     each step from state to state, the chance of each first state, and the best path.
     """
-    paths = np.array(list(itertools.product(range(4), repeat=len(trace))))
-    frame = np.arange(len(trace))
-    logs = norm.logpdf(np.asarray(trace)[:, None], means, widths)[:, [0, 1, 0, 1]]
+    paths = np.array(list(itertools.product(range(4), repeat=len(log_density))))
+    frame = np.arange(len(log_density))
+    logs = log_density[:, [0, 1, 0, 1]]
     weight = log_first[paths[:, 0]] + logs[frame, paths].sum(axis=1)
     weight += log_matrix[paths[:, :-1], paths[:, 1:]].sum(axis=1)
     total = logsumexp(weight)
@@ -118,23 +120,20 @@ def sums_over_all_paths(trace, means, widths, log_first, log_matrix):
 
 
 def _coordinates(truth) -> np.ndarray:
-    """The 15 free numbers of the model, each without a limit."""
-    rows = []
-    for mode in range(2):
-        for level in range(2):
-            switch, leave = truth["switch"][mode][level], truth["leave"][mode][level]
-            rows += [np.log(switch / (1 - switch - leave)), np.log(leave / (1 - switch - leave))]
-    entries = logit([truth["enter"][0][0], truth["enter"][1][0], truth["start"][0]])
-    return np.array([*truth["means"], *np.log(truth["widths"]), *rows, *entries])
+    """The 13 free numbers of the model, each without a limit."""
+    leave = np.array(truth["leave"])
+    inside = np.array(truth["switch"]) / (1.0 - leave[:, None])
+    entries = [truth["enter"][0][0], truth["enter"][1][0], truth["start"][0]]
+    chances = logit([*inside.ravel(), *leave, *entries])
+    return np.array([*truth["means"], *np.log(truth["widths"]), *chances])
 
 
 def _parameters(theta):
     """Means, widths and the log first-state shares and matrix, from `_coordinates`."""
-    rows = log_softmax([[0.0, *pair] for pair in theta[4:12].reshape(4, 2)], axis=1)
-    enter = np.array([[expit(v), expit(-v)] for v in theta[12:14]])
-    start = [expit(theta[14]), expit(-theta[14])]
-    switch, leave = np.exp(rows[:, 1]).reshape(2, 2), np.exp(rows[:, 2]).reshape(2, 2)
-    first, matrix = four_state(switch, leave, enter, start)
+    leave = expit(theta[8:10])
+    switch = expit(theta[4:8]).reshape(2, 2) * (1.0 - leave[:, None])
+    enter = np.array([[expit(v), expit(-v)] for v in theta[10:12]])
+    first, matrix = four_state(switch, leave, enter, [expit(theta[12]), expit(-theta[12])])
     return theta[:2], np.exp(theta[2:4]), np.log(first), np.log(matrix)
 
 
@@ -189,10 +188,13 @@ def as_json(traces) -> str:
         "seed": SEED,
         "numpy": np.__version__,
         "decimals": DECIMALS,
-        "traces": "\0",
+        "traces": [trace.tolist() for trace in traces],
     }
-    values = json.dumps([trace.tolist() for trace in traces], separators=(",", ":"))
-    return json.dumps(record, indent=1).replace('"\\u0000"', values) + "\n"
+    lines = (
+        f"{json.dumps(key)}: {json.dumps(value, separators=(',', ':'))}"
+        for key, value in record.items()
+    )
+    return "{\n" + ",\n".join(lines) + "\n}\n"
 
 
 def load_simulated() -> list[np.ndarray]:
