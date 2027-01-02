@@ -457,12 +457,12 @@ But ten staged writers did not take that lock, so an approval recorded beside on
 **The rule.** A staged write with a guard holds the transition lock from before its first check and
 its copy until its replace has ended. Two functions take the lock, and no caller has to:
 
-- `guarded_project_write` takes it for each writer that stages through it. The writers that did not
-  have the lock before are the correction, γ and leakage passes, the correct stage of a batch, the
-  append and the re-extraction of a movie, the append of a reconstruction, a deposit record, and the
-  upgrade of an old project that gains its source registry. The other callers, such as a snapshot or
-  a calibration window, took the lock themselves and still do. A nested stage takes nothing, because
-  the enclosing write has the lock.
+- `guarded_project_write` takes it for each writer that stages through it. Some of these writers did
+  not have the lock before: the correction, γ and leakage passes, and the correct stage of a batch.
+  The append and the re-extraction of a movie, and the append of a reconstruction, did not have it.
+  A deposit record, and the upgrade of an old project that gains its source registry, did not have
+  it either. The other callers, such as a snapshot or a calibration window, took the lock themselves
+  and still do. A nested stage takes nothing, because the enclosing write has the lock.
 - `write_idealization_model` makes its own copy, so it takes the lock itself.
 
 **The order.** A thread takes the three locks in this order, and it can leave out any of them:
@@ -512,8 +512,8 @@ The window starts no other project write while a background task runs, so today 
 two threads waits.
 
 Enforced by `tests/test_project_guarded_publish.py`, `tests/test_project_idealize.py` and
-`tests/test_deposits.py`: for each writer that gained the lock, an approval that another thread
-records after the copy waits for that lock, and it is in the published project. A staged write that
-waits for the transition lock holds neither of the other two and has made no copy, and a thread that
-has the transition lock can start one. Two threads that nest two projects in opposite orders both
-end, and a forked child can take the lock.
+`tests/test_deposits.py`. Each writer that gained the lock has a test: an approval that another
+thread records after the copy waits for that lock, and it is in the published project. A staged
+write that waits for the transition lock holds neither of the other two and has made no copy. A
+thread that has the transition lock can start a staged write. Two threads that nest two projects in
+opposite orders both end, and a forked child can take the lock.

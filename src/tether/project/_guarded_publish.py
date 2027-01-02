@@ -444,8 +444,9 @@ def guarded_project_write(
     its own.
 
     A guarded write holds the transition lock of the project from before the copy until the
-    publish has ended (#2482, ADR-0112). A row that another thread of this process writes
-    under that lock, such as an approval, is then in the copy or comes after the publish.
+    publish has ended (#2482, ADR-0112). Another thread of this process can write a row
+    under that lock, such as an approval. That row is then in the copy, or it comes after
+    the publish.
     The lock is reentrant: a caller can hold it already. It is taken before
     ``WINDOW_WRITE_GUARD`` and before [`holding`][tether.project.lock.holding], so the caller
     holds neither of them. Compute a long result before the block, because the other thread

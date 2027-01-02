@@ -246,7 +246,7 @@ def record_approval(
     raise ``ValueError``.
 
     The call waits while another thread of this process writes to the project under its
-    transition lock, as each staged write does, such as the store of a fit (#2482). Such a
+    transition lock. Each staged write does so, such as the store of a fit (#2482). Such a
     write replaces the project with a changed copy, and an approval that landed after the
     copy was made would be lost (#2407). A thread that has that lock already can call this.
 

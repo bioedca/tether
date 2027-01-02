@@ -515,10 +515,10 @@ def send_event(
 class _TransitionLock:
     """The reentrant lock that serializes the transitions of one project file.
 
-    A thread that already has the lock of another project does not wait for this one: if a
-    second thread holds it, the acquire is refused with
-    [`LockError`][tether.project.lock.LockError]. Two threads that each write one project
-    inside a write of the other one would otherwise wait for each other with no end (#2482).
+    A thread that already has the lock of another project does not wait for this one. When a
+    second thread holds it, the acquire raises [`LockError`][tether.project.lock.LockError].
+    Two threads that each write one project inside a write of the other one would otherwise
+    wait for each other with no end (#2482).
     """
 
     _held = threading.local()  # .keys: the projects whose lock this thread has, oldest first
