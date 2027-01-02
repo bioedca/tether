@@ -652,6 +652,9 @@ def test_several_projects_are_read_only_as_one_series_and_never_written(halves) 
     for write in (
         source.acquire_lock,
         source.steal_lock,
+        source.refresh_lock,
+        source.release_lock,
+        lambda: source.write_lock(steal=True),
         lambda: source.reject(series.molecules[0].molecule_key),
         lambda: sets.save_analysis_set(source, replace(series.version.definition, name="N"), ME),
     ):
@@ -673,6 +676,71 @@ def test_projects_that_the_set_does_not_group_are_never_read_as_one(owner, tmp_p
     assert histogram(source, molecule_keys=other_series).n_molecules == 4
     group = _grouped(project, {OWNER: keys, ref: theirs}, "G")
     assert histogram(group.version.source(project), molecule_keys=group.version).n_molecules == 8
+
+
+def test_opened_projects_are_read_only_for_the_molecules_they_were_opened_for(
+    owner, tmp_path
+) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    ref = sets.link_project(project, other.path)
+    apart = _frozen(project, _definition(keys, members={OWNER: tuple(keys), ref: tuple(theirs)}))
+    (linked,) = (s for s in apart.series() if s.molecules[0].project == ref)
+    group = _grouped(project, {OWNER: keys, ref: theirs}, "G")
+    source = group.source(project)
+    assert histogram(source, molecule_keys=group.version).n_molecules == 8
+    for wrong in (apart, linked):
+        with pytest.raises(ValueError, match="opened for other molecules"):
+            histogram(source, molecule_keys=wrong)
+    with pytest.raises(ValueError, match="opened for other molecules"):
+        histogram(linked.source(project), molecule_keys=apart)
+
+
+def test_projects_that_were_linked_again_are_opened_again(owner, tmp_path) -> None:
+    project, keys = owner
+    other, theirs = _store(tmp_path / "day2", "two")
+    third, _ = _store(tmp_path / "day3", "three")
+    ref = sets.link_project(project, other.path)
+    series = _grouped(project, {OWNER: keys, ref: theirs})
+    source = series.source(project)
+    moved = tmp_path / "moved.tether"
+    shutil.move(other.path, moved)
+    shutil.copy(third.path, other.path)  # another project now has the path
+    with pytest.raises(ValueError, match="two.tether is not the project that was linked"):
+        histogram(source, molecule_keys=series)
+    sets.relink_project(project, ref, moved)
+    with pytest.raises(ValueError, match="linked again after these projects were opened"):
+        histogram(source, molecule_keys=series)
+    assert histogram(series.source(project), molecule_keys=series).n_molecules == 8
+
+
+def test_a_fit_of_a_set_with_no_molecule_of_its_owner_is_read(owner, tmp_path, monkeypatch) -> None:
+    from test_scan import _Sidecar, service  # noqa: PLC0415 - it imports this module
+    from tether.idealize.supervisor import ProbeResult  # noqa: PLC0415
+    from tether.services import scan_compare  # noqa: PLC0415
+
+    monkeypatch.setattr(service, "_runner", _Sidecar())
+    monkeypatch.setattr(service, "_probe", lambda _: ProbeResult(True, "a stand-in"))
+    project, _ = owner
+    parts = {}
+    for day in ("two", "three"):
+        linked, theirs = _store(tmp_path / day, day)
+        parts[sets.link_project(project, linked.path)] = theirs
+    series = _grouped(project, parts)
+    path = str(project.path)
+    project.release_lock()
+    service.run(service.ScanRequest(project=path, analysis_set="WT", nstates=(2,), seed=5))
+    report = str(tmp_path / "report.json")
+    candidate = "all_vbconhmm_K2"
+    scan_compare.select(
+        scan_compare.SelectFitRequest(
+            project=path, analysis_set="WT", report=report, candidate=candidate, by="A. Curator"
+        )
+    )
+    source = series.source(project)
+    fit = f"scan_candidates/{candidate}"
+    result = analysis.population_state_number(source, fit, molecule_keys=series)
+    assert result.n_molecules == 8
 
 
 def test_a_molecule_key_in_two_projects_stops_the_read_with_their_names(owner, tmp_path) -> None:

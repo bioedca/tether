@@ -310,14 +310,45 @@ class PooledProjects(Project):
     write is refused.
     """
 
-    def __init__(self, main: Project, parts: tuple[PooledPart, ...]) -> None:
+    def __init__(
+        self, main: Project, parts: tuple[PooledPart, ...], molecules: tuple[FrozenMolecule, ...]
+    ) -> None:
         super().__init__(main.path)
         self.parts = parts
+        self._molecules = molecules
+
+    def check(self, selection: object) -> None:
+        """Raise unless these projects were opened for ``selection`` and are still its projects.
+
+        ``TypeError`` is for a selection that is no series and no version: it does not say which
+        project each key is in. ``ValueError`` is for other molecules, and for a project that was
+        linked again at another path after this object was made.
+        """
+        if not isinstance(selection, VersionSeries | AnalysisSetVersion):
+            raise TypeError(
+                "several projects are read with the analysis-set version or series that they are "
+                "of, because a list of keys does not say which project each one is in"
+            )
+        if selection.molecules != self._molecules:
+            raise ValueError(
+                "these projects were opened for other molecules than those of the selection: "
+                "call source() of the series or version that is read"
+            )
+        now = selection.source(Project(self.path))
+        if not isinstance(now, PooledProjects) or now._places() != self._places():
+            raise ValueError(
+                "a project of the analysis set was linked again after these projects were "
+                "opened: call source() again"
+            )
+
+    def _places(self) -> list[tuple[str, Path, str | None]]:
+        return [(part.prefix, part.project.path, part.fit_ref) for part in self.parts]
 
     def _refuse(self, *_: object, **__: object) -> NoReturn:
         raise TypeError("several projects that are read as one cannot be locked or written")
 
-    acquire_lock = steal_lock = _assert_writable = _assert_held_lock = _refuse
+    acquire_lock = refresh_lock = steal_lock = release_lock = write_lock = _refuse
+    _assert_writable = _assert_held_lock = _refuse
 
 
 @dataclass(frozen=True)
@@ -463,6 +494,7 @@ class AnalysisSetVersion:
         ]
         if problems:
             raise ValueError(f"{label} cannot be read from each project: {'; '.join(problems)}")
+        owns = _same_file(self.owner_path, project.path)
         return PooledProjects(
             project,
             tuple(
@@ -471,10 +503,11 @@ class AnalysisSetVersion:
                 else PooledPart(
                     Project.open(self._path_of(ref, links)),
                     f"{ref}/",
-                    ref if OWNER in here else None,
+                    ref if owns else None,
                 )
                 for ref in refs
             ),
+            molecules,
         )
 
     def _path_of(self, ref: str, links: Mapping[str, ProjectLink]) -> Path:

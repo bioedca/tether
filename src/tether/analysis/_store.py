@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from tether.analysis.selection import MoleculeSelection, resolve_selection
+from tether.analysis.selection import resolve_selection
 from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS as QUANTITY_KEYS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -181,11 +181,8 @@ def _parts(project: ProjectRef, molecule_keys: Selection) -> list[_Part]:
     proj = project if isinstance(project, _Project) else _Project.open(project)
     if not isinstance(proj, PooledProjects):
         return [_Part(proj, resolve_selection(molecule_keys, proj))]
-    if not isinstance(molecule_keys, MoleculeSelection):
-        raise TypeError(
-            "several projects are read with the analysis-set version or series that they are "
-            "of, because a list of keys does not say which project each one is in"
-        )
+    if not isinstance(molecule_keys, _PartKeys):  # else they are of a selection that passed
+        proj.check(molecule_keys)
     return [
         _Part(
             part.project,
