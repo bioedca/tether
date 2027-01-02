@@ -363,7 +363,7 @@ def test_a_fit_that_stores_no_means_still_has_its_number_of_states(store, tmp_pa
         del f["idealization"][MODEL]["mean"]
     outcome = compose_plot(path, "population_state_number", [PlotSeries("all")], model_name=MODEL)
     assert outcome.drawn, outcome.missing
-    assert "(2 states;" in outcome.footer
+    assert "(2 states)" in outcome.footer
 
 
 def test_the_footer_reads_the_model_without_its_traces(store, monkeypatch) -> None:

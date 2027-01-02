@@ -34,6 +34,7 @@ from test_analysis_sets import (  # noqa: E402, PLC2701
     _store,
 )
 from tether import cli  # noqa: E402
+from tether.analysis import capabilities  # noqa: E402
 from tether.analysis.capabilities import NO_PARITY_EVIDENCE, parity_mark  # noqa: E402
 from tether.idealize import IdealizationResult, StateModel, read_smd  # noqa: E402
 from tether.idealize import scan as rules  # noqa: E402
@@ -1247,7 +1248,13 @@ def test_the_exit_codes_of_a_scan_that_cannot_start(frozen, sidecar, monkeypatch
 # --- the mark of a family with no parity check ---------------------------------------------------
 
 
-def test_each_row_and_each_line_has_the_mark_of_its_family(frozen, sidecar, capsys) -> None:
+def test_each_row_and_each_line_has_the_mark_of_its_family(
+    frozen, sidecar, capsys, monkeypatch
+) -> None:
+    # Each family of a scan has a check now (#949), so two lose their record of it here.
+    for family in ("kmeans_vbhmm", "vbfret"):
+        unmarked = replace(capabilities.model_family(family), parity_evidence=None)
+        monkeypatch.setitem(capabilities._BY_TYPE, family, unmarked)
     path, _ = frozen
     sidecar.broken = {3}
     argv = ["scan", "run", str(path), "WT", "--nstates", "2,3"]
