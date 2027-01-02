@@ -119,7 +119,8 @@ the user.
 
 ### Record
 
-Run the command one time for each color scheme:
+Run the command one time for each color scheme. Use the same commit for the two recordings, because
+the two files of a video show one Tether version:
 
 ```sh
 python scripts/video/record.py docs/videos/sources/<video>/steps.toml \
