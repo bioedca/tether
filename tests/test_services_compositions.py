@@ -1987,3 +1987,121 @@ def test_an_older_composition_of_the_gaussians_counts_each_molecule_and_keeps_it
         old, series=(PlotSeries("a", model=LayerModel(MODEL)),), model_name=None, fit=None
     )
     assert "only_fitted" not in dict(own.settings) and own.to_dict()["version"] == 10
+
+
+# --- names that hold characters that cannot be printed (#2626) ---------------------------
+
+#: A condition name that, printed as it is, colors the terminal and adds a line of its own.
+_WILD = "wild\x1b[31mtype\nWrote nothing"
+_WILD_SHOWN = "wild\\x1b[31mtype\\nWrote nothing"
+#: A nonprinting character that a file name can hold on every system, Windows included.
+_MARK, _MARK_SHOWN = "\u2028", "\\u2028"
+
+
+@pytest.fixture
+def wild(modelled, tmp_path, capsys):
+    """A project whose condition is ``_WILD``, its composition file, and what the save printed."""
+    import h5py
+
+    from tether.cli import main
+    from tether.io.schema import TABLE
+
+    project, _keys = modelled
+    with h5py.File(project, "r+") as f:
+        table = f["molecules"][TABLE]
+        rows = table[:]
+        rows["condition_id"] = _WILD.encode()
+        table[...] = rows
+    out = tmp_path / f"c{_MARK}.json"
+    argv = ["save-composition", str(out), "--project", str(project), "--model", MODEL]
+    argv += ["--plot", "population_state_number", "--series", f"condition={_WILD}"]
+    assert main(argv) == 0
+    return project, out, argv, capsys.readouterr()
+
+
+def test_save_composition_escapes_the_names_it_prints(wild, tmp_path, capsys) -> None:
+    from tether.cli import main
+
+    _project, out, argv, saved = wild
+    shown = str(out).replace(_MARK, _MARK_SHOWN)
+    assert saved.out == f"{shown}: population_state_number over {_WILD_SHOWN}\n"
+    assert saved.err == ""
+    # The file keeps the name as it is.
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert [s["label"] for s in data["series"]] == [_WILD]
+
+    assert main([*argv[:-1], f"condition={_WILD}!"]) == 2  # refused: the file exists
+    err = capsys.readouterr().err
+    assert err.startswith("tether save-composition: ") and err.count("\n") == 1
+    assert _MARK_SHOWN in err and err[:-1].isprintable()
+
+    argv[1] = str(tmp_path / f"no{_MARK}folder" / "c.json")
+    assert main(argv) == 1  # the write failed
+    err = capsys.readouterr().err
+    assert err.startswith("tether save-composition: cannot write") and err.count("\n") == 1
+    assert _MARK_SHOWN in err and err[:-1].isprintable()
+
+
+def test_open_composition_escapes_the_names_it_prints(wild, capsys) -> None:
+    import os
+
+    from tether.cli import main
+
+    project, out, _argv, _saved = wild
+    shown = str(out).replace(_MARK, _MARK_SHOWN)
+    assert main(["open-composition", str(out)]) == 0
+    printed = capsys.readouterr()
+    assert printed.out.splitlines() == [
+        f"{shown}: population_state_number of {project}",
+        f"  model: {MODEL}",
+        f"  series {_WILD_SHOWN}: 6 molecule(s)",
+    ]
+    assert printed.err == ""
+
+    # A model and a project of such names, and two series that cannot be drawn.
+    data = json.loads(out.read_text(encoding="utf-8"))
+    data["parameters"]["model_name"] = "vb\x1b[2J\nmodel"
+    data["project_path"] = str(project.with_name("gone\x1b[2J\n.tether"))
+    data["series"].append({**data["series"][0], "label": "second\r"})
+    out.write_text(json.dumps(data), encoding="utf-8")
+    assert main(["open-composition", str(out)]) == 1
+    printed = capsys.readouterr()
+    lines = printed.out.splitlines()
+    gone = f"{project.parent}{os.sep}gone\\x1b[2J\\n.tether"
+    assert lines[0] == f"{shown}: population_state_number of {gone}"
+    assert lines[1] == "  model: vb\\x1b[2J\\nmodel"
+    assert [line.split(": ")[0] for line in lines[2:]] == [
+        f"  series {_WILD_SHOWN}",
+        "  series second\\r",
+    ]
+    reason = f"the project {gone} cannot be found"
+    assert printed.err.split("\n") == [
+        f"tether open-composition: {_WILD_SHOWN}: {reason}",
+        f"second\\r: {reason}",
+        "",
+    ]
+    assert all(line.isprintable() for line in printed.out.split("\n"))
+
+    data["version"] = "9\x1b[2J\n"
+    out.write_text(json.dumps(data), encoding="utf-8")
+    assert main(["open-composition", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("tether open-composition: ") and err.count("\n") == 1
+    assert _MARK_SHOWN in err and err[:-1].isprintable()
+
+
+def test_the_composition_commands_print_a_printable_name_as_it_is(
+    modelled, tmp_path, capsys
+) -> None:
+    from tether.cli import main
+
+    project, _keys = modelled
+    out = tmp_path / "µ E₀.json"
+    argv = ["save-composition", str(out), "--project", str(project), "--plot", PLOT]
+    argv += ["--series", "all", "--model", MODEL]
+    assert main(argv) == 0
+    assert capsys.readouterr().out == f"{out}: {PLOT} over {ALL_MOLECULES}\n"
+    assert main(["open-composition", str(out)]) == 0
+    assert capsys.readouterr().out == (
+        f"{out}: {PLOT} of {project}\n  model: {MODEL}\n  series {ALL_MOLECULES}: all molecules\n"
+    )
