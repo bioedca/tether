@@ -90,9 +90,24 @@ def _indicator(control):
     return control.style().subElementRect(element, option, control).translated(control.pos())
 
 
+def _place(image, rect, *, filled: bool = False):
+    """The pixels of ``image`` that show ``rect`` of the widget, at each pixel ratio (#2589).
+
+    With a ratio such as 1.5 an edge can lie inside a pixel. That pixel is part of the place,
+    or, for a rectangle that Qt has ``filled``, only where Qt rounds the edge to it.
+    """
+    from pyqtgraph.Qt import QtCore
+
+    ratio = image.devicePixelRatio()
+    corner, size = rect.topLeft().toPointF() * ratio, rect.size().toSizeF() * ratio
+    place = QtCore.QRectF(corner, size)
+    return place.toRect() if filled else place.toAlignedRect()
+
+
 def _edge_contrast(image, rect, background: str) -> float:
-    """The best contrast with ``background`` in the outer two pixels of ``rect``."""
-    inner = rect.adjusted(2, 2, -2, -2)
+    """The best contrast with ``background`` in the outer two pixels of ``rect`` of the widget."""
+    inner = _place(image, rect.adjusted(2, 2, -2, -2))
+    rect = _place(image, rect)
     edge = {
         image.pixelColor(x, y).name()
         for x in range(rect.left(), rect.right() + 1)
@@ -127,6 +142,7 @@ def test_the_box_of_a_menu_entry_that_is_off_is_easy_to_see(themed, qtbot, name)
     menu = _menu(qtbot)
     image = menu.grab().toImage()
     entry = menu.actionGeometry(menu.actions()[0]).adjusted(2, 2, -2, -2)  # not the menu's line
+    entry = _place(image, entry)
     background = image.pixelColor(entry.right(), entry.center().y()).name()
     row = {
         image.pixelColor(x, entry.center().y()).name() for x in range(entry.left(), entry.right())
@@ -150,6 +166,7 @@ def test_only_the_buttons_and_boxes_change(themed, qtbot, monkeypatch, name) -> 
     assert before != after
     assert before.size() == after.size()
     assert [_indicator(control) for control in controls] == places
+    places = [_place(after, place) for place in places]
     changed = [
         (x, y)
         for x in range(before.width())
@@ -271,11 +288,17 @@ def _view_buttons(qtbot, *, marked: bool):
     return window, buttons
 
 
+def _bar(image, button):
+    """The pixels of the bar in the ``image`` of a chosen ``button``."""
+    height, below, side = theme._CHECKED_BAR
+    bar = button.rect().adjusted(side, button.height() - below - height, -side, -below)
+    return _place(image, bar, filled=True)
+
+
 def test_the_bar_of_a_chosen_button_leaves_its_text_and_focus_alone(themed, qtbot) -> None:
     from pyqtgraph.Qt import QtCore
 
     marked, plain = (_view_buttons(qtbot, marked=on) for on in (True, False))
-    height, below, side = theme._CHECKED_BAR
     for name in theme.THEME_NAMES:
         chosen = []
         for focused in range(3):
@@ -294,12 +317,10 @@ def test_the_bar_of_a_chosen_button_leaves_its_text_and_focus_alone(themed, qtbo
             assert with_bar[1:] == without[1:], (name, focused)  # neither of them is chosen
             image, clear = with_bar[0], without[0]
             chosen.append(image)
+            bar = _bar(image, marked[1][0])
             ink, seen, under = theme.theme(name).color("text"), set(), set()
             for x, y in product(range(image.width()), range(image.height())):
-                if (
-                    side <= x < image.width() - side
-                    and 0 <= y - (image.height() - below - height) < height
-                ):
+                if bar.contains(x, y):
                     seen.add(image.pixelColor(x, y).name())
                     under.add(clear.pixelColor(x, y).name())
                 else:
@@ -318,5 +339,6 @@ def test_the_bar_of_a_chosen_button_takes_the_color_of_a_new_theme(themed, qtbot
         theme.set_mode(name)
         themed.processEvents()  # Qt can give a window its new palette with a posted event
         image = buttons[0].grab().toImage()
-        x, y = image.width() // 2, image.height() - theme._CHECKED_BAR[1] - 1
-        assert image.pixelColor(x, y).name() == theme.current().color("text")
+        bar = _bar(image, buttons[0])
+        color = image.pixelColor(bar.center().x(), bar.bottom()).name()
+        assert color == theme.current().color("text")

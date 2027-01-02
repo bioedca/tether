@@ -108,6 +108,7 @@ imports the core and Matplotlib only when it runs.
 from __future__ import annotations
 
 import contextlib
+import functools
 import importlib
 import inspect
 import math
@@ -169,6 +170,7 @@ __all__ = [
     "idealization_models",
     "layer_proposals",
     "is_replaced_active_fit",
+    "matplotlib_defaults",
     "model_fit",
     "new_active_fit",
     "place_preview_texts",
@@ -517,6 +519,37 @@ def _plot_export() -> Any:
     from tether.analysis import plot_export  # noqa: PLC0415 - Matplotlib loads only here
 
     return plot_export
+
+
+def matplotlib_defaults() -> contextlib.AbstractContextManager[None]:
+    """Return a block in which no ``matplotlibrc`` file changes a figure (#2652).
+
+    Matplotlib reads some of its settings each time a figure is drawn or saved. So what draws or
+    saves the figure of a [`PlotOutcome`][] does it inside this block, as [`compose_plot`][]
+    makes it in one. The settings of the process come back when the last block ends.
+    """
+    return _plot_export()._matplotlib_defaults()
+
+
+def _drawn_with_matplotlib_defaults(
+    compose: Callable[..., PlotOutcome],
+) -> Callable[..., PlotOutcome]:
+    """Compose a plot with no setting of a ``matplotlibrc`` file (#2652).
+
+    With no project or no series there is nothing to draw, and Matplotlib is not loaded: the
+    Analyze page asks for such an outcome when the application starts.
+    """
+
+    @functools.wraps(compose)
+    def run(
+        project: str | PathLike[str] | None, plot_id: str, series: Sequence[PlotSeries], **options
+    ) -> PlotOutcome:
+        if project is None or not series:
+            return compose(project, plot_id, series, **options)
+        with matplotlib_defaults():
+            return compose(project, plot_id, series, **options)
+
+    return run
 
 
 def _time(keyword: str | None, dt: float | None) -> dict[str, float]:
@@ -1587,6 +1620,31 @@ def _layer_fits(
     return tuple(out)
 
 
+def _empty_layers(
+    project: str | PathLike[str], series: Sequence[PlotSeries], *, include_rejected: bool
+) -> list[str]:
+    """Name each of ``series`` that curation leaves with no molecule (#2656).
+
+    A selection that cannot be read is passed over: the population function refuses it, and that
+    refusal names the layer.
+    """
+    from tether.imaging.extract import read_molecules  # noqa: PLC0415
+    from tether.project.labels import curation_filter_mask  # noqa: PLC0415
+
+    molecules = read_molecules(project)
+    keep = curation_filter_mask(molecules, include_rejected=include_rejected)
+    kept = {_text(k) for k in molecules["molecule_key"][keep]}
+    out = []
+    for entry in series:
+        with contextlib.suppress(ValueError, KeyError):
+            [wanted] = selected_keys(project, [entry.selection])
+            if not (kept if wanted is None else kept & wanted):
+                out.append(
+                    f"Layer {entry.label!r} has no molecule that the plot can draw after curation."
+                )
+    return out
+
+
 def _refused_models(spec: PlotSpec, series: Sequence[PlotSeries]) -> str | None:
     """Say why the plot cannot read the model that each of ``series`` names, or ``None``."""
     without = [repr(entry.label) for entry in series if entry.model is None]
@@ -2090,7 +2148,8 @@ def footer_height(figure: Figure) -> float:
     readable at each width.
     """
     export = _plot_export()
-    return float(export._footer_height(figure) + export._wrapped_height(figure))
+    with matplotlib_defaults():
+        return float(export._footer_height(figure) + export._wrapped_height(figure))
 
 
 def prepare_preview(figure: Figure) -> None:
@@ -2098,7 +2157,8 @@ def prepare_preview(figure: Figure) -> None:
 
     Call it once, before the first draw, on a figure that no export reads afterwards.
     """
-    _plot_export()._prepare_preview(figure)
+    with matplotlib_defaults():
+        _plot_export()._prepare_preview(figure)
 
 
 def preview_height(figure: Figure, plot: float) -> float:
@@ -2109,7 +2169,8 @@ def preview_height(figure: Figure, plot: float) -> float:
     transition-density plot take fewer columns in a narrow figure. Each is then at least 1.2
     inches high (120 pixels at 100 dpi), or as high as it is wide where one column has less room.
     """
-    return float(_plot_export()._preview_height(figure, plot))
+    with matplotlib_defaults():
+        return float(_plot_export()._preview_height(figure, plot))
 
 
 def place_preview_texts(figure: Figure) -> None:
@@ -2117,7 +2178,8 @@ def place_preview_texts(figure: Figure) -> None:
 
     They are under it at a size where they leave the axes, touch each other or cover a curve.
     """
-    _plot_export()._place_preview_texts(figure)
+    with matplotlib_defaults():
+        _plot_export()._place_preview_texts(figure)
 
 
 def _seconds(dt: float | None) -> str:
@@ -2308,6 +2370,7 @@ def _corrected_refusal(spec: PlotSpec, project: str | PathLike[str]) -> str | No
     return f"{spec.title} cannot be drawn in corrected E: {refusal}."
 
 
+@_drawn_with_matplotlib_defaults
 def compose_plot(
     project: str | PathLike[str] | None,
     plot_id: str,
@@ -2373,10 +2436,11 @@ def compose_plot(
     ``ValueError`` or ``KeyError`` that the population function or the renderer refused with —
     rather than a figure; a refusal after the stale counts were made still carries them in
     ``staleness``. A series of an analysis set with no molecule in ``project`` is refused too, and
-    one with some in other projects is drawn with a warning (#2623). Raises `KeyError` for a
-    ``plot_id`` that is not in [`PLOTS`][], and `ValueError` for an ``efficiency`` that is not
-    one of [`EFFICIENCIES`][], a setting that [`check_settings`][] refuses, or a ``model_name``
-    beside series with their own.
+    one with some in other projects is drawn with a warning (#2623). A plot that reads a model is
+    refused when curation leaves a series with no molecule, and ``missing`` names the series
+    (#2656). Raises `KeyError` for a ``plot_id`` that is not in [`PLOTS`][], and `ValueError` for an
+    ``efficiency`` that is not one of [`EFFICIENCIES`][], a setting that [`check_settings`][]
+    refuses, or a ``model_name`` beside series with their own.
 
     A plot that reads a model reads ``model_name`` with ``states`` for each series, or the
     ``model`` that each series names (#2225). A series with a molecule that its model does not
@@ -2448,13 +2512,9 @@ def compose_plot(
         except (ValueError, KeyError) as exc:
             reason = exc.args[0] if exc.args else type(exc).__name__
             return PlotOutcome(plot_id, missing=f"{spec.title} cannot be drawn: {reason}")
+        empty = _empty_layers(project, series, include_rejected=include_rejected)
         lacking = [fit.warning() for fit in fits if fit.n_without_fit]
-        if any(fit.n_without_fit == fit.n_molecules for fit in fits):
-            empty = [
-                f"Layer {fit.label!r} has no molecule that the plot can draw after curation."
-                for fit in fits
-                if not fit.n_molecules
-            ]
+        if empty or any(fit.n_without_fit == fit.n_molecules for fit in fits):
             missing = f"{spec.title} cannot be drawn. {' '.join(empty + lacking)}"
             return PlotOutcome(plot_id, missing=missing, staleness=staleness)
         warnings = tuple(lacking)

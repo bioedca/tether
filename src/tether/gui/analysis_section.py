@@ -256,6 +256,7 @@ from tether.services.plots import (
     idealization_models,
     is_replaced_active_fit,
     layer_proposals,
+    matplotlib_defaults,
     model_fit,
     new_active_fit,
     place_preview_texts,
@@ -1071,6 +1072,8 @@ def _preview_canvas() -> type:
     ``fit`` receives the least height of the preview at each new width, before the draw, so that
     the page gives it that height first (#946). The legend and the texts inside the axes go under
     the plot at a size where they have no room (#2641).
+
+    A draw takes no setting of a ``matplotlibrc`` file, as an export takes none (#2652).
     """
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415
     from matplotlib.backends.qt_compat import _isdeleted  # noqa: PLC0415
@@ -1113,11 +1116,12 @@ def _preview_canvas() -> type:
             return before != size
 
         def draw(self) -> None:
-            self._measure()
-            if self._is_new("size", *self.figure.bbox.size, self.figure.dpi):
-                place_preview_texts(self.figure)
-            with theme.figure_colors(self.figure):
-                super().draw()
+            with matplotlib_defaults():
+                self._measure()
+                if self._is_new("size", *self.figure.bbox.size, self.figure.dpi):
+                    place_preview_texts(self.figure)
+                with theme.figure_colors(self.figure):
+                    super().draw()
 
         def _draw_idle(self) -> None:
             # The timer of ``draw_idle`` also fires after Qt deleted the canvas. To ask a deleted
@@ -1289,6 +1293,26 @@ def _notice_label() -> Any:
             painter.end()
 
     return NoticeLabel
+
+
+def _link_label() -> Any:
+    """Return a label that is one stop of Tab, on its link (#2621).
+
+    ``QLabel`` takes the focus first and marks its link only at the next Tab, so the first stop
+    shows nothing.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets  # noqa: PLC0415
+
+    class LinkLabel(QtWidgets.QLabel):
+        def focusInEvent(self, event: Any) -> None:  # noqa: N802 (Qt override)
+            super().focusInEvent(event)
+            reason = QtCore.Qt.FocusReason
+            if event.reason() in (reason.TabFocusReason, reason.BacktabFocusReason):
+                # Qt looks for the link from the selected text on, so nothing may be selected.
+                self.setSelection(0, 0)
+                self.focusNextPrevChild(event.reason() == reason.TabFocusReason)
+
+    return LinkLabel
 
 
 class AnalysisSection:
@@ -1571,7 +1595,7 @@ class AnalysisSection:
         self._apparent_warning.setObjectName("analysis-apparent-e-warning")
         apparent_row = QtWidgets.QHBoxLayout(self._apparent_warning)
         apparent_row.setContentsMargins(0, 0, 0, 0)
-        self._apparent_label = QtWidgets.QLabel()
+        self._apparent_label = _link_label()()
         self._apparent_label.setObjectName("analysis-apparent-e-text")
         self._apparent_label.setWordWrap(True)
         self._apparent_label.setProperty("tetherRole", "caution")

@@ -15,7 +15,7 @@ from itertools import combinations
 import numpy as np
 import pytest
 
-from tether.services.plots import PlotSeries, compose_plot
+from tether.services.plots import PlotSeries, compose_plot, matplotlib_defaults
 
 pytestmark = pytest.mark.gui
 
@@ -171,12 +171,13 @@ def test_the_legend_goes_back_into_a_plot_with_room(show) -> None:
     plain = compose_plot(page.project, DWELL, page.series, model_name=MODEL)
     for writing in _texts(plain.figure):
         writing.set_in_layout(False)
-    plain.figure.set_dpi(page.figure.dpi)
-    plain.figure.set_size_inches(page.figure.get_size_inches())
-    plain.figure.draw_without_rendering()
-    for mine, other in zip(_texts(page.figure), _texts(plain.figure), strict=True):
-        ours, theirs = mine.get_window_extent(), other.get_window_extent()
-        assert ours.extents == pytest.approx(theirs.extents, abs=2)
+    with matplotlib_defaults():  # as the window draws
+        plain.figure.set_dpi(page.figure.dpi)
+        plain.figure.set_size_inches(page.figure.get_size_inches())
+        plain.figure.draw_without_rendering()
+        for mine, other in zip(_texts(page.figure), _texts(plain.figure), strict=True):
+            ours, theirs = mine.get_window_extent(), other.get_window_extent()
+            assert ours.extents == pytest.approx(theirs.extents, abs=2)
 
 
 @pytest.mark.parametrize("names", [None, SHORT[:2], SHORT[:3], SHORT])
@@ -288,3 +289,17 @@ def test_a_long_name_of_a_model_does_not_make_the_page_wider(qtbot, tmp_path) ->
         finally:
             page.close()
     assert list(widths) == [5, 87] and len(set(widths.values())) == 1, widths
+
+
+@pytest.mark.parametrize("plot", [DWELL, TDP])
+def test_the_settings_of_the_computer_change_nothing_in_a_small_page(show, plot) -> None:
+    from matplotlib import rc_context
+
+    pixels = []
+    # A figure takes its size of text when it is made, and its font each time it is measured.
+    for settings in ({}, {"font.size": 20, "font.sans-serif": ["DejaVu Sans Mono"]}):
+        with rc_context(settings):
+            show(HISTOGRAM)
+            page = show(plot, SHORT)
+            pixels.append(np.asarray(page.canvas.buffer_rgba()).copy())
+    assert np.array_equal(*pixels)

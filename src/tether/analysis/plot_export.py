@@ -57,6 +57,7 @@ import inspect
 import json
 import math
 import os
+import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass
@@ -65,7 +66,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from matplotlib import colormaps, rc_context
+from matplotlib import colormaps, rc_context, style
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
@@ -488,6 +489,39 @@ def _embedded_metadata(
             "Creation Time": created_iso,
         }
     return {}
+
+
+_defaults_lock = threading.Lock()
+_defaults_users = 0
+_defaults: Any = None
+
+
+@contextmanager
+def _matplotlib_defaults() -> Iterator[None]:
+    """Use Matplotlib's own default settings until the block ends (#2652).
+
+    Matplotlib reads its settings from a ``matplotlibrc`` file of the computer or of the user.
+    A figure takes some of them when it is made and others each time it is drawn or saved. So
+    Tether composes, draws and exports the plots of Analyze inside this block, and the same
+    project gives the same figure on each computer. The public functions of this module do not
+    use the block by themselves: a script that calls them keeps the settings that it chose.
+
+    The settings are those of the whole process. Blocks that overlap, also in different
+    threads, share them: the first sets the defaults, and the last gives back what was there.
+    """
+    global _defaults, _defaults_users
+    with _defaults_lock:
+        if not _defaults_users:
+            _defaults = style.context("default")
+            _defaults.__enter__()
+        _defaults_users += 1
+    try:
+        yield
+    finally:
+        with _defaults_lock:
+            _defaults_users -= 1
+            if not _defaults_users:
+                _defaults.__exit__(None, None, None)
 
 
 class _FooterText(Text):
