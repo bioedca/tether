@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import logging
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -177,6 +179,101 @@ def test_a_page_that_lists_too_few_pieces_is_refused(
         damaged.write_bytes(data)
         with pytest.raises(ValueError, match=problem):
             TiffPageSource(damaged)
+
+
+def test_a_file_that_ends_before_its_last_page_is_refused(tmp_path: Path) -> None:
+    """The reader of the pages stops at the end of the file, so the movie only looks shorter."""
+    path, frames = tmp_path / "raw.tif", _frames()
+    with tifffile.TiffWriter(path) as tif:
+        for frame in frames:
+            tif.write(frame, compression="zlib", photometric="minisblack", metadata=None)
+    with tifffile.TiffFile(path) as tif:
+        last = tif.pages[8].offset
+        assert last > tif.pages[7].dataoffsets[0]
+    with TiffPageSource(path) as source:
+        assert source.n_frames == 9
+    path.write_bytes(path.read_bytes()[:last])
+    with tifffile.TiffFile(path) as tif:
+        assert len(tif.pages) == 8
+    with pytest.raises(ValueError, match="ends before its last page"):
+        TiffPageSource(path)
+
+
+@pytest.mark.parametrize("layout", [{"tile": (16, 16)}, {}], ids=["tiles", "strip"])
+def test_a_piece_that_decodes_to_too_few_pixels_is_refused(
+    tmp_path: Path, layout: dict[str, object]
+) -> None:
+    path = _movie(tmp_path / "raw.tif", _frames(), **layout)
+    with tifffile.TiffFile(path) as tif:
+        offset, size = tif.pages[4].dataoffsets[0], tif.pages[4].databytecounts[0]
+    short = zlib.compress(bytes(100))
+    assert len(short) < size
+    data = bytearray(path.read_bytes())
+    data[offset : offset + len(short)] = short
+    path.write_bytes(data)
+    with TiffPageSource(path) as source:
+        source.read_frames(0, 4)
+        with pytest.raises(ValueError, match="frame 4 cannot be decoded"):
+            source.read_frames(4, 5)
+
+
+def test_an_error_that_the_decoder_only_logs_is_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From 2026.11.12 on, tifffile fills a short strip or tile, and logs an error."""
+    asarray = tifffile.TiffPage.asarray
+
+    def padded(page: tifffile.TiffPage, **options: object) -> np.ndarray:
+        logging.getLogger("tifffile").error("truncated strip padded")
+        return asarray(page, **options)
+
+    with TiffPageSource(_movie(tmp_path / "raw.tif", _frames())) as source:
+        source.read_frames(0, 1)
+        monkeypatch.setattr(tifffile.TiffPage, "asarray", padded)
+        with pytest.raises(ValueError, match="frame 0 cannot be decoded: truncated strip padded"):
+            source.read_frames(0, 1)
+
+
+@pytest.mark.parametrize("axes", ["CYX", "ZYX"])
+def test_channels_and_focal_planes_are_not_frames(tmp_path: Path, axes: str) -> None:
+    path = _movie(tmp_path / "raw.tif", _frames(), metadata={"axes": axes}, ome=True)
+    with pytest.raises(ValueError, match="not time points"):
+        TiffPageSource(path)
+    # ImageJ counts the frames of a plain movie as slices, so there it says nothing.
+    _movie(path, _frames(), metadata={"axes": axes}, imagej=True)
+    with TiffPageSource(path) as source:
+        assert source.n_frames == 9
+
+
+@pytest.mark.parametrize(
+    ("tags", "frame_time", "pixel_size"),
+    [
+        ({"TimeIncrement": 0.1, "PhysicalSizeX": 0.11, "PhysicalSizeY": 0.11}, 0.1, 0.11),
+        (
+            {
+                "TimeIncrement": 100,
+                "TimeIncrementUnit": "ms",
+                "PhysicalSizeX": 110,
+                "PhysicalSizeXUnit": "nm",
+                "PhysicalSizeY": 0.11,
+                "PhysicalSizeYUnit": "\u00b5m",
+            },
+            0.1,
+            0.11,
+        ),
+        ({"PhysicalSizeX": 0.11, "PhysicalSizeY": 0.22}, None, None),
+        ({"TimeIncrement": 5, "TimeIncrementUnit": "d", "PhysicalSizeX": 0.11}, None, None),
+    ],
+    ids=["default-units", "other-units", "not-square", "unknown-unit"],
+)
+def test_the_scales_of_an_ome_tiff_are_kept(
+    tmp_path: Path, tags: dict[str, object], frame_time: float | None, pixel_size: float | None
+) -> None:
+    path = _movie(tmp_path / "raw.tif", _frames(), metadata={"axes": "TYX"} | tags, ome=True)
+    with TiffPageSource(path) as source:
+        got = source.metadata
+    for value, expected in ((got.frame_time, frame_time), (got.pixel_size, pixel_size)):
+        assert value.value == (None if expected is None else pytest.approx(expected))
 
 
 def _copy(path: Path, description: str) -> Path:

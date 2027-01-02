@@ -38,8 +38,13 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import math
 import re
+import struct
+import threading
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -99,6 +104,13 @@ _LOSSY_COMPRESSION = frozenset(
 
 # Pixel kinds that are one real intensity sample: unsigned, signed and float.
 _VALID_PIXEL_KINDS = frozenset("uif")
+
+# What tifffile calls an axis of time points, or of pages that the file gives no name.
+_FRAME_AXES = frozenset("TIQ")
+
+# The OME units of a frame time and of a pixel size, in seconds and in micrometres.
+_OME_TIMES_S = {"ns": 1e-9, "\u00b5s": 1e-6, "ms": 1e-3, "s": 1.0, "min": 60.0, "h": 3600.0}
+_OME_LENGTHS_UM = {"pm": 1e-6, "nm": 1e-3, "\u00b5m": 1.0, "mm": 1e3, "cm": 1e4, "m": 1e6}
 
 _TIFF_MAGIC = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 
@@ -435,8 +447,9 @@ class TiffPageSource:
 
     * a codec that can be lossy, or a pixel that is not one real intensity sample, on any
       page ([`tether.io.adapters.LossyCodecError`][], [`tether.io.adapters.InvalidPixelError`][]);
-    * more than one image series, a page in another file, or pages that are not all of one
-      size and pixel type;
+    * more than one image series, a page in another file, pages that are not all of one
+      size and pixel type, or pages that the file calls channels or focal planes;
+    * a file that ends before its last page, because the frames after that place are lost;
     * a converted copy that another program stored in another form, because a second
       conversion would name the copy as the original;
     * a page whose stored pieces are missing or end after the end of the file. The decoder
@@ -480,6 +493,18 @@ class TiffPageSource:
                 f"each frame, got shape {shape} (axes {series.axes!r}) in {len(series.pages)} "
                 "page(s)"
             )
+        # ImageJ files are exempt: a plain movie is often saved there as slices or channels.
+        if series.axes[0] not in _FRAME_AXES and not tif.is_imagej:
+            raise ValueError(
+                f"{self._path}: the file says that its pages are not time points (axes "
+                f"{series.axes!r}, where C is channels and Z is focal planes), so it is not one "
+                "movie"
+            )
+        if not _chain_ends(tif):
+            raise ValueError(
+                f"{self._path}: the file ends before its last page, so frames are missing; it "
+                "may be an incomplete copy"
+            )
         if series.dtype.kind not in _VALID_PIXEL_KINDS:
             raise InvalidPixelError(
                 f"{self._path}: pixel type {series.dtype} is not a real intensity "
@@ -517,9 +542,11 @@ class TiffPageSource:
         self._shape: tuple[int, int, int] = shape  # type: ignore[assignment]
         order = ">" if tif.byteorder == ">" else "<"
         self._dtype = np.dtype(series.dtype).newbyteorder(order)
+        frame_time, pixel_size = _read_frame_time(tif), _read_pixel_size_um(tif)
+        if tif.is_ome:
+            frame_time, pixel_size = _read_ome_scales(tif.ome_metadata)
         self._metadata = MovieMetadata(
-            frame_time=_from_file(_read_frame_time(tif)),
-            pixel_size=_from_file(_read_pixel_size_um(tif)),
+            frame_time=_from_file(frame_time), pixel_size=_from_file(pixel_size)
         )
 
     @property
@@ -544,7 +571,7 @@ class TiffPageSource:
 
     @property
     def metadata(self) -> MovieMetadata:
-        """The frame time and the pixel size, as [`MovieReader.metadata`][] gives them."""
+        """The frame time and the pixel size that the file's ImageJ or OME metadata records."""
         return self._metadata
 
     def read_frames(self, start: int, stop: int) -> np.ndarray:
@@ -567,7 +594,11 @@ class TiffPageSource:
 
     def _decode(self, number: int) -> np.ndarray:
         try:
-            frame = self._pages[number].asarray()
+            with _decoder_errors() as errors:
+                # One worker, so that the decoder reports its errors in this thread.
+                frame = self._pages[number].asarray(maxworkers=1)
+            if errors:
+                raise ValueError(errors[0])
         except Exception as exc:  # each codec raises its own errors
             raise ValueError(f"{self._path}: frame {number} cannot be decoded: {exc}") from exc
         if frame.shape != self._shape[1:] or frame.dtype != self._dtype.newbyteorder("="):
@@ -598,6 +629,70 @@ class TiffPageSource:
 def _from_file(value: float | None) -> MetadataValue[float]:
     """Return a metadata value read from the file, or the unknown value for ``None``."""
     return MetadataValue.unknown() if value is None else MetadataValue.from_file(value)
+
+
+@contextmanager
+def _decoder_errors() -> Iterator[list[str]]:
+    """Collect the errors that tifffile logs in this thread.
+
+    Since 2026.11.12 it fills a strip or tile that decodes to too few pixels, and it logs an
+    error where an earlier version raises one.
+    """
+    errors: list[str] = []
+    thread = threading.get_ident()
+
+    class Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.thread == thread:
+                errors.append(record.getMessage())
+
+    handler, log = Collect(logging.ERROR), logging.getLogger("tifffile")
+    log.addHandler(handler)
+    try:
+        yield errors
+    finally:
+        log.removeHandler(handler)
+
+
+def _chain_ends(tif: tifffile.TiffFile) -> bool:
+    """Answer whether the last page that was found says that no page follows it.
+
+    Each page directory holds the place of the next one, and 0 in the last. tifffile stops
+    without an exception at a place that is outside the file.
+    """
+    form, file = tif.tiff, tif.filehandle
+    place = tif.pages[len(tif.pages) - 1].offset
+    file.seek(place)
+    (entries,) = struct.unpack(form.tagnoformat, file.read(form.tagnosize))
+    file.seek(place + form.tagnosize + entries * form.tagsize)
+    return file.read(form.offsetsize) == bytes(form.offsetsize)
+
+
+def _read_ome_scales(text: str | None) -> tuple[float | None, float | None]:
+    """Return the seconds per frame and the micrometres per pixel of an OME-TIFF.
+
+    Each is ``None`` when the file does not say it, gives a unit that is not in the tables
+    here, or gives a pixel that is not square.
+    """
+    try:
+        images = ET.fromstring(text or "").findall(".//{*}Pixels")
+    except ET.ParseError:
+        return None, None
+    if len(images) != 1:
+        return None, None
+
+    def scale(name: str, units: dict[str, float], default: str) -> float | None:
+        factor = units.get(images[0].get(f"{name}Unit", default).replace("\u03bc", "\u00b5"))
+        try:
+            value = float(images[0].get(name, "")) * (factor or math.nan)
+        except ValueError:
+            return None
+        return value if math.isfinite(value) and value > 0 else None
+
+    x = scale("PhysicalSizeX", _OME_LENGTHS_UM, "\u00b5m")
+    y = scale("PhysicalSizeY", _OME_LENGTHS_UM, "\u00b5m")
+    square = x is not None and y is not None and math.isclose(x, y, rel_tol=1e-6)
+    return scale("TimeIncrement", _OME_TIMES_S, "s"), x if square else None
 
 
 def _read_conversion(path: Path, tif: tifffile.TiffFile) -> Conversion | None:
