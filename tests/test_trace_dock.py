@@ -2521,3 +2521,74 @@ def test_the_plot_menu_brings_the_grid_back_as_the_theme_draws_it(qtbot) -> None
             assert left.grid == 255
             assert QtGui.QPen(left.tickPen()).color().name() == active.color("plot-grid")
             assert dock.fret_plot.getAxis("bottom").grid is False  # its box is not checked
+
+
+def _time_box_says(shell, reason: str) -> None:
+    """The box **Time axis in seconds** is off, and its tooltip and description give ``reason``."""
+    box = shell.trace_dock.time_checkbox
+    assert not box.isEnabled() and not shell.trace_dock.seconds_available
+    assert box.toolTip().replace("\n", " ") == reason == box.accessibleDescription()
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_seconds_box_says_why_it_is_off_until_the_frame_time_is_confirmed(
+    section_shell,
+) -> None:
+    """#2625: no project, then no verified frame time, then a confirmed one, in one session."""
+    from tether.gui.requirements import NO_PROJECT_TEXT
+    from tether.gui.trace_dock import NO_FRAME_TIME_TEXT, NO_TRACE_TIME_TEXT
+
+    shell = section_shell("prepare")
+    dock, page = shell.trace_dock, shell.import_page
+    box = dock.time_checkbox
+    (time,) = page.frame_times
+    for words in ("missing or not verified", "Open project", "Import dock of Prepare"):
+        assert words in NO_FRAME_TIME_TEXT
+    _time_box_says(shell, NO_FRAME_TIME_TEXT)
+    assert page.give_frame_time(time.movie_id, 0.1)
+    _time_box_says(shell, NO_FRAME_TIME_TEXT)  # given, not confirmed
+
+    assert page.confirm_frame_time(time.movie_id)
+    assert box.isEnabled() and box.isChecked() and dock.time_mode == "seconds"
+    assert box.toolTip() == "" == box.accessibleDescription()
+
+    dock.clear()  # as a filter that shows no molecule does
+    _time_box_says(shell, NO_TRACE_TIME_TEXT)
+    assert shell.close_project()
+    _time_box_says(shell, NO_PROJECT_TEXT)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_seconds_box_of_a_molecule_with_no_movie_names_no_step(section_shell) -> None:
+    """An analysis-only import has no movie, so the Import dock lists no frame time for it."""
+    from tether.gui.trace_dock import NO_MOVIE_TIME_TEXT
+
+    shell = section_shell("curate")
+    shell.trace_dock.set_trace(TraceView(donor=np.ones(5), acceptor=np.ones(5), movie_id=""))
+    _time_box_says(shell, NO_MOVIE_TIME_TEXT)
+
+
+@pytest.mark.gui
+@_needs_qt
+def test_the_seconds_box_keeps_the_focus_and_the_curation_keys(section_shell, qtbot) -> None:
+    """The box still takes the focus and Space, and the other curation keys still act."""
+    from pyqtgraph.Qt import QtCore
+
+    shell = section_shell("prepare")
+    page = shell.import_page
+    (time,) = page.frame_times
+    assert page.give_frame_time(time.movie_id, 0.1) and page.confirm_frame_time(time.movie_id)
+    shell.set_section("curate")
+    shell.show()
+    box = shell.trace_dock.time_checkbox
+    assert box.focusPolicy() != QtCore.Qt.FocusPolicy.NoFocus
+    box.setFocus()
+    assert shell.window.focusWidget() is box
+    before = len(shell.controller.history)
+    qtbot.keyClick(box, QtCore.Qt.Key.Key_Space)  # Space toggles a focused box (#1884)
+    assert not box.isChecked() and shell.trace_dock.time_mode == "frames"
+    assert len(shell.controller.history) == before
+    qtbot.keyClick(box, QtCore.Qt.Key.Key_Backspace)  # reject
+    assert len(shell.controller.history) == before + 1
