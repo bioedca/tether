@@ -57,7 +57,6 @@ __all__ = [
     "score_inputs",
     "score_molecules",
     "train_ranker",
-    "training_refusal",
     "weighted_training_set",
 ]
 
@@ -367,14 +366,6 @@ def _refusal(training: WeightedTrainingSet, name: str) -> str | None:
     return f"{text}. {some} {wait} for confirmation in {_CONFIRM_IN}" if n else text
 
 
-def training_refusal(inputs: ScoringInputs) -> str | None:
-    """Return why [`score_inputs`][] would refuse the labels of ``inputs``, else ``None``.
-
-    It fits nothing, so a caller can ask it on the thread of the application's window (#2651).
-    """
-    return _refusal(inputs.training, inputs.project_name)
-
-
 def _fit(training: WeightedTrainingSet, name: str) -> QualityRanker:
     """Fit the ranker on a weighted training set (accept = good), refusing an empty set loudly."""
     from tether.ml.gbranker import train_quality_ranker  # noqa: PLC0415
@@ -416,6 +407,11 @@ class ScoringInputs:
     project_name: str
     training: WeightedTrainingSet
     dataset: RankingDataset
+
+    @property
+    def refusal(self) -> str | None:
+        """Why [`score_inputs`][] would refuse the labels, else ``None`` (#2651). Fits nothing."""
+        return _refusal(self.training, self.project_name)
 
 
 def _scoring_inputs(project: ProjectRef, w0: float) -> ScoringInputs:

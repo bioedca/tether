@@ -4290,7 +4290,6 @@ class TetherShell:
         the list sorts once. An accept or a reject in the trace view confirms a carried label
         too, but there the order of the pass stays and the text says what to do.
         """
-        from tether.project.gbranking import training_refusal
         from tether.services.ranking import read_presort
 
         path, panel = self._project_path, self._ranker_panel
@@ -4300,7 +4299,7 @@ class TetherShell:
             return
         active = self._rank_tasks.active
         fitting = active is not None and active.context == self._presort_token
-        if fitting and training_refusal(self._presort_read.inputs) is None:
+        if fitting and self._presort_read.inputs.refusal is None:
             return  # the scores arrive
         try:
             read = read_presort(path)
@@ -4318,7 +4317,7 @@ class TetherShell:
             return
         reason, n_waiting = read.reason, 0
         if read.inputs is not None:
-            reason, n_waiting = training_refusal(read.inputs), read.inputs.training.n_waiting
+            reason, n_waiting = read.inputs.refusal, read.inputs.training.n_waiting
         if reason is None:
             if sort and n_waiting == 0 and not self._rank_tasks.busy:
                 self._fit_confirmed = True

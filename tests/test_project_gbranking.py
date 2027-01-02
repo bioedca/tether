@@ -44,7 +44,6 @@ from tether.project.gbranking import (  # noqa: E402
     ranker_ranking,
     read_scoring_inputs,
     train_ranker,
-    training_refusal,
     weighted_training_set,
 )
 from tether.project.labels import accept, reject  # noqa: E402
@@ -281,7 +280,7 @@ def test_carried_labels_that_wait_are_named_and_do_not_train(tmp_path) -> None:
             generations.append_label_reviews(f, waits)
 
     def refusal() -> str | None:
-        return training_refusal(read_scoring_inputs(proj))
+        return read_scoring_inputs(proj).refusal
 
     hold(5)  # a carried molecule with no label is no label that waits
     assert weighted_training_set(proj).n_waiting == 0
@@ -316,7 +315,7 @@ def test_a_single_class_is_refused_in_the_words_of_the_ranker(tmp_path) -> None:
     training = weighted_training_set(proj)
     with pytest.raises(ValueError) as refused:
         train_quality_ranker(training.X, training.y, training.feature_names)
-    assert training_refusal(read_scoring_inputs(proj)) == str(refused.value)
+    assert read_scoring_inputs(proj).refusal == str(refused.value)
 
 
 def test_before_compute_features_raises(tmp_path) -> None:
