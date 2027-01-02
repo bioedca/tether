@@ -23,9 +23,13 @@ registered service command (ADR-0100) whose route is in [`tether.cli_correct`][]
   [`approve_corrections`][tether.services.correction_versions.approve_corrections] and
   [`apply_correction`][tether.services.correction_versions.apply_correction].
 
+``correct finish-initial-curation`` sends *finish initial curation* (#2760). Its request and its
+code are in [`tether.services.correction_events`][], with the other events that a person sends.
+
 Each command checks the refusal of the application's control before it writes, so a refused
-action gives the control's text and writes nothing. The last five record a person, so a recipe
-step may not name them ([`PERSON_ONLY`][], ADR-0102 §4). A confirmation and an approval record
+action gives the control's text and writes nothing. Each command other than ``correct run`` and
+``correct report`` records a person, so a recipe step may not name it ([`PERSON_ONLY`][],
+ADR-0102 §4). A confirmation and an approval record
 the report of their page as the evidence of ``alpha.confirm`` and ``gamma.approve``. With no
 report given, the command writes the page's report beside the project first
 ([`report_path`][tether.services.correction_evidence.report_path]), as the application does,
@@ -47,6 +51,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from tether.services.base import CommandFailed, Request, RequestRefused
+from tether.services.correction_events import (
+    FINISH_INITIAL_CURATION,
+    finish_initial_curation_refusal,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,7 +117,14 @@ CORRECT_APPLY = "correct apply"
 
 #: The commands that record a person, which a recipe step may not name (ADR-0102 §4).
 PERSON_ONLY = frozenset(
-    {CORRECT_BLEEDTHROUGH, CORRECT_CONTRIBUTOR, CORRECT_OVERRIDE, CORRECT_APPROVE, CORRECT_APPLY}
+    {
+        FINISH_INITIAL_CURATION,
+        CORRECT_BLEEDTHROUGH,
+        CORRECT_CONTRIBUTOR,
+        CORRECT_OVERRIDE,
+        CORRECT_APPROVE,
+        CORRECT_APPLY,
+    }
 )
 
 #: The sources of a bleedthrough factor, as
@@ -384,8 +399,9 @@ def _contributor_refusal(
 def control_refusals(path: str | PathLike[str]) -> dict[str, str | None]:
     """Return why each action of ``tether correct`` that changes the state is off now.
 
-    The keys are ``run``, ``override``, ``approve`` and ``apply``; a value is the refusal
-    text of the action's control, or ``None`` when it is available. A read with no lock.
+    The keys are ``finish-initial-curation``, ``run``, ``override``, ``approve`` and ``apply``;
+    a value is the refusal text of the action's control, or ``None`` when it is available. A
+    read with no lock.
     """
     from tether.services import corrections as svc  # noqa: PLC0415
     from tether.services.correction_versions import (  # noqa: PLC0415
@@ -396,6 +412,7 @@ def control_refusals(path: str | PathLike[str]) -> dict[str, str | None]:
     failure = svc.correction_failure(path)
     condition = failure.conditions[0] if failure is not None and failure.conditions else ""
     return {
+        "finish-initial-curation": finish_initial_curation_refusal(path),
         "run": svc.pass_refusal(path),
         # Valid sample values, so that only the state and the failure can refuse.
         "override": svc.override_refusal(
@@ -595,6 +612,20 @@ def _outcome(path: Path, result: Any, *, dry_run: bool = False) -> CorrectPassRe
 # --- the commands ---------------------------------------------------------------------------
 
 
+def _refuse_pass(path: Path) -> None:
+    """Raise `RequestRefused` when the pass may not run; name the command that comes first."""
+    from tether.services.corrections import pass_refusal  # noqa: PLC0415
+
+    refusal = pass_refusal(path)
+    if refusal is None:
+        return
+    # The window shows the same refusal, so only a command's text names a command (#2760).
+    first = ""
+    if finish_initial_curation_refusal(path) is None:
+        first = f". Run tether {FINISH_INITIAL_CURATION} first"
+    raise RequestRefused(f"the correction pass is not available: {refusal}{first}")
+
+
 def preview_correction_pass(
     path: str | PathLike[str], *, apparent_e_only: bool = False
 ) -> CorrectPassResult:
@@ -603,12 +634,10 @@ def preview_correction_pass(
     The pass is refused as ``correct run`` refuses it. Otherwise it runs on a copy of the
     project in a temporary folder, which is removed after. The result names ``path``.
     """
-    from tether.services.corrections import pass_refusal, run_correction_pass  # noqa: PLC0415
+    from tether.services.corrections import run_correction_pass  # noqa: PLC0415
 
     project = _open(str(path))
-    refusal = pass_refusal(project.path)
-    if refusal is not None:
-        raise RequestRefused(f"the correction pass is not available: {refusal}")
+    _refuse_pass(project.path)
     folder = Path(tempfile.mkdtemp(prefix="tether-correct-"))
     try:
         copy = folder / project.path.name
@@ -624,12 +653,10 @@ def preview_correction_pass(
 
 def run_correct(request: CorrectRunRequest) -> CorrectPassResult:
     """Run the correction pass under the project's writer lock; refuse before any write."""
-    from tether.services.corrections import pass_refusal, run_correction_pass  # noqa: PLC0415
+    from tether.services.corrections import run_correction_pass  # noqa: PLC0415
 
     project = _open(request.project)
-    refusal = pass_refusal(project.path)
-    if refusal is not None:
-        raise RequestRefused(f"the correction pass is not available: {refusal}")
+    _refuse_pass(project.path)
     return _locked(
         project,
         lambda p, guard: _outcome(

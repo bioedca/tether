@@ -59,6 +59,7 @@ __all__ = [
     "CHANGED_TEXT",
     "FINISH_HELP",
     "FINISH_TEXT",
+    "INITIAL_TEXT",
     "STATE_WORDS",
     "TITLE",
     "CorrectedReviewPage",
@@ -81,6 +82,9 @@ CHANGED_TEXT = "Mark stale"
 #: The text of the control that sends *calculate again* (#1840).
 AGAIN_TEXT = "Calculate again"
 
+#: The text of the control of Factor review that sends *finish initial curation* (#2760).
+INITIAL_TEXT = "Finish initial curation"
+
 #: What each button does, in a short line beside it (#1969). Short, so that at the width the
 #: dock opens at each line takes no more height than its button.
 APPLY_HELP = "Applies the approved α and γ."
@@ -92,8 +96,8 @@ AGAIN_HELP = "Returns to Factor review for a new approval."
 STATE_WORDS: dict[str, tuple[str, str]] = {
     "APPARENT_REVIEW": (
         "no correction factors yet, so E is apparent",
-        "Next: store a leakage factor α and a γ for each condition. The guide Apply "
-        "corrections says how.",
+        f"Next: click {INITIAL_TEXT} on the Bleedthrough page of Factor review. The guide Apply "
+        "corrections says how to get α and γ.",
     ),
     "BLEEDTHROUGH_REQUIRED": (
         "the leakage factor α waits for your confirmation",

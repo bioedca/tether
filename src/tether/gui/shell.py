@@ -10582,6 +10582,7 @@ class TetherShell:
             load_donor_only=lambda: self.load_donor_only_sample(),
             enter_override=lambda: self.show_manual_factor_dialog(),
             override_unavailable=self._manual_factors_unavailable,
+            curator=lambda: self.curator_name,
         )
         # Off with no project open, then by each control's own rule (#898).
         self._factor_review.gate_controls(self.require)

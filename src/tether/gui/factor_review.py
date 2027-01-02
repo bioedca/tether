@@ -11,6 +11,10 @@ front:
 * **Bleedthrough** — the factor α of each condition with its source and version (#926), and
   the α its leakage pass estimated. **Confirm factor** is enabled only for a value that the
   confirm rule admits with a source and a reference text, and says what is missing otherwise.
+  In APPARENT_REVIEW, the start state of a project with no stored factor, **Finish initial
+  curation** is at the top of this page (#2760). It sends *finish initial curation* for the
+  whole project, and the other pages and controls then take over. It has no way back, so while
+  molecules are undecided the page asks first ([`undecided_curation_question`][]).
 * **Gamma** — the γ evidence table (#927): each contributor with its step window, and its trace
   with the two level windows drawn on it. **Exclude** needs a reason; **Include** takes an
   exclusion back. The estimate of each condition updates after each decision. **Approve** is
@@ -20,6 +24,7 @@ front:
   the same view in the Browser).
 
 Each action is a service command and an event of the correction states (#925):
+[`finish_initial_curation`][tether.services.correction_events.finish_initial_curation],
 [`set_bleedthrough_factor_held`][tether.services.correction_factors.set_bleedthrough_factor_held],
 [`set_gamma_contributor_held`][tether.services.correction_evidence.set_gamma_contributor_held]
 and [`approve_corrections`][tether.services.correction_versions.approve_corrections], run by
@@ -44,6 +49,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tether.project.core import Project
+    from tether.services.correction_events import UndecidedCount
     from tether.services.correction_evidence import (
         BleedthroughEvidence,
         BlockedEvidence,
@@ -55,16 +61,19 @@ if TYPE_CHECKING:
     #: held project and call ``done(result)`` after it; return whether it started.
     RunWrite = Callable[..., bool]
 
-__all__ = ["FactorReviewDock", "STATE_TABS", "format_value"]
+__all__ = ["FactorReviewDock", "STATE_TABS", "format_value", "undecided_curation_question"]
 
 #: The page shown for each correction state that has one.
 STATE_TABS: dict[str, str] = {
+    "APPARENT_REVIEW": "bleedthrough",
     "BLEEDTHROUGH_REQUIRED": "bleedthrough",
     "GAMMA_REVIEW": "gamma",
     "CALIBRATION_BLOCKED": "blocked",
 }
 
 _NO_PROJECT = "Open a project to review its correction factors."
+#: What **Finish initial curation** does, in the line below it and its tooltip (#2760).
+_INITIAL_HELP = "Ends the initial curation of the whole project, so the corrections can start."
 #: The widest a column grows for its cells, in pixels; a longer cell is cut short with "…",
 #: and its tooltip holds the whole text. A column is never narrower than its title (#1969).
 _MAX_COLUMN = 120
@@ -161,6 +170,32 @@ def _ask(parent: Any, title: str, text: str) -> bool:  # pragma: no cover - moda
     return answer == buttons.Yes
 
 
+def undecided_curation_question(parent: Any, undecided: UndecidedCount) -> tuple[Any, Any]:
+    """Return the question of **Finish initial curation**, and its button that says yes.
+
+    The box names the ``undecided`` molecules and movies, and says that the step cannot be
+    undone (#2760). **Cancel** is the default, and Escape presses it.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    from tether.gui.corrected_review import INITIAL_TEXT
+
+    box = QtWidgets.QMessageBox(parent)
+    box.setWindowTitle(INITIAL_TEXT)
+    box.setIcon(QtWidgets.QMessageBox.Icon.Question)
+    box.setText("Finish the initial curation of the whole project?")
+    they = "It stays" if undecided.molecules == 1 else "They stay"
+    box.setInformativeText(
+        f"{undecided.text}. {they} undecided. This step covers every movie, and it cannot be "
+        "undone."
+    )
+    yes = box.addButton(INITIAL_TEXT, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    return box, yes
+
+
 class FactorReviewDock:
     """The Factor review dock of Curate and correct: three pages, one shown at a time.
 
@@ -169,8 +204,9 @@ class FactorReviewDock:
     ``load_donor_only`` and ``enter_override`` are the two recovery actions of #361, and
     ``override_unavailable`` why the second is off. ``confirm`` asks a yes/no question
     (title, text) before a γ decision that also applies to other contributors with the same
-    molecule key; the default is a message box, and a test passes its own. Nothing is read
-    until [`refresh`][].
+    molecule key; the default is a message box, and a test passes its own. ``curator`` returns
+    the name that *finish initial curation* records (``None``: the default labeler). Nothing is
+    read until [`refresh`][].
     """
 
     def __init__(
@@ -184,6 +220,7 @@ class FactorReviewDock:
         enter_override: Callable[[], object],
         override_unavailable: Callable[[], str | None],
         confirm: Callable[[str, str], bool] | None = None,
+        curator: Callable[[], str | None] = lambda: None,
     ) -> None:
         from pyqtgraph.Qt import QtWidgets
 
@@ -195,11 +232,13 @@ class FactorReviewDock:
         self._enter_override = enter_override
         self._override_unavailable = override_unavailable
         self._confirm = confirm or (lambda title, text: _ask(self.widget, title, text))
+        self._curator = curator
         self._form_path: Path | None = None
         self._state: str | None = None
         self._bleedthrough: BleedthroughEvidence | None = None
         self._gamma: GammaEvidence | None = None
         self._blocked: BlockedEvidence | None = None
+        self._initial_refusal: str | None = None
         # A page list over a stack, rather than a tab widget: its scroll buttons would be
         # disabled controls that name no missing step (#898), and it keeps the dock narrow.
         self.widget = QtWidgets.QWidget()
@@ -303,6 +342,7 @@ class FactorReviewDock:
 
         foot = QtWidgets.QVBoxLayout()
         column, self._bt_state, self._bt_save = self._page("bleedthrough", "Bleedthrough", foot)
+        self._build_initial_curation(column)
         self._bt_table = _table(_BT_COLUMNS)
         self._bt_table.itemSelectionChanged.connect(self._bt_selected)
         column.addLayout(self._growing(self._bt_table, _LEAST_TABLE), 1)
@@ -342,6 +382,30 @@ class FactorReviewDock:
         actions.addStretch(1)
         foot.addLayout(actions)
         foot.addWidget(self._bt_hint)
+
+    def _build_initial_curation(self, column: Any) -> None:
+        """Add **Finish initial curation** and its line, in sight only in APPARENT_REVIEW."""
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui.corrected_review import INITIAL_TEXT
+
+        self._in_row = QtWidgets.QWidget()
+        rows = QtWidgets.QVBoxLayout(self._in_row)
+        rows.setContentsMargins(0, 0, 0, 0)
+        self._in_finish = QtWidgets.QPushButton(INITIAL_TEXT)
+        self._in_finish.setObjectName("finish-initial-curation")
+        self._in_finish.setAccessibleName("Finish the initial curation of the project")
+        self._tip(self._in_finish, _INITIAL_HELP)
+        self._in_finish.clicked.connect(lambda: self.finish_initial_curation())
+        self._in_hint = QtWidgets.QLabel()
+        self._in_hint.setWordWrap(True)
+        line = QtWidgets.QHBoxLayout()
+        line.addWidget(self._in_finish)
+        line.addStretch(1)
+        rows.addLayout(line)
+        rows.addWidget(self._in_hint)
+        self._in_row.hide()
+        column.addWidget(self._in_row)
 
     def _build_gamma(self) -> None:
         import pyqtgraph as pg
@@ -490,6 +554,7 @@ class FactorReviewDock:
         selected when the state changes.
         """
         from tether.services import correction_evidence as ce
+        from tether.services.correction_events import finish_initial_curation_refusal
 
         self._apply_theme()
         path = self._project_path()
@@ -505,6 +570,8 @@ class FactorReviewDock:
         self._bleedthrough = None if path is None else read(ce.bleedthrough_evidence)
         self._gamma = None if path is None else read(ce.gamma_evidence)
         self._blocked = None if path is None else read(ce.blocked_evidence)
+        refusal = None if path is None else read(finish_initial_curation_refusal)
+        self._initial_refusal = refusal
         state = None if self._blocked is None else self._blocked.state
         if path is None:
             line = _NO_PROJECT
@@ -519,6 +586,7 @@ class FactorReviewDock:
         if path != self._form_path:  # another project: no value of the last one stays
             self._clear_factor_form()
             self._form_path = path
+        self._in_row.setVisible(state == "APPARENT_REVIEW")
         self._show_bleedthrough()
         self._show_gamma()
         self._show_blocked()
@@ -629,6 +697,7 @@ class FactorReviewDock:
 
     def _rules(self) -> tuple[tuple[Any, Callable[[], str | None]], ...]:
         return (
+            (self._in_finish, self._initial_rule),
             (self._bt_confirm, self._confirm_rule),
             (self._bt_save, lambda: self._save_rule(self._bleedthrough)),
             (self._gm_exclude, self._exclude_rule),
@@ -672,6 +741,13 @@ class FactorReviewDock:
 
     def _save_rule(self, evidence: object | None) -> str | None:
         return _NO_PROJECT if evidence is None else None
+
+    def _initial_rule(self) -> str | None:
+        from tether.gui.corrected_review import refusal_words
+
+        if self._blocked is None:
+            return _NO_PROJECT
+        return self._write_unavailable() or refusal_words(self._initial_refusal)
 
     def _confirm_rule(self) -> str | None:
         from tether.gui.corrected_review import refusal_words
@@ -743,6 +819,11 @@ class FactorReviewDock:
         return self._override_unavailable()
 
     def _sync_bleedthrough_controls(self) -> None:
+        initial = self._apply(self._in_finish, self._initial_rule)
+        if initial is None:
+            self._in_hint.setText(_INITIAL_HELP)
+        else:
+            self._say(self._in_hint, initial)
         self._apply(self._bt_save, lambda: self._save_rule(self._bleedthrough))
         self._say(self._bt_hint, self._apply(self._bt_confirm, self._confirm_rule))
 
@@ -955,6 +1036,59 @@ class FactorReviewDock:
         )
         if target:
             self.save_report(kind, target)
+
+    def _ask_undecided(self, undecided: UndecidedCount) -> bool:
+        """Ask [`undecided_curation_question`][]; ``True`` only for its button that says yes."""
+        box, yes = undecided_curation_question(self.widget, undecided)
+        box.exec()
+        return box.clickedButton() is yes
+
+    def finish_initial_curation(self) -> bool:
+        """Send *finish initial curation* for the project; return whether it was sent (#2760).
+
+        It is [`finish_initial_curation`][
+        tether.services.correction_events.finish_initial_curation] by the curator: the project
+        goes from APPARENT_REVIEW to BLEEDTHROUGH_REQUIRED, and has no way back. While
+        molecules are undecided it asks first, and **Cancel** writes nothing.
+        """
+        from tether.gui.corrected_review import INITIAL_TEXT, refusal_words, state_words
+        from tether.services.correction_events import (
+            finish_initial_curation,
+            finish_initial_curation_refusal,
+            initial_curation_undecided,
+        )
+
+        path = self._project_path()
+        refusal = _NO_PROJECT if path is None else self._write_unavailable()
+        undecided = None
+        if refusal is None and path is not None:
+            try:  # what the project holds now decides, not what the page shows
+                refusal = refusal_words(finish_initial_curation_refusal(path))
+                undecided = initial_curation_undecided(path)
+            except (KeyError, OSError, ValueError) as exc:
+                refusal = f"the project could not be read: {exc}"
+        if refusal is not None or undecided is None:
+            self._status(f"{INITIAL_TEXT} unavailable: {refusal}")
+            return False
+        allowed = undecided.molecules > 0
+        if allowed and not self._ask_undecided(undecided):
+            self._status(f"{INITIAL_TEXT} cancelled: nothing was written")
+            return False
+
+        def work(project: Project, guard: Callable[[], None]) -> object:
+            return finish_initial_curation(
+                project, allow_undecided=allowed, by=self._curator(), write_guard=guard
+            )
+
+        def done(result: Any) -> None:
+            left = f" ({result.undecided.text})" if result.undecided.molecules else ""
+            self._status(
+                f"Initial curation finished by {result.by}{left}. Corrections: "
+                f"{state_words(result.state)}"
+            )
+
+        # One row in place, as the confirmation below: it runs now.
+        return self._run_write(INITIAL_TEXT, work, done, background=False)
 
     def confirm_factor(self) -> bool:
         """Confirm the factor the form holds, with its report; return whether it is confirmed.
