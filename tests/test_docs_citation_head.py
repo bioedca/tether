@@ -19,6 +19,9 @@ FAIR4RS F2 and F4 ask for rich metadata where people search. These tests keep fo
   folder that ``TETHER_BUILT_SITE`` names, which the required ``docs-build`` job sets after
   the build; without the variable they skip, because the 3-OS matrix builds no site.
 
+The stale check of #1766 is tested here too: the template that the step writes stops a direct build
+when a source of the step has changed since.
+
 ``tests/test_docs_site_brand.py`` checks that the built head loads nothing from another host.
 
 Stdlib plus PyYAML (base lock and the docs toolchain both carry it). The partial is rendered with
@@ -252,12 +255,94 @@ def test_mkdocs_runs_no_hook_and_the_template_includes_the_head() -> None:
     assert "{% block extrahead %}" in template and "{{ super() }}" in template
     # No `ignore missing`: a build that skipped the step stops here instead of losing the head.
     assert '{% include "partials/citation.html" %}' in template
+    assert '{% include "partials/prebuild-check.html" %}' in template
+    assert prebuild.STALE_CHECK == "overrides/partials/prebuild-check.html"
     assert prebuild.CITATION_PARTIAL.endswith("/partials/citation.html")
 
 
 def test_git_ignores_the_written_head() -> None:
     ignore = (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert f"/{prebuild.CITATION_PARTIAL}" in ignore
+    assert f"/{prebuild.STALE_CHECK}" in ignore
+
+
+# --- The stale check -------------------------------------------------------------------------
+
+
+def _prepared(root: Path) -> str:
+    """A checkout at ``root`` with the sources of the step, and the check the step writes there."""
+    for source in prebuild.SOURCES:
+        target = root / source
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((_REPO / source).read_bytes())
+    prebuild.prepare(root, environ={})
+    return (root / prebuild.STALE_CHECK).read_text(encoding="utf-8")
+
+
+def _direct_build(check: str, root: Path, watch: list[str]) -> str:
+    """``check`` rendered with the ``config.watched_files`` that Zensical makes of ``watch``."""
+    jinja2 = pytest.importorskip("jinja2")
+    watched = [[str((root / f).resolve()), int((root / f).stat().st_mtime)] for f in watch]
+    environment = jinja2.Environment(autoescape=False, loader=jinja2.DictLoader({}))
+    return environment.from_string(check).render(config=SimpleNamespace(watched_files=watched))
+
+
+def test_a_direct_build_right_after_the_step_goes_on(tmp_path: Path) -> None:
+    assert _direct_build(_prepared(tmp_path), tmp_path, _config()["watch"]).strip() == ""
+
+
+@pytest.mark.parametrize("source", prebuild.SOURCES)
+@pytest.mark.parametrize("seconds", [5, -5])
+def test_a_direct_build_after_a_source_changed_stops_and_names_the_step(
+    tmp_path: Path, source: str, seconds: int
+) -> None:
+    """An edit gives a later time; a file put back with its old time gives an earlier one."""
+    jinja2 = pytest.importorskip("jinja2")
+    check = _prepared(tmp_path)
+    changed = (tmp_path / source).stat().st_mtime + seconds
+    os.utime(tmp_path / source, (changed, changed))
+    with pytest.raises(jinja2.TemplateNotFound) as stopped:
+        _direct_build(check, tmp_path, _config()["watch"])
+    assert source in str(stopped.value)
+    assert "python scripts/docs_prebuild.py" in str(stopped.value)
+    # The step writes a new check, and the build goes on.
+    prebuild.prepare(tmp_path, environ={})
+    check = (tmp_path / prebuild.STALE_CHECK).read_text(encoding="utf-8")
+    assert _direct_build(check, tmp_path, _config()["watch"]).strip() == ""
+
+
+def test_a_source_that_the_generator_does_not_watch_stops_the_build(tmp_path: Path) -> None:
+    """The check cannot go quiet when ``watch:`` or the generator no longer lists a source."""
+    jinja2 = pytest.importorskip("jinja2")
+    check = _prepared(tmp_path)
+    for left_out in prebuild.SOURCES:
+        watch = [source for source in prebuild.SOURCES if source != left_out]
+        with pytest.raises(jinja2.TemplateNotFound, match=left_out):
+            _direct_build(check, tmp_path, watch)
+
+
+def test_an_edit_during_the_step_leaves_a_check_that_stops_the_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jinja2 = pytest.importorskip("jinja2")
+    _prepared(tmp_path)
+    write_head = prebuild.write_citation_head
+
+    def edited_after_the_read(root: Path) -> Path:
+        written = write_head(root)
+        later = (root / "CITATION.cff").stat().st_mtime + 5
+        os.utime(root / "CITATION.cff", (later, later))
+        return written
+
+    monkeypatch.setattr(prebuild, "write_citation_head", edited_after_the_read)
+    prebuild.prepare(tmp_path, environ={})
+    check = (tmp_path / prebuild.STALE_CHECK).read_text(encoding="utf-8")
+    with pytest.raises(jinja2.TemplateNotFound, match="CITATION.cff"):
+        _direct_build(check, tmp_path, _config()["watch"])
+
+
+def test_mkdocs_yml_watches_exactly_the_sources_of_the_step() -> None:
+    assert sorted(_config()["watch"]) == sorted(prebuild.SOURCES)
 
 
 # --- The built site --------------------------------------------------------------------------
