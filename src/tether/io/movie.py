@@ -23,6 +23,11 @@ with [`tether.io.adapters.LossyCodecError`][], which names the codec, and a pixe
 that is not one real intensity sample (RGB, a palette index, a complex number)
 with [`tether.io.adapters.InvalidPixelError`][]; both are `ValueError`s.
 
+A TIFF that the map cannot serve, because its frames are compressed without loss or are
+in separate pieces, can be converted (the convert step, ADR-0186). The converted copy is a
+TIFF that this reader maps, and it names its original in a [`Conversion`][] record.
+[`TiffPageSource`][] reads the original for that step, one page at a time.
+
 This reader is the first adapter of the movie registry ([`TIFF_ADAPTER`][],
 [`tether.io.adapters`][]): it satisfies [`tether.io.adapters.MovieSource`][], and
 [`open_movie`][] reaches it through [`tether.io.adapters.select_adapter`][], so a
@@ -31,7 +36,10 @@ file that is not a TIFF is refused with the list of containers Tether reads.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import math
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -53,7 +61,15 @@ if TYPE_CHECKING:
     from os import PathLike
     from types import TracebackType
 
-__all__ = ["EXTRACTED_CONTAINERS", "TIFF_ADAPTER", "MovieReader", "open_movie"]
+__all__ = [
+    "CONVERSION_VERSION",
+    "EXTRACTED_CONTAINERS",
+    "TIFF_ADAPTER",
+    "Conversion",
+    "MovieReader",
+    "TiffPageSource",
+    "open_movie",
+]
 
 # TIFF compression schemes that can discard information. Conversion cannot recover
 # values that a lossy stream lost, and the Compression tag does not say whether a
@@ -85,6 +101,82 @@ _LOSSY_COMPRESSION = frozenset(
 _VALID_PIXEL_KINDS = frozenset("uif")
 
 _TIFF_MAGIC = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
+
+#: The first bytes of the ImageDescription of a converted movie (ADR-0186).
+_CONVERSION_START = '{"tether_conversion":'
+
+CONVERSION_VERSION = 1
+"""The version of the [`Conversion`][] record that this Tether writes and reads."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Conversion:
+    """What a converted movie says about its original (ADR-0186).
+
+    The convert step writes it into the ImageDescription tag of the TIFF it makes, and an
+    extraction of that TIFF stores it in the source registry.
+    ``original_name`` is a file name with no folder, because the file can be published.
+    ``original_size`` and ``original_sha256`` are the original's bytes, and
+    ``original_adapter`` the reader that read it. ``recipe`` is the conversion and its
+    parameters, as the registry stores them. ``frame_time`` (seconds) and
+    ``pixel_size_um`` are the values the original's file records, or ``None``.
+    """
+
+    original_name: str
+    original_size: int
+    original_sha256: str
+    original_adapter: str
+    recipe: str
+    frame_time: float | None = None
+    pixel_size_um: float | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a record that does not name one file by its name, size and checksum."""
+        name = self.original_name
+        if not isinstance(name, str) or not name.strip(". ") or re.search(r"[/\\\x00]", name):
+            raise ValueError(f"original_name must be a file name with no folder, not {name!r}")
+        if type(self.original_size) is not int or self.original_size < 0:
+            raise ValueError(f"original_size must be a number of bytes, not {self.original_size!r}")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(self.original_sha256)):
+            raise ValueError("original_sha256 must be a lower-case SHA-256")
+        if not isinstance(self.original_adapter, str):
+            raise ValueError("original_adapter must be a text")
+        if not isinstance(self.recipe, str) or not self.recipe:
+            raise ValueError("recipe must be a text that is not empty")
+        for field in ("frame_time", "pixel_size_um"):
+            value = getattr(self, field)
+            if value is not None and not (
+                type(value) is float and math.isfinite(value) and value > 0
+            ):
+                raise ValueError(f"{field} must be a finite number above zero, not {value!r}")
+
+    def to_description(self) -> str:
+        """Return the ImageDescription text: one line of ASCII JSON."""
+        record = {"version": CONVERSION_VERSION, **dataclasses.asdict(self)}
+        return _CONVERSION_START + json.dumps(record, sort_keys=True) + "}"
+
+    @classmethod
+    def from_description(cls, text: str) -> Conversion | None:
+        """Read the record from an ImageDescription; ``None`` when the text is not one.
+
+        Raises `ValueError` for a record that is damaged or that a newer Tether wrote.
+        """
+        if not text.startswith(_CONVERSION_START):
+            return None
+        try:
+            record = json.loads(text)["tether_conversion"]
+            version = record.pop("version")
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError("the record of its conversion is damaged") from exc
+        if version != CONVERSION_VERSION:
+            raise ValueError(
+                f"the record of its conversion is version {version!r}, and this Tether reads "
+                f"version {CONVERSION_VERSION}; use a newer Tether"
+            )
+        try:
+            return cls(**record)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"the record of its conversion is damaged: {exc}") from exc
 
 
 class MovieReader:
@@ -118,8 +210,13 @@ class MovieReader:
             # ``series.dtype`` is reported in *native* order, so it cannot be used
             # for the on-disk dtype.
             self._byteorder = ">" if tif.byteorder == ">" else "<"
-            self._frame_time = _read_frame_time(tif)
-            self._pixel_size_um = _read_pixel_size_um(tif)
+            self._conversion = _read_conversion(self._path, tif)
+            if self._conversion is None:
+                self._frame_time = _read_frame_time(tif)
+                self._pixel_size_um = _read_pixel_size_um(tif)
+            else:
+                self._frame_time = self._conversion.frame_time
+                self._pixel_size_um = self._conversion.pixel_size_um
         if series.dtype.kind not in _VALID_PIXEL_KINDS:
             raise InvalidPixelError(
                 f"{self._path}: pixel type {series.dtype} is not a real intensity "
@@ -189,9 +286,9 @@ class MovieReader:
         """The acquisition metadata, each value with its origin.
 
         The frame time is read from the ImageJ ``finterval`` tag ([`frame_time`][])
-        and the pixel size from the ImageJ resolution ([`pixel_size_um`][]); each is
-        ``"unknown"`` without it. This adapter reads no channel names, so those are
-        ``"unknown"``.
+        and the pixel size from the ImageJ resolution ([`pixel_size_um`][]). A converted
+        movie gives both from its record ([`conversion`][]). Each is ``"unknown"`` without
+        it. This adapter reads no channel names, so those are ``"unknown"``.
         """
         ft, px = self._frame_time, self._pixel_size_um
         return MovieMetadata(
@@ -231,6 +328,15 @@ class MovieReader:
         a pixel size).
         """
         return self._pixel_size_um
+
+    @property
+    def conversion(self) -> Conversion | None:
+        """What the file says about its original when the convert step made it (ADR-0186).
+
+        ``None`` for any other TIFF. The frame time and the pixel size of a converted movie
+        are the ones its original's file records, kept in this record.
+        """
+        return self._conversion
 
     @property
     def data(self) -> np.memmap:
@@ -317,6 +423,182 @@ class MovieReader:
             f"{type(self).__name__}({self._path.name!r}, frames={n}, "
             f"height={h}, width={w}, dtype={self._dtype.str!r})"
         )
+
+
+class TiffPageSource:
+    """A TIFF movie that cannot be mapped, read one page at a time for the convert step.
+
+    The frames of such a file are compressed without loss, in tiles, or in separate strips.
+    It is a [`tether.io.adapters.MovieSource`][], but no registered reader opens it:
+    extraction reads the map of a converted copy (ADR-0186). Opening it decodes no frame
+    and checks every page, so a file that would lose or invent a pixel is refused first:
+
+    * a codec that can be lossy, or a pixel that is not one real intensity sample, on any
+      page ([`tether.io.adapters.LossyCodecError`][], [`tether.io.adapters.InvalidPixelError`][]);
+    * more than one image series, a page in another file, or pages that are not all of one
+      size and pixel type;
+    * a converted copy that another program stored in another form, because a second
+      conversion would name the copy as the original;
+    * a page whose stored pieces are missing or end after the end of the file. The decoder
+      would fill those pixels with zeros.
+    """
+
+    def __init__(self, path: str | PathLike[str]) -> None:
+        self._path = Path(path)
+        self._tif: tifffile.TiffFile | None = tifffile.TiffFile(self._path)
+        try:
+            self._open(self._tif)
+        except BaseException:
+            self.close()
+            raise
+
+    def _open(self, tif: tifffile.TiffFile) -> None:
+        first = tif.pages[0]
+        _check_pixels(self._path, first)
+        made = _read_conversion(self._path, tif)
+        if made is not None:
+            raise ValueError(
+                f"{self._path}: this file is itself a converted copy of {made.original_name}, "
+                "changed by another program; convert the original"
+            )
+        if len(tif.series) != 1:
+            raise ValueError(
+                f"{self._path}: the file holds {len(tif.series)} image series (pages of more "
+                "than one size, pixel type or codec), so it is not one movie"
+            )
+        series = tif.series[0]
+        shape = tuple(int(x) for x in series.shape)
+        if len(shape) != 3 or len(series.pages) != shape[0]:
+            raise ValueError(
+                f"{self._path}: expected a 3-D movie (frames, height, width) with one page for "
+                f"each frame, got shape {shape} (axes {series.axes!r}) in {len(series.pages)} "
+                "page(s)"
+            )
+        if series.dtype.kind not in _VALID_PIXEL_KINDS:
+            raise InvalidPixelError(
+                f"{self._path}: pixel type {series.dtype} is not a real intensity "
+                "(a movie pixel must be an unsigned or signed integer, or a float)."
+            )
+        size = self._path.stat().st_size
+        self._pages: list[tifffile.TiffPage] = []
+        for number, entry in enumerate(series.pages):
+            if entry is None or entry.parent is not tif:
+                raise ValueError(
+                    f"{self._path}: frame {number} is in another file (a multi-file OME-TIFF); "
+                    "give one file that holds every frame"
+                )
+            # A page of a long movie is read as a copy of the first page's tags; read its own.
+            page = tif.pages.get(entry.index, aspage=True)
+            _check_pixels(self._path, page)
+            if page.shape != shape[1:] or page.dtype != series.dtype:
+                raise ValueError(
+                    f"{self._path}: frame {number} is {page.shape} {page.dtype}, not "
+                    f"{shape[1:]} {series.dtype}"
+                )
+            pieces = tuple(zip(page.dataoffsets, page.databytecounts, strict=True))
+            raw = page.compression == 1 and page.bitspersample == page.dtype.itemsize * 8
+            if (
+                not pieces
+                or any(o <= 0 or n <= 0 or o + n > size for o, n in pieces)
+                or (raw and sum(n for _o, n in pieces) < page.nbytes)
+            ):
+                raise ValueError(
+                    f"{self._path}: some pixels of frame {number} are not in the file; it may "
+                    "be an incomplete copy"
+                )
+            self._pages.append(page)
+        self._shape: tuple[int, int, int] = shape  # type: ignore[assignment]
+        order = ">" if tif.byteorder == ">" else "<"
+        self._dtype = np.dtype(series.dtype).newbyteorder(order)
+        self._metadata = MovieMetadata(
+            frame_time=_from_file(_read_frame_time(tif)),
+            pixel_size=_from_file(_read_pixel_size_um(tif)),
+        )
+
+    @property
+    def path(self) -> Path:
+        """The movie's filesystem path."""
+        return self._path
+
+    @property
+    def shape(self) -> tuple[int, int, int]:
+        """``(n_frames, height, width)``."""
+        return self._shape
+
+    @property
+    def n_frames(self) -> int:
+        """The number of frames."""
+        return self._shape[0]
+
+    @property
+    def pixel_type(self) -> str:
+        """The on-disk pixel type as a NumPy dtype string, for example ``'>u2'``."""
+        return self._dtype.str
+
+    @property
+    def metadata(self) -> MovieMetadata:
+        """The frame time and the pixel size, as [`MovieReader.metadata`][] gives them."""
+        return self._metadata
+
+    def read_frames(self, start: int, stop: int) -> np.ndarray:
+        """Decode frames ``start`` to ``stop - 1``, in the movie's on-disk byte order.
+
+        Raises `IndexError` for a range outside the movie, and `ValueError` for a frame that
+        cannot be decoded whole.
+        """
+        if self._tif is None:
+            raise ValueError(f"TiffPageSource for {self._path} is closed")
+        if not 0 <= start <= stop <= self.n_frames:
+            raise IndexError(
+                f"frame range [{start}, {stop}) is not inside a {self.n_frames}-frame movie "
+                "(need 0 <= start <= stop <= n_frames)"
+            )
+        frames = np.empty((stop - start, *self._shape[1:]), dtype=self._dtype)
+        for i in range(start, stop):
+            frames[i - start] = self._decode(i)
+        return frames
+
+    def _decode(self, number: int) -> np.ndarray:
+        try:
+            frame = self._pages[number].asarray()
+        except Exception as exc:  # each codec raises its own errors
+            raise ValueError(f"{self._path}: frame {number} cannot be decoded: {exc}") from exc
+        if frame.shape != self._shape[1:] or frame.dtype != self._dtype.newbyteorder("="):
+            raise ValueError(
+                f"{self._path}: frame {number} was decoded as {frame.shape} {frame.dtype}, not "
+                f"{self._shape[1:]} {self._dtype.newbyteorder('=')}"
+            )
+        return frame
+
+    def close(self) -> None:
+        """Release the file (idempotent)."""
+        if self._tif is not None:
+            self._tif.close()
+            self._tif = None
+
+    def __enter__(self) -> TiffPageSource:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+def _from_file(value: float | None) -> MetadataValue[float]:
+    """Return a metadata value read from the file, or the unknown value for ``None``."""
+    return MetadataValue.unknown() if value is None else MetadataValue.from_file(value)
+
+
+def _read_conversion(path: Path, tif: tifffile.TiffFile) -> Conversion | None:
+    """Return the record of a converted movie, or ``None`` for any other TIFF."""
+    try:
+        return Conversion.from_description(tif.pages[0].description)
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
 
 
 def _check_pixels(path: Path, page: tifffile.TiffPage) -> None:
