@@ -24,6 +24,8 @@ from tether.idealize import _hierarchical_hmm as hhmm
 
 PRIOR = {"prior_beta": 0.25, "prior_a": 2.5, "prior_b": 0.01, "prior_count": 1.0}
 SETTINGS = PRIOR | {"restarts": 5, "tolerance": 1e-8, "max_iterations": 1000}
+# Found with a least-squares search for a matrix of the same form; the test checks what it gives.
+MIX = (0.003962578853015215, -0.004492101935503156, 0.025527893623050642, -0.02293836548122065)
 DIRICHLET = ("inside", "leave", "change", "enter", "start")
 
 
@@ -60,6 +62,32 @@ def test_the_second_calculation_is_the_sum_over_all_paths():
         reference.sums_over_all_paths(_density(trace, means, widths), *logs)[0] for trace in traces
     )
     assert reference.log_likelihood(traces, *sets)[0] == pytest.approx(expected, rel=1e-12)
+
+
+def test_traces_cannot_fix_a_chance_of_leaving_for_each_level():
+    """Why the model has one chance for each mode: another matrix gives the same likelihood."""
+    chances = (reference.TRUTH[name] for name in ("switch", "leave", "enter", "start"))
+    matrix = reference.four_state(*chances)[1]
+
+    # A change of basis inside each level (Kienker 1989): states 0 and 2 are low, 1 and 3 high.
+    mix = np.eye(4)
+    for state, number in enumerate(MIX):
+        mix[state, state] -= number
+        mix[state, (state + 2) % 4] += number
+    basis = np.linalg.inv(mix)
+    found = mix @ matrix @ basis
+    assert np.all(found > 0)
+    # Both blocks between the modes still have rank 1, as the model asks.
+    dets = [np.linalg.det(found[:2, 2:]), np.linalg.det(found[2:, :2])]
+    np.testing.assert_allclose(dets, 0.0, atol=1e-14)
+    leaves = found[2:, :2].sum(axis=1)
+    assert leaves[0] > 100 * leaves[1]  # the true chances are equal
+    shares = hhmm.long_run_shares(matrix)
+    first, matrices = np.array([shares, shares @ basis]), np.array([matrix, found])
+    traces = reference.simulate(lengths=[2000], seed=99)
+    means, widths = (np.array([reference.TRUTH[name]] * 2) for name in ("means", "widths"))
+    same = reference.log_likelihood(traces, means, widths, np.log(first), np.log(matrices))
+    assert same[0] == pytest.approx(same[1], rel=1e-9)
 
 
 def test_the_likelihood_of_the_loop_agrees_with_the_second_calculation():

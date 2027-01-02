@@ -200,7 +200,7 @@ def _geometric_mean(alpha):
 
 def _path_weights(x, q: Distribution):
     """Return the expected log density of each frame at each level, and the path weights."""
-    # Bishop (2006), equation 10.64 in one dimension.
+    # Bishop (2006), equations 10.64 and 10.65 in one dimension.
     log_density = 0.5 * (
         digamma(q.a)
         - np.log(q.b)
