@@ -33,6 +33,11 @@ import numba
 import numpy as np
 from scipy.special import digamma, gammaln
 
+#: The smallest path weight that the scaled sums take. Below it a sum could underflow to zero or
+#: overflow, and the fit would end in NaN. Only a ``prior_count`` below about 0.01 gets there: its
+#: weights fall like ``exp(-1 / count)``, and three of them are multiplied.
+SMALLEST_WEIGHT = 1e-150
+
 
 class Distribution(NamedTuple):
     """The parameters of one prior or posterior: Normal-Gamma for a level, Dirichlet for a row."""
@@ -209,7 +214,10 @@ def _path_weights(x, q: Distribution):
         - 1.0 / q.beta
         - q.a / q.b * (x[:, None] - q.mean) ** 2
     )
-    return log_density, *_flatten(*map(_geometric_mean, q[4:]))
+    first, transition, stayed = _flatten(*map(_geometric_mean, q[4:]))
+    if min(first.min(), transition.min()) < SMALLEST_WEIGHT:
+        raise ValueError("prior_count is too small: the weight of a path step is almost zero")
+    return log_density, first, transition, stayed
 
 
 def expect(x, offsets, q: Distribution) -> Expected:
@@ -398,7 +406,8 @@ def fit_hierarchical_hmm(
     The prior is the same for all restarts: *prior_beta*, *prior_a* and *prior_b* for each level,
     and *prior_count* for each transition, entry and start. A restart ends when its lower bound
     changes by less than *tolerance*, relative, or after *max_iterations*;
-    `HierarchicalFit.converged` says which. One *seed* gives one fit.
+    `HierarchicalFit.converged` says which. One *seed* gives one fit. A *prior_count* so small that
+    a path weight is below `SMALLEST_WEIGHT` raises `ValueError`.
     """
     if restarts < 1 or max_iterations < 1:
         raise ValueError("restarts and max_iterations must be at least 1")

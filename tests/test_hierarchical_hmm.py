@@ -302,6 +302,12 @@ def test_a_fit_needs_one_restart_and_one_iteration(small, name):
         hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS | {name: 0})
 
 
+@pytest.mark.parametrize("count", [0.005, 0.001])
+def test_a_prior_count_whose_weights_underflow_is_refused(small, count):
+    with pytest.raises(ValueError, match="prior_count is too small"):
+        hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS | {"prior_count": count})
+
+
 def test_the_loop_imports_nothing_of_tether_or_tmaven():
     tree = ast.parse(Path(hhmm.__file__).read_text(encoding="utf-8"))
     names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
