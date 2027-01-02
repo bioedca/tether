@@ -825,7 +825,7 @@ def _export_composition(
         series,
         model_name=composition.model_name,
         states=dict(composition.states),
-        frame_times=_verified_frame_times(project) if spec.time_keyword else None,
+        frame_times=_verified_frame_times(project) if spec.reads_frame_times else None,
         efficiency=composition.efficiency,
         include_rejected=composition.include_rejected,
         settings=dict(composition.settings),
