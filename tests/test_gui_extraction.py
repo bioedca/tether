@@ -1407,53 +1407,46 @@ def _spots_movie(donor_xy, acceptor_xy, path, available=True):
     ],
 )
 def test_the_remedy_beside_a_map_names_the_half_of_its_acceptor(
-    monkeypatch, tmp_path, source, donor, acceptor, half, given
+    monkeypatch, source, donor, acceptor, half, given
 ) -> None:
     """Donor half is for a native fit, and a map names no option: its spots tell (#2650)."""
     from types import SimpleNamespace
 
     from tether.services import movies
 
-    path = _write_movie(tmp_path / "movie.tif", spots=False)
-    found = SimpleNamespace(movies=(_spots_movie(donor, acceptor, path),))
+    found = SimpleNamespace(movies=(_spots_movie(donor, acceptor, "movie.tif"),))
     monkeypatch.setattr(movies, "read_project_movies", lambda _path: found)
     summary = _swapped_summary(source)
-    assert ex.mapped_acceptor_half(summary) == half
-    assert ex.mapped_acceptor_half(dataclasses.replace(summary, movie_id="another")) is None
+    assert ex.mapped_acceptor_half(summary, _SHAPE) == half
+    another = dataclasses.replace(summary, movie_id="another")
+    assert ex.mapped_acceptor_half(another, _SHAPE) is None
     remedy = ex.swapped_remedy(summary, donor_side="left", map_file="beads.npz", acceptor_half=half)
     assert given in remedy
     _names_no_command(remedy)
 
 
-@pytest.mark.parametrize("state", ["not available", "missing", "no movie file"])
-def test_a_movie_file_that_does_not_open_names_no_half(monkeypatch, tmp_path, state) -> None:
+@pytest.mark.parametrize(("available", "shape"), [(False, _SHAPE), (True, None)])
+def test_a_movie_that_is_not_available_or_not_read_names_no_half(
+    monkeypatch, available, shape
+) -> None:
     """The middle of the frame is not known then, so the line says where to look (#2650)."""
     from types import SimpleNamespace
 
     from tether.services import movies
 
-    path = tmp_path / "movie.tif"
-    if state == "not available":  # such as a file in the cloud, which a read would fetch
-        _write_movie(path, spots=False)
-    elif state == "no movie file":
-        path.write_bytes(b"not a movie")
-    movie = _spots_movie(_DONOR, _ACCEPTOR, path, available=state != "not available")
-    found = SimpleNamespace(movies=(movie,))
-    monkeypatch.setattr(movies, "read_project_movies", lambda _path: found)
-    assert ex.mapped_acceptor_half(_swapped_summary("map-file")) is None
+    movie = _spots_movie(_DONOR, _ACCEPTOR, "movie.tif", available=available)
+    monkeypatch.setattr(
+        movies, "read_project_movies", lambda _path: SimpleNamespace(movies=(movie,))
+    )
+    assert ex.mapped_acceptor_half(_swapped_summary("map-file"), shape) is None
 
 
 def test_a_native_fit_reads_no_project_for_its_remedy() -> None:
-    assert ex.mapped_acceptor_half(_swapped_summary("no layout")) is None
+    assert ex.mapped_acceptor_half(_swapped_summary("no layout"), _SHAPE) is None
 
 
-@pytest.mark.gui
-@needs_qt
-@pytest.mark.parametrize("donor_side", ["left", "right"])
-def test_following_the_remedy_of_a_map_exchanges_the_halves(
-    page, qtbot, tmp_path, monkeypatch, donor_side
-) -> None:
-    """A real extraction with a map file: the side the line gives is the other half (#2650)."""
+def _start_swapped_run(page, tmp_path, monkeypatch, donor_side="left") -> None:
+    """Start a real extraction with a map file, whose donor-side check says "swapped"."""
     from tether.imaging.calibrate import save_map
     from tether.project import extract as core
 
@@ -1464,12 +1457,64 @@ def test_following_the_remedy_of_a_map_exchanges_the_halves(
     swapped = DonorSideCheck(verdict="swapped", n_molecules=9, n_consistent=1, n_swapped=8)
     monkeypatch.setattr(core, "_run_donor_side_check", lambda _traces: swapped)
     page.features_box.setChecked(False)
-    page.set_movie(_write_movie(tmp_path / "movie.tif"))
     page.set_registration("map-file", map_path)
     assert page.extract(tmp_path / "x.tether") is True
+
+
+@pytest.mark.gui
+@needs_qt
+@pytest.mark.parametrize("donor_side", ["left", "right"])
+def test_following_the_remedy_of_a_map_exchanges_the_halves(
+    page, qtbot, tmp_path, monkeypatch, donor_side
+) -> None:
+    """The side the line gives is the other half (#2650), and no movie opens on this thread.
+
+    A ``.vsi`` movie starts a Java process when it opens, so the window would stand still
+    (#2786).
+    """
+    import threading
+
+    from tether.io import adapters, movie
+
+    opened_on = []
+    real_open = adapters.open_movie_source
+
+    def stand_in(path):
+        opened_on.append(threading.current_thread())
+        return real_open(path)
+
+    for module in (adapters, movie):
+        monkeypatch.setattr(module, "open_movie_source", stand_in)
+    page.set_movie(_write_movie(tmp_path / "movie.tif"))
+    _wait_summary(qtbot, page)
+    _start_swapped_run(page, tmp_path, monkeypatch, donor_side)
+    # The chooser can hold another movie when the run ends; the line is about the first one.
+    page.set_movie(tmp_path / "missing.tif")
     _wait(qtbot, page)
     other = "right" if donor_side == "left" else "left"
     assert f" and set Donor half to {other}. Then" in page.donor_side_label.text()
+    assert opened_on and threading.main_thread() not in opened_on
+
+
+@pytest.mark.gui
+@needs_qt
+def test_a_run_does_not_wait_for_a_movie_that_is_still_being_read(
+    page, qtbot, tmp_path, monkeypatch
+) -> None:
+    """The frame size is not known then, so the line says where to look (#2786)."""
+    import threading
+
+    let_go = threading.Event()
+    monkeypatch.setattr(ex, "_describe_movie", lambda _movie: let_go.wait(60) and _description())
+    try:
+        page.set_movie(_write_movie(tmp_path / "movie.tif"))
+        _start_swapped_run(page, tmp_path, monkeypatch)
+        _wait(qtbot, page)
+        assert page.summary_busy
+        text = page.donor_side_label.text()
+        assert "set Donor half to the half where the Movie panel of Curate shows" in text
+    finally:
+        let_go.set()
 
 
 @pytest.mark.parametrize("source", list(_REMEDY_OPTIONS))
