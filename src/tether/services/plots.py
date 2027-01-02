@@ -1645,8 +1645,8 @@ def _fit_counts(
     model_name: str | None = None,
     *,
     include_rejected: bool,
-) -> list[tuple[int, int]]:
-    """Return how many molecules each series has after curation, and how many have no fit.
+) -> list[tuple[int, list[str]]]:
+    """Return how many molecules each series has after curation, and the key of each with no fit.
 
     The fit is that of ``model_name``, or of the series' own model.
     """
@@ -1662,11 +1662,11 @@ def _fit_counts(
     ):
         fitted = _fitted_rows(project, str(_model_of(entry, model_name)), molecules)
         own = [
-            bool(has)
+            (key, has)
             for key, kept, has in zip(keys, keep, fitted, strict=True)
             if kept and (wanted is None or key in wanted)
         ]
-        counts.append((len(own), own.count(False)))
+        counts.append((len(own), [key for key, has in own if not has]))
     return counts
 
 
@@ -1686,7 +1686,7 @@ def _layer_fits(
 
     out = []
     counts = _fit_counts(project, series, include_rejected=include_rejected)
-    for entry, of_series in zip(series, counts, strict=True):
+    for entry, (n_molecules, lacking) in zip(series, counts, strict=True):
         assert entry.model is not None
         name = entry.model.name
         fit = model_fit(project, name)
@@ -1700,7 +1700,8 @@ def _layer_fits(
                 tuple(state_levels(project, name)),
                 tuple((k, int(chosen.get(k, v))) for k, v in states.items()),
                 fit.created_utc,
-                *of_series,
+                n_molecules,
+                len(lacking),
             )
         )
     return tuple(out)
@@ -1714,14 +1715,21 @@ def _without_fit(
     include_rejected: bool,
     counted: bool,
 ) -> tuple[SeriesWithoutFit, ...]:
-    """Count the molecules of each series that the one model of the plot does not hold (#2638)."""
-    from tether.analysis.footer import SeriesWithoutFit  # noqa: PLC0415
+    """Count the molecules of each series that the one model of the plot does not hold (#2638).
 
+    ``counted`` says that the histogram reads them. It leaves out each key of a stale fit, also for
+    a molecule with no fit that has the same key (`_overlay_keys`).
+    """
+    from tether.analysis.footer import SeriesWithoutFit  # noqa: PLC0415
+    from tether.project.core import Project  # noqa: PLC0415
+
+    stale = set(Project.open(project).stale_idealization_keys(model_name)) if counted else set()
     counts = _fit_counts(project, series, model_name, include_rejected=include_rejected)
-    return tuple(
-        SeriesWithoutFit(entry.label, model_name, *of_series, counted)
-        for entry, of_series in zip(series, counts, strict=True)
-    )
+    out = []
+    for entry, (n_molecules, lacking) in zip(series, counts, strict=True):
+        read = [key for key in lacking if counted and (entry.include_stale or key not in stale)]
+        out.append(SeriesWithoutFit(entry.label, model_name, n_molecules, len(lacking), len(read)))
+    return tuple(out)
 
 
 def _empty_layers(

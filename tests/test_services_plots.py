@@ -390,6 +390,38 @@ def test_the_histogram_under_the_gaussians_says_which_molecules_it_counts(
     np.testing.assert_array_equal(curves.total, other.total)
 
 
+@pytest.mark.parametrize("include_stale", [False, True])
+def test_a_molecule_with_no_fit_and_the_key_of_a_stale_fit_is_not_said_to_be_counted(
+    tmp_path, include_stale
+) -> None:
+    import h5py
+
+    from _analysis_store import build_store_with_model
+
+    states = np.array([[(j // (5 + i)) % 2 for j in range(60)] for i in range(6)])
+    stale = [False, True, False, False, False, False]
+    project, _keys = build_store_with_model(
+        tmp_path, states, np.array([0.2, 0.8]), fitted=2, stale=stale, model_name=MODEL
+    )
+    with h5py.File(project.path, "r+") as f:  # the last molecule takes the key of the second
+        table = f["molecules/table"][:]
+        table["molecule_key"][5] = table["molecule_key"][1]
+        f["molecules/table"][:] = table
+    series = [PlotSeries("a", include_stale=include_stale)]
+    outcome = compose_plot(
+        project.path, OVERLAY, series, model_name=MODEL, settings={"only_fitted": False}
+    )
+    assert outcome.drawn, outcome.missing
+    (record,) = outcome.export_parameters()["series"]
+    said = "counts them" if include_stale else "counts 3 of them"
+    # Less the stale molecule, and the one with its key.
+    assert outcome.results[0][1][0].n_molecules == (6 if include_stale else 4)
+    assert record["without_fit_included"] == (4 if include_stale else 3)
+    assert record["without_fit_excluded"] == (0 if include_stale else 1)
+    assert f"The histogram {said}, but the curves do not" in outcome.warnings[0]
+    assert f"The histogram {said}." in outcome.footer
+
+
 def test_the_curve_is_named_a_stored_fit_when_each_molecule_of_the_layer_is_in_it(
     modelled,
 ) -> None:

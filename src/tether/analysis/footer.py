@@ -211,25 +211,24 @@ class SeriesWithoutFit:
         How many molecules the series selects, less the ones that curation leaves out.
     n_without_fit
         How many of them have no fit in the model.
-    counted
-        Whether the histogram counts them all the same.
+    n_counted
+        How many of those the histogram counts all the same. A molecule whose key a stale fit leaves
+        out is not one of them.
     """
 
     label: str
     model_name: str
     n_molecules: int
     n_without_fit: int
-    counted: bool = False
+    n_counted: int = 0
 
     def warning(self) -> str:
         """Return the sentences of a command on these molecules, or ``""`` for none."""
         if not self.n_without_fit:
             return ""
-        does = (
-            "counts them, but the curves do not describe them"
-            if self.counted
-            else "leaves them out"
-        )
+        does = _histogram_does(self.n_counted, self.n_without_fit)
+        if self.n_counted:
+            does += ", but the curves do not describe them"
         return (
             f"Layer {self.label!r}: {self.n_without_fit} of its {self.n_molecules} molecule(s) "
             f"have no fit in the model {self.model_name!r}. The histogram {does}."
@@ -238,9 +237,16 @@ class SeriesWithoutFit:
     def record(self) -> dict[str, int]:
         """Return the provenance record: how many the histogram left out, and how many it counts."""
         return {
-            "without_fit_excluded": 0 if self.counted else self.n_without_fit,
-            "without_fit_included": self.n_without_fit if self.counted else 0,
+            "without_fit_excluded": self.n_without_fit - self.n_counted,
+            "without_fit_included": self.n_counted,
         }
+
+
+def _histogram_does(n_counted: int, n_without_fit: int) -> str:
+    """Say what the histogram does with the molecules that have no fit."""
+    if not n_counted:
+        return "leaves them out"
+    return "counts them" if n_counted == n_without_fit else f"counts {n_counted} of them"
 
 
 #: The most characters of a model name in the small lines of a figure.
@@ -564,7 +570,7 @@ def _without_fit(series: Sequence[SeriesWithoutFit]) -> list[str]:
     some = [s for s in series if s.n_without_fit]
     if not some:
         return []
-    does = "counts them" if some[0].counted else "leaves them out"
+    does = _histogram_does(sum(s.n_counted for s in some), sum(s.n_without_fit for s in some))
     of = [f"{s.n_without_fit} of {_count(s.n_molecules, 'molecule')}" for s in some]
     if len(series) > 1:
         of = [f"{s.label}: {text}" for s, text in zip(some, of, strict=True)]
