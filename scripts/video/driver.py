@@ -97,8 +97,12 @@ def _rows(view: QtWidgets.QAbstractItemView) -> Iterator[tuple[QtCore.QRect, str
     model, area = view.model(), view.viewport().rect()
     if model is None:
         return
+    if isinstance(view, QtWidgets.QListView):  # PySide6 cannot count the columns of a list model
+        columns = [view.modelColumn()]
+    else:
+        columns = list(range(model.columnCount(view.rootIndex())))
     for row in range(model.rowCount(view.rootIndex())):
-        for column in range(model.columnCount(view.rootIndex())):
+        for column in columns:
             index = model.index(row, column, view.rootIndex())
             rect = view.visualRect(index)
             if rect.isValid() and rect.intersects(area):

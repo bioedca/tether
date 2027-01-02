@@ -193,6 +193,14 @@ def test_a_control_of_a_second_window_is_found_one_time(window, tmp_path: Path) 
     assert later.isChecked()
 
 
+def test_the_rows_of_a_list_are_read(qtbot) -> None:
+    view = QtWidgets.QListView()
+    qtbot.addWidget(view)
+    view.setModel(QtCore.QStringListModel(["mol-0", "mol-1"], view))
+    view.show()
+    assert [text for _, text in driver._rows(view)] == ["mol-0", "mol-1"]
+
+
 def test_the_first_step_waits_for_its_start(window, tmp_path: Path) -> None:
     now = [0.0]
     hands = driver.Driver(window, clock=lambda: now[0])
