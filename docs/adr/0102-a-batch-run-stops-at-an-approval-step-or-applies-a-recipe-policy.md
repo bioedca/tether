@@ -311,3 +311,65 @@ adds the policies of `alpha.confirm` and `gamma.approve` with `otherwise: appare
 
 **Not chosen:** a step that is `done` with a warning, because the later steps would use the result; and a stop with
 exit code `4`, because these steps are not approval steps.
+
+## Amendment, 2027-01-02 — a recipe confirms α and approves γ with a policy (#2658)
+
+**The problem.** Section 3 gives the policies of `alpha.confirm` and `gamma.approve`, and no command of a recipe
+reached the two steps. A recipe refused `correct bleedthrough`, `correct approve` and `correct apply`, because each
+of them records a person. Three questions were open: what one step asks when a project has several conditions, what
+`apparent` writes, and what `tether approve` alone does here.
+
+**The steps.** `correct bleedthrough` reaches `alpha.confirm`, and `correct approve` reaches `gamma.approve`. In a
+recipe each takes only the project and, when it is wanted, one `condition`. With no `condition`, the step asks for
+each condition of the project, in the order of the molecules. The factor comes from the policy, so the recipe check
+refuses a field that says what a person decided. `correct apply` is no approval step. It applies the version that is
+approved already, and its `policy` field holds the text of the rule, as for `finish-review`.
+
+**How a policy decides.** No estimator runs, and no estimate changes.
+
+| Rule | `alpha.confirm` | `gamma.approve` |
+|---|---|---|
+| `estimate` | confirms the stored estimate of the leakage pass | approves the stored γ of the γ pass |
+| `value` | confirms the given α, with the source `manual` and the text of the policy as its reference | gives the molecules of the condition the confirmed α and the given γ as manual factors, and approves them |
+
+- A `value` policy gives one factor, which is measured for one condition. So in a project with several conditions
+  the step must name its `condition`, or it fails.
+- An α outside the valid range is not approved, and `otherwise` applies.
+- The γ pass gives a qualifying molecule its own γ, and each other molecule the median of its condition. The
+  `range` is for that median, which is the γ that the report shows for the condition.
+- `gamma.approve` also needs the confirmed α of the condition. For `estimate`, each of its molecules must carry
+  that α, as for an approval by a person. Where that is not so, the rule does not approve, and the message gives
+  the reason.
+- A condition whose α is confirmed already keeps it. A policy does not replace the decision of a person.
+
+**What is recorded.** Each condition that the rule approves gets its approval (section 4), with `by: policy`, the
+policy text, the recipe and a new report. Who set and who confirmed the factor is the policy too, never a person. A
+correction version is frozen when each condition of the project has its approval of γ. A later step of the same
+recipe counts an earlier approval of γ only while the rule of that approval still approves the γ of the molecules.
+
+**What `otherwise` does.** `stop` and `fail` are those of section 3. With `fail`, the step asks for the other
+conditions first, and then it fails. `apparent` keeps the molecules of that one condition at apparent E by choice:
+they get the method `apparent-E (user toggle)` and keep their α and γ. It stores no approval and no transition, and
+it changes no other condition.
+
+- A withheld factor of a condition that is there by choice is repaired for that condition only. So the resume rule
+  of `correct run` (#2654) still sees a withheld factor of another condition.
+- **No version is then frozen.** A version needs α and γ of each condition of the project (#1761). So while one
+  condition is at apparent E by choice, `correct approve` approves γ of the other conditions and freezes nothing.
+  `correct apply` has nothing to apply: the step is done, writes nothing and says so. The project has no corrected E
+  that is approved.
+- With no policy, a person then has no version to approve. So the step does not stop: it is done, approves
+  nothing and says so.
+- A later correction pass over the project ends the choice.
+
+This replaces the paragraph "Apparent E by choice" of the amendment before it. A command with which a person
+chooses apparent E for one condition is not part of this decision.
+
+**`tether approve` alone approves no factor.** It names a step and a subject, and no value. So at these two steps
+the run prints `tether correct bleedthrough` or `tether correct approve`, and after `tether approve` alone it stops
+there again. The record of a person who used the printed command names the recipe that stopped.
+
+**Not chosen:** a version of only the approved conditions, because the corrected review and the analysis read one
+version for the project; a policy that runs the leakage or the γ pass again, because the numbers of a recipe must be
+those of the pass that the user sees; and the approval of γ for the whole project in one record, because section 1
+gives each condition its own.

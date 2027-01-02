@@ -321,6 +321,7 @@ COMMANDS: tuple[ServiceCommand, ...] = (
         result_type=correction_commands.CorrectBleedthroughResult,
         run=correction_commands.run_bleedthrough,
         summary="set and confirm the bleedthrough factor of a condition with its source",
+        approval_steps=("alpha.confirm",),
     ),
     ServiceCommand(
         name=correction_commands.CORRECT_CONTRIBUTOR,

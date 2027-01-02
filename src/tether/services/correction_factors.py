@@ -20,7 +20,12 @@ past it.
 
 A confirmation records a person's approval of the step ``alpha.confirm`` with its evidence, as
 ``tether approve`` does (ADR-0102), so it needs the report: a JSON file and the PNG images
-beside it whose names start with its stem.
+beside it whose names start with its stem. When a recipe run stopped there for the condition,
+the approval records the identity of that recipe too.
+
+[`confirm_by_policy`][] is ``correct bleedthrough`` as a step of a recipe (#2658): the
+``alpha.confirm`` policy of the step gives the factor of each condition, or the run stops for a
+person. Its approvals name the policy and the recipe, never a person.
 
 Like [`tether.services.corrections`][], this is not a registered service command itself:
 ``tether correct bleedthrough`` (#656) calls [`set_bleedthrough_factor`][] through
@@ -38,12 +43,27 @@ from typing import TYPE_CHECKING
 from tether.services.base import CommandFailed, RequestRefused
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from os import PathLike
 
     from tether.project.core import Project
+    from tether.project.correction_states import Actor
     from tether.project.leakage_factors import LeakageFactor
+    from tether.services.correction_commands import (
+        CorrectBleedthroughRequest,
+        CorrectBleedthroughResult,
+    )
+    from tether.services.correction_evidence import ConditionFactor, DecidedFactor
+    from tether.services.recipe import ApprovalGate, Policy
 
-__all__ = ["BleedthroughFactorResult", "set_bleedthrough_factor", "set_bleedthrough_factor_held"]
+__all__ = [
+    "BleedthroughFactorResult",
+    "confirm_by_policy",
+    "set_bleedthrough_factor",
+    "set_bleedthrough_factor_held",
+]
+
+_STEP = "alpha.confirm"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -130,7 +150,7 @@ def set_bleedthrough_factor(
             reference=reference,
             report=report,
             confirm=confirm,
-            name=name,
+            actor=_person(name),
         )
     finally:
         opened.release_lock()
@@ -171,8 +191,14 @@ def set_bleedthrough_factor_held(
         reference=reference,
         report=report,
         confirm=confirm,
-        name=name,
+        actor=_person(name),
     )
+
+
+def _person(name: str) -> Actor:
+    from tether.project.correction_states import Actor  # noqa: PLC0415
+
+    return Actor.person(name)
 
 
 def _checked(
@@ -224,33 +250,42 @@ def _write(
     reference: str,
     report: str | PathLike[str] | None,
     confirm: bool,
-    name: str,
+    actor: Actor,
+    recipe: tuple[str, int] | None = None,
 ) -> BleedthroughFactorResult:
     """Write the factor on ``project``, whose handle holds the lock, and read the outcome.
 
     The write and both reads run under one hold of the project's transition lock, which is
     reentrant, so two threads that share one held handle each get a state and a list of
     missing factors that the project held together, right after their own write (#1787).
+    ``recipe`` is the recipe of a policy; with none, the recipe whose run stopped for this
+    condition is read, so that the approval names it.
     """
     from tether.project import correction_states  # noqa: PLC0415
-    from tether.project.correction_states import Actor, read_correction_state  # noqa: PLC0415
+    from tether.project.correction_states import read_correction_state  # noqa: PLC0415
     from tether.project.leakage_factors import (  # noqa: PLC0415
+        approval_subject,
         missing_leakage_factors,
         set_leakage_factor,
     )
     from tether.project.lock import LockError  # noqa: PLC0415
+    from tether.services.recipe import stopped_recipe  # noqa: PLC0415
 
     try:
         with correction_states._transition_lock(project.path):
+            if confirm and recipe is None:
+                subject = approval_subject(condition_id)
+                recipe = stopped_recipe(project.path, step=_STEP, subject=subject)
             factor = set_leakage_factor(
                 project,
                 condition_id,
                 alpha=alpha,
                 source=source,
                 reference=reference,
-                actor=Actor.person(name),
+                actor=actor,
                 confirm=confirm,
                 report=report,
+                recipe=recipe,
             )
             state = read_correction_state(project.path).state.value
             missing = tuple(missing_leakage_factors(project.path))
@@ -260,4 +295,162 @@ def _write(
         raise CommandFailed(str(exc)) from exc
     return BleedthroughFactorResult(
         project=project.path, factor=factor, state=state, missing=missing
+    )
+
+
+# --- a recipe step ------------------------------------------------------------------------------
+
+
+def _by_rule(policy: Policy, condition: ConditionFactor) -> DecidedFactor | str:
+    """Return the factor that ``policy`` approves for ``condition``, or why it approves none."""
+    from tether.project.leakage_factors import (  # noqa: PLC0415
+        SOURCE_ESTIMATED,
+        SOURCE_MANUAL,
+        confirm_problem,
+    )
+    from tether.services.correction_evidence import DecidedFactor  # noqa: PLC0415
+
+    if policy.rule == "value":
+        alpha, source = float(policy.values["alpha"]), SOURCE_MANUAL
+        reference = policy.values["source"]
+    else:
+        needed, found = policy.values["min_qualifying_traces"], condition.n_qualifying or 0
+        if condition.estimate is None:
+            return "the project holds no estimate of α for it"
+        if found < needed:
+            return f"its α was estimated from {found} molecule(s), and the rule needs {needed}"
+        alpha, source = condition.estimate, SOURCE_ESTIMATED
+        reference = estimate_reference(found)
+    problem = confirm_problem(alpha, source, reference)
+    return problem or DecidedFactor(condition.condition_id, alpha, source, reference)
+
+
+def estimate_reference(n_qualifying: int) -> str:
+    """Return the reference text of an estimate that is confirmed as the leakage pass gave it."""
+    return f"the leakage pass of this project, {n_qualifying} qualifying molecule(s)"
+
+
+def confirm_by_policy(
+    request: CorrectBleedthroughRequest, approvals: ApprovalGate
+) -> CorrectBleedthroughResult:
+    """Confirm the bleedthrough factor of each condition by the policy of a recipe step (#2658).
+
+    ``request.condition`` names the one condition to ask for; ``None`` asks for each condition of
+    the molecules, in their order. A condition whose factor is confirmed already is kept. For
+    each other one the ``alpha.confirm`` policy decides (ADR-0102 §3): ``estimate`` confirms the
+    stored estimate of the leakage pass, and ``value`` the α that the policy gives. No estimator
+    runs. The approval names the policy text, the recipe and a new bleedthrough report.
+
+    When the rule does not approve, ``stop`` stops the run, ``fail`` goes on with the other
+    conditions and then fails the step, and ``apparent`` keeps the condition in apparent E
+    ([`keep_condition_apparent`][tether.project.correction_versions.keep_condition_apparent]).
+    None of them records an approval. With no policy the run stops before the first condition
+    that is not confirmed.
+
+    Raises [`ApprovalStop`][tether.services.recipe.ApprovalStop] when a person must act, with a
+    new report; [`RequestRefused`][tether.services.base.RequestRefused], with nothing written,
+    when the condition is not in the project, or a ``value`` policy meets several conditions;
+    and [`CommandFailed`][tether.services.base.CommandFailed] for ``fail``, the lock or a write.
+    """
+    from tether.services import correction_commands as commands  # noqa: PLC0415
+
+    if request.alpha is not None or request.by is not None or not request.confirm:
+        raise RequestRefused(f"a recipe confirms a factor only with an {_STEP} policy")
+    written: list[Path] = []
+
+    def work(held: Project, guard: Callable[[], None]) -> CorrectBleedthroughResult:
+        return _confirm_each(request, approvals, held, guard, written)
+
+    project = commands._open(request.project)
+    try:
+        return commands._locked(project, work, records_evidence=True)
+    except BaseException:
+        commands._remove_unrecorded(project.path, written)
+        raise
+
+
+def _confirm_each(
+    request: CorrectBleedthroughRequest,
+    approvals: ApprovalGate,
+    held: Project,
+    guard: Callable[[], None],
+    written: list[Path],
+) -> CorrectBleedthroughResult:
+    """Ask the policy for each condition, on a ``held`` handle that has the writer lock."""
+    from tether.project.correction_states import Actor  # noqa: PLC0415
+    from tether.project.correction_versions import keep_condition_apparent  # noqa: PLC0415
+    from tether.project.leakage_factors import (  # noqa: PLC0415
+        approval_subject,
+        missing_leakage_factors,
+    )
+    from tether.services.correction_commands import (  # noqa: PLC0415
+        CorrectBleedthroughResult,
+        _new_report,
+    )
+    from tether.services.correction_evidence import (  # noqa: PLC0415
+        BLEEDTHROUGH,
+        bleedthrough_evidence,
+    )
+    from tether.services.corrections import correction_state_name  # noqa: PLC0415
+    from tether.services.recipe import ApprovalStop  # noqa: PLC0415
+
+    def stop(subject: str, **why: str) -> ApprovalStop:
+        report = _new_report(held.path, BLEEDTHROUGH, None)
+        return ApprovalStop(_STEP, subject, project=request.project, report=str(report), **why)
+
+    asked = bleedthrough_evidence(held.path).conditions
+    if request.condition is not None:
+        asked = tuple(c for c in asked if c.condition_id == request.condition)
+    if not asked:
+        named = "" if request.condition is None else f" with the condition {request.condition!r}"
+        raise RequestRefused(f"the project has no molecule{named}, so no factor to confirm")
+    policy = approvals.step.policy
+    if policy is not None and policy.rule == "value" and len(asked) > 1:
+        raise RequestRefused(
+            f"the {_STEP} policy gives one α, and the project has {len(asked)} conditions; name "
+            "the condition of that α in the step's 'condition' field"
+        )
+    confirmed: list[LeakageFactor] = []
+    apparent: list[tuple[str, str]] = []
+    failed: list[str] = []
+    for condition in asked:
+        if not condition.missing:
+            continue
+        subject = approval_subject(condition.condition_id)
+        if policy is None:
+            raise stop(subject)
+        decided = _by_rule(policy, condition)
+        if not isinstance(decided, str):
+            evidence = _new_report(held.path, BLEEDTHROUGH, decided)
+            written.append(evidence)
+            result = _write(
+                held,
+                condition.condition_id,
+                alpha=float(decided.alpha),
+                source=decided.source,
+                reference=decided.reference,
+                report=evidence,
+                confirm=True,
+                actor=Actor.policy(policy.text),
+                recipe=(approvals.recipe.sha256, approvals.recipe.version),
+            )
+            confirmed.append(result.factor)
+        elif policy.otherwise == "stop":
+            raise stop(subject, reason=decided)
+        elif policy.otherwise == "fail":
+            failed.append(f"{subject}: {decided}")
+        else:
+            keep_condition_apparent(held, condition.condition_id, write_guard=guard)
+            apparent.append((subject, decided))
+    if failed:
+        raise CommandFailed(f"α is not confirmed ({_STEP} otherwise: fail): {'; '.join(failed)}")
+    return CorrectBleedthroughResult(
+        project=held.path,
+        factor=None,
+        state=correction_state_name(held.path),
+        missing=tuple(missing_leakage_factors(held.path)),
+        report=None,
+        changed=bool(confirmed),
+        confirmed=tuple(confirmed),
+        apparent=tuple(apparent),
     )

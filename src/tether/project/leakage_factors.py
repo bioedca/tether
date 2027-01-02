@@ -395,9 +395,9 @@ def _interrupted_approval(
 ) -> Approval | None:
     """Return the approval a write left without its factor rows, when ``attempt`` repeats it.
 
-    That is the latest ``alpha.confirm`` approval of the condition, when its ``by``, ``actor``
-    and report are those of ``attempt`` and it is newer than every factor row of the condition
-    in ``rows``, so no ``confirm`` row pairs with it (module docstring, #1788). Otherwise
+    That is the latest ``alpha.confirm`` approval of the condition, when its ``by``, ``actor``,
+    recipe and report are those of ``attempt`` and it is newer than every factor row of the
+    condition in ``rows``, so no ``confirm`` row pairs with it (module docstring, #1788). Otherwise
     ``None``, and the retry appends ``attempt``.
     """
     from tether.project import approvals  # noqa: PLC0415
@@ -411,9 +411,10 @@ def _interrupted_approval(
         ),
         None,
     )
-    if last is None or (last.by, last.actor, dict(last.report)) != (
+    if last is None or (last.by, last.actor, last.recipe_sha256, dict(last.report)) != (
         attempt.by,
         attempt.actor,
+        attempt.recipe_sha256,
         dict(attempt.report),
     ):
         return None
@@ -528,6 +529,7 @@ def set_leakage_factor(
     actor: Actor,
     confirm: bool = False,
     report: str | Path | None = None,
+    recipe: tuple[str, int] | None = None,
 ) -> LeakageFactor:
     """Set the bleedthrough factor of ``condition_id``, and confirm it with ``confirm``.
 
@@ -536,7 +538,9 @@ def set_leakage_factor(
     make a new version; the same three write no version. With ``confirm`` the version is
     confirmed in the same write ([`confirm_leakage_factor`][]): the factor must meet the
     confirm rule ([`confirm_problem`][]), and ``report`` is the evidence of its
-    ``alpha.confirm`` approval. Returns the latest version after the call.
+    ``alpha.confirm`` approval. ``recipe`` is the SHA-256 and the version of the recipe whose run
+    asked for the confirmation, which the approval records (ADR-0102 §4). Returns the latest
+    version after the call.
 
     The correction state follows the change (module docstring): a write is refused in
     CALIBRATION_APPROVED, a new version without its confirmation is refused in GAMMA_REVIEW
@@ -568,7 +572,14 @@ def set_leakage_factor(
             raise ValueError(f"the bleedthrough factor cannot be confirmed: {problem}")
     with cs._transition_lock(project.path):
         return _record(
-            project, condition_id, actor, value=value, version=None, confirm=confirm, report=report
+            project,
+            condition_id,
+            actor,
+            value=value,
+            version=None,
+            confirm=confirm,
+            report=report,
+            recipe=recipe,
         )
 
 
@@ -623,6 +634,7 @@ def _record(
     version: int | None,
     confirm: bool,
     report: str | Path | None,
+    recipe: tuple[str, int] | None = None,
 ) -> LeakageFactor:
     """Write a version, its confirmation, or both, under the transition lock of the project."""
     import h5py  # noqa: PLC0415
@@ -667,6 +679,8 @@ def _record(
             by=actor.by,
             actor=actor.name,
             report=report,
+            recipe_sha256=recipe[0] if recipe is not None else "",
+            recipe_version=recipe[1] if recipe is not None else 0,
         )
         if confirm
         else None

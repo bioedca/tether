@@ -23,7 +23,9 @@ correction failure, and a person stored an override or an approval of the factor
 approved version, after that failed attempt (ADR-0102, amendments of 2026-12-23 and 2027-01-02).
 A command that reaches an approval step asks an [`ApprovalGate`][]: an approval already
 recorded lets it go on, a policy is the command's to apply, and with neither the run
-stops with [`ApprovalStop`][] (exit code ``4`` of ``tether run``). [`recipe_from_project`][]
+stops with [`ApprovalStop`][] (exit code ``4`` of ``tether run``). A policy of
+``correct bleedthrough`` gives the factor of each condition, so such a step has no field that
+says what a person decided (#2658). [`recipe_from_project`][]
 writes the requests of a project's completed jobs back as a recipe (**Save as recipe**).
 
 This module imports only the standard library and other service modules; the core is
@@ -54,7 +56,11 @@ from tether.services.base import (
 from tether.services.batch import BatchRequest, BatchResult
 from tether.services.compositions import OpenCompositionResult
 from tether.services.condition_fits import SAVED, ConditionFitsResult
-from tether.services.correction_commands import CORRECT_RUN, CorrectPassResult
+from tether.services.correction_commands import (
+    CORRECT_BLEEDTHROUGH,
+    CORRECT_RUN,
+    CorrectPassResult,
+)
 from tether.services.correction_commands import PERSON_ONLY as _CORRECT_PERSON_ONLY
 from tether.services.deeplasi import DeepLasiImportRequest
 from tether.services.deposit import (
@@ -109,7 +115,12 @@ _SECRET_WORDS = ("password", "passwd", "secret", "token", "api_key", "apikey", "
 #: The commands a recipe step may not name: each sends an event of G03 that only a person
 #: sends, and has no policy field (#1840), or records a person's choice on a correction
 #: page (#656).
-_PERSON_ONLY = frozenset({"calibration-changed", "calculate-again"}) | _CORRECT_PERSON_ONLY
+_PERSON_ONLY = frozenset({"calibration-changed", "calculate-again"}) | (
+    _CORRECT_PERSON_ONLY - {CORRECT_BLEEDTHROUGH}
+)
+#: The commands whose approval policy gives the factor (#2658), and the fields that a step of
+#: each may have. The other fields say what a person decided.
+_POLICY_FACTOR = {CORRECT_BLEEDTHROUGH: frozenset({"project", "condition"})}
 #: The commands that create the project of their step when there is none.
 _CREATES_PROJECT = frozenset({"extract", "import", "batch"})
 
@@ -414,6 +425,14 @@ def _check_step(number: int, data: Any, folder: Path, policy_source: str | None)
         request = request_from_mapping(request_data, entry.request_type)
     except RequestError as exc:
         raise RecipeError(f"{where}: {exc}") from exc
+    if name in _POLICY_FACTOR:
+        fields = [f for f in dataclasses.fields(request) if f.name not in _POLICY_FACTOR[name]]
+        given = [f.name for f in fields if getattr(request, f.name) != f.default]
+        if given:
+            raise RecipeError(
+                f"{where}: a recipe cannot send {name!r} for a person: remove {', '.join(given)}, "
+                f"and give the factor in a policy for {entry.approval_steps[0]!r}"
+            )
     if name in _POLICY_ACTOR and request.writes_project() and request.policy is None:
         # ADR-0102 §4: a recipe records its rule, never a person who did not finish (#931);
         # a finished or reopened curation is recorded the same way (#1927, ADR-0171), and so

@@ -251,7 +251,6 @@ def test_a_recipe_plots_a_set_only_under_a_policy(tmp_path) -> None:
     [
         "calibration-changed",
         "calculate-again",
-        "correct bleedthrough",
         "correct contributor",
         "correct override",
         "correct approve",

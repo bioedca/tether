@@ -13,7 +13,9 @@ registered service command (ADR-0100) whose route is in [`tether.cli_correct`][]
   [`write_report`][tether.services.correction_evidence.write_report]. It writes no project.
 * ``correct bleedthrough`` sets and confirms the bleedthrough factor α of a condition with its
   source (#926),
-  [`set_bleedthrough_factor`][tether.services.correction_factors.set_bleedthrough_factor].
+  [`set_bleedthrough_factor`][tether.services.correction_factors.set_bleedthrough_factor]. As a
+  step of a recipe, the ``alpha.confirm`` policy of the step gives the factor (#2658),
+  [`confirm_by_policy`][tether.services.correction_factors.confirm_by_policy].
 * ``correct contributor`` excludes a γ contributor with a reason, or includes it again (#927),
   [`set_gamma_contributor_held`][tether.services.correction_evidence.set_gamma_contributor_held].
 * ``correct override`` applies a manual α and γ to a condition that failed (#361),
@@ -110,7 +112,8 @@ CORRECT_OVERRIDE = "correct override"
 CORRECT_APPROVE = "correct approve"
 CORRECT_APPLY = "correct apply"
 
-#: The commands that record a person, which a recipe step may not name (ADR-0102 §4).
+#: The commands that record a person, which a recipe step may not name (ADR-0102 §4), except
+#: ``correct bleedthrough``: there the policy of the step approves, not a person (#2658).
 PERSON_ONLY = frozenset(
     {CORRECT_BLEEDTHROUGH, CORRECT_CONTRIBUTOR, CORRECT_OVERRIDE, CORRECT_APPROVE, CORRECT_APPLY}
 )
@@ -202,6 +205,7 @@ class CorrectReportResult:
 class CorrectBleedthroughRequest(Request):
     """Set the bleedthrough factor ``alpha`` of ``condition`` with its source, and confirm it.
 
+    A step of a recipe gives no ``alpha``, and ``condition`` ``None`` asks for each condition.
     ``source`` is one of [`FACTOR_SOURCES`][]. ``report`` is the evidence of the
     confirmation; ``None`` writes the bleedthrough report beside the project first.
     ``confirm=False`` stores the value with no confirmation. ``by`` is the person's name.
@@ -212,9 +216,9 @@ class CorrectBleedthroughRequest(Request):
     PROJECT_FIELD: ClassVar[str | None] = "project"
 
     project: str
-    condition: str
-    alpha: float
-    source: str
+    condition: str | None = None
+    alpha: float | None = None
+    source: str = ""
     reference: str = ""
     report: str | None = None
     confirm: bool = True
@@ -229,15 +233,21 @@ class CorrectBleedthroughResult:
     confirmation stored by this call records, else ``None``. ``recorded`` names the evidence
     files of the approval stored before, when the factor was confirmed already with the same
     values; the approval keeps their names and checksums, not their folder.
+
+    A step of a recipe can confirm several conditions, so its ``factor`` and ``report`` are
+    ``None``. ``confirmed`` are then the factors that its policy confirmed, and ``apparent`` the
+    conditions that the policy keeps in apparent E, each with the reason (#2658).
     """
 
     project: Path
-    factor: LeakageFactor
+    factor: LeakageFactor | None
     state: str
     missing: tuple[str, ...]
     report: Path | None
     changed: bool = True
     recorded: tuple[str, ...] = ()
+    confirmed: tuple[LeakageFactor, ...] = ()
+    apparent: tuple[tuple[str, str], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -769,7 +779,9 @@ def run_report(request: CorrectReportRequest) -> CorrectReportResult:
     return CorrectReportResult(project=project.path, kind=request.kind, files=files)
 
 
-def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthroughResult:
+def run_bleedthrough(
+    request: CorrectBleedthroughRequest, *, approvals: Any = None
+) -> CorrectBleedthroughResult:
     """Set, and confirm, a bleedthrough factor; with no report, write the page's report first.
 
     The report is written and the factor set in one hold of the writer lock, so no other
@@ -778,7 +790,9 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
     refused before the report. A confirmation of the values that are confirmed already stores
     nothing, so no report is written for it; it still sends *confirm bleedthrough factor* when
     an earlier send of it failed. A given report must name this project, this page and the
-    factor to confirm, or it is refused, unless there is nothing to store.
+    factor to confirm, or it is refused, unless there is nothing to store. ``approvals`` is the
+    [`ApprovalGate`][tether.services.recipe.ApprovalGate] of a recipe run, whose policy then
+    gives the factor of each condition.
     """
     from tether.services.correction_evidence import (  # noqa: PLC0415
         BLEEDTHROUGH,
@@ -788,8 +802,15 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
         frozen_refusal,
         stored_confirmation,
     )
-    from tether.services.correction_factors import set_bleedthrough_factor_held  # noqa: PLC0415
+    from tether.services.correction_factors import (  # noqa: PLC0415
+        confirm_by_policy,
+        set_bleedthrough_factor_held,
+    )
 
+    if approvals is not None:
+        return confirm_by_policy(request, approvals)
+    if request.condition is None or request.alpha is None:
+        raise RequestRefused("a bleedthrough factor needs its condition and its α")
     _person(request.by)
     project = _open(request.project)
     values = (request.condition, request.alpha, request.source, request.reference)

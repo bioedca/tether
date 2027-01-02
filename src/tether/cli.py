@@ -233,6 +233,10 @@ if TYPE_CHECKING:
     from tether.project.extract import ExtractionSummary
     from tether.project.readiness import ProjectReadiness
     from tether.project.summary import CurationCounts, ProjectSummary
+    from tether.services.correction_commands import (
+        CorrectBleedthroughRequest,
+        CorrectBleedthroughResult,
+    )
     from tether.services.import_movies import ImportedMovie
     from tether.services.recipe import ApprovalStop, StepOutcome
 
@@ -2867,6 +2871,49 @@ def _print_select(args: argparse.Namespace, stop: ApprovalStop) -> None:
     print(f"  continue: {_resume_line(args)}", file=sys.stderr)
 
 
+def _print_confirm(args: argparse.Namespace, stop: ApprovalStop) -> None:
+    """Print the ``tether correct bleedthrough`` command of a run that stopped at ``alpha.confirm``.
+
+    It confirms the estimate that the report of the stop shows. With no estimate there, the
+    person writes α, its source and the reference.
+    """
+    import json  # noqa: PLC0415
+
+    from tether.project.leakage_factors import UNASSIGNED_SUBJECT  # noqa: PLC0415
+    from tether.services.correction_factors import estimate_reference  # noqa: PLC0415
+
+    condition = "" if stop.subject == UNASSIGNED_SUBJECT else stop.subject
+    factor = ["--alpha=ALPHA", "--source=SOURCE", "--reference=REFERENCE"]
+    note = "(the report has no estimate: write α, its source and the reference)"
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, StopIteration):
+        with open(stop.report, "rb") as fh:
+            rows = json.load(fh)["conditions"]
+        row = next(r for r in rows if r["condition_id"] == condition)
+        # Every digit: the approval of γ compares α with no tolerance (#1795).
+        alpha, reference = repr(float(row["estimate"])), estimate_reference(row["n_qualifying"])
+        factor = [f"--alpha={alpha}", "--source=estimated", f"--reference={reference}"]
+        note = "(this confirms the estimate in the report; another α needs its own source)"
+    words = ["tether", "correct", "bleedthrough"]
+    # argparse reads a separate word that starts with "-" as an option (#2183).
+    if stop.project.startswith("-") or condition.startswith("-"):
+        words += [*factor, "--", stop.project, condition]
+    else:
+        words += [stop.project, condition, *factor]
+    print(f"  approve:  {_command_line(*words)}", file=sys.stderr)
+    print(f"            {note}", file=sys.stderr)
+    print(f"  continue: {_resume_line(args)}", file=sys.stderr)
+
+
+def _bleedthrough_warnings(
+    request: CorrectBleedthroughRequest, result: CorrectBleedthroughResult
+) -> list[str]:
+    """Return a line for each condition that the policy of a recipe step keeps in apparent E."""
+    return [
+        f"  warning: {subject} stays in apparent E, by the policy of the recipe: {reason}."
+        for subject, reason in result.apparent
+    ]
+
+
 def _print_stop(args: argparse.Namespace, stop: object) -> None:
     from tether.services.recipe import ApprovalStop  # noqa: PLC0415
 
@@ -2876,6 +2923,9 @@ def _print_stop(args: argparse.Namespace, stop: object) -> None:
         print(f"  evidence: {stop.report}", file=sys.stderr)
     if stop.step == "fit.select" and stop.report:  # an approval names no fit (#944)
         _print_select(args, stop)
+        return
+    if stop.step == "alpha.confirm" and stop.report:  # an approval names no α (#2658)
+        _print_confirm(args, stop)
         return
     report = stop.report or "REPORT.json"
     # argparse reads a separate word that starts with "-" as an option (#2183).
@@ -3060,7 +3110,10 @@ _ROUTES: dict[str, _Route] = {
     ),
     "correct report": _Route(add_correct_report_parser, correct_report_request, run_correct_report),
     "correct bleedthrough": _Route(
-        add_correct_bleedthrough_parser, correct_bleedthrough_request, run_correct_bleedthrough
+        add_correct_bleedthrough_parser,
+        correct_bleedthrough_request,
+        run_correct_bleedthrough,
+        _bleedthrough_warnings,
     ),
     "correct contributor": _Route(
         add_correct_contributor_parser, correct_contributor_request, run_correct_contributor

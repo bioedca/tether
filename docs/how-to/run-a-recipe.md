@@ -106,8 +106,24 @@ For the active fit, an approval alone is not enough: a person must select one of
 [`tether scan select`](../cli.md#tether-scan-select) command and the names of the candidates.
 Write one of the names in the place of `CANDIDATE`, and run the command.
 
-Two commands reach an approval step now. `map` can stop to accept a map, and `scan select` can
-stop to select the active fit.
+To confirm α, an approval alone is not enough too, because it names no value. The run prints a
+[`tether correct bleedthrough`](../cli.md#tether-correct-bleedthrough) command that confirms the
+estimate in the report. Look at the report before you run the command.
+
+To confirm α with no person, give the step a policy. This step confirms the estimate of each
+condition that at least 10 molecules support. At any other condition, the run stops:
+
+```json
+{
+  "command": "correct bleedthrough",
+  "version": 1,
+  "fields": {"project": "exp.tether"},
+  "policy": {"step": "alpha.confirm", "rule": "estimate", "min_qualifying_traces": 10, "otherwise": "stop"}
+}
+```
+
+Three commands reach an approval step now. `map` can stop to accept a map, `correct bleedthrough`
+to confirm α, and `scan select` to select the active fit.
 
 ## 5. Save a recipe from the application
 

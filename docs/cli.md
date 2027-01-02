@@ -1831,6 +1831,7 @@ make a recipe not valid:
 - a policy with a missing value,
 - a **publish step**. A recipe can make and upload a deposit draft, but it can never publish.
 - an `approve` step. A recipe approves only with a policy.
+- a `correct bleedthrough` step with a field that says what a person decided, such as `alpha`.
 - a `finish-review`, `finish-curation` or `reopen-curation` step with no `policy` field. The
   field holds the text of the rule. A `plot` step with an `analysis_set` needs it too,
   and it needs the `project` field.
@@ -1860,9 +1861,37 @@ For a recipe that idealizes, select the sidecar interpreter on your computer wit
 decides (ADR-0102). With no policy and no recorded approval, the run stops with exit code `4`. It
 prints the command that approves the step and the command that continues the run.
 
-Two commands reach an approval step: [`tether map create`](#tether-map-create) the step
-`map.accept`, and [`tether scan select`](#tether-scan-select) the step `fit.select`. Tether refuses
-a recipe with such a policy for another command, and it gives the reason.
+Three commands reach an approval step: [`tether map create`](#tether-map-create) the step
+`map.accept`, [`tether correct bleedthrough`](#tether-correct-bleedthrough) the step
+`alpha.confirm`, and [`tether scan select`](#tether-scan-select) the step `fit.select`. Tether
+refuses a recipe with such a policy for another command, and it gives the reason.
+
+At `alpha.confirm`, a `correct bleedthrough` step asks for each condition of the project in turn.
+Its field `condition` names one condition only. A condition whose α is confirmed already is kept.
+The step takes no other field, because the policy gives the factor:
+
+```json
+{
+  "command": "correct bleedthrough",
+  "version": 1,
+  "fields": {"project": "exp.tether"},
+  "policy": {"step": "alpha.confirm", "rule": "estimate", "min_qualifying_traces": 10, "otherwise": "stop"}
+}
+```
+
+- The rule `estimate` confirms the α that the leakage pass of the project estimated, when at least
+  `min_qualifying_traces` molecules qualify. Tether estimates nothing again.
+- The rule `value` confirms the given `alpha` with the given `source`. In a project with more than
+  one condition, the step must name its `condition`.
+
+When the rule does not approve, `otherwise` decides. `stop` stops the run with exit code `4`.
+`fail` goes on with the other conditions, and then the step fails. `apparent` keeps the molecules
+of that condition at apparent E, and the output says so. No factor of that condition is then
+confirmed, so Tether makes no correction version of the project.
+
+With no policy, the run prints a `tether correct bleedthrough` command in place of `tether approve`.
+It confirms the estimate that the report shows. An approval alone confirms no α, so the run stops
+there again.
 
 At `fit.select`, a person must select one of the fits, and an approval alone selects none. So the
 run prints a `tether scan select` command in place of `tether approve`, and the names of the
@@ -2318,6 +2347,9 @@ a confirmed α differs from the α of its molecules.
 If the latest version has the same α, source and reference and is confirmed, the command stores
 nothing and writes no report. The output says so, and names the evidence files of the stored
 confirmation. Tether ignores `--report` then.
+
+A step of a recipe confirms α with a policy, not for a person
+([approval steps](#tether-run)).
 
 An approval freezes the factors. In `CALIBRATION_APPROVED`, Tether refuses a change of a factor
 before it writes a report. Apply the version first with `tether correct apply`.
