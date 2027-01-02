@@ -8,7 +8,14 @@ report and the decision, and a change that corrects the value edits this module.
 The key ``vbgmm_vbhmm`` is fitted through Tether's runner on two trace sets. For each state the
 stored variance is compared with the sum of the squared differences between the data and the
 state mean, divided two ways: by the count of all fitted frames, and by the count of the frames
-of the state. The state of a frame is the one on the state path that tMAVEN stored.
+of the state.
+
+The state of a frame is the one that tMAVEN gave it when it added the squares: the state with the
+largest responsibility (``result.r``) in the mixture fit. The model file does not keep it, so the
+child reads it inside the fit, just before tMAVEN overwrites it. The stored state path is a second
+assignment, and it puts some frames between two close states in the other one. The first version
+of this module used the path, and two states of the RF2-core set then missed the rule (1.8 % and
+1.9 %, against 0.1 %).
 
 The rule was written before the first fit, and no limit changes after it:
 
@@ -24,6 +31,8 @@ The measured table is in ``docs/validation.md``.
 from __future__ import annotations
 
 import hashlib
+import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -32,7 +41,8 @@ import numpy as np
 import pytest
 
 from _sidecar_gate import SIDECAR, requires_sidecar
-from tether.idealize import read_smd, run_vbfret, write_smd
+from tether.idealize import _sidecar_runner, read_model, read_smd, states_from_idealized, write_smd
+from tether.idealize.smd import DEFAULT_GROUP
 
 pytestmark = pytest.mark.sidecar
 
@@ -57,6 +67,26 @@ PREFS = {
     "modeler.vbhmm.nstates_min": NSTATES,
     "modeler.vbhmm.nstates_max": NSTATES,
 }
+
+#: Run by the sidecar interpreter: RUNNER SMD GROUP MODEL STATES, then the settings as JSON. It
+#: calls the runner that Tether calls, and saves the state of each frame.
+_CHILD = """
+import importlib.util, json, sys
+import numpy as np
+runner_path, smd, group, model, states, settings = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("runner", runner_path)
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+from tmaven.controllers.modeler.modeler import controller_modeler
+overwrite = controller_modeler.recast_rs
+
+def recast_rs(self, result):
+    np.save(states, result.r.argmax(axis=1))
+    overwrite(self, result)
+
+controller_modeler.recast_rs = recast_rs
+runner.run(smd, group, "vbgmm_vbhmm", model_out=model, **json.loads(settings))
+"""
 
 #: The simulated set: a three-state chain with Gaussian noise, and a rare third state.
 TRUE_MEANS = np.array([0.2, 0.5, 0.8])
@@ -124,33 +154,30 @@ def test_each_state_variance_is_divided_by_the_count_of_all_frames(
     assert all(_inside_the_clip_range(values) for values in fret)
 
     smd = write_smd(tmp_path / "in.hdf5", traces.raw, pre_list=traces.pre, post_list=traces.post)
-    fit = run_vbfret(
-        smd,
-        sidecar_python=SIDECAR,
-        model_type="vbgmm_vbhmm",
-        nstates=NSTATES,
-        nrestarts=NRESTARTS,
-        seed=SEED,
-        prefs=PREFS,
-    )
-    assert fit.model.model_type == "vb GMM + vb HMM"
-    assert fit.model.nstates == NSTATES
-    assert sorted(fit.state_paths) == list(range(len(fret)))
+    out, states = tmp_path / "model.hdf5", tmp_path / "states.npy"
+    settings = {"nstates": NSTATES, "nrestarts": NRESTARTS, "seed": SEED, "prefs": PREFS}
+    argv = [_sidecar_runner.__file__, smd, DEFAULT_GROUP, out, states, json.dumps(settings)]
+    command = [str(SIDECAR), "-c", _CHILD, *map(str, argv)]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
+    assert done.returncode == 0, done.stderr[-3000:]
+    model, state_of = read_model(out), np.load(states)
+    assert (model.model_type, model.nstates) == ("vb GMM + vb HMM", NSTATES)
+    assert model.ran.tolist() == list(range(len(fret)))
 
     values = np.concatenate(fret)
-    spans = zip(traces.pre, traces.post, strict=True)
-    path = np.concatenate([fit.state_paths[i][a:b] for i, (a, b) in enumerate(spans)])
+    assert state_of.shape == values.shape
+    path = states_from_idealized(model.idealized, model.means)
     report, by_all, by_own = [], [], []
-    for state in np.argsort(fit.model.means):
-        squares = (values[path == state] - fit.model.means[state]) ** 2
+    for state in np.argsort(model.means):
+        squares = (values[state_of == state] - model.means[state]) ** 2
         if not squares.size:
             continue
-        stored = fit.model.variances[state]
+        stored = model.variances[state]
         over_all, over_own = squares.sum() / values.size, squares.mean()
         report.append(
-            f"[vbgmm_vbhmm variance] mean {fit.model.means[state]:.4f}, frames {squares.size} "
-            f"of {values.size}: stored {stored:.6g}, squares / all frames {over_all:.6g}, "
-            f"squares / frames of the state {over_own:.6g}"
+            f"[vbgmm_vbhmm variance] mean {model.means[state]:.4f}, frames {squares.size} of "
+            f"{values.size} ({np.sum(path == state)} on the stored path): stored {stored:.6g}, "
+            f"squares / all frames {over_all:.6g}, squares / frames of the state {over_own:.6g}"
         )
         if squares.size < LARGEST_SHARE * values.size:
             by_all.append(abs(stored / over_all - 1) <= AGREES)
