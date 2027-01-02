@@ -111,12 +111,8 @@ that needs no `PATH` change. In it, you
 can type `tether` by name. An example written for one shell, such as the Bash or PowerShell
 batch example, still needs that shell.
 
-On any system, add that one directory to the **end**
-of your `PATH`, and `tether` works by name in any terminal.
-[Install Tether, step 4](install.md#optional-put-the-launcher-folder-on-your-path)
-gives the line for each system. It also tells why the folder goes at the end. In rc3, on Linux
-and macOS, the `bin` folder also holds the installer's own `python`, `pip` and `conda`. These
-must not hide your own.
+To type `tether` by name in any terminal, put that one directory on your `PATH`, as
+[Install Tether, step 4](install.md#optional-put-the-launcher-folder-on-your-path) tells you.
 
 Without either, write the full launcher path from the table in place of `tether` in each
 command below. Nothing else changes. To check the install, run this command:
@@ -246,25 +242,19 @@ tether extract [-h] -o OUTPUT [--overwrite] [--donor-side {left,right}]
 
 ### Get `--donor-side` right, and read the donor-side check
 
-> **Give the `--donor-side` value of the half that carries donor emission.** This is the one
-> flag that can invert your results with no message. `left` and `right` name the horizontal
-> halves of the dual-channel frame. A wrong value swaps the two halves. Every FRET efficiency in
-> the project is then inverted, and it raises no error, because both values are legal.
+`left` and `right` name the horizontal halves of the dual-channel frame. Give the half that
+carries donor emission.
+[Does Tether fit my data?](compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it)
+explains what a wrong value does, how the donor-side check works and how to check the traces
+yourself.
 
 A value that is neither, such as `--donor-side sideways`, is a usage error. argparse prints the
 usage line and `invalid choice: 'sideways' (choose from left, right)`. It then exits with code 2
-before it opens a file. A valid but wrong value is not an error, so the extraction cannot refuse
-it.
+before it opens a file.
 
 **The donor-side check.** After each extraction, Tether reads the donor side back from the
-traces ([ADR-0070](adr/0070-advisory-check-for-swapped-donor-and-acceptor-halves.md)). When the
-acceptor bleaches first, the acceptor drops to background and the donor *rises*. When the donor
-bleaches first, both drop. A bleach event is a molecule whose dyes bleach one after the other.
-It has a clear drop in one channel and a clear rise in the other at the first bleach.
-
-The check counts at least 15 bleach events. If the channel labeled donor shows the acceptor's
-drop in at least 80 % of them, the command writes a warning on standard error. The warning gives
-the evidence and the remedy:
+traces. When they point to swapped halves, the command writes a warning on standard error. The
+warning gives the evidence and the remedy:
 
 ```text
 Extracted 27 molecule(s) -> wrong.tether
@@ -292,20 +282,8 @@ Otherwise the command prints one `donor side:` line on standard output, for exam
 thresholds as `donor_side_check` in `/settings/extraction`. `tether batch` lists the flagged
 movies in its summary.
 
-**The check cannot always decide.** With fewer than 15 bleach events, it prints
-`not enough bleach events to check the donor side`. Expect that with low FRET (below about
-E = 0.2), with no acceptor, with short movies and with most movies of fewer than about 35
-molecules. A verdict of "not a clear majority either way" means that the votes split. In both
-cases, and whenever the result is important, look at the traces yourself.
-
-**Check the traces yourself (the fallback).** Find a molecule whose acceptor photobleaches in the
-middle of the trace:
-
-1. Find the frame where the acceptor bleaches. After it, the donor no longer transfers energy,
-   so the *donor* trace steps **up** at that frame.
-2. If the trace that you labeled "donor" steps *down* while the other steps up, your halves are
-   swapped. Extract the movie again with the other value, and with `--donor-recipe` and
-   `--acceptor-recipe` exchanged if you gave either.
+When the check cannot decide, the `donor side:` line holds
+`not enough bleach events to check the donor side` or `not a clear majority either way`.
 
 **Audit the value afterward.** Tether writes each `ExtractOptions` field, unchanged, into
 `/settings/extraction` in the project file. For a **natively registered** project, the
@@ -1056,8 +1034,8 @@ tether batch data --recursive --into experiment.tether
   given again with its two files exchanged is another movie, so Tether appends it beside the
   swapped one. To get a project without the swapped pair, run into a new project
   ([the donor-side check](#the-donor-side-check-in-the-batch-summary)).
-- **Correct and idealize run once, over the whole project,** after the last append. The dataset
-  α and γ then come from the molecules of every movie.
+- **Correct and idealize run once, over the whole project,** after the last append. The α
+  and γ of a condition then come from its molecules in every movie.
     - A run that appends a movie runs both again, over every movie in the project. Tether then
       fits the idealization model again, in place of the stored one.
     - A run that appends nothing skips them. There are two exceptions. One is an earlier `--into`
@@ -2672,7 +2650,9 @@ tether plot [-h] -o FILE [--format {pdf,svg,png}] [--data-csv] [--set SET] [--se
    Tether refuses the composition.
 2. **An analysis set.** The series of every molecule becomes the whole version. Another series
    becomes the series of the version that has the name of its selection, such as a condition. When
-   there is none, it becomes the one that has its own name. The project must own the set. The command also stores a
+   there is none, it becomes the one that has its own name. A version that an earlier Tether froze
+   can have two series with that label. Tether then draws neither: freeze the set again. The project
+   must own the set. The command also stores a
    [result snapshot](reference/exports.md#a-figure-with-its-result-snapshot) in the project, so it
    needs the writer lock. Without `--set`, the command writes nothing to the project.
 3. **A set with molecules of several projects.** A figure
@@ -2725,7 +2705,7 @@ each figure its own name.
   project is locked, or its data are not those of the version.
 - `2`: Tether refused before any write. The file is not a composition, or the project cannot be
   found. Or a file exists and `--force` is not given. Or the output gives no format. Or the
-  analysis set has no such version or series.
+  analysis set has no such version or series, or the version has two series with that label.
 
 ### Example — draw one composition for two projects
 
@@ -3841,6 +3821,21 @@ writes nothing and names that version.
 
 Tether refuses a set that cannot be analyzed, and it prints each reason. For example, a kinetic set
 needs one frame time for all its movies. `tether set show` gives the reasons before the freeze.
+
+**Each series needs its own label.** A figure takes a series of a version by its label. The label of
+a condition group is its name. The label of a condition in no group is its condition ID, and in a
+set of several projects also the reference of its project. So a freeze is refused when a group has
+the name of a condition that is not in it. To repair the set, take the conditions out of the group
+and put them in a group with another name:
+
+```console
+$ tether set group day1.tether "WT 35 pM" WT --condition mutant --remove
+day1.tether: 'WT 35 pM': the group 'WT' has 0 condition(s)
+  revision 7, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+$ tether set group day1.tether "WT 35 pM" "all mutants" --condition mutant
+day1.tether: 'WT 35 pM': the group 'all mutants' has 1 condition(s)
+  revision 8, 394 member(s), set-2f0c6c1b8a5e4d6f9b7a3c1d0e2f4a5b
+```
 
 A new version makes the fits and the results of the earlier versions stale.
 
@@ -5334,6 +5329,9 @@ The forms of `tether package` and `tether deposit` have a code `3` of their own.
 problem that the form found, such as a missing source or a draft that is not whole. Their codes
 are in [their sections](#tether-package).
 
+`tether` with no subcommand prints its help and exits `0`. An unknown subcommand or top-level flag
+exits `2`.
+
 **Exit code `2` means that no movie was processed.** Either argparse refused the command line
 before any subcommand handler ran, or `tether batch` or `tether export` refused to start. On both
 paths, Tether reads nothing and writes no project or export. So it is safe to fix the arguments
@@ -5342,7 +5340,8 @@ and run the command again.
 **Exit code `1` means that the command *ran*.**
 
 - From `tether extract`, it is a clean one-line error on stderr, never a traceback. An unhandled
-  traceback from any subcommand is a bug. Report it.
+  traceback from any subcommand is a bug. Report it. An option value that Tether itself refuses,
+  such as an even `--window`, is also this error.
 - From `tether export`, it is one such line for each failed project. Tether still exports the
   other projects.
 - From `tether batch`, it means that the run finished and at least one movie has a failed stage.

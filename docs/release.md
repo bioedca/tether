@@ -332,38 +332,11 @@ generates.
 
 #### Verify a downloaded installer
 
-Download an installer and its matching platform manifest into the same directory. Then verify
-the installer before you run it.
+To check one installer, do [step 2 of Install Tether](install.md#2-check-the-download) with the
+values of its release.
 
-##### Linux
-
-```bash
-sha256sum -c SHA256SUMS-linux-64.txt
-```
-
-##### macOS (Apple silicon)
-
-```bash
-shasum -a 256 -c SHA256SUMS-osx-arm64.txt
-```
-
-##### macOS (Intel)
-
-```bash
-shasum -a 256 -c SHA256SUMS-osx-64.txt
-```
-
-##### Windows PowerShell
-
-```powershell
-$expected = ((Get-Content .\SHA256SUMS-win-64.txt) -split '\s+')[0]
-$actual = (Get-FileHash -Algorithm SHA256 `
-  .\Tether-1.0.0-rc1-Windows-x86_64.exe).Hash.ToLowerInvariant()
-if ($actual -ne $expected) { throw "SHA-256 verification failed" }
-```
-
-The build-provenance attestation of GitHub gives a second, independent check for each
-installer. To verify the complete set of four installers after you download it, run:
+A maintainer checks the complete set. To verify the attestation of all four `v1.0.0-rc1`
+installers after you download them, run:
 
 ```bash
 verify_rc1() {
