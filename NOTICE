@@ -451,7 +451,7 @@ MASH-FRET test project  (GPL-3.0-only)  — the test project
   is vendored.
 
 --------------------------------------------------------------------------------
-Bundled font (redistributed under its own license)
+Bundled fonts (redistributed under their own licenses)
 --------------------------------------------------------------------------------
 
 Red Hat Display  (OFL-1.1)  — Regular, Medium and Bold, version 1.030.
@@ -467,6 +467,31 @@ Red Hat Display  (OFL-1.1)  — Regular, Medium and Bold, version 1.030.
   docs/assets/fonts/ for its headings. The word mark in the
   brand files is Red Hat Display Bold converted to outlines; no brand file loads
   a font. scripts/brand/README.md records the SHA-256 of each font file.
+
+Red Hat Text  (OFL-1.1)  — Regular, Italic and Bold, version 1.030, and
+Red Hat Mono  (OFL-1.1)  — Regular, version 1.030.
+  Copyright and license as for Red Hat Display above, from the same commit of
+  https://github.com/RedHatOfficial/RedHatFont
+  (fonts/Proportional/RedHatText/webfonts/ and fonts/Mono/RedHatMono/webfonts/).
+  The documentation site ships the four upstream WOFF2 files unchanged, with no
+  subset, under docs/assets/fonts/ for its body text and its code, beside the
+  upstream OFL.txt.
+
+Source Sans 3  (OFL-1.1)  — Regular and Semibold, version 3.052.
+  Copyright 2010-2024 Adobe (http://www.adobe.com/), with Reserved Font Name
+  'Source'. Source is a trademark of Adobe in the United States and/or other
+  countries. From the npm package source-sans 3.52.0 (WOFF2/TTF/), which Adobe
+  publishes from https://github.com/adobe-fonts/source-sans.
+
+Source Code Pro  (OFL-1.1)  — Regular, version 2.042.
+  Copyright 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+  Source is a trademark of Adobe in the United States and/or other countries.
+  From the npm package source-code-pro 2.42.0 (WOFF2/TTF/), which Adobe publishes
+  from https://github.com/adobe-fonts/source-code-pro.
+  The documentation site ships the three Source files unchanged, with no subset,
+  under docs/assets/fonts/, for the characters that the Red Hat fonts do not have.
+  The license text of each package is beside them (OFL-SourceSans3.txt and
+  OFL-SourceCodePro.txt). The application uses none of these seven files.
 
 --------------------------------------------------------------------------------
 Color palettes of the application themes (MIT)

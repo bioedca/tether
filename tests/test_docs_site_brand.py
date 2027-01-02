@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The documentation site shows the Tether brand and loads nothing from another host (#674).
 
-``docs/privacy.md`` says the site makes **no third-party asset requests**. The brand adds a
-heading font and new images, so these tests keep that sentence true:
+``docs/privacy.md`` says the site makes **no third-party asset requests**. The brand adds its
+own fonts and new images, so these tests keep that sentence true:
 
 * ``mkdocs.yml`` uses the kit's logo and favicon, the ``custom`` palette in both schemes (no
-  indigo), the kit's ``brand.css``, the heading-font stylesheet and the token stylesheet
+  indigo), the kit's ``brand.css``, the stylesheet with the fonts and the token stylesheet
   (#1553), and keeps ``font: false`` so that Material adds no Google Fonts link;
-* the site's font files are the upstream Red Hat Display files unchanged (the same bytes as
-  the copies that ``tests/test_brand_kit.py`` pins), with ``OFL.txt`` beside them, and every
-  ``@font-face`` URL resolves to one of them;
+* the site's files of Red Hat Display are the upstream files unchanged (the same bytes as the
+  copies that ``tests/test_brand_kit.py`` pins), the license texts are beside the fonts, and the
+  ``@font-face`` rules load each font file once (``tests/test_docs_site_fonts.py`` checks the
+  seven files for body text and code, #1554);
 * the home page shows the lockup once for each scheme, with alternative text;
 * pages write two kinds of callout only, a note and a warning, and the stylesheet gives them
   brand grays and no state color, with each text at 7:1 or more on the page ground (#186);
@@ -58,7 +59,21 @@ OVERRIDES = _REPO / "overrides"
 PRIVACY = DOCS / "privacy.md"
 FONTS = DOCS / "assets" / "fonts"
 GUI_FONTS = _REPO / "src" / "tether" / "gui" / "assets" / "brand" / "fonts"
-FONT_FILES = ("RedHatDisplay-Medium.ttf", "RedHatDisplay-Bold.ttf")
+#: The files of Red Hat Display, which the application has too.
+DISPLAY_FILES = ("RedHatDisplay-Medium.ttf", "RedHatDisplay-Bold.ttf")
+#: Each font file of the site, with the family, the style and the weight of its ``@font-face``.
+FONT_FACES = {
+    "RedHatDisplay-Medium.ttf": ("Red Hat Display", "normal", "500"),
+    "RedHatDisplay-Bold.ttf": ("Red Hat Display", "normal", "700"),
+    "RedHatText-Regular.woff2": ("Red Hat Text", "normal", "400"),
+    "RedHatText-Italic.woff2": ("Red Hat Text", "italic", "400"),
+    "RedHatText-Bold.woff2": ("Red Hat Text", "normal", "700"),
+    "RedHatMono-Regular.woff2": ("Red Hat Mono", "normal", "400"),
+    "SourceSans3-Regular.ttf.woff2": ("Source Sans 3", "normal", "400"),
+    "SourceSans3-Semibold.ttf.woff2": ("Source Sans 3", "normal", "500 700"),
+    "SourceCodePro-Regular.ttf.woff2": ("Source Code Pro", "normal", "400"),
+}
+FONT_LICENSES = ("OFL.txt", "OFL-SourceSans3.txt", "OFL-SourceCodePro.txt")
 BRAND_CSS = DOCS / "assets" / "brand" / "brand.css"
 SITE_CSS = DOCS / "stylesheets" / "site.css"
 TOKENS_CSS = DOCS / "stylesheets" / "tokens.css"
@@ -248,26 +263,32 @@ def test_the_theme_uses_the_brand_logo_favicon_palette_and_stylesheets() -> None
 
 
 def test_the_site_fonts_are_the_upstream_files_with_their_license() -> None:
-    assert sorted(p.name for p in FONTS.iterdir()) == sorted([*FONT_FILES, "OFL.txt"])
+    assert sorted(p.name for p in FONTS.iterdir()) == sorted([*FONT_FACES, *FONT_LICENSES])
     # tests/test_brand_kit.py pins the GUI copies to the upstream SHA-256 values.
-    for name in (*FONT_FILES, "OFL.txt"):
+    for name in (*DISPLAY_FILES, "OFL.txt"):
         assert (FONTS / name).read_bytes() == (GUI_FONTS / name).read_bytes(), name
+    for name in FONT_LICENSES:
+        text = (FONTS / name).read_text(encoding="utf-8")
+        assert "SIL OPEN FONT LICENSE Version 1.1" in text, name
+        owner = "The Red Hat Project Authors" if name == "OFL.txt" else "Adobe (http"
+        assert owner in text.splitlines()[0], name
 
 
 def test_each_font_face_names_a_font_file_of_the_site() -> None:
-    stylesheet = DOCS / "stylesheets" / "site.css"
-    text = stylesheet.read_text(encoding="utf-8")
-    faces = re.findall(r"@font-face\s*\{(.*?)\}", text, re.DOTALL)
-    assert len(faces) == len(FONT_FILES)
-    targets = []
+    faces = re.findall(r"@font-face\s*\{(.*?)\}", SITE_CSS.read_text(encoding="utf-8"), re.DOTALL)
+    found = {}
     for face in faces:
-        assert '"Red Hat Display"' in face
         (url,) = css_loads(face)
         assert not is_foreign(url), url
-        targets.append((stylesheet.parent / url).resolve())
-    assert sorted(targets) == sorted((FONTS / name).resolve() for name in FONT_FILES)
-    # Headings only: the body text keeps the system font.
-    assert "--md-text-font:" not in text
+        path = (SITE_CSS.parent / url).resolve()
+        assert path.parent == FONTS.resolve(), url
+        values = dict(re.findall(r"font-(family|style|weight): \"?([^\";]+)\"?;", face))
+        assert "font-display: swap;" in face, url
+        kind = {".ttf": "truetype", ".woff2": "woff2"}[path.suffix]
+        assert f'format("{kind}")' in face, url
+        found[path.name] = (values["family"], values["style"], values["weight"])
+    assert len(faces) == len(FONT_FACES)
+    assert found == FONT_FACES
 
 
 def test_the_home_page_shows_the_lockup_for_each_scheme_with_alt_text() -> None:

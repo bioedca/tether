@@ -3,17 +3,17 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The documentation site's own layer on top of the kit's brand.css (#674). brand.css is a
- * generated kit file (scripts/brand/build.py) and loads no font, so the heading font and the
+ * generated kit file (scripts/brand/build.py) and loads no font, so the fonts and the
  * two palette adjustments below live here.
  */
 
 /*
- * Heading font: Red Hat Display, from font files that this site serves itself. The files in
- * ../assets/fonts/ are the upstream TTF files unchanged (SIL OFL 1.1, OFL.txt beside them). A
- * relative URL resolves inside every versioned build that mike publishes, and no page asks
- * another host for a font, so the "no third-party asset requests" statement in
- * docs/privacy.md stays true. Body text keeps the visitor's system font
- * (`theme.font: false` in mkdocs.yml).
+ * The fonts, from files that this site serves itself: Red Hat Display for headings, Red Hat
+ * Text for body text and Red Hat Mono for code (#1554). The files in ../assets/fonts/ are
+ * upstream files unchanged (SIL OFL 1.1, the license texts beside them); scripts/brand/README.md
+ * records where each one is from. A relative URL resolves inside every versioned build that
+ * mike publishes, and no page asks another host for a font, so the "no third-party asset
+ * requests" statement in docs/privacy.md stays true (`theme.font: false` in mkdocs.yml).
  */
 @font-face {
   font-family: "Red Hat Display";
@@ -30,7 +30,84 @@
   src: url("../assets/fonts/RedHatDisplay-Bold.ttf") format("truetype");
 }
 
-/* Headings only. The fallback is Material's own system-font stack. */
+@font-face {
+  font-family: "Red Hat Text";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/RedHatText-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Red Hat Text";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/RedHatText-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Red Hat Text";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/RedHatText-Bold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Red Hat Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/RedHatMono-Regular.woff2") format("woff2");
+}
+
+/*
+ * The companion fonts: Source Sans 3 and Source Code Pro give the characters that the Red Hat
+ * fonts do not have, such as α, γ and →. A browser gets one of these files only for a page that
+ * shows a character of its `unicode-range`. A range leaves out each character that the Red Hat
+ * font has, and runs on over characters that neither font has, which keeps the list short.
+ * tests/test_docs_site_fonts.py compares the ranges with the files. The semibold also serves the
+ * weight 500 of a heading: its strokes are near those of Red Hat Display 500.
+ */
+@font-face {
+  font-family: "Source Sans 3";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/SourceSans3-Regular.ttf.woff2") format("woff2");
+  unicode-range:
+    U+AD, U+13F-140, U+149, U+17F-20D, U+21C-227, U+23A-2B9, U+2BD-2C1, U+2C8-2D7,
+    U+2DE-2ED, U+305, U+309, U+30D-311, U+313-325, U+329-1E7F, U+1E8E-1E97, U+1E9F-1EF1,
+    U+1EF4-1FFE, U+2007, U+2010-2012, U+2016-2017, U+201B, U+2023, U+202F, U+2031, U+2035,
+    U+203C-203F, U+2047-204A, U+2071, U+207A-207F, U+208A-20AB, U+20AE-2120, U+2126-2190,
+    U+2192, U+2194-2211, U+2219-2248, U+2261-FB00, U+FB03-FB04, U+1F10D-1F916;
+}
+@font-face {
+  font-family: "Source Sans 3";
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  src: url("../assets/fonts/SourceSans3-Semibold.ttf.woff2") format("woff2");
+  unicode-range:
+    U+AD, U+13F-140, U+149, U+17F-20D, U+21C-227, U+23A-2B9, U+2BD-2C1, U+2C8-2D7,
+    U+2DE-2ED, U+305, U+309, U+30D-311, U+313-325, U+329-1E7F, U+1E8E-1E97, U+1E9F-1EF1,
+    U+1EF4-1FFE, U+2007, U+2010-2012, U+2016-2017, U+201B, U+2023, U+202F, U+2031, U+2035,
+    U+203C-203F, U+2047-204A, U+2071, U+207A-207F, U+208A-20AB, U+20AE-2120, U+2126-2190,
+    U+2192, U+2194-2211, U+2219-2248, U+2261-FB00, U+FB03-FB04, U+1F10D-1F916;
+}
+@font-face {
+  font-family: "Source Code Pro";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/SourceCodePro-Regular.ttf.woff2") format("woff2");
+  unicode-range:
+    U+AD, U+13F-140, U+149, U+17F-1FF, U+243-2B9, U+2BE-2C1, U+2C8-2D1, U+2DE-2E4, U+305,
+    U+309, U+30F-311, U+313-325, U+329-1E7F, U+1E8E-1E97, U+1EA0-1EF1, U+1EF4-1FFE, U+2007,
+    U+2010-2012, U+2016-2017, U+201B, U+202F, U+2035, U+203C-203F, U+2047-2049, U+2071,
+    U+207D-207F, U+208D-20AB, U+20AE-2120, U+2126-2190, U+2192, U+2194-2211, U+2219-2248,
+    U+2261-FB02, U+1F3B5-1F916;
+}
+
+/* Headings. The fallback is the font of body text (tokens.css). */
 .md-typeset h1,
 .md-typeset h2,
 .md-typeset h3,
@@ -38,7 +115,7 @@
 .md-typeset h5,
 .md-typeset h6,
 .md-header__title {
-  font-family: "Red Hat Display", var(--md-text-font-family);
+  font-family: var(--tether-heading-font);
 }
 .md-typeset h1,
 .md-typeset h2,

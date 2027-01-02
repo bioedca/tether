@@ -240,8 +240,8 @@ working anywhere, also delete it in your Zenodo account, under **Applications**.
 
 - This site is a static site hosted on **GitHub Pages**. It uses **no advertising or
   tracking cookies**, **no third-party analytics** and **no third-party asset requests**.
-  Body text uses your system fonts. Headings use a font file that this site serves itself,
-  not an external font service. The documentation search runs entirely in your browser.
+  Headings, body text and code use font files that this site serves itself, not an external
+  font service. The documentation search runs entirely in your browser.
 - As the host, **GitHub** may process standard technical request data, such as your IP
   address and browser user-agent, to serve and protect the site. The
   [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)

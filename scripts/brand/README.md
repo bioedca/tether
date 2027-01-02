@@ -91,3 +91,39 @@ kept unchanged, with no subset. The SHA-256 of each TTF file in
 `tests/test_brand_kit.py` checks these values, so a changed or subset font fails the test
 suite. `OFL.txt` is the upstream file (SHA-256 `4f1417e2…dff6`) with one trailing space
 removed by the `trailing-whitespace` pre-commit hook; its words are unchanged.
+
+### Fonts of the documentation site
+
+The documentation site also has the seven font files below, in `docs/assets/fonts/` (#1554).
+The application does not use them. They are the WOFF2 files that each publisher makes for
+websites, unchanged and with no subset. Each one has the same characters as the TTF file of
+the same name and version, and is much smaller.
+
+- **Red Hat Text and Red Hat Mono**, version 1.030, for body text and code. They are from
+  <https://github.com/RedHatOfficial/RedHatFont> at commit
+  `6bb1048a6402b0076ea04f42951ec66263cd1437`, folders
+  `fonts/Proportional/RedHatText/webfonts/` and `fonts/Mono/RedHatMono/webfonts/`. The license
+  is that of Red Hat Display above.
+- **Source Sans 3**, version 3.052, from the npm package `source-sans` 3.52.0, folder
+  `WOFF2/TTF/`.
+- **Source Code Pro**, version 2.042, from the npm package `source-code-pro` 2.42.0, folder
+  `WOFF2/TTF/`.
+
+Adobe publishes the two Source packages, under the SIL Open Font License 1.1 with the Reserved
+Font Name "Source". These fonts give the characters that the Red Hat fonts do not have. The
+files were read on 2027-01-02, and the SHA-512 of each package was that of the npm registry.
+
+| File | Size (bytes) | SHA-256 |
+|---|---|---|
+| `RedHatText-Regular.woff2` | 31,716 | `8b6c947032e889935aeef9d3a987fe4760b5bb029af531f2511e5824602a550a` |
+| `RedHatText-Italic.woff2` | 32,632 | `1908ac0e2b3cd58a2202f722547d3727d5e61db06c6221bb0b8885e6dd804283` |
+| `RedHatText-Bold.woff2` | 32,012 | `a08ca17e5f7c2c480b6da029b5b9b2527d826419424bf39ffcb74998e3ba8393` |
+| `RedHatMono-Regular.woff2` | 26,024 | `ece73a116239035f1912428ed5ebe2ff3fc9c7add9d8040600495fa09a8ffabc` |
+| `SourceSans3-Regular.ttf.woff2` | 109,632 | `53492fb3a0def77354f166a55d09b63a10855e91c206c7620a81cf56e97f8ec3` |
+| `SourceSans3-Semibold.ttf.woff2` | 108,900 | `47b9b661b9f395fe7f0d0e119637fba5c8dad97bde3df60066fd24229c0792f4` |
+| `SourceCodePro-Regular.ttf.woff2` | 74,052 | `714eee29b70d191f5bf4b3a06b68f2c50522b1303d31c7d44dcefdcc5f9defd0` |
+
+`tests/test_docs_site_fonts.py` checks these values, and that the `unicode-range` of each
+Source font in `docs/stylesheets/site.css` is correct. `OFL-SourceSans3.txt` and
+`OFL-SourceCodePro.txt` are the file `LICENSE.md` of each package, with LF line ends and with
+one trailing space removed; the words are unchanged.
