@@ -6,8 +6,9 @@
 through the ``batch`` service command ([`tether.services.batch.run`][]), the run of
 ``tether batch --into``: one movie after another, each on its own, so a movie that fails stops
 no other. The registration and the options are those of the extraction page, the same for each
-movie. The project is the one the page puts a movie into: the open project, under the lock
-that the window holds on it, or one that the user names.
+movie, and so are its condition and its frame time when the page has them (#2644). The project
+is the one the page puts a movie into: the open project, under the lock that the window holds on
+it, or one that the user names.
 
 * A row says ``waiting``, ``running`` with the stage of the extraction, ``done``, ``flagged``
   or ``failed``, and why ([`row_after`][]). A stage that the run deferred shows on each row.
@@ -54,6 +55,7 @@ __all__ = [
     "QueueRow",
     "QueueWatch",
     "end_text",
+    "page_values_text",
     "queue_path",
     "row_after",
     "run_queue",
@@ -64,9 +66,10 @@ WAITING, RUNNING, DONE, FLAGGED, FAILED = "waiting", "running", "done", "flagged
 #: What the view is for, over its table.
 QUEUE_TEXT = (
     "Extract many movies into one project, one after another, with the registration and the "
-    "options of this page. Check them on one movie with Preview first. Each movie keeps the "
-    "condition of its file name and the frame time of its file. The queue skips a movie that "
-    "the project holds already. After the last movie, Tether corrects the project."
+    "options of this page. Check them on one movie with Preview first. Each movie gets the name "
+    "in Condition; if it is empty, each keeps the condition of its file name. A movie whose file "
+    "records no frame time gets the one that you typed. The queue skips a movie that the project "
+    "holds already. After the last movie, Tether corrects the project."
 )
 #: The empty state of the table.
 NO_MOVIES_TEXT = "No movie is in the queue. Add movies or a folder of movies."
@@ -133,7 +136,8 @@ def row_after(row: QueueRow, result: MovieResult) -> QueueRow:
         flags.append(_SWAPPED)
     row = QueueRow(row.movie, molecules=molecules, flag=". ".join(flags))
     if result.failures:
-        stage, error = result.failures[0].stage, result.failures[0].error
+        failed = result.failures[0]
+        stage, error = failed.stage, failed.window_error or failed.error
         why = f"{_IN_THE_PROJECT.get(stage, '')}{error}"
         return dataclasses.replace(row, state=FAILED, detail=why)
     blocked = [stage.detail for stage in result.stages.values() if stage.status == "blocked"]
@@ -179,6 +183,22 @@ def end_text(rows: Sequence[QueueRow], project: Path, *, cancelled: bool) -> str
     elif any(row.no_sidecar for row in rows):
         text += ". Not idealized: the sidecar is not available"
     return text
+
+
+def page_values_text(request: BatchRequest) -> str:
+    """Return the line that names the page's values in ``request``, or ``""`` for none (#2644).
+
+    They are the channel map file, the condition and the frame time. A queue that goes on has
+    the values of its first run, and the page can show others by then.
+    """
+    values = []
+    if request.map_path is not None:
+        values.append(f"the channel map file {Path(request.map_path).name}")
+    if request.condition is not None:
+        values.append(f"the condition {request.condition}")
+    if request.frame_time is not None:
+        values.append(f"the frame time {request.frame_time:g} s where the file records none")
+    return f"Its movies get {', '.join(values)}." if values else ""
 
 
 class QueueWatch:
@@ -262,7 +282,8 @@ class ExtractionQueue:
     """The view: the table of the movies, their run, its summary and the resume of a queue.
 
     ``status`` shows one line in the window. ``settings(movie)`` returns the ``batch`` fields of
-    the registration and the options of the page, or ``None`` after the page said why not;
+    the registration, the options, the condition and the frame time of the page, or ``None``
+    after the page said why not;
     ``destination()`` returns the project for the movies, or ``None`` when the user names none.
     ``run(request, watch, done)`` starts the run, which tells ``watch`` its progress, and returns
     whether it started; ``done(outcome)`` then returns the line of its end. ``import_movies``
@@ -463,6 +484,7 @@ class ExtractionQueue:
                 " This queue is not complete. Start the queue goes on with the registration and "
                 "the options that it had; Clear drops them."
             )
+            note += f" {page_values_text(self._saved)}".rstrip()
         elif not self.running and any(row.no_sidecar for row in self._rows):
             note += f" {_NO_SIDECAR_REMEDY}"
         self._note.setText(note.strip())
@@ -686,6 +708,8 @@ class ExtractionQueue:
 
         waits = all(only_the_sidecar_is_missing(end) for end in summary.results if end.deferred)
         resume = "the sidecar is not available" if waits else "Start the queue does the rest"
+        results = [_in_window_words(result) for result in summary.results]
+        summary = dataclasses.replace(summary, results=results)
         self._summary.setPlainText(summary.format_report(resume))
         self._summary_box.setHidden(False)
 
@@ -731,6 +755,7 @@ class ExtractionQueue:
                 movies=tuple(map(os.path.abspath, request.movies)),
                 into=os.path.abspath(request.into),
                 tmap=None if request.tmap is None else os.path.abspath(request.tmap),
+                map_path=None if request.map_path is None else os.path.abspath(request.map_path),
             )
             self._saved = self._request = request
             self._into = Path(str(request.into))
@@ -809,6 +834,17 @@ class ExtractionQueue:
             self._window, title, self._folders.suggest(kind, name), pattern
         )
         return path
+
+
+def _in_window_words(result: MovieResult) -> MovieResult:
+    """Return ``result`` with each error that names a command-line option in window words."""
+    stages = {
+        name: stage
+        if stage.window_error is None
+        else dataclasses.replace(stage, error=stage.window_error)
+        for name, stage in result.stages.items()
+    }
+    return dataclasses.replace(result, stages=stages)
 
 
 def _wrapped(text: str) -> Any:

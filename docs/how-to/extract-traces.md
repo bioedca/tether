@@ -739,13 +739,21 @@ the others.
    a project that exists, the queue adds its movies to it. The queue keeps its project until you
    click **Clear**.
 
-Every movie of the queue gets the same registration and the same options. The **Condition** and
-the **Frame time (s)** of the page do not count here. Each movie gets the provisional condition
-parsed from its filename, and the frame time that its file records. A channel map file (`.npz`)
-is not possible in the queue. Use a `.tmap` or a native fit.
+Every movie of the queue gets the same registration and the same options. All three choices of
+**Registration** are possible: a native fit, a channel map file (`.npz`) and a `.tmap`. With a
+map file or a `.tmap`, set **Channel layout** to `(none)`.
 
-The queue skips a movie that the project holds already. To extract such a movie again, use
-**Extract…**.
+The queue also takes two values from the **Project** group of the page:
+
+- **Condition**: each movie gets this name. If the field is empty, each movie gets the
+  provisional condition parsed from its filename. So clear the field when the movies of the queue
+  have different conditions.
+- **Frame time (s)**: each movie whose file records no frame time gets the value that you typed.
+  A movie whose file records one keeps it. You cannot type a value while the field shows the
+  frame time of the movie on the page. Choose a movie whose file records none first.
+
+The queue skips a movie that the project holds already. That movie keeps its condition and its
+frame time. To extract such a movie again, use **Extract…**.
 
 The table shows each movie with its state:
 
@@ -772,12 +780,14 @@ project stages that are not complete. If nothing stopped the queue, you can chan
 the registration or the options first. The movies that failed then get the new ones.
 
 **Cancel** stops the queue between two stages. The movies that are done stay in the project. The
-next start goes on after them, with the registration and the options that they had. To use other
+next start goes on after them, with the same registration, options, condition and frame time. A
+line above **Start the queue** names the map file, the condition and the frame time. To use other
 ones, click **Clear** first.
 
 If you close the application, the queue stops in the same way.
 **Queue** shows the movies that are left when you open the application again. They keep their
-registration and their options. Click **Start the queue** to go on, or **Clear** to drop them.
+registration, options, condition and frame time. Click **Start the queue** to go on, or **Clear**
+to drop them.
 
 ### Extract a folder from the command line
 
@@ -827,6 +837,10 @@ detector. For a donor on the right, add `--channel-layout side-by-side --layout-
 shared `--tmap` sets the channel layout from the map instead. A shared `--tdat` replaces only the
 detector settings, never the donor side. An
 [extraction profile](../cli.md#extraction-profiles) sets every option.
+
+For a channel map file (`.npz`) in place of a `.tmap`, give `--map`. `--condition` names the
+condition of every movie. `--frame-time` gives the seconds per frame of each movie whose file
+records none. They mean the same as for `tether extract`.
 
 The batch summary marks a movie whose halves look swapped `halves-swapped?`. It lists that
 movie at the end. So a movie with its donor on the other side is named there, if it has
