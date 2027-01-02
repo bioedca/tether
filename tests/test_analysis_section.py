@@ -341,6 +341,48 @@ def test_the_theme_leaves_the_data_and_the_marks_on_it_alone(section, modelled) 
         assert to_hex(ax.title.get_color()) == theme.theme("dark").color("text")
 
 
+def _tick_colors(figure) -> set[str]:
+    """The colours of the visible tick labels and tick lines of ``figure``."""
+    from matplotlib.colors import to_hex
+
+    parts = [
+        part
+        for ax in figure.axes
+        for axis in (ax.xaxis, ax.yaxis)
+        for tick in (*axis.get_major_ticks(), *axis.get_minor_ticks())
+        for part in (tick.label1, tick.label2, tick.tick1line, tick.tick2line)
+    ]
+    return {to_hex(part.get_color()) for part in parts if part.get_visible()}
+
+
+def test_the_ticks_have_the_ink_of_the_theme_after_each_resize(
+    qtbot, section_shell, modelled, window_theme, tmp_path
+) -> None:
+    """#2705: an axis keeps the ticks that a small plot does not need, for a later draw."""
+    path, _keys = modelled
+    ink = window_theme("dark").color("text")
+    shell = section_shell("analyze", project=path)
+    section = shell.analysis_section
+    section.set_plot("population_transition_density")
+    figure = section.figure
+    drawn: list[set[str]] = []
+    figure.canvas.mpl_connect("draw_event", lambda _event: drawn.append(_tick_colors(figure)))
+    shell.window.resize(1366, 768)
+    shell.show()
+    qtbot.waitUntil(lambda: bool(drawn), timeout=5000)
+    for size in ((900, 520), (1600, 950), (800, 480), (1366, 768)):
+        before = len(drawn)
+        shell.window.resize(*size)
+        qtbot.waitUntil(lambda before=before: len(drawn) > before, timeout=5000)
+    assert drawn == [{ink}] * len(drawn)
+
+    drawn.clear()
+    for inches in ((4, 3), (10, 6)):  # an export at another size needs other ticks
+        figure.set_size_inches(*inches)
+        figure.savefig(tmp_path / "plot.png")
+    assert drawn == [{"#000000"}] * len(drawn) and len(drawn) >= 2
+
+
 def test_a_model_plot_without_a_model_shows_what_is_missing(section, tmp_path) -> None:
     from _analysis_store import build_store_with_channels
 
