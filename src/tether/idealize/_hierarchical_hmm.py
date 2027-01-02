@@ -33,9 +33,9 @@ import numba
 import numpy as np
 from scipy.special import digamma, gammaln
 
-#: The smallest path weight that the scaled sums take. Below it a sum could underflow to zero or
-#: overflow, and the fit would end in NaN. Only a ``prior_count`` below about 0.01 gets there: its
-#: weights fall like ``exp(-1 / count)``, and three of them are multiplied.
+#: The smallest path weight that the scaled sums take. Far below it a sum could underflow to zero
+#: or overflow. Only a ``prior_count`` below about 0.01 gets there: its weights fall like
+#: ``exp(-1 / count)``, and three of them are multiplied.
 SMALLEST_WEIGHT = 1e-150
 
 
@@ -214,10 +214,7 @@ def _path_weights(x, q: Distribution):
         - 1.0 / q.beta
         - q.a / q.b * (x[:, None] - q.mean) ** 2
     )
-    first, transition, stayed = _flatten(*map(_geometric_mean, q[4:]))
-    if not min(first.min(), transition.min()) >= SMALLEST_WEIGHT:  # also refuses NaN
-        raise ValueError("prior_count is too small: the weight of a path step is almost zero")
-    return log_density, first, transition, stayed
+    return log_density, *_flatten(*map(_geometric_mean, q[4:]))
 
 
 def expect(x, offsets, q: Distribution) -> Expected:
@@ -317,7 +314,13 @@ def draw_start(x, offsets, prior: Distribution, rng: np.random.Generator) -> Dis
 def run_restart(
     x, offsets, prior: Distribution, start: Distribution, *, tolerance: float, max_iterations: int
 ) -> Restart:
-    """Repeat the two steps until the bound rises by less than *tolerance*, relative."""
+    """Repeat the two steps until the bound rises by less than *tolerance*, relative.
+
+    Raises
+    ------
+    ValueError
+        When the bound is not finite, because a value of the prior or of a trace is extreme.
+    """
     q = start
     counts = expect(x, offsets, q)
     bounds = [lower_bound(prior, q, counts.log_z).total]
@@ -327,6 +330,8 @@ def run_restart(
         counts = expect(x, offsets, q)
         bounds.append(lower_bound(prior, q, counts.log_z).total)
         converged = abs(bounds[-1] - bounds[-2]) < tolerance * abs(bounds[-2])
+    if not np.all(np.isfinite(bounds)):
+        raise ValueError("the bound is not finite: a value of the prior or of a trace is extreme")
     return Restart(prior, q, np.array(bounds), converged)
 
 
@@ -379,7 +384,13 @@ def choose(x, offsets, restarts: Sequence[Restart]) -> HierarchicalFit:
 
 
 def join_traces(traces: Sequence[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
-    """All frames in one array, and the index at which each trace begins (and the end)."""
+    """Return all frames in one array, and the index at which each trace begins (and the end).
+
+    Raises
+    ------
+    ValueError
+        When there is no trace, or one is not 1-D, has no frame or holds a value that is not finite.
+    """
     arrays = [np.asarray(trace, dtype=np.float64) for trace in traces]
     if not arrays or any(trace.ndim != 1 or trace.size == 0 for trace in arrays):
         raise ValueError("the fit needs at least one trace, each 1-D with at least one frame")
@@ -401,19 +412,42 @@ def fit_hierarchical_hmm(
     max_iterations: int,
     seed: int,
 ) -> HierarchicalFit:
-    """Fit two modes with two shared levels to *traces*, each a 1-D array of finite values.
+    """Fit two modes with two shared levels to a set of traces.
 
-    The prior is the same for all restarts: *prior_beta*, *prior_a* and *prior_b* for each level,
-    and *prior_count* for each transition, entry and start. A restart ends when its lower bound
-    changes by less than *tolerance*, relative, or after *max_iterations*;
-    `HierarchicalFit.converged` says which. One *seed* gives one fit. A *prior_count* so small that
-    a path weight is below `SMALLEST_WEIGHT` raises `ValueError`.
+    Parameters
+    ----------
+    traces : sequence of numpy.ndarray
+        One 1-D array of finite values for each trace: one value for each frame, unitless for FRET.
+    prior_beta, prior_a, prior_b : float
+        The prior of each level, the same for all restarts. Each is above 0.
+    prior_count : float
+        The prior count of each transition, entry and start, above about 0.01.
+    restarts, max_iterations : int
+        The number of starts, and the cap of iterations for each. Each is at least 1.
+    tolerance : float
+        A restart ends when its lower bound changes by less than this, relative.
+    seed : int
+        One seed gives one fit.
+
+    Returns
+    -------
+    HierarchicalFit
+        The restart with the highest bound. Its `converged` says whether it ended before the cap.
+
+    Raises
+    ------
+    ValueError
+        When an argument or a trace is outside these limits, or a bound is not finite.
     """
     if restarts < 1 or max_iterations < 1:
         raise ValueError("restarts and max_iterations must be at least 1")
     if not all(0.0 < value < np.inf for value in (prior_beta, prior_a, prior_b, prior_count)):
         raise ValueError("each value of the prior must be finite and above 0")
     x, offsets = join_traces(traces)
+    # No posterior has a smaller weight: a count is at least the prior's, a row at most this sum.
+    smallest = 3.0 * (digamma(prior_count) - digamma(2.0 * prior_count + x.size))
+    if smallest < np.log(SMALLEST_WEIGHT):
+        raise ValueError("prior_count is too small: the weight of a path step is almost zero")
     prior = weak_prior(x, beta=prior_beta, a=prior_a, b=prior_b, count=prior_count)
     rng = np.random.default_rng(seed)
     runs = [

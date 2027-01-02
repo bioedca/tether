@@ -296,23 +296,19 @@ def test_a_fit_that_ends_at_the_cap_says_so(small):
     assert all(run.bounds.size == 4 for run in fit.restarts)
 
 
-@pytest.mark.parametrize("name", ["restarts", "max_iterations"])
-def test_a_fit_needs_one_restart_and_one_iteration(small, name):
-    with pytest.raises(ValueError, match="at least 1"):
-        hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS | {name: 0})
-
-
-@pytest.mark.parametrize("name", list(PRIOR))
-@pytest.mark.parametrize("value", [0.0, -1.0, np.nan, np.inf])
-def test_a_prior_value_that_is_not_finite_and_above_zero_is_refused(small, name, value):
-    with pytest.raises(ValueError, match="finite and above 0"):
-        hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS | {name: value})
-
-
-@pytest.mark.parametrize("count", [0.005, 0.001])
-def test_a_prior_count_whose_weights_underflow_is_refused(small, count):
-    with pytest.raises(ValueError, match="prior_count is too small"):
-        hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS | {"prior_count": count})
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")  # the overflow of the last case
+@pytest.mark.parametrize(
+    ("changed", "message"),
+    [
+        *(({name: 0}, "at least 1") for name in ("restarts", "max_iterations")),
+        *(({n: v}, "finite and above 0") for n in PRIOR for v in (0.0, -1.0, np.nan, np.inf)),
+        *(({"prior_count": 0.0068, "restarts": n}, "prior_count is too small") for n in (1, 5)),
+        ({"prior_a": 1e306, "prior_b": 1e306}, "bound is not finite"),
+    ],
+)
+def test_a_setting_outside_its_limits_is_refused(small, changed, message):
+    with pytest.raises(ValueError, match=message):
+        hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS | changed)
 
 
 def test_the_loop_imports_nothing_of_tether_or_tmaven():
