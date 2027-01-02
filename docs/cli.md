@@ -3254,11 +3254,12 @@ the same rule that refuses it as the active fit. For this it reads the traces of
 the candidates, also those in a linked project.
 
 The analysis sets stage is `in progress` while the project has a set and no frozen version. One
-frozen version makes it `ready`, also when another set has none. It is `stale` when the data of a
-latest version changed, also in a linked project. A linked project that Tether cannot read counts
-as changed, because no analysis can then use the version. A frozen version that does not match its
-checksum counts as changed too. The command does not stop for either of them. The list of stale
-records gives the version and the reason.
+frozen version makes it `ready`, also when another set has none.
+
+The stage is `stale` when the data of a latest version changed, also in a linked project. A linked
+project that Tether cannot read counts as changed, because no analysis can then use the version. A
+frozen version that does not match its checksum counts as changed too. The command does not stop
+for either of them. The list of stale records gives the version and the reason.
 
 The results stage counts the [results](#tether-results) of the project. It is `stale` when every
 result is stale. With at least one that is not stale, the stage stays `ready`, and its detail gives
