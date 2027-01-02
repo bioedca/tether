@@ -43,7 +43,7 @@ from tether.project.snapshots import (
     save_result_snapshot,
 )
 from tether.services.base import CommandFailed, RequestRefused
-from tether.services.plots import APPARENT_E_PLOTS, compose_plot, plot_spec
+from tether.services.plots import APPARENT_E_PLOTS, compose_plot, matplotlib_defaults, plot_spec
 
 if TYPE_CHECKING:
     from os import PathLike
@@ -240,7 +240,10 @@ def export_result(
 
     stem = Path(out_stem)
     created = created_utc or datetime.now(UTC).isoformat()
-    with tempfile.TemporaryDirectory(dir=stem.parent, prefix=".tether-export-") as folder:
+    with (
+        matplotlib_defaults(),
+        tempfile.TemporaryDirectory(dir=stem.parent, prefix=".tether-export-") as folder,
+    ):
         staged = export_figure(
             outcome.figure,
             Path(folder) / stem.name,
