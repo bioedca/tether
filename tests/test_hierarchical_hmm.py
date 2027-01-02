@@ -287,6 +287,18 @@ def test_a_fit_counts_each_frame_once_and_keeps_one_prior(small, small_fit):
     assert small_fit.converged
 
 
+def test_the_fit_of_the_simulated_set_gives_the_known_answers():
+    """The set of record: 24 numbers, each within 4 standard errors. Both limits are of #2722."""
+    traces = reference.load_simulated()
+    fit = hhmm.fit_hierarchical_hmm(traces, seed=1, **SETTINGS)
+    _check_fit(fit, traces)
+    assert fit.converged
+    found = reference.answers(fit.means, fit.widths, fit.transition)
+    np.testing.assert_allclose(fit.populations, found[-4:], rtol=0, atol=1e-9)
+    distance = (found - reference.true_answers()) / reference.standard_errors(traces)
+    assert np.all(np.abs(distance) < 4.0), distance.round(2)
+
+
 def test_one_seed_gives_one_fit(small, small_fit):
     again = hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS)
     for name in ("means", "widths", "transition", "populations"):
