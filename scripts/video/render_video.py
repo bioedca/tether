@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECT = Path(__file__).resolve().parent / "hyperframes"
 TRIAL = Path(__file__).resolve().parent / "trial"
 SOURCES = ROOT / "docs" / "videos" / "sources"
-#: The browser and the work files of Hyperframes are here, and not in the folder of the user.
+#: The browser, the settings and the work files of Hyperframes, and not in the home folder.
 CACHE = PROJECT / ".cache"
 SCHEMES = ("light", "dark")
 
@@ -385,6 +385,8 @@ def render(markup: str, scheme: str, folder: Path) -> Path:
         command += ["--workers", "2", "--strict", "--no-best-effort", "--quiet"]
         command += ["--frames-cache-dir", "off"]  # Leave no picture of a recording behind.
         place = {"HYPERFRAMES_CACHE_DIR": str(CACHE), "HYPERFRAMES_BROWSER_PATH": browser()}
+        # Hyperframes keeps its settings in the home folder, so it gets one of its own.
+        place["HOME"] = str(CACHE / "home")
         # A render stops with this process, and not when the shell that started it ends.
         place["HYPERFRAMES_RENDER_OWNER_PID"] = str(os.getpid())
         subprocess.run(command, check=True, env={**os.environ, **QUIET, **place})

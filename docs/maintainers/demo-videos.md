@@ -63,19 +63,26 @@ commit and the operating system of the recording in the second pull request.
 file in `scripts/video/hyperframes/` pins that version. The tool needs Node.js 22.19 or later,
 FFmpeg and Python 3.11 or later.
 
-Install Hyperframes and its browser one time. They take about 450 MB, and all of it is in the
-folder `scripts/video/hyperframes/`. The browser is Chrome Headless Shell 158.0.8127.107.
+Install Hyperframes and its browser one time, in the folder of the repository. They take about
+500 MB, and all of it is in the folder `scripts/video/hyperframes/`. The browser is Chrome
+Headless Shell 158.0.8127.107.
 
 ```sh
-cd scripts/video/hyperframes
-export HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1
-export HYPERFRAMES_CACHE_DIR="$PWD/.cache"
-npm ci
-npx --no-install hyperframes browser ensure --force
+(
+  cd scripts/video/hyperframes
+  mkdir -p .cache/home
+  export HOME="$PWD/.cache/home" HYPERFRAMES_CACHE_DIR="$PWD/.cache"
+  export HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1
+  npm ci
+  npx --no-install hyperframes browser ensure --force
+)
 ```
 
-Then run one of these commands in the folder of the repository. `<recordings>` is the folder for
-the recordings.
+The variable `HOME` keeps the npm cache and the settings of Hyperframes in that folder too. The
+parentheses keep the variables out of your shell.
+
+Then run one of these commands in the same folder. `<recordings>` is the folder for the
+recordings.
 
 ```sh
 python scripts/video/render_video.py <video> <recordings>
@@ -89,9 +96,6 @@ two pictures of the window.
 
 The tool turns off the usage reports and the update check of Hyperframes for each render. It also
 turns off each installation. The render makes no request to a different computer.
-
-Hyperframes also writes some small files in the folder `.hyperframes` of your home folder. No
-file there changes the render.
 
 ### The texts of the cards
 
