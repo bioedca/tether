@@ -542,13 +542,14 @@ class ExtractionQueue:
         """Add movie files, the movies of folders and movie pairs; return whether they were added.
 
         Each of ``pairs`` is a donor and an acceptor file (#2761). A movie that is in the queue
-        keeps its row. The rows are in the order of the run.
+        keeps its row, and a pair with a missing file gives way to a new row of its other file.
+        The rows are in the order of the run.
         """
         from tether.services.batch import movie_inputs
 
         if self._refuse_while_running("Movies not added"):
             return False
-        rows = {row.movie: row for row in self._rows}
+        rows = {row.files: row for row in self._rows}
         try:
             found = movie_inputs([os.path.abspath(path) for path in paths])
             # A movie of the queue that is gone now stays on its row: only the run needs it.
@@ -558,17 +559,17 @@ class ExtractionQueue:
                 QueueRow(Path(os.path.abspath(donor)), acceptor=Path(os.path.abspath(acceptor)))
                 for donor, acceptor in pairs
             ]
-            known = {row.files for row in self._rows}
             here = [row for row in self._rows if row not in gone]
-            inputs = _request_inputs([*here, *(row for row in new if row.files not in known)])
+            inputs = _request_inputs([*here, *(row for row in new if row.files not in rows)])
             movies = movie_inputs(inputs["movies"], inputs["pairs"])
         except ServiceError as exc:
             self._status(f"Movies not added: {exc}")
             return False
-        self._rows = [
-            rows.get(movie, QueueRow(movie, acceptor=acceptor)) for movie, acceptor in movies
-        ]
-        self._rows += gone
+        found_rows = [QueueRow(movie, acceptor=acceptor) for movie, acceptor in movies]
+        self._rows = [rows.get(row.files, row) for row in found_rows]
+        # A pair with a missing file gives way to a new row of its other file.
+        taken = {path for row in self._rows for path in row.files}
+        self._rows += [row for row in gone if taken.isdisjoint(row.files)]
         self._keep()
         self._show()
         self._say_how_many()

@@ -604,6 +604,25 @@ def test_a_cut_queue_keeps_its_pairs_and_its_steps(make_page, tmp_path) -> None:
     assert "the geometry steps (whole frame: flip v)" in again.note
 
 
+def test_a_pair_with_a_missing_file_gives_way_to_its_other_file(make_page, tmp_path) -> None:
+    donor, acceptor = pairs._channels()
+    files = (pairs._write(tmp_path / "d.tif", donor), pairs._write(tmp_path / "a.tif", acceptor))
+    other = pairs._write(tmp_path / "b.tif", acceptor)
+    page = make_page(import_movies=lambda: [files])
+    page.queue.add_from_import()
+    files[1].unlink()
+    assert page.queue.add([]) is True  # the pair stays on its row until the user acts
+    assert _cells(page, 0) == ["d.tif + a.tif"]
+    assert page.queue.add([files[0]]) is True
+    assert _cells(page, 0) == ["d.tif"]
+    page.queue.clear()
+    page.queue.add([], [(files[0], other)])
+    other.unlink()
+    again = pairs._write(tmp_path / "c.tif", acceptor)
+    assert page.queue.add([], [(files[0], again)]) is True
+    assert _cells(page, 0) == ["d.tif + c.tif"]
+
+
 def test_a_queue_with_a_pair_refuses_what_is_for_one_frame(make_page, tmp_path) -> None:
     donor, acceptor = pairs._channels()
     files = (pairs._write(tmp_path / "d.tif", donor), pairs._write(tmp_path / "a.tif", acceptor))
