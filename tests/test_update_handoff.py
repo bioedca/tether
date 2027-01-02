@@ -1072,6 +1072,33 @@ def test_a_hung_launcher_check_stops_the_whole_tree(tmp_path: Path):
     assert not _alive(grandchild)
 
 
+@pytest.mark.parametrize(
+    "stat, there",
+    [
+        ("7 (a) Z) S 1", True),
+        ("7 (a) S) Z 1", os.name == "nt"),
+        (ProcessLookupError, not Path("/proc").exists()),
+        (FileNotFoundError, not Path("/proc").exists()),
+    ],
+    ids=["live", "zombie", "ended during the read", "ended before the read"],
+)
+def test_a_process_that_ends_during_the_look_is_not_alive(
+    monkeypatch: pytest.MonkeyPatch, stat: str | type[OSError], there: bool
+):
+    """The process can end after kill -0 found it, and then the read of its state fails (#2433).
+    Windows reads no /proc and macOS has none: there, this live process stays alive."""
+
+    def read_text(self: Path) -> str:
+        if isinstance(stat, str):
+            return stat
+        raise stat
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_text", read_text)
+        alive = _alive(os.getpid())
+    assert alive is there
+
+
 def _alive(pid: int) -> bool:
     if os.name == "nt":
         found = subprocess.run(
@@ -1085,8 +1112,12 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True
     # A zombie answers kill -0 until its new parent reaps it.
-    stat = Path(f"/proc/{pid}/stat")
-    return not (stat.exists() and stat.read_text().split(") ")[-1].startswith("Z"))
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        # No /proc here (macOS), or the process ended after kill -0.
+        return not Path("/proc").exists()
+    return not stat.split(") ")[-1].startswith("Z")
 
 
 @_windows_only

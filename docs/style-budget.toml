@@ -197,9 +197,9 @@ retired = 0
 
 [pages."docs/analysis/parity-gallery.md"]
 kind = "descriptive"
-long_share = 26.3
-semicolons = 71
-long_paragraphs = 1
+long_share = 0.0
+semicolons = 0
+long_paragraphs = 0
 retired = 0
 
 [pages."docs/analysis/rate-bounds.md"]

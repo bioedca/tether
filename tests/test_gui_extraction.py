@@ -1529,6 +1529,33 @@ def test_the_real_viewer_shows_the_overlays_as_napari_layers(qtbot, tmp_path) ->
         assert panel.active_index == 1
         residuals = overlay[_RESIDUALS]
         np.testing.assert_allclose(panel.acceptor_layer.data, residuals.acceptor_xy[:, ::-1])
+
+        # A preview that is refused, cancelled or failed leaves an empty canvas, not napari's
+        # welcome screen with its shortcuts (#2648), and the next preview shows its movie.
+        qt_viewer = panel.viewer.window._qt_viewer
+
+        def refused() -> None:
+            section.set_field("window", "20")
+            assert section.preview() is False
+            section.set_field("window", "21")
+
+        def cancelled() -> None:
+            assert section.preview() is True
+            assert section.cancel_preview() is True
+
+        def failed() -> None:
+            section.set_movie(tmp_path / "missing.tif")
+            assert section.preview() is True
+            _wait(qtbot, section)
+            section.set_movie(tmp_path / "movie.tif")
+
+        for ends_without_a_movie in (refused, cancelled, failed):
+            ends_without_a_movie()
+            assert panel.n_movies == 0, ends_without_a_movie.__name__
+            assert qt_viewer._welcome_widget.currentWidget() is qt_viewer.canvas.native
+            assert section.preview() is True
+            _wait(qtbot, section)
+            assert panel.n_movies == 2, ends_without_a_movie.__name__
     finally:
         section.close()
 
