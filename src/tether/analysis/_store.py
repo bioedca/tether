@@ -7,6 +7,11 @@ a different selection contract from [`tether.project.idealize`][] (which takes
 explicit ``molecule_keys``). The ``/traces`` layer names are schema-frozen
 (PRD §5) and the analysis-window fallback mirrors
 ``tether.project.idealize._windows`` semantics.
+
+This is the one place that pools projects (ADR-0183). A
+[`PooledProjects`][tether.project.analysis_sets.PooledProjects] stands for the projects of one
+condition group of an analysis set. Each reader here reads its projects in turn and returns one
+list, so the caller computes one result from all the molecules.
 """
 
 from __future__ import annotations
@@ -14,7 +19,7 @@ from __future__ import annotations
 import hashlib
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
@@ -23,11 +28,13 @@ from tether.analysis.selection import resolve_selection
 from tether.project.trace_layers import INTENSITY_QUANTITY_LAYERS as QUANTITY_KEYS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterable, Iterator, Mapping
     from os import PathLike
+    from pathlib import Path
 
     from tether.analysis.selection import Selection
     from tether.project.core import Project
+    from tether.project.idealize import StoredIdealization
 
     ProjectRef = Project | str | PathLike[str]
 
@@ -38,6 +45,7 @@ __all__ = [
     "fresh_selection",
     "record_reads",
     "resolve_quantity",
+    "selections_by_condition",
     "stored_model_type",
     "windowed_channels",
     "windowed_channels_with_factors",
@@ -70,7 +78,8 @@ class ReadCohort:
     ``molecule_ids``. ``rows`` has one [`ReadRow`][] for each returned array, in the same
     order, so a caller can tell which molecule an array is of (#662). ``fingerprint`` tells
     two reads apart by what they returned. ``movie_ids`` is the ``movie_id`` of each molecule
-    read, by ``molecule_id``: ``""`` for one with no linked movie (#946).
+    read, by ``molecule_id``: ``""`` for one with no linked movie (#946). In a read of several
+    projects, each id of a linked project has the reference of its project in front (ADR-0183).
     """
 
     molecule_ids: set[str] = field(default_factory=set)
@@ -153,12 +162,127 @@ def stored_model_type(project: ProjectRef, model_name: str) -> str:
         return _to_str(_model_group(f, model_name, path).attrs.get("type", ""))
 
 
+class _Part(NamedTuple):
+    """One project file that a reader opens, and what it reads there."""
+
+    project: Project
+    keys: list[str] | None
+    #: What is in front of each id of the project in a pooled read.
+    prefix: str = ""
+    #: For a pooled read: the file that has the model, and what the model calls this project.
+    fit_of: tuple[Path, str | None] | None = None
+
+
+def _parts(project: ProjectRef, molecule_keys: Selection) -> list[_Part]:
+    """Return each project that a read of ``project`` opens, with the keys it reads there."""
+    from tether.project.analysis_sets import PooledProjects
+    from tether.project.core import Project as _Project
+
+    proj = project if isinstance(project, _Project) else _Project.open(project)
+    if not isinstance(proj, PooledProjects):
+        return [_Part(proj, resolve_selection(molecule_keys, proj))]
+    if not isinstance(molecule_keys, _PartKeys):  # else they are of a selection that passed
+        proj.check(molecule_keys)
+    return [
+        _Part(
+            part.project,
+            resolve_selection(molecule_keys, part.project),
+            part.prefix,
+            (proj.path, part.fit_ref),
+        )
+        for part in proj.parts
+    ]
+
+
+@dataclass(frozen=True)
+class _PartKeys:
+    """The keys of each project of a pooled read, by the path of the project."""
+
+    by_path: dict[Path, list[str]]
+
+    def molecule_keys_in(self, project: Project) -> list[str]:
+        return self.by_path.get(project.path, [])
+
+
+def selections_by_condition(
+    project: ProjectRef,
+    molecule_keys: Selection,
+    conditions_of: Callable[[Project], Mapping[str, Iterable[str]]],
+) -> dict[str, Selection]:
+    """Return the selected molecules of each condition, for a read of ``project``.
+
+    ``conditions_of`` names the keys of each condition in one project. A condition with no
+    selected molecule is left out. One that is in several projects is one entry (ADR-0183).
+    """
+    found: dict[str, dict[Path, list[str]]] = {}
+    parts = _parts(project, molecule_keys)
+    for part in parts:
+        wanted = None if part.keys is None else set(part.keys)
+        for condition, keys in conditions_of(part.project).items():
+            chosen = [k for k in keys if wanted is None or k in wanted]
+            if chosen:
+                found.setdefault(condition, {})[part.project.path] = chosen
+    if len(parts) == 1 and parts[0].fit_of is None:
+        return {condition: keys[parts[0].project.path] for condition, keys in found.items()}
+    return {condition: _PartKeys(keys) for condition, keys in found.items()}
+
+
+def _read_molecules(part: _Part) -> np.ndarray:
+    """Read ``/molecules`` of one project, with the ids that a pooled read gives them."""
+    from tether.imaging.extract import read_molecules
+
+    molecules = read_molecules(part.project.path)
+    if part.prefix:
+        for name in ("molecule_id", "movie_id"):
+            ids = [_to_str(i) for i in molecules[name]]
+            molecules[name] = [f"{part.prefix}{i}" if i else "" for i in ids]
+    return molecules
+
+
+def _read_model(part: _Part, model_name: str) -> StoredIdealization:
+    """Read the rows of a model that are of one project.
+
+    Raises ``ValueError`` in a pooled read when the model has no selected molecule of the
+    project: the result would leave the project out.
+    """
+    import h5py
+
+    from tether.project.idealize import _model_group, _stored_model, read_idealization
+
+    if part.fit_of is None:
+        return read_idealization(part.project, model_name)
+    path, ref = part.fit_of
+    if part.prefix:
+        with h5py.File(path, "r") as f:
+            g = _model_group(f, model_name, path)
+            stored = _stored_model(g, model_name, f"{path.name}, model {model_name!r}")
+            refs = [_to_str(r) for r in g["project"][()]] if "project" in g else []
+        mine = [i for i, r in enumerate(refs) if r == ref]
+        stored = replace(
+            stored,
+            state_paths=stored.state_paths[mine],
+            idealized=None,
+            molecule_keys=[stored.molecule_keys[i] for i in mine],
+            molecule_ids=[part.prefix + stored.molecule_ids[i] for i in mine],
+            input_hashes=[stored.input_hashes[i] for i in mine],
+        )
+    else:
+        stored = read_idealization(part.project, model_name)
+    if part.keys and not set(part.keys) & set(stored.molecule_keys):
+        raise ValueError(
+            f"the model {model_name!r} of {path.name} has no molecule of "
+            f"{part.project.path.name}. Fit the condition group in one scan of the analysis "
+            "set, and use its active fit"
+        )
+    return stored
+
+
 def fresh_selection(
     project: ProjectRef,
     model_name: str,
     molecule_keys: Selection,
     include_stale: bool,
-) -> list[str] | None:
+) -> Selection:
     """The selection a model-derived view reads: resolved, then cut to fresh keys.
 
     Resolves ``molecule_keys`` ([`resolve_selection`][tether.analysis.selection.resolve_selection])
@@ -167,9 +291,22 @@ def fresh_selection(
     ([`live_molecule_keys`][tether.project.idealize.live_molecule_keys], PRD §5.1). ``None`` with
     ``include_stale=False`` becomes the model's live keys. The one freshness rule of
     every population function that reads ``/idealization`` (ADR-0109).
-    """
-    from tether.project.idealize import live_molecule_keys
 
+    For several projects (ADR-0183) the result is a selection that names the keys of each one.
+    """
+    from tether.project.analysis_sets import PooledProjects
+    from tether.project.idealize import _stale_keys_for, live_molecule_keys
+
+    if isinstance(project, PooledProjects):
+        chosen = {}
+        for part in _parts(project, molecule_keys):
+            keys = part.keys or []
+            if not include_stale:
+                stored = _read_model(part, model_name)
+                live = set(stored.molecule_keys) - set(_stale_keys_for(project.path, stored))
+                keys = [k for k in keys if k in live]
+            chosen[part.project.path] = keys
+        return _PartKeys(chosen)
     keys = resolve_selection(molecule_keys, project)
     if include_stale:
         return keys
@@ -259,16 +396,23 @@ def _windowed_rows(
     include_rejected: bool,
 ) -> list[tuple[np.void, np.ndarray, np.ndarray]]:
     """Each kept ``/molecules`` record with its ``(donor, acceptor)`` window, in store order."""
-    from tether.imaging.extract import read_molecules, read_traces
-    from tether.project.core import Project as _Project
+    return [
+        row
+        for part in _parts(project, molecule_keys)
+        for row in _windowed_rows_of(part, intensity_quantity, include_rejected)
+    ]
+
+
+def _windowed_rows_of(
+    part: _Part, intensity_quantity: str, include_rejected: bool
+) -> list[tuple[np.void, np.ndarray, np.ndarray]]:
+    from tether.imaging.extract import read_traces
     from tether.project.labels import curation_filter_mask
 
-    proj = project if isinstance(project, _Project) else _Project.open(project)
-    path = proj.path
-    molecule_keys = resolve_selection(molecule_keys, proj)
+    path = part.project.path
     donor_key, acceptor_key = resolve_quantity(intensity_quantity)
 
-    molecules = read_molecules(path)
+    molecules = _read_molecules(part)
     if molecules.shape[0] == 0:
         return []
     traces = read_traces(path)
@@ -280,8 +424,8 @@ def _windowed_rows(
             )
 
     keep = curation_filter_mask(molecules, include_rejected=include_rejected)
-    if molecule_keys is not None:
-        wanted = {str(k) for k in molecule_keys}
+    if part.keys is not None:
+        wanted = set(part.keys)
         selected = np.array([_to_str(k) in wanted for k in molecules["molecule_key"]], dtype=bool)
         keep = keep & selected
     rows = np.nonzero(keep)[0]
@@ -403,18 +547,24 @@ def windowed_state_and_channels_with_movies(
     include_rejected: bool,
 ) -> list[tuple[str, np.ndarray, np.ndarray, np.ndarray]]:
     """`windowed_state_and_channels` with the ``movie_id`` of each molecule before its arrays."""
+    return [
+        row
+        for part in _parts(project, molecule_keys)
+        for row in _states_and_channels_of(part, model_name, intensity_quantity, include_rejected)
+    ]
+
+
+def _states_and_channels_of(
+    part: _Part, model_name: str, intensity_quantity: str, include_rejected: bool
+) -> list[tuple[str, np.ndarray, np.ndarray, np.ndarray]]:
     from tether.idealize import NO_STATE
-    from tether.imaging.extract import read_molecules, read_traces
-    from tether.project.core import Project as _Project
-    from tether.project.idealize import read_idealization
+    from tether.imaging.extract import read_traces
     from tether.project.labels import curation_filter_mask
 
-    proj = project if isinstance(project, _Project) else _Project.open(project)
-    path = proj.path
-    molecule_keys = resolve_selection(molecule_keys, proj)
+    path = part.project.path
     donor_key, acceptor_key = resolve_quantity(intensity_quantity)
 
-    molecules = read_molecules(path)
+    molecules = _read_molecules(part)
     if molecules.shape[0] == 0:
         return []
     traces = read_traces(path)
@@ -428,7 +578,7 @@ def windowed_state_and_channels_with_movies(
     acceptor_all = traces[acceptor_key]
     trace_len = int(donor_all.shape[1]) if donor_all.ndim == 2 else 0
 
-    stored = read_idealization(proj, model_name)
+    stored = _read_model(part, model_name)
     state_paths = np.asarray(stored.state_paths)
     if state_paths.ndim != 2 or state_paths.shape[0] == 0:
         return []
@@ -437,7 +587,7 @@ def windowed_state_and_channels_with_movies(
     # would win a duplicate id, but molecule_id is unique by construction.
     id_to_row = {_to_str(mid): j for j, mid in enumerate(molecules["molecule_id"])}
     accepted = curation_filter_mask(molecules, include_rejected=include_rejected)
-    wanted = {str(k) for k in molecule_keys} if molecule_keys is not None else None
+    wanted = set(part.keys) if part.keys is not None else None
     molecule_key_col = molecules["molecule_key"]
 
     out: list[tuple[str, np.ndarray, np.ndarray, np.ndarray]] = []
@@ -522,28 +672,31 @@ def windowed_states_with_movies(
     include_rejected: bool,
 ) -> list[tuple[str, np.ndarray]]:
     """`windowed_states` with the ``movie_id`` of each molecule before its state path."""
+    return [
+        row
+        for part in _parts(project, molecule_keys)
+        for row in _states_of(part, model_name, include_rejected)
+    ]
+
+
+def _states_of(
+    part: _Part, model_name: str, include_rejected: bool
+) -> list[tuple[str, np.ndarray]]:
     from tether.idealize import NO_STATE
-    from tether.imaging.extract import read_molecules
-    from tether.project.core import Project as _Project
-    from tether.project.idealize import read_idealization
     from tether.project.labels import curation_filter_mask
 
-    proj = project if isinstance(project, _Project) else _Project.open(project)
-    path = proj.path
-    molecule_keys = resolve_selection(molecule_keys, proj)
-
-    molecules = read_molecules(path)
+    molecules = _read_molecules(part)
     if molecules.shape[0] == 0:
         return []
 
-    stored = read_idealization(proj, model_name)
+    stored = _read_model(part, model_name)
     state_paths = np.asarray(stored.state_paths)
     if state_paths.ndim != 2 or state_paths.shape[0] == 0:
         return []
 
     id_to_row = {_to_str(mid): j for j, mid in enumerate(molecules["molecule_id"])}
     accepted = curation_filter_mask(molecules, include_rejected=include_rejected)
-    wanted = {str(k) for k in molecule_keys} if molecule_keys is not None else None
+    wanted = set(part.keys) if part.keys is not None else None
     molecule_key_col = molecules["molecule_key"]
 
     out: list[tuple[str, np.ndarray]] = []
