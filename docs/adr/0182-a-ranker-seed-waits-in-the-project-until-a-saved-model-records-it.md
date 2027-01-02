@@ -149,6 +149,14 @@ train on one of the seed's labels. The test of the labels is the one of "Whose s
 model. A `waiting` seed is first because no model has its record. So each fit that had a waiting
 seed to record before this amendment records the same one.
 
+**A model that trains on more than one project.** A retrain reads the rows of each project that the
+model records (ADR-0077). So `read_retrain` looks for the seed in each of these projects whose
+provisional labels train, and not only in the open one. A `waiting` seed of any of them comes
+first, then a seed of the open project before one of another project. The dock reads the open
+project only, so it does not name a seed of another project before the retrain. Tether does not
+write to another project, so a seed that waits there is settled when that project is open and the
+model is saved.
+
 **What does not change.** The states keep their meaning, and there is no new field. `settle_seed`
 does not write a `recorded` row again: when the model of the corrected condition has the record
 too, the row stays as it is. The model file of the old condition does not change.

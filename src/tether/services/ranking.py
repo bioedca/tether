@@ -1102,7 +1102,9 @@ def read_retrain(
     ``reason``, for example how many labels a first fit still needs. The seed whose labels
     train goes to the fit, which records it on the model, unless the model on disk has a seed
     record of its own (#644, #1992). A model of the condition before a correction can have that
-    record already: the model of the corrected condition then gets the same one (#2464).
+    record already: the model of the corrected condition then gets the same one (#2464). The
+    seed can be in each project whose rows train: a waiting seed comes before one that a model
+    has already, then the open project before the others.
     """
     from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
@@ -1168,8 +1170,13 @@ def read_retrain(
     seed = None
     if parent is None or parent.seed is None:
         try:
-            seeds = condition_seeds(project.path).get(cid)
-            seed = seeds[0].record if seeds else None
+            # The open project first, then each other project whose provisional labels train.
+            sources = sorted(
+                (src.path for src in training.sources if src.n_rows > src.n_human),
+                key=lambda path: _identity(Path(path)) != _identity(_project_path(project)),
+            )
+            seeds = [seed for path in sources for seed in condition_seeds(path).get(cid, ())]
+            seed = next((s.record for s in sorted(seeds, key=lambda s: not s.waiting)), None)
         except (OSError, KeyError, ValueError) as exc:
             # No fit without it: the model would train on the seed's labels and not say so.
             reason = "the seed record of the condition cannot be read"
