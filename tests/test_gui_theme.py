@@ -139,6 +139,26 @@ def test_a_tick_made_during_a_themed_draw_goes_back_to_black() -> None:
     assert {to_hex(tick.tick1line.get_color()) for tick in ticks} == {"#000000"}
 
 
+def test_a_tick_that_an_axis_keeps_for_later_takes_the_theme_and_goes_back() -> None:
+    """#2705: ``findobj`` finds only the ticks that an axis needs now."""
+    figure_module = pytest.importorskip("matplotlib.figure")
+    from matplotlib.colors import to_hex
+
+    def colors() -> set[str]:
+        parts = [p for t in axis.get_major_ticks(9) for p in (t.label1, t.tick1line)]
+        return {to_hex(part.get_color()) for part in parts}
+
+    figure = figure_module.Figure()
+    axis = figure.add_subplot().yaxis
+    axis.set_ticks(range(7))
+    axis.get_major_ticks()
+    axis.set_ticks(range(3))
+    with theme.figure_colors(figure, theme.theme("dark")):
+        assert colors() == {theme.theme("dark").color("text")}  # 7 were kept, and 2 are new
+        assert len(axis.get_major_ticks()) == 3  # so the 2 are kept too when the draw ends
+    assert colors() == {"#000000"}
+
+
 @pytest.mark.parametrize("palette", list(theme.TRACE_PALETTES))
 @pytest.mark.parametrize("name", theme.THEME_NAMES)
 def test_the_idealized_path_meets_the_floor_and_differs_from_e(name: str, palette: str) -> None:
