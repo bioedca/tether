@@ -2985,34 +2985,31 @@ def mapped_acceptor_half(summary: ExtractionSummary) -> str | None:
     ``"left"``, ``"right"``, ``"top"`` or ``"bottom"``, from the spots that the project of
     ``summary`` holds for its movie, in the camera frame: a map's own crops can be read after a
     turn or a flip. ``None`` for a native fit, whose options name the half, and when the spots
-    do not tell: they cannot be read, or the middle of the frame, where a native fit cuts it,
-    does not part the two channels.
+    do not tell: they or the movie file cannot be read, or the middle of the frame, where a
+    native fit cuts it, does not part the two channels.
     """
     if summary.registration_source == "native":
         return None
-    import h5py
-
-    from tether.io.generations import movie_row_index
-    from tether.io.schema import TABLE
+    from tether.services.base import RequestRefused
+    from tether.services.movie_import import describe_movie
     from tether.services.movies import read_project_movies
 
     try:
         movies = read_project_movies(summary.output_path).movies
-        with h5py.File(summary.output_path, "r") as f:
-            row = f["movies"][TABLE][movie_row_index(f, summary.movie_id)]
-    except (OSError, KeyError, ValueError):
+        movie = next((m for m in movies if m.movie_id == summary.movie_id), None)
+        if movie is None or not movie.available or not len(movie.donor_xy):
+            return None
+        height, width = describe_movie(movie.path).frame_shape  # opens the file, reads no pixel
+    except (OSError, KeyError, ValueError, RequestRefused):
         return None
-    spots = next(
-        ((m.donor_xy, m.acceptor_xy) for m in movies if m.movie_id == summary.movie_id), None
-    )
-    if spots is None or not len(spots[0]):
-        return None
-    donor, acceptor = spots
+    donor, acceptor = movie.donor_xy, movie.acceptor_xy
     # The channels are apart along the axis on which the acceptor lies farthest from its donor.
     apart = abs((acceptor - donor).mean(axis=0))
-    axis, names = (0, ("left", "right")) if apart[0] > apart[1] else (1, ("top", "bottom"))
+    axis, size, names = (
+        (0, width, ("left", "right")) if apart[0] > apart[1] else (1, height, ("top", "bottom"))
+    )
     # A native fit cuts an even number of pixels in two; pixel centres count from 0.
-    middle = int(row["width" if axis == 0 else "height"]) // 2 - 0.5
+    middle = size // 2 - 0.5
     if acceptor[:, axis].max() < middle < donor[:, axis].min():
         return names[0]
     if donor[:, axis].max() < middle < acceptor[:, axis].min():

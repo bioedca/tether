@@ -1313,11 +1313,14 @@ def test_swapped_halves_are_a_warning_that_names_the_pages_controls(
         assert options.channel_layout == summary.channel_layout.exchanged()
 
 
-def _spots_movie(donor_xy, acceptor_xy):
+def _spots_movie(donor_xy, acceptor_xy, path, available=True):
     from types import SimpleNamespace
 
     xy = (np.asarray(points, dtype=float).reshape(-1, 2) for points in (donor_xy, acceptor_xy))
-    return SimpleNamespace(movie_id="m", **dict(zip(("donor_xy", "acceptor_xy"), xy, strict=True)))
+    donor, acceptor = xy
+    return SimpleNamespace(
+        movie_id="m", path=path, available=available, donor_xy=donor, acceptor_xy=acceptor
+    )
 
 
 @pytest.mark.parametrize("source", ["map-file", "tmap"])
@@ -1344,23 +1347,35 @@ def test_the_remedy_beside_a_map_names_the_half_of_its_acceptor(
     """Donor half is for a native fit, and a map names no option: its spots tell (#2650)."""
     from types import SimpleNamespace
 
-    import h5py
-
     from tether.services import movies
 
-    project = tmp_path / "x.tether"
-    with h5py.File(project, "w") as f:
-        row = np.array([(b"m", *_SHAPE)], [("movie_id", "S1"), ("height", "i4"), ("width", "i4")])
-        f["movies/table"] = row
-
-    found = SimpleNamespace(movies=(_spots_movie(donor, acceptor),))
+    path = _write_movie(tmp_path / "movie.tif", spots=False)
+    found = SimpleNamespace(movies=(_spots_movie(donor, acceptor, path),))
     monkeypatch.setattr(movies, "read_project_movies", lambda _path: found)
-    summary = dataclasses.replace(_swapped_summary(source), output_path=project)
+    summary = _swapped_summary(source)
     assert ex.mapped_acceptor_half(summary) == half
     assert ex.mapped_acceptor_half(dataclasses.replace(summary, movie_id="another")) is None
     remedy = ex.swapped_remedy(summary, donor_side="left", map_file="beads.npz", acceptor_half=half)
     assert given in remedy
     _names_no_command(remedy)
+
+
+@pytest.mark.parametrize("state", ["not available", "missing", "no movie file"])
+def test_a_movie_file_that_does_not_open_names_no_half(monkeypatch, tmp_path, state) -> None:
+    """The middle of the frame is not known then, so the line says where to look (#2650)."""
+    from types import SimpleNamespace
+
+    from tether.services import movies
+
+    path = tmp_path / "movie.tif"
+    if state == "not available":  # such as a file in the cloud, which a read would fetch
+        _write_movie(path, spots=False)
+    elif state == "no movie file":
+        path.write_bytes(b"not a movie")
+    movie = _spots_movie(_DONOR, _ACCEPTOR, path, available=state != "not available")
+    found = SimpleNamespace(movies=(movie,))
+    monkeypatch.setattr(movies, "read_project_movies", lambda _path: found)
+    assert ex.mapped_acceptor_half(_swapped_summary("map-file")) is None
 
 
 def test_a_native_fit_reads_no_project_for_its_remedy() -> None:
