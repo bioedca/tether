@@ -25,11 +25,19 @@ is the code that computes the value" reaches the code that shipped in ``1.0`` (F
 the variable unset or empty (a local build, the required ``docs-build`` gate, and the ``dev``
 deployment from ``main``) the links stay on ``main``.
 
-``.gitignore`` lists the two files the step writes. A build that skips the step stops: the head
-template is missing, and the pages link a schema file that is not there. So no generator can
+**The stale check** (#1766). The first two jobs write their files once, but a direct ``zensical
+build`` or ``zensical serve`` reads them at each build. So this step also writes
+``overrides/partials/prebuild-check.html``, which holds the modification time of each file in
+:data:`SOURCES`. ``mkdocs.yml`` lists the same files under ``watch:``, and Zensical gives the
+templates the time of each watched file. When a source has another time than the one on record
+(an edit, or a change of branch), the template stops the build with a message that names this step.
+
+``.gitignore`` lists the three files the step writes. A build that skips the step stops: the two
+head templates are missing, and the pages link a schema file that is not there. So no generator can
 publish the site without the citation head or the schema, as Zensical did in the trial of ADR-0161.
 The pages that a release build rewrites are not ignored. ``docs.yml`` rewrites them in a checkout
-that it then discards, and ``--build`` puts them back after the build.
+that it then discards, and ``--build`` puts them back after the build. A ``--build`` that is killed
+cannot put them back; ``CONTRIBUTING.md`` (Build the docs locally) says what to do then.
 
 The one command for a full local build is::
 
@@ -49,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -70,6 +79,16 @@ CITATION_PARTIAL = "overrides/partials/citation.html"
 PUBLISHED_FILES: dict[str, str] = {
     "reference/tether-schema.json": "schema/schema_frozen.json",
 }
+
+#: The check the step writes, which ``overrides/main.html`` includes first (#1766).
+STALE_CHECK = "overrides/partials/prebuild-check.html"
+
+#: The files that the written files are made from. ``watch:`` of ``mkdocs.yml`` lists the same ones.
+SOURCES: tuple[str, ...] = (
+    "CITATION.cff",
+    "scripts/docs_citation_hook.py",
+    *PUBLISHED_FILES.values(),
+)
 
 #: The environment variable ``docs.yml`` sets to the release tag it builds from (#600).
 SOURCE_TAG_ENV = "TETHER_DOCS_SOURCE_TAG"
@@ -167,6 +186,43 @@ def publish_files(root: Path) -> list[Path]:
     return written
 
 
+def source_times(root: Path) -> dict[str, int]:
+    """The modification time of each of :data:`SOURCES` that is there, in whole seconds.
+
+    Zensical rounds the time of a watched file down in the same way.
+    """
+    return {
+        source: int(os.path.getmtime(root / source))
+        for source in SOURCES
+        if (root / source).is_file()
+    }
+
+
+def write_stale_check(root: Path, times: Mapping[str, int]) -> Path:
+    """Write the template that stops a build when a source has another time than in ``times``.
+
+    ``config.watched_files`` is Zensical's list of ``[absolute path, time]`` pairs. A template has
+    no statement that raises an error, so the check includes a template that does not exist and
+    whose name is the message. A source that is not in the list stops the build too, so the check
+    cannot go quiet when a new Zensical no longer gives the list.
+    """
+    lines = [
+        "{#- Written by scripts/docs_prebuild.py (#1766). Do not edit it, and do not commit it:"
+        " .gitignore lists it. -#}\n"
+    ]
+    for source, time in times.items():
+        path = json.dumps(str((root / source).resolve()), ensure_ascii=False)
+        message = f"{source} changed after the docs step: run python scripts/docs_prebuild.py again"
+        lines.append(
+            f"{{%- if [{path}, {time}] not in config.watched_files %}}"
+            f'{{% include "{message}" %}}{{% endif -%}}\n'
+        )
+    target = root / STALE_CHECK
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes("".join(lines).encode("utf-8"))
+    return target
+
+
 def point_source_links(root: Path, tag: str | None) -> dict[Path, bytes]:
     """Point the source links of each page under ``root/docs`` at ``tag``, in place.
 
@@ -202,13 +258,18 @@ def prepare(
 ) -> dict[Path, bytes]:
     """Run the three jobs on the checkout at ``root`` (default: this repository).
 
+    The times of the sources are read before the jobs and written after the first two. So an edit
+    during the step, or a step that fails, leaves a check that stops the next direct build.
+
     Returns what :func:`point_source_links` returns. The tag is checked first, so a bad
     :data:`SOURCE_TAG_ENV` stops the step before it writes anything.
     """
     root = _REPO if root is None else root
     tag = source_tag(environ)
+    times = source_times(root)
     write_citation_head(root)
     publish_files(root)
+    write_stale_check(root, times)
     return point_source_links(root, tag)
 
 

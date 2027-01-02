@@ -30,6 +30,7 @@ import h5py  # noqa: E402
 from test_analysis_sets import (  # noqa: E402, PLC2701
     ME,
     MODEL,
+    _as_before_2632,
     _definition,
     _edit,
     _frozen,
@@ -311,7 +312,10 @@ def test_a_group_of_two_projects_counts_the_molecules_of_the_other_one(owner, tm
     assert "2 molecules of the analysis set are in other projects" in saved.footer
 
 
-def test_two_series_with_one_label_have_their_own_numbers(owner, tmp_path, capsys) -> None:
+def test_two_series_with_one_label_have_their_own_numbers(
+    owner, tmp_path, capsys, monkeypatch
+) -> None:
+    _as_before_2632(monkeypatch)
     project, keys = owner
     _edit(project.path, "molecules", condition_id=["a", "a", "b", "b"])
     other, theirs = _store(tmp_path / "day2", "two")

@@ -220,9 +220,10 @@ class ResultSnapshot:
         numbers come from the version of the set, in the order of [`ResultSnapshot.series`][], so
         a snapshot that was stored before Tether said this has them too.
 
-        A snapshot names a series of the version by its label, and a group can have the label of a
-        condition. The molecules that were read tell which of the two it was. When none was read
-        and the two have different numbers, the number is not known, and it is ``None``.
+        A snapshot names a series of the version by its label. In a version that was frozen before
+        #2632, a group can have the label of a condition. The molecules that were read tell which
+        of the two it was. When none was read and the two have different numbers, the number is
+        not known, and it is ``None``.
         """
         version = self.analysis_set()
         counts: list[int | None] = []
