@@ -10,7 +10,8 @@ The tests check:
 * the command imports no GUI module and needs no display;
 * stale fits are left out unless a series includes them, and a mix of frame times is refused;
 * one composition is drawn for another project: each series is its filter, run there. A series
-  with no filter, and a series that a project cannot give, are errors;
+  with no filter, and a series that a project cannot give, are errors, and so is a layer of a
+  plot of a model that curation leaves with no molecule (#2656);
 * a frozen version of an analysis set gives the series, and the project gets a result snapshot;
 * the command says how many molecules of the set are in other projects, whatever the footer is, and
   refuses a series that has none in the drawn project (#2623);
@@ -35,16 +36,24 @@ import pytest
 
 from _analysis_store import build_store_with_model
 from tether import cli_plot
+from tether.analysis import population_dwell_times
 from tether.analysis.saved_selection import SavedSelection
 from tether.cli import main
 from tether.project import Project
 from tether.project import analysis_sets as sets
 from tether.project import snapshots as snap
 from tether.project.correction_states import Actor, AnalysisMode
+from tether.project.labels import CurationLabel
 from tether.services import CommandFailed, PlotRequest, RequestRefused, SaveCompositionRequest, run
 from tether.services import exports as service
 from tether.services.compositions import PlotComposition, read_composition, series_text
-from tether.services.plots import ALL_MOLECULES, LayerModel, PlotSeries, selection_presets
+from tether.services.plots import (
+    ALL_MOLECULES,
+    LayerModel,
+    PlotSeries,
+    compose_plot,
+    selection_presets,
+)
 
 pytest.importorskip("matplotlib")
 
@@ -290,6 +299,43 @@ def test_one_composition_is_drawn_for_other_projects(one, tmp_path, capsys) -> N
     assert not (tmp_path / "four.svg").exists()
 
 
+def test_a_layer_that_curation_leaves_empty_is_an_error(one, tmp_path, capsys) -> None:
+    def reject(project: Path, *rows: int) -> None:
+        with h5py.File(project, "r+") as f:
+            table = f["molecules/table"][:]
+            table["curation_label"][list(rows)] = int(CurationLabel.REJECT)
+            f["molecules/table"][:] = table
+
+    composition = _saved(one, DWELL, ("condition=a", "condition=b"))
+    other = _store(tmp_path / "two", "two", "aabb")
+    for project, rows in ((one, (2, 3)), (other, (2,))):
+        reject(project, *rows)
+    # Each layer of the other project has a molecule, so it is drawn from the ones that are left.
+    result = _plot(composition, tmp_path / "out" / "two.svg", project=str(other))
+    for (_, drawn), keys in zip(
+        result.outcome.results, (["two-0", "two-1"], ["two-3"]), strict=True
+    ):
+        own = population_dwell_times(other, MODEL, state=0, molecule_keys=keys)[0]
+        np.testing.assert_array_equal(drawn.survival, own.survival)
+        assert drawn.n_molecules == own.n_molecules == len(keys)
+    capsys.readouterr()
+
+    # No molecule of "b" is left in this one: the command gives the reason of the window.
+    argv = ["plot", composition, "-o", str(tmp_path / "fig.svg")]
+    assert main(argv) == 1
+    presets = {s.name: s for s in selection_presets(one)["condition"]}
+    series = [PlotSeries(name, presets[name]) for name in "ab"]
+    window = compose_plot(one, DWELL, series, model_name=MODEL)
+    assert "Layer 'b' has no molecule that the plot can draw after curation." in window.missing
+    assert window.missing in capsys.readouterr().err
+    assert not list(tmp_path.glob("fig*"))
+
+    # A file that draws the rejected molecules draws the layer.
+    composition = _saved(one, DWELL, ("condition=a", "condition=b"), include_rejected=True)
+    assert main(["plot", composition, *argv[2:]]) == 0
+    assert (tmp_path / "fig.svg").exists()
+
+
 def test_a_plot_of_another_project_does_not_carry_the_fit_of_the_first(one, tmp_path) -> None:
     composition = _saved(one, STATES_PLOT)
     fit = read_composition(composition).fit
@@ -416,6 +462,19 @@ def test_a_figure_of_a_set_says_how_many_molecules_are_in_other_projects(
     assert record["footer"]["shown"] == drawn
 
 
+def test_a_dwell_time_plot_of_a_set_is_drawn_from_the_molecules_of_each_layer(
+    with_linked_set, tmp_path
+) -> None:
+    composition = _saved(with_linked_set, DWELL, ("all", "condition=a"))
+    result = _plot(composition, tmp_path / "out" / "fig.svg", analysis_set="WT")
+    # The fit of the second molecule is stale, and the three of the other project are not read.
+    for (_, drawn), rows in zip(result.outcome.results, ((0, 2, 3, 4, 5), (0, 4, 5)), strict=True):
+        keys = [f"one-{i}" for i in rows]
+        own = population_dwell_times(with_linked_set, MODEL, state=0, molecule_keys=keys)[0]
+        np.testing.assert_array_equal(drawn.survival, own.survival)
+        assert drawn.n_molecules == own.n_molecules == len(rows)
+
+
 def test_a_series_that_is_only_in_another_project_is_an_error(
     with_linked_set, tmp_path, capsys
 ) -> None:
@@ -454,6 +513,35 @@ def test_a_set_a_version_or_a_series_that_does_not_exist_is_refused(with_set, tm
         _plot(_saved(with_set, series=(picked,)), out, analysis_set="WT")
     assert _files(out.parent) == {}
     assert snap.read_result_snapshots(with_set) == []
+
+
+def test_a_label_of_two_series_of_a_version_is_refused(one, tmp_path, capsys, monkeypatch) -> None:
+    me = Actor.person("A. Curator")
+    keys = tuple(f"one-{i}" for i in range(6))
+    groups = {"a": ((sets.OWNER, "b"),)}
+    made = sets.AnalysisSetDefinition(
+        "WT", AnalysisMode.APPARENT, {sets.OWNER: keys}, groups=groups
+    )
+    owner = Project.open(one)
+    with owner.write_lock(), monkeypatch.context() as before:
+        before.setattr(sets, "_label_problems", lambda series: [])  # a version before #2632
+        version = sets.freeze_analysis_set(
+            owner, sets.save_analysis_set(owner, made, me).set_id, me
+        )
+    assert [s.label for s in version.series()] == ["a", "a"]
+    stored = one.read_bytes()
+    # By the name of the selection, and by the label of a series whose selection has no such name.
+    picked = series_text(PlotSeries("a", SavedSelection("picked", str(one), ("one-0",))))
+    for series in ("condition=a", picked):
+        argv = ["plot", _saved(one, series=(series,)), "-o", str(tmp_path / "out.svg")]
+        assert main([*argv, "--set", "WT"]) == 2
+        said = "version 1 of the analysis set 'WT' has 2 series with the label 'a'"
+        assert said in capsys.readouterr().err
+    assert not list(tmp_path.glob("out*"))
+    assert one.read_bytes() == stored
+    # A figure of the whole version names no series by its label.
+    whole = _plot(_saved(one), tmp_path / "out" / "fig.svg", analysis_set="WT")
+    assert whole.snapshot is not None
 
 
 def test_a_set_that_is_not_frozen_is_refused(one, tmp_path) -> None:

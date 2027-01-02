@@ -213,6 +213,16 @@ values of molecules that the person left out. The project itself keeps all its t
 - Neutral: the command line (#944) gives the user the list of the snapshots. The stage "results" of
   `tether status` stays "not available" until then.
 
+## Amendment, 2027-01-01 — each series has its own label (#2632)
+
+A figure takes a series of a version by its label, and a result snapshot names it by its label. A
+condition group could have the label of a condition that is not in it. Then `tether plot --set` could
+draw the wrong one of the two. So a freeze is now also refused for a set in which two series would
+have the same label. The refusal names the label and the repair.
+
+A version that was frozen before stays as it is, and it stays readable. `tether plot --set` refuses a
+label of two series in such a version.
+
 ## More information
 
 - `src/tether/project/analysis_sets.py` and `tests/test_analysis_sets.py`.

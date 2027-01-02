@@ -124,8 +124,8 @@ The list "Where to go next" goes away.
 ## Search panel
 
 The search panel is the search of Zensical. This section records what that search can do in
-Zensical 0.1.4 with zensical-ui 0.0.44, the versions in `requirements-docs.txt`. The search of
-Zensical 0.1.6 with zensical-ui 0.0.45 has the same settings and the same search script.
+Zensical 0.1.8 with zensical-ui 0.0.47, the versions in `requirements-docs.txt`. The search of
+Zensical 0.1.4 with zensical-ui 0.0.44 has the same settings and the same search script.
 
 ### How the search sorts the results
 

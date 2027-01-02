@@ -99,10 +99,8 @@ Tether serializes all nineteen fields verbatim into the `profile_json` attribute
 you append to the same project leaves that record untouched. Tether checks the aperture and
 integration parameters of the later movie against the record, and does not record them again.
 
-> **Check which half of the frame is the donor before you extract.** A `donor_side` that is
-> backwards swaps donor and acceptor, which inverts every FRET efficiency. The advisory
-> [donor-side check](#tolerances-and-gates) warns after extraction when there are enough bleach
-> events to tell.
+> **Check which half of the frame is the donor before you extract**, because
+> [a wrong `donor_side` raises no error](../compatibility.md#getting-donor-side-backwards-raises-no-error-and-relabeling-afterwards-will-not-fix-it).
 
 > **After a run with `--tdat`, read the detection settings from `/settings/extraction`.** The
 > `--tdat` option of `tether extract` and `tether batch` applies a Deep-LASI detection config. It
@@ -334,7 +332,7 @@ later detection pass never overwrites it.
 ## Correction factors
 
 Tether estimates leakage α and the detection-correction factor γ for each trace, and then pools
-them to a dataset median. Both estimators are conservative on purpose. A trace that does not
+them to a median for each condition. Both estimators are conservative on purpose. A trace that does not
 qualify contributes nothing. If too few traces qualify, Tether **withholds** the factor and does not
 guess it. Corrections are never required. A project with no usable factors falls back to apparent
 E, and does not produce NaNs.
@@ -344,13 +342,13 @@ E, and does not produce NaNs.
 | `intensity_quantity` (α and γ)<br>`tether.project.leakage` / `tether.project.gamma` | `corrected` | enum `corrected`/`raw` | Which `/traces` layer Tether measures the per-trace α and γ from (note 1). | `compute_leakage_alpha(intensity_quantity=…)`, `compute_gamma(intensity_quantity=…)` — no CLI flag, no GUI control | `/settings/leakage`, `/settings/gamma` |
 | `min_window_frames` (α)<br>`DEFAULT_MIN_WINDOW_FRAMES` in `tether.fret.leakage` | `20` | frames | Shortest tail after the acceptor bleach from which α can be measured: a tail of exactly this length qualifies (note 2). | `compute_leakage_alpha(min_window_frames=…)` — no CLI flag, no GUI control | `/settings/leakage` |
 | `ceiling` (α)<br>`LEAKAGE_CEILING` in `tether.fret.leakage` | `0.3` | dimensionless | Tether rejects a per-trace α outside the inclusive range from zero to the ceiling as unphysical (note 3). | `compute_leakage_alpha(ceiling=…)` — no CLI flag, no GUI control | `/settings/leakage` |
-| `min_qualifying_traces` (α)<br>`DEFAULT_MIN_QUALIFYING_TRACES` in `tether.fret.leakage` | `10` | molecules | How many traces must give an α before Tether trusts the dataset median: exactly this many is enough (note 4). | `compute_leakage_alpha(min_qualifying_traces=…)` — no CLI flag, no GUI control | `/settings/leakage` |
+| `min_qualifying_traces` (α)<br>`DEFAULT_MIN_QUALIFYING_TRACES` in `tether.fret.leakage` | `10` | molecules | How many traces must give an α before Tether trusts the median of a condition: exactly this many is enough (note 4). | `compute_leakage_alpha(min_qualifying_traces=…)` — no CLI flag, no GUI control | `/settings/leakage` |
 | `half_window` (γ)<br>`DEFAULT_GAMMA_HALF_WINDOW` in `tether.fret.gamma` | `20` | frames each side of the acceptor-bleach step | How many frames Tether averages on each side of the step to measure the acceptor drop and the donor rise (note 5). | `compute_gamma(half_window=…)` — no CLI flag, no GUI control | `/settings/gamma` (`half_window` is `0` and `level_window` is `whole-segment` when the whole segments were used) |
 | `min_window_frames` (γ)<br>`DEFAULT_MIN_WINDOW_FRAMES` in `tether.fret.leakage` | `20` | frames | Both the pre-step FRET segment and the post-step donor-only segment must be **strictly longer** than this (note 6). | `compute_gamma(min_window_frames=…)` — no CLI flag, no GUI control | `/settings/gamma` |
 | `ceiling` (γ)<br>`GAMMA_CEILING` in `tether.fret.gamma` | `5.0` | dimensionless | Tether rejects a per-trace γ outside the range above zero up to and including the ceiling (note 7). | `compute_gamma(ceiling=…)` — no CLI flag, no GUI control | `/settings/gamma` |
 | `min_qualifying_traces` (γ)<br>`DEFAULT_MIN_QUALIFYING_TRACES` in `tether.fret.leakage` | `10` | molecules | Same contract as for α: below the limit, Tether withholds γ. | `compute_gamma(min_qualifying_traces=…)` — no CLI flag, no GUI control | `/settings/gamma` |
 | `min_clean_step_fraction` (γ)<br>`DEFAULT_MIN_CLEAN_STEP_FRACTION` in `tether.fret.gamma` | `0.65` | fraction of the measured steps | When the clean share of the measured acceptor-bleach steps is below this fraction, Tether flags the applied γ and does not change it (note 8). | `compute_gamma(min_clean_step_fraction=…)` — no CLI flag, no GUI control | `/settings/gamma` (`n_step_evaluated`, `n_step_clean`, `min_clean_step_fraction`, `few_clean_steps`) |
-| <a id="param-alpha-gamma-override"></a>`alpha_override` / `gamma_override`<br>`tether.project.correct` | `None` | dimensionless | A factor measured elsewhere, for example on a donor-only or acceptor-only sample. It replaces the dataset median for the molecules of one condition (note 9). | `compute_corrected_fret(alpha_override=…, gamma_override=…, condition_id=…)` — no CLI flag. In the desktop application, **Enter α and γ…** of the correction-failure banner, for one condition with a source | `/settings/correction` |
+| <a id="param-alpha-gamma-override"></a>`alpha_override` / `gamma_override`<br>`tether.project.correct` | `None` | dimensionless | A factor measured elsewhere, for example on a donor-only or acceptor-only sample. It replaces the estimated factor for the molecules of one condition (note 9). | `compute_corrected_fret(alpha_override=…, gamma_override=…, condition_id=…)` — no CLI flag. In the desktop application, **Enter α and γ…** of the correction-failure banner, for one condition with a source | `/settings/correction` |
 | `apparent_e_only`<br>`tether.project.correct` | `False` | boolean | Forces apparent E even when factors are available. Use it to put the uncorrected quantity on record when you distrust the corrections (note 10). | `compute_corrected_fret(apparent_e_only=True)` — no CLI flag, no GUI control | `/settings/correction` |
 
 **Notes**
@@ -365,9 +363,9 @@ E, and does not produce NaNs.
    gets noisier if you go too far. A smaller value admits short tails whose mean is mostly shot
    noise.
 3. A larger ceiling admits traces whose "leakage" is really a mis-detected bleach or a contaminating
-   acceptor. A smaller ceiling discards real high-leakage dye pairs, and can put the dataset below
+   acceptor. A smaller ceiling discards real high-leakage dye pairs, and can put a condition below
    the qualifying count.
-4. Below the limit, Tether withholds the factor and the project falls back to apparent E. This is a
+4. Below the limit, Tether withholds the factor and the condition falls back to apparent E. This is a
    deliberate refusal, not a failure. A smaller value lets a median from a few traces correct a
    whole condition.
 5. [ADR-0130](../adr/0130-the-gamma-levels-are-averaged-over-20-frames-each-side.md) set the value,
@@ -395,13 +393,15 @@ E, and does not produce NaNs.
    `corrected`.
 10. The stamp tells a user choice apart from unavailable corrections.
 
-### Leakage is one value for the whole project
+<a id="leakage-is-one-value-for-the-whole-project"></a>
 
-α is **project-wide** in Tether. `compute_leakage_alpha` fits one dataset median over every
-analyzable molecule in the `.tether`. It does **not** partition by
-[condition](../glossary.md#condition). It writes that single value into every one of their
-`/molecules.alpha` cells, which is the field `tether.project.correct` reads back as the applied
-factor. The provenance of the estimator goes on `/settings/leakage`.
+### Where Tether stores the leakage factor
+
+Tether estimates [one α for each condition](../glossary.md#leakage-bleedthrough).
+`compute_leakage_alpha` writes that value into the `/molecules.alpha` cell of each molecule of the
+condition that it can analyze. That is the field `tether.project.correct` reads back as the applied
+factor. The provenance of the estimator goes on `/settings/leakage`, with the factor of each
+condition in the `conditions` attribute.
 
 `/conditions.leakage_alpha` also exists in the schema (`tether.io.schema`), but it is a
 **curator-editable field**. Its only writer is `register_condition(..., leakage_alpha=...)`, the
@@ -409,9 +409,8 @@ idempotent upsert in `tether.project.conditions`. There is no separate `update_c
 same call inserts a missing row, and updates the provided fields of an existing one. Nothing in
 the correction chain reads that field, and the estimator never writes it.
 
-ADR-0027 describes a move of the applied α there for each condition, but files it under
-*Deferred*. The move has not happened, so read the "α is per-condition" of that ADR as intent, not
-as current behavior.
+[ADR-0158](../adr/0158-leakage-and-gamma-are-estimated-per-condition-inside-the-project.md) made the
+estimate one for each condition. It did not move the applied α to that field.
 
 ### How Tether estimates gamma
 
@@ -421,7 +420,7 @@ two-sided**. Both the pre-step FRET segment `[0, step)` and the post-step donor-
 needs `≥ 20`. Tether drops a trace that fails as `short-pre` or `short-post`.
 
 γ is **per-molecule with a population-median fallback**. A qualifying molecule keeps its own γ,
-and a non-qualifying one silently takes the dataset median. Tether counts those in
+and a non-qualifying one silently takes the median of its condition. Tether counts those in
 `/settings/gamma.attrs["n_fallback"]`. No marker on a row tells the two apart. A molecule with
 the median γ is still stamped `corrected`, with confidence `1.0`.
 
@@ -1055,8 +1054,8 @@ direction of change CI catches, and which direction it does not catch.
 | --- | --- | --- |
 | Registration RMS residual | `DEFAULT_RMS_GATE_PX` in `tether.imaging.calibrate`; rationale in [ADR-0014](../adr/0014-registration-map-rms-gate-and-over-gate.md) | Whether a channel map is flagged low-confidence, and, under `tether batch --policy fail`, whether the movie is failed. You can set it as `--rms-gate`, but the *policy* is the gate. |
 | Donor-side check | `SIDE_CHECK_MIN_EVENTS`, `SIDE_CHECK_MAJORITY`, `SIDE_CHECK_STEP_Z`, `SIDE_CHECK_LEVEL_FRAMES` and `SIDE_CHECK_MIN_FRAMES` in `tether.imaging.side_check`; thresholds, measured false-alarm rates and rationale in [ADR-0070](../adr/0070-advisory-check-for-swapped-donor-and-acceptor-halves.md) | Whether `tether extract` warns, and `tether batch` lists the movie, as having its donor and acceptor halves swapped. **Advisory only** (note 1). |
-| Leakage α acceptance range | `LEAKAGE_CEILING` in `tether.fret.leakage`; estimator rationale in [ADR-0027](../adr/0027-leakage-alpha-tail-estimator.md) | Which per-trace α values enter the dataset median. |
-| γ acceptance range | `GAMMA_CEILING` in `tether.fret.gamma`; estimator rationale in [ADR-0028](../adr/0028-gamma-acceptor-bleach-step-estimator.md) | Which per-trace γ values enter the dataset median. |
+| Leakage α acceptance range | `LEAKAGE_CEILING` in `tether.fret.leakage`; estimator rationale in [ADR-0027](../adr/0027-leakage-alpha-tail-estimator.md) | Which per-trace α values enter the median of a condition. |
+| γ acceptance range | `GAMMA_CEILING` in `tether.fret.gamma`; estimator rationale in [ADR-0028](../adr/0028-gamma-acceptor-bleach-step-estimator.md) | Which per-trace γ values enter the median of a condition. |
 | Idealization parity tolerance | `schema/parity_tolerance.json`, loaded by `load_frozen_tolerance` in `tether.idealize.parity`; rationale in [ADR-0009](../adr/0009-parity-metrics-and-freeze.md) and [ADR-0043](../adr/0043-per-method-parity-tolerance.md); measured spreads and re-freeze recipe in [Validation &amp; benchmarks](../validation.md) | Whether Tether's idealization is accepted as matching the reference implementation. Read the row of your method in the file, not the top-level row (note 2). |
 | Bleach-frame agreement | asserted directly in [`tests/test_fret_photobleach.py`](https://github.com/bioedca/tether/blob/main/tests/test_fret_photobleach.py) | How closely the detector must recover a known bleach frame. It exists only as a test assertion, with no module constant, and therefore nothing to set. |
 | Photobleach analysis-window default | rationale in [ADR-0026](../adr/0026-photobleach-detection-and-window-default.md) | How the automatic analysis window is derived, and why a manual analysis window always wins. |
