@@ -486,13 +486,15 @@ comes from. Check them before you use the map.
    shows.
 2. Click **Choose…** and choose the bead file. The window shows the bead image, with a dashed
    outline round each channel.
-3. Set **Channels** to the place of the two channels in the image. The outlines move with your
+3. For a video, choose the [frames to use](#choose-the-frames-of-a-bead-video), or keep all
+   of them.
+4. Set **Channels** to the place of the two channels in the image. The outlines move with your
    choice. The two channels are side by side, or one above the other. Tether cannot see which
    one is the donor, so check the names on the outlines.
-4. Click **Fit** and give the map a file name. Tether finds the spots, matches them into pairs
+5. Click **Fit** and give the map a file name. Tether finds the spots, matches them into pairs
    and fits the map.
-5. Check the pairs on the image and the quality record beside it. The next list explains them.
-6. Click **Accept map**, or change the map and click **Fit again**.
+6. Check the pairs on the image and the quality record beside it. The next list explains them.
+7. Click **Accept map**, or change the map and click **Fit again**.
 
 - **A dot** is a spot that Tether found. It is blue in the donor channel and orange in the
   acceptor channel.
@@ -534,6 +536,20 @@ A fit refuses to replace two kinds of map file:
 A map needs at least 6 spots in each channel and 2 pairs. When a fit finds fewer, the window
 shows the spots that it did find and says what to change. No file is written.
 
+<a id="choose-the-frames-of-a-bead-video"></a>
+
+The row **Video frames** sets the frames that Tether uses from a bead video:
+
+- Type the first and the last frame, counted from 1. Both are used. An empty field means the
+  first or the last frame of the video.
+- Choose the **Projection**, which makes one image of the frames. `maximum` takes the largest
+  value of each pixel, and `mean` takes its mean.
+
+Before a fit, the window shows the image of the frames that you chose. After a fit, click
+**Fit again** to see another choice. Tether refuses frames that the video does not hold, and
+writes no file. When the bead file is one image, the three fields are off, and their tooltip
+says why.
+
 **To give the map default frame steps**, click **Change** beside **Default frame steps**. The
 steps take the place of the pairs. Add the steps, then fit the map. The pairs then come back, as
 they do when you click **Done**.
@@ -554,8 +570,9 @@ again to give the new map.
 
 Each fit writes a report beside the map file: `beads.json` and `beads.png` for `beads.npz`.
 [`tether map create`](../cli.md#tether-map-create) writes the same report for the same bead
-file and settings. Its options set the channels, the detection method, the threshold and each
-removed pair.
+file and settings. Its options set the frames, the projection, the channels, the detection
+method, the threshold and each removed pair. `--frames` counts from 0 and leaves its second
+number out: frames 3 to 5 in the window are `--frames 2 5`.
 
 ### Check the apertures before the run
 
