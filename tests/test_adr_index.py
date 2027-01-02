@@ -9,8 +9,9 @@ index (``docs/adr/README.md``), every ``.md`` link in the index resolves to a fi
 that exists, and no ADR cross-link points at a missing record.
 
 It runs on the base 3-OS ``test`` matrix, so it also catches a broken relative link
-(the class of bug that made wiring ``adr/`` into the site break ``mkdocs build
---strict``) on Windows/macOS, not only on the Linux-only ``docs-build`` job.
+(the class of bug that broke the strict docs build when ``adr/`` was wired into the
+site) on Windows/macOS, not only on the Linux-only ``docs-build`` job. That job runs
+``python scripts/docs_prebuild.py --build``, which runs ``zensical build --strict``.
 """
 
 from __future__ import annotations
@@ -129,11 +130,11 @@ def test_index_rows_render_as_table_rows() -> None:
     """No blank line splits a table block, so every ADR row renders as a row.
 
     A single blank line legally terminates a Markdown table, so everything after it
-    renders as one run-on paragraph of literal ``|`` characters. ``mkdocs build
-    --strict`` cannot see this — nothing becomes an unresolvable link — and the
-    link-target assertions above still pass, because ``](NNNN-title.md)`` is present
-    whether the row is a table cell or prose. That combination is how ADRs 0039-0050
-    reached the published site as a paragraph.
+    renders as one run-on paragraph of literal ``|`` characters. The strict docs build
+    (``python scripts/docs_prebuild.py --build``) cannot see this — nothing becomes an
+    unresolvable link — and the link-target assertions above still pass, because
+    ``](NNNN-title.md)`` is present whether the row is a table cell or prose. That
+    combination is how ADRs 0039-0050 reached the published site as a paragraph.
 
     Assert structurally, with no Markdown renderer: every ADR row must be immediately
     preceded by another table line (a row, or the ``|---|`` delimiter). A blank line
@@ -216,7 +217,7 @@ def test_all_adr_cross_links_resolve() -> None:
 
 
 def test_index_wired_into_rendered_site() -> None:
-    """mkdocs wires the ADR index into the built site (not excluded).
+    """``mkdocs.yml`` wires the ADR index into the built site (not excluded).
 
     The M9 gate needs the index *rendered and navigable*, not merely present in the
     repo. Parse mkdocs.yml as YAML and inspect the resolved structure (so a stray

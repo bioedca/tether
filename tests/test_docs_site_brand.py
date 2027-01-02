@@ -6,8 +6,8 @@
 heading font and new images, so these tests keep that sentence true:
 
 * ``mkdocs.yml`` uses the kit's logo and favicon, the ``custom`` palette in both schemes (no
-  indigo), the kit's ``brand.css`` and the heading-font stylesheet, and keeps ``font: false``
-  so that Material adds no Google Fonts link;
+  indigo), the kit's ``brand.css``, the heading-font stylesheet and the token stylesheet
+  (#1553), and keeps ``font: false`` so that Material adds no Google Fonts link;
 * the site's font files are the upstream Red Hat Display files unchanged (the same bytes as
   the copies that ``tests/test_brand_kit.py`` pins), with ``OFL.txt`` beside them, and every
   ``@font-face`` URL resolves to one of them;
@@ -61,6 +61,7 @@ GUI_FONTS = _REPO / "src" / "tether" / "gui" / "assets" / "brand" / "fonts"
 FONT_FILES = ("RedHatDisplay-Medium.ttf", "RedHatDisplay-Bold.ttf")
 BRAND_CSS = DOCS / "assets" / "brand" / "brand.css"
 SITE_CSS = DOCS / "stylesheets" / "site.css"
+TOKENS_CSS = DOCS / "stylesheets" / "tokens.css"
 SCRIPT_CHECK_DOCS_SITE = _REPO / "scripts" / "check_docs_site.py"
 TOKENS = _REPO / "src" / "tether" / "gui" / "assets" / "brand" / "tokens.json"
 #: The two kinds of callout that a page may write (#186).
@@ -237,7 +238,11 @@ def test_the_theme_uses_the_brand_logo_favicon_palette_and_stylesheets() -> None
     for name, entry in schemes.items():
         assert (entry["primary"], entry["accent"]) == ("custom", "custom"), name
     assert "indigo" not in (_REPO / "mkdocs.yml").read_text(encoding="utf-8")
-    assert config["extra_css"] == ["assets/brand/brand.css", "stylesheets/site.css"]
+    assert config["extra_css"] == [
+        "assets/brand/brand.css",
+        "stylesheets/site.css",
+        "stylesheets/tokens.css",
+    ]
     for path in (theme["logo"], theme["favicon"], *config["extra_css"]):
         assert not is_foreign(path) and (DOCS / path).is_file(), path
 
@@ -284,7 +289,7 @@ def test_the_home_page_shows_the_lockup_for_each_scheme_with_alt_text() -> None:
 
 def test_no_source_stylesheet_or_override_loads_from_another_host() -> None:
     files = sorted(DOCS.rglob("*.css")) + sorted(OVERRIDES.rglob("*.html"))
-    assert {p.name for p in files} >= {"brand.css", "site.css", "copyright.html"}
+    assert {p.name for p in files} >= {"brand.css", "site.css", "tokens.css", "copyright.html"}
     assert _foreign(files, _REPO) == {}
 
 
@@ -304,12 +309,19 @@ def _contrast(first: str, second: str) -> float:
 
 
 def _scheme_colors(scheme: str) -> dict[str, str]:
-    """The ``--name: #rrggbb`` values that brand.css and then site.css set for one scheme."""
+    """The ``--name: #rrggbb`` values of one scheme, from the stylesheets in their load order.
+
+    tokens.css comes last. Its rule for both schemes gives the theme's variables the color of a
+    token (#1553), so a ``var(--tether-…)`` there reads as the color of that token.
+    """
     found: dict[str, str] = {}
-    for path in (BRAND_CSS, SITE_CSS):
+    for path in (BRAND_CSS, SITE_CSS, TOKENS_CSS):
         text = path.read_text(encoding="utf-8")
         for block in re.findall(rf'\[data-md-color-scheme="{scheme}"\]\s*\{{(.*?)\}}', text, re.S):
             found.update(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})\b", block))
+    (both,) = re.findall(r"^\[data-md-color-scheme\] \{(.*?)^\}", text, re.S | re.M)
+    for name, token in re.findall(r"(--md-[\w-]+):\s*var\((--tether-[\w-]+)\);", both):
+        found[name] = found[token]
     return found
 
 

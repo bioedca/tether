@@ -31,7 +31,11 @@ also means the docs are checked against the source beside them, never against wh
 
 **Scope.** Fences are found as Python-Markdown 3.11.4's ``fenced_code`` finds them, with its
 ``FENCED_BLOCK_RE`` copied: at the root only, opening and closing at column zero, the
-closer repeating the opener. An ``{attrs}`` opener is read with the attribute-list scanner
+closer repeating the opener. On the site another package decides what a fence is:
+pymdown-extensions, which ``requirements-docs.txt`` pins at 14.0.1. Zensical 0.1.8 loads its
+``pymdownx.superfences``, which ``mkdocs.yml`` names, and no ``fenced_code``. That rule also
+finds a fence in a blockquote, a list item or an admonition, which this module does not read
+as a fence. An ``{attrs}`` opener is read with the attribute-list scanner
 (``tests/_docs_source.py``, pinned to Python-Markdown by
 ``tests/test_docs_validation_numbers.py``): its language is the first class, and an opener
 whose braces do not balance is no fence (#1013). A fence tagged ``python``, ``py``,
@@ -42,7 +46,7 @@ or not, a line ending in ``\\`` joined to the next as Python joins it. A line th
 a tether import (``from tether…``; ``import`` naming ``tether`` anywhere in its list, alone
 or after a ``;``; or one of those calls with a ``"tether…"`` string) and is not checked
 fails it. This covers an untagged fence, a statement the parse cannot read, and a
-fence-shaped block the renderer does not treat as a fence. Anything else is not
+fence-shaped block that the rule above does not read as a fence. Anything else is not
 guaranteed: a module named by a computed string, say, or an import in a fence the renderer
 does not show as Python.
 """
@@ -76,7 +80,8 @@ _EXCLUDED = {DOCS / "PRD.md"}
 
 # fenced_code.FencedBlockPreprocessor.FENCED_BLOCK_RE (Python-Markdown 3.11), copied: the
 # opening and the closing fence both sit at column zero, and the closer repeats the opener
-# exactly. An indented or nested fence-shaped line is no fence to the renderer.
+# exactly. An indented or nested fence-shaped line is no fence to this rule. The site's fences
+# come from pymdownx.superfences (pymdown-extensions 14.0.1), which reads those too.
 _FENCED_BLOCK_RE = re.compile(
     r"""
 (?P<fence>^(?:~{3,}|`{3,}))[ ]*                          # opening fence
@@ -113,7 +118,7 @@ def _page_text(path: Path) -> str:
 
 
 def _fences(path: Path) -> list[tuple[str, int, list[str]]]:
-    """``(language, first_body_line_number, body_lines)`` for each fence the renderer finds.
+    """``(language, first_body_line_number, body_lines)`` for each fence ``fenced_code`` finds.
 
     As ``FencedBlockPreprocessor.run`` finds them: leftmost first and non-overlapping. An
     ``{attrs}`` opener is read with the attribute-list scanner (#1013, gap 7): one whose
@@ -423,8 +428,8 @@ def test_every_tether_import_line_is_checked() -> None:
 
     It reads every line, not only fence bodies, so it catches a fence whose language tag is
     not Python (or is missing), a statement the fallback parse could not read, and an import
-    the renderer does not put in a fence at all — one in an indented or nested fence-shaped
-    block, say. Any of those would otherwise drop out silently.
+    in a block that ``fenced_code`` reads as no fence at all — an indented or nested
+    fence-shaped block, say. Any of those would otherwise drop out silently.
     """
     missed = _unchecked_import_lines()
     assert not missed, (
@@ -798,7 +803,7 @@ def test_a_fence_closes_only_at_column_zero(
 def test_the_guard_reads_lines_outside_any_fence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A fence-shaped block inside a list item is no fence, so the guard reports its import."""
+    """``fenced_code`` reads no fence inside a list item, so the guard reports its import."""
     body = (
         "# A\n\n```python\nfrom tether.analysis import histogram\n```\n\n"
         "- step\n\n    ```python\n    from tether.analysis import histogram\n    ```\n"

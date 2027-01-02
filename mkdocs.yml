@@ -75,10 +75,12 @@ watch:
   - schema/schema_frozen.json
 
 # The brand palette, links and beam-row rule (a kit file from #671), then the site's own
-# layer: the heading font and two adjustments to the monochrome palette.
+# layer: the heading font and two adjustments to the monochrome palette. Last, the tokens of the
+# approved design and the base parts that use them (#1553, docs/maintainers/site-design.md).
 extra_css:
   - assets/brand/brand.css
   - stylesheets/site.css
+  - stylesheets/tokens.css
 
 plugins:
   - search
@@ -185,6 +187,7 @@ nav:
       - Architecture overview: maintainers/architecture.md
       - Architecture decisions: adr/README.md
       - Releasing (tag-driven pipeline): release.md
+      - Release acceptance checklist: release-acceptance.md
       - Building the installers: maintainers/building-installers.md
       - Standalone-tMAVEN cross-OS record: maintainers/standalone-tmaven-cross-os-record.md
       - Running the private-data checks: maintainers/workstation-runner.md
