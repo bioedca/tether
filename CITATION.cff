@@ -235,6 +235,24 @@ references:
     notes: "ebFRET — empirical-Bayes HMM behind the ebhmm idealization backends."
   - type: article
     title: >-
+      Bayesian-estimated hierarchical HMMs enable robust analysis of
+      single-molecule kinetic heterogeneity
+    authors:
+      - family-names: "Hon"
+        given-names: "Jason"
+      - family-names: "Gonzalez"
+        given-names: "Ruben L."
+        name-suffix: "Jr."
+    journal: "Biophysical Journal"
+    volume: 116
+    issue: 10
+    year: 2019
+    start: 1790
+    end: 1802
+    doi: "10.1016/j.bpj.2019.02.031"
+    notes: "The hierarchical HMM: two hidden modes that share two signal levels (ADR-0187)."
+  - type: article
+    title: >-
       Precision and accuracy of single-molecule FRET measurements—a
       multi-laboratory benchmark study
     authors:

@@ -639,6 +639,71 @@ checks the corrected bound against a Monte Carlo estimate and checks that it nev
 Campos-Chavez reproduction below keeps tMAVEN's own loop, because it measures the pinned tMAVEN
 against a fit published with tMAVEN.
 
+### Hierarchical HMM: simulated data, not tMAVEN
+
+Tether does not offer this model yet
+([#2729](https://github.com/bioedca/tether/issues/2729)). Its loop is ready and is checked here. The
+model has two hidden modes, a slow one and a fast one, which share two signal levels (Hon and
+Gonzalez 2019, doi:10.1016/j.bpj.2019.02.031). The loop is Tether's own, because tMAVEN's has nine
+faults ([ADR-0187](adr/0187-tether-has-its-own-loop-for-the-hierarchical-hmm.md)).
+
+There is no comparison with tMAVEN, because the two differ on purpose. The evidence is:
+
+- **A second calculation of the likelihood.** It shares no function with the loop. The two agree
+  within 1e-9, relative, at ten sets of parameters.
+- **Sums over all paths.** On traces of 8 frames, a sum over all 65,536 paths gives the same expected
+  counts within 1e-9 and the same most probable path.
+- **The lower bound.** Each term agrees with a Monte Carlo estimate within 5 standard errors.
+- **Known answers.** One simulated set of 80 traces was drawn once from the model. The fit with seed 1
+  gives the numbers below. Their limit, 4 standard errors, was set before the loop existed.
+
+The standard errors come from the curvature of the second calculation at the true values (Louis
+1982, doi:10.1111/j.2517-6161.1982.tb01203.x), not from the fit. The largest distance is 1.69 standard
+errors.
+
+| Number | True | Fit | Standard error | Distance, in standard errors | Posterior width / standard error | Spread over 5 seeds |
+|---|---|---|---|---|---|---|
+| Level 1 | 0.2000 | 0.2012 | 0.0008 | 1.50 | 1.00 | 6e-09 |
+| Level 2 | 0.8000 | 0.7978 | 0.0013 | -1.69 | 1.00 | 7e-09 |
+| Noise width, level 1 | 0.0800 | 0.0802 | 0.0005 | 0.41 | 1.00 | 1e-08 |
+| Noise width, level 2 | 0.1200 | 0.1203 | 0.0009 | 0.33 | 0.99 | 6e-09 |
+| slow 1 to slow 1 | 0.9750 | 0.9772 | 0.0019 | 1.12 | 0.85 | 1e-06 |
+| slow 1 to slow 2 | 0.0200 | 0.0185 | 0.0018 | -0.82 | 0.82 | 1e-06 |
+| slow 1 to fast 1 | 0.0020 | 0.0021 | 0.0005 | 0.15 | 0.63 | 1e-06 |
+| slow 1 to fast 2 | 0.0030 | 0.0023 | 0.0007 | -1.08 | 0.54 | 1e-06 |
+| slow 2 to slow 1 | 0.0300 | 0.0312 | 0.0028 | 0.42 | 0.88 | 3e-06 |
+| slow 2 to slow 2 | 0.9650 | 0.9645 | 0.0028 | -0.19 | 0.90 | 7e-08 |
+| slow 2 to fast 1 | 0.0020 | 0.0021 | 0.0005 | 0.15 | 0.63 | 1e-06 |
+| slow 2 to fast 2 | 0.0030 | 0.0023 | 0.0007 | -1.08 | 0.54 | 1e-06 |
+| fast 1 to slow 1 | 0.0060 | 0.0055 | 0.0011 | -0.48 | 0.68 | 7e-06 |
+| fast 1 to slow 2 | 0.0040 | 0.0044 | 0.0009 | 0.39 | 0.70 | 6e-06 |
+| fast 1 to fast 1 | 0.7400 | 0.7403 | 0.0089 | 0.04 | 0.87 | 2e-05 |
+| fast 1 to fast 2 | 0.2500 | 0.2499 | 0.0087 | -0.02 | 0.89 | 3e-06 |
+| fast 2 to slow 1 | 0.0060 | 0.0055 | 0.0011 | -0.48 | 0.68 | 7e-06 |
+| fast 2 to slow 2 | 0.0040 | 0.0044 | 0.0009 | 0.39 | 0.70 | 6e-06 |
+| fast 2 to fast 1 | 0.2000 | 0.1891 | 0.0074 | -1.47 | 0.83 | 2e-06 |
+| fast 2 to fast 2 | 0.7900 | 0.8010 | 0.0076 | 1.45 | 0.81 | 2e-05 |
+| Population, slow 1 | 0.4000 | 0.4308 | 0.0300 | 1.02 | 0.99 | 1e-04 |
+| Population, slow 2 | 0.2667 | 0.2619 | 0.0241 | -0.20 | 0.93 | 7e-05 |
+| Population, fast 1 | 0.1478 | 0.1327 | 0.0187 | -0.81 | 0.90 | 8e-05 |
+| Population, fast 2 | 0.1855 | 0.1746 | 0.0232 | -0.47 | 0.94 | 1e-04 |
+
+The last two columns are information and have no limit. The posterior width is the standard deviation
+of the fit's own posterior. A variational posterior is usually too narrow (Blei and others 2017,
+doi:10.1080/01621459.2017.1285773), so Tether gives no error bars from it. The spread is the largest
+minus the smallest value over the seeds 1 to 5 of the fit.
+
+The evidence does not show that a set of real data has two modes. Three more limits follow from what
+traces with two levels can tell:
+
+- The model assumes that a molecule leaves a mode equally easily from both levels. The data usually
+  cannot test this (Kienker 1989, doi:10.1098/rspb.1989.0024).
+- Tether gives the four-state matrix and no separate numbers for leaving and entering a mode. A
+  molecule that leaves a mode and comes straight back looks the same as one that stayed.
+- The model always has two modes, and the fit does not say how many a set has.
+
+The checks are in `tests/test_hierarchical_hmm.py`.
+
 ### Measured traces with a stored vbFRET path
 
 This part compares with the **original vbFRET_nov12** output on measured data, not with

@@ -211,7 +211,7 @@ retired = 0
 
 [pages."docs/validation.md"]
 kind = "descriptive"
-long_share = 31.6
+long_share = 29.9
 semicolons = 82
 long_paragraphs = 12
 retired = 0

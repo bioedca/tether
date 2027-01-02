@@ -6,21 +6,29 @@ The model of ``tether.idealize._hierarchical_hmm`` is an ordinary HMM with four 
 module treats it as one. It works with logarithms and SciPy, it imports nothing of Tether, and it
 shares no function with the loop, so that the two can check each other.
 
-* `simulate` draws traces from `TRUTH`. With `SEED` and `LENGTHS` they are the simulated set of
-  #2722. The values have six decimals, so that a difference in the last bit between two machines
-  changes nothing.
+* `simulate` draws the set of 80 traces from `TRUTH` with `SEED`.
+  ``python tests/_hierarchical_hmm_reference.py write`` writes it to ``SIMULATED``, and ``check``
+  compares a fresh draw with the committed file. The values have six decimals, so that a
+  difference in the last bit between two machines changes nothing.
 * `log_likelihood` is the log of the sum over all paths.
-* `sums_over_all_paths` writes out every path of one short trace.
+* `standard_errors` gives the standard error of each of the 24 known answers: the curvature of
+  `log_likelihood` at the true values (the observed information, Louis 1982,
+  doi:10.1111/j.2517-6161.1982.tb01203.x), carried to the 24 numbers by their derivatives.
 """
 
 from __future__ import annotations
 
 import itertools
+import json
+import sys
+from pathlib import Path
 
 import numpy as np
-from scipy.special import logsumexp
+from scipy.linalg import null_space
+from scipy.special import expit, logit, logsumexp
 from scipy.stats import norm
 
+SIMULATED = Path(__file__).resolve().parent / "reference_data" / "hierarchical_hmm_simulated.json"
 SEED = 20270102
 LENGTHS = [250] * 79 + [60]
 DECIMALS = 6
@@ -106,3 +114,104 @@ def sums_over_all_paths(log_density, log_first, log_matrix):
     np.add.at(steps, (paths[:, :-1], paths[:, 1:]), share[:, None])
     first = np.bincount(paths[:, 0], weights=share, minlength=4)
     return total, levels, steps, first, paths[np.argmax(weight)]
+
+
+# --- The standard errors of the known answers --------------------------------------------------
+
+
+def _coordinates(truth) -> np.ndarray:
+    """The 13 free numbers of the model, each without a limit."""
+    leave = np.array(truth["leave"])
+    inside = np.array(truth["switch"]) / (1.0 - leave[:, None])
+    entries = [truth["enter"][0][0], truth["enter"][1][0], truth["start"][0]]
+    chances = logit([*inside.ravel(), *leave, *entries])
+    return np.array([*truth["means"], *np.log(truth["widths"]), *chances])
+
+
+def _parameters(theta):
+    """Means, widths and the log first-state shares and matrix, from `_coordinates`."""
+    leave = expit(theta[8:10])
+    switch = expit(theta[4:8]).reshape(2, 2) * (1.0 - leave[:, None])
+    enter = np.array([[expit(v), expit(-v)] for v in theta[10:12]])
+    first, matrix = four_state(switch, leave, enter, [expit(theta[12]), expit(-theta[12])])
+    return theta[:2], np.exp(theta[2:4]), np.log(first), np.log(matrix)
+
+
+def answers(means, widths, matrix) -> np.ndarray:
+    """The 24 numbers: levels, widths, the matrix row by row, and the long-run populations."""
+    shares = null_space(np.transpose(matrix) - np.eye(4), rcond=1e-10)[:, 0]
+    return np.concatenate([means, widths, np.ravel(matrix), shares / shares.sum()])
+
+
+def true_answers(truth=TRUTH) -> np.ndarray:
+    means, widths, _, log_matrix = _parameters(_coordinates(truth))
+    return answers(means, widths, np.exp(log_matrix))
+
+
+def standard_errors(traces, truth=TRUTH, step=1e-3) -> np.ndarray:
+    """One standard error for each of `true_answers`, from central differences of *step*."""
+    theta = _coordinates(truth)
+    size = theta.size
+    moves = step * np.eye(size)
+    pairs = [(i, j) for i in range(size) for j in range(i)]
+    points = [theta, *(theta + moves), *(theta - moves)]
+    points += [theta + sign * (moves[i] + moves[j]) for sign in (1, -1) for i, j in pairs]
+    f = log_likelihood(traces, *(np.array(p) for p in zip(*map(_parameters, points), strict=True)))
+    up, down = f[1 : size + 1], f[size + 1 : 2 * size + 1]
+    both_up, both_down = np.split(f[2 * size + 1 :], 2)
+    hessian = np.diag(up + down - 2 * f[0])
+    for k, (i, j) in enumerate(pairs):
+        cross = both_up[k] - up[i] - up[j] + 2 * f[0] - down[i] - down[j] + both_down[k]
+        hessian[i, j] = hessian[j, i] = cross / 2
+    covariance = np.linalg.inv(-hessian / step**2)
+
+    def value(point):
+        means, widths, _, log_matrix = _parameters(point)
+        return answers(means, widths, np.exp(log_matrix))
+
+    slope = np.array([(value(theta + m) - value(theta - m)) / (2 * step) for m in moves])
+    return np.sqrt(np.einsum("ik,ij,jk->k", slope, covariance, slope))
+
+
+# --- The committed file --------------------------------------------------------------------------
+
+
+def as_json(traces) -> str:
+    record = {
+        "schema_version": 1,
+        "issue": 2722,
+        "description": "Traces drawn once from a hierarchical HMM with known parameters. Written "
+        "by `python tests/_hierarchical_hmm_reference.py write`; never fitted before #2722 was "
+        "approved. Used by tests/test_hierarchical_hmm.py.",
+        "truth": TRUTH,
+        "generator": "numpy.random.default_rng (PCG64)",
+        "seed": SEED,
+        "numpy": np.__version__,
+        "decimals": DECIMALS,
+        "traces": [trace.tolist() for trace in traces],
+    }
+    lines = (
+        f"{json.dumps(key)}: {json.dumps(value, separators=(',', ':'))}"
+        for key, value in record.items()
+    )
+    return "{\n" + ",\n".join(lines) + "\n}\n"
+
+
+def load_simulated() -> list[np.ndarray]:
+    return [np.array(t) for t in json.loads(SIMULATED.read_text(encoding="utf-8"))["traces"]]
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["write"]:
+        SIMULATED.write_text(as_json(simulate()), encoding="utf-8", newline="\n")
+        return 0
+    if argv == ["check"]:
+        same = all(np.array_equal(a, b) for a, b in zip(simulate(), load_simulated(), strict=True))
+        print("equal" if same else "different")
+        return 0 if same else 1
+    print("usage: python tests/_hierarchical_hmm_reference.py write|check", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
