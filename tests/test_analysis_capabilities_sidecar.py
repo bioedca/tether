@@ -23,7 +23,12 @@ SMD = Path(__file__).parent / "fixtures" / "smd_4mol.hdf5"
 EACH_TRACE = ("vbfret", "mlhmm")
 
 
-@pytest.fixture(params=[family.keys[0] for family in FAMILIES])
+#: One key of each family. The one that selects its number of states is last: it uses the most
+#: numba code of tMAVEN, and the fits before it have then compiled most of that code.
+KEYS = sorted((family.keys[0] for family in FAMILIES), key=lambda key: key == "vbgmm_vbhmm")
+
+
+@pytest.fixture(params=KEYS)
 def key(request) -> str:
     """One sidecar key of each family. A fixture, because the gate's stand-in takes no argument."""
     return request.param
