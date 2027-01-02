@@ -639,6 +639,31 @@ def test_a_recipe_prints_the_warnings_of_both_commands(with_linked_set, tmp_path
     assert printed.err.splitlines() == alone
 
 
+def test_a_recipe_stops_at_a_composition_that_cannot_be_drawn(one, tmp_path, capsys) -> None:
+    # #2654: in the words of the command alone, and --resume starts again at that step.
+    composition = _saved(one)
+    away = one.with_name("away.tether")
+    one.rename(away)
+    assert main(["open-composition", composition]) == 1
+    alone = capsys.readouterr().err
+    assert f"the project {one} cannot be found" in alone
+    step = {"command": "open-composition", "version": 1, "fields": {"path": composition}}
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(
+        json.dumps({"format": "tether-recipe", "version": 1, "steps": [step, step]}),
+        encoding="utf-8",
+    )
+    for resume in ([], ["--resume"]):
+        assert main(["run", str(recipe), *resume]) == 1
+        out, err = capsys.readouterr()
+        assert out.startswith("step 1/2 open-composition: failed: ") and out.count("step ") == 1
+        assert err.startswith(alone + "tether run: a step failed;")
+
+    away.rename(one)
+    assert main(["run", str(recipe), "--resume"]) == 0
+    assert capsys.readouterr().out.count("open-composition: done") == 2
+
+
 # --- the files, the exit codes and the printed text ---------------------------------------------
 
 

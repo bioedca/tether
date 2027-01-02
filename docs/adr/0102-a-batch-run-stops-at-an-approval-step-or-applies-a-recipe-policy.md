@@ -268,3 +268,46 @@ that family.
 
 **Not chosen:** the candidate name as part of the subject, because then no reader could ask whether a version
 has its approval; and a new field in the approval record, because the other three steps have no use for it.
+
+## Amendment, 2027-01-02 — a step fails when its command alone ends with a problem (#2654)
+
+**The problem.** Three commands finish with a result that has a problem, and alone they end with an exit code
+that is not `0`. As a step of a recipe, each of them was `done`, and the next steps ran:
+
+- `correct run` that withheld a factor of some molecules (exit `3` alone);
+- `map check` with a map that cannot register the movie (exit `1` alone);
+- `open-composition` with a series that cannot be drawn, or a plot that cannot be drawn in corrected E or with
+  rates in s⁻¹ as it was saved (exit `1` alone).
+
+So a recipe could fit molecules of one condition in apparent E beside corrected ones, and say nothing.
+
+**The decision** (the maintainer, desk card `a5-2654-recipe-steps`, 2027-01-01, option "stop-all"). Each of the
+three steps ends as `failed`, and the recipe stops there with exit code `1`. `tether run` prints the lines that the
+command prints alone. The exit codes and the stdout of the commands alone do not change. A flagged movie of a
+`batch` step stays a warning, because the policy of that step accepted it (section 5).
+
+**What is kept.** A pass that withheld a factor keeps its corrections of the other conditions. Its job is stored
+`failed`, as for a total failure, so **Save as recipe** leaves it out.
+
+**When a resume goes on past `correct run`.** The rule of 2026-12-23 asked whether the project records a
+correction failure. That is a question about the whole project: it does not see a condition of which only some
+molecules were withheld, nor any condition after an approval. So a record for condition A could let the run go on
+while condition B still had a withheld factor. The step now counts as completed when all of these are true:
+
+- no molecule with frames carries the method `apparent-E (corrections unavailable)`, in any condition;
+- the project records no correction failure;
+- after that failed attempt, a person stored an override or an approval, or applied an approved version.
+
+The last of these records is new in the rule. An approval alone leaves the withheld molecules at apparent E until
+the version is applied. A resume between the two runs the step again, so the approval is then older than the
+latest attempt, and only the application is later.
+
+In each other case the step runs again. When new evidence gave the condition its factors and no person stored a
+record, the pass runs again and completes the step. It gives the other molecules the same corrections as before.
+
+**Apparent E by choice.** No command chooses apparent E for one condition. The choice
+for the whole project is the field `apparent_e_only` of the step. A choice for one condition is left to #2658, which
+adds the policies of `alpha.confirm` and `gamma.approve` with `otherwise: apparent` (section 3).
+
+**Not chosen:** a step that is `done` with a warning, because the later steps would use the result; and a stop with
+exit code `4`, because these steps are not approval steps.

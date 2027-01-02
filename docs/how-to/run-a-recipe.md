@@ -78,6 +78,12 @@ with exit code `1`. Fix the cause, and continue from that step:
 tether run recipe.json --resume
 ```
 
+A step also fails when its command finds a problem in the result. For example, a `correct run` step
+fails when Tether withheld a correction factor for some molecules. They stay at apparent E, and the
+corrections of the other conditions are kept. The reason is on stderr. Correct the condition
+([Apply corrections](apply-corrections.md)) before you continue. The
+[command-line reference](../cli.md#tether-run) lists these steps.
+
 `--resume` starts with the first unfinished step of the latest run. It runs all later steps
 again. The checkpoint also remembers completed steps that write no project, such as a map.
 A changed recipe starts from its first step.

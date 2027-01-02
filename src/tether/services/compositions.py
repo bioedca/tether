@@ -996,6 +996,12 @@ class OpenCompositionResult:
         """One line per series that cannot be drawn, naming what is missing."""
         return "\n".join(f"{label}: {reason}" for label, reason in self.missing)
 
+    def problem(self) -> str | None:
+        """Return what cannot be drawn as it was saved, as one text, or ``None`` (#2654)."""
+        said = [f"{label}: {reason}" for label, reason in self.missing]
+        said += [r for r in (self.efficiency_refusal, self.rate_refusal) if r is not None]
+        return "; ".join(said) or None
+
 
 def _project_keys(project: str) -> frozenset[str] | str:
     """Return the molecule keys of ``project``, or the reason it cannot be read."""
