@@ -24,6 +24,9 @@ under test, one or more tests each:
 8. A selection stays inside the §11.2 per-trace budget with the dock open.
 9. Whatever the Ranker dock cannot show, the selection and a switch to another project
    complete (#1885).
+10. While carried labels wait and no other label can train, the dock names their number and
+   where to confirm them. After a confirmation its text is right with no new open, and a
+   carried label trains only after its confirmation (#2651).
 
 All tests run headless over real ``.tether`` stores (``ranked_store`` of
 ``tests/test_services_ranking.py``).
@@ -708,3 +711,198 @@ def test_the_flags_line_says_which_flag_is_set(overlap, words) -> None:
     text = flag_text(values)
     assert words in text
     assert "acceptor-then-donor bleach: not computed by this version" in text
+
+
+# --- 10. carried labels that wait (#2651) -------------------------------------------------
+
+_WAITS = (
+    "No model loaded: carried.tether has {} for confirmation, and no other label can train the "
+    "ranker. Confirm {} in Curation → Reconcile trace generations. The list is in file order."
+)
+_ALL_WAIT = _WAITS.format("3 carried labels that wait", "them")
+
+
+@pytest.fixture
+def carried(tmp_path):
+    """A project with two accepts and one reject, each carried by a second extraction."""
+    from _generation_store import LOW, movie_file, options, reextract
+    from tether.imaging.extract import read_molecules
+    from tether.project import Project
+    from tether.project.extract import extract_movie
+    from tether.project.features import compute_features
+
+    movie, path = movie_file(tmp_path), tmp_path / "carried.tether"
+    extract_movie(movie, path, options=options(LOW))
+    project = Project.open(path)
+    accepted, rejected, other = (_text(k) for k in read_molecules(path)["molecule_key"])
+    project.accept(accepted)
+    project.reject(rejected)
+    project.accept(other)
+    reextract(path, movie, LOW)
+    compute_features(project)
+    return path
+
+
+def _press(qtbot, shell, row: int, key) -> None:
+    shell.molecule_list.setCurrentRow(row)
+    qtbot.keyClick(shell.molecule_list, key)
+    shell.refresh_readiness()  # what the write's debounce timer runs
+
+
+def test_the_dock_names_the_carried_labels_and_fits_after_their_confirmation(
+    qtbot, shell, carried
+) -> None:
+    from tether.project.gbranking import weighted_training_set
+
+    _open(qtbot, shell, carried)
+    panel = shell.ranker_panel
+    assert panel.model_text == _ALL_WAIT
+    assert weighted_training_set(carried).n_train == 0
+    page = shell.show_generation_reconcile()
+    waiting = page.waiting_keys()
+    assert len(waiting) == 3
+
+    page.select_keys(waiting[:1])  # an accept: two labels wait still
+    assert page.confirm_selected() is not None
+    assert panel.model_text == (
+        "No model loaded: quality ranker needs both accepted and rejected examples to learn a "
+        "ranking; got only accepted labels. 2 carried labels wait for confirmation in Curation → "
+        "Reconcile trace generations. The list is in file order."
+    )
+    assert weighted_training_set(carried).n_train == 1
+
+    shell.molecule_list.setCurrentRow(1)
+    selected = shell.list_store_rows[1]
+    assert page.confirm_all() is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    fitted = (
+        "Model fitted on the 3 labeled molecules of this project (2 accepted) after you confirmed "
+        "its carried labels. Each movie's traces are in the ranker's order, best first, for this "
+        "pass."
+    )
+    assert panel.model_text == fitted
+    assert shell.status_message == "Confirmed 2 carried molecule(s)"
+    assert all(score is not None for score in shell.molecule_view.scores)
+    assert list(shell.list_store_rows) == _expected_rows(carried)
+    assert shell.list_store_rows[shell.molecule_list.currentRow()] == selected
+
+
+def test_an_accept_or_a_reject_in_the_trace_view_keeps_the_order_and_corrects_the_text(
+    qtbot, shell, carried
+) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    accept, reject = QtCore.Qt.Key.Key_Space, QtCore.Qt.Key.Key_Backspace
+    _open(qtbot, shell, carried)
+    panel, order = shell.ranker_panel, shell.list_store_rows
+    _press(qtbot, shell, 0, accept)
+    assert "got only accepted labels. 2 carried labels wait for" in panel.model_text
+    _press(qtbot, shell, 1, reject)
+    assert panel.model_text == _CAN_TRAIN.format(", and 1 carried label waits for confirmation")
+    _press(qtbot, shell, 2, accept)
+    assert panel.model_text == _CAN_TRAIN.format("")
+    assert panel.button("retrain").isEnabled()
+    # The pass keeps its order, and the status bar keeps the result of the key.
+    assert shell.list_store_rows == order and not shell.ranker_busy
+    assert all(score is None for score in shell.molecule_view.scores)
+    assert shell.status_message.startswith("Accepted")
+
+
+_CAN_TRAIN = (
+    "No model loaded: the labels of this project can train the ranker now{}. Press Retrain model "
+    "to sort the next movies, or open the project again. The list is in file order."
+)
+
+
+def _held_fit(monkeypatch) -> threading.Event:
+    """Hold each fit of the ranker until the event is set; it then gives its real answer."""
+    from tether.services import ranking
+
+    release, real = threading.Event(), ranking.fit_presort
+
+    def held(read):
+        assert release.wait(20)
+        return real(read)
+
+    monkeypatch.setattr(ranking, "fit_presort", held)
+    return release
+
+
+@pytest.mark.parametrize("confirmed", [1, 2, 3])
+def test_a_confirmation_during_the_first_fit_replaces_its_answer(
+    qtbot, shell, carried, monkeypatch, confirmed
+) -> None:
+    release = _held_fit(monkeypatch)
+    assert shell.load_project(carried) is not None
+    assert shell.ranker_busy
+    order = shell.list_store_rows
+    page = shell.show_generation_reconcile()
+    page.select_keys(page.waiting_keys()[:confirmed])
+    assert page.confirm_selected() is not None
+    assert shell.status_message == f"Confirmed {confirmed} carried molecule(s)"
+    release.set()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    text = shell.ranker_panel.model_text
+    if confirmed == 3:
+        assert "Model fitted on the 3" in text
+        return
+    if confirmed == 1:
+        assert "got only accepted labels. 2 carried labels wait" in text
+    else:
+        assert text == _CAN_TRAIN.format(", and 1 carried label waits for confirmation")
+    # The list sorts only after the last confirmation.
+    assert shell.list_store_rows == order
+    assert all(score is None for score in shell.molecule_view.scores)
+
+
+def test_keys_during_the_first_fit_do_not_sort_the_list(qtbot, shell, carried, monkeypatch) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    release = _held_fit(monkeypatch)
+    assert shell.load_project(carried) is not None
+    order = shell.list_store_rows
+    _press(qtbot, shell, 0, QtCore.Qt.Key.Key_Space)
+    _press(qtbot, shell, 1, QtCore.Qt.Key.Key_Backspace)
+    _press(qtbot, shell, 2, QtCore.Qt.Key.Key_Space)
+    assert shell.status_message.startswith("Accepted")
+    release.set()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert shell.ranker_panel.model_text == _CAN_TRAIN.format("")
+    assert shell.list_store_rows == order
+    assert all(score is None for score in shell.molecule_view.scores)
+
+
+def test_a_loaded_model_still_gives_the_first_sort_after_a_key(
+    qtbot, shell, carried, tmp_path, monkeypatch
+) -> None:
+    """The model of a condition scores the list also when a key ends the fit of the project."""
+    from pyqtgraph.Qt import QtCore
+
+    from _generation_store import LOW, reextract
+    from tether.project.features import compute_features
+
+    _open(qtbot, shell, carried)
+    assert shell.show_generation_reconcile().confirm_all() is not None
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert shell.finish_movie() and shell.retrain_model()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert shell.close_project()
+    reextract(carried, next(tmp_path.glob("*.tif")), LOW)
+    compute_features(carried)
+
+    release = _held_fit(monkeypatch)
+    assert shell.load_project(carried) is not None
+    _press(qtbot, shell, 0, QtCore.Qt.Key.Key_Space)
+    release.set()
+    qtbot.waitUntil(lambda: not shell.ranker_busy, timeout=20000)
+    assert "Pre-sorted by the model of condition" in shell.ranker_panel.model_text
+    assert all(score is not None for score in shell.molecule_view.scores)
+
+
+def test_a_project_with_no_label_keeps_its_text(qtbot, shell, tmp_path) -> None:
+    project, _ = ranked_store(tmp_path, labeled=0)
+    _open(qtbot, shell, project.path)
+    assert shell.ranker_panel.model_text == (
+        "No model loaded: ranked.tether has no labeled molecules (human or provisional seed); "
+        "cannot train a quality ranker. The list is in file order."
+    )

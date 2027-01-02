@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 __all__ = [
     "COMPUTE_NOW",
     "RankerPanel",
+    "compute_unavailable",
     "flag_text",
     "path_label",
     "score_text",
@@ -78,16 +79,27 @@ _ACTION_TIPS = {
         "Seed this condition's model from the model of another condition. The drift advisory "
         "comes first."
     ),
+    "compute": COMPUTE_TIP,
 }
 
 
-def values_refusal(what: str, why: str, detail: str | None = None) -> RefusalMessage:
+def compute_unavailable(read_only_reason: str | None) -> str | None:
+    """Return why **Compute now** is off in a read-only project, else ``None`` (#2651)."""
+    return None if read_only_reason is None else f"the project is read-only: {read_only_reason}"
+
+
+def values_refusal(
+    what: str, why: str, detail: str | None = None, *, read_only: bool = False
+) -> RefusalMessage:
     """Return the refusal of an action that needs feature values some molecules lack (#1924).
 
     What to do is the action the Ranker and the Similar traces docks offer, **Compute now**.
-    ``detail`` is the technical cause, for the log.
+    It is off in a ``read_only`` project, which must be writable first (#2651). ``detail`` is
+    the technical cause, for the log.
     """
     todo = f"press {COMPUTE_NOW} to compute them"
+    if read_only:
+        todo = f"open the project when Tether can write it, then press {COMPUTE_NOW}"
     return RefusalMessage(what, why, todo, () if detail is None else (detail,))
 
 

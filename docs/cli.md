@@ -1736,14 +1736,41 @@ the first unfinished step again. It then runs every later step again, because th
 depend on its results. When no step is complete, as for a changed recipe, `--resume` starts from
 the first step.
 
+**A step that finds a problem.** Some commands finish with a result that has a problem. Alone,
+such a command says so on stderr and ends with its own exit code. As a step it ends as `failed`,
+and the recipe stops there. After the line of the step, `tether run` prints the same lines on
+stderr. These steps do this:
+
+- `correct run`, when Tether withheld a factor of at least one molecule. The project keeps the
+  corrections of the other molecules.
+- `map check`, when the map cannot register the movie.
+- `open-composition`, when a series cannot be drawn.
+- `open-composition`, when the plot cannot be drawn in corrected E or with rates in s⁻¹, as it was
+  saved.
+
+```text
+step 1/3 correct run: failed: corrections unavailable for cond-b: 2 molecule(s) stay at apparent E
+tether correct run: corrections unavailable for cond-b: a factor was withheld, so those molecules stay at apparent E. Load a donor-only sample, or enter a manual α and γ with their source: tether correct override PROJECT CONDITION --gamma G --alpha A --source TEXT
+```
+
+Correct the cause, and then use `--resume`. It starts again at that step. You can also keep the
+whole project at apparent E on purpose. Set the field `apparent_e_only` of the `correct run` step to
+`true`. Then run the changed recipe from its start.
+
 **A correction step that a person repaired.** A `correct run` step that failed can then never run
 again, because the pass refuses a project with manual or approved factors. So `--resume` counts
-the step as completed, and does not run the pass again, when both of these are true:
+the step as completed, and does not run the pass again, when all of these are true:
 
+- no molecule is at apparent E because of a withheld factor, in any condition,
 - the project records no correction failure,
-- a person stored a manual α and γ ([`tether correct override`](#tether-correct-override)) or an
-  approval of the factors ([`tether correct approve`](#tether-correct-approve)) after that failed
-  attempt.
+- after that failed attempt, a person stored a manual α and γ
+  ([`tether correct override`](#tether-correct-override)), approved the factors
+  ([`tether correct approve`](#tether-correct-approve)) or applied the approved version
+  ([`tether correct apply`](#tether-correct-apply)).
+
+So a manual α and γ for one condition does not let the recipe go on while another condition has a
+withheld factor. An approval alone does not correct the molecules that a withheld factor left at
+apparent E. Apply the version first.
 
 In each other case the step runs again. A run without `--resume` always runs the step. The output,
 and the plan of `--dry-run`, name the record, its person and its time:
@@ -1779,6 +1806,8 @@ warning: a.tif: registration RMS 0.812 px exceeds the 0.5 px gate (3 control poi
 These steps have such warnings:
 
 - `extract` and `import`: the registration is over its gate, or the halves look swapped.
+- `batch`: a stage kept a movie with a flag, for example because its registration is over the gate.
+  `tether batch` alone names the stage in its progress on stderr.
 - `batch`: the halves of a movie look swapped. `tether batch` alone says it in its report on
   stdout.
 - `deeplasi-import`: the warnings of each acquisition. The command alone says them in its report on
@@ -2066,8 +2095,8 @@ These rules apply to all the forms:
   `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
   `correct run` or `correct report`. The other five forms record a decision of a person, so a
-  recipe step cannot name them. A `correct run` step that corrects no molecule fails, for the
-  reason that `tether correct run` exits `5`. After an override or an approval,
+  recipe step cannot name them. A `correct run` step fails when `tether correct run` exits `3` or
+  `5`. When a person has corrected every condition with a withheld factor,
   [`tether run --resume`](#tether-run) goes on with the next step.
 
 **Exit codes:** `tether correct run` has codes `3` and `5` of its own. Its codes are in

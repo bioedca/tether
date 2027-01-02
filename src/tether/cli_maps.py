@@ -351,9 +351,20 @@ def map_check_warnings(_request: MapCheckRequest, result: MapCheckResult) -> lis
     return [f"  warning: {warning}; {state}" for warning in result.warnings]
 
 
+def map_check_problems(request: MapCheckRequest, result: MapCheckResult) -> list[str]:
+    """Return the line of a map that may not register the movie, here and in a recipe (#2654)."""
+    problem = result.problem()
+    if problem is None:
+        return []
+    return [f"tether map check: {request.map_path} cannot register {request.movie}: {problem}"]
+
+
 def run_map_check(args: argparse.Namespace) -> int:
     """Handle ``tether map check``: ``0`` usable, ``1`` not usable, ``2`` not readable."""
-    from tether.cli import _print_result_warnings  # noqa: PLC0415, PLC2701 - one rule (#2561)
+    from tether.cli import (  # noqa: PLC0415 - one rule (#2561, #2654)
+        _print_result_problems,  # noqa: PLC2701
+        _print_result_warnings,  # noqa: PLC2701
+    )
 
     try:
         request = map_check_request(args)
@@ -364,12 +375,7 @@ def run_map_check(args: argparse.Namespace) -> int:
     _print_result_warnings(request, result)
     if result.not_compared:
         print(f"  not compared: {', '.join(result.not_compared)}")
-    if not result.usable:
-        reasons = list(result.refusals) or ["the optics differ and are not confirmed"]
-        print(
-            f"tether map check: {args.map} cannot register {args.movie}: " + "; ".join(reasons),
-            file=sys.stderr,
-        )
+    if _print_result_problems(request, result):
         return 1
     print(f"Map {result.map_id} can register {args.movie}")
     return 0

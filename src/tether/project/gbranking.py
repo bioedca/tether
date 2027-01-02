@@ -187,6 +187,9 @@ class WeightedTrainingSet:
     sample_weight:
         ``(n_train,)`` ``float64`` per-row training weight — ``1.0`` for a human label, the decayed
         ``w₀/(1 + n_human)`` for a provisional prior ([`tether.ml.weighting`][]).
+    n_waiting:
+        The number of labels, human or provisional, that an extraction again carried to a new
+        trace generation and that no human has confirmed. They are not training rows (#2651).
     """
 
     molecule_ids: list[str]
@@ -194,6 +197,7 @@ class WeightedTrainingSet:
     X: np.ndarray
     y: np.ndarray
     sample_weight: np.ndarray
+    n_waiting: int = 0
 
     @property
     def n_train(self) -> int:
@@ -284,6 +288,16 @@ def _prepare(project: ProjectRef, w0: float) -> tuple[WeightedTrainingSet, Ranki
         X=data.X[idx],
         y=np.asarray(labels, dtype=bool),
         sample_weight=np.asarray(weights, dtype=np.float64),
+        n_waiting=sum(
+            int(code) != _UNCURATED or _to_str(key) in provisional_by_key
+            for mid, key, code in zip(
+                molecules["molecule_id"],
+                molecules["molecule_key"],
+                molecules["curation_label"],
+                strict=True,
+            )
+            if _to_str(mid) in pending
+        ),
     )
     return training, data
 
@@ -318,15 +332,47 @@ def weighted_training_set(
     return _prepare(project, w0)[0]
 
 
+#: Where the user confirms a carried label, by the names of the application's menu.
+_CONFIRM_IN = "Curation → Reconcile trace generations"
+
+
+def _refusal(training: WeightedTrainingSet, name: str) -> str | None:
+    """Return why ``training`` cannot fit a ranker, else ``None``.
+
+    It names the carried labels that wait: the user sees them in the list, and they do not train
+    (#2651).
+    """
+    n = training.n_waiting
+    some = "1 carried label" if n == 1 else f"{n} carried labels"
+    wait = "waits" if n == 1 else "wait"
+    if training.n_train == 0:
+        if n == 0:
+            return (
+                f"{name} has no labeled molecules (human or provisional seed); cannot train a "
+                "quality ranker"
+            )
+        return (
+            f"{name} has {some} that {wait} for confirmation, and no other label can train the "
+            f"ranker. Confirm {'it' if n == 1 else 'them'} in {_CONFIRM_IN}"
+        )
+    if 0 < training.n_good < training.n_train:
+        return None
+    # The words of train_quality_ranker, which refuses a single class too.
+    only = "accepted" if training.n_good else "rejected"
+    text = (
+        "quality ranker needs both accepted and rejected examples to learn a ranking; "
+        f"got only {only} labels"
+    )
+    return f"{text}. {some} {wait} for confirmation in {_CONFIRM_IN}" if n else text
+
+
 def _fit(training: WeightedTrainingSet, name: str) -> QualityRanker:
     """Fit the ranker on a weighted training set (accept = good), refusing an empty set loudly."""
     from tether.ml.gbranker import train_quality_ranker  # noqa: PLC0415
 
-    if training.n_train == 0:
-        raise ValueError(
-            f"{name} has no labeled molecules (human or provisional seed); cannot train a "
-            "quality ranker"
-        )
+    refusal = _refusal(training, name)
+    if refusal is not None:
+        raise ValueError(refusal)
     # An all-unit-weight set (the common human-only project with no priors) fits identically to the
     # unweighted model — pass sample_weight=None so behaviour is unchanged when nothing is seeded.
     weights = (
@@ -361,6 +407,11 @@ class ScoringInputs:
     project_name: str
     training: WeightedTrainingSet
     dataset: RankingDataset
+
+    @property
+    def refusal(self) -> str | None:
+        """Why [`score_inputs`][] would refuse the labels, else ``None`` (#2651). Fits nothing."""
+        return _refusal(self.training, self.project_name)
 
 
 def _scoring_inputs(project: ProjectRef, w0: float) -> ScoringInputs:

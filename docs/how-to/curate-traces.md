@@ -343,8 +343,12 @@ The ranker needs the feature values of the project, and at least one accept and 
 When it cannot fit, the list stays in file order, and the dock and the **Messages** panel say why.
 The status bar says it too, unless it keeps the result of an action, such as an added movie.
 
+The labels of a [movie that was extracted again](#after-a-movie-is-extracted-again) do not train
+the ranker until you confirm them. When no other label can train, the dock says how many labels
+wait and where to confirm them.
+
 When molecules have no feature values, the dock says how many have none. Click **Compute now**
-to compute them.
+to compute them. The button is off in a read-only project, and its tooltip says why.
 
 The computation runs as a job. The status bar shows its progress and a **Cancel** button. A
 cancel writes nothing. When the job ends, the ranker fits again. A search that is open in the
@@ -476,7 +480,17 @@ You can also select **Load model…** before that fit. If the model that you loa
 record, its next retrain records the seed. If it has one, it keeps its own, and the project keeps
 the record of your seed.
 
-The **Ranker** dock then marks the model "Seeded from" the other condition. It states the
+You can also [correct the condition](#name-the-conditions) after its model recorded the seed. The
+seed labels then go to the corrected condition, and the **Ranker** dock names the seed. Select
+**Retrain model**. The first model of the corrected condition records the same seed. If the
+corrected condition has a model with a seed record already, that model keeps its own. The project
+keeps the other record, and the dock says so.
+
+A seed from a development version before 27 December 2026 left no record in the project. After a
+correction, the dock does not name such a seed. Its record is only in the model file of the old
+condition.
+
+The **Ranker** dock marks the model "Seeded from" the other condition. It states the
 weight of each seed label now, and of all of them together. The weight changes with each label
 that you give. The mark stays while the seed labels together weigh at least one human label.
 After that, the dock says that the seed is now negligible.
@@ -1279,6 +1293,11 @@ change.
 
 A carried label does not train the quality ranker until you confirm it. An accept or a reject
 of the molecule confirms it too. `tether status` prints the counts of the three groups.
+
+With no model loaded and only carried labels, the list opens in file order. After you confirm the
+last one on this page, the ranker fits, and the list sorts one time. After an accept or a reject in
+the trace view, the list keeps its order. The **Ranker** dock then says when the labels can train
+the ranker.
 
 ## Curate while another curator holds the project
 

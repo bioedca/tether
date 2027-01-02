@@ -1109,6 +1109,7 @@ class ExtractionSection:
         self._stage_table.horizontalHeader().setStretchLastSection(True)
         self._stage_table.verticalHeader().setVisible(False)
         self._stage_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._stage_table.setTabKeyNavigation(False)  # Tab leaves the table (#2634)
         # Every stage shows, with no scroll bar of the table's own: the table is as tall as
         # its rows (#1947), and a long detail is cut, whole in its tooltip.
         header = self._stage_table.horizontalHeader()

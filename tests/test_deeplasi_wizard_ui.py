@@ -27,6 +27,8 @@ from pathlib import Path
 
 import pytest
 
+from _gui_harness import tab_stops
+
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
 _needs_qt = pytest.mark.skipif(not _HAS_QT, reason="pyqtgraph/PySide6 not installed")
 
@@ -852,3 +854,45 @@ def test_a_one_project_replaced_mid_run_shows_the_refusal(
     ]
     assert "1 failed" in _shown_text(dlg)
     assert pooled.read_bytes() == expected  # the replacement took no acquisition
+
+
+# --------------------------------------------------------------------------- #
+# the keyboard: Tab goes through each step and leaves its table (#2634)
+# --------------------------------------------------------------------------- #
+
+
+def _show_active(dlg, qtbot) -> None:
+    with qtbot.waitActive(dlg.dialog):
+        dlg.dialog.show()
+        dlg.dialog.activateWindow()
+
+
+def test_tab_and_shift_tab_leave_the_confirm_table_and_reach_its_lists(qapp, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    dlg = _dialog(qtbot, wizard=_mixed_wizard())
+    _show_active(dlg, qtbot)
+    table = _confirm_table(dlg)
+    stops = tab_stops(qtbot, table, QtCore.Qt.Key.Key_Tab)
+    assert tab_stops(qtbot, table, QtCore.Qt.Key.Key_Backtab) == stops[::-1]
+    # The controls in the cells come first, row by row, then what is below the table.
+    cells = [table.cellWidget(r, c) for r in range(table.rowCount()) for c in (1, 2, 3)]
+    cells = [cell for cell in cells if cell.isEnabled()]
+    assert sum(isinstance(cell, QtWidgets.QComboBox) for cell in cells) > table.rowCount()
+    assert stops[: len(cells)] == cells
+    assert _project_edit(dlg) in stops and _button(dlg, "Close") in stops
+
+
+def test_tab_and_shift_tab_leave_the_report_table(qapp, qtbot, tmp_path) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    dlg = _dialog(
+        qtbot, wizard=_mixed_wizard(), runner=lambda _plan, out, **_options: _fake_report(out)
+    )
+    dlg.set_output_dir(tmp_path)
+    assert dlg.run() is not None
+    _show_active(dlg, qtbot)
+    table = _report_table(dlg)
+    assert table.isVisible() and table.rowCount() == 2
+    for key in (QtCore.Qt.Key.Key_Tab, QtCore.Qt.Key.Key_Backtab):
+        assert _button(dlg, "Close") in tab_stops(qtbot, table, key)
