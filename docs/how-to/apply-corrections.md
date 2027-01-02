@@ -16,9 +16,10 @@ application.
 - The project file, here called `movie.tether`.
 - The desktop application. After an installer install, it starts with `tether-gui`. Open the
   project as in [Curate traces](curate-traces.md#1-open-the-project).
-- Estimated factors. A project made with `tether batch` has them, with the default settings. A
-  project made with `tether extract` has none yet. The application does not estimate α or γ, so
-  first run the script in [Estimate the factors with a script](#estimate-the-factors-with-a-script).
+- Estimated factors. The queue of the **Prepare** section and `tether batch` estimate α and γ with
+  the default settings ([Many movies at once](extract-traces.md#many-movies-at-once)).
+  **Extract…**, `tether extract` and `tether import` do not estimate them. After one of these, first
+  run the script in [Estimate the factors with a script](#estimate-the-factors-with-a-script).
 - Molecules whose **acceptor bleaches before their donor**. Each needs a good stretch of
   signal on each side of that moment. Tether measures α on the frames after the acceptor
   bleaches and before the donor does. It measures γ on the step where the acceptor bleaches.
@@ -426,9 +427,12 @@ figure shows.
 
 ## Estimate the factors with a script
 
-The application does not estimate α or γ. A project made with `tether batch` has them already. For
-a project made with `tether extract`, run the script on this section. Use the same script to run
-the estimates again with settings of your own.
+The queue of **Prepare** and `tether batch` estimate α and γ for you. Run the script in this
+section in two cases:
+
+- You extracted a movie with **Extract…**, `tether extract` or `tether import`. Its molecules have
+  no α and no γ yet.
+- You want to run the estimates again with settings of your own.
 
 Run it with the Python that came with Tether. At the default install locations, it is
 `~/tether/envs/tether/bin/python` on Linux and `~/Tether/envs/tether/bin/python` on macOS. On
