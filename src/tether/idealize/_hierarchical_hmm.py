@@ -215,7 +215,7 @@ def _path_weights(x, q: Distribution):
         - q.a / q.b * (x[:, None] - q.mean) ** 2
     )
     first, transition, stayed = _flatten(*map(_geometric_mean, q[4:]))
-    if min(first.min(), transition.min()) < SMALLEST_WEIGHT:
+    if not min(first.min(), transition.min()) >= SMALLEST_WEIGHT:  # also refuses NaN
         raise ValueError("prior_count is too small: the weight of a path step is almost zero")
     return log_density, first, transition, stayed
 
@@ -411,6 +411,8 @@ def fit_hierarchical_hmm(
     """
     if restarts < 1 or max_iterations < 1:
         raise ValueError("restarts and max_iterations must be at least 1")
+    if not all(0.0 < value < np.inf for value in (prior_beta, prior_a, prior_b, prior_count)):
+        raise ValueError("each value of the prior must be finite and above 0")
     x, offsets = join_traces(traces)
     prior = weak_prior(x, beta=prior_beta, a=prior_a, b=prior_b, count=prior_count)
     rng = np.random.default_rng(seed)

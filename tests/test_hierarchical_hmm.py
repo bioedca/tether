@@ -302,6 +302,13 @@ def test_a_fit_needs_one_restart_and_one_iteration(small, name):
         hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS | {name: 0})
 
 
+@pytest.mark.parametrize("name", list(PRIOR))
+@pytest.mark.parametrize("value", [0.0, -1.0, np.nan, np.inf])
+def test_a_prior_value_that_is_not_finite_and_above_zero_is_refused(small, name, value):
+    with pytest.raises(ValueError, match="finite and above 0"):
+        hhmm.fit_hierarchical_hmm(small, seed=1, **SETTINGS | {name: value})
+
+
 @pytest.mark.parametrize("count", [0.005, 0.001])
 def test_a_prior_count_whose_weights_underflow_is_refused(small, count):
     with pytest.raises(ValueError, match="prior_count is too small"):
