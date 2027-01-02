@@ -1244,6 +1244,9 @@ class NapariMoviePanel:
         if self._switcher is not None:
             self._switcher.deleteLater()
             self._switcher = None
+        # napari's status thread queues the text for the place of the pointer. What waits now
+        # arrives after the close, when napari's Window has no status bar to show it on (#2791).
+        self._viewer.events.status.disconnect(self._viewer.window._status_changed)
         self._viewer.close()
 
     def __enter__(self) -> NapariMoviePanel:

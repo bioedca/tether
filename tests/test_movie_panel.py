@@ -22,6 +22,7 @@ from __future__ import annotations
 import gc
 import importlib.util
 import sys
+import threading
 import weakref
 from pathlib import Path
 from types import SimpleNamespace
@@ -168,6 +169,29 @@ def test_panel_displays_movie_headless(qtbot) -> None:  # qtbot: ensure a QAppli
         native.resizeGL(40, 30)
         native.paintGL()
         assert drawn == []
+
+
+@pytest.mark.gui
+@_needs_napari
+@_needs_gl
+def test_a_status_that_waits_while_the_viewer_closes_raises_nothing(qtbot) -> None:
+    # napari works out the status of the pointer on a thread, and what the thread sent before the
+    # close arrives after it, when napari's Window has no Qt window any more (#2791).
+    from qtpy.QtCore import QCoreApplication  # noqa: PLC0415
+
+    with open_movie(FIXTURE) as reader, NapariMoviePanel() as panel:
+        panel.set_movie(reader)
+        viewer = panel.viewer
+        window = panel.qt_window  # held: Qt drops what waits for a window that is freed
+        sent = window.status_thread.status_and_tooltip_changed
+        thread = threading.Thread(target=sent.emit, args=(("waits", ""),))
+        thread.start()
+        thread.join()
+        assert viewer.status != "waits"
+    with qtbot.captureExceptions() as raised:
+        QCoreApplication.sendPostedEvents(window)
+    assert viewer.status == "waits"  # it did arrive after the close
+    assert raised == []
 
 
 @pytest.mark.gui
