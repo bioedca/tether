@@ -19,7 +19,8 @@ real window, and reads the store after it:
   window shows for its other writes;
 * a project whose molecules have no raw traces takes no movie, and the page says why;
 * a registration over its gate asks first, and writes nothing until the user accepts it;
-* a movie that the project holds gets a new trace generation, and its reconciliation opens.
+* a movie that the project holds gets a new trace generation, and its reconciliation opens;
+* feature values that were not computed are held as a warning, and no other result is (#2650).
 """
 
 from __future__ import annotations
@@ -677,6 +678,66 @@ def test_the_result_line_says_how_the_feature_values_went(shell, qtbot, monkeypa
     _wait(qtbot, shell)
     n = shell.molecule_list.count()
     assert page.result_label.text().endswith(f"Computed the feature values of {n} molecule(s)")
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["an add", "an extraction again"])
+def test_feature_values_that_fail_are_held_as_a_warning(
+    shell, qtbot, tmp_path, monkeypatch, again
+) -> None:
+    """As after an extraction into a new project (#2650), and only when they fail."""
+    from tether.gui.messages import Level
+    from tether.services import feature_values
+
+    def fails(*_args, **_kwargs):
+        raise ValueError("no trace is long enough")
+
+    page = shell.extraction
+    if again:
+        page.set_movie(tmp_path / _MOVIE_A)
+    shell.messages.acknowledge()
+
+    def run() -> list:
+        """Add the movie, and return each message that has the result line."""
+        before = len(shell.messages.history)
+        assert page.add_to_project() is True
+        _wait(qtbot, shell)
+        line = page.result_label.text()
+        return [m for m in shell.messages.history[before:] if m.text == line]
+
+    page._features_box.setChecked(True)
+    with monkeypatch.context() as patch:
+        patch.setattr(feature_values, "compute_feature_values", fails)
+        (failed,) = run()
+    assert failed.text.startswith("Extracted " if again else "Added ")
+    assert "Feature values not computed: no trace is long enough" in failed.text
+    assert failed.level is Level.WARNING
+    assert failed in shell.messages.held
+    # A later message takes its place in the status bar, and the window still holds it.
+    shell.messages.post("Closed the dialog")
+    assert failed in shell.messages.held
+    assert not shell.messages.dismiss_button.isHidden()
+
+    (computed,) = run()
+    assert "Computed the feature values of " in computed.text
+    assert computed.level is Level.INFO
+    assert computed not in shell.messages.held
+
+
+def test_a_result_without_a_fault_is_a_normal_message_whatever_the_file_is_called(
+    shell, qtbot, tmp_path
+) -> None:
+    """The level is not read from a file name (#2650)."""
+    from tether.gui.messages import Level
+
+    movie = _movie_b(tmp_path)
+    page = shell.extraction
+    page.set_movie(movie.rename(movie.with_name("lost, not failed.tif")))
+    assert page.add_to_project() is True
+    _wait(qtbot, shell)
+    line = page.result_label.text()
+    assert line.startswith("Added lost, not failed.tif to ")
+    (message,) = (m for m in shell.messages.history if m.text == line)
+    assert message.level is Level.INFO
 
 
 # --- a registration over its gate (#351) ----------------------------------------------------

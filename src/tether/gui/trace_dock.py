@@ -160,6 +160,9 @@ __all__ = [
     "INTENSITY_MODE_LABELS",
     "KEEP_ZOOM_TEXT",
     "NO_CORRECTION_TEXT",
+    "NO_FRAME_TIME_TEXT",
+    "NO_MOVIE_TIME_TEXT",
+    "NO_TRACE_TIME_TEXT",
     "OUTSIDE_WINDOW_TEXT",
     "RESET_VIEW_TEXT",
     "START_WINDOW_TEXT",
@@ -253,6 +256,20 @@ NO_CORRECTION_TEXT = "No valid correction for this molecule: showing apparent E"
 IDEALIZATION_HIDDEN_TEXT = "Idealized path hidden: its states were fitted on apparent E"
 #: Why the corrected side is off before the dock is told a correction state (#362).
 UNREAD_STATE_TEXT = "corrected E needs an approved correction, and no correction state is known"
+#: Why **Time axis in seconds** is off (#2625): no trace shows, the shown molecule has no movie
+#: to carry a frame time (an analysis-only import, or a project subset, which leaves the movies
+#: out), or its movie has no verified frame time.
+NO_TRACE_TIME_TEXT = (
+    "Not available: no trace is shown. Select a molecule in the list, or extract the traces of "
+    "a movie in Prepare."
+)
+NO_MOVIE_TIME_TEXT = (
+    "Not available: this molecule has no movie in the project, so its frame time is not known."
+)
+NO_FRAME_TIME_TEXT = (
+    "Not available: the frame time of this movie is missing or not verified. Enter it and "
+    "confirm it under Open project, in the Import dock of Prepare."
+)
 
 #: What the grey shade on the time-series panels marks (#364).
 OUTSIDE_WINDOW_TEXT = "Outside the analysis window: frames the analysis does not read (grey shade)"
@@ -768,9 +785,10 @@ class TraceDock:
 
     Above the plots sit two checkboxes: **Time axis in seconds** and **Corrected E**, the
     apparent/corrected toggle (#362). The second is off until [`set_corrected_refusal`][]
-    says the corrected view is available; [`gate_efficiency`][] hands it to the shell's
-    requirement gate instead. Beside them, the **Intensity** switch chooses the intensity
-    panel's display, **Relative**, **Normalized** or **ND-Raw** ([`set_intensity_mode`][], #364).
+    says the corrected view is available. [`gate_time_axis`][] and [`gate_efficiency`][] hand
+    the two to the shell's requirement gate, which says why one is off. Beside them, the
+    **Intensity** switch chooses the intensity panel's display, **Relative**, **Normalized**
+    or **ND-Raw** ([`set_intensity_mode`][], #364).
 
     Layout is a three-row pyqtgraph grid. The intensity time-series (top-left) sits
     over the FRET time-series (middle-left, x-linked), each with its marginal
@@ -859,7 +877,9 @@ class TraceDock:
         toggles = QtWidgets.QHBoxLayout()
         self._time_checkbox = QtWidgets.QCheckBox("Time axis in seconds")
         self._time_checkbox.setChecked(self._time_mode == "seconds")
-        self._time_checkbox.setEnabled(False)  # enabled once a trace with frame_time loads
+        # Off until a trace with a frame_time shows; _sync_time_checkbox says why (#2625).
+        self._time_checkbox.setEnabled(False)
+        self._time_gate: Any | None = None
         self._time_checkbox.toggled.connect(self._on_time_checkbox_toggled)
         toggles.addWidget(self._time_checkbox)
         self._efficiency_checkbox = QtWidgets.QCheckBox("Corrected E")
@@ -1782,11 +1802,7 @@ class TraceDock:
         else:
             self._crosscorr, self._crosscorr_message = None, None
 
-        # The seconds toggle is only meaningful when a frame_time is known.
-        self._time_checkbox.blockSignals(True)
-        self._time_checkbox.setEnabled(trace.frame_time is not None)
-        self._time_checkbox.setChecked(self.time_mode == "seconds")
-        self._time_checkbox.blockSignals(False)
+        self._sync_time_checkbox()
 
         last = trace.n_frames - 1
         self._cursor_frame = 0 if self._cursor_frame is None else min(self._cursor_frame, last)
@@ -1804,11 +1820,43 @@ class TraceDock:
         if self._trace is None:
             raise RuntimeError("set_trace before its frame time")
         self._trace = replace(self._trace, frame_time=frame_time)
+        self._sync_time_checkbox()
+        self._render()
+
+    def gate_time_axis(self, require: Callable[..., Any], has_movie: Callable[[str], bool]) -> Any:
+        """Hand the **Time axis in seconds** checkbox to the shell's gate and return it (#2625).
+
+        ``require`` is [`TetherShell.require`][tether.gui.shell.TetherShell.require]. The
+        checkbox needs an open project, then a shown trace whose movie has a verified frame
+        time (FR-WORKFLOW-4, #898, #941). ``has_movie`` says whether the open project records the
+        movie of an id: only such a movie has a frame time to confirm. From then on the gate
+        owns its enabled state, tooltip and accessible description.
+        """
+        from tether.gui.requirements import PROJECT_OPEN
+
+        self._time_gate = require(
+            self._time_checkbox, PROJECT_OPEN, rule=lambda: self._time_axis_rule(has_movie)
+        )
+        return self._time_gate
+
+    def _time_axis_rule(self, has_movie: Callable[[str], bool]) -> str | None:
+        """Why the shown trace has no seconds axis, or ``None`` when it has one."""
+        if self._trace is None:
+            return NO_TRACE_TIME_TEXT
+        if self._trace.frame_time is not None:
+            return None
+        movie_id = self._trace.movie_id
+        return NO_FRAME_TIME_TEXT if movie_id and has_movie(movie_id) else NO_MOVIE_TIME_TEXT
+
+    def _sync_time_checkbox(self) -> None:
+        """Turn the seconds checkbox on or off for the shown trace, and check the axis in use."""
+        if self._time_gate is not None:
+            self._time_gate.recheck()
+        else:
+            self._time_checkbox.setEnabled(self.seconds_available)
         self._time_checkbox.blockSignals(True)
-        self._time_checkbox.setEnabled(frame_time is not None)
         self._time_checkbox.setChecked(self.time_mode == "seconds")
         self._time_checkbox.blockSignals(False)
-        self._render()
 
     def connect_window_edge(self, callback: Callable[[int, int], object]) -> None:
         """Call ``callback(bound, frame)`` when the mouse moved an edge of the window (#1956).
@@ -1862,9 +1910,7 @@ class TraceDock:
         if mode not in ("seconds", "frames"):
             raise ValueError(f"mode must be 'seconds' or 'frames', got {mode!r}")
         self._time_mode = mode
-        self._time_checkbox.blockSignals(True)
-        self._time_checkbox.setChecked(self.time_mode == "seconds")
-        self._time_checkbox.blockSignals(False)
+        self._sync_time_checkbox()
         if self._trace is not None:
             self._render()
 
@@ -2130,6 +2176,7 @@ class TraceDock:
         self._calibration = None
         self._cursor_frame = None
         self._sync_window_actions()
+        self._sync_time_checkbox()
         for line in (
             *self._window_lines,
             *self._window_grips,

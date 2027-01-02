@@ -512,11 +512,68 @@ def send_event(
         )
 
 
-_TRANSITION_LOCKS: dict[str, threading.RLock] = {}
+class _TransitionLock:
+    """The reentrant lock that serializes the transitions of one project file.
+
+    A thread that already has the lock of another project does not wait for this one. When a
+    second thread holds it, the acquire raises [`LockError`][tether.project.lock.LockError].
+    Two threads that each write one project inside a write of the other one would otherwise
+    wait for each other with no end (#2482).
+    """
+
+    _held = threading.local()  # .keys: the projects whose lock this thread has, oldest first
+
+    def __init__(self, key: str) -> None:
+        self._key = key
+        self._lock = threading.RLock()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        """Take the lock, as the acquire of ``threading.RLock`` does."""
+        held = self._held.__dict__.setdefault("keys", [])
+        if not blocking or all(key == self._key for key in held):
+            taken = self._lock.acquire(blocking, timeout)
+        else:
+            taken = self._lock.acquire(blocking=False)
+            if not taken:
+                from tether.project.lock import LockError  # noqa: PLC0415
+
+                raise LockError(
+                    f"another thread writes to {os.path.basename(self._key)}, and this thread "
+                    f"is in the middle of a write to {os.path.basename(held[-1])}"
+                )
+        if taken:
+            held.append(self._key)
+        return taken
+
+    def release(self) -> None:
+        """Release the lock once."""
+        self._lock.release()
+        self._held.keys.remove(self._key)
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.release()
+
+
+_TRANSITION_LOCKS: dict[str, _TransitionLock] = {}
 _TRANSITION_LOCKS_GUARD = threading.Lock()
 
 
-def _transition_lock(path: str | Path) -> threading.RLock:
+def _reset_transition_locks() -> None:
+    """Drop the inherited locks after a fork: a thread that holds one is not in the child."""
+    global _TRANSITION_LOCKS, _TRANSITION_LOCKS_GUARD  # noqa: PLW0603
+
+    _TRANSITION_LOCKS = {}
+    _TRANSITION_LOCKS_GUARD = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):  # pragma: no branch - platform capability
+    os.register_at_fork(after_in_child=_reset_transition_locks)
+
+
+def _transition_lock(path: str | Path) -> _TransitionLock:
     """Return the lock that serializes the transitions of the project file at ``path``.
 
     The writer lock excludes other processes, not other threads that share one project, and
@@ -525,7 +582,7 @@ def _transition_lock(path: str | Path) -> threading.RLock:
     """
     key = os.path.realpath(path)
     with _TRANSITION_LOCKS_GUARD:
-        return _TRANSITION_LOCKS.setdefault(key, threading.RLock())
+        return _TRANSITION_LOCKS.setdefault(key, _TransitionLock(key))
 
 
 def _send_event_held(

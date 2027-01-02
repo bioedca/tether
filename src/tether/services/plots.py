@@ -47,6 +47,13 @@ section, ``save-composition`` and ``open-composition`` show ([`rate_refusal`][])
 ``rate_unit`` chooses the unit: ``"frame"`` draws a rate per frame although the frame time is
 verified, and ``"s"``, when it is given, refuses the plot rather than draw it per frame.
 
+**A probability per frame** (#2669). The transition-probability histogram
+([`PER_FRAME_PLOTS`][]) has no time axis and no rate, but each of its values is the probability
+of one frame, so it depends on the frame time. It reads the frame times by the same rule, and its
+numbers never change with them. Series or movies with different frame times are refused. With no
+verified frame time the plot is drawn, and the outcome warns that the length of the frame is not
+known.
+
 **Apparent or corrected E** (#362). The FRET-efficiency histograms ([`EFFICIENCY_PLOTS`][])
 can pool corrected E in place of apparent E: the corrected side of the application's
 apparent/corrected toggle. [`compose_plot`][] takes ``efficiency`` and draws corrected E only
@@ -143,6 +150,7 @@ __all__ = [
     "FULL_LENGTH",
     "HEATMAP_COVERAGE",
     "INTERVAL_PLOTS",
+    "PER_FRAME_PLOTS",
     "PLOTS",
     "PRESET_TITLES",
     "RATE_PLOTS",
@@ -248,7 +256,8 @@ class PlotSpec:
     has a time axis or a rate, else ``None`` (#376). ``efficiency_choice`` says the plot can
     be drawn in corrected E as well as apparent E (#362); every other plot pools apparent E
     only. ``code`` is the plot's code in the PRD, such as ``B2``, or ``None``: no message and no
-    figure shows it (#2142).
+    figure shows it (#2142). ``per_frame`` says that the plot draws a probability per frame, so it
+    needs one frame time although its function takes none (#2669).
     """
 
     id: str
@@ -260,6 +269,12 @@ class PlotSpec:
     time_keyword: str | None = None
     efficiency_choice: bool = False
     code: str | None = None
+    per_frame: bool = False
+
+    @property
+    def reads_frame_times(self) -> bool:
+        """Whether [`compose_plot`][] needs the frame times of the movies for this plot."""
+        return self.time_keyword is not None or self.per_frame
 
     def state_defaults(self) -> dict[str, int]:
         """Return the state options of this plot with the value the section starts from."""
@@ -356,6 +371,8 @@ class SeriesFrameTime:
     function's ``1.0`` default. ``movie_ids`` are the movies the series' molecules come from,
     sorted. ``given`` is ``False`` when the caller passed no frame times at all, and
     ``per_frame`` is ``True`` when the setting ``rate_unit`` asked for frames (#941).
+    ``probability`` is ``True`` for a plot of [`PER_FRAME_PLOTS`][]: it has no time axis, and
+    ``dt`` is the length of the frame that its probabilities are of (#2669).
     """
 
     label: str
@@ -363,25 +380,43 @@ class SeriesFrameTime:
     movie_ids: tuple[str, ...]
     given: bool = True
     per_frame: bool = False
+    probability: bool = False
 
     @property
     def source(self) -> str:
         """Where ``dt`` came from, in the words an export's provenance records."""
+        if self.dt is not None and not self.movie_ids:
+            return "the series reads no molecule; the verified frame time of the other series"
         if self.dt is not None:
             return "verified frame time of the series' movies (#911 record)"
         if self.per_frame:
             return "rates per frame were chosen; drawn in frames"
+        drawn = "the length of a frame is not known" if self.probability else "drawn in frames"
         if not self.given:
-            return "no frame times were given; drawn in frames"
+            return f"no frame times were given; {drawn}"
         if not self.movie_ids:
-            return "no movie is linked to the series' molecules; drawn in frames"
-        return "the series' movies have no verified frame time; drawn in frames"
+            return f"no movie is linked to the series' molecules; {drawn}"
+        return f"the series' movies have no verified frame time; {drawn}"
+
+    def words(self) -> str:
+        """Return the words beside the series' N in the status line and in ``tether plot``."""
+        if self.dt is not None:
+            return f"{self.dt:g} s per frame"
+        return "frame time not verified" if self.probability else "in frames"
 
     def record(self) -> dict[str, Any]:
-        """Return the provenance record: the ``dt`` used, its unit, its source and the movies."""
+        """Return the provenance record: the ``dt`` used, its unit, its source and the movies.
+
+        A probability per frame has the key ``probability_unit`` in place of ``time_unit``.
+        """
+        unit = (
+            {"probability_unit": "per frame"}
+            if self.probability
+            else {"time_unit": "s" if self.dt is not None else "frame"}
+        )
         return {
             "dt": self.dt,
-            "time_unit": "s" if self.dt is not None else "frame",
+            **unit,
             "source": self.source,
             "movie_ids": list(self.movie_ids),
         }
@@ -434,10 +469,12 @@ class PlotOutcome:
     the renderer refuses after the counts were made, so each series still shows what it left
     out (#1485). ``warnings`` holds what the section shows with the figure: the
     model-Gaussian overlay drawn over a cohort with stale members, a time plot drawn in frames
-    for want of a verified frame time, and a series that leaves out the molecules of an analysis
-    set that are in other projects. ``frame_times`` holds one [`SeriesFrameTime`][]
-    per series, in the same order, when the plot is one of [`TIME_PLOTS`][], and is empty
-    otherwise. ``molecules`` holds one [`SeriesMolecules`][] per series, in the same order,
+    for want of a verified frame time, a probability per frame whose frame time is not verified,
+    and a series that leaves out the molecules of an analysis set that are in other projects.
+    ``frame_times`` holds one [`SeriesFrameTime`][]
+    per series, in the same order, when the plot is one of [`TIME_PLOTS`][] or
+    [`PER_FRAME_PLOTS`][], and is empty otherwise. ``molecules`` holds one
+    [`SeriesMolecules`][] per series, in the same order,
     when a figure was drawn. ``settings`` holds the display settings the figure was drawn
     with, the defaults included ([`setting_defaults`][], #1975). ``rate_refusal`` says why a
     plot of [`RATE_PLOTS`][] cannot be drawn in s⁻¹ now, and is ``None`` when it can (#941).
@@ -481,7 +518,8 @@ class PlotOutcome:
         ``series``. When each series reads its own fit, ``model`` in its record describes that
         fit, and there is no ``model_name`` (#2225). For a plot with a time axis or a rate
         ([`TIME_PLOTS`][]), each series record also carries ``frame_time``: the ``dt`` it was
-        drawn with, its unit and its source ([`SeriesFrameTime.record`][], #376). A plot drawn
+        drawn with, its unit and its source ([`SeriesFrameTime.record`][], #376). A plot of
+        [`PER_FRAME_PLOTS`][] carries it too, for the frame of its probabilities. A plot drawn
         with rejected molecules records ``include_rejected: true`` (#643); the default, rejected
         left out, records nothing. Pass it as the ``parameters`` of
         [`export_figure`][tether.analysis.plot_export.export_figure].
@@ -923,6 +961,7 @@ PLOTS: tuple[PlotSpec, ...] = (
         _render_transition_prob,
         ("init_state", "final_state"),
         code="B3",
+        per_frame=True,
     ),
     _spec(
         "population_state_number",
@@ -937,6 +976,9 @@ _BY_ID: dict[str, PlotSpec] = {spec.id: spec for spec in PLOTS}
 
 #: The plots with a time axis or a rate, which take their ``dt`` from the movies (#376).
 TIME_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.time_keyword)
+
+#: The plots that draw a probability per frame, so they need one frame time too (#2669).
+PER_FRAME_PLOTS: frozenset[str] = frozenset(spec.id for spec in PLOTS if spec.per_frame)
 
 #: The plots that draw a rate: in s⁻¹ with a verified frame time, else per frame (#941).
 RATE_PLOTS: frozenset[str] = frozenset({"population_dwell_times"})
@@ -2108,6 +2150,7 @@ def _default_footer(
     model_name: str | None,
     rate_unit: str | None,
     fits: Sequence[LayerFit] = (),
+    frame_time: float | None = None,
 ) -> str:
     """Return the default footer of a figure (#946, [`tether.analysis.footer`][])."""
     from tether.analysis import footer  # noqa: PLC0415
@@ -2128,6 +2171,8 @@ def _default_footer(
             correction_version=applied_correction_version(project) if corrected else None,
             interval=interval,
             rate_unit=rate_unit,
+            per_frame=spec.per_frame,
+            frame_time=frame_time if spec.per_frame else None,
             model_type=model_type,
             n_states=n_states,
             fits=fits,
@@ -2153,6 +2198,12 @@ def _seconds(dt: float | None) -> str:
     return "no verified frame time" if dt is None else f"{dt:g} s per frame"
 
 
+#: Why a plot of `PER_FRAME_PLOTS` with two frame times is refused (#2669).
+_NOT_COMPARABLE = (
+    "A transition probability is per frame, so values at different frame times cannot be compared"
+)
+
+
 def _resolve_frame_times(
     spec: PlotSpec,
     project: str | PathLike[str],
@@ -2167,11 +2218,15 @@ def _resolve_frame_times(
     Returns one [`SeriesFrameTime`][] per series and ``None``, or the reason the plot is
     refused: a series whose movies have different frame times (one with none counts as
     different, and so do molecules with no linked movie), or series whose frame times differ
-    from each other, since one figure has one time axis. Nothing is averaged and no default
-    is put in its place (#376).
+    from each other, since one figure has one time axis, or one length of the frame that its
+    probabilities are of (#2669). In a plot of probabilities, a series that reads no molecule
+    takes the frame time of the others. Nothing is averaged and no default is put in its place
+    (#376).
     """
+    per_frame = spec.per_frame
     if frame_times is None:
-        return tuple(SeriesFrameTime(e.label, None, (), given=False) for e in series), None
+        none = (SeriesFrameTime(e.label, None, (), False, probability=per_frame) for e in series)
+        return tuple(none), None
     resolved: list[SeriesFrameTime] = []
     movies = _series_movies(project, series, model_name, include_rejected=include_rejected)
     for entry, movie_ids in zip(series, movies, strict=True):
@@ -2181,19 +2236,30 @@ def _resolve_frame_times(
             listed = ", ".join(
                 f"{m or 'molecules with no movie'}: {_seconds(v)}" for m, v in values.items()
             )
+            why = (
+                _NOT_COMPARABLE
+                if per_frame
+                else "Times and rates are not averaged across frame times"
+            )
             return tuple(resolved), (
                 f"{spec.title} cannot be drawn for {entry.label!r}: its molecules come from "
-                f"movies with different frame times ({listed}). Times and rates are not "
-                "averaged across frame times; make one selection for each frame time."
+                f"movies with different frame times ({listed}). {why}; make one selection for "
+                "each frame time."
             )
         dt = distinct.pop() if distinct else None
-        resolved.append(SeriesFrameTime(entry.label, dt, tuple(filter(None, movie_ids))))
-    if len({entry.dt for entry in resolved}) > 1:
-        listed = ", ".join(f"{e.label!r}: {_seconds(e.dt)}" for e in resolved)
+        linked = tuple(filter(None, movie_ids))
+        resolved.append(SeriesFrameTime(entry.label, dt, linked, probability=per_frame))
+    # A series that reads no molecule has no probability to compare, so it refuses nothing.
+    compared = [e for e, used in zip(resolved, movies, strict=True) if used or not per_frame]
+    if len({entry.dt for entry in compared}) > 1:
+        listed = ", ".join(f"{e.label!r}: {_seconds(e.dt)}" for e in compared)
+        why = f". {_NOT_COMPARABLE}" if per_frame else ", and one figure has one time axis"
         return tuple(resolved), (
-            f"{spec.title} cannot be drawn: its series have different frame times ({listed}), "
-            "and one figure has one time axis. Draw each frame time in its own plot."
+            f"{spec.title} cannot be drawn: its series have different frame times ({listed}){why}. "
+            "Draw each frame time in its own plot."
         )
+    if per_frame and compared:
+        resolved = [replace(entry, dt=compared[0].dt) for entry in resolved]
     return tuple(resolved), None
 
 
@@ -2296,10 +2362,19 @@ def rate_refusal(
 
 
 def _frame_warnings(frame_times: Sequence[SeriesFrameTime]) -> tuple[str, ...]:
-    """Say once which series of a time plot are drawn in frames, for want of a frame time."""
+    """Say once which series have no verified frame time, and what that means for the plot."""
     labels = [repr(entry.label) for entry in frame_times if entry.dt is None]
     if not labels:
         return ()
+    if any(entry.probability for entry in frame_times):
+        one = len(labels) == 1
+        names = labels[0] if one else f"{', '.join(labels[:-1])} and {labels[-1]}"
+        return (
+            f"{names} {'has' if one else 'have'} no verified frame time, so "
+            f"{'its' if one else 'their'} transition probabilities are per frame of an unknown "
+            "length. Do not compare them with those of another frame time. Confirm the frame time "
+            "on the Import dock, and the figure then names it.",
+        )
     if len(labels) == 1:
         which, it = f"{labels[0]} has no verified frame time, so its times", "it"
     else:
@@ -2389,7 +2464,9 @@ def compose_plot(
     differ, or series that differ from each other, are refused with the reason in
     ``missing``. The setting ``rate_unit`` chooses frames for a plot of [`RATE_PLOTS`][], or
     refuses one that cannot be drawn in s⁻¹ (#941). Without ``frame_times`` every series is
-    drawn in frames, and its record says no frame times were given.
+    drawn in frames, and its record says no frame times were given. A plot of
+    [`PER_FRAME_PLOTS`][] follows the same rule for the frame of its probabilities, whose
+    numbers never change: with no verified frame time it is drawn with a warning (#2669).
 
     Each series is computed by the entry's population function with its selection as
     ``molecule_keys``, its ``include_stale`` passed through to a function that reads a model
@@ -2496,7 +2573,7 @@ def compose_plot(
         )
     resolved: tuple[SeriesFrameTime, ...] = ()
     per_frame_only: str | None = None
-    if spec.time_keyword is not None:
+    if spec.reads_frame_times:
         try:
             resolved, refusal = _resolve_frame_times(
                 spec,
@@ -2625,6 +2702,8 @@ def compose_plot(
         _name_and_color(figure, plot_id, series, results)
         if fits:
             _plot_export()._note_fits(figure, _panel_axes(figure)[0], fits)
+        if spec.per_frame:
+            _plot_export()._note_frame_time(figure, dt)
         if found:
             from tether.analysis.interval_plot import draw_intervals  # noqa: PLC0415
 
@@ -2661,6 +2740,7 @@ def compose_plot(
         model_name=model_name,
         rate_unit=drawn_with.get("rate_unit"),
         fits=fits,
+        frame_time=dt,
     )
     _plot_export().set_figure_footer(figure, footer, drawn_with["footer"])
     _plot_export()._set_display(

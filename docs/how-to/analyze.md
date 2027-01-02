@@ -62,7 +62,8 @@ The **Analyze** section draws each population plot of Tether. It has three parts
 - **Plot settings** — the bins, the limits of the axes and the other settings of the plot. See
   [Change how a plot looks](#change-how-a-plot-looks-and-read-its-values).
 - The figure. It is the same figure that an export writes. Its background and text take the
-  colors of the window theme. An exported file always has black text on white.
+  colors of the window theme. In a dark theme, the error bars over replicates are also less
+  transparent. An exported file always has black text on white.
   Under the figure, the population line says what each series holds and how many of its
   molecules the plot draws.
 
@@ -254,7 +255,8 @@ A message then says so.
 
 Under each plot, a footer says what the figure shows, so that you can publish it as it is. It
 gives the FRET efficiency, the replicates, the error bars, the state model and the Tether version.
-For dwell times, it also gives the unit of the rates.
+For dwell times, it also gives the unit of the rates. For transition probabilities, it gives the
+frame time.
 For example:
 
 ```text
@@ -408,6 +410,29 @@ A plot of movies with different frame times is refused, in both units. Draw each
 own plot. Molecules with no linked movie have no frame time. Tether refuses to mix them with
 molecules that have a verified one.
 
+### Transition probabilities are per frame
+
+**Transition-probability histogram** draws, for each molecule, the probability to go from one
+state to another in one frame. So the value depends on the frame time.
+
+For example, a molecule has the states 0, 0, 1, 1, 0 in frames of 50 ms. Then P(0 → 1) is 0.5.
+Sampled every 100 ms, the same molecule has the states 0, 1, 0. Then P(0 → 1) is 1. So two values
+at different frame times can differ with no difference in the kinetics.
+
+The plot needs one frame time for all its molecules. It follows these rules:
+
+- **One verified frame time.** The plot is drawn. The line under the title, the footer and the
+  provenance file give the frame time.
+- **Different frame times.** The plot is refused, and the reason names each frame time. This
+  applies to two layers, and to the movies of one layer. Molecules with a verified frame time
+  beside molecules without one are refused too. Draw each frame time in its own plot.
+- **No verified frame time.** The plot is drawn, with a warning above it. The frames then have an
+  unknown length, so do not compare the values with those of another movie.
+  [Confirm the frame time](#rates-in-s1-or-per-frame) to remove the warning.
+
+The frame time never changes a value of the plot. Tether does not convert the probabilities to
+rates.
+
 ### Stale fits
 
 A fit is *stale* for a molecule when the molecule's inputs changed after the fit. A new α or γ
@@ -443,12 +468,16 @@ The better fix is to [fit the stale molecules again](idealize.md#after-you-chang
 
 1. Click **Export figure…** under **Layers** and the plot settings. The button is off while the
    section shows no figure, and its tooltip gives the reason.
-2. Choose a folder and a name. Tether proposes a name from the project and the plot. It starts in
-   the folder of the project, or of your last figure.
-3. If files with that name exist, Tether names them all and asks before it replaces them. On
-   macOS, the save dialog also asks if the name that you give has an ending.
-4. Give each figure its own name. Tether deletes nothing, so the CSV files of an earlier figure
-   with the same name stay. The new provenance file does not describe them. Tether names these
+2. In **Destination**, give a folder and a name, or click **Browse…** to choose them. Tether
+   proposes a name from the project and the plot. It starts in the folder of the project, or of
+   your last figure.
+3. To get the numbers behind the figure too, check **Also save the data (CSV)**. The box is off
+   each time the dialog opens.
+4. Click **Export**. If files with that name exist, Tether names them all and asks before it
+   replaces them. On macOS, the save dialog of **Browse…** also asks if the name that you give
+   has an ending.
+5. Give each figure its own name. Tether deletes nothing, so the CSV files of an earlier figure
+   with the same name can stay. The new provenance file does not describe them. Tether names these
    files in the question and after the export.
 
 A name such as `movie-dwell-time-survival` gives four files:
@@ -457,7 +486,8 @@ A name such as `movie-dwell-time-survival` gives four files:
 - `movie-dwell-time-survival.png`, for a slide.
 - `movie-dwell-time-survival.provenance.json`, which records what the figure shows. For each
   series it gives the parameters of the plot. A plot that reads a fit also records the model and
-  the choice about stale fits. A plot with a time axis records the frame time and its source.
+  the choice about stale fits. A plot with a time axis records the frame time and its source. The
+  transition-probability histogram records them too, and says that its probability is per frame.
 
 The files hold the plot, the series, the colors and the limits that you see. Their size does not
 follow the window: a figure of one panel is 6.4 × 4.8 inches. A very long footer makes it higher.
@@ -465,12 +495,23 @@ A `matplotlibrc` file on the computer changes neither the files nor the figure i
 Each file has the [footer](#the-footer-of-the-figure) under the plot. The last line gives the kind
 of plot and the time.
 
-Tether writes all four files or none. A large heatmap can take some
+With **Also save the data (CSV)** checked, the CSV files are in the same folder as the figure:
+
+- `movie-dwell-time-survival.csv` holds the points that the plot shows.
+- Some plots have more tables, each in its own file. This plot adds
+  `movie-dwell-time-survival.model.csv` for the fitted curve and
+  `movie-dwell-time-survival.fit.csv` for the rates.
+
+The message under the button names each CSV file, and the provenance file lists them. Each CSV file
+starts with `#` lines that name the project, the provenance file and the unit of each column.
+[The numbers behind a figure](../reference/exports.md#the-numbers-behind-a-figure) describes the
+columns.
+
+Tether writes all the files or none. A large heatmap can take some
 seconds. **Open folder** shows the files.
 
 The export reads the figure and writes nothing to the project, so it stores no result snapshot
-there. It does not write the numbers behind the figure. To get those as CSV files, use `data_csv=True` in
-[the script below](#2-make-and-save-all-three-plots).
+there.
 
 ### Save the composition and open it again
 
@@ -645,7 +686,8 @@ The band shows technical variation only. For an interval over replicates, see
 [Add error bars over replicates](#5-add-error-bars-over-replicates).
 
 [Plot export](../reference/exports.md#4-plot-export-pdf-svg-png) describes the files.
-To also save the numbers each figure shows, add `data_csv=True` to an `export_figure` call.
+To also save the numbers each figure shows, add `data_csv=True` to an `export_figure` call. It
+writes the same files as **Also save the data (CSV)** in the application.
 `histogram.csv` then holds the bins, the counts and the confidence band. A dwell plot adds
 `dwell-state-N.model.csv` for its fitted curve and `dwell-state-N.fit.csv` for its rates.
 [The numbers behind a figure](../reference/exports.md#the-numbers-behind-a-figure) lists every

@@ -12,14 +12,15 @@ PowerShell forms), so a reader who followed that page got the bootstrap ``python
 their own. The same instruction had been typed twice, and the two copies disagreed.
 
 The fix gives the instruction one home, the optional PATH section of install step 4, and the
-command-line page links to it. Step 4 itself opens a terminal where ``tether`` works without the
-PATH edit (the Windows "Tether Command Prompt", or the launcher's full path; #666).
+command-line page and the README link to step 4 (#591). Step 4 itself opens a terminal where
+``tether`` works without the PATH edit (the Windows "Tether Command Prompt", or the launcher's
+full path; #666).
 This module guards both halves:
 
 * no page under ``docs/`` and no line of ``README.md`` writes a ``PATH`` value in which the
   Tether ``bin`` folder comes before the existing ``PATH`` (``$PATH``, ``${PATH}``,
   ``$env:PATH``, ``%PATH%`` or ``[Environment]::GetEnvironmentVariable("PATH", …)``);
-* ``docs/cli.md`` carries no ``PATH`` command of its own and links to that section.
+* ``docs/cli.md`` and ``README.md`` carry no ``PATH`` command of their own and link to step 4.
 
 The match is on the *text* of a command, so it is a model of the forms the pages use, not a
 shell parser. The self-tests below pin it on the exact lines #585 removed and on the append
@@ -104,7 +105,7 @@ def test_prepend_forms_are_caught(line: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        # The append forms install step 4 and the README use, which must stay legal.
+        # The append forms of install step 4 and of the README before #591, which stay legal.
         "echo 'export PATH=\"$PATH:$HOME/tether/bin\"' >> ~/.bashrc",
         "echo 'export PATH=\"$PATH:$HOME/Tether/bin\"' >> ~/.zshrc",
         '  [Environment]::GetEnvironmentVariable("Path", "User") '
@@ -144,6 +145,14 @@ def test_cli_page_links_to_install_step_4_instead_of_repeating_it() -> None:
         "docs/cli.md sets PATH itself again; link to install step 4 instead (#585)."
     )
     assert f"]({INSTALL_PATH_SECTION})" in text
+
+
+def test_the_readme_links_to_install_step_4_instead_of_repeating_it() -> None:
+    text = README.read_text(encoding="utf-8")
+    assert not _SETS_PATH.search(text), (
+        "README.md sets PATH itself again; link to install step 4 instead (#591)."
+    )
+    assert "](docs/install.md#4-open-a-terminal-where-tether-works)" in text
 
 
 def test_install_step_4_works_without_a_path_edit_on_every_system() -> None:

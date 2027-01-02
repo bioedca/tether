@@ -69,6 +69,7 @@ __all__ = [
     "error_text",
     "export_message",
     "export_plot",
+    "figure_data_files",
     "figure_files",
     "figure_stem",
     "files_left_behind",
@@ -448,6 +449,21 @@ def figure_files(out_stem: str | os.PathLike[str]) -> tuple[Path, ...]:
     return tuple(stem.with_name(stem.name + ending) for ending in _FIGURE_ENDINGS)
 
 
+def figure_data_files(outcome: PlotOutcome, out_stem: str | os.PathLike[str]) -> tuple[Path, ...]:
+    """Return the CSV files that [`export_plot`][] adds at ``out_stem`` with ``data_csv``.
+
+    The plot decides which tables there are: ``<stem>.csv``, and ``<stem>.<name>.csv`` for each
+    further one. An ``outcome`` with no figure has none. Nothing is written.
+    """
+    from tether.analysis.plot_data import data_tables, table_path
+    from tether.analysis.plot_export import _PLOTTED_ATTR
+
+    if outcome.figure is None:
+        return ()
+    tables = data_tables(getattr(outcome.figure, _PLOTTED_ATTR))
+    return tuple(table_path(Path(out_stem), table.name) for table in tables)
+
+
 def files_left_behind(
     out_stem: str | os.PathLike[str], written: Iterable[Path]
 ) -> tuple[Path, ...]:
@@ -545,9 +561,9 @@ def export_plot(
 
     The files are written to a temporary folder beside the destination and then moved into
     place, so a failed export leaves the earlier files as they were. Files with the same names
-    are replaced: ask first ([`figure_files`][]), or pass ``overwrite=False``. Another file of
-    an earlier export stays, and the provenance file does not describe it:
-    [`files_left_behind`][] names such files.
+    are replaced: ask first ([`figure_files`][], and [`figure_data_files`][] with ``data_csv``),
+    or pass ``overwrite=False``. Another file of an earlier export stays, and the provenance file
+    does not describe it: [`files_left_behind`][] names such files.
 
     Raises
     ------
@@ -825,7 +841,7 @@ def _export_composition(
         series,
         model_name=composition.model_name,
         states=dict(composition.states),
-        frame_times=_verified_frame_times(project) if spec.time_keyword else None,
+        frame_times=_verified_frame_times(project) if spec.reads_frame_times else None,
         efficiency=composition.efficiency,
         include_rejected=composition.include_rejected,
         settings=dict(composition.settings),

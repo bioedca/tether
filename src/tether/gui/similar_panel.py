@@ -277,6 +277,14 @@ class SimilarPanel:
         """The result ``QTableWidget``."""
         return self._table
 
+    def set_compute_unavailable(self, reason: str | None) -> None:
+        """Turn **Compute now** on (``None``), or off with ``reason`` as its tooltip (#2651)."""
+        from tether.gui.ranker_panel import COMPUTE_TIP
+
+        button = self._empty.button
+        button.setEnabled(reason is None)
+        button.setToolTip(COMPUTE_TIP if reason is None else f"Not available: {reason}")
+
     def rows(self) -> list[tuple[str, ...]]:
         """Return the cells of each result row, in the order of [`COLUMNS`][]."""
         table = self._table

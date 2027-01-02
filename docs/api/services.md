@@ -101,6 +101,8 @@ It needs no write access to `bioedca/tether`.
 
 ::: tether.services.scan_compare
 
+::: tether.services.scan_report
+
 ::: tether.services.snapshots
 
 ::: tether.services.snapshots_read

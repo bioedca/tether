@@ -155,6 +155,7 @@ def test_every_dialog_of_the_gui_has_a_guide() -> None:
     # Every module that builds a dialog is read, so a new one cannot slip past.
     assert {module for module, _ in titles} >= {
         "about",
+        "analysis_section",
         "category_editor",
         "conditions",
         "corrections",
@@ -808,6 +809,59 @@ def test_the_analyze_hint_leaves_the_notices_free(hinted, qtbot, tmp_path, proje
         assert page.rect().contains(card.geometry()), width
         other.hide()
         qtbot.waitUntil(lambda before=before: card.y() == before, timeout=2000)
+
+
+def _under(card, page, widgets) -> list[str]:
+    """Each of ``widgets`` that ``card`` covers, in whole or in part."""
+    return [
+        widget.accessibleName() or getattr(widget, "text", widget.objectName)()
+        for widget in widgets
+        if _on_page(widget, page).intersects(card.geometry())
+    ]
+
+
+@pytest.mark.parametrize("section_id", ["prepare", "curate", "analyze"])
+def test_a_hint_leaves_the_first_controls_free(hinted, qtbot, tmp_path, section_id) -> None:
+    """#2649: on a small screen too, and when a project opens under the card."""
+    from pyqtgraph.Qt import QtWidgets
+
+    from test_shell_basics import _store
+
+    project = _store(tmp_path)
+    shell = hinted()
+    _shown(shell, qtbot)
+    shell.set_section(section_id)
+    page, card = shell.section_stack, shell.hint_card
+
+    def controls() -> list:
+        """What the first steps need: on Prepare the movie, the views and the two actions."""
+        buttons = page.currentWidget().findChildren(QtWidgets.QAbstractButton)
+        if section_id != "prepare":
+            fields = page.currentWidget().findChildren(QtWidgets.QComboBox)
+            return [widget for widget in (*buttons, *fields) if widget.isVisible()]
+        names = {"Choose…", *shell.extraction.view_names, "&Preview", "&Extract…"}
+        first = [b for b in buttons if b.text() in names and b.isVisible()]
+        assert {b.text() for b in first} == names
+        fields = page.currentWidget().findChildren(QtWidgets.QLineEdit)
+        return [*first, *(f for f in fields if f.accessibleName() == "Movie file")]
+
+    def check() -> None:
+        for width, height in ((1000, 700), (1366, 768), (1440, 900)):
+            shell.window.resize(width, height)
+            qtbot.waitUntil(lambda: _under(card, page, controls()) == [], timeout=2000)
+            assert page.rect().contains(card.geometry()), width
+
+    check()
+    if section_id == "prepare":
+        # A long message makes the bar of the two actions taller, and the card goes up with it.
+        before = card.y()
+        shell.extraction.action_bar.setMinimumHeight(150)
+        qtbot.waitUntil(lambda: card.y() < before, timeout=2000)
+        assert _under(card, page, controls()) == []
+    else:
+        assert shell.load_project(project.path) is not None
+        assert shell.hint_card is card and len(controls()) > 4
+        check()
 
 
 @pytest.mark.parametrize("section_id", ["analyze", "curate", "prepare"])

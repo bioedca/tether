@@ -30,7 +30,8 @@ three steps:
    ([`tether.services.ranking.read_retrain`][]), so the model file keeps the seed's provenance.
    The project holds the [`SeedRecord`][tether.ml.persistence.SeedRecord] until a model is saved
    with it ([`tether.project.pending_seeds`][]), so a first fit that does not finish can be done
-   in a later session (#1992, ADR-0182).
+   in a later session (#1992, ADR-0182). The project keeps the record after that, for the first
+   model of the condition that a correction takes the labels to (#2464).
 
 **The seed mark.** [`seed_weight_now`][] gives the current weight of the provisional labels of
 the condition and their total. The model area marks the model "seeded from <condition>" while
@@ -60,10 +61,11 @@ from tether.services.base import CommandFailed, RequestRefused
 from tether.services.ranking import _counted, _stored_minute
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Sequence
 
     from tether.ml.drift import DriftReport, FeatureDrift
     from tether.ml.persistence import PortableRankerModel, SeedRecord
+    from tether.project.pending_seeds import ConditionSeed
     from tether.services.ranking import ModelSession
 
 __all__ = [
@@ -590,15 +592,15 @@ def write_seed_held(
     )
 
 
-def waiting_seeds(path: str | Path) -> dict[str, SeedRecord]:
-    """Return the seed of each condition that waits for a saved model to record it (#1992).
+def waiting_seeds(path: str | Path) -> dict[str, tuple[ConditionSeed, ...]]:
+    """Return the seeds that the next fit of each condition can record (#1992, #2464).
 
-    It is [`pending_seeds`][tether.project.pending_seeds.pending_seeds] of the project at
-    ``path``, for the application.
+    It is [`condition_seeds`][tether.project.pending_seeds.condition_seeds] of the project at
+    ``path``, for the application: [`pending_seed_text`][] says what a model lacks.
     """
-    from tether.project.pending_seeds import pending_seeds  # noqa: PLC0415
+    from tether.project.pending_seeds import condition_seeds  # noqa: PLC0415
 
-    return pending_seeds(path)
+    return condition_seeds(path)
 
 
 def prior_keys(project_path: str | Path) -> frozenset[str]:
@@ -702,27 +704,41 @@ def seed_summary(model: PortableRankerModel, weight: SeedWeight) -> str:
     )
 
 
-def pending_seed_text(record: SeedRecord | None, model: PortableRankerModel | None) -> str:
-    """Return the line of the model area about the condition's waiting seed ``record`` (#1992).
+def pending_seed_text(
+    seeds: Sequence[ConditionSeed] | None, model: PortableRankerModel | None
+) -> str:
+    """Return the line of the model area about the first of ``seeds`` that ``model`` lacks.
 
-    ``""`` when no seed waits, or when ``model`` has this record already. A model with another
-    seed record keeps its own, and the line says that the project keeps this one.
+    ``seeds`` are those of the condition ([`waiting_seeds`][]; #1992, #2464). ``""`` when there
+    is none, or when ``model`` has the record of each. A model with another seed record keeps its
+    own, and the line says that the project keeps this one.
     """
-    if record is None:
+    own = None if model is None else model.seed
+    for seed in seeds or ():
+        record = seed.record
+        if own is None or (own.timestamp, own.source_sha256) != (
+            record.timestamp,
+            record.source_sha256,
+        ):
+            break
+    else:
         return ""
     head = (
         f"A seed from condition {record.source_condition} ({Path(record.source_path).name}, by "
         f"{record.labeler} at {_stored_minute(record.timestamp)})"
     )
-    own = None if model is None else model.seed
-    if own is None:
+    if own is not None:
+        return (
+            f"{head} is not in this model, which has a seed record of its own. The project keeps "
+            "the record."
+        )
+    if seed.waiting:
         # The words of the button: the fit that ranks an opened project records no seed.
         return f"{head} is not in a model yet: the next Retrain model that finishes records it."
-    if (own.timestamp, own.source_sha256) == (record.timestamp, record.source_sha256):
-        return ""
+    # Also the line of a model file that nobody has loaded, which can have the record already.
     return (
-        f"{head} is not in this model, which has a seed record of its own. The project keeps "
-        "the record."
+        f"{head} gave this condition provisional labels. Retrain model records the seed, unless "
+        "the model has a seed record already."
     )
 
 

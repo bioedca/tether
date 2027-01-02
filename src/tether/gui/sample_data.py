@@ -36,6 +36,7 @@ __all__ = [
     "SAMPLE_FOLDER",
     "SAMPLE_NAME",
     "SAMPLE_SHA256",
+    "SAMPLE_SIZE",
     "PlacedSample",
     "SampleDataError",
     "bundled_sample",
@@ -51,6 +52,8 @@ SAMPLE_DIR: Final = "sample"
 SAMPLE_NAME: Final = "tutorial_movie.tif"
 #: The SHA-256 of the movie: the documentation's copy and the installed copy both have it.
 SAMPLE_SHA256: Final = "b8d709273cd14d8df6e4bf40776e4fc8d97bab89125c9dd0735211562af3c19f"
+#: The size of the movie in bytes: a file of another size is not the movie.
+SAMPLE_SIZE: Final = 157_674
 #: The folder that the action proposes, in the user's documents folder.
 SAMPLE_FOLDER: Final = "Tether sample"
 
@@ -237,10 +240,16 @@ def _ask_folder(parent: Any, documents: Path) -> Path | None:  # pragma: no cove
 
 
 def _already_there(documents: Path) -> Path | None:
-    """Return the proposed folder when it holds the movie already, so nothing is to be asked."""
+    """Return the proposed folder when it holds the movie already, so nothing is to be asked.
+
+    The window waits for this, so a file of another size, which can be large, is not read.
+    """
     folder = default_folder(documents)
+    movie = folder / SAMPLE_NAME
     try:
-        held = hashlib.sha256((folder / SAMPLE_NAME).read_bytes()).hexdigest()
+        if movie.stat().st_size != SAMPLE_SIZE:
+            return None
+        held = hashlib.sha256(movie.read_bytes()).hexdigest()
     except OSError:
         return None
     return folder if held == SAMPLE_SHA256 else None

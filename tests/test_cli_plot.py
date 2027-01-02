@@ -61,6 +61,7 @@ MODEL = "vbconhmm"
 E_PLOT = "population_apparent_e_histogram"
 STATES_PLOT = "population_state_number"
 DWELL = "population_dwell_times"
+PROBABILITY = "population_transition_prob_histogram"
 WHEN = "2026-01-01T00:00:00+00:00"
 
 _HAS_QT = all(importlib.util.find_spec(m) is not None for m in ("pyqtgraph", "PySide6"))
@@ -265,6 +266,32 @@ def test_the_frame_time_comes_from_the_movies_and_a_mix_is_refused(one, tmp_path
     out = tmp_path / "mixed.svg"
     assert main(["plot", composition, "-o", str(out)]) == 1
     assert "different frame times" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_a_probability_per_frame_needs_one_frame_time(one, tmp_path, capsys) -> None:
+    """The transition-probability histogram has no time axis, and the rule holds (#2669)."""
+    from tether.project.movie_metadata import confirm_frame_time, set_frame_time
+
+    composition = _saved(one, PROBABILITY)
+    assert main(["plot", composition, "-o", str(tmp_path / "unknown.svg")]) == 0
+    printed = capsys.readouterr()
+    (warning,) = [line for line in printed.err.splitlines() if "frame time" in line]
+    assert "per frame of an unknown length" in warning and "in seconds" not in warning
+    assert "molecule(s) read" in printed.out and "frame time not verified" in printed.out
+
+    for movie in ("mov-1", "mov-2"):
+        set_frame_time(one, movie, 0.1)
+        confirm_frame_time(one, movie)
+    assert main(["plot", composition, "-o", str(tmp_path / "known.svg")]) == 0
+    printed = capsys.readouterr()
+    assert "0.1 s per frame" in printed.out and "frame time" not in printed.err
+
+    set_frame_time(one, "mov-2", 0.05)
+    confirm_frame_time(one, "mov-2")
+    out = tmp_path / "mixed.svg"
+    assert main(["plot", composition, "-o", str(out)]) == 1
+    assert "mov-1: 0.1 s per frame, mov-2: 0.05 s per frame" in capsys.readouterr().err
     assert not out.exists()
 
 
@@ -727,6 +754,31 @@ def test_a_recipe_prints_the_warnings_of_both_commands(with_linked_set, tmp_path
     assert printed.err.splitlines() == alone
 
 
+def test_a_recipe_stops_at_a_composition_that_cannot_be_drawn(one, tmp_path, capsys) -> None:
+    # #2654: in the words of the command alone, and --resume starts again at that step.
+    composition = _saved(one)
+    away = one.with_name("away.tether")
+    one.rename(away)
+    assert main(["open-composition", composition]) == 1
+    alone = capsys.readouterr().err
+    assert f"the project {one} cannot be found" in alone
+    step = {"command": "open-composition", "version": 1, "fields": {"path": composition}}
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(
+        json.dumps({"format": "tether-recipe", "version": 1, "steps": [step, step]}),
+        encoding="utf-8",
+    )
+    for resume in ([], ["--resume"]):
+        assert main(["run", str(recipe), *resume]) == 1
+        out, err = capsys.readouterr()
+        assert out.startswith("step 1/2 open-composition: failed: ") and out.count("step ") == 1
+        assert err.startswith(alone + "tether run: a step failed;")
+
+    away.rename(one)
+    assert main(["run", str(recipe), "--resume"]) == 0
+    assert capsys.readouterr().out.count("open-composition: done") == 2
+
+
 # --- the files, the exit codes and the printed text ---------------------------------------------
 
 
@@ -834,6 +886,8 @@ def test_the_window_names_the_files_of_an_earlier_figure_that_stay(
 ) -> None:
     from pyqtgraph.Qt import QtWidgets
 
+    from tether.gui.analysis_section import FigureExportDialog
+
     out = tmp_path / "out"
     out.mkdir()
     assert main(["plot", _saved(one), "-o", str(out / "fig.pdf"), "--data-csv"]) == 0
@@ -843,9 +897,7 @@ def test_the_window_names_the_files_of_an_earlier_figure_that_stay(
     section.set_project(one)
     assert section.open_composition(_saved(one, STATES_PLOT)) is not None
     asked, answers = [], [getattr(QtWidgets.QMessageBox.StandardButton, a) for a in ("No", "Yes")]
-    monkeypatch.setattr(
-        QtWidgets.QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(out / "fig"), "")
-    )
+    monkeypatch.setattr(FigureExportDialog, "ask", lambda _dialog: (out / "fig", False))
     monkeypatch.setattr(
         QtWidgets.QMessageBox, "question", lambda *a: asked.append(a[2]) or answers[len(asked) - 1]
     )

@@ -977,6 +977,12 @@ class MapCheckResult:
     optics_confirmed: bool
     movie_pixel_size_um: float | None
 
+    def problem(self) -> str | None:
+        """Return why the map may not register the movie, or ``None`` when it may (#2654)."""
+        if self.usable:
+            return None
+        return "; ".join(self.refusals) or "the optics differ and are not confirmed"
+
 
 def run_check(request: MapCheckRequest) -> MapCheckResult:
     """Run the reuse check on the map and the movie of *request*.

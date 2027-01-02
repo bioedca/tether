@@ -316,7 +316,7 @@ def _dwell(analysis: DwellTimeAnalysis, time_unit: str | None = None) -> dict[st
 
 
 def _transition_prob(hist: TransitionProbHistogram) -> dict[str, _Spec]:
-    probability = "dimensionless (transition probability per molecule)"
+    probability = "dimensionless (transition probability per frame, one value for each molecule)"
     unit = _value_unit(hist.density)
     tables: dict[str, _Spec] = {
         MAIN_TABLE: (

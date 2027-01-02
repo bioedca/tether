@@ -30,6 +30,8 @@ The first text of the dock follows the scores too (#2440):
    that kept its order. With no score it claims no sort. It goes to the dock only.
    The status bar and the line of a retrain claim no sort either, and **File order** and **Go to
    recommended** stay off while no trace has a score (#2527).
+   When the dock drops a condition's model whose file is gone, the text says that the scores are
+   those of a model that is no longer loaded, and the order stays (#2455).
 
 The controls and the records follow the sessions (#1897):
 
@@ -42,7 +44,8 @@ The controls and the records follow the sessions (#1897):
 14. A model lock that cannot be released is tried again, and the window still closes. **Load
     model…** of that file tries it too, so **Retrain model** is on after the first load that can
     release the lock. Before that, the dock says that Tether itself still has the lock, until the
-    retry of the window releases it and the model in use takes it (#2529).
+    retry of the window releases it and the model in use takes it (#2529). The retry includes the
+    lock of a file that **Load model…** refused, and a take that fails after the release (#2580).
 
 All tests run headless over real ``.tether`` stores and the real Conditions window.
 """
@@ -755,6 +758,87 @@ def test_a_load_that_gives_no_score_claims_no_sort(qtbot, shell, tmp_path) -> No
     assert shell.file_order_box.isEnabled()  # the earlier scores still sort the list
 
 
+def _refuse_changed_file(shell, path: Path) -> None:
+    """Replace the model file by another version, and have a retrain refused for it (#2386)."""
+    path.write_bytes(b"the version of another session")
+    assert shell.finish_movie(), shell.status_message
+    assert not shell.retrain_model()
+    assert "changed after it was loaded" in shell.ranker_panel.condition_model_text
+
+
+@pytest.mark.parametrize("how", ["load", "retrain"])
+def test_the_scores_of_a_dropped_model_are_named(qtbot, shell, tmp_path, how) -> None:
+    """The file changed, a retrain was refused, and the file is deleted (#2455)."""
+    from tether.services.ranking import model_scores
+    from tether.services.ranking_reject import model_identity
+
+    project, _ = ranked_store(tmp_path)
+    movies = _column(project.path, "movie_id")
+    first, second = dict.fromkeys(movies)
+    path = _model_file(tmp_path)
+    chosen = path.read_bytes()
+    _open(qtbot, shell, project.path)
+    _select(shell, movies.index(first))
+    assert shell.load_model_file(path), shell.status_message
+    cid = _loaded(shell)
+    _select(shell, movies.index(second))  # each of its scores is of the loaded model
+    _refuse_changed_file(shell, path)
+    loaded = f"the model of condition {cid}."
+    assert loaded in shell.ranker_panel.model_text  # the file is there: the model is in use
+    order, scores = shell.list_store_rows, _scores(shell)
+    badges = shell.recommended_store_rows
+    assert badges
+
+    path.unlink()
+    _select(shell, movies.index(second) + 1)
+
+    assert shell.model_sessions[cid].model is None
+    assert "No model loaded" in shell.ranker_panel.condition_model_text
+    gone = f"a model that is no longer loaded (scores of condition {cid})"
+    text = shell.ranker_panel.model_text
+    assert text.startswith(f"Pre-sorted by {gone}. Model fitted on the 12"), text
+    assert loaded not in text
+    assert shell.list_store_rows == order and _scores(shell) == scores
+    assert shell.recommended_store_rows == badges
+
+    # The next model gives new scores, and the dock names it. A retrain makes a first model.
+    _select(shell, movies.index(first))
+    if how == "load":
+        path.write_bytes(chosen)
+    _new_model(qtbot, shell, how, path)
+    text = shell.ranker_panel.model_text
+    assert text.startswith(f"Pre-sorted by {loaded[:-1]}") and "no longer loaded" not in text, text
+    row = movies.index(second)
+    model = shell.model_sessions[cid].model
+    assert _scores(shell)[row] == model_scores(model, shell._presort_read)[row]
+    assert _names_model({model_identity(shell._presort_fit, row)}, model)
+
+
+def test_the_dock_names_the_dropped_model_beside_a_loaded_one(qtbot, shell, tmp_path) -> None:
+    """Only the condition whose file is gone is named as having no model loaded (#2455)."""
+    project, one, other = _two_conditions(tmp_path)
+    movies = _column(project.path, "movie_id")
+    _open(qtbot, shell, project.path)
+    for cid in (one, other):
+        _select(shell, _column(project.path, "condition_id").index(cid))
+        assert shell.finish_movie(), shell.status_message  # Retrain model is for this movie now
+        _retrain(qtbot, shell)
+    _open(qtbot, shell, project.path)  # each model scores its movie from the start
+    _select(shell, movies.index("mov-2"))
+    path = Path(shell.model_sessions[other].path)
+    _refuse_changed_file(shell, path)
+    both = f"Pre-sorted by the model of condition {one}, {other}."
+    assert shell.ranker_panel.model_text.startswith(both), shell.ranker_panel.model_text
+    path.unlink()
+    _select(shell, movies.index("mov-2") + 1)
+    assert shell.ranker_panel.model_text.startswith(
+        f"Pre-sorted by the model of condition {one} and a model that is no longer loaded "
+        f"(scores of condition {other})."
+    ), shell.ranker_panel.model_text
+    shell.file_order_box.setChecked(True)  # the other user of this text says it too
+    assert "no longer loaded" in shell.ranker_panel.model_text
+
+
 def _order_controls(shell) -> tuple[object, ...]:
     """What the window says about the order of the list and about the recommended rows."""
     box, action = shell.file_order_box, shell._act_go_recommended
@@ -1262,3 +1346,173 @@ def test_another_session_that_took_the_waiting_lock_is_named(
     finally:
         share["away"] = False
         assert lock.release(path, taken)
+
+
+def _refused_load_leaves_a_lock(qtbot, shell, tmp_path, share, monkeypatch, why: str) -> Path:
+    """Retrain, then load another file that is refused while no lock can be released.
+
+    ``why`` is the reason of the refusal. Returns the refused file, whose lock is left.
+    """
+    from dataclasses import replace
+
+    from tether.project import lock
+    from tether.services import ranking
+
+    project, _ = ranked_store(tmp_path)
+    (cid,) = set(_column(project.path, "condition_id"))
+    _open(qtbot, shell, project.path)
+    _select(shell, 0)
+    _retrain(qtbot, shell)
+    used = shell.model_sessions[cid]
+    chosen = tmp_path / "chosen.tethermodel"
+    chosen.write_bytes(used.path.read_bytes())
+    with monkeypatch.context() as bad:
+        if why == "cannot be read":
+            chosen.write_bytes(b"not a model")
+        elif why == "cannot score this project":
+
+            def model_scores(model, read):
+                raise ValueError("other features")
+
+            bad.setattr(ranking, "model_scores", model_scores)
+        else:  # the file is replaced after the window looked at its condition (#644)
+            from tether.ml.persistence import load_model, save_model
+            from tether.project.model_artifact import artifact_sha256
+
+            model = load_model(chosen, expected_sha256=artifact_sha256(chosen))
+            save_model(replace(model, condition_id="another"), chosen)
+            bad.setattr(shell, "_foreign_model", lambda path, cid: False)
+        share["away"] = True
+        assert not shell.load_model_file(chosen)
+    assert "Load model refused" in shell.status_message and why in shell.status_message
+    assert shell.model_sessions[cid] is used  # the model in use stays, with its lock
+    assert used.owner and used.unavailable is None
+    _assert_model_buttons(shell, None, "retrain")
+    assert lock.read_lock(chosen) is not None
+    assert shell.lock_release_pending
+    return chosen
+
+
+@pytest.mark.parametrize(
+    "why", ["cannot be read", "is the model of condition", "cannot score this project"]
+)
+def test_the_lock_of_a_refused_load_is_released_later(
+    qtbot, shell, tmp_path, share, monkeypatch, why
+) -> None:
+    from tether.project import lock
+
+    chosen = _refused_load_leaves_a_lock(qtbot, shell, tmp_path, share, monkeypatch, why)
+    shell._retry_session_release()  # the timer's slot, while the share is still away
+    assert shell.lock_release_pending
+
+    share["away"] = False
+    shell._retry_session_release()
+    assert lock.read_lock(chosen) is None
+    assert not shell.lock_release_pending
+    (used,) = shell.model_sessions.values()
+    assert used.owner
+
+
+@pytest.mark.parametrize("then", ["load", "close"])
+def test_a_refused_load_keeps_no_lock_from_a_load_or_after_the_window(
+    qtbot, shell, tmp_path, share, monkeypatch, then
+) -> None:
+    from tether.project import lock
+
+    chosen = _refused_load_leaves_a_lock(
+        qtbot, shell, tmp_path, share, monkeypatch, "cannot be read"
+    )
+    (used,) = shell.model_sessions.values()
+    share["away"] = False
+    if then == "load":  # before the timer tries the release again
+        chosen.write_bytes(used.path.read_bytes())
+        assert shell.load_model_file(chosen), shell.status_message
+        (session,) = shell.model_sessions.values()
+        assert session is not used and session.owner and session.unavailable is None
+        _assert_model_buttons(shell, None, "retrain")
+        shell._retry_session_release()  # it leaves the new session its lock
+        assert session.owner and lock.read_lock(chosen) is not None
+    else:
+        shell.close()
+        assert lock.read_lock(chosen) is None and lock.read_lock(used.path) is None
+    assert not shell.lock_release_pending
+
+
+@pytest.mark.parametrize("found_by", ["load", "retry"])
+@pytest.mark.parametrize("then", ["taken", "named"])
+def test_a_lock_that_cannot_be_taken_after_its_release_is_tried_again(
+    qtbot, shell, tmp_path, share, monkeypatch, found_by, then
+) -> None:
+    from tether.project import lock, model_artifact
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away again")
+
+    cid, path = _leave_a_lock(qtbot, shell, tmp_path, share, monkeypatch, "lost")
+    if found_by == "retry":
+        assert shell.load_model_file(path)
+    share["away"] = False
+    with monkeypatch.context() as away:
+        away.setattr(model_artifact, "model_writer", refused)
+        if found_by == "load":
+            assert shell.load_model_file(path)
+        for _ in range(2):  # the timer's slot
+            shell._retry_session_release()
+            session = shell.model_sessions[cid]
+            assert lock.read_lock(path) is None and not session.owner
+            assert session.unavailable == (
+                "the model's lock cannot be taken: the share is away again"
+            )
+            assert session.unavailable in shell.ranker_panel.condition_model_text
+            _assert_model_buttons(shell, session.unavailable, "retrain")
+            assert shell.lock_release_pending
+
+    taken = None
+    if then == "named":
+        kim = lock.LockIdentity(host="lab-2", user="kim", pid=1)
+        taken = lock.acquire(path, identity=kim)
+    try:
+        shell._retry_session_release()
+        assert not shell.lock_release_pending
+        assert session.owner is (then == "taken")
+        if then == "taken":
+            assert session.unavailable is None
+            _assert_model_buttons(shell, None, "retrain")
+        else:
+            assert session.unavailable.startswith("kim@lab-2 holds the model's lock")
+            assert session.unavailable in shell.ranker_panel.condition_model_text
+            _assert_model_buttons(shell, session.unavailable, "retrain")
+    finally:
+        if taken is not None:
+            assert lock.release(path, taken)
+
+
+def test_a_refused_load_of_the_file_that_the_model_in_use_waits_for(
+    qtbot, shell, tmp_path, share, monkeypatch
+) -> None:
+    from tether.project import lock, model_artifact
+
+    def refused(*args, **kwargs):
+        raise OSError("the share is away again")
+
+    cid, path = _leave_a_lock(qtbot, shell, tmp_path, share, monkeypatch, "lost")
+    share["away"] = False
+    with monkeypatch.context() as away:
+        away.setattr(model_artifact, "model_writer", refused)
+        assert shell.load_model_file(path)
+    session, model = shell.model_sessions[cid], path.read_bytes()
+    assert session.take_pending
+
+    path.write_bytes(b"not a model")
+    share["away"] = True
+    assert not shell.load_model_file(path)  # it took the lock, and cannot release it
+    path.write_bytes(model)
+    shell._retry_session_release()
+    assert shell.model_sessions[cid] is session and not session.owner
+    assert "holds the model's lock" not in session.unavailable  # not this window's own name
+
+    share["away"] = False
+    shell._retry_session_release()
+    assert session.owner and session.unavailable is None
+    assert lock.read_lock(path) is not None
+    assert not shell.lock_release_pending
