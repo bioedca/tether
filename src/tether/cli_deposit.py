@@ -16,6 +16,10 @@ Each form's parser names its command in the namespace attribute [`PACKAGE_ROUTE`
 [`publish`][tether.services.deposit.publish] with the deposit id that the person types, so
 no recipe can publish (card B3). A publication cannot be undone.
 
+``tether deposit token`` is not a registered command either (#956): it keeps, tests or removes
+the token of one site, and no recipe may do that. It asks for the token at a prompt that does
+not show it. It refuses a token that is given as an argument, and its error never repeats it.
+
 ``--sandbox`` sends to the sandbox site, a test that is never a publication; without it,
 each deposit form sends to the production site. The first line of each deposit form names
 the site, and so does each error. The token is read as #954 says, and no output holds it.
@@ -77,6 +81,7 @@ __all__ = [
     "add_deposit_publish_parser",
     "add_deposit_reconcile_parser",
     "add_deposit_status_parser",
+    "add_deposit_token_parser",
     "add_deposit_upload_parser",
     "add_package_check_parser",
     "add_package_create_parser",
@@ -92,6 +97,7 @@ __all__ = [
     "run_deposit_publish",
     "run_deposit_reconcile",
     "run_deposit_status",
+    "run_deposit_token",
     "run_deposit_upload",
     "run_package_check",
     "run_package_create",
@@ -119,10 +125,17 @@ _GROUPS = {
     ),
 }
 _ROUTE = {"package": PACKAGE_ROUTE, "deposit": DEPOSIT_ROUTE}
+#: The forms with no registered command, so no recipe can run them.
+_UNREGISTERED = (("deposit", "publish"), ("deposit", "token"))
+_TOKEN_ACTIONS = ("store", "test", "remove")
 
 _SANDBOX_HELP = (
     "send to the sandbox site (sandbox.zenodo.org), a test that is never a publication; "
     "without it, the production site (zenodo.org)"
+)
+_TOKEN_SITE_HELP = (
+    "the token of the sandbox site (sandbox.zenodo.org); without it, of the production site "
+    "(zenodo.org)"
 )
 _DEPOSIT_ID_HELP = (
     "the deposit id of the draft; without it, the latest draft that the project holds for "
@@ -163,7 +176,7 @@ def _form(
     description: str,
 ) -> argparse.ArgumentParser:
     parser = _forms(subparsers, group).add_parser(name, help=summary, description=description)
-    if (group, name) != ("deposit", "publish"):  # the one form with no registered command
+    if (group, name) not in _UNREGISTERED:
         parser.set_defaults(**{_ROUTE[group]: f"{group} {name}"})
     return parser
 
@@ -788,4 +801,87 @@ def run_deposit_publish(args: argparse.Namespace) -> int:
         print(_escaped(f"  citation: {row.citation()}"))
     else:
         print("  This is a test on the sandbox site: its DOI does not resolve.")
+    return 0
+
+
+def add_deposit_token_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register ``tether deposit token``, which has no registered command (#956)."""
+    token = _form(
+        subparsers,
+        "deposit",
+        "token",
+        "keep, test or remove the Zenodo token of a site on this computer",
+        "store asks for the personal access token of a Zenodo account at a prompt that does not "
+        "show it, and keeps it in the credential store of this computer. test asks Zenodo "
+        "whether it accepts the token, and changes nothing there. remove takes the token out of "
+        "the credential store. Never give the token as an argument. Exit codes: 0 done, 1 the "
+        "store or Zenodo refused, 2 bad arguments or a token that cannot be one.",
+    )
+    # Neither a choice nor a flag of argparse refuses a word here: its error repeats the word,
+    # which can be a token.
+    token.add_argument(
+        "action", nargs="*", metavar="{" + ",".join(_TOKEN_ACTIONS) + "}", help="what to do"
+    )
+    token.add_argument("--token", nargs="?", const="", help=argparse.SUPPRESS)
+    token.add_argument("--sandbox", action="store_true", help=_TOKEN_SITE_HELP)
+
+
+def _typed_token(site: str) -> str:
+    """Ask for the token of ``site`` at a prompt that does not show what is typed."""
+    import getpass  # noqa: PLC0415
+    import warnings  # noqa: PLC0415
+
+    from tether.deposit.zenodo import SITES, TOKEN_VARIABLE  # noqa: PLC0415
+
+    host = SITES[site].removeprefix("https://")
+    with warnings.catch_warnings():
+        # getpass warns, and then shows what is typed, where no terminal can hide it.
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(f"Token of {host} (it does not show): ")
+        except (getpass.GetPassWarning, EOFError):
+            raise RequestRefused(
+                "this terminal cannot hide the token, so nothing was asked. Run the command in a "
+                f"terminal window, or set the variable {TOKEN_VARIABLE} to the token"
+            ) from None
+
+
+def run_deposit_token(args: argparse.Namespace) -> int:
+    """Handle ``tether deposit token``: exit 0, 1 or 2."""
+    from tether.services.deposit import (  # noqa: PLC0415
+        check_token,
+        keep_token,
+        remove_token,
+        token_variable,
+    )
+
+    label, site = _label("deposit token", args.sandbox), site_name(args.sandbox)
+    action = args.action[0] if len(args.action) == 1 else ""
+    try:
+        if args.token is not None or action not in _TOKEN_ACTIONS:
+            raise RequestRefused(
+                "give one action: store, test or remove. The token is never an argument: store "
+                "asks for it. If you typed a token on the command line, make a new one on Zenodo, "
+                "because the history of the terminal can hold it"
+            )
+        if action == "store":
+            done = f"The token is in {keep_token(site, _typed_token(site))}."
+        elif action == "test":
+            check_token(site)
+            done = "Zenodo accepts the token. It does not say which scopes the token has."
+        elif remove_token(site):
+            done = "The token is removed from the credential store."
+        else:
+            done = "The credential store held no token of this site."
+    except RequestRefused as exc:
+        print(f"tether {label}: {_escaped(exc)}", file=sys.stderr)
+        return 2
+    except CommandFailed as exc:
+        print(f"tether {label}: {_escaped(exc)}", file=sys.stderr)
+        return 1
+    print(_site_line(site))
+    print(_escaped(done))
+    variable = token_variable()
+    if variable:
+        print(f"  The variable {variable} is set, and Tether uses its token for either site.")
     return 0

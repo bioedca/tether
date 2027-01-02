@@ -170,10 +170,12 @@ until you start a deposit. [Share and deposit a dataset](how-to/share-a-dataset.
 procedure.
 
 - **When Tether sends.** Tether sends only when you run one of the commands
-  `tether deposit draft`, `upload`, `reconcile`, `status` and `publish`. A recipe step that
-  you write can run one of the first four. A script that calls the deposit client
-  `tether.deposit.zenodo` sends the same requests. `tether package` writes a folder on your
-  computer and sends nothing.
+  `tether deposit draft`, `upload`, `reconcile`, `status` and `publish`, or test your token. A
+  recipe step that you write can run one of the first four. A script that calls the deposit
+  client `tether.deposit.zenodo` sends the same requests. `tether package` writes a folder on
+  your computer and sends nothing.
+- **When a token command sends.** Of the actions of `tether deposit token`, only `test` sends. It
+  asks Zenodo for one deposit of your account, to learn whether Zenodo accepts the token.
 - **Where Tether sends.** Each request goes to one site only: `https://zenodo.org`, or the
   test site `https://sandbox.zenodo.org` when you select the sandbox. Tether refuses a link to
   another host, and it follows no redirect. So your token goes only to the site that you
@@ -233,8 +235,9 @@ print(delete_token("sandbox"))
 ```
 
 The line prints `True` when the store held a token. Use `"production"` for the token of
-`zenodo.org`. If you set the variable `ZENODO_TOKEN`, remove it too. To stop a token from
-working anywhere, also delete it in your Zenodo account, under **Applications**.
+`zenodo.org`. The command `tether deposit token remove --sandbox` does the same. If you
+set the variable `ZENODO_TOKEN`, remove it too. To stop a token from working anywhere, also
+delete it in your Zenodo account, under **Applications**.
 
 ## The documentation website
 

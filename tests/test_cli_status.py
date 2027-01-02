@@ -140,7 +140,7 @@ def test_a_new_project(tmp_path: Path, capsys) -> None:
         "analysis_sets": "not_started",
         "fits": "not_started",
         "results": "not_started",
-        "deposit": "not_available",
+        "deposit": "not_started",
     }
     assert r.stale == r.jobs == ()
     assert (r.next_step.stage, r.next_step.section) == ("sources", "prepare")
@@ -682,9 +682,20 @@ def test_a_finished_correction_review_leaves_no_correction_step(tmp_path: Path) 
 # --- stages a later issue adds ------------------------------------------------------------
 
 
+def test_each_stage_is_in_this_version(tmp_path: Path, capsys) -> None:
+    path = _store(tmp_path)
+    stages = rd.read_project_readiness(path).stages
+    assert [s.key for s in stages if s.state is rd.StageState.NOT_AVAILABLE] == []
+    assert main(["status", str(path)]) == 0
+    assert "    deposit: not started (no deposit)\n" in capsys.readouterr().out
+
+
 def test_a_stage_that_has_not_landed_reads_not_available_in_this_version(
-    tmp_path: Path, capsys
+    tmp_path: Path, capsys, monkeypatch
 ) -> None:
+    # Every stage is in this version, so one is set back to the issue that added it.
+    key, name, section, _issue = rd.STAGES[-1]
+    monkeypatch.setattr(rd, "STAGES", (*rd.STAGES[:-1], (key, name, section, 956)))
     path = _store(tmp_path)
     r = rd.read_project_readiness(path)
     later = {s.key: s.issue for s in r.stages if s.state is rd.StageState.NOT_AVAILABLE}
@@ -695,6 +706,29 @@ def test_a_stage_that_has_not_landed_reads_not_available_in_this_version(
     assert "    deposit: not available in this version (#956)\n" in out
     # The next step never points at a stage that is not available.
     assert r.next_step.stage not in later
+
+
+def test_the_deposit_stage_needs_a_record_that_is_no_test(tmp_path: Path) -> None:
+    """#956: a draft and a sandbox record leave the stage open, and it is never the next step."""
+    path = _store(tmp_path)
+    project = Project(path)
+    seen = []
+    for deposit_id, site, publish in (
+        (7, "sandbox", True),
+        (8, "production", False),
+        (9, "production", True),
+    ):
+        with project.write_lock():
+            _deposit(project, deposit_id, site=site, publish=publish)
+        r = rd.read_project_readiness(path)
+        stage = r.stage("deposit")
+        seen.append((stage.state.value, stage.detail))
+        assert r.next_step.stage != "deposit"
+    assert seen == [
+        ("in_progress", "1 test record"),
+        ("in_progress", "1 draft, 1 test record"),
+        ("ready", "1 published record"),
+    ]
 
 
 # --- --require ----------------------------------------------------------------------------
@@ -708,7 +742,7 @@ def test_require_exits_3_when_a_stage_is_not_ready(tmp_path: Path, capsys) -> No
     assert main(["status", "--json", "--require", "deposit", str(path)]) == 3
     captured = capsys.readouterr()
     assert json.loads(captured.out)["format"] == "tether-status"
-    assert "tether status: deposit is not available in this version" in captured.err
+    assert "tether status: deposit is not started" in captured.err
 
 
 def test_require_refuses_a_name_that_is_not_a_stage(tmp_path: Path) -> None:
@@ -966,8 +1000,8 @@ def test_the_deposit_records_are_listed_and_a_sandbox_one_is_no_publication(
         ("production", 11, "published"),
         ("production", 12, "draft"),
     ]
-    # The deposit stage itself waits for the Deposit section of the application (#956).
-    assert r.stage("deposit").state is rd.StageState.NOT_AVAILABLE
+    assert r.stage("deposit").state is rd.StageState.READY
+    assert r.stage("deposit").detail == "1 published record"
     assert main(["status", str(path)]) == 0
     out = capsys.readouterr().out
     made = r.deposits[3].created_utc

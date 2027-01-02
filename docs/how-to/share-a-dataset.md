@@ -124,23 +124,23 @@ Tether needs a personal access token of your Zenodo account. In your Zenodo acco
 **Applications** and make a new personal access token. Select the scopes `deposit:write` and
 `deposit:actions`. Make a second token in your account on the test site.
 
-Keep each token in the credential store of your computer. Run these lines one time for each
-site, in the Python that came with Tether. Paste the token when Python asks for it:
+Keep each token in the credential store of your computer. Run the first command for the token of
+the test site. Paste the token when Tether asks for it. The prompt does not show it. The second
+command asks Zenodo whether it accepts the token:
 
-```python
-from getpass import getpass
-
-from tether.deposit.token_store import store_token
-
-print(store_token("sandbox", getpass("Zenodo sandbox token: ")))
+```bash
+tether deposit token store --sandbox
+tether deposit token test --sandbox
 ```
 
-The line prints the name of the store, for example `the macOS Keychain`. Use `"production"`
-for the token of `zenodo.org`. Tether never writes the token to a file. On a computer with no
-credential store, set the variable `ZENODO_TOKEN` to the token instead. When the variable is
-set, Tether uses it for either site. The
-[privacy policy](../privacy.md#a-deposit-on-zenodo) says where Tether keeps the token and how
-to remove it.
+The first command prints the name of the store, for example `the macOS Keychain`. Run both commands
+without `--sandbox` for the token of `zenodo.org`. Do not give the token as an argument, because
+the history of the terminal keeps each command. To remove a token, run
+[`tether deposit token remove`](../cli.md#tether-deposit-token).
+
+Tether never writes the token to a file. On a computer with no credential store, set the variable
+`ZENODO_TOKEN` to the token instead. When the variable is set, Tether uses it for either site. The
+[privacy policy](../privacy.md#a-deposit-on-zenodo) says where Tether keeps the token.
 
 ### Test the deposit on the sandbox
 
