@@ -81,16 +81,17 @@ Headless Shell 158.0.8127.107.
 The variable `HOME` keeps the npm cache and the settings of Hyperframes in that folder too. The
 parentheses keep the variables out of your shell.
 
-Then run one of these commands in the same folder. `<recordings>` is the folder for the
-recordings.
+Then run one of these commands in the same folder. `<recordings>` is the folder that has one folder
+for each video. The files of a video are in `<recordings>/<video>/`.
 
 ```sh
 python scripts/video/render_video.py <video> <recordings>
 python scripts/video/render_video.py trial <recordings>
 ```
 
-The first command reads the two recordings of `<video>` and their records. It writes
-`render-light.mp4`, `render-dark.mp4` and `starts.json` beside them. `starts.json` gives the start
+The first command reads `recording-light.mp4`, `record-light.json`, `recording-dark.mp4` and
+`record-dark.json` in `<recordings>/<video>/`. It writes `render-light.mp4`, `render-dark.mp4` and
+`starts.json` in the same folder. `starts.json` gives the start
 of each step in the finished video. The second command makes a test video with each part, from
 two pictures of the window.
 

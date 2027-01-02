@@ -9,6 +9,7 @@ No test renders a video: a render needs Node.js and a browser. The tests read th
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
 import re
 import shutil
@@ -76,6 +77,29 @@ def test_the_steps_follow_the_title_card_and_the_time_between_them_is_cut_out(fo
         {"id": "status", "start": 9.0, "end": 13.0},
     ]
     assert [take["from"] for take in takes["light"]] == [0.0, 5.0, 8.0]
+
+
+def _opacity(markup: str, selector: str, time: float, total: float) -> float:
+    """Return the opacity of an element at a time, as a browser gets it from the keyframes."""
+    name = re.search(rf"^{selector}\{{animation:(m\d+) ", markup, re.M)[1]
+    frames = re.search(rf"@keyframes {name}\{{(.*)\}}$", markup, re.M)[1]
+    stops = [(float(t), float(o)) for t, o in re.findall(r"([\d.]+)%\{opacity:(\d)\}", frames)]
+    place = 100 * time / total
+    for (left, before), (right, after) in itertools.pairwise(stops):
+        if left <= place <= right and left < right:
+            return before + (after - before) * (place - left) / (right - left)
+    raise AssertionError(f"no keyframe at {time} s")
+
+
+def test_no_frame_between_a_card_and_the_recording_is_empty(folder):
+    texts, takes, records = _read(folder)
+    markup = render_video.page(texts, takes["light"], records["light"])
+    total = 13.0 + render_video.CLOSING_SECONDS
+    for change, before, after in ((2.0, "#title", "#stage"), (13.0, "#stage", "#closing")):
+        for frame in range(-10, 10):
+            time = change + frame / render_video.FPS
+            shown = [_opacity(markup, name, time, total) for name in (before, after)]
+            assert shown == pytest.approx([1, 0] if frame < 0 else [0, 1], abs=1e-3)
 
 
 def test_a_zoom_of_exactly_two_seconds_is_accepted(folder):

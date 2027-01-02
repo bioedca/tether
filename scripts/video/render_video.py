@@ -238,6 +238,19 @@ class _Motion:
             stops += [(end, off), (self.seconds, off)]
         self.add(selector, stops)
 
+    def cut(self, selector: str, start: float, end: float) -> None:
+        """Show an element in each frame from ``start`` until ``end``, with no fade.
+
+        The change is in the time between two frames, so no frame is without a picture.
+        """
+        off, on, frame = "opacity:0", "opacity:1", 1 / FPS
+        stops = [(0.0, off), (start - frame, off), (start, on)] if start else [(0.0, on)]
+        if end < self.seconds:
+            stops += [(end - frame, on), (end, off), (self.seconds, off)]
+        else:
+            stops.append((self.seconds, on))
+        self.add(selector, stops)
+
 
 def page(texts: dict[str, Any], takes: list[dict[str, Any]], record: dict[str, Any]) -> str:
     """Return the page of one color scheme, for Hyperframes."""
@@ -252,9 +265,9 @@ def page(texts: dict[str, Any], takes: list[dict[str, Any]], record: dict[str, A
         f"#stage{{left:{left}px;width:{width}px;height:{height}px}}"
         f".step{{left:{left}px}}.terms{{right:{left}px}}"
     )
-    motion.show("#title", 0.0, TITLE_SECONDS)
-    motion.show("#stage", TITLE_SECONDS, steps_end)
-    motion.show("#closing", steps_end, total)
+    motion.cut("#title", 0.0, TITLE_SECONDS)
+    motion.cut("#stage", TITLE_SECONDS, steps_end)
+    motion.cut("#closing", steps_end, total)
 
     clips, overlays, zooms = [], [], []
     camera = [(0.0, "transform:none")]
