@@ -260,9 +260,10 @@ project you need no set.
 
 1. In **Analyze**, choose **Panels → Analysis set**. The panel opens beside the plot, and the plot
    stays in view. **Add selection → Analysis set…** opens it too.
-2. Click **New…** and give the set a name. It starts with all molecules of the open project, which
-   stores the set.
-3. Choose the E values, the molecules and the scope. Each change is kept at once.
+2. Click **New…**, give the set a name, and choose apparent or corrected E. The set starts with all
+   molecules of the open project, which stores the set.
+3. Choose the molecules and the scope. You can change the E values here too. Each change is kept at
+   once.
 4. Click **Freeze version**. A frozen version never changes, so a figure of it stays the same.
    When the set cannot be frozen, the button is off and the line above it gives the reason.
 

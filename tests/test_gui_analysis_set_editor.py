@@ -15,7 +15,6 @@ pytest.importorskip("h5py")
 
 from _gui_harness import needs_qt  # noqa: E402
 from test_analysis_sets import _store  # noqa: E402, PLC2701
-from test_snapshots import corrected_review_project  # noqa: E402, PLC2701
 from tether.gui.analysis_set_editor import NO_SET_TEXT  # noqa: E402
 from tether.project import analysis_sets as core  # noqa: E402
 
@@ -92,7 +91,21 @@ def test_a_set_is_made_from_the_open_project(editor_of, one, monkeypatch) -> Non
     assert not editor._empty.isHidden() and editor._body.isHidden()
     assert editor._freeze.accessibleDescription() == NO_SET_TEXT and not editor._freeze.isEnabled()
     monkeypatch.setattr(QtWidgets.QInputDialog, "getText", lambda *_a, **_k: (" WT ", True))
+
+    def answer(box) -> None:
+        cancel = box.button(QtWidgets.QMessageBox.StandardButton.Cancel)
+        assert box.defaultButton() is cancel  # no E values are chosen for the person
+        buttons = {button.text(): button for button in box.buttons()}
+        buttons.get(choice, cancel).click()
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", answer)
+    choice = "Cancel"
     editor._new.click()
+    assert editor.overview is None
+    choice = "Corrected E"
+    editor._new.click()
+    assert _definition(one).mode == "corrected"
+    assert editor.edit(mode="apparent")
     assert editor._sets.currentText() == "WT"
     assert editor._empty.isHidden() and not editor._body.isHidden()
     assert set(_definition(one).members) == {"owner"}
@@ -101,7 +114,7 @@ def test_a_set_is_made_from_the_open_project(editor_of, one, monkeypatch) -> Non
 
 def test_the_settings_are_kept_and_a_freeze_adds_a_version(editor_of, qtbot, one) -> None:
     shell, editor = editor_of(one)
-    assert editor.new("WT")
+    assert editor.new("WT", "apparent")
     combo = editor._settings["scope"]
     combo.setCurrentIndex(combo.findText("Per movie"))
     combo.activated.emit(combo.currentIndex())
@@ -124,18 +137,9 @@ def test_the_settings_are_kept_and_a_freeze_adds_a_version(editor_of, qtbot, one
     assert editor._versions.count() == 1
 
 
-def test_a_ready_project_starts_a_set_in_corrected_e(editor_of, tmp_path) -> None:
-    project = corrected_review_project(tmp_path)
-    _shell, editor = editor_of(project.path)
-    assert editor.new("WT")
-    assert _definition(project.path).mode == (
-        "corrected" if editor.overview.projects[0].state == "ANALYSIS_READY" else "apparent"
-    )
-
-
 def test_a_read_only_project_turns_each_change_off(editor_of, section_shell, one) -> None:
     _writer, first = editor_of(one)
-    assert first.new("WT")
+    assert first.new("WT", "apparent")
     _reader, editor = editor_of(one)
     assert editor.overview is not None
     for control in (editor._new, editor._rename, editor._freeze, editor._kinetic):
@@ -146,7 +150,7 @@ def test_a_read_only_project_turns_each_change_off(editor_of, section_shell, one
 @pytest.mark.parametrize("size", [(1366, 768), (1, 1)], ids=["1366x768", "smallest"])
 def test_the_dock_and_the_plot_fit_a_small_window(editor_of, qtbot, one, size) -> None:
     shell, editor = editor_of(one)
-    assert editor.new("WT")
+    assert editor.new("WT", "apparent")
     shell.window.resize(*size)
     (dock,) = shell.section_docks("analyze")
     qtbot.waitUntil(lambda: dock.isVisible() and editor.widget.width() > 1)

@@ -28,7 +28,6 @@ from tether.services.analysis_sets import (
     SetShowRequest,
     run_held,
 )
-from tether.services.corrections import correction_state_name
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -37,10 +36,7 @@ if TYPE_CHECKING:
     from tether.services.base import Request
     from tether.services.plots import PlotSeries
 
-__all__ = ["EMPTY_TEXT", "NO_SET_TEXT", "READY", "AnalysisSetEditor"]
-
-#: The correction state of a project whose corrected data can be analyzed.
-READY = "ANALYSIS_READY"
+__all__ = ["EMPTY_TEXT", "NO_SET_TEXT", "AnalysisSetEditor"]
 
 #: What the dock says while the project has no set.
 EMPTY_TEXT = (
@@ -427,7 +423,8 @@ class AnalysisSetEditor:
         """Run ``requests`` on the held project, in order; return whether the write started.
 
         ``chosen`` shows the set that the first request made. ``done`` gives the message from
-        the last result; else it is what the last command says.
+        the last result. Else the message is only what the person did not ask for by name (the
+        notes of the command), because the dock itself shows what they asked for.
         """
         path = self._path
 
@@ -465,14 +462,12 @@ class AnalysisSetEditor:
         self._message.clear()
         self._read(self._load)
 
-    def new(self, name: str) -> bool:
+    def new(self, name: str, mode: str) -> bool:
         """Make the set ``name`` with the molecules of the open project, and show it.
 
-        It is analyzed in corrected E when the corrections of the project are complete.
+        ``mode`` is the person's choice, as in ``tether set create``: it has no default.
         """
         path = str(self._path)
-        ready = self._path is not None and correction_state_name(path) == READY
-        mode = "corrected" if ready else "apparent"
         return self._write(
             "New analysis set",
             SetCreateRequest(project=path, name=name, mode=mode, by=self._curator()),
@@ -508,11 +503,29 @@ class AnalysisSetEditor:
         answer, ok = QtWidgets.QInputDialog.getText(self.widget, title, label, text=text)
         return answer.strip() if ok else ""
 
+    def _ask_mode(self) -> str | None:
+        """Ask for the E values of a new set. No choice is made for the person."""
+        from pyqtgraph.Qt import QtWidgets
+
+        _label, tip, choices = _SETTINGS["mode"]
+        box = QtWidgets.QMessageBox(self.widget)
+        box.setWindowTitle("New analysis set")
+        box.setText("Which E values is the set analyzed in?")
+        box.setInformativeText(f"{tip} You can change it later.")
+        roles = QtWidgets.QMessageBox.ButtonRole
+        buttons = {box.addButton(text, roles.AcceptRole): mode for mode, text in choices}
+        box.setDefaultButton(box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel))
+        box.exec()
+        mode = buttons.get(box.clickedButton())
+        box.deleteLater()
+        return mode
+
     def ask_new(self) -> None:
-        """Ask for the name of a new set and make it."""
+        """Ask for the name and the E values of a new set, and make it."""
         name = self._ask_text("New analysis set", "Name of the set:")
-        if name:
-            self.new(name)
+        mode = self._ask_mode() if name else None
+        if mode:
+            self.new(name, mode)
 
     def _ask_rename(self) -> None:
         name = self._ask_text(
