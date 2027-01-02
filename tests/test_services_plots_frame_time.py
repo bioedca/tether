@@ -488,3 +488,22 @@ def test_layers_with_a_model_of_their_own_follow_the_rule_too(two_movies) -> Non
     drawn = compose_plot(path, PROBABILITY, series, frame_times={"mov-1": 0.1, "mov-2": 0.1})
     assert drawn.drawn, drawn.missing
     assert "2 states" in _notes(drawn.figure) and "Frame time 0.1 s" in _notes(drawn.figure)
+
+
+def test_a_layer_that_reads_no_molecule_does_not_refuse_the_probability_plot(half_fitted) -> None:
+    # The gate review of da1d0e69: the plot of the other layer is valid, as before the rule.
+    path, keys = half_fitted
+    fitted, empty = _series(path, "Wild type", keys[:3]), _series(path, "Mutant", keys[3:])
+    for layers in ([fitted, empty], [empty, fitted]):
+        outcome = _probability(path, layers, frame_times={"mov-1": 0.1, "mov-2": 0.05})
+        assert outcome.drawn, outcome.missing
+        assert "Frame time 0.1 s, verified" in _notes(outcome.figure)
+        assert not any("frame time" in warning for warning in outcome.warnings)
+        records = {entry.label: entry.record() for entry in outcome.frame_times}
+        assert records["Mutant"] == {
+            "dt": 0.1,
+            "probability_unit": "per frame",
+            "source": "the series reads no molecule; the verified frame time of the other series",
+            "movie_ids": [],
+        }
+        assert records["Wild type"]["source"] == SOURCE

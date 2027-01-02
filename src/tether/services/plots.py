@@ -383,6 +383,8 @@ class SeriesFrameTime:
     @property
     def source(self) -> str:
         """Where ``dt`` came from, in the words an export's provenance records."""
+        if self.dt is not None and not self.movie_ids:
+            return "the series reads no molecule; the verified frame time of the other series"
         if self.dt is not None:
             return "verified frame time of the series' movies (#911 record)"
         if self.per_frame:
@@ -2158,7 +2160,9 @@ def _resolve_frame_times(
     refused: a series whose movies have different frame times (one with none counts as
     different, and so do molecules with no linked movie), or series whose frame times differ
     from each other, since one figure has one time axis, or one length of the frame that its
-    probabilities are of (#2669). Nothing is averaged and no default is put in its place (#376).
+    probabilities are of (#2669). In a plot of probabilities, a series that reads no molecule
+    takes the frame time of the others. Nothing is averaged and no default is put in its place
+    (#376).
     """
     per_frame = spec.per_frame
     if frame_times is None:
@@ -2186,13 +2190,17 @@ def _resolve_frame_times(
         dt = distinct.pop() if distinct else None
         linked = tuple(filter(None, movie_ids))
         resolved.append(SeriesFrameTime(entry.label, dt, linked, probability=per_frame))
-    if len({entry.dt for entry in resolved}) > 1:
-        listed = ", ".join(f"{e.label!r}: {_seconds(e.dt)}" for e in resolved)
+    # A series that reads no molecule has no probability to compare, so it refuses nothing.
+    compared = [e for e, used in zip(resolved, movies, strict=True) if used or not per_frame]
+    if len({entry.dt for entry in compared}) > 1:
+        listed = ", ".join(f"{e.label!r}: {_seconds(e.dt)}" for e in compared)
         why = f". {_NOT_COMPARABLE}" if per_frame else ", and one figure has one time axis"
         return tuple(resolved), (
             f"{spec.title} cannot be drawn: its series have different frame times ({listed}){why}. "
             "Draw each frame time in its own plot."
         )
+    if per_frame and compared:
+        resolved = [replace(entry, dt=compared[0].dt) for entry in resolved]
     return tuple(resolved), None
 
 

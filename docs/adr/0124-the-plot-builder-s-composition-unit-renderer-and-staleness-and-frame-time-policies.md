@@ -212,6 +212,7 @@ The builder takes `dt` from `/movies.frame_time` of the movies its series read, 
       the kinetics, and the values are not compared.
     - *Different frame times* are refused with the reason, as for a plot with a time axis: between
       layers, between the movies of one layer, and a verified frame time beside one that is not.
+      A layer that reads no molecule has no value to compare, so it refuses nothing.
     - *No verified frame time*: the plot is drawn with a warning of its own, which says that the
       probabilities are per frame of an unknown length. A caller that passes no frame times gets the
       same. This is the rule above for a series with no frame time. The maintainer chose both rules on
