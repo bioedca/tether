@@ -2462,7 +2462,8 @@ def compose_plot(
     from it (#376). A series whose movies share one frame time is drawn in seconds with it;
     one with none is drawn in frames with a warning in ``warnings``; a series whose movies
     differ, or series that differ from each other, are refused with the reason in
-    ``missing``. A series that reads no molecule refuses nothing (#2738). The setting ``rate_unit`` chooses frames for a plot of [`RATE_PLOTS`][], or
+    ``missing``. A series that reads no molecule refuses nothing (#2738).
+    The setting ``rate_unit`` chooses frames for a plot of [`RATE_PLOTS`][], or
     refuses one that cannot be drawn in s⁻¹ (#941). Without ``frame_times`` every series is
     drawn in frames, and its record says no frame times were given. A plot of
     [`PER_FRAME_PLOTS`][] follows the same rule for the frame of its probabilities, whose
