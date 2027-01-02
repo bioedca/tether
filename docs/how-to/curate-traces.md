@@ -1269,8 +1269,8 @@ A carried label is a proposed match, not a verified molecule. Tether matches the
 positions of their spots. Where spots are close together, a label can be on the wrong molecule.
 So in a dense field, open the molecules and confirm them one by one.
 
-Click **Confirm selected** for the molecules you selected. The list then selects the next molecule
-that waits. Click **Confirm all carried** for every molecule that waits. Tether then says again
+Click **Confirm selected** for the molecules you selected. The list then goes to the next molecule
+that waits, and does not select it: look at it first. Click **Confirm all carried** for every molecule that waits. Tether then says again
 that the matches are not verified, and asks you first.
 
 A confirmation removes the mark and records your curator name and the time. The label does not

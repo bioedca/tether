@@ -382,8 +382,9 @@ class GenerationReconcilePage:
     def confirm_selected(self) -> ConfirmResult | None:
         """Confirm the selected carried molecules that wait; the others are left.
 
-        The next molecule that waits is then the current and selected one. When none waits,
-        it is the last confirmed one.
+        The next molecule that waits is then the current one. When none waits, it is the last
+        confirmed one. It is not selected, so the second click of a double click confirms
+        nothing: the user selects each molecule that the button confirms.
         """
         keys = [self._data(i)[1] for i in self.selected_items() if self._data(i)[2]]
         result = self._confirm_keys(keys)
@@ -394,19 +395,25 @@ class GenerationReconcilePage:
     def _go_to_next_waiting(self, confirmed: set[str]) -> None:
         """Make the waiting molecule after ``confirmed`` current, from the top after the end.
 
-        The list scrolls only when that row is out of view.
+        The list scrolls only when that row is out of view. It gets the keyboard focus, so it
+        marks its current row, and Space selects that row.
         """
+        from pyqtgraph.Qt import QtCore
+
         items = self._items()
         rows = [n for n, item in enumerate(items) if self._data(item)[1] in confirmed]
         if not rows:
             return
         last = rows[-1]
-        for item in items[last + 1 :] + items[:last]:
-            _group, key, waiting = self._data(item)
-            if waiting and key not in confirmed:
-                self._tree.setCurrentItem(item)
-                return
-        self._tree.setCurrentItem(items[last])
+        following = (
+            item
+            for item in items[last + 1 :] + items[:last]
+            if self._data(item)[2] and self._data(item)[1] not in confirmed
+        )
+        self._tree.clearSelection()
+        no_update = QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+        self._tree.setCurrentItem(next(following, items[last]), 0, no_update)
+        self._tree.setFocus()
 
     def ask_confirm_all(self) -> ConfirmResult | None:
         """Say that the carried labels are proposed matches, and confirm all after a yes."""

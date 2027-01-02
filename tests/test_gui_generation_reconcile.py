@@ -258,12 +258,16 @@ def test_confirm_selected_keeps_the_place_and_goes_to_the_next_waiting(long_page
     page.select_keys(["key-0022", "key-0024"])
     assert page.confirm_selected().confirmed == ("key-0022", "key-0024")
     assert bar.value() == 20
-    assert _current_key(page) == "key-0025" and _selected(page) == ["key-0025"]
+    assert _current_key(page) == "key-0025" and _selected(page) == []
 
-    # The shell reads the lists again after each write: that keeps the place too.
+    # The shell reads the lists again after each write: that keeps the place and a selection.
     page.set_reconciliations(page.reconciliations)
     assert bar.value() == 20
-    assert _current_key(page) == "key-0025" and _selected(page) == ["key-0025"]
+    assert _current_key(page) == "key-0025" and _selected(page) == []
+
+    page.select_keys(["key-0030"])
+    page.set_reconciliations(page.reconciliations)
+    assert _selected(page) == ["key-0030"]
 
     # After the last row, the next one is the first that waits; it is scrolled into view.
     page.select_keys(["key-0059"])
@@ -277,6 +281,19 @@ def test_confirm_selected_keeps_the_place_and_goes_to_the_next_waiting(long_page
     page.select_keys(waiting)
     page.confirm_selected()
     assert page.waiting_keys() == [] and _current_key(page) == waiting[-1]
+
+
+def test_a_double_click_confirms_only_the_selected_molecule(long_page, qtbot) -> None:
+    from pyqtgraph.Qt import QtCore
+
+    button, left = long_page._confirm_selected_button, QtCore.Qt.MouseButton.LeftButton  # noqa: SLF001
+    long_page.select_keys(["key-0003"])
+    qtbot.mouseClick(button, left)
+    qtbot.mouseDClick(button, left)  # only the second press, so the release follows
+    qtbot.mouseRelease(button, left)
+    waiting = long_page.waiting_keys()
+    assert "key-0003" not in waiting and len(waiting) == 59
+    assert not button.isEnabled() and _current_key(long_page) == "key-0004"
 
 
 def test_a_new_read_of_the_lists_keeps_a_closed_group_closed(long_page) -> None:
