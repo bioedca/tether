@@ -1237,8 +1237,8 @@ recipe, the channel layouts and the map file, the colocalization rule and the tr
 states, analysis sets, model scan with the families of §7.4 (card `b6-v1-families`, 2027-01-01), and result
 snapshots — FR-WORKFLOW-1 to FR-WORKFLOW-10 and the changes of §7.1, §7.2, §7.4, §7.7, §7.9 and §7.11, except the
 parts named next. After `v1.0.0`: the vendor containers of Appendix A, other registration methods (#919) and more
-detector modes (#924). The deposit (FR-DEPOSIT) is in `v1.0.0` (maintainer decision 2026-11-27, §7.14). The index of
-#890 gives the issue of each part.
+detector modes (#924). The deposit (FR-DEPOSIT) is in `v1.0.0` (maintainer decision 2026-11-27, §7.14). The index
+of #890 gives the issue of each part.
 
 ### 7.14 FR-DEPOSIT — Data deposit on Zenodo
 
