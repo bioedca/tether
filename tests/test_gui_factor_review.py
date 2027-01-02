@@ -990,8 +990,8 @@ def test_save_report_never_replaces_the_evidence_of_an_approval(shell, qtbot, tm
         assert review.save_report("bleedthrough", target) == []
         assert _bytes(folder) == kept
         assert shell.messages.latest.text == (
-            f"The bleedthrough report was not saved: {named} is the evidence of a stored "
-            "approval. Choose another file name."
+            "The bleedthrough report was not saved: a report may not replace the evidence of an "
+            f"approval: {named}; give another file name"
         )
 
     other = tmp_path / "other.json"
@@ -1001,6 +1001,53 @@ def test_save_report_never_replaces_the_evidence_of_an_approval(shell, qtbot, tm
     assert json.loads(other.read_text(encoding="utf-8"))["report"] == "bleedthrough"
     assert other.with_suffix(".png").read_bytes().startswith(b"\x89PNG")
     assert "Saved the bleedthrough report" in shell.messages.latest.text
+
+
+@pytest.mark.parametrize("command", ["approve", "correct approve", "correct bleedthrough"])
+def test_save_report_replaces_no_file_while_a_command_records_it(
+    shell, tmp_path, monkeypatch, command
+) -> None:
+    """#2734: the command has read the checksums of its evidence and not stored them yet."""
+    from tether import cli
+    from tether.project import approvals, lock
+    from tether.services.correction_evidence import DecidedFactor, write_report
+
+    path = _gamma_project(tmp_path, [A] * 12)
+    given = tmp_path / "given" / "a.json"
+    if command == "approve":
+        write_report(path, "gamma", given)
+        argv = ["approve", path, "alpha.confirm", "--subject", A, "--report", given]
+    elif command == "correct approve":
+        write_report(path, "gamma", given)
+        argv = ["correct", "approve", path, "--report", given]
+    else:
+        write_report(path, "bleedthrough", given, factor=DecidedFactor(A, 0.2, "manual", REF))
+        argv = ["correct", "bleedthrough", path, A, "--alpha", "0.2", "--source", "manual"]
+        argv += ["--reference", REF, "--report", given]
+    # Another writer has the lock while the window opens the project, so the window holds none.
+    other = lock.LockIdentity(user="other", host="elsewhere", pid=1)
+    held = lock.acquire(path, identity=other)
+    assert shell.load_project(path) is not None
+    assert lock.release(path, held)
+    review = shell.factor_review
+    kept, real, saved = _bytes(given.parent), approvals._new_approval, []
+
+    def then_save(**kwargs):
+        approval = real(**kwargs)
+        saved.append(review.save_report("blocked", given))
+        return approval
+
+    monkeypatch.setattr(lock, "_GUARD_ACQUIRE_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(approvals, "_new_approval", then_save)
+    assert cli.main([str(a) for a in argv]) == 0
+    assert saved == [[]]
+    assert _in_words(shell.messages.latest.text) == (
+        f"The blocked report was not saved: {given} was not replaced, because another command "
+        "may be recording it as evidence now; try again, or give another file name"
+    )
+    assert _bytes(given.parent) == kept
+    approval = approvals.read_approvals(path)[-1]
+    assert dict(approval.report) == approvals.report_files(given)
 
 
 @pytest.mark.parametrize("error", [KeyError, OSError, ValueError])
