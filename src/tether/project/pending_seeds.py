@@ -32,7 +32,7 @@ caller's responsibility; [`holding_for_seed`][] holds it for a write.
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -248,7 +248,7 @@ def _seeded_conditions(f: Any, *, training: bool) -> dict[tuple[str, str] | None
     return out
 
 
-def condition_seeds(path: str | Path) -> dict[str, tuple[ConditionSeed, ...]]:
+def condition_seeds(path: str | Path, *, file: Any = None) -> dict[str, tuple[ConditionSeed, ...]]:
     """Return the seeds behind the labels of each condition at ``path`` (a read, no lock).
 
     The keys are the conditions that the seeded molecules have now, so a corrected condition has
@@ -257,10 +257,13 @@ def condition_seeds(path: str | Path) -> dict[str, tuple[ConditionSeed, ...]]:
     that a model with no seed record takes: a waiting seed comes before one that a model has
     already, then a newer seed before an older one. ``project`` of each record is ``path``, the
     file that holds the labels, also when it was moved after the seed.
+
+    ``file`` is the project at ``path`` when the caller has it open already: the seeds are then
+    of the same state as what the caller reads from it (#2790). It stays open.
     """
     import h5py  # noqa: PLC0415
 
-    with h5py.File(path, "r") as f:
+    with h5py.File(path, "r") if file is None else nullcontext(file) as f:
         rows = _rows(f)
         if rows is None:
             return {}
