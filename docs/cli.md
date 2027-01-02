@@ -3985,7 +3985,7 @@ command-line arguments or a refusal. After a refusal, nothing was written.
 
 ```text
 tether scan run [-h] [--set-version N] [--each-condition] [--condition NAME]
-                [--family {vbconhmm,ebhmm,vbgmm,kmeans_vbhmm,vbfret}]
+                [--family {vbconhmm,ebhmm,vbgmm,kmeans_vbhmm,vbfret,kmeans,mlgmm,kmeans_mlhmm,threshold_vbhmm,threshold_vbconhmm,mlhmm}]
                 [--nstates LIST] [--set NAME=VALUE] [--seed N] [--max-restarts N]
                 [--sidecar-timeout SECONDS] [--sidecar-python PATH]
                 project analysis_set
@@ -4015,9 +4015,19 @@ tether scan run [-h] [--set-version N] [--each-condition] [--condition NAME]
    transitions. `vbfret` fits a VB-HMM to each trace on its own, so its molecules share no states.
    `kmeans_vbhmm` groups the levels of such fits into shared states. For these two, the state count
    is the largest number of states of one trace.
+   `kmeans` and `mlgmm` (a maximum-likelihood Gaussian mixture) have no transitions. `mlhmm` fits a
+   maximum-likelihood HMM to each trace on its own, and `kmeans_mlhmm` groups the levels of such
+   fits into shared states.
+   `threshold_vbhmm` and `threshold_vbconhmm` divide the levels of an HMM at one threshold. The HMM
+   is a VB-HMM of each trace, or the consensus VB-HMM. These two families always end with two
+   states. The state count that you give is that of the HMM before the threshold. A
+   `threshold_vbconhmm` fit with one state always fails, because its one level is on one side of
+   the threshold. Give that family counts of 2 or more, such as `--nstates 2,3,4`.
 3. The names are `nrestarts`, `maxiters`, `converge`, `clip`, `clip_min`, `clip_max` and the priors
-   of a family, such as `vbconhmm.prior.beta`. A name that is not known is refused, and the message
-   lists the names of the families of the scan.
+   of a family, such as `vbconhmm.prior.beta`. The two families that end in a threshold also have
+   `threshold`, which is 0.5. A family has only the settings that act on it: `nrestarts` does
+   nothing in `kmeans`, `mlgmm`, `kmeans_mlhmm` and `mlhmm`. A name that is not known is refused,
+   and the message lists the names of the families of the scan.
 
 **The version.** The scan takes the latest version of the set. When the traces, the windows, the
 labels or the corrections changed after the freeze, Tether refuses the scan. Freeze a new version
@@ -4043,14 +4053,21 @@ the condition also gets the next free number, such as `_2`.
 
 **The parity mark.** Some families have no check that compares their fits with an independent
 result. The line of each fit of such a family ends in `no parity evidence`. In a scan, these
-families are `kmeans_vbhmm` and `vbfret`
+families are `kmeans_vbhmm`, `vbfret`, `kmeans`, `mlgmm`, `kmeans_mlhmm`, `threshold_vbhmm`,
+`threshold_vbconhmm` and `mlhmm`
 ([what each fit can be used for](reference/exports.md#what-each-fit-can-be-used-for)).
 
 **The scores.** The line of each candidate gives its score and the type of the score. `best` marks
 the largest score among the fits of one scan, one condition and one family that read the same
 traces. Scores of different families cannot be compared, because they are not the same quantity.
 
-`kmeans_vbhmm` has no `best`, because its score does not compare state counts. For `vbfret`, Tether
+These families have no `best`, because their scores do not compare state counts: `kmeans_vbhmm`,
+`kmeans`, `mlgmm`, `kmeans_mlhmm`, `threshold_vbhmm` and `mlhmm`. `kmeans` has no score. A
+log-likelihood has no penalty for more states, so it seldom gets lower with more states. The score
+of `threshold_vbconhmm` is the ELBO of the consensus VB-HMM. So `best` compares the state counts
+before the threshold.
+
+For `vbfret`, Tether
 adds up the best score of each trace. Each trace can use fewer states than the state count, so a
 larger count seldom lowers the sum. Do not take `best` as the number of states of that family.
 

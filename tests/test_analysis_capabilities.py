@@ -56,8 +56,18 @@ AVAILABLE = {
     "vb HMM_model selection": ALL[:4],
     "vbgmm": ALL[:2],
     "vb GMM": ALL[:2],
+    "mlgmm": ALL[:2],
     "ml GMM": ALL[:2],
     "kmeans": ALL[:2],
+    "threshold": ALL[:2],
+    "kmeans_mlhmm": ALL,
+    "kmeans + ml HMM": ALL,
+    "threshold_vbhmm": ALL[:4],
+    "threshold + vb HMM": ALL[:4],
+    "threshold_vbconhmm": ALL[:4],
+    "threshold + vbConsensus": ALL[:4],
+    "mlhmm": ALL[:4],
+    "ml HMM": ALL[:4],
 }
 #: The model types whose fits no committed check compares with a reference. "vb GMM" is a fit
 #: of tMAVEN's own loop, which fails the check that the "vbgmm" key passes (ADR-0138).
@@ -69,8 +79,18 @@ MARKED = {
     "kmeans + vb HMM",
     "vbfret",
     "vb HMM_model selection",
+    "mlgmm",
     "ml GMM",
     "kmeans",
+    "threshold",
+    "kmeans_mlhmm",
+    "kmeans + ml HMM",
+    "threshold_vbhmm",
+    "threshold + vb HMM",
+    "threshold_vbconhmm",
+    "threshold + vbConsensus",
+    "mlhmm",
+    "ml HMM",
 }
 NEEDS = {
     "dwell": "an ordered state path",
@@ -82,7 +102,7 @@ NEEDS = {
 def test_every_family_the_sidecar_runs_has_one_record() -> None:
     keys = [key for family in FAMILIES for key in family.keys]
     assert sorted(keys) == sorted(_DISPATCH)
-    names = keys + [family.tmaven_type for family in FAMILIES]
+    names = [name for family in FAMILIES for name in {*family.keys, family.tmaven_type}]
     assert len(set(names)) == len(names)
     assert set(names) == set(AVAILABLE)
 

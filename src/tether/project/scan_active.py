@@ -287,7 +287,8 @@ def active_model_names(path: str | PathLike[str]) -> tuple[list[str], list[str]]
     """Return the model names of the active fits that a plot can read (a read).
 
     These are the active fits of whole versions, the newest selection first. The second list
-    has the stale ones. A ``vbfret`` fit is in neither, because its molecules share no states.
+    has the stale ones. A fit of each trace on its own (``vbfret``, ``mlhmm``) is in neither,
+    because its molecules share no states.
     """
     names = readable_model_names(path)
     stale = _stale_models(path, names) if names else set()

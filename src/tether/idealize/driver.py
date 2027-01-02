@@ -116,6 +116,13 @@ class StateModel:
     ``norm_tmatrix`` and its ``idealized`` row (1-D). A per-trace vbFRET model
     (``model_type="vbfret"``) carries its result only there, and its ensemble
     ``means`` are NaN. ``None`` when the file has no such subgroup.
+
+    ``elbo`` is the evidence lower bound of a variational fit. ``log_likelihood`` is the score
+    of a maximum-likelihood fit. The two are kept apart because a likelihood has no penalty for
+    more states, so it must never select a number of states as an ELBO does (PRD §7.4).
+
+    ``consensus`` is the consensus VB-HMM whose levels a ``threshold_vbconhmm`` fit divides in
+    two, with its own ``elbo``. ``None`` for every other fit.
     """
 
     model_type: str
@@ -134,6 +141,8 @@ class StateModel:
     frac: np.ndarray | None = None
     priors: dict[str, np.ndarray] | None = None
     trace_level: dict[int, StateModel] | None = None
+    log_likelihood: float | None = None
+    consensus: StateModel | None = None
 
 
 @dataclass(frozen=True)
@@ -220,8 +229,10 @@ def read_model(path: str | PathLike[str], group: str = MODEL_GROUP) -> StateMode
     ``var``/``tmatrix``/``norm_tmatrix``/``idealized``/``likelihood``/``ran`` are
     read when present. An optional array member that is an HDF5 group rather than
     a dataset (older tMAVEN builds store ``rates`` that way) reads as absent.
-    ``elbo`` is the final ELBO (``likelihood[-1, 0]``). An ``idealized`` array with the
-    extra last axis of an ebFRET fit reads as ``(n_molecules, n_frames)``
+    ``elbo`` is the final ELBO (``likelihood[-1, 0]``). A ``likelihood`` that is one number is
+    the ``log_likelihood`` of a maximum-likelihood fit, and ``elbo`` is then ``None``. An
+    ``idealized`` array with the extra last axis of an ebFRET fit reads as
+    ``(n_molecules, n_frames)``
     ([`path_by_frame`][tether.idealize.driver.path_by_frame]).
     """
     import h5py
@@ -251,10 +262,7 @@ def read_model(path: str | PathLike[str], group: str = MODEL_GROUP) -> StateMode
             idealized = path_by_frame(idealized, "idealized", str(path))
 
         likelihood = _arr("likelihood")
-        elbo = None
-        if likelihood is not None and likelihood.size:
-            flat = likelihood.reshape(likelihood.shape[0], -1)
-            elbo = float(flat[-1, 0])
+        elbo, log_likelihood = _scores(likelihood)
 
         ran = (
             np.asarray(g["ran"][()], dtype="int64").reshape(-1)
@@ -280,10 +288,15 @@ def read_model(path: str | PathLike[str], group: str = MODEL_GROUP) -> StateMode
         trace_level: dict[int, StateModel] | None = None
         if "trace_level" in g and isinstance(g["trace_level"], h5py.Group):
             trace_level = {
-                int(key): _read_trace_model(sub)
+                int(key): _read_inner_model(sub)
                 for key, sub in g["trace_level"].items()
                 if isinstance(sub, h5py.Group) and "mean" in sub
             } or None
+
+        # The model under a "threshold + vbConsensus" fit, which the runner writes as a group.
+        consensus = g.get("consensusmodel")
+        if not (isinstance(consensus, h5py.Group) and "mean" in consensus):
+            consensus = None
 
         return StateModel(
             model_type=model_type,
@@ -302,21 +315,40 @@ def read_model(path: str | PathLike[str], group: str = MODEL_GROUP) -> StateMode
             frac=_arr("frac"),
             priors=priors,
             trace_level=trace_level,
+            log_likelihood=log_likelihood,
+            consensus=None if consensus is None else _read_inner_model(consensus, one_trace=False),
         )
 
 
-def _read_trace_model(g) -> StateModel:
-    """One entry of a model file's ``trace_level/`` subgroup, as a [`StateModel`][]."""
+def _scores(likelihood: np.ndarray | None) -> tuple[float | None, float | None]:
+    """Return the final ELBO and the log-likelihood in a stored ``likelihood``.
+
+    tMAVEN stores a history of the ELBO for a variational fit, one row for each iteration with
+    the total first, and one number for a maximum-likelihood fit.
+    """
+    if likelihood is None or not likelihood.size:
+        return None, None
+    if likelihood.ndim == 0:
+        return None, float(likelihood)
+    return float(likelihood.reshape(likelihood.shape[0], -1)[-1, 0]), None
+
+
+def _read_inner_model(g, *, one_trace: bool = True) -> StateModel:
+    """A model that is stored inside another one, as a [`StateModel`][].
+
+    One entry of the ``trace_level/`` subgroup, with its ``idealized`` row as 1-D, or the
+    ``consensusmodel`` of a threshold fit, with one ``idealized`` row for each molecule.
+    """
 
     def _arr(name: str) -> np.ndarray | None:
         return np.asarray(g[name][()], dtype="float64") if name in g else None
 
     means = np.asarray(g["mean"][()], dtype="float64").reshape(-1)
     likelihood = _arr("likelihood")
-    elbo = None
-    if likelihood is not None and likelihood.size:
-        elbo = float(likelihood.reshape(likelihood.shape[0], -1)[-1, 0])
+    elbo, log_likelihood = _scores(likelihood)
     idealized = _arr("idealized")
+    if idealized is not None and one_trace:
+        idealized = idealized.reshape(-1)
     return StateModel(
         model_type=_decode(g["type"][()]) if "type" in g else "unknown",
         nstates=int(g["nstates"][()]) if "nstates" in g else int(means.shape[0]),
@@ -326,7 +358,8 @@ def _read_trace_model(g) -> StateModel:
         norm_tmatrix=_arr("norm_tmatrix"),
         elbo=elbo,
         likelihood=likelihood,
-        idealized=None if idealized is None else idealized.reshape(-1),
+        idealized=idealized,
+        log_likelihood=log_likelihood,
     )
 
 
@@ -535,13 +568,23 @@ def run_vbfret(
         ``"vbfret"`` (per-trace vbFRET: one VB-HMM per trace, each choosing its own
         number of states up to ``nstates``; the result is in
         ``StateModel.trace_level`` and the model has type
-        ``"vb HMM_model selection"``).
+        ``"vb HMM_model selection"``). Seven more keys run the other modelers of
+        tMAVEN (ADR-0185): ``"threshold"``, ``"kmeans"``, ``"mlgmm"`` (the
+        maximum-likelihood Gaussian mixture), ``"kmeans_mlhmm"`` (a
+        maximum-likelihood HMM of each trace, then k-means of the idealized levels),
+        ``"threshold_vbhmm"`` and ``"threshold_vbconhmm"`` (a VB-HMM of each trace, or
+        the consensus VB-HMM, then a threshold on the idealized levels) and
+        ``"mlhmm"`` (a maximum-likelihood HMM of each trace, with its states in
+        ``StateModel.trace_level``).
     nstates:
         Number of states (for fixed-``nstates`` model types: ``"vbconhmm"``,
         ``"ebhmm"``, ``"kmeans_vbhmm"`` and ``"vbgmm"``; for ``"vbfret"``, the most
-        states one trace may choose).
+        states one trace may choose). Each of the seven other keys takes it too, except
+        ``"threshold"``. For the two that end in a threshold it is the number of states
+        of the HMM before the threshold, and the model always has two.
     nrestarts:
-        Optional override of tMAVEN's restart count (lower = faster, for tests).
+        Optional override of tMAVEN's restart count (lower = faster, for tests). K-means,
+        the threshold and the maximum-likelihood models make one start, whatever it says.
     timeout:
         Seconds before the sidecar is killed (``None`` to wait indefinitely).
     seed:

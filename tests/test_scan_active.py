@@ -91,6 +91,30 @@ def conditions(tmp_path, sidecar):  # noqa: F811
 # --- the rule ------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("settings", "clip"),
+    [((), (-1.0, 2.0)), (("clip_max=3",), (-1.0, 3.0)), (("clip=false",), None)],
+)
+def test_the_state_values_are_read_inside_the_clipping_of_the_fit(
+    frozen,  # noqa: F811
+    sidecar,  # noqa: F811
+    monkeypatch,
+    settings,
+    clip,
+) -> None:
+    from tether.idealize import scan as rules
+
+    table, seen = rules.state_table, []
+
+    def read(*args, clip):
+        seen.append(clip)
+        return table(*args, clip=clip)
+
+    monkeypatch.setattr(rules, "state_table", read)
+    assert service.run(_request(frozen[0], nstates=(2,), settings=settings)).rows
+    assert seen == [clip]
+
+
 def test_the_fits_of_one_context_are_ranked_and_equal_scores_share_a_place() -> None:
     fits = [_scored("c", 3), _scored("a", 1, -9.0), _scored("b", 2), _scored("d", 4, -20.0)]
     ranked = rank_fits(fits)
@@ -223,6 +247,37 @@ def test_two_score_types_are_refused_and_kmeans_is_never_ranked(frozen, sidecar)
     assert all(f.score is not None and "has no score" in f.unranked for f in kmeans)
     with pytest.raises(RequestRefused, match="has no score that compares"):
         compare.rank(path, [f.name for f in kmeans])
+
+
+@pytest.mark.parametrize(
+    ("family", "reason"),
+    [
+        ("kmeans", "has no score"),
+        ("mlgmm", "a raw likelihood"),
+        ("kmeans_mlhmm", "has no score"),
+        ("threshold_vbhmm", "has no score"),
+        ("mlhmm", "a raw likelihood"),
+        ("threshold_vbconhmm", None),
+    ],
+)
+def test_no_new_family_is_ranked_by_an_absent_score_or_a_likelihood(  # #936
+    frozen,  # noqa: F811
+    sidecar,  # noqa: F811
+    family,
+    reason,
+) -> None:
+    path, _ = frozen
+    service.run(_request(path, families=(family,), nstates=(1, 2)))
+    fits = compare.compare_fits(path)
+    names = [f.name for f in fits]
+    if reason is None:  # the ELBO of the consensus VB-HMM before the threshold
+        assert [f.rank for f in fits] == [2, 1]
+        assert compare.rank(path, names) == (f"all_{family}_K2", f"all_{family}_K1")
+        return
+    assert [(f.rank, f.delta) for f in fits] == [(None, None)] * 2
+    assert all(reason in f.unranked for f in fits)
+    with pytest.raises(RequestRefused, match=reason):
+        compare.rank(path, names)
 
 
 def test_a_family_with_no_parity_evidence_keeps_its_mark(frozen, sidecar) -> None:  # noqa: F811

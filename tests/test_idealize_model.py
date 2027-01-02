@@ -32,6 +32,7 @@ from tether.idealize import (
     run_ebhmm,
     run_vbconhmm,
     run_vbfret,
+    scan,
     states_from_idealized,
 )
 from tether.idealize._sidecar_runner import STATUS_PREFIX
@@ -261,6 +262,141 @@ def test_read_model_missing_group(tmp_path):
         f.create_group("not_model")
     with pytest.raises(KeyError, match="model"):
         read_model(mp)
+
+
+# --------------------------------------------------------------------------- #
+# the other modelers of tMAVEN (#936)
+# --------------------------------------------------------------------------- #
+
+
+def test_read_model_keeps_a_log_likelihood_apart_from_an_elbo(tmp_path):
+    """tMAVEN stores one number for a maximum-likelihood fit, which selects no state count."""
+    mp = _write_model(
+        tmp_path / "ml.hdf5", _attrs={"type": "ml GMM"}, mean=np.array([0.1, 0.9]), likelihood=-7.5
+    )
+    with h5py.File(mp, "r+") as f:
+        for i, value in enumerate((-3.0, -4.0)):
+            trace = f.create_group(f"model/trace_level/{i}")
+            trace["mean"], trace["likelihood"] = np.array([0.1, 0.9]), value
+    model = read_model(mp)
+    assert (model.elbo, model.log_likelihood) == (None, -7.5)
+    traces = [(t.elbo, t.log_likelihood) for t in model.trace_level.values()]
+    assert traces == [(None, -3.0), (None, -4.0)]
+
+
+def test_read_model_reads_the_consensus_model_before_a_threshold(tmp_path):
+    levels = np.array([[0.1, 0.9, np.nan], [0.6, 0.6, 0.1]])
+    two = np.where(np.isnan(levels), np.nan, np.where(levels > 0.5, 0.7, 0.1))
+    mp = _write_model(
+        tmp_path / "threshold.hdf5",
+        _attrs={"type": "threshold + vbConsensus"},
+        mean=np.array([0.1, 0.7]),
+        idealized=two,
+    )
+    assert read_model(mp).consensus is None
+    with h5py.File(mp, "r+") as f:
+        stage = f.create_group("model/consensusmodel")
+        stage["type"] = "vb Consensus HMM"
+        stage["mean"] = np.array([0.1, 0.6, 0.9])
+        stage["likelihood"] = np.array([[-9.0, 0.0], [-5.0, 0.0]])
+        stage["idealized"] = levels
+    model = read_model(mp)
+    assert (model.nstates, model.elbo, model.log_likelihood) == (2, None, None)
+    stage = model.consensus
+    assert (stage.model_type, stage.nstates, stage.elbo) == ("vb Consensus HMM", 3, -5.0)
+    np.testing.assert_array_equal(stage.idealized, levels)
+
+
+def test_the_runner_makes_a_group_of_the_consensus_model_that_tmaven_cannot_export():
+    stage = SimpleNamespace(convert_to_dict=lambda: {"mean": 1})
+    model = SimpleNamespace(consensusmodel=stage)
+    for _ in range(2):  # a second call changes nothing
+        _sidecar_runner.make_exportable(model)
+        assert model.consensusmodel == {"mean": 1}
+    other = SimpleNamespace(mean=1)
+    _sidecar_runner.make_exportable(other)
+    assert vars(other) == {"mean": 1}
+
+
+def test_the_runner_refuses_a_fit_with_an_empty_state():
+    """tMAVEN gives an empty state a mean of NaN, and the nearest-mean rule then picks it."""
+    full = SimpleNamespace(mean=np.array([0.2, 0.8]), var=np.array([0.01, 0.0]))
+    _sidecar_runner.require_states(full)
+    one_sided = SimpleNamespace(
+        mean=np.array([0.2, np.nan]), var=np.array([0.01, np.nan]), threshold=0.5
+    )
+    with pytest.raises(RuntimeError, match="on one side of the threshold 0.5"):
+        _sidecar_runner.require_states(one_sided)
+    with pytest.raises(RuntimeError, match="1 of the 3 states have no frame"):
+        _sidecar_runner.require_states(
+            SimpleNamespace(mean=np.array([0.2, np.nan, 0.8]), var=np.array([0.01, 0.01, 0.01]))
+        )
+
+
+def test_the_runner_refuses_a_state_that_only_clipped_values_gave_a_mean():
+    """tMAVEN fits the clipped values and assigns the values before clipping (#936)."""
+    fit = {"mean": np.array([0.2, 0.8]), "var": np.array([0.01, 0.01])}
+    both = np.array([[0.2, 0.8, np.nan]])
+    upper = np.array([[0.8, 0.8, np.nan]])
+    _sidecar_runner.require_states(SimpleNamespace(**fit, threshold=0.5, idealized=both))
+    with pytest.raises(RuntimeError, match="on one side of the threshold 0.5"):
+        _sidecar_runner.require_states(SimpleNamespace(**fit, threshold=0.5, idealized=upper))
+    with pytest.raises(RuntimeError, match="1 of the 2 states have no frame"):
+        _sidecar_runner.require_states(SimpleNamespace(**fit, type="kmeans", idealized=upper))
+    one_level = SimpleNamespace(**fit, threshold=0.5, idealized=upper)
+    one_level.consensusmodel = SimpleNamespace(nstates=1)
+    with pytest.raises(RuntimeError, match="fit 2 or more states"):
+        _sidecar_runner.require_states(one_level)
+    # A mixture shares each frame between its states.
+    _sidecar_runner.require_states(SimpleNamespace(**fit, type="ml GMM", idealized=upper))
+
+
+@pytest.mark.parametrize("missing", [None, np.nan])
+@pytest.mark.parametrize(
+    ("kind", "name"), [("ml HMM", "log_likelihood"), ("threshold + vb HMM", "elbo")]
+)
+def test_a_sum_with_a_trace_that_has_no_score_is_no_score(kind, name, missing):
+    def fit(*parts):
+        traces = {i: StateModel(kind, 1, np.array([0.5]), **{name: p}) for i, p in enumerate(parts)}
+        return scan.score_of(StateModel(kind, 1, np.array([0.5]), trace_level=traces))[0]
+
+    assert fit(-3.0, -4.0) == -7.0
+    assert fit(-3.0, missing) is None
+    assert fit(missing) is None
+
+
+def test_the_sd_of_a_fit_without_clipping_takes_every_frame():
+    fret = np.array([[0.1, 0.2, 0.3, 2.4, 2.5, 2.6]])
+    model = StateModel(
+        "threshold + vb HMM",
+        2,
+        np.array([0.2, 2.5]),
+        variances=np.zeros(2),
+        frac=np.array([0.5, 0.5]),
+        ran=np.array([0]),
+        idealized=np.array([[0.2, 0.2, 0.2, 2.5, 2.5, 2.5]]),
+    )
+    raw, windows = np.stack([1 - fret, fret], axis=-1), np.array([[0, 6]])
+    clipped = scan.state_table(model, raw, windows, clip=(-1.0, 2.0)).sds
+    np.testing.assert_allclose(clipped, [0.14826, np.nan])
+    every = scan.state_table(model, raw, windows, clip=None).sds
+    np.testing.assert_allclose(every, [0.14826, 0.14826])
+
+
+def test_a_scan_lists_only_the_settings_that_act_on_a_family():
+    """tMAVEN reads no restart count for its K-means and maximum-likelihood models."""
+    clip = {"clip", "clip_min", "clip_max"}
+    assert set(scan.scan_settings("kmeans")) == clip
+    for family in ("mlgmm", "kmeans_mlhmm", "mlhmm"):
+        assert set(scan.scan_settings(family)) == clip | {"maxiters", "converge"}
+    for family, hmm in (("threshold_vbhmm", "kmeans_vbhmm"), ("threshold_vbconhmm", "vbconhmm")):
+        expected = {**scan.scan_settings(hmm), "threshold": 0.5}
+        assert scan.scan_settings(family) == expected
+    # A threshold is a level of the signal, so it can be 0 or less.
+    assert scan.parse_scan_settings(["threshold=-0.1"], ["threshold_vbhmm"]) == {"threshold": -0.1}
+    for text, family in (("nrestarts=3", "kmeans"), ("threshold=0.4", "vbconhmm")):
+        with pytest.raises(ValueError, match="is not a setting of this scan"):
+            scan.parse_scan_settings([text], [family])
 
 
 # --------------------------------------------------------------------------- #
