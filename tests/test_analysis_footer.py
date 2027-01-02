@@ -128,6 +128,22 @@ def test_the_footer_says_how_many_of_the_molecules_the_plot_counts() -> None:
     assert "in the plot" not in ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO, drawn=3)))
 
 
+@pytest.mark.parametrize(
+    ("counted", "does"), [(0, "leaves them out"), (4, "counts them"), (3, "counts 3 of them")]
+)
+def test_the_footer_says_what_the_histogram_does_with_the_molecules_of_no_fit(
+    counted, does
+) -> None:
+    """One series gives the numbers, and several name the ones that lack some (#2638)."""
+    some, none = ft.SeriesWithoutFit("WT", "m", 6, 4, counted), ft.SeriesWithoutFit("B", "m", 6, 0)
+    one = ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO), without_fit=[some]))
+    assert f"With no fit in the model: 4 of 6 molecules. The histogram {does}." in one
+    both = ft.figure_footer(_facts(ft.SeriesReplicates("WT", TWO), without_fit=[some, none]))
+    assert f"With no fit in the model: WT: 4 of 6 molecules. The histogram {does}." in both
+    assert "no fit" not in ft.figure_footer(_facts(without_fit=[none]))
+    assert none.warning() == ""
+
+
 def test_a_probability_per_frame_names_its_frame_time_or_says_that_it_is_not_verified() -> None:
     one = ft.SeriesReplicates("WT", TWO)
     known = ft.figure_footer(_facts(one, per_frame=True, frame_time=0.05))

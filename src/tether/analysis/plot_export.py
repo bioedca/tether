@@ -1628,6 +1628,7 @@ def render_histogram1d(
     | Sequence[tuple[str, Histogram1D | HistogramBootstrapCI]],
     *,
     overlay: ModelGaussianOverlay | Sequence[ModelGaussianOverlay | None] | None = None,
+    overlay_label: str = "model",
     title: str = "FRET-efficiency histogram",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
@@ -1658,6 +1659,9 @@ def render_histogram1d(
         over the histogram: the Gaussian of each state of the idealized model, and their
         sum. With a series sequence, pass one overlay (or ``None``) per series,
         in series order. The default ``None`` draws no overlay.
+    overlay_label : str, optional
+        What the legend calls the curve of an overlay. With several series, the label of the
+        series comes before it. The default is ``"model"``.
     title : str, optional
         The axes title. The default is ``"FRET-efficiency histogram"``.
     figsize : tuple of float or None, optional
@@ -1708,7 +1712,13 @@ def render_histogram1d(
     _refuse_corrected_overlay([hist] if series is None else [h for _, h in series], overlays)  # type: ignore[list-item]
     if series is None or len(series) == 1:
         one = hist if series is None else series[0][1]
-        fig = _one_histogram1d(one, overlay=overlays[0], title=title, figsize=figsize)  # type: ignore[arg-type]
+        fig = _one_histogram1d(
+            one,  # type: ignore[arg-type]
+            overlay=overlays[0],
+            overlay_label=overlay_label,
+            title=title,
+            figsize=figsize,
+        )
         if series is not None:
             _record_series(fig, series, companions=_overlay_records(overlays))
         return fig
@@ -1760,7 +1770,7 @@ def render_histogram1d(
                 color=style.color,
                 lw=1.0,
                 ls=(0, (1, 1)),
-                label=f"{_drawn(label)}: model",
+                label=f"{_drawn(label)}: {overlay_label}",
             )
             handles.append(line)
     first = bases[0][1]
@@ -1874,6 +1884,7 @@ def _one_histogram1d(
     hist: Histogram1D | HistogramBootstrapCI,
     *,
     overlay: ModelGaussianOverlay | None = None,
+    overlay_label: str = "model",
     title: str = "FRET-efficiency histogram",
     figsize: tuple[float, float] | None = None,
 ) -> Figure:
@@ -1904,7 +1915,8 @@ def _one_histogram1d(
         )
     if overlay is not None:
         x = np.asarray(overlay.x, dtype="float64")
-        ax.plot(x, np.asarray(overlay.total, dtype="float64"), color="k", lw=1.5, label="model")
+        total = np.asarray(overlay.total, dtype="float64")
+        ax.plot(x, total, color="k", lw=1.5, label=overlay_label)
         components = np.asarray(overlay.components, dtype="float64")
         for k in range(components.shape[0]):
             ax.plot(

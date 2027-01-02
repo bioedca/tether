@@ -40,6 +40,7 @@ __all__ = [
     "FigureFacts",
     "LayerFit",
     "SeriesReplicates",
+    "SeriesWithoutFit",
     "elsewhere_text",
     "figure_footer",
     "interval_sentence",
@@ -193,6 +194,61 @@ class LayerFit:
         }
 
 
+@dataclass(frozen=True)
+class SeriesWithoutFit:
+    """The molecules of one series that the model of the whole plot does not hold (#2638).
+
+    It is of the histogram under the model Gaussians. The curves come from the fit, so they say
+    nothing of these molecules.
+
+    Attributes
+    ----------
+    label
+        The name of the series.
+    model_name
+        The name of the model.
+    n_molecules
+        How many molecules the series selects, less the ones that curation leaves out.
+    n_without_fit
+        How many of them have no fit in the model.
+    n_counted
+        How many of those the histogram counts all the same. A molecule whose key a stale fit leaves
+        out is not one of them, and neither is a molecule with no finite apparent E.
+    """
+
+    label: str
+    model_name: str
+    n_molecules: int
+    n_without_fit: int
+    n_counted: int = 0
+
+    def warning(self) -> str:
+        """Return the sentences of a command on these molecules, or ``""`` for none."""
+        if not self.n_without_fit:
+            return ""
+        does = _histogram_does(self.n_counted, self.n_without_fit)
+        if self.n_counted:
+            does += ", but the curves do not describe them"
+        return (
+            f"Layer {self.label!r}: {self.n_without_fit} of its {self.n_molecules} molecule(s) "
+            f"have no fit in the model {self.model_name!r}. The histogram {does}."
+        )
+
+    def record(self) -> dict[str, int]:
+        """Return the provenance record: how many the histogram left out, and how many it counts."""
+        return {
+            "without_fit_excluded": self.n_without_fit - self.n_counted,
+            "without_fit_included": self.n_counted,
+        }
+
+
+def _histogram_does(n_counted: int, n_without_fit: int) -> str:
+    """Say what the histogram does with the molecules that have no fit."""
+    if not n_counted:
+        return "leaves them out"
+    return "counts them" if n_counted == n_without_fit else f"counts {n_counted} of them"
+
+
 #: The most characters of a model name in the small lines of a figure.
 _NAME_LENGTH = 36
 
@@ -258,6 +314,9 @@ class FigureFacts:
         trace has its own.
     fits
         The fit of each series, when each has its own. ``model_type`` is ``None`` then.
+    without_fit
+        The molecules of each series that the fit of a histogram with model Gaussians does not
+        hold, when all series read one fit.
     """
 
     efficiency: str | None
@@ -271,6 +330,7 @@ class FigureFacts:
     model_type: str | None = None
     n_states: int | None = None
     fits: Sequence[LayerFit] = ()
+    without_fit: Sequence[SeriesWithoutFit] = ()
 
 
 def interval_sentence(*results: object) -> str:
@@ -375,6 +435,7 @@ No error bars or intervals are drawn. Tether 1.0.0.
         *([] if facts.rate_unit is None else [RATE_SENTENCES[facts.rate_unit]]),
         *_probability(facts),
         *_model(facts),
+        *_without_fit(facts.without_fit),
         *_analysis_sets(facts.series),
         *_elsewhere(facts.series),
         f"Tether {facts.app_version}.",
@@ -502,6 +563,18 @@ def _model(facts: FigureFacts) -> list[str]:
     if facts.model_type is None:
         return []
     return [f"State model: {named(facts.model_type, _states(facts.n_states))}."]
+
+
+def _without_fit(series: Sequence[SeriesWithoutFit]) -> list[str]:
+    """Return the sentence about the molecules that the fit does not hold, or nothing for none."""
+    some = [s for s in series if s.n_without_fit]
+    if not some:
+        return []
+    does = _histogram_does(sum(s.n_counted for s in some), sum(s.n_without_fit for s in some))
+    of = [f"{s.n_without_fit} of {_count(s.n_molecules, 'molecule')}" for s in some]
+    if len(series) > 1:
+        of = [f"{s.label}: {text}" for s, text in zip(some, of, strict=True)]
+    return [f"With no fit in the model: {', '.join(of)}. The histogram {does}."]
 
 
 def _elsewhere(series: Sequence[SeriesReplicates]) -> list[str]:
