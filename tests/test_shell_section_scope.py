@@ -82,10 +82,11 @@ def test_each_section_has_the_menus_its_specs_declare(shell) -> None:
         "Curation",
         "Process",
     ]
-    # The Analyze section's plots live on its page (#374); its one menu opens the dialog of
-    # "Idealize project…" (#1978).
-    (analyze,) = shell.section_menus("analyze")
-    assert _plain(analyze.title()) == "Idealize"
+    # The Analyze section's plots live on its page (#374); one menu opens the dialog of
+    # "Idealize project…" (#1978), and one its docks (#935).
+    analyze, panels = shell.section_menus("analyze")
+    assert [_plain(m.title()) for m in (analyze, panels)] == ["Idealize", "Panels"]
+    assert [entry for _reason, entry in _reasons(panels)] == ["Analysis set"]
     # The gate's "Go to this step" follows it while the requirement is not met (#898).
     # A line above it says why it is off (#2288).
     assert [entry for _reason, entry in _reasons(analyze)] == ["Idealize project…"]
@@ -128,11 +129,15 @@ def test_a_menu_added_to_the_registry_appears_on_the_menu_bar(qapp, qtbot, monke
     s = TetherShell()
     qtbot.addWidget(s.window)
     try:
-        assert [_plain(m.title()) for m in s.section_menus("analyze")] == ["Idealize", "Extra"]
+        assert [_plain(m.title()) for m in s.section_menus("analyze")] == [
+            "Idealize",
+            "Panels",
+            "Extra",
+        ]
         (host, action), *rest = populated
         assert not rest
         assert host is s
-        assert [a.text() for a in s.section_menus("analyze")[1].actions()] == [action.text()]
+        assert [a.text() for a in s.section_menus("analyze")[2].actions()] == [action.text()]
         assert "Extra" not in _bar_titles(s, visible_only=True)
         s.set_section("analyze")
         assert "Extra" in _bar_titles(s, visible_only=True)

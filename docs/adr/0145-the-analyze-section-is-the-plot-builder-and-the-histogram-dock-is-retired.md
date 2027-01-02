@@ -75,6 +75,11 @@ Chosen: **A** and **(i)**.
   every molecule, or a one-click preset of `tether.analysis.saved_selection`; *Remove*), and a
   `FigureCanvasQTAgg` holding the `Figure` that `compose_plot` returned. Analyze declares no menu
   and no dock.
+
+  **Note, 2027-01-01 (#935).** Each further view of Analyze opens in a dock of its own, so the plot
+  stays in view (the maintainer's decision on the Decision Desk, card `a5-935-pages`). The docks
+  start closed, and the **Panels** menu opens them. The first one is **Analysis set**. The
+  **Idealize** menu came earlier, with #1978. The page is still the plot builder.
 - `tether.gui.histogram_dock`, the **Analysis** menu, `TetherShell.show_histogram` and
   `make_store_histogram` are removed. `tests/test_histogram_dock.py` and the golden GUI check
   (`tests/test_golden_gui.py`) now check the A1 entry on the section's canvas.

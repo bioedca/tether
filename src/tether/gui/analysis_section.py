@@ -545,6 +545,9 @@ _SETTING_TIPS = {
     "too few of them, the plot says so.",
 }
 
+#: The entry of *Add selection* that opens the Analysis set dock (#935).
+ANALYSIS_SET_TEXT = "Analysis set…"
+
 #: What the *Footer* menu does: its tooltip (#946).
 _FOOTER_TIP = (
     "The text under the plot. The default text follows the plot. A text of your own stays as "
@@ -1305,6 +1308,9 @@ class AnalysisSection:
         idealize_now: Callable[[], object] | None = None,
         open_molecule: Callable[[str], TraceDock | None] | None = None,
         back_to_plot: Callable[[], object] | None = None,
+        write_unavailable: Callable[[], str | None] | None = None,
+        run_write: Callable[..., bool] | None = None,
+        curator: Callable[[], str] | None = None,
     ) -> None:
         from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
@@ -1315,6 +1321,12 @@ class AnalysisSection:
         self._frame_times = frame_times
         self._go_to_corrections = go_to_corrections
         self._idealize_now = idealize_now
+        # The writes of the window, for the result snapshot of a version of an analysis set (#935):
+        # why none can start now, how one runs, and the person it names. No export uses them yet.
+        self._write_unavailable = write_unavailable
+        self._run_write = run_write
+        self._curator = curator
+        self._open_analysis_set: Callable[[], object] | None = None
         # Whether the project was read and holds no idealization model, and how many
         # molecules of each layer have no fit in the chosen one, at the last draw (#1978).
         self._no_model = False
@@ -2808,6 +2820,12 @@ class AnalysisSection:
             self._layers.setCurrentRow(0)
             self.refresh()
             return self._series[0]
+        added = self._append(series)
+        self.refresh()
+        return added
+
+    def _append(self, series: PlotSeries) -> PlotSeries:
+        """Put ``series`` at the end of the layer list, with a name of its own, and no draw."""
         self._default_layer = False
         label = _unique(series.label, {s.label for s in self._series})
         added = replace(series, label=label, model=series.model if self._per_layer else None)
@@ -2824,8 +2842,26 @@ class AnalysisSection:
         self._series.append(added)
         self._layers.addItem(label)
         self._layers.setCurrentRow(len(self._series) - 1)
-        self.refresh()
         return added
+
+    def add_layers(self, series: Sequence[PlotSeries]) -> None:
+        """Add each of ``series``, from a version of an analysis set, and draw once (#935).
+
+        They take the place of the untouched default layer, which a project opens with: a figure
+        of one version has its layers only.
+        """
+        if self._default_layer and series:
+            self._default_layer = False
+            self._series.clear()
+            self._layers.clear()
+        for entry in series:
+            self._append(entry)
+        self.refresh()
+
+    def connect_analysis_set(self, callback: Callable[[], object]) -> None:
+        """Offer **Analysis set…** in *Add selection*, which calls ``callback`` (#935)."""
+        self._open_analysis_set = callback
+        self._rebuild_add_menu()
 
     def remove_series(self, index: int) -> PlotSeries:
         """Take the series at ``index`` out of the layer list, draw again, and return it."""
@@ -3868,6 +3904,13 @@ class AnalysisSection:
 
     def _rebuild_add_menu(self) -> None:
         """Fill *Add selection* from the open project (on each opening, so it is current)."""
+        self._fill_add_menu()
+        if self._open_analysis_set is not None and self._project is not None:
+            self._add_menu.addSeparator()
+            opens = self._add_menu.addAction(ANALYSIS_SET_TEXT)
+            opens.triggered.connect(lambda: self._open_analysis_set())
+
+    def _fill_add_menu(self) -> None:
         menu = self._add_menu
         menu.clear()
         if self._project is None:

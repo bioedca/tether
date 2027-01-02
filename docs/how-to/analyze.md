@@ -57,8 +57,9 @@ The **Analyze** section draws each population plot of Tether. It has three parts
   **Add selection** adds **All molecules**, or one series for each condition, movie or source
   file of the project. It also adds one series for each decision (**Accepted**,
   **Undecided**, **Rejected**), each category and each tag. A value is not offered when a
-  molecule in it shares its key with a molecule outside it. **Remove** takes out the selected
-  series. Each series has its own color on the figure.
+  molecule in it shares its key with a molecule outside it. Its last entry, **Analysis set…**,
+  opens the [analysis sets](#analysis-sets). **Remove** takes out the selected series. Each series
+  has its own color on the figure.
 - **Plot settings** — the bins, the limits of the axes and the other settings of the plot. See
   [Change how a plot looks](#change-how-a-plot-looks-and-read-its-values).
 - The figure. It is the same figure that an export writes. Its background and text take the
@@ -250,6 +251,23 @@ The list can become a series of its own:
 A [composition](#save-the-composition-and-open-it-again) saves such a series with its molecules.
 Tether does not add the series when a molecule in it shares its key with a molecule outside it.
 A message then says so.
+
+### Analysis sets
+
+An [analysis set](../reference/tether-format.md#analysis-sets) names the molecules that you analyze
+together. They can come from more than one project, in more than one folder. For a histogram of one
+project you need no set.
+
+1. In **Analyze**, choose **Panels → Analysis set**. The panel opens beside the plot, and the plot
+   stays in view. **Add selection → Analysis set…** opens it too.
+2. Click **New…** and give the set a name. It starts with all molecules of the open project, which
+   stores the set.
+3. Choose the E values, the molecules and the scope. Each change is kept at once.
+4. Click **Freeze version**. A frozen version never changes, so a figure of it stays the same.
+   When the set cannot be frozen, the button is off and the line above it gives the reason.
+
+To add the molecules of another project, to group conditions or to draw a version, use the command
+line. See [`tether set`](../cli.md#tether-set) and [`tether plot`](../cli.md#tether-plot).
 
 ### The footer of the figure
 
