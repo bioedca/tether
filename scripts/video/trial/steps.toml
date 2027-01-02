@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The steps of the test video of render_video.py. Nobody records them: the tool makes the two
+# recordings from the pictures of the window in docs/reference/gui-theme.md.
+version = 1
+
+[[step]]
+id = "movie"
+title = "Select a movie"
+zoom = { control = "Movie" }
+
+[[step]]
+id = "traces"
+title = "Look at the FRET trace"
+terms = ["Apparent E"]
+
+[[step]]
+id = "status"
+title = "Read the status bar"
+zoom = { control = "Status bar" }

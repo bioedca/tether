@@ -1,0 +1,12 @@
+{
+  "name": "tether-video-cards",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "description": "The cards, the step titles and the zooms of the Tether demo videos. See docs/maintainers/demo-videos.md.",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "hyperframes": "0.10.86"
+  }
+}

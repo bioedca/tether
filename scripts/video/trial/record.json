@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "video": "trial",
+  "size": [1200, 720],
+  "tether": "0.0.0 (test video)",
+  "steps": [
+    {"id": "movie", "start": 0.0, "end": 4.0,
+     "zoom": {"start": 0.5, "end": 3.5, "box": [9, 68, 256, 22]}},
+    {"id": "traces", "start": 5.0, "end": 8.0,
+     "terms": [{"text": "Apparent E", "start": 5.5, "end": 8.0}]},
+    {"id": "status", "start": 8.0, "end": 12.0,
+     "zoom": {"start": 8.5, "end": 11.5, "box": [4, 698, 130, 20]}}
+  ]
+}

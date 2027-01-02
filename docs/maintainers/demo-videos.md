@@ -56,6 +56,77 @@ Two pull requests make one video. The first one has the script, and the second o
 Each final file has 1920 x 1080 pixels and 30 frames per second. Write the Tether version, the
 commit and the operating system of the recording in the second pull request.
 
+## Render the cards, the step titles and the zooms
+
+`scripts/video/render_video.py` makes the picture of a video with
+[Hyperframes](https://github.com/heygen-com/hyperframes) 0.10.86, license Apache-2.0. The npm lock
+file in `scripts/video/hyperframes/` pins that version. The tool needs Node.js 22.19 or later,
+FFmpeg and Python 3.11 or later.
+
+Install Hyperframes and its browser one time, in the folder of the repository. They take about
+500 MB, and all of it is in the folder `scripts/video/hyperframes/`. The browser is Chrome
+Headless Shell 158.0.8127.107.
+
+```sh
+(
+  cd scripts/video/hyperframes
+  mkdir -p .cache/home
+  export HOME="$PWD/.cache/home" HYPERFRAMES_CACHE_DIR="$PWD/.cache"
+  export HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1
+  npm ci
+  npx --no-install hyperframes browser ensure --force
+)
+```
+
+The variable `HOME` keeps the npm cache and the settings of Hyperframes in that folder too. The
+parentheses keep the variables out of your shell.
+
+Then run one of these commands in the same folder. `<recordings>` is the folder that has one folder
+for each video. The files of a video are in `<recordings>/<video>/`.
+
+```sh
+python scripts/video/render_video.py <video> <recordings>
+python scripts/video/render_video.py trial <recordings>
+```
+
+The first command reads `recording-light.mp4`, `record-light.json`, `recording-dark.mp4` and
+`record-dark.json` in `<recordings>/<video>/`. It writes `render-light.mp4`, `render-dark.mp4` and
+`starts.json` in the same folder. `starts.json` gives the start
+of each step in the finished video. The second command makes a test video with each part, from
+two pictures of the window.
+
+The tool turns off the usage reports and the update check of Hyperframes for each render. It also
+turns off each installation. The render makes no request to a different computer.
+
+### The texts of the cards
+
+`docs/videos/sources/<video>/video.json` has the texts of the two cards. The
+[sample](https://github.com/bioedca/tether/blob/main/docs/videos/sources/sample/video.json) has
+each key.
+
+| Key | Card | Text |
+|---|---|---|
+| `section` | Title | The section of the application. |
+| `title` | Title | The title of the video, 60 characters at most. |
+| `data_lines` | Title | One to three lines about the data. The usual line is "Synthetic demo data". |
+| `next_video` | Closing | The title of the next video. Leave it out for the last video. |
+| `citation` | Closing | The citation of Tether. |
+| `license` | Closing | The license of the video. |
+
+The Tether version on the title card comes from the record of the recording. The step titles, the
+key terms and the names of the controls come from the step list.
+
+The tool stops when a text is too long or when Red Hat Display does not have a character. That
+font has no Greek letter and no arrow. Write "gamma" and not the letter.
+
+### The places in the picture
+
+- The step title and the key terms are above the picture of the application. They do not hide a
+  control.
+- A recording of 1824 x 856 pixels shows at its own size. A different size is scaled.
+- The lowest 120 pixels are free for the captions. On a card, the lowest 220 pixels are free.
+- A zoom shows for 2 seconds or more.
+
 ## The rule for external services
 
 - Send a script to ElevenLabs only after its pull request is merged.

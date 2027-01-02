@@ -35,6 +35,10 @@ env/
 .conda/
 .mamba/
 
+# --- The Hyperframes project of the demo videos (scripts/video/hyperframes) ---
+node_modules/
+scripts/video/hyperframes/.cache/
+
 # --- Test / coverage / type / lint caches ---
 .pytest_cache/
 .ruff_cache/
