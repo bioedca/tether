@@ -759,6 +759,50 @@ conditions), the mean of that state differs by 0.04 to 0.13 FRET. This report is
 of the difference. It is not a tolerance, and nothing in `schema/parity_tolerance.json` comes
 from it.
 
+### State variances of the `vbgmm_vbhmm` key (a record, not a check of what is right)
+
+[#2186](https://github.com/bioedca/tether/issues/2186) reports that tMAVEN divides the state
+variances of this key by the count of all frames, and not by the count of the state. The
+measurement below confirms it on the pinned tMAVEN (`10f4230`), so each stored variance is that of
+the state multiplied by the fraction of the frames in the state. #2186 decides if Tether keeps it.
+
+The key was fitted through the sidecar runner on 2027-01-02 (CPython 3.12.13, seed 1, 2 restarts,
+`modeler.vbhmm.nstates_min` and `nstates_max` both 3, the other settings at the defaults of tMAVEN).
+No fitted frame of either set is outside the clip range (-1 to 2), so tMAVEN replaces none:
+
+- RF2-core: the 201 of the 204 traces of `tests/fixtures/rf2_core_wtprensec_smd.hdf5` (SHA-256
+  `caef96af49c02a2c16729c5ddf32dcf8cb221e4d2c76841c9c9e08818da17926`) that meet this condition.
+- Simulated: 60 traces of 300 frames that the test makes (seed 2682) from a three-state Markov chain
+  with Gaussian noise and the state means 0.2, 0.5 and 0.8. The SHA-256 of the acceptor counts, as
+  little-endian 64-bit integers, is
+  `9134a8347ce46242427536dbcd65345045a345697876c9383cddead76bf0e2b4`.
+
+| Trace set | State (mean) | Frames | Stored variance | Squares / all frames | Squares / frames of the state | True variance |
+| --- | --- | --- | --- | --- | --- | --- |
+| RF2-core | 0.0175 | 21290 of 34150 | 0.0016611 | 0.00166091 | 0.00266417 | not known |
+| RF2-core | 0.0610 | 8528 of 34150 | 0.000821064 | 0.000820973 | 0.00328755 | not known |
+| RF2-core | 0.8980 | 4332 of 34150 | 0.00363302 | 0.00363262 | 0.0286366 | not known |
+| Simulated | 0.1996 | 10726 of 18000 | 0.00145266 | 0.00145249 | 0.00243751 | 0.0025 |
+| Simulated | 0.5301 | 5974 of 18000 | 0.00483601 | 0.00483543 | 0.0145694 | 0.0064 |
+| Simulated | 0.7974 | 1300 of 18000 | 0.000266561 | 0.000266529 | 0.0036904 | 0.0036 |
+
+Every state agrees with the division by all frames to 0.012 %, where the rule, written before the
+first fit, allows 0.1 %. No state agrees with the division by its own frames, which gives 1.6 to 14
+times the stored value.
+
+The state of a frame is the one with the largest responsibility in the mixture fit, which tMAVEN uses
+to add the squares. The stored state path is a second assignment. On RF2-core it puts 428 frames of
+the second state in the first, so the squares over the path differ from the stored variances of these
+two states by 1.8 % and 1.9 %. On the simulated set the two assignments are the same.
+
+The division by the frames of the state is near the true variance for two of the three simulated
+states. It is not for the middle one, because the fit gave it 631 of the 1,927 frames of the third
+state, an error of the assignment that no choice of the count corrects.
+
+The live test is
+`tests/test_vbgmm_vbhmm_variance_sidecar.py::test_each_state_variance_is_divided_by_the_count_of_all_frames`.
+It records what tMAVEN does, and a change that corrects the value edits it.
+
 ## (c) Kinetics vs kinSoftChallenge
 
 This oracle is **advisory**. Only the **2-state level 1 dataset** is held to a band; levels 2
