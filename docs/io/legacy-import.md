@@ -132,8 +132,8 @@ The wizard reads the names of the files and proposes one mode for each acquisiti
 2. **Analysis-only**, when there is an SMD or a `.txt`.
 3. **Skip**, when there is neither.
 
-By default, each reconstructed acquisition goes into one new project. You can also write one project for
-each acquisition. An analysis-only acquisition always gets a project of its own
+By default, all reconstructed acquisitions go together into one new project. You can also write a separate
+project for each acquisition. An analysis-only acquisition always gets a project of its own
 ([ADR-0117](../adr/0117-a-movie-is-appended-to-a-project-once-under-its-writer-lock.md)).
 
 If one acquisition fails, the wizard goes on with the next one. It reports the result of each.
