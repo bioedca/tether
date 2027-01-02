@@ -40,8 +40,9 @@ continue with the next step, if you can.
 
 1. Download the installer of your system and its checksum file from the candidate.
 2. Compare the checksum, as [step 2 of Install Tether](install.md#2-check-the-download) tells you.
-3. Run `gh attestation verify --repo bioedca/tether <installer>`. You can run it on another
-   computer, on a file with the same SHA-256.
+3. Do the attestation check of the same step, with the file name, the tag and the commit of the
+   candidate. The section [Update Tether](install.md#update-tether) tells you how to get the commit.
+   You can do this check on another computer, on a file with the same SHA-256.
 
 **Pass:** the checksum agrees, and `gh` reports that the verification succeeded.
 
