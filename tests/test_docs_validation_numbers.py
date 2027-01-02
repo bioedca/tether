@@ -5,10 +5,11 @@
 ``docs/validation.md`` is a *transcription* page: it restates the four ``$.tolerance``
 bounds, the four ``$.tolerance_by_method.ebhmm`` bounds, both ``pooled_worst`` blocks,
 the kinSoftChallenge rate matrices and roughly a dozen module constants from ``src/``.
-Nothing pinned any of them. ``mkdocs build --strict`` is a link-and-nav check, not a
-value check, so a freeze that moved a bound — or a constant edited in ``src/`` — left
-the published validation page silently wrong while every gate stayed green. That is the
-exact failure mode #158 was written to eliminate, so this module closes it (#214).
+Nothing pinned any of them. The docs build (``python scripts/docs_prebuild.py --build``,
+which runs ``zensical build --strict``) is a link check, not a value check, so a freeze
+that moved a bound — or a constant edited in ``src/`` — left the published validation page
+silently wrong while every gate stayed green. That is the exact failure mode #158 was
+written to eliminate, so this module closes it (#214).
 
 **Structural selection, not literal grepping.** A pin never searches the page for its
 own number; it *locates a region first* and then asks that region what it states:
@@ -165,8 +166,11 @@ _LEADING_TOKEN_RE = re.compile(r"^[A-Za-z_$][\w.$/-]*")
 #: Python-Markdown's fenced-code rule, copied verbatim from
 #: ``markdown.extensions.fenced_code.FencedBlockPreprocessor.FENCED_BLOCK_RE`` in
 #: Python-Markdown 3.11.4, the version ``requirements-docs.txt`` pins for the docs
-#: toolchain (#1013). It pins ``mkdocs==1.6.1`` too, which enables ``fenced_code`` by
-#: default. It is copied rather than imported so the
+#: toolchain (#1013). On the site another package decides what a fence is:
+#: pymdown-extensions, pinned there at 14.0.1. Zensical 0.1.8 loads its
+#: ``pymdownx.superfences``, which ``mkdocs.yml`` names, and no ``fenced_code``. That rule
+#: also finds a fence in a blockquote, a list item or an admonition; this module reads only
+#: a fence that starts at column zero. The rule is copied rather than imported so the
 #: guard stays dependency-free; :func:`test_the_fence_rule_is_python_markdowns` compares
 #: it with the installed one wherever Markdown is importable, and the required
 #: ``docs-build`` job makes that import mandatory (#517). What it encodes: the opening

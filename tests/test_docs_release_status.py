@@ -8,8 +8,9 @@ Releases** — true when written, false by the time #240 was filed: ten tags exi
 ``v1.0.0-rc1`` has been a published, non-draft prerelease since 2026-07-21.
 
 The failure mode is the *shape* of the claim, not the numbers in it. An inventory count
-goes stale on the next tag, silently, and nothing in ``mkdocs build --strict`` can see it —
-a wrong number renders exactly as well as a right one. So the guard forbids the shape.
+goes stale on the next tag, silently, and nothing in the docs build
+(``python scripts/docs_prebuild.py --build``, which runs ``zensical build --strict``) can see
+it — a wrong number renders exactly as well as a right one. So the guard forbids the shape.
 
 #323 went one step further: the row no longer describes the release state at all. Its
 replacement note ("the only Release published so far is ``v1.0.0-rc1``"; "the stable
