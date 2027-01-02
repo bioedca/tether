@@ -50,7 +50,12 @@
   /* The ground of code in a sentence: the text color at 9 %. */
   --tether-code-ground: color-mix(in srgb, var(--tether-text) 9%, transparent);
 
-  /* The font families of today. #1554 changes them to the families of the design. */
+  /*
+   * The font families (#1554; site.css loads the files). The theme puts the two --md-*-font lists
+   * before its system fonts, so a character that no file has still shows.
+   */
+  --md-text-font: "Red Hat Text", "Source Sans 3";
+  --md-code-font: "Red Hat Mono", "Source Code Pro";
   --tether-heading-font: "Red Hat Display", var(--md-text-font-family);
   --tether-body-font: var(--md-text-font-family);
   --tether-code-font: var(--md-code-font-family);

@@ -25,11 +25,11 @@ theme:
   # citation metadata to the HTML head (#599) from the partial that scripts/docs_prebuild.py
   # writes before the build. None loads anything from another host.
   custom_dir: overrides
-  # Do NOT load Google Fonts. Body text uses the visitor's system fonts. Headings use
-  # Red Hat Display from font files that this site serves itself (docs/assets/fonts/,
-  # loaded by docs/stylesheets/site.css), so a page asks no other host for a font and
-  # no visitor IP goes to a font service. That keeps the "no third-party asset requests"
-  # statement in docs/privacy.md true; tests/test_docs_site_brand.py checks it (#674).
+  # Do NOT load Google Fonts. Headings, body text and code use font files that this site
+  # serves itself (docs/assets/fonts/, loaded by docs/stylesheets/site.css), so a page asks
+  # no other host for a font and no visitor IP goes to a font service. That keeps the "no
+  # third-party asset requests" statement in docs/privacy.md true;
+  # tests/test_docs_site_brand.py checks it (#674, #1554).
   font: false
   # The small mark (chalk on the ink header) and the favicon, which follows the browser's
   # colour scheme. Both are kit files from #671.
@@ -75,7 +75,7 @@ watch:
   - schema/schema_frozen.json
 
 # The brand palette, links and beam-row rule (a kit file from #671), then the site's own
-# layer: the heading font and two adjustments to the monochrome palette. Last, the tokens of the
+# layer: the fonts and two adjustments to the monochrome palette. Last, the tokens of the
 # approved design and the base parts that use them (#1553, docs/maintainers/site-design.md).
 extra_css:
   - assets/brand/brand.css

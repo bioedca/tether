@@ -41,6 +41,7 @@ tests/fixtures/sif/*.asc -text
 *.ico   binary
 *.icns  binary
 *.ttf   binary
+*.woff2 binary
 
 # Third-party reference files in plain git keep their exact bytes on every OS, so the SHA-256 in
 # tests/reference_data/manifest.toml also holds on a Windows (core.autocrlf) checkout (#696).
