@@ -17,7 +17,7 @@ paths = [
 
 [targets.exclude]
 # Each file left out, with the reason. The GUI and the agent layer are out of scope (#725).
-"src/tether/idealize/_sidecar_runner.py" = "runs only in the isolated tMAVEN sidecar interpreter (PRD section 4.3), never in the base environment the run uses, and holds the one Numba-compiled function"
+"src/tether/idealize/_sidecar_runner.py" = "runs only in the isolated tMAVEN sidecar interpreter (PRD section 4.3), never in the base environment the run uses"
 
 # Known equivalent mutants: a change that cannot alter any output, so no test can find it. Each
 # entry is reported once in its own section and is not counted in the score. An entry matches on
