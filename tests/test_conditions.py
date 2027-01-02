@@ -759,7 +759,7 @@ def test_a_very_long_name_keeps_the_window_on_its_screen(
     project = _faithful(tmp_path, [("k0", _FILE_A10.replace("UCKOPSB", "U" * 300))])
     project.sync_conditions()
     dlg = _shown(qtbot, project, expert=False)
-    assert dlg.dialog.width() == 700
+    assert dlg.dialog.width() == 700 - 16  # the borders of the window
     status = dlg.table.item(0, 2)
     assert status.text() == "named"
     assert not dlg.table.viewport().rect().contains(dlg.table.visualItemRect(status))

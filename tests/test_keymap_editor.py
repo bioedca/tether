@@ -19,6 +19,7 @@ import sys
 
 import pytest
 
+from tether.gui import screens
 from tether.gui.curation import Command, Keymap, KeymapError
 from tether.gui.curation import CurationAction as A
 
@@ -642,7 +643,8 @@ def test_a_sheet_moved_to_a_small_screen_stays_on_it(launch, qapp, monkeypatch) 
     dialog, table = _shortcut_dialog(shell, "sheet")
     # The user moves the sheet to a second, smaller screen; the window stays on the first.
     small = SimpleNamespace(availableSize=lambda: QtCore.QSize(700, 400))
-    monkeypatch.setattr(dialog, "screen", lambda: small, raising=False)
+    real = screens.screen_of
+    monkeypatch.setattr(screens, "screen_of", lambda w: small if w is dialog else real(w))
     dialog.close()
     shell.set_section("curate")
     dialog, table = _shortcut_dialog(shell, "sheet")
