@@ -118,8 +118,24 @@ def _on_a_curve(figure, box) -> bool:
     return False
 
 
+def _numbers(axis, limits) -> list:
+    low, high = sorted(limits)
+    ticks = [tick for tick in axis.get_major_ticks() if low <= tick.get_loc() <= high]
+    return [tick.label1.get_window_extent() for tick in ticks if tick.label1.get_visible()]
+
+
 def _assert_readable(figure) -> list:
-    """Each text is whole, clear of the others, the curves, the footer and the axis labels."""
+    """Each text is whole, clear of the others, the curves, the footer and the axis labels.
+
+    The numbers of an axis are clear of each other too.
+    """
+    for axes in figure.axes:
+        for numbers in (
+            _numbers(axes.xaxis, axes.get_xlim()),
+            _numbers(axes.yaxis, axes.get_ylim()),
+        ):
+            assert not any(a.overlaps(b) for a, b in combinations(numbers, 2))
+    assert len(_numbers(figure.axes[1].yaxis, figure.axes[1].get_ylim())) >= 2
     boxes = [artist.get_window_extent() for artist in _texts(figure)]
     labels = [ax.xaxis.label for ax in figure.axes] + [ax.yaxis.label for ax in figure.axes]
     others = [label.get_window_extent() for label in labels if label.get_text()]
@@ -140,7 +156,7 @@ def test_the_smallest_page_has_the_legend_under_the_dwell_time_plot(show, names)
     figure, ratio = page.figure, page.canvas.device_pixel_ratio
     boxes = _assert_readable(figure)
     assert not any(box.overlaps(axes.bbox) for box in boxes for axes in figure.axes)
-    assert figure.axes[0].bbox.height / ratio >= 75  # as high as with no legend under it
+    assert figure.axes[0].bbox.height / ratio >= 120  # as high as with no legend under it
     said = [text.get_text() for text in figure.axes[0].get_legend().get_texts()]
     assert len(said) == 2 * len(names or [1])
 
@@ -150,6 +166,10 @@ def test_four_layers_at_1000_by_900_are_readable(show, names) -> None:
     page = show(DWELL, names, (1000, 900))
     _assert_readable(page.figure)
     assert page.figure.axes[0].bbox.height / page.canvas.device_pixel_ratio > 140
+    entries = [t.get_window_extent() for t in page.figure.axes[0].get_legend().get_texts()]
+    columns = {round(entry.x0) for entry in entries}
+    assert len(columns) == (2 if names is SHORT else 1)  # as many as have room
+    assert all(entries[k].x0 == entries[k + 1].x0 for k in range(0, 8, 2))  # a layer in one
 
 
 def test_the_histogram_of_four_layers_has_its_legend_under_it_too(show) -> None:

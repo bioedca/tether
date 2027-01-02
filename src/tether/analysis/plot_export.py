@@ -72,6 +72,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine
+from matplotlib.offsetbox import VPacker
 from matplotlib.patheffects import withStroke
 from matplotlib.text import Annotation, Text
 from matplotlib.transforms import Bbox, IdentityTransform, ScaledTranslation
@@ -856,6 +857,10 @@ _PANELS_ATTR = "_tether_panel_room"
 #: the usual scale. An axis label is shorter, so the labels of two such panels do not touch.
 _LEAST_PANEL = 1.2
 
+#: The least height of a plot with a lower panel in the preview, in inches. The panel of the
+#: residuals is then 45 pixels high on such a screen, and its three numbers do not touch.
+_LEAST_WITH_LOWER_PANEL = 2.7
+
 
 class _LegendEntry(_FooterText):
     """A line of a legend under the plot, wrapped at ``room`` pixels (#2641)."""
@@ -864,6 +869,9 @@ class _LegendEntry(_FooterText):
 
     def _get_wrap_line_width(self) -> float:
         return self.room
+
+    def _get_wrapped_text(self) -> str:
+        return super()._get_wrapped_text() if self.get_wrap() else self.get_text()
 
 
 class _LineUnderPlot(_FooterText, Annotation):
@@ -886,6 +894,7 @@ class _UnderThePlot:
         self.texts = [text for text in ax.texts if type(text) is Annotation]
         self.out = False
         self._place = self.legend._loc_real, self.legend.borderaxespad
+        self._columns = self.legend._legend_handle_box.get_children()
         self._places = [(t.xyann, t.anncoords, t.get_ha(), t.get_va()) for t in self.texts]
 
     def put(self, out: bool) -> None:
@@ -904,13 +913,32 @@ class _UnderThePlot:
         self.legend.set_loc("lower left" if out else loc)
         self.legend.borderaxespad = 0 if out else pad
         self.legend.set_bbox_to_anchor(None)
+        self.legend._legend_handle_box._children = self._columns
         if out:
-            figure = self.ax.figure
+            room = self.ax.figure.bbox.width * (1 - 2 * _FOOTER_MARGIN)
+            for columns in range(len(entries), 0, -1):  # as many as fit, all of one length
+                if len(entries) % columns == 0:
+                    self._set_columns(columns)
+                    if self._box(self.legend).width <= room:
+                        return
             widest = max(self._box(entry).width for entry in entries)
             beside = self._box(self.legend).width - widest  # the handles and the space
             for entry in entries:
-                entry.room = figure.bbox.width * (1 - 2 * _FOOTER_MARGIN) - beside
+                entry.room = room - beside
                 entry.set_wrap(True)
+
+    def _set_columns(self, columns: int) -> None:
+        """Lay the entries of the legend out in ``columns`` columns, each from the top down."""
+        first = self._columns[0]
+        items = [item for column in self._columns for item in column.get_children()]
+        rows = len(items) // columns
+        made = [
+            VPacker(pad=0, sep=first.sep, align=first.align, children=items[k : k + rows])
+            for k in range(0, len(items), rows)
+        ]
+        for column in made:
+            column.set_figure(self.ax.figure)
+        self.legend._legend_handle_box._children = made
 
     def _box(self, artist: Any) -> Any:
         return artist.get_window_extent(self.ax.figure._get_renderer())
@@ -1069,6 +1097,9 @@ def _preview_height(figure: Figure, plot: float) -> float:
     panels = _equal_panels(figure)
     if panels:
         plot = max(plot, _fit_panels(figure, panels))
+    ratios = figure.axes[0].get_gridspec().get_height_ratios()
+    if min(ratios) < max(ratios):
+        plot = max(plot, _LEAST_WITH_LOWER_PANEL * figure.dpi)
     height = plot + _footer_height(figure) + _wrapped_height(figure)
     under = getattr(figure, _UNDER_ATTR, None)
     if under is not None:
