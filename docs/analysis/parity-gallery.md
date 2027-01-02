@@ -1,469 +1,440 @@
 ---
-description: "The seven tMAVEN analysis plots and the Tether plot that matches each one. This page is about plot parity, not numerical accuracy."
+description: "What each of the seven tMAVEN analysis plots shows, and how the Tether plot differs from it. This page is about the plots, not numerical accuracy."
 ---
 
 # Seven-plot parity gallery
 
-**Who this page is for.** Anyone who used tMAVEN's analysis plots and wants to find the same
-plot in Tether, or check that the two agree. It assumes you know the tMAVEN plot types. It
-does not assume you know Tether's code.
+**Who this page is for.** Anyone who used tMAVEN's analysis plots and wants to know which Tether
+plot matches each one, and how the two differ. It assumes you know the tMAVEN plot types. It does
+not assume you know Tether's code.
 
-This page documents **plot and feature parity** with tMAVEN for the
-[analysis stage](../pipeline.md#analyze) — which plots exist and how
-they correspond — **not** numerical accuracy. For the accuracy evidence (the seven
-NFR-VALID oracles, the frozen tolerances and the external benchmark) see
-[Validation & benchmarks](../validation.md).
-
-Tether's parity with tMAVEN covers **exactly seven tMAVEN plot types** (the *bounded plot
-parity* non-goal of the product specification). Any other tMAVEN plot stays reachable
-through the standalone-tMAVEN hand-off — it is **not** reimplemented. Tether's own plot
-catalog is wider than these seven: it is every result type that `tether.analysis`
-computes, such as the raw FRET cloud and the donor–acceptor cross-correlation. Those other
-results have no tMAVEN counterpart, so they make no parity claim and are not on this page.
-This gallery is the single cross-reference that ties each of the seven plots to its tMAVEN
-counterpart, its Tether implementation, and the committed test that establishes the
-correspondence.
-
-The seven types are enumerated from tMAVEN source at its pinned commit: six
-`controller_base_analysisplot` subclasses registered in
-`tmaven/tmaven/controllers/analysis_plots/analysisplots.py`, plus the per-trace viewer in
-`tmaven/tmaven/trace_plot/`. The smFRET /
-[ND-Normalized / ND-Raw](../glossary.md#nd-normalized-nd-raw) signal modes and
-[post-synchronization](../glossary.md#post-synchronization) are *variants* of a type, not
-separate types. Groups **B** and **C** are idealization-gated, as is A2's post-synchronized
-variant (**A2b**, which needs a model's
-[Viterbi paths](../glossary.md#viterbi-path-state-path)); **A1**, **raw A2**, and **D1**
-render without a model. Terms used throughout this page are defined in the
-[Glossary](../glossary.md).
-
-> **Where parity actually lives.** The **numeric and visual parity is asserted by each
-> plot's own committed tests** (the "Parity evidence" rows below), which the 3-OS CI `test`
-> matrix runs headlessly. Several of those tests embed the tMAVEN reference routine
-> *verbatim* as an in-test oracle and assert array-equality against it. This page
-> **consolidates** those correspondences into one reference; it does not replace the tests.
-> The 3-OS matrix does not install tMAVEN, so the **live** leg runs in the `sidecar / parity`
-> job: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) calls each tMAVEN routine named below at the pinned commit
-> on the committed 281-molecule SMD and its consensus model, and compares the arrays that feed
-> the plot with Tether's **and** with each embedded in-test copy (#707). A port must be equal;
-> a re-derivation, and A2b on Tether's windowed rows against what the tMAVEN app plots, must
-> stay inside a measured limit frozen in `schema/plot_parity_limits.json`.
-> Where Tether persists a single shared consensus model instead of tMAVEN's independent
-> per-trace fits, the plot is re-derived from the stored Viterbi paths rather than ported
-> line-for-line — those cases are called out per plot as *re-derivations*, not *ports*.
+This page is about the plots, **not** about numerical accuracy. It says which plots exist in the
+[analysis stage](../pipeline.md#analyze) and how they correspond. For the accuracy evidence, see
+[Validation & benchmarks](../validation.md). That page has the validation oracles, the frozen
+tolerances and the external benchmark.
 
 ## At a glance
 
-| # | Plot | tMAVEN source (`tmaven/tmaven/…`) | Tether implementation | Parity evidence |
-|---|------|-----------------------------------|-----------------------|-----------------|
-| **A1** | 1-D population histogram (+ model Gaussian/GMM overlay) | `controllers/analysis_plots/data_hist1d.py` | `tether.analysis.histogram` | [`tests/test_analysis_histogram.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram.py), [`tests/test_analysis_histogram_overlay.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py); live: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) |
-| **A2** | 2-D time-vs-signal histogram (raw + post-sync heatmap) | `controllers/analysis_plots/data_hist2d.py` | `tether.analysis.histogram` | [`tests/test_analysis_histogram2d.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram2d.py), [`tests/test_analysis_histogram_postsync.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_postsync.py); live: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) |
-| **B1** | Transition density plot (TDP) | `controllers/analysis_plots/data_tdp.py` | `tether.analysis.tdp` | [`tests/test_analysis_tdp.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_tdp.py); live: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) |
-| **B2** | Survival / dwell-time distribution (+ fits, residuals) | `controllers/analysis_plots/survival_dwell.py` | `tether.analysis.dwell` | [`tests/test_analysis_dwell.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py); live: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) |
-| **B3** | Transition-probability histogram (+ KDE) | `controllers/analysis_plots/tm_hist.py` | `tether.analysis.transition_prob` | [`tests/test_analysis_transition_prob.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_transition_prob.py); live: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) |
-| **C1** | vbFRET state-number distribution | `controllers/analysis_plots/model_vbstates.py` | `tether.analysis.state_number` | [`tests/test_analysis_state_number.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_state_number.py); live: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) |
-| **D1** | Per-trace viewer (Tether curation trace dock) | `trace_plot/multi_plot.py` | `tether.gui.trace_dock` | [`tests/test_trace_dock.py`](https://github.com/bioedca/tether/blob/main/tests/test_trace_dock.py); live: [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) |
+Tether matches **exactly seven tMAVEN plot types**. The first six are in the **Plot** list of the
+[**Analyze** section](../how-to/analyze.md#the-plots-of-the-list). The seventh is the trace panel,
+where you curate.
 
-Every native analysis carries provenance and parameters into the `.tether` project file
-(NFR-REPRO). `tether.analysis.plot_export` draws the six population plots (A1–C1), and its
-`export_figure` writes each one as vector PDF/SVG **and** PNG (FR-EXPORT), stamped with those
-parameters. The application's **Analyze** section previews the same figures, and
-[**Export figure…**](../how-to/analyze.md#export-the-figure) writes the one it shows. A script
-calls `export_figure` itself, as [Draw a FRET
-histogram](../how-to/analyze.md#2-make-and-save-all-three-plots) shows. D1, the trace dock, is
-drawn by pyqtgraph rather than `plot_export`, so this export does not cover it.
+- [A1, population histogram](#a1-1-d-population-histogram): how often each FRET efficiency occurs.
+  In **Analyze**, it is **FRET-efficiency histogram**. With the model curves, it is
+  **FRET-efficiency histogram with model Gaussians**.
+- [A2, time-vs-signal histogram](#a2-2-d-time-vs-signal-histogram-synchronized-fret-heatmap): how
+  the FRET efficiency changes with time. In **Analyze**, it is **Time-vs-signal heatmap**. Its
+  post-synchronized form, A2b, is **Transition-synchronized heatmap**.
+- [B1, transition density plot](#b1-transition-density-plot-tdp): which changes of state occur. In
+  **Analyze**, it is **Transition-density plot**.
+- [B2, survival and dwell times](#b2-survival-dwell-time-distribution): how long the molecules stay
+  in a state. In **Analyze**, it is **Dwell-time survival**.
+- [B3, transition probabilities](#b3-transition-probability-histogram): how likely each molecule is
+  to change state. In **Analyze**, it is **Transition-probability histogram**.
+- [C1, number of states](#c1-vbfret-state-number-distribution): how many states each molecule
+  visits. In **Analyze**, it is **State-number distribution**.
+- [D1, per-trace viewer](#d1-per-trace-viewer-tether-curation-trace-dock): the signals of one
+  molecule.
 
-Two invariants recur on the group-B/C **project-level** entry points and have **no tMAVEN
-analog** — they are Tether additions, toggleable but on by default:
+Groups B and C need an idealization model. A2b needs one too, because it reads the [Viterbi
+paths](../glossary.md#viterbi-path-state-path) of the model. A1, A2 and D1 draw without a model,
+but the model curves of A1 and the state path of D1 need one.
 
-- **Fresh-idealization gating** — molecules whose idealization is *stale* relative to the
-  current trace are excluded unless `include_stale=True`.
-- **Curation filter** — rejected molecules are excluded unless
-  `include_rejected=True`.
+The smFRET, [ND-Normalized and ND-Raw](../glossary.md#nd-normalized-nd-raw) signal modes are
+variants of a plot type, not separate types.
+[Post-synchronization](../glossary.md#post-synchronization) is a variant too. The
+[Glossary](../glossary.md) defines the terms of this page.
+
+You can still use each other tMAVEN plot through the [standalone-tMAVEN
+hand-off](../idealize/standalone-tmaven-handoff.md). Tether does not reimplement it. Tether also
+has plots with no tMAVEN counterpart, such as the raw FRET cloud and the donor–acceptor
+cross-correlation. They make no parity claim, so they are not on this page.
+
+## How Tether compares the plots with tMAVEN
+
+A plot matches its tMAVEN counterpart in one of two ways:
+
+- **Port.** Tether makes the same calculation as tMAVEN, so the values must be equal. A1, A2, B1
+  and B2 are ports. The values that D1 plots are compared in the same way.
+- **Re-derivation.** Tether stores one consensus model for all molecules. tMAVEN's B3 and C1 read
+  an independent model of each trace. So Tether calculates these two plots from the stored Viterbi
+  paths. These cases are called out per plot as *re-derivations*, not *ports*.
+
+Two kinds of test check the match:
+
+- On Linux, macOS and Windows, several tests compare Tether with a copy of a tMAVEN routine.
+- A live test runs tMAVEN itself, at one pinned commit, on a committed dataset of 281 molecules and
+  its consensus model. It compares the arrays behind each plot with Tether and with each copy.
+
+A re-derivation must stay inside a measured limit. So must A2b, when Tether's own rows are compared
+with the plot of the tMAVEN application. The limits are frozen in
+[`plot_parity_limits.json`](https://github.com/bioedca/tether/blob/main/schema/plot_parity_limits.json).
+Each limit is a total-variation distance: 0 means that two plots are identical, and 1 means that
+they do not overlap.
+
+The section [Source files and tests](#source-files-and-tests) names the file and the test behind
+each plot.
+
+## What the plots have in common
+
+Tether leaves out two kinds of molecules by default. tMAVEN has no counterpart of either filter.
+
+- **Stale molecules.** The inputs of the fit, such as the trace of the molecule, changed after the
+  fit. Each plot that reads a model leaves them out, unless you set `include_stale=True`.
+- **Rejected molecules.** Plots A1 to C1 leave them out, unless you set `include_rejected=True`.
+
+[**Export figure…**](../how-to/analyze.md#export-the-figure) writes the figure that **Analyze**
+shows, as PDF, SVG and PNG files. The provenance file beside them records the parameters of the
+plot. A script can write the same files for A1 to C1, as [Draw a FRET
+histogram](../how-to/analyze.md#2-make-and-save-all-three-plots) shows. This export does not
+include D1.
 
 ---
 
 ## A1 — 1-D population histogram
 
-**What it is.** The population histogram of per-frame apparent FRET efficiency (the
-proximity ratio `A/(D+A)`) pooled over each selected molecule's analysis window and
-density-normalized in 151 bins over `[-0.25, 1.25]`, optionally overlaid with the idealized
-state model drawn as a sum of per-state Gaussians (dashed components + solid combined
-mixture) and annotated with the molecule count *N* ([McCann 2010](#mccann2010);
-[Verma 2024](#verma2024)).
+**What it shows.** How often each FRET efficiency occurs in a population of molecules. The
+histogram pools the frames in the analysis window of each selected molecule. The FRET efficiency is
+apparent E, the proximity ratio `A/(D+A)`. You can draw the idealized model over the histogram: a
+dashed Gaussian for each state, and their sum as a solid line. The figure gives the number of
+molecules, *N* ([McCann 2010](#mccann2010), [Verma 2024](#verma2024)).
 
-**tMAVEN counterpart.** `controller_data_hist1d` — `ax.hist(bins=signal_nbins,
-range=(signal_min, signal_max), density=True, log=hist_log)` with `signal_nbins=151`,
-`signal_min=-0.25`, `signal_max=1.25`; the `model_on` overlay loop
-`yi = frac[i]·(1/√(2π·var[i]))·exp(-½·(x-mean[i])²/var[i])` on `linspace(min, max, 1001)`;
-and `garnish` for the `N = %d` annotation.
+**How it differs from tMAVEN.** The histogram and the model curves are ports. These things differ:
 
-**Tether reimplementation** — `tether.analysis.histogram`:
+- The signal axis is always a FRET efficiency. tMAVEN can also put normalized or raw intensity on
+  it, with other limits.
+- The *y* axis is linear. tMAVEN can also draw it on a log10 scale.
+- Tether refuses to draw model curves for a model with no spread for each state, such as a
+  threshold or k-means model. It does not make up a spread.
+- Tether adds a confidence band from a bootstrap over the molecules, the BOBA-FRET method ([König
+  2013](#konig2013)).
+- Tether adds one histogram for each condition on shared axes.
+- Tether adds an option that gives each molecule equal weight. The default gives each frame equal
+  weight, as tMAVEN does.
 
-- [`apparent_e_histogram(values, *, bins=DEFAULT_NBINS, value_range=DEFAULT_RANGE, density=True, weights=None) -> Histogram1D`](../api/analysis.md#tether.analysis.histogram.apparent_e_histogram) — the pure-array core. `DEFAULT_NBINS = 151` and `DEFAULT_RANGE = (-0.25, 1.25)` are named constants copied from `data_hist1d.py`. Density over a **fixed** range keeps uncorrected proximity-ratio excursions beyond `[0, 1]` visible; non-finite (`D+A == 0`) samples are dropped, never fabricated or clipped.
-- [`population_apparent_e_histogram(project, *, molecule_keys=None, intensity_quantity="corrected", …) -> Histogram1D`](../api/analysis.md#tether.analysis.histogram.population_apparent_e_histogram) — the project-level entry point: pool each accepted molecule's windowed apparent E and bin it. This is the headless source of truth the GUI renders, so the API reproduces the histogram the application shows. With `efficiency="corrected"` it pools corrected E and leaves out, counted in `n_uncorrected`, each molecule with no valid correction (#362).
-- [`model_gaussian_overlay(means, variances, frac, *, value_range=DEFAULT_RANGE, n_points=DEFAULT_OVERLAY_POINTS) -> ModelGaussianOverlay`](../api/analysis.md#tether.analysis.histogram.model_gaussian_overlay) — a **verbatim port** of the tMAVEN `model_on` loop (`DEFAULT_OVERLAY_POINTS = 1001`): dashed per-state components + a solid summed mixture, drawn from the *idealized model's own* persisted emissions, **not** a fresh GMM re-fit of the pooled E. [`population_model_gaussian_overlay(project, model_name, …)`](../api/analysis.md#tether.analysis.histogram.population_model_gaussian_overlay) reads a persisted `/idealization` model; a threshold/k-means model that carries no per-state spread **raises** rather than fabricating an overlay.
+**Settings.** The defaults are those of tMAVEN: 151 bins from −0.25 to 1.25, as a probability
+density. You can also draw counts. The range is fixed, so values below 0 and above 1 stay visible.
+A frame with a total of zero has no E. Tether leaves that frame out, and does not clip or replace
+its value.
 
-**Tether extensions beyond tMAVEN.** Molecule-level (BOBA-FRET) bootstrap confidence band
-on the same pooled histogram (`population_apparent_e_histogram_ci`,
-[König 2013](#konig2013)); a per-condition shared-axis overlay
-(`per_condition_apparent_e_histograms`); and a per-molecule
-equal-weight toggle over tMAVEN's frame-weighted default.
+**Model curves.** The curves have 1001 points. They come from the means, the variances and the
+fractions that are stored with the model. Tether does not fit the pooled E again.
 
-**Variants.** tMAVEN's three signal modes (`E_FRET` vs ND-Normalized vs ND-Raw intensity,
-each with distinct `signal_min/max`); linear vs `log10` y-axis; density vs raw counts.
+**Corrected E.** The histogram can also pool corrected E. It then leaves out each molecule with no
+valid correction, and counts those molecules.
 
-```python
-from tether.analysis.histogram import (
-    population_apparent_e_histogram,
-    population_model_gaussian_overlay,
-)
-
-hist = population_apparent_e_histogram(project)          # 151 bins over [-0.25, 1.25]
-overlay = population_model_gaussian_overlay(project, "vbconhmm")   # dashed states + solid total
-```
-
-**Parity evidence.**
-
-- [`tests/test_analysis_histogram.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram.py) — [`test_default_binning_matches_tmaven_a1`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram.py) asserts `nbins == 151`, 152 edges, range `(-0.25, 1.25)`, density integrates to 1; [`test_population_reproduces_mvp_histogram`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram.py) checks the project-level result equals an independent `np.histogram(…, bins=151, range=(-0.25, 1.25), density=True)` oracle over the pooled windowed E.
-- [`tests/test_analysis_histogram_overlay.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py) — [`test_overlay_matches_tmaven_formula_to_rounding`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py) reproduces the `data_hist1d.py` `model_on` per-state Gaussian loop to rounding — not bit-for-bit: the vectorized form moves a value by at most 1.44e-14 relative (the file's [`_tmaven_reference()`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py) is the tMAVEN loop copied verbatim as the oracle, and matches live tMAVEN to the last bit of the NumPy build); [`test_overlay_component_is_scaled_gaussian`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py) cross-checks each component against `frac[i] · scipy.stats.norm.pdf`; [`test_population_overlay_reads_persisted_model`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py) reads a persisted model, and [`test_model_without_population_members_is_withheld`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py) / [`test_model_missing_only_frac_is_withheld`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py) lock the withhold-not-fabricate behavior.
-- [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) (live) — `data_hist1d.plot` on the 281-molecule SMD: the 151-bin density histogram is equal, and the dashed components and solid sum it draws match `model_gaussian_overlay` to `rtol=1e-13`.
+**How closely it agrees.** On the 281 molecules, the 151-bin density histogram is equal to the
+tMAVEN histogram. The dashed curves and the solid sum match tMAVEN to a relative tolerance of
+1e-13. They are equal to rounding, and not bit for bit. Tether calculates the curves in one array
+operation, and this moves a value by at most 1.44e-14 relative.
 
 ---
 
 ## A2 — 2-D time-vs-signal histogram (synchronized FRET heatmap)
 
-**What it is.** A 2-D occupancy heatmap of per-frame apparent FRET efficiency (*y*) versus
-time (*x*, color = frame density) showing how a population's FRET distribution evolves over
-the analysis window — either **raw / start-synchronized** or **transition-synchronized**
-(post-sync, "A2b"), where every selected state jump is aligned to a common column so
-asynchronous stochastic transitions add coherently and reveal the population's average
-approach-to and departure-from a transition ([Verma 2024](#verma2024); [McCann 2010](#mccann2010)).
+**What it shows.** How the FRET efficiency of a population changes with time. The *x* axis is the
+time, the *y* axis is apparent E, and the color gives the number of frames. It has two forms:
 
-**tMAVEN counterpart.** `controller_data_hist2d` — `get_data`, `interpolate_histogram`,
-`histogram_raw`, `sync_start`, `histogram_sync_list`, `gen_sync_list_single`,
-`gen_sync_list_fixed`, `gen_jumplist`.
+- **Raw.** Each molecule starts at the start of its analysis window.
+- **Post-synchronized (A2b).** Each selected change of state is moved to the same column. Changes
+  at different times then add up. The plot shows how the population comes to a transition and
+  leaves it, on average ([Verma 2024](#verma2024), [McCann 2010](#mccann2010)).
 
-**Tether reimplementation** — `tether.analysis.histogram` (two pure cores + two project-level
-wrappers):
+**How it differs from tMAVEN.** Both forms are ports. These things differ:
 
-- **Raw / start-sync.** [`time_signal_histogram2d(signal_chunks, *, time_bins=DEFAULT_TIME_BINS, signal_bins=DEFAULT_SIGNAL_BINS, signal_range=DEFAULT_SIGNAL_RANGE, time_dt=DEFAULT_TIME_DT, …) -> Histogram2D`](../api/analysis.md#tether.analysis.histogram.time_signal_histogram2d), and its project-level entry [`population_time_signal_histogram2d(project, …)`](../api/analysis.md#tether.analysis.histogram.population_time_signal_histogram2d). Faithful to `histogram_raw` after `sync_start`: the frame index drives the time column, and NaN / out-of-range / beyond-`time_bins` frames **drop without shifting** later frames.
-- **Post-sync / A2b.** [`transition_sync_histogram2d(trace_pairs, *, from_state=-1, to_state=-1, single_dwell=True, sync_preframe=DEFAULT_SYNC_PREFRAME, …) -> TransitionSyncHistogram2D`](../api/analysis.md#tether.analysis.histogram.transition_sync_histogram2d), and its project-level entry [`population_transition_sync_histogram2d(project, model_name, …)`](../api/analysis.md#tether.analysis.histogram.population_transition_sync_histogram2d). Faithful to `gen_sync_list_single` / `gen_sync_list_fixed` + `histogram_sync_list`, adapted from tMAVEN's rectangular NaN-padded arrays to Tether's ragged per-molecule `(state_path, signal)` pairs. The heatmap has `time_bins + 1` columns with the jump at column `sync_preframe` (relative-time zero); `time_edges` run negative before the transition.
+- The *y* axis is always apparent E, and Tether does not clip it. Tether does not port tMAVEN's raw
+  and normalized intensity axes.
+- **The edge of an analysis window is not a change of state.** The tMAVEN application stores state
+  0 outside each analysis window. So it synchronizes on these edges as if they were jumps. It also
+  drops the last frame of a trailing dwell, because it sees the end of the analysis window as a
+  jump. Tether does neither. The state 0 comes from how the application stores the model, and not
+  from the method.
+- **Tether keeps the last frame of the movie.** tMAVEN stops a trailing single-dwell window before
+  the last frame of the movie. So it drops the final frame of an analysis window that runs to the
+  end of the movie. Tether keeps that frame.
+- Tether leaves out a frame index outside the trace. It never wraps it to the other end.
 
-Constants ported verbatim: `DEFAULT_TIME_BINS = 100`, `DEFAULT_SIGNAL_BINS = 61` over
-`[-0.2, 1.2]`, `DEFAULT_TIME_DT = 1`, `DEFAULT_SYNC_PREFRAME = 50`. Note A2's **61** signal
-bins deliberately differ from A1's 151.
+[ADR-0085](../adr/0085-a-trailing-dwell-keeps-the-last-window-frame.md) records the choices about
+the edges of the analysis window and the end of the movie. Both differences are deliberate.
 
-**Deliberate departure.** Tether's *y*-axis is always apparent E (unclipped); tMAVEN's
-`plot_mode` raw/normalized-intensity *y*-axis presets are not ported —
-`intensity_quantity` only selects which `/traces` layer (`"corrected"` vs `"raw"`) feeds
-apparent E. Out-of-trace frame indices are dropped, never wrapped.
+**Settings.** The defaults are those of tMAVEN:
 
-**Variants.** Raw/start-sync vs post-sync; within post-sync, `single_dwell=True`
-(single dwell before/after) vs `False` (fixed ± post-synchronization window), and `from_state`/`to_state`
-transition selection (`-1` = any).
+- The heatmap has 100 time bins of 1 frame.
+- It has 61 signal bins from −0.2 to 1.2. This is not the same as the 151 bins of A1, on purpose.
+- In A2b, the change of state is at column 50, which is time zero. Times before it are negative.
+  A2b has one more column, so it has 101.
 
-```python
-from tether.analysis.histogram import (
-    population_time_signal_histogram2d,
-    population_transition_sync_histogram2d,
-)
+`intensity_quantity` selects the trace layer that apparent E comes from: `"corrected"`, the
+background-subtracted layer, or `"raw"`. A frame with no value, or outside the range, is left out.
+The later frames do not move. **Analyze** ends the heatmap earlier when [fewer than half of the
+molecules](../how-to/analyze.md#change-how-a-plot-looks-and-read-its-values) reach the later
+frames.
 
-raw = population_time_signal_histogram2d(project)                       # 100 × 61 over [-0.2, 1.2]
-sync = population_transition_sync_histogram2d(project, "vbconhmm",      # any → any transition
-                                              from_state=-1, to_state=-1)
-```
+**The post-synchronization window.** With `single_dwell=True`, the default, A2b uses the one dwell
+before the change of state and the one dwell after it. With `single_dwell=False`, it uses a fixed
+number of frames on each side. `from_state` and `to_state` select the transitions, and `-1` means
+any state.
 
-**Parity evidence.**
+**How closely it agrees.**
 
-- [`tests/test_analysis_histogram_postsync.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_postsync.py) — the definitive A2b parity test embeds [`_tmaven_postsync`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_postsync.py) (`gen_sync_list_single` / `gen_sync_list_fixed` + `histogram_sync_list` ported verbatim) and asserts `np.testing.assert_array_equal(h.counts, ref)` plus `n_molecules == nmol` and `n_transitions == npoints` across `single_dwell ∈ {True, False}` and five `(from, to)` state pairs, and for `single_dwell=True` also with 20- and 40-column post-synchronization windows whose `sync_preframe` is longer than every dwell, so the left limit of the single-dwell post-synchronization window (the frame after the previous transition) decides the result (the oracle's rows run one NaN frame past every analysis window, so no trailing single-dwell window reaches the movie end, the one frame where the two differ; see the movie-end item below); a hand-made trace pins that a trailing dwell keeps the analysis window's final frame and a dwell that ends at a jump does not (#806); also checks that `time_dt` scales the time axis and leaves the counts unchanged, `xbins+1` columns with the transition at `sync_preframe`, right-open signal interval, out-of-range-still-counts, `NO_STATE` borders are not jumps, and density integrates to 1.
-- [`tests/test_analysis_histogram2d.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram2d.py) — A2 raw-mode faithfulness to `histogram_raw`-after-`sync_start`; [`test_population_defaults_match_tmaven_a2`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram2d.py) pins the 100×61 grid over `[-0.2, 1.2]` with `time_dt=1`, and [`test_population_start_synchronization_via_analysis_window`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram2d.py) confirms per-molecule start-synchronization.
-- [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py) (live) — `data_hist2d.get_data`: the raw / start-synchronized heatmap is equal (tMAVEN allocates one more, always-empty time row). Post-sync: given tMAVEN's own rectangular rows, Tether's heatmap is equal for every selection and both post-synchronization window shapes, both to `gen_sync_list_*` + `histogram_sync_list` and to what the app plots. On Tether's windowed rows it is equal to the routine too (#806): a trailing single-dwell window keeps the final frame of the analysis window, as tMAVEN does on a trace whose analysis window photobleaching ended early, and a dwell that ends at a jump still stops before the jump's frame in both. One deliberate difference remains against the app, measured and frozen in `schema/plot_parity_limits.json` (largest total-variation distance 0.068):
-    - **Analysis-window borders (deliberate).** The model the tMAVEN app holds pads its integer state path with 0 outside each analysis window, so the app synchronizes on analysis-window borders as if they were jumps, and it also drops the final analysis-window frame of a trailing dwell because it sees the analysis-window end as a jump. Tether keeps its rule: an analysis-window border is not a state change, and the 0-padding is a property of how the app stores the model, not of the method. Tether's `NO_STATE` border is never a jump.
-    - **Movie end (deliberate).** tMAVEN ends a trailing single-dwell window at the movie's last frame index, exclusive, so when an analysis window runs to the movie end it drops that analysis window's final frame. Tether keeps it, by the same rule as above. The two differ by that one frame only when it lands inside the time columns; on the committed 281-molecule fixture it never does, and [`test_single_dwell_trailing_frame_differs_from_tmaven_only_at_movie_end`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_postsync.py) pins the case. [ADR-0085](../adr/0085-a-trailing-dwell-keeps-the-last-window-frame.md) records both choices.
+- The raw heatmap is equal to that of tMAVEN. tMAVEN's array has one more time row, which is always
+  empty.
+- On tMAVEN's own rows, A2b is equal to the tMAVEN routine and to the plot of the application. This
+  is true for both window shapes and for each of the five state selections of the test.
+- On Tether's own rows, A2b is also equal to the tMAVEN routine. A trailing single-dwell window
+  keeps the final frame of the analysis window in both, when photobleaching ends that window early.
+  A dwell that ends at a jump stops before the frame of the jump in both.
+- On Tether's own rows, A2b differs from the plot of the application, because of the edges of the
+  analysis window. The largest frozen limit is a total-variation distance of 0.068.
+- The frame at the end of the movie changes nothing on the 281 molecules. It never lands inside the
+  time columns there.
 
 ---
 
 ## B1 — Transition density plot (TDP)
 
-**What it is.** A 2-D histogram of **initial vs final** idealized FRET efficiency over every
-state-change frame of a molecule population, showing which conformational transitions the
-system makes and how frequently — off-diagonal mass is transitions, the diagonal is no net
-change ([McKinney 2006](#mckinney2006)).
+**What it shows.** Which changes of state occur, and how often. It is a 2-D histogram of the
+idealized FRET efficiency before each change of state against the efficiency after it. Counts away
+from the diagonal are transitions. The diagonal is no net change ([McKinney 2006](#mckinney2006)).
 
-**tMAVEN counterpart.** `controller_data_tdp` — `get_neighbor_data`, `gen_histogram`,
-`plot`.
+**How it differs from tMAVEN.** The counts are a port. These things differ:
 
-**Tether reimplementation** — `tether.analysis.tdp`:
+- Tether always plots the **idealized** levels: the mean of each state. By default, tMAVEN plots
+  the **raw** signal at the frames of each transition. Tether matches tMAVEN with that option off.
+- Tether keeps the counts with no smoothing. In both tools, the smoothing and the log scale change
+  only the picture.
+- The smoothed view of Tether puts its spline knots at the bin centers, as the published script
+  `checkTDP.py` does. In tMAVEN, there is one knot for each bin, from edge to edge.
+- By default, tMAVEN does not interpolate (`hist_interp_res = 0`). In Tether, `interp_res=0` gives
+  that view on the grid of bin centers.
 
-- [`transition_density(idealized_chunks, *, nskip=DEFAULT_TDP_NSKIP, signal_bins=DEFAULT_TDP_SIGNAL_BINS, signal_range=DEFAULT_TDP_SIGNAL_RANGE, density=False) -> TransitionDensityPlot`](../api/analysis.md#tether.analysis.tdp.transition_density) — a **verbatim port** of `get_neighbor_data`'s idealized-levels sub-branch (`hist_rawsignal=False`) followed by `gen_histogram`'s `histogram2d` step: per-molecule neighbor pairs `d1 = v[:-nskip]`, `d2 = v[nskip:]`, restricted to state-change frames (`|v[t+1]-v[t]| > 0`), finite-only, then `np.histogram2d` over a square E×E grid. Tether feeds the idealized levels `v` (`levels = means[state]`), so it reproduces the *idealized-vs-idealized* TDP; note tMAVEN's shipped default is `hist_rawsignal=True`, which instead plots the **raw** signal at the transition frames located from `v`.
-- [`population_transition_density(project, model_name, *, nskip=2, signal_bins=101, signal_range=(-0.25, 1.25), …) -> TransitionDensityPlot`](../api/analysis.md#tether.analysis.tdp.population_transition_density) — the project-level entry: reconstructs each accepted **and fresh** molecule's idealized-level trace from `/idealization/{model_name}` Viterbi paths (`levels = means[state]`).
+**Settings.** The defaults are those of tMAVEN: 101 bins on each axis, from −0.25 to 1.25. The two
+values of a transition are 2 frames apart (`nskip`). Only a frame where the state changes counts,
+and a gap in the trace is never a transition. With `density=True`, the plot gives a probability
+density. A plot with no transition in range stays at zero.
 
-Rendering constants reproduced exactly as module defaults: `DEFAULT_TDP_NSKIP = 2`,
-`DEFAULT_TDP_SIGNAL_BINS = 101`, `DEFAULT_TDP_SIGNAL_RANGE = (-0.25, 1.25)`. The module
-stores the **raw, unsmoothed** histogram — tMAVEN's `gaussian_filter` smoothing and
-`LogNorm` log-normalization are display-only, applied at render time. Tether's
-`render_transition_density` applies a log color scale by default (`color_scale="log"`,
-\#556). The scale is zero-safe: an empty bin gets the floor color of the color map, not
-`-inf`. The floor is one decade below the smallest non-empty bin, so the rarest transition
-stays visible. The scale changes only the picture, not the stored counts, and it is not
-part of the figure parity gate.
+**Color scale.** The scale is logarithmic by default. An empty bin gets the lowest color of the
+color map. For the counts, that color is one decade below the smallest bin that is not empty. So
+the rarest transition stays visible.
 
-The smoothing is a separate view of the counts: `smooth_transition_density(tdp) ->
-SmoothedTransitionDensity`, which `render_transition_density` also draws. It takes the three
-steps of the `checkTDP.py` script of Campos-Chavez et al. 2024 (doi:10.1038/s41467-024-50885-x).
-First, a Gaussian filter of 1 bin on each axis. Second, a bicubic spline to 800 × 800 points, with
-negative values set to 0. Third, a division by the maximum.
+**Smoothed view.** Tether takes the three steps of the script `checkTDP.py` of Campos-Chavez et al.
+2024 ([doi:10.1038/s41467-024-50885-x](https://doi.org/10.1038/s41467-024-50885-x)):
 
-The spline knots are the bin centres, as in that script. tMAVEN's `gen_histogram` takes the same steps, but it puts its knots one per
-bin from edge to edge. By default (`hist_interp_res = 0`) it does not interpolate.
-`interp_res=0` gives that default view on the bin-centre grid.
+1. A Gaussian filter of 1 bin on each axis.
+2. A bicubic spline to 800 × 800 points, with negative values set to 0.
+3. A division by the maximum.
 
-**Variants.** `density=True` (guarded against divide-by-zero all-NaN when no in-range mass)
-vs raw counts; `include_stale` / `include_rejected` on the project-level path.
+These are the steps of the Python function. **Analyze** has [its own smoothing
+setting](../how-to/analyze.md#change-how-a-plot-looks-and-read-its-values).
 
-```python
-from tether.analysis.tdp import population_transition_density
-
-tdp = population_transition_density(project, "vbconhmm")   # fresh idealizations only, nskip=2
-```
-
-**Parity evidence.** [`tests/test_analysis_tdp.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_tdp.py) — [`test_parity_with_tmaven_oracle`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_tdp.py)
-(parametrized `nskip = 1, 2, 3`) asserts `transition_density(...).counts` is
-`assert_array_equal` to the in-test **verbatim tMAVEN oracle** [`_tmaven_tdp`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_tdp.py)
-(`get_neighbor_data` + `gen_histogram`); [`test_population_matches_tmaven_oracle_via_store`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_tdp.py)
-runs the full project-level path and asserts the same; [`test_defaults_match_tmaven`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_tdp.py) pins the three
-ported constants; plus hand-checked semantics (off-diagonal landing, only-state-change
-frames contribute, histogram2d edge/range behavior, NaN gaps are not transitions,
-ragged↔padded equivalence). Live (`data_tdp.get_neighbor_data` + `gen_histogram`, idealized branch, unsmoothed): equal for `nskip = 1, 2, 3` in [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py). The smoothed view equals the array of the published `checkTDP.py`, run on the seven TDP sheets of the 2024 Source Data, in the weekly test [`test_smoothed_transition_density_equals_checktdp`](https://github.com/bioedca/tether/blob/main/tests/test_campos_chavez_2024.py). At `interp_res=0` it equals an in-test port of tMAVEN's `gen_histogram` in [`tests/test_analysis_tdp.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_tdp.py).
+**How closely it agrees.** With no smoothing, the counts are equal to those of tMAVEN for `nskip`
+of 1, 2 and 3. The smoothed view is equal to the array of the published `checkTDP.py`, on the seven
+TDP sheets of the 2024 Source Data. A weekly test checks this. With `interp_res=0`, the smoothed
+view is equal to a copy of the tMAVEN routine.
 
 ---
 
 ## B2 — Survival / dwell-time distribution
 
-**What it is.** For each idealized FRET state, the dwell-time survival function
-`S(τ) = P(dwell > τ)` — the fraction of visits to that state lasting longer than τ — whose
-exponential decay constants *k* are the state's exit (transition) rates, the kinetic
-fingerprint of the Markov model. Dwell-time distributions routinely require single- or
-multi-exponential (and stretched) forms ([Lee 2012](#lee2012)), and survival analysis yields
-the exponentially-distributed lifetimes directly ([Schrangl 2024](#schrangl2024)).
+**What it shows.** How long the molecules stay in each state before they leave it. The curve is the
+survival function `S(τ) = P(dwell > τ)`: the fraction of visits to the state that last longer than
+τ. The decay constants *k* of the curve are the rates at which molecules leave the state.
 
-**tMAVEN counterpart.** `controller_survival_dwell` (the matplotlib plotter — survival
-markers OR density histogram, model overlay, residual subplot via `make_axes_locatable`,
-`N`/`A`/`k`/`β` textbox); `generate_dwells`, `calculate_dwells`, `survival` in
-`modeler/dwells.py`; `optimize_{single,double,triple,stretch}_surv`; and the survival forms
-`{single,double,triple,stretched}_exp_surv` in `modeler/fxns/exponentials.py`.
+Dwell-time distributions routinely need single-exponential, multi-exponential or stretched forms
+([Lee 2012](#lee2012)). Survival analysis gives the exponentially distributed lifetimes directly
+([Schrangl 2024](#schrangl2024)).
 
-**Tether reimplementation** — `tether.analysis.dwell` (the three-stage pipeline ported as
-headless array code):
+**How it differs from tMAVEN.** The dwells, the curves and the fits are ports. These things differ:
 
-- [`state_dwells(state_chunks, *, no_state=None, include_first=False) -> StateDwells`](../api/analysis.md#tether.analysis.dwell.state_dwells) — reimplements `generate_dwells`: strip the `NO_STATE` frames first (tMAVEN's NaN strip), so same-state segments either side of an interior gap merge into one run whose length is the sum of their observed frames, the gap frames discarded ([`NO_STATE`](../glossary.md#no_state)); then `np.split` on `np.diff != 0`; drop the last run always — right-censored, its exit never observed — and the first unless `include_first` — its start was not observed, the molecule already being in that state when the analysis window opened, and its exit is observed only when no `NO_STATE` gap separates it from the next state.
-- [`survival_curve(dwell_lengths) -> (tau, survival)`](../api/analysis.md#tether.analysis.dwell.survival_curve) — reimplements `survival()` with the same `S(0)=1` normalization and identical degenerate empty return.
-- [`fit_survival(tau, survival, *, model="single", ci_level=…) -> DwellFit`](../api/analysis.md#tether.analysis.dwell.fit_survival) — reimplements `optimize_*_surv`'s fit: the same `scipy.optimize.curve_fit` (`trf`, bounded), `sqrt(diag(pcov))` standard errors, and R². On top of the ported SE it adds two-sided Student-*t* CIs and a residual array (tMAVEN forms residuals later, in the plotter, not in `optimize_*_surv`). It **grace-fails** (`success=False`, NaN params) instead of raising.
-- `single_exp_survival` / `double_exp_survival` / `triple_exp_survival` / `stretched_exp_survival` — **verbatim copies** of `exponentials.py`.
+- Tether adds two-sided Student-*t* confidence intervals to the standard errors. It also returns
+  the residuals with the fit. tMAVEN calculates the residuals when it draws the plot.
+- A fit that fails gives empty values and a flag. It does not stop the analysis.
+- In a double or triple fit, tMAVEN sorts the rates but not their errors. Tether keeps each error
+  with its own rate.
+- Tether gives a mean dwell time. tMAVEN 0.3.0 does not.
+- tMAVEN can also draw a decay that comes from the transition matrix.
 
-Constants carried over verbatim: `DEFAULT_DWELL_NBINS = 51`, `DEFAULT_DWELL_DT = 1.0`,
-`DWELL_MODEL_NPARAMS = {single: 2, double: 4, triple: 6, stretched: 3}`.
+**Settings.** The fit is a single exponential by default. You can also choose a double, a triple or
+a stretched one. These four forms have 2, 4, 6 and 3 parameters. Both tools use the same bounded
+least-squares fit, and take the standard errors from its covariance.
 
-**Variants.** Empirical survival curve (default) OR density-normalized dwell-time histogram,
-each with a residuals subplot; single/double/triple/stretched fits (tMAVEN also overlays a
-transition-matrix-derived decay in the plotter); a toggle to keep each molecule's first dwell,
-whose start was not observed (`include_first`); the last dwell, right-censored, is always
-dropped. Interior `NO_STATE` gaps merge only where the caller passes them in:
-`population_dwell_times` reads stored analysis windows (`windowed_states`), which keep interior gaps, so
-its dwells merge; `pooled_exit_rates`' only in-tree caller, `two_state_rate_constants`, feeds
-it `viterbi_paths` output, which never carries the sentinel — but handed a stored analysis window it
-merges identically ([`NO_STATE`](../glossary.md#no_state)).
+In a script, the time per frame is 1 by default, so the rates are per frame. **Analyze** sets [the
+unit of the rates](../how-to/analyze.md#rates-in-s1-or-per-frame) itself. After a fit, the
+residuals show under the curve. A script can also get the dwell times as a density histogram of 51
+bins.
 
-```python
-from tether.analysis.dwell import population_dwell_times
+**Which dwells count.** Tether counts the dwells in the same way as the tMAVEN routine:
 
-fits = population_dwell_times(project, "vbconhmm", model="double")   # per-state DwellTimeAnalysis
-```
+- The last dwell of each molecule is always left out, because its end was not observed.
+- In Tether, the first dwell is left out by default, because its start was not observed.
+  `include_first=True` keeps it. Its end is observed only when no gap comes between it and the next
+  state.
+- A frame with no state ([`NO_STATE`](../glossary.md#no_state)) is removed first. So two parts of
+  one state on the two sides of a gap become one dwell. Its length is the sum of the observed
+  frames, and the frames of the gap do not count. See [How a `NO_STATE` gap changes the
+  dwells](../reference/exports.md#how-a-no_state-gap-changes-the-dwells).
 
-**Parity evidence.** [`tests/test_analysis_dwell.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py) — [`test_state_dwells_matches_tmaven_oracle`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py)
-asserts `state_dwells` equals a verbatim port of `generate_dwells` ([`_tmaven_dwells`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py));
-[`test_survival_matches_tmaven_oracle`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py) asserts `survival_curve` equals a verbatim port of
-`survival()` ([`_tmaven_survival`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py)), with the exact empty-case degenerate return locked;
-[`test_fit_recovers_known_rate`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py), [`test_fit_double_sorted_by_rate`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py) and
-[`test_fit_stretched_reports_beta`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py) recover known synthetic `k`, `A`, `β`; [`test_fit_ci_and_residuals`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py) locks
-`CI == Student-t · SE` and `residuals == survival − model_survival`; project-level tests tie
-`population_dwell_times` to the pure core and lock the fresh-trace and curation-filter gating. Live, in
-[`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py): `calculate_dwells` (with and without the first dwell), `survival` and
-`run_dwell_analysis` (single, double, stretched) give the same dwells and curves as Tether,
-value for value, and the same rates, amplitudes, β and R² to the optimizer's tolerance: both
-make the same `curve_fit` call, but on different NumPy/SciPy builds it can stop at a slightly
-different point (bit-equal on one host, up to 3.9e-6 relative on another; the test allows
-1e-5, the bound of the unmarked multi-exponential fits).
+**How closely it agrees.**
 
-The live test also compares the standard errors with tMAVEN's `error`, within a bound measured
-on Linux, macOS and Windows (#1158). The double and triple fits in tMAVEN sort the rates but not their errors (#756,
-ADR-0097). So the test first pairs each error with its own parameter. The triple fit is compared
-only when the test and tMAVEN share NumPy and SciPy, as in the sidecar job. Across builds, its
-six-parameter fit can stop in another local minimum. As tMAVEN 0.3.0 has no mean dwell time,
-`DwellFit.mean_dwell_time()` of the double and triple fits is compared with `mean_dwell_time` on
-tMAVEN's paired values.
+- The dwells are equal to those of tMAVEN, value for value, with and without the first dwell. The
+  survival curves are equal too. Each curve starts at `S(0) = 1`.
+- The single, double and stretched fits give the same rates, amplitudes, β and R² as tMAVEN, to the
+  tolerance of the optimizer. Both tools make the same call, but it can stop at a slightly
+  different point on other builds of NumPy and SciPy. The values were bit-equal on one computer.
+  They differed by up to 3.9e-6 relative on another. The test allows 1e-5, which is also the bound
+  of Tether's own tests of the multi-exponential fits.
+- The standard errors match those of tMAVEN, within a bound measured on Linux, macOS and Windows.
+  The test first pairs each tMAVEN error with its own parameter
+  ([ADR-0097](../adr/0097-the-2024-t-box-source-data-is-an-advisory-analysis-reference.md)).
+- The triple fit is compared only when the test and tMAVEN use the same NumPy and SciPy. On
+  different builds, this six-parameter fit can stop in another local minimum.
+- The mean dwell time of the double and triple fits is compared with the same formula on tMAVEN's
+  paired values.
 
 ---
 
 ## B3 — Transition-probability histogram
 
-**What it is.** A 1-D histogram (with an optional Gaussian-KDE overlay) of per-molecule HMM
-one-step transition probabilities `P(init → fin)` for a chosen ordered state pair, pooled
-across a population — exposing how the transition rate for that pair is **distributed across
-molecules** rather than as a single consensus number ([McKinney 2006](#mckinney2006);
-[van de Meent 2014](#vandemeent2014)).
+**What it shows.** How likely each molecule is to go from one state to another in one step. You
+choose an ordered pair of states. The plot is a histogram of the one-step transition probability
+`P(init → fin)`, with one value for each molecule. So it shows how the transitions of that pair are
+**distributed across the molecules**, and not one consensus number ([McKinney 2006](#mckinney2006),
+[van de Meent 2014](#vandemeent2014)). A smooth curve, a Gaussian kernel density estimate (KDE),
+can be drawn over it.
 
-**tMAVEN counterpart.** `controller_tm_hist` — `get_composite_tm`, `plot`, `garnish`;
-reads each trace-level VB model's own `norm_tmatrix[init_vb, fin_vb]` (row/col matched to the
-composite model by Gaussian nearest-mean) and overlays `scipy.stats.gaussian_kde`.
+**How it differs from tMAVEN.** This plot is a *re-derivation*, not a *port*. In tMAVEN, each trace
+has an independent model, and the probability comes from the transition matrix of that model. The
+program matches the states to the composite model by the nearest mean.
 
-**Tether reimplementation** — `tether.analysis.transition_prob`. This is a **re-derivation,
-not a verbatim port**: Tether persists a single shared consensus `norm_tmatrix`, not
-tMAVEN's independent per-trace fits, so B3 becomes the empirical analog (mirroring how B1's
-real TDP rebuilds from Viterbi paths):
+Tether stores one consensus model with one shared matrix, which gives one number for each pair. So
+Tether estimates the probability of each molecule from its own Viterbi path. The two methods answer
+different questions, and the two plots are not equal.
 
-- [`empirical_transition_probability(state_path, init_state, final_state) -> float | None`](../api/analysis.md#tether.analysis.transition_prob.empirical_transition_probability) — the per-molecule maximum-likelihood one-step `P(init → fin)` from a Viterbi path: numerator = frames in `init_state` whose successor is `final_state`; denominator = frames in `init_state` with an *observed* successor (gap successors `NO_STATE` excluded). Returns `None` when `init_state` is never occupied with an observed successor — the analog of tMAVEN's `isfinite` filter, never `0/0`.
-- [`transition_prob_histogram(state_chunks, *, init_state, final_state, prob_bins=DEFAULT_TPROB_NBINS, prob_range=DEFAULT_TPROB_RANGE, density=True, kde=True, …) -> TransitionProbHistogram`](../api/analysis.md#tether.analysis.transition_prob.transition_prob_histogram) — pools defined per-molecule probabilities, histograms them, and attaches a Gaussian-KDE curve when ≥ 2 probabilities are available (the KDE `try/except` returns `None` on singular covariance rather than crashing).
-- [`population_transition_prob_histogram(project, model_name, init_state, final_state, …)`](../api/analysis.md#tether.analysis.transition_prob.population_transition_prob_histogram) — the project-level entry, validating the pair against the model's `nstates` and applying the shared fresh + curation contract.
+**How Tether calculates a value.** Tether counts the frames in `init` whose next frame is observed.
+The probability is the fraction of these frames whose next frame is in `fin`. This is the
+maximum-likelihood estimate.
 
-Rendering constants ported verbatim: `DEFAULT_TPROB_NBINS = 25`,
-`DEFAULT_TPROB_RANGE = (-0.05, 1.05)`, `DEFAULT_TPROB_KDE_BANDWIDTH = 0.25`,
-`DEFAULT_TPROB_KDE_POINTS = 100`.
+A frame before a gap does not count. A molecule that is never in `init` with an observed next frame
+has no value, and Tether leaves it out. In the same way, tMAVEN leaves out a value that is not
+finite.
 
-**Variants.** Density vs raw counts; KDE overlay on/off (also absent when < 2 or all-identical
-probabilities); any ordered state pair including self-pairs (the diagonal).
+**Settings.** The defaults are those of tMAVEN: 25 bins from −0.05 to 1.05. The KDE has a bandwidth
+of 0.25 and 100 points. You can draw a density or counts, and turn the KDE off. The pair can also
+be a state with itself. There is no KDE for fewer than two values, or when all values are the same.
 
-```python
-from tether.analysis.transition_prob import population_transition_prob_histogram
+**How closely it agrees.** The live test compares six pairs of states on the 281 molecules. For
+tMAVEN, each trace has its own "vb GMM + vb HMM" fit. Tether reads the consensus model. The
+total-variation distance of the histogram and of the KDE stays inside its frozen limit for each
+pair.
 
-tph = population_transition_prob_histogram(project, "vbconhmm", init_state=0, final_state=1)
-```
-
-**Parity evidence.** [`tests/test_analysis_transition_prob.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_transition_prob.py) — [`test_defaults_match_tmaven`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_transition_prob.py)
-pins the four ported constants; hand-checked `empirical_transition_probability` cases
-(`P(0→1) = 1/3`, self-pair `2/3`, gap-successor exclusion, undefined → `None`); density
-integrates to 1 and empty/out-of-range paths stay all-zeros, never NaN; KDE present with
-≥ 2 distinct probabilities and `None` on identical values; the project-level path enforces fresh-only
-\+ rejected-exclusion + `molecule_keys ∩ fresh` and reproduces the pure-core counts.
-[`tests/test_plot_export.py::test_render_transition_prob`](https://github.com/bioedca/tether/blob/main/tests/test_plot_export.py) exercises the render + vector/PNG
-export round-trip. Live, in [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py): tMAVEN's `tm_hist` on a per-trace
-"vb GMM + vb HMM" fit of the 281-molecule SMD against Tether on the consensus model, for six
-state pairs; the total-variation distance of the histogram and of the KDE stays inside its
-frozen limit (measured 0.29 to 0.94 — the two methods answer different questions, see above).
+The measured distances are 0.29 to 0.94. They are large because the two methods answer different
+questions.
 
 ---
 
 ## C1 — vbFRET state-number distribution
 
-**What it is.** Over the curated population, how many **distinct** conformational (FRET)
-states each molecule occupies — a bar chart with *x* = number of states and *y* = number of
-trajectories — answering how heterogeneous the population is in state count
-([Bronson 2009](#bronson2009), the vbFRET variational-Bayes model-selection method;
-[van de Meent 2014](#vandemeent2014)).
+**What it shows.** How many different FRET states each molecule visits. It is a bar chart: the *x*
+axis is the number of states, and the *y* axis is the number of molecules. So it shows how much the
+molecules differ in their number of states ([Bronson 2009](#bronson2009) for the vbFRET
+model-selection method, [van de Meent 2014](#vandemeent2014)).
 
-**tMAVEN counterpart.** `controller_model_vbstates` — `plot` histograms an *independent
-per-trace* vbFRET fit: `nstates = [r.mu.size for r in maven.modeler.model.hmms]`, then
-`y = [sum(nstates == i) for i in arange(states_low=1, states_high=10)]`, gated on a `vb`
-model type.
+**How it differs from tMAVEN.** This plot is a *re-derivation*, not a *port*. The tMAVEN plot
+counts the states in an independent vbFRET model of each trace. Tether fits one consensus model and
+stores the Viterbi path of each molecule. So Tether counts the different states that each path
+visits. A state that a molecule visits twice counts once.
 
-**Tether reimplementation** — `tether.analysis.state_number`. A **re-derivation**: Tether
-fits one consensus/global model and stores each molecule's Viterbi path, so C1 counts the
-distinct states a path actually visits:
+**Settings.** The first bar is 1 state, as in tMAVEN. tMAVEN's last bar is 10 states by default.
+Tether's last bar is the highest count in the data, unless you set `states_high`. When your limits
+leave a molecule out, the result says how many it left out. A molecule with no state at all does
+not count, as tMAVEN counts only traces that have a model.
 
-- [`occupied_state_count(state_path) -> int`](../api/analysis.md#tether.analysis.state_number.occupied_state_count) — the number of distinct non-`NO_STATE` states one molecule's Viterbi path visits (0 for an all-gap path) — the per-molecule analog of tMAVEN's `hmm.mu.size`.
-- [`state_number_counts(state_chunks, *, states_low=DEFAULT_STATE_NUMBER_LOW, states_high=None) -> StateNumberCounts`](../api/analysis.md#tether.analysis.state_number.state_number_counts) — histograms per-molecule distinct-state counts into bars `[states_low, states_high]`; drops all-gap (zero-state) molecules (the analog of tMAVEN counting only traces that carry a model).
-- [`population_state_number(project, model_name, …) -> StateNumberCounts`](../api/analysis.md#tether.analysis.state_number.population_state_number) — the project-level entry, with honest `n_out_of_range` accounting so a clipped axis never silently hides molecules.
+**How closely it agrees.** In tMAVEN 0.3.0, no fit stores the list that this plot reads. So on a
+real model, tMAVEN draws no bars. The live test gives tMAVEN the state counts of its own fit of
+each trace. The 281 molecules then divide as follows:
 
-tMAVEN's `states_low = 1` survives as `DEFAULT_STATE_NUMBER_LOW = 1`; its fixed
-`states_high = 10` becomes an auto-derived top bar (`states_high=None`).
+| States | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| tMAVEN, a model of each trace | 1 | 175 | 75 | 30 |
+| Tether, the consensus paths | 0 | 129 | 118 | 34 |
 
-```python
-from tether.analysis.state_number import population_state_number
-
-counts = population_state_number(project, "vbconhmm")   # bars over occupied-state counts
-```
-
-**Parity evidence.** [`tests/test_analysis_state_number.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_state_number.py) — the pure core matches the
-tMAVEN counting semantics (distinct non-`NO_STATE` states; revisits don't double-count;
-all-gap → 0), and `state_number_counts` histograms per-molecule distinct-state counts,
-dropping zero-state molecules; [`test_population_matches_core`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_state_number.py) reproduces the pure core over a
-seeded project file; the Tether-specific fresh/curation selection, honest out-of-range accounting,
-and misuse guards are locked. Live, in [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py): `model_vbstates.plot` reads
-`model.hmms`, which no tMAVEN 0.3.0 modeler sets, so on a real model it draws no bars. Handed
-the per-trace fit's state counts under that name, its bars are 1 / 175 / 75 / 30 molecules
-with 1 / 2 / 3 / 4 states, against Tether's 0 / 129 / 118 / 34 on the consensus paths; the
-total-variation distance (0.167) stays inside its frozen limit.
+The total-variation distance is 0.167, which is inside its frozen limit.
 
 ---
 
 ## D1 — Per-trace viewer (Tether curation trace dock)
 
-**What it is.** One molecule's donor/acceptor (and total) intensity plus its per-frame FRET
-efficiency time-series, with right-column marginal probability histograms and the
-idealized/Viterbi state path overlaid on the FRET panel — Tether's per-trace **curation
-surface** (FR-ROUNDTRIP). The FRET axis reads *apparent E* (the uncorrected proximity ratio
-`A/(D+A)`) by default. Under an approved correction, the dock's **Corrected E** option plots
-corrected E instead ([#362](https://github.com/bioedca/tether/issues/362); [McCann
-2010](#mccann2010); [Hellenkamp 2018](#hellenkamp2018)).
+**What it shows.** The signals of one molecule against time: the donor, the acceptor and the total
+intensity, and under them the FRET efficiency. A histogram at the right of each plot shows how
+often each value occurs. The idealized state path is drawn over the FRET efficiency. In Tether,
+this viewer is the trace panel where you [curate the traces](../how-to/curate-traces.md).
 
-> **D1 closes the specification's "seven plots" requirement.** Unlike A1–C1, D1 is not a
-> population aggregate — it *is* the curation trace dock, whose tests assert
-> axis/label **conventions**. Its parity has two parts. The **values** it plots (time axis,
-> intensities, apparent E and idealized level) are compared numerically with live tMAVEN for
-> all 281 fixture molecules (see **Parity evidence** below). The **rendered figure** is
-> **structural and conventional** — the shared 2×2 block of time series and marginals, the donor/acceptor/FRET channel
-> and color conventions, and the idealization-path overlay — **not** pixel-identical.
-> Recording both parts **here**, alongside A1/A2/B1/B2/B3/C1, is what closes the acceptance
-> clause for the seventh plot type.
->
-> Of the four divergences this page first listed, two have since closed, corrected E
-> ([#362](https://github.com/bioedca/tether/issues/362)) and the Relative/Normalized/ND-Raw
-> switch ([#364](https://github.com/bioedca/tether/issues/364)), and the other two are the
-> permanent 1.0 **design differences** listed below.
->
-> **Convention-level parity is a design decision, not an omission.** The product
-> specification describes the trace dock as tMAVEN's per-trace viewer *reimagined* as
-> Tether's curation surface: a pyqtgraph reimplementation, not a port of tMAVEN's matplotlib
-> canvas. Its acceptance bar for the seven plots states that D1 has no visual oracle and
-> matches by layout and convention. This page recorded that decision when it was first
-> written, so it is not a gap waiting to be filled.
+**How it differs from tMAVEN.** D1 is a new design of the tMAVEN viewer, and **not a port**. It
+follows the layout and the conventions of tMAVEN, and it is not pixel-identical. This is a design
+decision, not a gap. These differences are permanent:
 
-**tMAVEN counterpart.** `multi_canvas` (a 2×2 matplotlib grid, `width_ratios=[6,1]`);
-`calc_trajectory`, `calc_histograms`, `calc_model_traj` / `draw_model`, `draw_traj` (three
-segments per channel split at pre-truncation + photobleach), `set_linestyles` (alpha-graded
-`[0.25, 0.9, 0.25]`), `draw_hist` / `draw_fret_hist`; donor-green / acceptor-red / FRET-blue
-color convention.
+- The FRET panel shows apparent E. Under an approved correction, **Corrected E** shows corrected E
+  ([McCann 2010](#mccann2010), [Hellenkamp 2018](#hellenkamp2018)). tMAVEN shows its relative
+  intensity there.
+- Each histogram at the right has 40 bins. In tMAVEN, the number of bins is the square root of the
+  number of frames in the analysis window, rounded down.
+- tMAVEN draws the frames before, in and after the analysis window with opacities of 0.25, 0.9 and
+  0.25. Tether puts a gray shade over the frames outside the analysis window. A dotted line marks
+  the first-bleach frame of each channel.
+- Tether adds the total intensity, and a switch between seconds and frames.
+- Tether adds a plot of the donor–acceptor cross-correlation of the trace.
 
-**Tether reimplementation** — `tether.gui.trace_dock` (a **reimplementation**, not a port:
-matplotlib/PyQt5 → pyqtgraph):
+**Intensity modes.** The **Intensity** box has the three modes of tMAVEN: **Relative**,
+**Normalized** and **ND-Raw**. They follow the definitions of tMAVEN.
 
-- `TraceView(donor, acceptor, frame_time=None, name=None, molecule_key=None, …, correction=None)` — a Qt-free immutable value object that derives `.total` (`D+A`), `.apparent_e` (`A/(D+A)` via `tether.fret.efficiency.apparent_fret`, NaN where `total == 0`), `.corrected_e` (with the molecule's applied `(α, γ)` via `tether.fret.efficiency.corrected_fret`, `None` without a valid correction) and `.time_axis(mode)` (frames or seconds).
-- `TraceDock(*, seconds_by_default=True, crosscorr_max_lag=50)` — the pyqtgraph viewer widget: intensity time-series (top-left) over FRET efficiency (middle-left, x-linked: apparent E, or corrected E under an approved correction when **Corrected E** is selected), each with its marginal histogram in the y-linked right column, plus the idealization step overlay; driven by `set_trace` / `set_idealization` / `set_time_mode` / `clear`.
-- The third row (#363) shows the trace's donor–acceptor cross-correlation from `tether.analysis.crosscorr.cross_correlation`. It spans ±`crosscorr_max_lag` frames in the dock's seconds or frames. It is not x-linked to the time series. A trace too short for that axis shows a note instead. This panel is Tether's own: tMAVEN's 2×2 `multi_canvas` has no counterpart.
-- Segmentation and the **Intensity** switch (#364): a gray shade outside the analysis window, dotted first-bleach marks, and tMAVEN's Relative, Normalized and ND-Raw intensity modes. `TraceView.intensity` defines each mode against tMAVEN's `calc_relative` and `normalize_minmax_ind`.
-- `set_idealization(idealized)` draws the per-frame Viterbi level as a `stepMode="center"` overlay (the analog of tMAVEN `draw_model`), reset to `None` on every `set_trace` so a stale path never bleeds to the next molecule.
-- [`trace_from_smd(raw, index, …) -> TraceView`](../api/gui.md#tether.gui.trace_dock.trace_from_smd) — the project file/hand-off → dock bridge.
+**Axes and colors.** The FRET axis goes from 0 to 1. A frame with a total of zero has no apparent
+E, so the curve has a gap there. By default, the donor is green, the acceptor is magenta, the FRET
+efficiency is blue and the total is neutral. These colors are safe for color-blind readers. **View
+→ Trace colors** also has the colors of tMAVEN: a green donor, a red acceptor and blue FRET.
 
-**Permanent 1.0 design differences.** The FRET panel plots apparent E, or corrected E under an
-approved correction, instead of tMAVEN's `calc_relative`. Marginals use a fixed 40-bin count
-instead of `int(√(pbtime−pretime))`. tMAVEN draws three alpha-graded pre/analysis-window/post
-segments; Tether shades the frames outside the analysis window grey and marks each channel's
-first-bleach frame ([#364](https://github.com/bioedca/tether/issues/364)). Tether adds a
-total-intensity curve, a seconds/frames x-axis toggle and the cross-correlation panel.
+**State path.** The path is a step line over the frames of the analysis window. Tether removes it
+when you select another molecule, so a path never shows on the wrong trace.
 
-**Parity evidence.** [`tests/test_trace_dock.py`](https://github.com/bioedca/tether/blob/main/tests/test_trace_dock.py) — the D1 display **contract** that mirrors
-`multi_plot` conventions (not a numeric oracle): the 2×2 block of intensity + FRET time-series
-left and marginals right; by default the color-blind-safe donor green, acceptor magenta, FRET blue and a
-neutral total, with tMAVEN's donor green, acceptor red, FRET blue as the **View → Trace colors** option (#636); the FRET
-axis labeled "apparent E" and pinned to 0–1; the FRET curve `== A/(D+A)` on finite frames
-with a `connect="finite"` gap at zero-total frames; the idealization overlay is
-`stepMode="center"`, drawn only over the finite frames of the analysis window, re-laid on the seconds/frames toggle,
-hidden before `set_idealization`, and cleared when the trace changes.
-[`tests/test_fret_efficiency.py`](https://github.com/bioedca/tether/blob/main/tests/test_fret_efficiency.py) locks the FRET-panel value function
-(`apparent_fret == corrected_fret` at `α=0, γ=1`). Live, in [`tests/test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py): for all 281
-molecules the time axis, intensities, apparent E and idealized level equal tMAVEN's
-`calc_trajectory` / `calc_model_traj`, except at the 4 frames whose total is 0: Tether shows NaN
-there, tMAVEN divides by `total + 1e-300`.
+**Cross-correlation.** This plot is under the other two, and tMAVEN has no counterpart. It goes
+from −50 to +50 frames of lag, in seconds or in frames. It does not move with the time axis of the
+traces. A trace that is too short for that axis shows a note in its place.
+
+**How closely it agrees.** The live test compares the values behind the plot for all 281 molecules.
+The time axis, the intensities, the apparent E and the idealized level are equal to those of
+tMAVEN, except at 4 frames. The total is 0 at these frames. Tether shows no value there, and tMAVEN
+divides by `total + 1e-300`.
+
+Other tests check the layout, the labels and the colors.
+
+---
+
+## Calculate the plots in Python
+
+Each of the plots A1 to C1 has a function that reads a project. `"vbconhmm"` is the name of the
+model. The functions return the arrays behind the plots, and the
+[API reference](../api/analysis.md) describes each one:
+
+```python
+from tether.analysis.dwell import population_dwell_times
+from tether.analysis.histogram import (
+    population_apparent_e_histogram,
+    population_model_gaussian_overlay,
+    population_time_signal_histogram2d,
+    population_transition_sync_histogram2d,
+)
+from tether.analysis.state_number import population_state_number
+from tether.analysis.tdp import population_transition_density
+from tether.analysis.transition_prob import population_transition_prob_histogram
+
+a1 = population_apparent_e_histogram(project)  # 151 bins over [-0.25, 1.25]
+a1_model = population_model_gaussian_overlay(project, "vbconhmm")  # one curve per state + sum
+a2 = population_time_signal_histogram2d(project)  # 100 x 61 over [-0.2, 1.2]
+a2b = population_transition_sync_histogram2d(project, "vbconhmm", from_state=-1, to_state=-1)
+b1 = population_transition_density(project, "vbconhmm")  # fresh molecules only, nskip=2
+b2 = population_dwell_times(project, "vbconhmm", model="double")  # one analysis per state
+b3 = population_transition_prob_histogram(project, "vbconhmm", init_state=0, final_state=1)
+c1 = population_state_number(project, "vbconhmm")  # bars over the number of visited states
+```
 
 ---
 
@@ -481,3 +452,22 @@ Verified via [Consensus](https://consensus.app) during authoring:
 - <a id="verma2024"></a>**[Verma 2024]** Verma AR, Ray KK, Bodick M, Kinz-Thompson CD, Gonzalez RL Jr. [*Increasing the accuracy of single-molecule data analysis using tMAVEN.*](https://doi.org/10.1016/j.bpj.2024.01.022) *Biophysical Journal* 123(17):2765–2780 (2024). tMAVEN — the embedded idealization sidecar whose plot definitions this gallery is asserted against.
 - <a id="konig2013"></a>**[König 2013]** König SLB, Hadzic MCAS, Fiorini E, Börner R, Kowerko D, Blanckenhorn WU, Sigel RKO. [*BOBA FRET: bootstrap-based analysis of single-molecule FRET data.*](https://doi.org/10.1371/journal.pone.0084157) *PLoS ONE* 8(12):e84157 (2013). BOBA-FRET — the molecule-level bootstrap confidence band on the pooled histogram (A1).
 - <a id="hellenkamp2018"></a>**[Hellenkamp 2018]** Hellenkamp B, Schmid S, Doroshenko O, et al. [*Precision and accuracy of single-molecule FRET measurements — a multi-laboratory benchmark study.*](https://doi.org/10.1038/s41592-018-0085-0) *Nature Methods* 15(9):669–676 (2018). The multi-laboratory accurate-FRET benchmark behind the α/δ/γ correction convention (D1).
+
+## Source files and tests
+
+This table is for a reader who wants to check a plot against the code. The tMAVEN files are at the
+pinned commit `10f4230`. tMAVEN registers the first six plots in
+[`analysisplots.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/analysis_plots/analysisplots.py).
+The live test of all seven plots is
+[`test_analysis_plots_sidecar.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_plots_sidecar.py).
+
+| Plot | tMAVEN source file | Tether module | Tests |
+|---|---|---|---|
+| **A1** | [`data_hist1d.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/analysis_plots/data_hist1d.py) | [`tether.analysis.histogram`](../api/analysis.md#tether.analysis.histogram) | [`test_analysis_histogram.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram.py)<br>[`test_analysis_histogram_overlay.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_overlay.py) |
+| **A2, A2b** | [`data_hist2d.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/analysis_plots/data_hist2d.py) | [`tether.analysis.histogram`](../api/analysis.md#tether.analysis.histogram) | [`test_analysis_histogram2d.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram2d.py)<br>[`test_analysis_histogram_postsync.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_histogram_postsync.py) |
+| **B1** | [`data_tdp.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/analysis_plots/data_tdp.py) | [`tether.analysis.tdp`](../api/analysis.md#tether.analysis.tdp) | [`test_analysis_tdp.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_tdp.py)<br>[`test_campos_chavez_2024.py`](https://github.com/bioedca/tether/blob/main/tests/test_campos_chavez_2024.py) |
+| **B2** | [`survival_dwell.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/analysis_plots/survival_dwell.py)<br>[`dwells.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/modeler/dwells.py)<br>[`exponentials.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/modeler/fxns/exponentials.py) | [`tether.analysis.dwell`](../api/analysis.md#tether.analysis.dwell) | [`test_analysis_dwell.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_dwell.py) |
+| **B3** | [`tm_hist.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/analysis_plots/tm_hist.py) | [`tether.analysis.transition_prob`](../api/analysis.md#tether.analysis.transition_prob) | [`test_analysis_transition_prob.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_transition_prob.py) |
+| **C1** | [`model_vbstates.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/controllers/analysis_plots/model_vbstates.py) | [`tether.analysis.state_number`](../api/analysis.md#tether.analysis.state_number) | [`test_analysis_state_number.py`](https://github.com/bioedca/tether/blob/main/tests/test_analysis_state_number.py) |
+| **D1** | [`multi_plot.py`](https://github.com/GonzalezBiophysicsLab/tmaven/blob/10f4230b6d13c6d2ad67b05d801696b4a40eff4a/tmaven/trace_plot/multi_plot.py) | [`tether.gui.trace_dock`](../api/gui.md#tether.gui.trace_dock) | [`test_trace_dock.py`](https://github.com/bioedca/tether/blob/main/tests/test_trace_dock.py)<br>[`test_fret_efficiency.py`](https://github.com/bioedca/tether/blob/main/tests/test_fret_efficiency.py) |
+| **Export of A1 to C1** | none | [`tether.analysis.plot_export`](../api/analysis.md#tether.analysis.plot_export) | [`test_plot_export.py`](https://github.com/bioedca/tether/blob/main/tests/test_plot_export.py) |
