@@ -2612,7 +2612,8 @@ The command follows the rules of the Analyze section:
 
 - A model-derived plot leaves out the fits that are stale, unless the series includes them.
 - The frame time comes from the movies. A plot with a time axis is refused when its movies have
-  different frame times.
+  different frame times. So is the transition-probability histogram, because its probabilities are
+  [per frame](how-to/analyze.md#transition-probabilities-are-per-frame).
 - After [`tether finish-curation`](#tether-finish-curation), a series follows its choice for the
   undecided molecules.
 - The rejected molecules are drawn only when the composition was saved with *Leave rejected

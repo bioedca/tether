@@ -27,6 +27,13 @@ the denominator: a transition across a gap is unobserved, never assumed. Pooled 
 molecules, the probabilities are binned like tMAVEN (``[-0.05, 1.05]``, 25 bins,
 density) with an optional Gaussian-KDE curve [McKinney2006], [vandeMeent2014].
 
+The estimate is a probability **per frame**, so it depends on the frame time of the movie. The
+same state trajectory can give another value at another frame time. Sampled every 50 ms as
+``[0, 0, 1, 1, 0]`` it gives P(0 → 1) = 0.5, and every 100 ms, as ``[0, 1, 0]``, it gives 1.0. So
+pool and compare only molecules of one frame time. These functions read no frame time and do not
+check it; [`tether.services.plots.compose_plot`][] does
+([ADR-0124](../adr/0124-the-plot-builder-s-composition-unit-renderer-and-staleness-and-frame-time-policies.md)).
+
 [`empirical_transition_probability`][] is the per-molecule scalar;
 [`transition_prob_histogram`][] is the pure-array core (per-molecule paths → a
 [`TransitionProbHistogram`][]); [`population_transition_prob_histogram`][] is the
@@ -130,7 +137,7 @@ class TransitionProbHistogram:
 def empirical_transition_probability(
     state_path: np.ndarray, init_state: int, final_state: int
 ) -> float | None:
-    """Per-molecule one-step transition probability ``P(init -> fin)`` from a Viterbi path.
+    """Per-molecule transition probability per frame ``P(init -> fin)`` from a Viterbi path.
 
     Counts consecutive frame pairs ``(state[t], state[t + 1])``: the denominator is the
     number of frames in ``init_state`` that have an **observed** successor (successor
