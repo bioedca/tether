@@ -37,8 +37,9 @@ and removes it again when the write is refused or fails. A confirmation of the v
 confirmed already stores nothing, so it writes no report. Each result is read in the hold of the
 lock that wrote it, so it never joins two states (#1878). A given report must name the project,
 the page and the factors of the decision, and a report never replaces the evidence of a stored
-approval (ADR-0179, #1879). [`control_refusals`][] reads, with no
-lock, why each action is not available now. The core is imported only when a command runs.
+approval (ADR-0179, #1879), also when it runs beside ``correct bleedthrough`` or ``correct
+approve`` (#2220). [`control_refusals`][] reads, with no lock, why each action is not available
+now. The core is imported only when a command runs.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ import dataclasses
 import os
 import shutil
 import tempfile
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -58,6 +60,7 @@ from tether.services.correction_events import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from contextlib import AbstractContextManager
     from os import PathLike
 
     from tether.project.core import Project
@@ -441,7 +444,31 @@ def _person(by: str | None) -> None:
         raise RequestRefused(f"the action needs the name of the person: {exc}") from exc
 
 
-def _locked(project: Project, work: Callable[[Project, Callable[[], None]], Any]) -> Any:
+def _evidence_guard(path: Path) -> AbstractContextManager[None]:
+    """Return the guard that keeps a report of ``path`` off the evidence being recorded (#2220).
+
+    An approval stores the SHA-256 of a file that was read before the store. ``correct
+    bleedthrough`` and ``correct approve`` hold this guard from the check of their report to
+    the end of the store, and ``correct report`` from its check of the approvals to the end of
+    its write, so neither runs between the two steps of the other. It is not the writer lock:
+    a program that only holds that lock, such as the Tether window, stops no report.
+
+    It is the operating-system file lock of the project lock's lifecycle guard, on a hidden
+    ``.<project>.evidence.guard`` file beside the project that stays there. The wait for it is
+    a few seconds at most, and then ``TimeoutError`` is raised.
+    """
+    from tether.project.lock import _lifecycle_guard  # noqa: PLC0415, PLC2701
+
+    file = path.resolve()  # one guard for the project and for each symbolic link to it
+    return _lifecycle_guard(file.with_name(f".{file.name}.evidence"))
+
+
+def _locked(
+    project: Project,
+    work: Callable[[Project, Callable[[], None]], Any],
+    *,
+    records_evidence: bool = False,
+) -> Any:
     """Run ``work(project, guard)`` under the project's single-writer lock, then release it.
 
     ``guard`` checks that the lock taken here is still this writer's, as the application's
@@ -449,7 +476,8 @@ def _locked(project: Project, work: Callable[[Project, Callable[[], None]], Any]
     own included, as
     [`set_bleedthrough_factor`][tether.services.correction_factors.set_bleedthrough_factor]
     refuses it (#1770): taking it again would write a new nonce over another handle's, and
-    the release below would then remove that handle's lock.
+    the release below would then remove that handle's lock. ``work`` that ``records_evidence``
+    runs in [`_evidence_guard`][] too.
     """
     from tether.project import lock  # noqa: PLC0415
 
@@ -474,7 +502,8 @@ def _locked(project: Project, work: Callable[[Project, Callable[[], None]], Any]
             project._assert_held_lock(expected_nonce=nonce)
 
         try:
-            return work(project, guard)
+            with _evidence_guard(project.path) if records_evidence else nullcontext():
+                return work(project, guard)
         except (lock.LockError, OSError, ValueError) as exc:
             raise CommandFailed(str(exc)) from exc
     finally:
@@ -690,12 +719,56 @@ def _reported_factor(request: CorrectReportRequest, path: Path) -> DecidedFactor
     return DecidedFactor(condition, alpha, request.source, request.reference)
 
 
+def _refuse_report_files(files: tuple[Path, ...], project: Path) -> None:
+    """Refuse a report that would write over the project or the evidence of an approval."""
+    for file in files:
+        if _is_project(file, project):
+            raise RequestRefused(f"a report may not write over the project: {file}")
+        try:
+            recorded = is_recorded_evidence(file, project)
+        except (KeyError, OSError, ValueError) as exc:
+            raise RequestRefused(f"cannot check {file} against the approvals: {exc}") from exc
+        if recorded:
+            raise RequestRefused(f"a report may not replace the evidence of an approval: {file}")
+
+
+def _place_report(staged: tuple[Path, ...], files: tuple[Path, ...], project: Path) -> None:
+    """Copy each ``staged`` file to its place in ``files``, and never over recorded evidence.
+
+    The check of the approvals and the copy are one step for a confirmation or an approval,
+    which waits at [`_evidence_guard`][]. Without that guard, because an approval of a large
+    project holds it for long or this user cannot write in the folder of the project, the
+    report only makes new files: no approval can have recorded those.
+    """
+    files[0].parent.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_evidence_guard(project))
+            mode = "wb"
+        except OSError as exc:
+            mode = "xb"
+            for file in files:
+                if os.path.lexists(file):
+                    raise CommandFailed(
+                        f"{file} was not replaced, because another command may be recording it "
+                        f"as evidence now: {exc}; try again, or give another file name"
+                    ) from exc
+        _refuse_report_files(files, project)
+        # The image first: a command that finds the JSON then finds its whole image too.
+        for source, file in reversed(tuple(zip(staged, files, strict=True))):
+            content = source.read_bytes()
+            with file.open(mode) as out:
+                out.write(content)
+
+
 def run_report(request: CorrectReportRequest) -> CorrectReportResult:
     """Write the report of a review page; refuse an unknown kind or a project that cannot open.
 
     A JSON or PNG file that is the project itself, by its path or by a link, is refused too:
     the report is not written under the project's lock, so it may never write over it. So is
     one that is the evidence of a stored approval, which stays as the approval recorded it.
+    The report is drawn in a temporary folder first, so that a confirmation or an approval that
+    runs at the same time waits only for the check and the copy (#2220).
     """
     from tether.services.correction_evidence import (  # noqa: PLC0415
         REPORT_KINDS,
@@ -710,20 +783,17 @@ def run_report(request: CorrectReportRequest) -> CorrectReportResult:
     if target.suffix.lower() != ".json":
         raise RequestRefused(f"a report is a .json file, not {target}")
     factor = _reported_factor(request, project.path)
-    for file in (target, target.with_suffix(".png")):
-        if _is_project(file, project.path):
-            raise RequestRefused(f"a report may not write over the project: {file}")
-        try:
-            recorded = is_recorded_evidence(file, project.path)
-        except (KeyError, OSError, ValueError) as exc:
-            raise RequestRefused(f"cannot check {file} against the approvals: {exc}") from exc
-        if recorded:
-            raise RequestRefused(f"a report may not replace the evidence of an approval: {file}")
+    files = (target, target.with_suffix(".png"))
+    _refuse_report_files(files, project.path)  # before the work, and again when it is placed
     try:
-        files = write_report(project.path, request.kind, target, factor=factor)
+        with tempfile.TemporaryDirectory(prefix="tether-report-") as folder:
+            staged = write_report(
+                project.path, request.kind, Path(folder) / target.name, factor=factor
+            )
+            _place_report(tuple(staged), files, project.path)
     except (OSError, ValueError) as exc:
         raise CommandFailed(f"the {request.kind} report could not be written: {exc}") from exc
-    return CorrectReportResult(project=project.path, kind=request.kind, files=tuple(files))
+    return CorrectReportResult(project=project.path, kind=request.kind, files=files)
 
 
 def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthroughResult:
@@ -800,7 +870,7 @@ def run_bleedthrough(request: CorrectBleedthroughRequest) -> CorrectBleedthrough
         )
 
     try:
-        return _locked(project, confirm)
+        return _locked(project, confirm, records_evidence=True)
     except BaseException:
         _remove_unrecorded(project.path, written)
         raise
@@ -966,7 +1036,7 @@ def run_approve(request: CorrectApproveRequest) -> CorrectApproveResult:
         return version, report
 
     try:
-        version, report = _locked(project, approve)
+        version, report = _locked(project, approve, records_evidence=True)
     except BaseException:
         _remove_unrecorded(project.path, written)
         raise

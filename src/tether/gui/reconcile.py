@@ -109,6 +109,7 @@ class ReconcileDialog:
         self._table.setHorizontalHeaderLabels(list(self._COLUMNS))
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setTabKeyNavigation(False)  # Tab leaves the table (#2634)
         for row, trace in enumerate(self._rows):
             self._table.setItem(row, 0, QtWidgets.QTableWidgetItem(trace.molecule_key))
             self._table.setItem(row, 1, QtWidgets.QTableWidgetItem(_window_text(trace)))

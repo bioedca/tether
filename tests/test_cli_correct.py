@@ -1079,6 +1079,119 @@ def test_a_report_is_refused_when_the_approvals_cannot_be_read(
     assert _files(evidence.parent) == kept
 
 
+# --- a report beside a confirmation or an approval (#2220) ------------------------------------
+
+
+@pytest.fixture
+def short_wait(monkeypatch) -> None:
+    """Give up on a guard that is held after 0.2 s, since its holder here waits for the caller."""
+    monkeypatch.setattr(lock, "_GUARD_ACQUIRE_TIMEOUT_S", 0.2)
+
+
+def _with_report(tmp_path: Path) -> tuple[Path, Path, tuple[object, ...]]:
+    """Return a project, a report of its factor, and the command that confirms with it."""
+    path = _gamma_review(tmp_path)
+    given = tmp_path / "given" / "a.json"
+    assert _main("correct", "report", path, "bleedthrough", "-o", given, "--condition", A, *BT) == 0
+    return path, given, ("correct", "bleedthrough", path, A, *BT, "--report", given)
+
+
+def test_a_confirmation_between_the_check_and_the_write_keeps_its_evidence(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    import tether.services.correction_evidence as ce  # noqa: PLC0415
+
+    path, given, confirm = _with_report(tmp_path)
+    kept, real = _files(given.parent), ce.write_report
+
+    def confirm_first(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        assert _main(*confirm) == 0
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ce, "write_report", confirm_first)
+    assert _main("correct", "report", path, "gamma", "-o", given) == 2
+    assert "a report may not replace the evidence of an approval" in capsys.readouterr().err
+    (approval,) = read_approvals(path)
+    assert dict(approval.report) == kept == _files(given.parent)
+
+
+def test_a_confirmation_waits_while_a_report_is_placed(
+    tmp_path, capsys, monkeypatch, short_wait
+) -> None:
+    path, given, confirm = _with_report(tmp_path)
+    image, seen, results = given.with_suffix(".png"), [], []
+    real = cc.is_recorded_evidence
+
+    def then_confirm(file, project):  # noqa: ANN001, ANN202
+        recorded = real(file, project)
+        seen.append(file)
+        if seen.count(image) == 2:  # the last check before the files are written
+            results.append(_main(*confirm))
+        return recorded
+
+    monkeypatch.setattr(cc, "is_recorded_evidence", then_confirm)
+    assert _main("correct", "report", path, "gamma", "-o", given) == 0
+    assert results == [1]
+    assert not read_approvals(path)
+    assert _main(*confirm) == 2  # the file is now the report of another page
+    assert "cannot be the evidence" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("step", ["alpha.confirm", "gamma.approve"])
+def test_a_report_replaces_no_file_while_a_decision_records_it(
+    tmp_path, capsys, monkeypatch, short_wait, step
+) -> None:
+    """The decision has read the checksums of its evidence and not stored them yet."""
+    from tether.project import approvals  # noqa: PLC0415
+
+    path, given, decide = _with_report(tmp_path)
+    if step == "gamma.approve":
+        assert _main(*decide) == 0
+        given = tmp_path / "gamma" / "g.json"
+        assert _main("correct", "report", path, "gamma", "-o", given) == 0
+        decide = ("correct", "approve", path, "--report", given)
+    kept, real, results = _files(given.parent), approvals._new_approval, []
+
+    def then_report(**kwargs):  # noqa: ANN003, ANN202
+        approval = real(**kwargs)
+        for target in (given, tmp_path / "new.json"):
+            results.append(_main("correct", "report", path, "blocked", "-o", target))
+        return approval
+
+    monkeypatch.setattr(approvals, "_new_approval", then_report)
+    assert _main(*decide) == 0
+    assert results == [1, 0]  # a new file is no evidence, so it waits for nobody
+    assert f"{given} was not replaced" in capsys.readouterr().err
+    assert json.loads((tmp_path / "new.json").read_text(encoding="utf-8"))["report"] == "blocked"
+    approval = read_approvals(path)[-1]
+    assert approval.step == step
+    assert dict(approval.report) == kept == _files(given.parent)
+
+
+def test_a_report_needs_neither_the_writer_lock_nor_the_folder_of_the_project(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    from tether.project.core import Project  # noqa: PLC0415
+
+    path, given, _confirm = _with_report(tmp_path)
+    window = Project.open(path)
+    window.acquire_lock()
+    try:
+        assert _main("correct", "report", path, "gamma", "-o", given) == 0
+    finally:
+        window.release_lock()
+    assert json.loads(given.read_text(encoding="utf-8"))["report"] == "gamma"
+
+    def no_access(_path):  # noqa: ANN001, ANN202
+        raise PermissionError("the folder is read-only")
+
+    monkeypatch.setattr(cc, "_evidence_guard", no_access)
+    assert _main("correct", "report", path, "gamma", "-o", given.with_name("b.json")) == 0
+    assert _main("correct", "report", path, "blocked", "-o", given) == 1
+    assert "the folder is read-only; try again, or give another" in capsys.readouterr().err
+    assert json.loads(given.read_text(encoding="utf-8"))["report"] == "gamma"
+
+
 def test_an_approval_takes_only_the_gamma_report_of_this_project_and_these_factors(
     tmp_path, capsys
 ) -> None:

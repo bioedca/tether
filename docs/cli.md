@@ -762,9 +762,10 @@ run the same command again, it does only the stages that are not complete.
 ```text
 tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
              [--dry-run] (-d OUT_DIR | --into PROJECT.tether)
-             [--tmap PATH] [--tdat PATH] [--frame-steps STEPS]
+             [--tmap PATH] [--map PATH] [--tdat PATH] [--frame-steps STEPS]
              [--map-frame-steps STEPS] [--donor-recipe RECIPE]
-             [--acceptor-recipe RECIPE] [--profile PATH] [--policy {warn,fail}]
+             [--acceptor-recipe RECIPE] [--condition NAME] [--frame-time SECONDS]
+             [--profile PATH] [--policy {warn,fail}]
              [--colocalization {partner-in-both,donor-anchored}]
              [--channel-layout {side-by-side,top-bottom,rectangles}]
              [--layout-donor {left,right,top,bottom}] [--donor-rect Y1,X1,Y2,X2]
@@ -783,12 +784,15 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 | `--dry-run` | off | Print each movie, its output project and what the run would do with it, then exit `0` (note 1). |
 | `-d OUT_DIR`, `--out-dir OUT_DIR` | *(this or `--into`)* | The directory for the per-movie `.tether` projects. Tether creates it if it is absent. |
 | `--into PROJECT.tether` | *(this or `--out-dir`)* | Append every movie to this one project. The first movie creates the project if it is absent (note 2). |
-| `--tmap PATH` | none | A shared imported Deep-LASI `.tmap`, applied to every movie. |
+| `--tmap PATH` | none | A shared imported Deep-LASI `.tmap`, applied to every movie. You cannot give it with `--map`. |
+| `--map PATH` | none | A shared Tether `.npz` [map file](#reuse-a-map-file), applied to every movie in place of a native fit. You cannot give it with `--tmap` or a layout (note 10). |
 | `--tdat PATH` | none | A shared Deep-LASI `.tdat` detection configuration, applied to every movie. It sets only the detection mode and the detection threshold (note 3). |
 | `--frame-steps STEPS` | the map's default | One value of [frame steps](#frame-steps-turn-the-frame-before-the-split) for every movie. It replaces the default of the map, and `none` is no steps. |
 | `--map-frame-steps STEPS` | none | With `--tmap`: the default frame steps of the `.tmap`. |
-| `--donor-recipe RECIPE` | none | One donor channel [recipe](#channel-recipes-turn-one-channel-after-the-split) for every movie. Beside `--tmap` it may only turn and flip the channel. |
+| `--donor-recipe RECIPE` | none | One donor channel [recipe](#channel-recipes-turn-one-channel-after-the-split) for every movie. Beside `--tmap` or `--map` it may only turn and flip the channel. |
 | `--acceptor-recipe RECIPE` | none | One acceptor channel recipe for every movie. |
+| `--condition NAME` | the file name's | The name of the condition of every movie that the run extracts (note 11). |
+| `--frame-time SECONDS` | none | The seconds per frame of each movie whose file records none. A movie whose file records one keeps it (note 11). |
 | `--profile PATH` | none | Extract every movie with the options of an [extraction profile](#extraction-profiles). You cannot give it with `--colocalization` or a layout option (note 4). |
 | `--policy {warn,fail}` | `warn` | The over-gate registration policy. `warn` keeps an over-gate movie with a flag, and `fail` records its extract stage as failed (note 5). |
 | `--colocalization {partner-in-both,donor-anchored}` | `partner-in-both` | The colocalization rule of the extraction of each movie. See [`tether extract`](#choose-the-colocalization-rule). |
@@ -833,6 +837,12 @@ tether batch [-h] [--pair DONOR ACCEPTOR] [--adapter NAME] [--recursive]
 9. The run goes on with the other movies. Tether refuses a name that is not a reader before the
    run, with exit code `2`. See
    [Movie pairs and the reader in a batch](#movie-pairs-and-the-reader-in-a-batch).
+10. Each movie gets the same registration as from `tether extract --map`. The map file splits the
+    frame at its own crops. A movie that the map file does not fit fails its extract stage, and
+    the run goes on. `tether batch` has no `--optics`, so it does not compare the optics text of
+    the map file with the movies.
+11. Both values mean the same as for `tether extract`. They go to each movie that the run
+    extracts. A movie that the run skips keeps the condition and the frame time that it has.
 
 **When no sidecar is found at startup, the run *defers* idealization.** Extraction and correction
 still happen for every movie. With `--no-defer`, the idealize stage of each movie fails on its
@@ -1097,7 +1107,9 @@ The settings also say how Tether would extract each movie:
 
 - `channel-layout` gives the split. Without a layout, `donor-side` follows it. A half layout
   adds its `donor` half, and a `rectangles` layout adds `donor-rect` and `acceptor-rect`. With
-  `--tmap`, the split reads `from .tmap`, because the `.tmap` holds its own crops.
+  `--tmap`, the split reads `from .tmap`, because the `.tmap` holds its own crops. With `--map`,
+  it reads `from map file`.
+- `map`, `condition` and `frame-time` are there only when you gave them.
 - `detection-mode` and `detection-threshold` follow. The threshold reads `mode default` when the
   profile leaves it `null`. Both read `from .tdat` when `--tdat` supplies them.
 
@@ -1122,8 +1134,9 @@ to skip or resume a checkpoint that the run refuses. The same movie moved to ano
 keeps its plan.
 
 The dry run reports a refusal to start as the run would, with exit code `2`. A movie argument
-that gives no movie is one refusal. A profile `channel_layout` beside `--tmap` is another,
-because the `.tmap` splits each frame at its own crops. The dry run only looks for the sidecar
+that gives no movie is one refusal. `--tmap` beside `--map` is another. A profile
+`channel_layout` beside either of them is a third, because each of them splits the frame at its
+own crops. The dry run only looks for the sidecar
 interpreter. The real run also starts it once before the first movie.
 
 ### Progress while the batch runs
@@ -1723,14 +1736,41 @@ the first unfinished step again. It then runs every later step again, because th
 depend on its results. When no step is complete, as for a changed recipe, `--resume` starts from
 the first step.
 
+**A step that finds a problem.** Some commands finish with a result that has a problem. Alone,
+such a command says so on stderr and ends with its own exit code. As a step it ends as `failed`,
+and the recipe stops there. After the line of the step, `tether run` prints the same lines on
+stderr. These steps do this:
+
+- `correct run`, when Tether withheld a factor of at least one molecule. The project keeps the
+  corrections of the other molecules.
+- `map check`, when the map cannot register the movie.
+- `open-composition`, when a series cannot be drawn.
+- `open-composition`, when the plot cannot be drawn in corrected E or with rates in s⁻¹, as it was
+  saved.
+
+```text
+step 1/3 correct run: failed: corrections unavailable for cond-b: 2 molecule(s) stay at apparent E
+tether correct run: corrections unavailable for cond-b: a factor was withheld, so those molecules stay at apparent E. Load a donor-only sample, or enter a manual α and γ with their source: tether correct override PROJECT CONDITION --gamma G --alpha A --source TEXT
+```
+
+Correct the cause, and then use `--resume`. It starts again at that step. You can also keep the
+whole project at apparent E on purpose. Set the field `apparent_e_only` of the `correct run` step to
+`true`. Then run the changed recipe from its start.
+
 **A correction step that a person repaired.** A `correct run` step that failed can then never run
 again, because the pass refuses a project with manual or approved factors. So `--resume` counts
-the step as completed, and does not run the pass again, when both of these are true:
+the step as completed, and does not run the pass again, when all of these are true:
 
+- no molecule is at apparent E because of a withheld factor, in any condition,
 - the project records no correction failure,
-- a person stored a manual α and γ ([`tether correct override`](#tether-correct-override)) or an
-  approval of the factors ([`tether correct approve`](#tether-correct-approve)) after that failed
-  attempt.
+- after that failed attempt, a person stored a manual α and γ
+  ([`tether correct override`](#tether-correct-override)), approved the factors
+  ([`tether correct approve`](#tether-correct-approve)) or applied the approved version
+  ([`tether correct apply`](#tether-correct-apply)).
+
+So a manual α and γ for one condition does not let the recipe go on while another condition has a
+withheld factor. An approval alone does not correct the molecules that a withheld factor left at
+apparent E. Apply the version first.
 
 In each other case the step runs again. A run without `--resume` always runs the step. The output,
 and the plan of `--dry-run`, name the record, its person and its time:
@@ -1766,6 +1806,8 @@ warning: a.tif: registration RMS 0.812 px exceeds the 0.5 px gate (3 control poi
 These steps have such warnings:
 
 - `extract` and `import`: the registration is over its gate, or the halves look swapped.
+- `batch`: a stage kept a movie with a flag, for example because its registration is over the gate.
+  `tether batch` alone names the stage in its progress on stderr.
 - `batch`: the halves of a movie look swapped. `tether batch` alone says it in its report on
   stdout.
 - `deeplasi-import`: the warnings of each acquisition. The command alone says them in its report on
@@ -2034,7 +2076,7 @@ These rules apply to all the forms:
 - **A form that changes the project takes its writer lock.** If another writer holds the
   lock, the form stops with exit code `1` before it writes. A Tether window that has the
   project open is such a writer. So close the project in the application first.
-  `tether correct report` writes only its report files, so it takes no lock.
+  `tether correct report` does not change the project, so it does not take the writer lock.
 - **A refused action writes nothing.** Each form checks the rule of its control before it
   writes. If the rule refuses, the form exits `2` and prints the reason. It is the reason that
   the control shows when you hold the pointer over it.
@@ -2054,8 +2096,8 @@ These rules apply to all the forms:
   `exp-reports` for `exp.tether`. Each file name holds the page and the UTC time.
 - **A recipe can run two of the forms.** A step of a [recipe](#tether-run) can name
   `correct run` or `correct report`. Six forms record a decision of a person, so a
-  recipe step cannot name them. A `correct run` step that corrects no molecule fails, for the
-  reason that `tether correct run` exits `5`. After an override or an approval,
+  recipe step cannot name them. A `correct run` step fails when `tether correct run` exits `3` or
+  `5`. When a person has corrected every condition with a withheld factor,
   [`tether run --resume`](#tether-run) goes on with the next step.
 
 **Exit codes:** `tether correct run` has codes `3` and `5` of its own. Its codes are in
@@ -2257,13 +2299,20 @@ checksum of each evidence file, not its folder. So Tether refuses for each file 
 name and its checksum, in any folder. A hard link needs only the checksum, because it can have
 another name. A file that has the name but other content is not evidence.
 
+`tether correct bleedthrough` or `tether correct approve` can record a file while this command
+runs. So Tether does not replace a file at that time: it waits for some seconds, and then it
+stops with exit code `1`. Try again, or give a new name. For this, the three commands use a hidden
+`.<file>.evidence.guard` file beside the project. Leave it there, as Tether uses it again. If you
+cannot write in the folder of the project, this command makes new files and replaces none.
+
 If you give `--report` a symbolic link, the approval stores the name of the file that the link
 leads to. Tether refuses a given report with an image that is a symbolic link.
 
 **Exit codes:**
 
 - `0`: Tether wrote both files.
-- `1`: a file could not be written.
+- `1`: a file could not be written, or Tether did not replace a file that another command can be
+  recording at the same time.
 - `2`: Tether refused before any write, for example because `-o` does not end in `.json`.
   Tether also refuses a JSON or PNG file that is the project itself or the evidence of a stored
   approval, by its path or by a link. An incomplete factor, or one that cannot be confirmed, is
@@ -5314,7 +5363,9 @@ list of these requests.
     - invalid sidecar-supervision values or extraction options,
     - a `--profile` that could not be used,
     - `--tdat` beside a detection choice,
-    - `--tmap` beside a profile `channel_layout`,
+    - `--tmap` beside `--map`,
+    - `--tmap` or `--map` beside a layout option or a profile `channel_layout`,
+    - a `--condition` or a `--frame-time` that Tether cannot record,
     - a movie argument that gives no movie,
     - two input movies that no folder name tells apart.
 5. `tether export` refuses to start for these reasons:

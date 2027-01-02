@@ -158,6 +158,9 @@ def _app_version() -> str:
 #: steps (#1435) and the channel recipes (#1436).
 _GEOMETRY_KWARGS = ("frame_steps", "map_frame_steps", "donor_recipe", "acceptor_recipe")
 
+#: The keywords of a map file, a condition name and a frame time, passed when given (#2644).
+_MAP_AND_MOVIE_KWARGS = ("map_path", "condition", "frame_time")
+
 
 @dataclass(frozen=True)
 class MovieJob:
@@ -175,6 +178,11 @@ class MovieJob:
     channel, and the pair is one ``/movies`` row. ``adapter`` names the reader that must
     open the movie, and both files of a pair; the extract stage fails a movie that another
     reader opens before it reads anything else (``tether batch --adapter``).
+
+    ``map_path`` is a Tether ``.npz`` map file to apply in place of a native fit,
+    ``condition`` the name of the movie's condition and ``frame_time`` the seconds per frame
+    of a movie whose file records none (#2644), each as
+    [`extract_movie`][tether.project.extract.extract_movie] takes it. ``None`` gives none.
     """
 
     movie_path: Path
@@ -191,6 +199,9 @@ class MovieJob:
     # After the fields above, so a caller that passes them by position keeps their meaning.
     acceptor_path: Path | None = None
     adapter: str | None = None
+    map_path: Path | None = None
+    condition: str | None = None
+    frame_time: float | None = None
 
     def __post_init__(self) -> None:
         from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
@@ -207,14 +218,19 @@ class MovieJob:
             object.__setattr__(self, "tmap", Path(self.tmap))
         if self.tdat is not None:
             object.__setattr__(self, "tdat", Path(self.tdat))
+        if self.map_path is not None:
+            object.__setattr__(self, "map_path", Path(self.map_path))
 
     def steps_kwargs(self) -> dict[str, Any]:
         """Return the frame-step and channel-recipe keywords of this job: only those given."""
-        return {
-            name: getattr(self, name)
-            for name in _GEOMETRY_KWARGS
-            if getattr(self, name) is not None
-        }
+        return self._given(_GEOMETRY_KWARGS)
+
+    def map_and_movie_kwargs(self) -> dict[str, Any]:
+        """Return the map-file, condition and frame-time keywords: only those given (#2644)."""
+        return self._given(_MAP_AND_MOVIE_KWARGS)
+
+    def _given(self, names: tuple[str, ...]) -> dict[str, Any]:
+        return {name: getattr(self, name) for name in names if getattr(self, name) is not None}
 
     def pair_kwargs(self) -> dict[str, Any]:
         """Return the acceptor movie keyword of a pair's extraction; nothing for one movie."""
@@ -246,12 +262,17 @@ class MovieJob:
 
 @dataclass(frozen=True)
 class StageResult:
-    """The outcome of one stage for one movie."""
+    """The outcome of one stage for one movie.
+
+    ``window_error`` is the ``error`` in the words of the window, for an error that names a
+    command-line option (a map file that cannot be used, #2644); ``None`` for any other.
+    """
 
     stage: str
     status: str
     detail: str = ""
     error: str | None = None
+    window_error: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -423,6 +444,8 @@ def _describe_donor_side(record: dict[str, Any] | None, job: MovieJob | None = N
     record = dict(record or {})
     donor_side = str(record.pop("extracted_donor_side", "left"))
     imported = record.pop("registration_source", "native") == "imported"
+    # The map file the split came from (#2644): the remedy is then in that file.
+    map_file = record.pop("extracted_map_file", None)
     # The layout the movie was extracted with (#908), stored as its to_dict() form; it
     # names its own donor, so the remedy changes the layout, not --donor-side (#1157).
     raw_layout = record.pop("extracted_channel_layout", None)
@@ -448,6 +471,7 @@ def _describe_donor_side(record: dict[str, Any] | None, job: MovieJob | None = N
     return check.describe(
         donor_side=donor_side,
         imported_map=imported,
+        map_file=map_file,
         channel_layout=layout,
         donor_recipe=donor_recipe,
         acceptor_recipe=acceptor_recipe,
@@ -956,6 +980,9 @@ def _donor_side_from_profile(profile: Any) -> dict[str, Any] | None:
     none), or ``None`` when the extraction was given no recipe. The remedy exchanges them
     (#1730), so a stored record that does not read suppresses the advisory too, rather
     than name a rerun without the recipes the movie may have.
+
+    ``extracted_map_file`` is the name of the map file that split the movie (#2644), or
+    ``None``; the remedy for swapped halves then names that file.
     """
     from tether.imaging.layout import ChannelLayout  # noqa: PLC0415
     from tether.imaging.recipe import ChannelRecipe  # noqa: PLC0415
@@ -989,10 +1016,14 @@ def _donor_side_from_profile(profile: Any) -> dict[str, Any] | None:
         }
     elif raw_recipes is not None:
         return None
+    map_file = profile.get("map_source")
+    if map_file is not None and not isinstance(map_file, str):
+        return None
     return {
         **record,
         "extracted_donor_side": profile.get("donor_side", "left"),
         "registration_source": profile.get("registration_source", "native"),
+        "extracted_map_file": map_file,
         "extracted_channel_layout": layout,
         "extracted_channel_recipes": recipes,
     }
@@ -1404,9 +1435,12 @@ class _Recorder:
         *,
         detail: str = "",
         error: str | None = None,
+        window_error: str | None = None,
         analysis_mode: str | None = None,
     ) -> StageResult:
-        sr = StageResult(stage=stage, status=status, detail=detail, error=error)
+        sr = StageResult(
+            stage=stage, status=status, detail=detail, error=error, window_error=window_error
+        )
         self.stages[stage] = sr
         self.log.event(
             movie=self.job.label,
@@ -1927,6 +1961,7 @@ def _do_extract(
                 tdat=job.tdat,
                 overwrite=overwrite,
                 **job.steps_kwargs(),
+                **job.map_and_movie_kwargs(),
                 **job.pair_kwargs(),
                 **runner_kwargs,
             )
@@ -2534,6 +2569,7 @@ def _do_append(
                 tdat=job.tdat,
                 refuse_over_gate=refuse,
                 **job.steps_kwargs(),
+                **job.map_and_movie_kwargs(),
                 **job.pair_kwargs(),
                 **watch,
             )
@@ -2558,6 +2594,7 @@ def _do_append(
                         publish_guard=held,
                         refuse_over_gate=refuse,
                         **job.steps_kwargs(),
+                        **job.map_and_movie_kwargs(),
                         **job.pair_kwargs(),
                         **watch,
                     )
@@ -2570,7 +2607,9 @@ def _do_append(
             # An unguarded creation may have lost a race to another writer whose project
             # now sits at the path; the run must not stamp that one.
             rec.canonical_write_safe = False
-        rec.record(STAGE_EXTRACT, STATUS_FAILED, error=str(exc))
+        # A map file or a .tmap that cannot be used has a text for the window too (#2198).
+        window_error = getattr(exc, "window_text", None)
+        rec.record(STAGE_EXTRACT, STATUS_FAILED, error=str(exc), window_error=window_error)
         return None
     n_mol = getattr(summary, "n_molecules", "?")
     detail = f"{n_mol} molecule(s) " + (
