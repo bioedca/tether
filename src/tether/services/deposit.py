@@ -559,7 +559,7 @@ def _access_notices(access: object) -> tuple[str, ...]:
 # --- the commands -----------------------------------------------------------------------------
 
 
-def run_draft(request: DepositDraftRequest, *, held: Project | None = None) -> DepositDraftResult:
+def run_draft(request: DepositDraftRequest, *, held: Any = None) -> DepositDraftResult:
     """Make or continue the draft, record it in the project, then set its metadata.
 
     The metadata file is checked before any request: a file with an error sends nothing.
@@ -645,9 +645,9 @@ def run_upload(
     *,
     progress: Callable[[int, int], None] | None = None,
     on_file: Callable[[str], None] | None = None,
-    cancel: CancelToken | None = None,
-    held: Project | None = None,
-    rows: Sequence[DepositRecord] | None = None,
+    cancel: Any = None,
+    held: Any = None,
+    rows: Any = None,
 ) -> DepositUploadResult:
     """Send each file of the package that the draft does not hold complete.
 
@@ -680,8 +680,8 @@ def run_upload(
 def run_reconcile(
     request: DepositReconcileRequest,
     *,
-    cancel: CancelToken | None = None,
-    rows: Sequence[DepositRecord] | None = None,
+    cancel: Any = None,
+    rows: Any = None,
     show_deposit: bool = False,
 ) -> DepositReconcileResult:
     """Compare the files of the draft with the files of the package; a read with no lock.
@@ -711,9 +711,7 @@ def run_reconcile(
     return DepositReconcileResult(site, deposit_id, state, remote)
 
 
-def run_status(
-    request: DepositStatusRequest, *, held: Project | None = None
-) -> DepositStatusResult:
+def run_status(request: DepositStatusRequest, *, held: Any = None) -> DepositStatusResult:
     """Read each deposit of the project on the site, and store a publication Zenodo shows.
 
     A published row needs no request: a published record never changes. A draft row is read
