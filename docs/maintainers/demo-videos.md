@@ -76,6 +76,91 @@ These conditions hold for each request to ElevenLabs:
 - The maintainer has read the current terms of the service.
 - The terms permit a public video with the license CC BY 4.0.
 
+## Make the narration and the text files
+
+The tool `scripts/video/narrate.py` makes the sound of each step, the captions, the chapters and
+the transcript. It needs Python 3.11 or later and no other package.
+
+| Item | Value |
+|---|---|
+| Service | ElevenLabs, text to speech with the time of each character |
+| Model | `eleven_multilingual_v2`. It is not a beta model. |
+| Sound | MP3, 44.1 kHz, 128 kbit/s |
+| Voice settings | stability 0.5, similarity 0.75, style 0, speaker boost on, speed 1.0 |
+| Voice | [Issue #1582](https://github.com/bioedca/tether/issues/1582) selects it. |
+
+The file `scripts/video/narration.toml` holds these settings. It also has a limit for the
+characters that one run can send.
+
+### Write the script
+
+The script is the file `script.md` in the folder of the sources of the video. The folder
+`docs/videos/sources/sample/` has an example.
+
+1. Write the title of the video after one `#`.
+2. Write a note for the reviewer below the title, if you need one. The voice does not read it.
+3. Write one `##` heading for each step. Use the titles of the step list, in the same order.
+4. Write the words of the step below its heading, in plain sentences. Use no Markdown marks there.
+
+Run this command to read the captions before the merge. It sends nothing and it needs no key:
+
+```sh
+python scripts/video/narrate.py captions <video> --out <a temporary folder>
+```
+
+The times are estimates in this offline mode, and a note in the two WebVTT files says so.
+
+### Make the sound
+
+!!! warning
+
+    Read [The rule for external services](#the-rule-for-external-services) before you send a text.
+    A text that you send stays in the history of the service.
+
+In these commands, `<recordings>` is the folder for the recordings.
+
+1. Merge the script, and get the current `main` on the recording machine.
+2. Count the characters. This command sends nothing to ElevenLabs:
+
+    ```sh
+    python scripts/video/narrate.py speak <video> --sounds <recordings> --dry-run
+    ```
+
+3. Run the same command without `--dry-run`. It reads the key from the environment variable
+   `ELEVENLABS_API_KEY`.
+
+The tool compares the script and the dictionary with `main` on GitHub. It stops if one of them is
+different. It sends a step again only after a change of its text, its voice or its pronunciation.
+
+### Make the captions, the chapters and the transcript
+
+Do this after the render, because the render writes the start of each step to `starts.json`:
+
+```sh
+python scripts/video/narrate.py captions <video> --sounds <recordings>
+```
+
+The command writes `captions.vtt`, `chapters.vtt` and `transcript.md` to `docs/videos/<video>/`.
+
+### Add a term to the dictionary
+
+The file `docs/videos/sources/pronunciation.toml` tells the voice how to say a term.
+
+1. Add one line to the file. Write the term, and then the words that the voice says for it. For
+   example: `TIRF = "turf"`.
+2. Put the term in quotation marks if it has a character other than a letter or a digit. For
+   example: `"Deep-LASI"`.
+3. Add a line for each other form in a script, such as the plural. The service compares complete
+   words, and it compares capital letters.
+4. Merge the change before you make the sound.
+
+To hear a term, send one sentence of a merged page that has it:
+
+```sh
+python scripts/video/narrate.py sample --page <page> --text "<sentence>" --voice <voice id> \
+  --sounds <recordings>
+```
+
 ## What the picture must not show
 
 - A private path, an account name or the name of a computer.

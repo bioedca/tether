@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 The Tether Authors <bioedca@u.northwestern.edu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The sample step list of docs/maintainers/demo-videos.md. It is not the list of a video.
+# Its data are the sample movie and the project that step 3 of the tutorial makes from it.
+version = 1
+
+[[step]]
+id = "open-project"
+title = "Open the project"
+seconds = 10
+actions = [
+  { do = "click", control = "Open project…" },
+  { do = "click", control = "tutorial.tether" },
+  { do = "click", control = "Open" },
+]
+expect = [{ text = "Opened tutorial.tether" }, { control = "mol-0", state = "shown" }]
+
+[[step]]
+id = "next-molecule"
+title = "Go to the next molecule"
+actions = [{ do = "key", value = "Right" }]
+expect = [{ text = "Molecule mol-1 (2/3)" }]
+terms = ["apparent E"]
+
+[[step]]
+id = "accept-molecule"
+title = "Accept a molecule"
+seconds = 5
+actions = [{ do = "click", control = "mol-1" }, { do = "key", value = "Space" }]
+expect = [{ text = "Accepted mol-1; Molecule mol-2 (3/3)" }]
+zoom = { control = "mol-1" }

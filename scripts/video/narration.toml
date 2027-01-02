@@ -1,0 +1,14 @@
+# The settings of the narration tool, scripts/video/narrate.py (#1580).
+# The key of the service is never in this file. docs/maintainers/demo-videos.md gives the procedure.
+
+model = "eleven_multilingual_v2"  # not a beta model (ADR-0184)
+output_format = "mp3_44100_128"
+voice = ""  # the voice that the maintainer selects in #1582
+max_characters = 6000  # the most characters of speech that one run can send
+
+[voice_settings]
+stability = 0.5
+similarity_boost = 0.75
+style = 0.0
+use_speaker_boost = true
+speed = 1.0
