@@ -38,7 +38,7 @@ def test_each_request_has_one_text_form() -> None:
         PackageCreateRequest(projects=("a.tether",), output="pkg", download=True),
         PackageCreateRequest(projects=("a.tether",), output="pkg", analysis_sets=("WT/v2",)),
         PackageCheckRequest(projects=("a.tether",), report="r.json", download=True),
-        PackageCheckRequest(projects=("a.tether",), results=("3",)),
+        PackageCheckRequest(projects=("a.tether",), results=("3",), figure_files=("f.svg",)),
         PackageVerifyRequest(package="pkg"),
     ]
     for request in requests:

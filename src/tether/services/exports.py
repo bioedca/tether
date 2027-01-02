@@ -561,12 +561,16 @@ def export_plot(
         When the folder or a file cannot be written.
     """
     from tether.analysis.plot_export import DEFAULT_PLOT_FORMATS, export_figure
+    from tether.services.plots import matplotlib_defaults
 
     if outcome.figure is None:
         raise ValueError(outcome.missing)
     stem = Path(out_stem)
     _leave_room_for_the_stamp(outcome.figure)
-    with tempfile.TemporaryDirectory(dir=stem.parent, prefix=".tether-export-") as name:
+    with (
+        matplotlib_defaults(),
+        tempfile.TemporaryDirectory(dir=stem.parent, prefix=".tether-export-") as name,
+    ):
         folder = Path(name)
         staged = export_figure(
             outcome.figure,

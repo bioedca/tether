@@ -11,6 +11,8 @@ The acceptance criteria of #933 that the application carries, one test or more e
   again on every draw;
 * the warning links to the corrections guide, ``docs/how-to/apply-corrections.md``.
 
+The warning is one stop of the Tab key, on its link, which has a visible mark (#2621).
+
 Headless ``pytest-qt``. The stores come from ``tests/_analysis_store.py``; nothing here is a
 scientific oracle.
 """
@@ -184,6 +186,106 @@ def test_the_link_opens_the_corrections_guide(make_section, modelled, monkeypatc
     label.linkActivated.emit(url)
     assert urls == [url]
     assert messages[-1] == f"Opened {url}"
+
+
+@pytest.fixture
+def tabbed(make_section, modelled, qtbot):
+    """The page in a window that has the keyboard, its warning label, and a Tab key press."""
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    page = make_section(go_to_corrections=lambda: None)
+    page.set_project(modelled)
+    page.widget.resize(1280, 800)
+    with qtbot.waitActive(page.widget):
+        page.widget.show()
+        page.widget.activateWindow()
+    label = page.widget.findChild(QtWidgets.QLabel, "analysis-apparent-e-text")
+
+    def press(*, back: bool = False):
+        """Press Tab, or Shift+Tab, and return the widget that has the focus after it."""
+        key = QtCore.Qt.Key.Key_Backtab if back else QtCore.Qt.Key.Key_Tab
+        shift = QtCore.Qt.KeyboardModifier.ShiftModifier
+        none = QtCore.Qt.KeyboardModifier.NoModifier
+        qtbot.keyClick(page.widget.focusWidget(), key, shift if back else none)
+        return page.widget.focusWidget()
+
+    return page, label, press
+
+
+def test_the_warning_is_one_stop_of_tab_on_its_marked_link(tabbed):
+    page, label, press = tabbed
+    button = page.go_to_corrections_button
+    button.setFocus()
+    unmarked = label.grab().toImage()
+
+    assert press(back=True) is label
+    assert label.selectedText() == "the corrections guide"
+    assert label.grab().toImage() != unmarked
+    before = press(back=True)
+    assert before not in (label, button)
+    assert label.grab().toImage() == unmarked
+
+    assert press() is label
+    assert label.selectedText() == "the corrections guide"
+    assert label.grab().toImage() != unmarked
+    assert press() is button
+    assert label.grab().toImage() == unmarked
+
+
+@pytest.mark.parametrize("back", [False, True])
+@pytest.mark.parametrize("word", ["first", "last"])
+def test_tab_marks_the_link_when_other_text_was_selected(tabbed, back, word):
+    page, label, press = tabbed
+    page.go_to_corrections_button.setFocus()
+    if not back:
+        press(back=True)
+        press(back=True)
+    label.setSelection(0 if word == "first" else len(_TEXT) - 1, 1)
+    assert press(back=back) is label
+    assert label.selectedText() == "the corrections guide"
+
+
+def test_return_on_the_link_opens_the_corrections_guide(tabbed, qtbot, monkeypatch):
+    from pyqtgraph.Qt import QtCore
+
+    from tether.gui import about
+
+    urls: list[str] = []
+    monkeypatch.setattr(about, "open_external", lambda url: urls.append(url) or True)
+    page, label, press = tabbed
+    page.go_to_corrections_button.setFocus()
+    assert press(back=True) is label
+    qtbot.keyClick(label, QtCore.Qt.Key.Key_Return)
+    assert urls == [about.docs_page_url(APPARENT_E_GUIDE)]
+
+
+def test_the_warning_can_be_selected_with_the_mouse_and_copied(tabbed, qtbot):
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    _page, label, _press = tabbed
+    left = QtCore.Qt.MouseButton.LeftButton
+    line = label.fontMetrics().height()
+    area = label.contentsRect()
+    qtbot.mousePress(label, left, pos=QtCore.QPoint(area.left() + 1, area.top() + line // 2))
+    qtbot.mouseMove(label, QtCore.QPoint(area.left() + 200, area.top() + line // 2))
+    qtbot.mouseRelease(label, left, pos=QtCore.QPoint(area.left() + 200, area.top() + line // 2))
+    selected = label.selectedText()
+    assert len(selected) > 5 and selected in _TEXT
+    clipboard = QtWidgets.QApplication.clipboard()
+    clipboard.clear()
+    qtbot.keySequence(label, QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Copy))
+    assert clipboard.text() == selected
+
+
+def test_a_screen_reader_gets_the_whole_warning_at_its_stop(tabbed):
+    from pyqtgraph.Qt import QtGui
+
+    page, label, press = tabbed
+    page.go_to_corrections_button.setFocus()
+    assert press(back=True) is label
+    accessible = QtGui.QAccessible.queryAccessibleInterface(label)
+    assert accessible.text(QtGui.QAccessible.Text.Name) == f"Apparent-E warning: {_TEXT}"
+    assert accessible.state().focused
 
 
 def test_a_source_file_of_the_docs_maps_to_its_published_page():
