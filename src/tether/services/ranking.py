@@ -51,9 +51,10 @@ owner-curator. The UC3 loop is again in parts, so that no file is open while a m
 3. [`save_retrain`][] saves the model under its lock and records it in the project's
    ``/models`` ([`tether.project.model_artifact.ModelWriter.save`][]).
 
-The waiting seed of the condition, if the project holds one
+The seed behind the condition's provisional labels, if the project holds its record
 ([`tether.project.pending_seeds`][]), goes into the first model that is saved after it
-(#1992, ADR-0182): [`read_retrain`][] reads it and [`save_retrain`][] settles it.
+(#1992, ADR-0182): [`read_retrain`][] reads it and [`save_retrain`][] settles it. After a
+correction of the condition, the first model of the corrected condition gets it too (#2464).
 
 The three parts give the model of
 [`train_condition_model`][tether.project.condition_model.train_condition_model] or
@@ -1030,9 +1031,10 @@ class RetrainRead:
     reason:
         Why no fit can run, in plain words, else ``None``.
     seed:
-        The waiting seed of the condition ([`tether.project.pending_seeds`][]), for the fit to
-        record (#644, #1992). ``None`` when no seed waits, or when ``parent`` has a seed record
-        of its own, which the fit carries forward.
+        The seed whose labels the fit trains on
+        ([`condition_seeds`][tether.project.pending_seeds.condition_seeds]), for the fit to
+        record (#644, #1992, #2464). ``None`` when there is none, or when ``parent`` has a seed
+        record of its own, which the fit carries forward.
     detail:
         The technical cause of ``reason``, for a log, or ``None``.
     needs_values:
@@ -1097,9 +1099,10 @@ def read_retrain(
     lock) by the decay law, and reads the condition's training rows from every project the
     model records. A model file that the session does not trust ([`ModelSession`][]) is not
     unpickled. No exception for a retrain that cannot run: the result then carries the
-    ``reason``, for example how many labels a first fit still needs. The seed of the
-    condition that waits in the project goes to the fit, which records it on the model, unless
-    the model on disk has a seed record of its own (#644, #1992).
+    ``reason``, for example how many labels a first fit still needs. The seed whose labels
+    train goes to the fit, which records it on the model, unless the model on disk has a seed
+    record of its own (#644, #1992). A model of the condition before a correction can have that
+    record already: the model of the corrected condition then gets the same one (#2464).
     """
     from tether.project.condition_model import (  # noqa: PLC0415, PLC2701
         SourceProjectUnavailableError,
@@ -1109,7 +1112,7 @@ def read_retrain(
     )
     from tether.project.gbranking import FeatureCacheIncompleteError  # noqa: PLC0415
     from tether.project.lock import LockError  # noqa: PLC0415
-    from tether.project.pending_seeds import pending_seeds  # noqa: PLC0415
+    from tether.project.pending_seeds import condition_seeds  # noqa: PLC0415
     from tether.project.weighting import recompute_label_weights  # noqa: PLC0415
 
     cid = session.condition_id
@@ -1165,10 +1168,11 @@ def read_retrain(
     seed = None
     if parent is None or parent.seed is None:
         try:
-            seed = pending_seeds(project.path).get(cid)
+            seeds = condition_seeds(project.path).get(cid)
+            seed = seeds[0].record if seeds else None
         except (OSError, KeyError, ValueError) as exc:
             # No fit without it: the model would train on the seed's labels and not say so.
-            reason = "the waiting seed of the condition cannot be read"
+            reason = "the seed record of the condition cannot be read"
             return RetrainRead(cid, parent=parent, reason=reason, detail=_detail(exc))
     good, bad = training.n_good, training.n_train - training.n_good
     if good < _MIN_EACH_CLASS or bad < _MIN_EACH_CLASS:

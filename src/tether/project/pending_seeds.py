@@ -16,12 +16,14 @@ with no row reads as before. The ``state`` of a row is ``waiting`` until a saved
 record. Then it is ``recorded``, and each earlier waiting row of the same condition is
 ``replaced``, because a model has one seed record.
 
-**Whose seed it is.** A waiting row counts only while a label that this seed wrote is one that
-a fit trains on. That is the latest provisional label of a molecule that has feature values,
-that nobody has accepted or rejected, and that does not wait for a review after a
-re-extraction. The row belongs to the condition that this molecule has **now**. So a row whose
-labels were never written, or are not in this file, counts for no condition, and a corrected
-condition keeps its seed.
+**Whose seed it is.** A row counts only while a label that this seed wrote is one that a fit
+trains on. That is the latest provisional label of a molecule that has feature values, that
+nobody has accepted or rejected, and that does not wait for a review after a re-extraction. The
+row belongs to the condition that this molecule has **now**. So a row whose labels were never
+written, or are not in this file, counts for no condition, and a corrected condition keeps its
+seed. That is also so after a model of the old condition recorded it (#2464):
+[`condition_seeds`][] reads the rows of every state, and [`pending_seeds`][] only those that
+wait.
 
 As for every module-level ``r+`` writer in this package, the single-writer ``.lock`` is the
 caller's responsibility; [`holding_for_seed`][] holds it for a write.
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -41,7 +44,14 @@ if TYPE_CHECKING:
 
     from tether.ml.persistence import SeedRecord
 
-__all__ = ["add_pending_seed", "holding_for_seed", "pending_seeds", "settle_seed"]
+__all__ = [
+    "ConditionSeed",
+    "add_pending_seed",
+    "condition_seeds",
+    "holding_for_seed",
+    "pending_seeds",
+    "settle_seed",
+]
 
 _SETTINGS = "settings"
 _DATASET = "pending_seeds"
@@ -53,6 +63,24 @@ _REPLACED = "replaced"
 #: The stored code of [`SeedRecord.drifted`][tether.ml.persistence.SeedRecord]; ``None`` is a
 #: drift check that could not run.
 _DRIFTED_CODE: dict[bool | None, int] = {None: -1, False: 0, True: 1}
+
+
+@dataclass(frozen=True)
+class ConditionSeed:
+    """A seed whose labels a fit of a condition would train on now ([`condition_seeds`][]).
+
+    Attributes
+    ----------
+    record:
+        The [`SeedRecord`][tether.ml.persistence.SeedRecord] of the seed.
+    waiting:
+        Whether no saved model has the record yet. ``False`` when a model has it, which can be
+        the model of the condition before a correction (#2464), or when a newer seed of the
+        same condition took its place.
+    """
+
+    record: SeedRecord
+    waiting: bool
 
 
 def _dtype() -> np.dtype:
@@ -86,12 +114,11 @@ def _text(value: object) -> str:
 
 
 def _rows(f: Any) -> np.ndarray | None:
-    """Every stored row of the open file ``f``, or ``None`` with no waiting row."""
+    """Every stored row of the open file ``f``, or ``None`` when no seed left one."""
     settings = f.get(_SETTINGS)
     if settings is None or _DATASET not in settings:
         return None
-    rows = settings[_DATASET][()]
-    return rows if any(_text(state) == _WAITING for state in rows["state"]) else None
+    return settings[_DATASET][()]
 
 
 @contextmanager
@@ -221,13 +248,15 @@ def _seeded_conditions(f: Any, *, training: bool) -> dict[tuple[str, str] | None
     return out
 
 
-def pending_seeds(path: str | Path) -> dict[str, SeedRecord]:
-    """Return the waiting seed of each condition of the project at ``path`` (a read, no lock).
+def condition_seeds(path: str | Path) -> dict[str, tuple[ConditionSeed, ...]]:
+    """Return the seeds behind the labels of each condition at ``path`` (a read, no lock).
 
-    The keys are the conditions that the seeded molecules have now. Only a seed with a label
-    that a fit would train on counts, and the newest one counts when a condition has more than
-    one. ``project`` of each record is ``path``, the file that holds the labels, also when it
-    was moved after the seed.
+    The keys are the conditions that the seeded molecules have now, so a corrected condition has
+    the seed of the old one, also after a model of the old condition recorded it (#2464). Only a
+    seed with a label that a fit would train on counts. The first seed of a condition is the one
+    that a model with no seed record takes: a waiting seed comes before one that a model has
+    already, then a newer seed before an older one. ``project`` of each record is ``path``, the
+    file that holds the labels, also when it was moved after the seed.
     """
     import h5py  # noqa: PLC0415
 
@@ -236,13 +265,22 @@ def pending_seeds(path: str | Path) -> dict[str, SeedRecord]:
         if rows is None:
             return {}
         conditions = _seeded_conditions(f, training=True)
-    out: dict[str, SeedRecord] = {}
-    for row in rows:
-        if _text(row["state"]) == _WAITING:
-            seed = (_text(row["timestamp"]), _text(row["condition_id"]))
-            for cond in conditions.get(seed, ()):
-                out[cond] = _record(row, Path(path))
-    return out
+    out: dict[str, list[ConditionSeed]] = {}
+    for row in reversed(rows):  # the newest first
+        seeded = (_text(row["timestamp"]), _text(row["condition_id"]))
+        for cond in conditions.get(seeded, ()):
+            seed = ConditionSeed(_record(row, Path(path)), _text(row["state"]) == _WAITING)
+            out.setdefault(cond, []).append(seed)
+    return {c: tuple(sorted(seeds, key=lambda s: not s.waiting)) for c, seeds in out.items()}
+
+
+def pending_seeds(path: str | Path) -> dict[str, SeedRecord]:
+    """Return the waiting seed of each condition of the project at ``path`` (a read, no lock).
+
+    It is the first seed of [`condition_seeds`][] where no saved model has the record of that
+    seed yet.
+    """
+    return {c: seeds[0].record for c, seeds in condition_seeds(path).items() if seeds[0].waiting}
 
 
 def settle_seed(path: str | Path, condition_id: str, record: SeedRecord) -> bool:

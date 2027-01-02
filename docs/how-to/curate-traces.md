@@ -475,7 +475,17 @@ You can also select **Load model…** before that fit. If the model that you loa
 record, its next retrain records the seed. If it has one, it keeps its own, and the project keeps
 the record of your seed.
 
-The **Ranker** dock then marks the model "Seeded from" the other condition. It states the
+You can also [correct the condition](#name-the-conditions) after its model recorded the seed. The
+seed labels then go to the corrected condition, and the **Ranker** dock names the seed. Select
+**Retrain model**. The first model of the corrected condition records the same seed. If the
+corrected condition has a model with a seed record already, that model keeps its own. The project
+keeps the other record, and the dock says so.
+
+A seed from a development version before 27 December 2026 left no record in the project. After a
+correction, the dock does not name such a seed. Its record is only in the model file of the old
+condition.
+
+The **Ranker** dock marks the model "Seeded from" the other condition. It states the
 weight of each seed label now, and of all of them together. The weight changes with each label
 that you give. The mark stays while the seed labels together weigh at least one human label.
 After that, the dock says that the seed is now negligible.
