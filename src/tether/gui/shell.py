@@ -9531,11 +9531,29 @@ class TetherShell:
         self._hint_card.show()
 
     def _place_hint(self) -> None:
-        if self._hint_card is not None:
-            from tether.gui.help_links import place_hint_card
+        """Put the hint where it covers no control that the section needs first (#2649).
 
-            figure = self._analysis_figure if self._section == ANALYZE_SECTION else None
-            place_hint_card(self._hint_card, self._section_stack, figure)
+        On Analyze and with a trace on show it starts at the top of the plots, under the
+        controls. Prepare has controls down to its middle, so there the hint is at the foot of
+        the part that scrolls, above **Preview** and **Extract…**.
+        """
+        if self._hint_card is None:
+            return
+        from pyqtgraph.Qt import QtWidgets
+
+        from tether.gui.help_links import place_hint_card
+
+        below = foot = None
+        if self._section == ANALYZE_SECTION:
+            below = self._analysis_figure
+        elif self._section == CURATE_SECTION:
+            below = self._trace_dock.graphics
+        elif self._section == PREPARE_SECTION:
+            foot = self.extraction.widget.findChild(QtWidgets.QScrollArea).viewport()
+        for widget in (below, foot):
+            if widget is not None:
+                self._help_watcher.watch_page(widget)
+        place_hint_card(self._hint_card, self._section_stack, below, foot)
 
     @property
     def first_use_hints(self) -> bool:
