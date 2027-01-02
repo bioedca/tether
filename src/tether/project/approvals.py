@@ -102,8 +102,10 @@ def report_files(report: str | Path) -> dict[str, str]:
     """Return ``{file name: SHA-256}`` for a report's JSON and its PNG images.
 
     The images are the PNG files beside the JSON whose names start with its stem
-    (``gamma.png``, ``gamma-steps.png`` for ``gamma.json``). Raise ``ValueError`` when
-    the report is not readable JSON or when an evidence file cannot be read.
+    (``gamma.png``, ``gamma-steps.png`` for ``gamma.json``). A PNG that fits the name of
+    another report beside it better is an image of that one (``fits-2.png`` of ``fits-2.json``).
+    Raise ``ValueError`` when the report is not readable JSON or when an evidence file cannot
+    be read.
     """
     path = Path(report)
     if path.suffix.lower() != ".json" or not path.is_file():
@@ -112,9 +114,18 @@ def report_files(report: str | Path) -> dict[str, str]:
         json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"the report {report} is not readable JSON: {exc}") from exc
+
+    def is_of(image: Path, stem: str) -> bool:
+        return image.stem == stem or image.stem.startswith(f"{stem}-")
+
+    others = [
+        other.stem
+        for other in path.parent.glob("*.json")
+        if other.stem != path.stem and is_of(other, path.stem)
+    ]
     evidence = [path]
     for image in sorted(path.parent.glob("*.png")):
-        if image.stem == path.stem or image.stem.startswith(f"{path.stem}-"):
+        if is_of(image, path.stem) and not any(is_of(image, stem) for stem in others):
             evidence.append(image)
     files = {}
     for item in evidence:

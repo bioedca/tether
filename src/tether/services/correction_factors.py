@@ -19,8 +19,8 @@ lock under it; the refusal is the lock module's own strict claim, so no concurre
 past it.
 
 A confirmation records a person's approval of the step ``alpha.confirm`` with its evidence, as
-``tether approve`` does (ADR-0102), so it needs the report: a JSON file and the PNG images
-beside it whose names start with its stem.
+``tether approve`` does (ADR-0102), so it needs the report: a JSON file and its PNG images
+beside it ([`report_files`][tether.project.approvals.report_files]).
 
 Like [`tether.services.corrections`][], this is not a registered service command itself:
 ``tether correct bleedthrough`` (#656) calls [`set_bleedthrough_factor`][] through

@@ -1917,7 +1917,7 @@ tether approve [-h] --subject SUBJECT --report REPORT [--by NAME]
 | `project` | required | The `.tether` project to record the approval in. |
 | `step` | required | The approval step: `map.accept`, `alpha.confirm`, `gamma.approve` or `fit.select`. |
 | `--subject SUBJECT` | required | What is approved: the map, the condition or the analysis set. |
-| `--report REPORT` | required | The report that is the evidence: a `.json` file. Tether also records each PNG beside it whose name starts with its stem. |
+| `--report REPORT` | required | The report that is the evidence: a `.json` file. Tether also records the PNG images of the report: `NAME.png` and each `NAME-….png` beside `NAME.json`. An image of another report beside it, such as `NAME-2.png` of `NAME-2.json`, is not recorded. |
 | `--by NAME` | your login name | The name of the person. The default is the operating-system login name, as for the `labeler` of a label written from the command line. The command line does not read the curator name set in the application. |
 
 The approval is one row of `/settings/approvals`. The row holds the step and the subject,

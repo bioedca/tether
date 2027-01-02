@@ -9,6 +9,8 @@ come from the stand-in sidecar of ``tests/test_scan.py``: two states have the be
 from __future__ import annotations
 
 import dataclasses
+import errno
+import io
 import json
 from pathlib import Path
 
@@ -164,6 +166,60 @@ def test_the_report_selects_nothing_and_replaces_no_file(conditions, tmp_path, c
     assert third["report"] == str(tmp_path / "third-2.json")
     assert (tmp_path / "third.png").read_bytes() == b"mine"
     assert (tmp_path / "third-2.png").is_file()
+
+
+@pytest.mark.parametrize("name", ["fits.json", "fits.png"])
+def test_a_report_that_could_not_be_written_leaves_no_file(
+    scanned,  # noqa: F811
+    tmp_path,
+    capsys,
+    monkeypatch,
+    name,
+) -> None:
+    class FullDisk(io.BufferedWriter):
+        def write(self, data) -> int:
+            super().write(data[:8])
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    real = Path.open
+
+    def open_on_a_full_disk(self, mode="r", *args, **kwargs):
+        if self.name == name and mode == "xb":
+            return FullDisk(real(self, mode, buffering=0))
+        return real(self, mode, *args, **kwargs)
+
+    path, _ = scanned
+    argv = ["scan", "report", str(path), "WT", "-o", str(tmp_path / "fits.json")]
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_on_a_full_disk)
+        assert main(argv) == 1
+    err = capsys.readouterr().err
+    assert "cannot write the report" in err
+    assert "No space left on device" in err
+    assert list(tmp_path.glob("fits*")) == []
+
+    # So the next report gets the name that was asked for.
+    assert main(argv) == 0
+    assert sorted(p.name for p in tmp_path.glob("fits*")) == ["fits.json", "fits.png"]
+
+
+@pytest.mark.parametrize("name", ["fits.json", "fits.png"])
+def test_a_failed_report_keeps_the_file_of_another_process(
+    scanned,  # noqa: F811
+    tmp_path,
+    capsys,
+    monkeypatch,
+    name,
+) -> None:
+    def another_process_is_faster(*_args) -> bytes:
+        (tmp_path / name).write_bytes(b"theirs")
+        return b"ours"
+
+    monkeypatch.setattr(drawn, "report_png", another_process_is_faster)
+    path, _ = scanned
+    assert main(["scan", "report", str(path), "WT", "-o", str(tmp_path / "fits.json")]) == 1
+    assert "cannot write the report" in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("fits*")} == {name: b"theirs"}
 
 
 @pytest.mark.parametrize("separate", [False, True])
